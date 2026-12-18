@@ -4,8 +4,9 @@
 //! code, the normalized action, the default-override rule and the driver-mode
 //! rule for each action (`binding`), and the bindings
 //! `SpecialKeyBindingSource` reads from each preference file text
-//! (`preference`). Each row must match managed; `PREFERENCE_DIFFERENCES` and
-//! `BINDING_DIFFERENCES` name the rows where native deliberately differs.
+//! (`preference`). Each row must match managed; `BINDING_DIFFERENCES` names
+//! the rows where native deliberately differs. The shared preference vectors
+//! (`ui_preferences`) add every member of the file.
 use openblade_domain::special_keys::{ActionKind, SLOT_COUNT, Slot};
 use serde_json::Value;
 
@@ -13,17 +14,6 @@ use super::{Action, Bindings, MAXIMUM_BYTES, Unreadable, parse};
 
 const VECTORS: &str = include_str!("../../../../tests/data/special-keys-vectors.json");
 
-/// Preference rows native decides differently, with the reason and the native
-/// outcome (`None` is unreadable).
-const PREFERENCE_DIFFERENCES: &[(&str, &str)] = &[
-    (
-        "file 61",
-        // Managed reads every member of the file and fails the whole read for a
-        // setting of another feature that has the wrong type.
-        "other members are not validated",
-    ),
-    ("file 62", "other members are not validated"),
-];
 const BINDING_DIFFERENCES: &[(&str, &str)] = &[(
     "text/cut inside a pair",
     // The recorded value ends in half a surrogate pair, which a Rust string
@@ -102,13 +92,6 @@ fn preference_rows_match_managed() {
     assert!(rows.len() > 60, "{}", rows.len());
     for row in rows {
         let name = row["name"].as_str().unwrap();
-        if let Some((_, reason)) = PREFERENCE_DIFFERENCES
-            .iter()
-            .find(|(case, _)| *case == name)
-        {
-            assert!(!reason.is_empty());
-            continue;
-        }
         let file = row["file"].as_str();
         let got = parse(file.map(str::as_bytes));
         match (&row["expect"], got) {
@@ -163,12 +146,54 @@ fn a_value_cut_inside_a_surrogate_pair_drops_the_half_pair() {
 }
 
 #[test]
-fn a_member_of_another_feature_with_the_wrong_type_does_not_fail_the_read() {
-    // Managed fails the whole read; this role reads only its own member.
-    for other in ["\"snapTapEnabled\":\"yes\"", "\"snapTapBackend\":true"] {
-        let tail = r#","specialKeyBindings":[{"slot":"M1","action":{"kind":"Disabled"}}]}"#;
+fn an_input_member_that_does_not_bind_fails_the_read_and_others_do_not() {
+    let tail = r#""specialKeyBindings":[{"slot":"M1","action":{"kind":"Disabled"}}]}"#;
+    for other in ["\"snapTapEnabled\":\"yes\",", "\"snapTapBackend\":true,"] {
         let file = ["{", other, tail].concat();
-        let bindings = parse(Some(file.as_bytes())).unwrap();
-        assert_eq!(bindings.action(Slot::M1).kind, ActionKind::Disabled);
+        assert_eq!(parse(Some(file.as_bytes())), Err(Unreadable), "{other}");
     }
+    // Members only the Tray reads are not bound here, as in managed.
+    let file = ["{\"theme\":\"Purple\",\"x\":\"\\ud800\",", tail].concat();
+    let bindings = parse(Some(file.as_bytes())).unwrap();
+    assert_eq!(bindings.action(Slot::M1).kind, ActionKind::Disabled);
+}
+
+#[test]
+fn every_kind_reads_by_its_managed_name() {
+    for kind in ActionKind::ALL {
+        let file = format!(
+            r#"{{"specialKeyBindings":[{{"slot":"m2","action":{{"kind":"{}"}}}}]}}"#,
+            kind.name().to_ascii_lowercase()
+        );
+        let bindings = parse(Some(file.as_bytes())).unwrap();
+        assert_eq!(bindings.action(Slot::M2).kind, kind);
+    }
+}
+
+/// Every row of the shared preference vectors, which the managed source read.
+#[test]
+fn the_shared_preference_rows_match_managed() {
+    let mut failures = Vec::new();
+    for (row, content) in crate::session_native::ui_preferences::tests::rows() {
+        let case = row["case"].as_str().unwrap();
+        match (parse(content.as_deref()), row["bindings"].as_array()) {
+            (Err(Unreadable), None) => {}
+            (Ok(bindings), Some(actions)) => {
+                for slot in Slot::ALL {
+                    let want = &actions[slot.index()];
+                    let got = bindings.action(slot);
+                    if (got.kind, got.value.as_deref())
+                        != (
+                            kind_named(want["kind"].as_str().unwrap()),
+                            want["value"].as_str(),
+                        )
+                    {
+                        failures.push(format!("{case} {slot:?}"));
+                    }
+                }
+            }
+            (got, _) => failures.push(format!("{case}: native read {}", got.is_ok())),
+        }
+    }
+    assert!(failures.is_empty(), "{failures:#?}");
 }

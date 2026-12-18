@@ -1,127 +1,38 @@
 //! The per-user THX integration preference (managed
 //! `UiPreferences.ThxAudioIntegrationEnabled`), read from the same
-//! `preferences.json` the Tray writes. Only that member is read.
+//! `preferences.json` the Tray writes, through the shared preference read
+//! (`ui_preferences`).
 //!
-//! Matching managed `UiPreferenceStore.LoadAsync`: a missing file, a file
-//! without the member, a file over 1 MiB, malformed JSON and a member that is
-//! not a JSON boolean are all `false`, as is a file that cannot be read (the
-//! controller's catch, and `PreferencesObserved(null)`). The file may start
-//! with a UTF-8 BOM, and the member matches case-insensitively
-//! (`JsonSerializerDefaults.Web`). Of repeated members, whether their names
-//! differ in case or not, the last one is read, and any one that is not a
-//! boolean fails the read, as `System.Text.Json` binds each in turn. Arrays or
-//! objects nested deeper than its `MaxDepth` read `false` too.
+//! The controller's fresh read (`read`) is managed `UiPreferenceStore.LoadAsync`:
+//! the whole `UiPreferences` record must bind, or the preference is `false`.
+//! The coordinator's watch (`Watch`) is managed
+//! `SpecialKeyBindingSource.PreferencesObserved`, which binds only the input
+//! members and reports `false` for a failed read. A missing file, a file
+//! without the member and a file that cannot be read are `false` in both.
 //!
-//! Deliberate differences:
-//! - Other members are not validated. Managed falls back to its defaults, and
-//!   so to `false`, when any member of the whole preference record does not
-//!   bind: a wrong JSON type, `null` or an undefined name for an enum, a
-//!   number out of range, a malformed date, or a lone surrogate in a known
-//!   string, at any depth. The managed vectors pin five such cases. Full
-//!   parity is deferred to a shared fail-closed preference validator for THX,
-//!   the function row and special keys, which comes before cutover.
-//! - The watcher polls the file every second by its length and write time.
-//!   Managed uses a directory watcher with the same one-second fallback.
-use serde::{
-    Deserialize, Deserializer,
-    de::{IgnoredAny, MapAccess, Visitor},
-};
+//! Deliberate difference: the watcher polls the file every second by its
+//! length and write time. Managed uses a directory watcher with the same
+//! one-second fallback.
 use std::{
-    fmt, fs,
-    io::{self, Read},
+    fs,
+    io::{self, Read as _},
     path::Path,
     time::SystemTime,
 };
 
-/// Managed `UiPreferenceStore.MaximumFileSizeBytes`.
-const MAXIMUM_BYTES: u64 = 1024 * 1024;
+use crate::session_native::ui_preferences::{MAXIMUM_BYTES, Read, bind};
+
 const MEMBER: &str = "thxAudioIntegrationEnabled";
-/// Managed `JsonSerializerOptions.MaxDepth`, the `System.Text.Json` default:
-/// the root object and every array or object nested in it count.
-const MAXIMUM_DEPTH: usize = 64;
 
-/// The preference a file's content selects; `None` is a missing file.
-pub(in crate::session_native::thx_audio) fn parse(content: Option<&[u8]>) -> bool {
-    let Some(mut bytes) = content else {
-        return false;
-    };
-    if bytes.len() as u64 > MAXIMUM_BYTES {
-        return false;
-    }
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        bytes = rest;
-    }
-    within_depth(bytes) && serde_json::from_slice(bytes).is_ok_and(|Integration(enabled)| enabled)
-}
-
-/// Whether no array or object nests deeper than managed reads. This is a
-/// separate pass because a serde skip that counts depth must visit every value,
-/// and that rejects scalars managed skips unread in unknown members, such as
-/// a lone surrogate or a number out of range. Only well-formed JSON needs the
-/// right answer: the parse refuses the rest.
-fn within_depth(bytes: &[u8]) -> bool {
-    let mut depth = 0usize;
-    let mut string = false;
-    let mut escaped = false;
-    for &byte in bytes {
-        if string {
-            match byte {
-                _ if escaped => escaped = false,
-                b'\\' => escaped = true,
-                b'"' => string = false,
-                _ => (),
-            }
-            continue;
-        }
-        match byte {
-            b'"' => string = true,
-            b'[' | b'{' => {
-                depth += 1;
-                if depth > MAXIMUM_DEPTH {
-                    return false;
-                }
-            }
-            b']' | b'}' => depth = depth.saturating_sub(1),
-            _ => (),
-        }
-    }
-    true
-}
-
-/// The member of a preference object, read in file order: the last member
-/// whose name matches it, `false` without one, and a failed read when any
-/// matching one is not a boolean.
-struct Integration(bool);
-
-impl<'de> Deserialize<'de> for Integration {
-    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        struct Members;
-        impl<'de> Visitor<'de> for Members {
-            type Value = Integration;
-
-            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-                formatter.write_str("a preference object")
-            }
-
-            fn visit_map<M: MapAccess<'de>>(self, mut members: M) -> Result<Integration, M::Error> {
-                let mut enabled = false;
-                while let Some(name) = members.next_key::<String>()? {
-                    if name.eq_ignore_ascii_case(MEMBER) {
-                        enabled = members.next_value()?;
-                    } else {
-                        members.next_value::<IgnoredAny>()?;
-                    }
-                }
-                Ok(Integration(enabled))
-            }
-        }
-        deserializer.deserialize_map(Members)
-    }
+/// The preference a file's content selects as `read` binds it; `None` is a
+/// missing file.
+pub(in crate::session_native::thx_audio) fn parse(content: Option<&[u8]>, read: Read) -> bool {
+    bind(content, read).is_ok_and(|preferences| preferences.enabled(MEMBER))
 }
 
 /// A fresh read: managed constructs a new store and loads it for each check.
 pub(in crate::session_native::thx_audio) fn read(path: &Path) -> bool {
-    content(path).is_ok_and(|content| parse(content.as_deref()))
+    content(path).is_ok_and(|content| parse(content.as_deref(), Read::Preferences))
 }
 
 /// The file's content, bounded one byte past the limit, or `None` for a
@@ -163,7 +74,7 @@ impl Watch {
             }
             let content = content(path)?;
             self.signature = Some(signature);
-            Ok(Some(parse(content.as_deref())))
+            Ok(Some(parse(content.as_deref(), Read::Input)))
         });
         read.unwrap_or_else(|_| {
             self.signature = None;

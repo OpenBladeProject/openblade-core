@@ -16,6 +16,7 @@ use super::{
     *,
 };
 use crate::session_native::service_client::{StatusObservation, StatusUpdate, SubscriptionInitial};
+use crate::session_native::ui_preferences::Read;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -692,6 +693,46 @@ fn the_preference_watch_reports_changes_and_failed_reads() {
     assert_eq!(watch.poll(&path), Some(false));
     assert!(!preference::read(&path));
     std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// The controller binds the whole record and the watch only the input
+/// members, as their managed reads do.
+#[test]
+fn a_member_that_does_not_bind_turns_the_preference_off_where_managed_does() {
+    let parse = |content: &str| {
+        (
+            preference::parse(Some(content.as_bytes()), Read::Preferences),
+            preference::parse(Some(content.as_bytes()), Read::Input),
+        )
+    };
+    assert_eq!(
+        parse(r#"{"thxAudioIntegrationEnabled":true}"#),
+        (true, true)
+    );
+    assert_eq!(
+        parse(r#"{"thxAudioIntegrationEnabled":true,"theme":"Purple"}"#),
+        (false, true)
+    );
+    assert_eq!(
+        parse(
+            r#"{"thxAudioIntegrationEnabled":true,"notifications":{"x":1,"AppUpdatesEnabled":1}}"#
+        ),
+        (false, true)
+    );
+    assert_eq!(
+        parse(r#"{"thxAudioIntegrationEnabled":true,"snapTapEnabled":"yes"}"#),
+        (false, false)
+    );
+    assert_eq!(
+        parse(r#"{"THXAUDIOINTEGRATIONENABLED":true,"specialKeyBindings":[null]}"#),
+        (true, false)
+    );
+    assert_eq!(
+        parse(
+            r#"{"thxAudioIntegrationEnabled":true,"trayDashboard":{"schemaVersion":3,"controls":5}}"#
+        ),
+        (true, true)
+    );
 }
 
 #[tokio::test]
