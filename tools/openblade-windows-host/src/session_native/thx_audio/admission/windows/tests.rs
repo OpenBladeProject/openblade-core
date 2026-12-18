@@ -96,7 +96,11 @@ fn a_service_command_line_yields_its_quoted_or_first_token() {
 #[test]
 fn only_thx_and_audio_bus_devnodes_are_relevant() {
     assert!(relevant(r"SWC\VEN_THX&AID_0001\1", &[]));
+    // Managed `IsRelevant` compares the prefixes as `OrdinalIgnoreCase`.
+    assert!(relevant(r"swc\Ven_Thx&AID_0001\1", &[]));
+    assert!(!relevant("\u{17f}WC\\VEN_THX&AID_0001\\1", &[]));
     assert!(relevant(r"ROOT\X", &[r"INTELAUDIO\FUNC_01".to_owned()]));
+    assert!(relevant(r"ROOT\X", &[r"IntelAudio\FUNC_01".to_owned()]));
     assert!(!relevant(
         r"USB\VID_1532&PID_02E0\1",
         &[r"USB\VID_1532".to_owned()]

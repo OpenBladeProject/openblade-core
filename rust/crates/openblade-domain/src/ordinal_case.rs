@@ -6,8 +6,11 @@
 //! by a managed test and compiled in as a table (`folds`), so this does not
 //! follow the case tables of the Rust standard library or of Windows, which
 //! both differ from managed's for some letters. A sharp s is not `SS`, and a
-//! dotless i, a long s or the Kelvin sign is no ASCII letter. Pure `core`:
-//! no allocation and no feature, so any crate or lane can reach it.
+//! dotless i, a long s or the Kelvin sign is no ASCII letter. Managed's casing
+//! of the basic plane follows the ICU of the runtime that recorded the table,
+//! so letters added in newer Unicode versions may compare differently on
+//! another Windows build. Pure `core`: no allocation and no feature, so any
+//! crate or lane can reach it.
 
 mod folds;
 
@@ -75,6 +78,8 @@ mod tests {
         ("\u{212a}", "k", false),
         ("K", "k", true),
         ("\u{e9}", "\u{c9}", true),
+        // Joined although their UTF-8 lengths differ (three bytes and two).
+        ("\u{2c62}", "\u{26b}", true),
         ("RzCommon.sys", "RZCOMMON.SYS", true),
     ];
 
@@ -122,6 +127,16 @@ mod tests {
         assert_eq!(
             strip_prefix_ordinal_ignoring_case("\u{c9}t\u{e9}\\x", "\u{e9}T\u{c9}\\"),
             Some("x")
+        );
+        // The rest starts after the matched text, not after the pattern's
+        // byte length: Ɫ is three bytes and the ɫ it matches two.
+        assert_eq!(
+            strip_prefix_ordinal_ignoring_case("\u{2c62}x\\rest", "\u{26b}X\\"),
+            Some("rest")
+        );
+        assert_eq!(
+            strip_prefix_ordinal_ignoring_case("\u{26b}x\\rest", "\u{2c62}X\\"),
+            Some("rest")
         );
         assert_eq!(strip_prefix_ordinal_ignoring_case("abc", ""), Some("abc"));
         assert!(ends_with_ordinal_ignoring_case("abc", ""));

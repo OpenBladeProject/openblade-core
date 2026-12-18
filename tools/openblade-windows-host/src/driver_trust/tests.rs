@@ -339,6 +339,19 @@ fn inf_names_compare_as_managed_ordinal_ignore_case() {
             "{text}"
         );
     }
+    // The AddService name against the service: a long s is not S. The
+    // service binary is the service's own, so only the declaration differs.
+    let service = |declared: &str| {
+        let text = INF
+            .replace(
+                "AddService = RzCommon,",
+                &format!("AddService = {declared},"),
+            )
+            .replace(r"%12%\RzCommon.sys", r"%12%\RsCommon.sys");
+        inf::validate_contract(&text, "RsCommon", HARDWARE_ID).map_err(|refusal| refusal.reason)
+    };
+    assert_eq!(service("RSCOMMON"), Ok("rzcommon.cat".to_owned()));
+    assert_eq!(service("R\u{17f}Common"), Err("HardwareServiceMismatch"));
 }
 
 /// The path rules' `OrdinalIgnoreCase` prefixes and names, with rows the
