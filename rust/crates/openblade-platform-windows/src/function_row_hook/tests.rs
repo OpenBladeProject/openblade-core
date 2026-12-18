@@ -867,3 +867,26 @@ fn reinstalls_are_bounded_per_window_not_per_run() {
         assert!(reinstalls.take(at(4 * minute)), "{minute}");
     }
 }
+
+/// A scheduled reinstall waits for room in the same window: a burst of
+/// retries spreads to three per window, and spaced retries keep their time.
+#[test]
+fn scheduled_reinstalls_wait_for_room_in_the_window() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut reinstalls = Reinstalls::default();
+    let scheduled: Vec<_> = (0..7)
+        .map(|second| reinstalls.schedule(at(second)))
+        .collect();
+    assert_eq!(
+        scheduled,
+        [at(0), at(1), at(2), at(10), at(11), at(12), at(20)]
+    );
+    // A scheduled reinstall spends the window that `take` reads.
+    assert!(!reinstalls.take(at(20)));
+    assert!(reinstalls.take(at(21)));
+    let mut reinstalls = Reinstalls::default();
+    for minute in 0..100 {
+        assert_eq!(reinstalls.schedule(at(4 * minute)), at(4 * minute));
+    }
+}

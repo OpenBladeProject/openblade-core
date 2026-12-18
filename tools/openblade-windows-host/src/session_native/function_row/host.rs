@@ -32,7 +32,7 @@ use openblade_domain::function_row::Backend;
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
     function_row_hook::{
-        FunctionRowHook, HookControl, HookError, LayerFeed, StartupAdmission,
+        FunctionRowHook, HookControl, HookError, LayerFeed, Reinstalls, StartupAdmission,
         topology::{Topology, Win32},
     },
     key_input::SendInputInjector,
@@ -278,7 +278,8 @@ enum Phase<R> {
         /// The run owns the function row (Fn+F1-F12) for the Windows hook.
         row: bool,
     },
-    /// A run left ownership uncertain or failed natively: never install again.
+    /// A run left ownership uncertain or failed natively, other than an install
+    /// that installed nothing: never install again.
     Blocked,
 }
 
@@ -291,6 +292,8 @@ pub(crate) struct Supervisor<H: Hooks, P, G, L> {
     record: fn(Event),
     phase: Phase<H::Running>,
     retry_at: Option<Instant>,
+    /// The retries after failed installs, bounded as a run's reinstalls.
+    failed_installs: Reinstalls,
     previous_retired: bool,
     journal_noted: Option<Journal>,
 }
@@ -319,6 +322,7 @@ where
             record,
             phase: Phase::Idle,
             retry_at: None,
+            failed_installs: Reinstalls::default(),
             // No earlier run of this Agent holds the hook slot.
             previous_retired: true,
             journal_noted: None,
@@ -440,23 +444,36 @@ where
             error: retirement.error,
         }));
         self.previous_retired = retirement.clean;
-        // A stop, a refused start and a hook that Windows kept removing may be
+        // A stop, a refused start, a hook that Windows kept removing and an
+        // install that installed nothing, so keys passed through, may be
         // retried after the backoff, as managed re-creates a failed source
         // after one second. Any other native failure is not.
-        let benign = matches!(
+        let failed_install = matches!(
             retirement.error,
-            None | Some(
-                HookError::StartupRefused
-                    | HookError::Cancelled
-                    | HookError::HookLost
-                    | HookError::Replace(_)
-            )
+            Some(HookError::Install(_) | HookError::WakeEvent(_))
         );
+        let benign = failed_install
+            || matches!(
+                retirement.error,
+                None | Some(
+                    HookError::StartupRefused
+                        | HookError::Cancelled
+                        | HookError::HookLost
+                        | HookError::Replace(_)
+                )
+            );
         self.phase = if retirement.clean && benign {
             Phase::Idle
         } else {
             Phase::Blocked
         };
-        self.retry_at = Some(now + RETRY);
+        let backoff = now + RETRY;
+        // Managed retries a failing install every second without a bound; a
+        // persistent failure here retries as often as a run reinstalls.
+        self.retry_at = Some(if failed_install {
+            self.failed_installs.schedule(backoff)
+        } else {
+            backoff
+        });
     }
 }

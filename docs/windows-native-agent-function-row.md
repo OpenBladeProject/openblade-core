@@ -129,10 +129,13 @@ first, so no new press is admitted. Then the hook drains held keys for at most
 worker resets. Another hook is installed only after the previous run retired
 cleanly (`HookControl::retired_cleanly`). A run that ends uncleanly or with a
 native failure leaves ownership uncertain, and the role installs no other hook
-while it runs (see [Known limits](#known-limits)). The one exception is a run
-that retired cleanly because Windows kept removing its hook (`HookLost`) or a
-new one could not be installed (`Replace`): as managed re-creates its failed
-source, the supervisor starts a fresh run after one second. A stop waits at
+while it runs (see [Known limits](#known-limits)). The exceptions are runs
+that retired cleanly because Windows kept removing their hook (`HookLost`), a
+replacement could not be installed (`Replace`), or the first install failed
+(`Install`, `WakeEvent`), which installed nothing and so passed every key
+through. As managed re-creates its failed source, the supervisor starts a
+fresh run after one second. A persistent install failure is retried at most
+three times in ten seconds, the bound a run's reinstalls keep. A stop waits at
 most 8.5 seconds for the threads, and a Service that never answers does not
 lengthen that.
 
@@ -289,7 +292,8 @@ Native differs from managed here:
 - **Bounded reinstall.** A run reinstalls the hook at most three times in ten
   seconds; past that it retires as `HookLost`, and the supervisor starts a
   fresh run after one second, as managed re-creates a failed source. Managed
-  reinstalls without a bound.
+  reinstalls without a bound. A failed install is retried within the same
+  bound; managed retries it every second.
 - **Diagnostics.** A refused navigation key or touchpad toggle is not
   recorded; the row's `ActionNotApplied` names row actions only.
 - **Fn+P cancel.** Every reset cancels a pending Fn+P, as managed's does when

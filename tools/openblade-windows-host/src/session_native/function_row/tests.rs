@@ -1267,8 +1267,9 @@ fn an_unclean_or_failed_run_is_never_replaced() {
             clean: false,
             error: None,
         },
+        // A failed install whose run still owed a release.
         Retirement {
-            clean: true,
+            clean: false,
             error: Some(HookError::Install(5)),
         },
         Retirement {
@@ -1762,6 +1763,51 @@ fn a_run_that_lost_its_hook_is_recreated_after_the_backoff() {
         let state = rig.hooks.0.lock().unwrap();
         assert_eq!(state.starts.len(), 2, "{error:?}");
         assert!(state.starts[1].previous_windows_hook_retired);
+    }
+}
+
+/// An install that installed nothing passes every key through, so it retires
+/// benignly and is retried after the backoff, as managed re-creates a failed
+/// source after one second. A persistent failure retries no more often than a
+/// run reinstalls its hook: three times within ten seconds.
+#[test]
+fn a_failed_install_is_retried_within_the_reinstall_bound() {
+    for error in [HookError::Install(5), HookError::WakeEvent(8)] {
+        events();
+        let now = Instant::now();
+        let rig = Rig::new();
+        rig.status("RZ09-0581", now);
+        let mut supervisor = rig.supervisor(local, record);
+        let mut starts = Vec::new();
+        for tick in 0..=40 {
+            let at = now + RETRY / 2 * tick;
+            supervisor.step(at, false).unwrap();
+            if rig.hooks.0.lock().unwrap().finished {
+                continue;
+            }
+            starts.push(tick);
+            rig.finish(Retirement {
+                clean: true,
+                error: Some(error),
+            });
+            supervisor.step(at, false).unwrap();
+        }
+        // Retries at one-second backoffs until three were spent within ten
+        // seconds, then whenever the window has room again.
+        assert_eq!(starts, [0, 2, 4, 6, 22, 24, 26], "{error:?}");
+        assert_eq!(
+            events().len(),
+            starts.len(),
+            "one retirement recorded per attempt: {error:?}"
+        );
+        let state = rig.hooks.0.lock().unwrap();
+        assert!(
+            state
+                .starts
+                .iter()
+                .all(|startup| startup.previous_windows_hook_retired),
+            "{error:?}"
+        );
     }
 }
 

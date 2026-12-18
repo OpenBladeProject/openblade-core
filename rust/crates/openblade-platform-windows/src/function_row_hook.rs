@@ -52,7 +52,8 @@ const DRAIN_LIMIT: Duration = Duration::from_millis(250);
 /// `ReinstallKeyboardHook`, which has no bound). A run whose hook is removed
 /// faster than that retires as `HookLost` instead of spinning, and the
 /// supervisor starts a fresh run after its backoff, as managed re-creates a
-/// failed source after one second.
+/// failed source after one second. The supervisor retries a failed install
+/// within the same bound ([`Reinstalls::schedule`]).
 const MAX_REINSTALLS: usize = 3;
 const REINSTALL_WINDOW: Duration = Duration::from_secs(10);
 static OWNED: AtomicBool = AtomicBool::new(false);
@@ -729,21 +730,40 @@ trait Messages {
     -> Result<(), HookError>;
 }
 
-/// When a run installed its hook again, oldest first.
-#[derive(Default)]
-struct Reinstalls([Option<Instant>; MAX_REINSTALLS]);
+/// When a hook was installed again, oldest first: at most [`MAX_REINSTALLS`]
+/// within [`REINSTALL_WINDOW`]. A run spends one for each hook it replaces;
+/// the host's supervisor spends one for each retry after a failed install.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Reinstalls([Option<Instant>; MAX_REINSTALLS]);
 
 impl Reinstalls {
     /// Spend one reinstall at `now`, unless [`MAX_REINSTALLS`] were spent
     /// within the last [`REINSTALL_WINDOW`].
-    fn take(&mut self, now: Instant) -> bool {
-        if self.0[0].is_some_and(|oldest| now.saturating_duration_since(oldest) < REINSTALL_WINDOW)
-        {
+    pub fn take(&mut self, now: Instant) -> bool {
+        if self.opens().is_some_and(|open| now < open) {
             return false;
         }
-        self.0.rotate_left(1);
-        self.0[MAX_REINSTALLS - 1] = Some(now);
+        self.spend(now);
         true
+    }
+
+    /// Spend one reinstall at the first time from `at` that the window has
+    /// room, and return that time.
+    pub fn schedule(&mut self, at: Instant) -> Instant {
+        let at = self.opens().map_or(at, |open| open.max(at));
+        self.spend(at);
+        at
+    }
+
+    /// When the oldest of [`MAX_REINSTALLS`] spent reinstalls leaves the
+    /// window; none while fewer were ever spent.
+    fn opens(&self) -> Option<Instant> {
+        self.0[0].map(|oldest| oldest + REINSTALL_WINDOW)
+    }
+
+    fn spend(&mut self, at: Instant) {
+        self.0.rotate_left(1);
+        self.0[MAX_REINSTALLS - 1] = Some(at);
     }
 }
 
