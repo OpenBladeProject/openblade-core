@@ -12,16 +12,16 @@
 //! Microsoft Windows, as managed requires.
 //!
 //! Failures keep managed's exception kinds ([`CatalogFault`]), because the
-//! diagnostic names the exception type.
+//! diagnostic names the exception type. The member identity and the order of
+//! its reads are in the test-compiled `driver_trust::inbox_member`.
 use std::{
     fs::{File, OpenOptions},
-    io::{self, Read, Seek, SeekFrom},
+    io,
     os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
     ptr::null,
 };
 
 use openblade_domain::ordinal_case::starts_with_ordinal_ignoring_case;
-use sha2::{Digest, Sha256};
 use windows_sys::Win32::{
     Security::{
         Cryptography::Catalog::{
@@ -41,29 +41,17 @@ use super::{
     CatalogAdmin, LockedFile, ensure_no_reparse_points, verify_catalog_member, verify_object,
     verify_signed_file, wide,
 };
-use crate::driver_trust::{matches_publisher, paths};
+pub(crate) use crate::driver_trust::inbox_member::{CatalogFault, sha256_hex};
+use crate::driver_trust::{
+    inbox_member::{self, MemberHash},
+    matches_publisher, paths,
+};
 
 /// The publisher of a Windows servicing catalog.
 const MICROSOFT_WINDOWS_PUBLISHER: &str =
     "CN=Microsoft Windows, O=Microsoft Corporation, L=Redmond, S=Washington, C=US";
-/// Managed `WindowsInboxAudioTrust`'s member size bound.
-const MAXIMUM_INBOX_MEMBER: u64 = 64 * 1024 * 1024;
 /// Managed's enumeration bound over the catalogs holding one hash.
 const MAXIMUM_CATALOGS: usize = 64;
-
-/// A managed exception of these checks, by kind.
-#[derive(Debug)]
-pub(crate) enum CatalogFault {
-    /// A path, reparse or open failure: managed's `IOException` family,
-    /// from the Windows error when there is one.
-    File(io::Error),
-    /// `Win32Exception` with its Windows error.
-    Windows(u32),
-    /// `CryptographicException` with its message.
-    Untrusted(String),
-    /// `InvalidDataException` with its message.
-    Invalid(String),
-}
 
 fn file_fault(error: io::Error) -> CatalogFault {
     CatalogFault::File(error)
@@ -82,25 +70,6 @@ pub(crate) fn open_shared(path: &str) -> Result<File, CatalogFault> {
         .share_mode(FILE_SHARE_READ)
         .open(path)
         .map_err(file_fault)
-}
-
-/// The SHA-256 of an open file's content from its start, in upper-case hex.
-pub(crate) fn sha256_hex(file: &mut File) -> Result<String, CatalogFault> {
-    file.seek(SeekFrom::Start(0)).map_err(file_fault)?;
-    let mut hash = Sha256::new();
-    let mut buffer = vec![0u8; 64 * 1024];
-    loop {
-        let read = file.read(&mut buffer).map_err(file_fault)?;
-        if read == 0 {
-            break;
-        }
-        hash.update(&buffer[..read]);
-    }
-    Ok(hash
-        .finalize()
-        .iter()
-        .map(|byte| format!("{byte:02X}"))
-        .collect())
 }
 
 fn locked(path: &str, file: File) -> Result<LockedFile, CatalogFault> {
@@ -190,6 +159,52 @@ impl Drop for CatalogContext<'_> {
     }
 }
 
+/// `CryptCATAdminCalcHashFromFileHandle2` in a SHA-256 driver-verification
+/// context, which it returns for the catalog search.
+struct WindowsHash;
+
+impl MemberHash<File> for WindowsHash {
+    type Context = CatalogAdmin;
+
+    fn member_hash(&self, file: &mut File) -> Result<(CatalogAdmin, [u8; 32]), CatalogFault> {
+        let mut admin = 0;
+        let algorithm = wide("SHA256");
+        // SAFETY: The subsystem and algorithm are valid and no policy is passed.
+        if unsafe {
+            CryptCATAdminAcquireContext2(
+                &mut admin,
+                &DRIVER_ACTION_VERIFY,
+                algorithm.as_ptr(),
+                null(),
+                0,
+            )
+        } == 0
+        {
+            return Err(last_windows_error());
+        }
+        let admin = CatalogAdmin(admin);
+        let mut hash = [0u8; 32];
+        let mut hash_length = hash.len() as u32;
+        // SAFETY: The buffer has the advertised size.
+        if unsafe {
+            CryptCATAdminCalcHashFromFileHandle2(
+                admin.0,
+                file.as_raw_handle(),
+                &mut hash_length,
+                hash.as_mut_ptr(),
+                0,
+            )
+        } == 0
+            || hash_length as usize != hash.len()
+        {
+            return Err(CatalogFault::Untrusted(
+                "Windows could not hash the inbox audio member.".into(),
+            ));
+        }
+        Ok((admin, hash))
+    }
+}
+
 /// Managed `WindowsInboxAudioTrust.VerifyFile`: the member's `name:SHA256`
 /// once a Microsoft Windows servicing catalog under `catroot` that Windows
 /// trusts lists it. Another catalog's cryptographic rejection moves on to
@@ -197,46 +212,8 @@ impl Drop for CatalogContext<'_> {
 pub(crate) fn verify_servicing_member(path: &str, catroot: &str) -> Result<String, CatalogFault> {
     let mut file = open_shared(path)?;
     let length = file.metadata().map_err(file_fault)?.len();
-    if !(1..=MAXIMUM_INBOX_MEMBER).contains(&length) {
-        return Err(CatalogFault::Invalid(
-            "Unexpected inbox audio member size.".into(),
-        ));
-    }
-    let identity = format!("{}:{}", paths::file_name(path), sha256_hex(&mut file)?);
-    let mut admin = 0;
-    let algorithm = wide("SHA256");
-    // SAFETY: The subsystem and algorithm are valid and no policy is passed.
-    if unsafe {
-        CryptCATAdminAcquireContext2(
-            &mut admin,
-            &DRIVER_ACTION_VERIFY,
-            algorithm.as_ptr(),
-            null(),
-            0,
-        )
-    } == 0
-    {
-        return Err(last_windows_error());
-    }
-    let admin = CatalogAdmin(admin);
-    let mut hash = [0u8; 32];
-    let mut hash_length = hash.len() as u32;
-    // SAFETY: The buffer has the advertised size.
-    if unsafe {
-        CryptCATAdminCalcHashFromFileHandle2(
-            admin.0,
-            file.as_raw_handle(),
-            &mut hash_length,
-            hash.as_mut_ptr(),
-            0,
-        )
-    } == 0
-        || hash_length as usize != hash.len()
-    {
-        return Err(CatalogFault::Untrusted(
-            "Windows could not hash the inbox audio member.".into(),
-        ));
-    }
+    let (identity, admin, hash) =
+        inbox_member::identify(paths::file_name(path), length, &mut file, &WindowsHash)?;
     let mut context = CatalogContext {
         admin: &admin,
         handle: 0,
@@ -249,7 +226,7 @@ pub(crate) fn verify_servicing_member(path: &str, catroot: &str) -> Result<Strin
             CryptCATAdminEnumCatalogFromHash(
                 admin.0,
                 hash.as_ptr(),
-                hash_length,
+                hash.len() as u32,
                 0,
                 &mut context.handle,
             )
