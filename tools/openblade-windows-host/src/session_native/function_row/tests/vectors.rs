@@ -236,3 +236,23 @@ fn malformed_status_and_preference_rows_are_refused_by_this_reader_too() {
     }
     assert!(status >= 5 && preference >= 5);
 }
+
+/// Every row of the shared preference vectors, which the managed source read:
+/// the backend it reports, or a failed read, which keeps the last value.
+#[test]
+fn the_agent_reads_the_backend_where_the_managed_source_does() {
+    let mut differences = Vec::new();
+    for (row, content) in crate::session_native::ui_preferences::tests::rows() {
+        let expected =
+            (row["source"] == "read").then(|| row["functionRowBackend"].as_i64().unwrap());
+        let actual = parse(content.as_deref()).ok().map(|backend| match backend {
+            None => 0,
+            Some(Backend::WindowsHook) => 1,
+            Some(Backend::RazerDriver) => 2,
+        });
+        if actual != expected {
+            differences.push(format!("{}: {expected:?}, read {actual:?}", row["case"]));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}

@@ -1,41 +1,37 @@
 //! The per-user function-row backend (managed `SpecialKeyBindingSource`
-//! reading `UiPreferenceStore.LoadInputPreferencesAsync`). Only the
-//! `functionRowBackend` member is read.
+//! reading `UiPreferenceStore.LoadInputPreferencesAsync`), read through the
+//! shared preference read (`ui_preferences`, `Read::Input`).
 //!
 //! Matching managed:
 //! - A missing file is the `UiInputPreferences` default, WindowsHook, and so is
 //!   a file without the member.
-//! - The file is bounded at 1 MiB and may start with a UTF-8 BOM.
-//! - Members match case-insensitively (`JsonSerializerDefaults.Web`).
+//! - Every input member must bind, or the read fails; members match ignoring
+//!   ordinal case, and of repeated members the last one stands.
 //! - `KeyboardInputBackendJsonConverter`: a string is read by
 //!   `Enum.TryParse(ignoreCase: true)` (see `enum_parse`), a number must be a
-//!   32-bit integer, `null` and anything undefined is Unknown, and another JSON
-//!   type fails the read. The managed parity vectors' `preference` rows pin
-//!   each of these.
+//!   32-bit integer, and `null` and anything undefined is Unknown. The
+//!   managed parity vectors' `preference` rows pin each of these.
 //! - A failed read keeps the last value read.
 //!
 //! Deliberate differences:
 //! - Before the first successful read the backend is unknown, so no hook is
 //!   installed. Managed starts at WindowsHook and keeps it through a failure.
-//! - Other members are not validated. Managed fails the whole read when, for
-//!   example, `snapTapEnabled` is not a boolean.
-//! - Two members whose names differ only in case fail the read. Managed takes
-//!   the last one. An exact repeat keeps the last one in both.
 //! - The file is polled every second by its length and write time. Managed
 //!   uses a directory watcher with the same one-second fallback.
 use std::{
     fs,
-    io::Read,
+    io::Read as _,
     path::PathBuf,
     time::{Duration, Instant, SystemTime},
 };
 
 use openblade_domain::function_row::Backend;
 use openblade_platform_windows::agent_diagnostics::{Event, FunctionRowNotice};
-use serde_json::Value;
 
-/// Managed `UiPreferenceStore.MaximumFileSizeBytes`.
-const MAXIMUM_BYTES: u64 = 1024 * 1024;
+use crate::session_native::ui_preferences::{
+    Decoded, Json, MAXIMUM_BYTES, Read, bind, int32_number,
+};
+
 /// Managed `SpecialKeyBindingSource.FallbackRefreshInterval`.
 const POLL: Duration = Duration::from_secs(1);
 const MEMBER: &str = "functionRowBackend";
@@ -45,34 +41,17 @@ pub(crate) struct Unreadable;
 
 /// The backend a preference file selects. `None` is managed's Unknown.
 pub(crate) fn parse(content: Option<&[u8]>) -> Result<Option<Backend>, Unreadable> {
-    let Some(mut bytes) = content else {
-        return Ok(Some(Backend::WindowsHook));
-    };
-    if bytes.len() as u64 > MAXIMUM_BYTES {
-        return Err(Unreadable);
-    }
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        bytes = rest;
-    }
-    let root: Value = serde_json::from_slice(bytes).map_err(|_| Unreadable)?;
-    let object = root.as_object().ok_or(Unreadable)?;
-    let mut matching = object
-        .iter()
-        .filter(|(name, _)| name.eq_ignore_ascii_case(MEMBER));
-    let Some((_, value)) = matching.next() else {
-        return Ok(Some(Backend::WindowsHook));
-    };
-    if matching.next().is_some() {
-        return Err(Unreadable);
-    }
-    match value {
-        Value::Null => Ok(None),
-        Value::Number(number) => Ok(number
-            .as_i64()
-            .and_then(|value| i32::try_from(value).ok())
-            .and_then(normalize)),
-        Value::String(text) => Ok(enum_parse(text).and_then(normalize)),
-        _ => Err(Unreadable),
+    let preferences = bind(content, Read::Input).map_err(|_| Unreadable)?;
+    match preferences.member(MEMBER) {
+        None => Ok(Some(Backend::WindowsHook)),
+        Some(Json::Null) => Ok(None),
+        Some(Json::Number(number)) => Ok(int32_number(number).and_then(normalize)),
+        Some(Json::String(text)) => match text.decode() {
+            Decoded::Text(text) => Ok(enum_parse(&text).and_then(normalize)),
+            _ => Err(Unreadable),
+        },
+        // The converter fails on any other JSON type, so the bind did.
+        Some(_) => Err(Unreadable),
     }
 }
 

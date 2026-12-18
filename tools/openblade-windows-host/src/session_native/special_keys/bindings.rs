@@ -1,36 +1,30 @@
 //! The per-user special-key bindings: managed `SpecialKeyBindingSource`
-//! reading `UiPreferenceStore.LoadInputPreferencesAsync`, and
-//! `SpecialKeyBindingDefaults` normalizing what it read. Only the
-//! `specialKeyBindings` member is read.
+//! reading `UiPreferenceStore.LoadInputPreferencesAsync` through the shared
+//! preference read (`ui_preferences`, `Read::Input`), and
+//! `SpecialKeyBindingDefaults` normalizing what it read.
 //!
 //! Matching managed:
 //! - A missing file is the `UiInputPreferences` default, every slot Default,
 //!   and so is a file without the member or with `null` for it.
-//! - The file is bounded at 1 MiB and may start with a UTF-8 BOM.
-//! - Members match without regard to ASCII case (`JsonSerializerDefaults.Web`).
-//! - An element is a slot and an action. A slot or kind is a name matched as
-//!   `Enum.TryParse(ignoreCase: true)` matches it, or an integer; an undefined
-//!   slot is skipped, an undefined kind is Default, and the first element of a
-//!   slot wins. A missing slot is M1, a missing or `null` action is Default,
-//!   and a missing kind is Default. A `null` element, a wrong JSON type and an
-//!   enum text that does not parse fail the whole read.
+//! - Every input member must bind, or the whole read fails; members match
+//!   ignoring ordinal case, and of repeated members the last one stands.
+//! - An element is a slot and an action. A slot or kind is read by
+//!   `JsonStringEnumConverter`: an integer, or names. An undefined slot is
+//!   skipped, an undefined kind is Default, and the first element of a slot
+//!   wins. A missing slot is M1, a missing or `null` action is Default, and a
+//!   missing kind is Default. A `null` element fails the read.
 //! - `Normalize`: the value is trimmed, empty is none, and it is cut to 250
 //!   (TypeText) or 2048 UTF-16 units.
 //!
 //! Deliberate differences:
-//! - Other members of the file are not validated. Managed fails the whole read
-//!   when, for example, `snapTapEnabled` is not a boolean.
-//! - A JSON text with a lone surrogate escape fails the read; managed keeps it.
-//!   A value cut inside a surrogate pair drops the half pair.
+//! - A value cut inside a surrogate pair drops the half pair.
 //! - A website address is admitted by a fixed rule (see `is_web_address`), not
 //!   by .NET `Uri.TryCreate`, for the addresses the vectors pin.
 use openblade_domain::special_keys::{ActionKind, SLOT_COUNT, Slot, parse_shortcut};
-use ordered::Json;
 
-mod ordered;
+pub(super) use crate::session_native::ui_preferences::MAXIMUM_BYTES;
+use crate::session_native::ui_preferences::{Decoded, Json, Read, bind, enum_value};
 
-/// Managed `UiPreferenceStore.MaximumFileSizeBytes`.
-pub(super) const MAXIMUM_BYTES: u64 = 1024 * 1024;
 const MEMBER: &str = "specialKeyBindings";
 /// Managed `SpecialKeyBindingDefaults.MaximumTextLength` and `MaximumTargetLength`.
 const MAXIMUM_TEXT: usize = 250;
@@ -197,44 +191,29 @@ pub(super) struct Unreadable;
 
 /// The bindings a preference file holds. `None` is a file that does not exist.
 pub(super) fn parse(content: Option<&[u8]>) -> Result<Bindings, Unreadable> {
-    let Some(mut bytes) = content else {
-        return Ok(Bindings::default());
-    };
-    if bytes.len() as u64 > MAXIMUM_BYTES {
-        return Err(Unreadable);
-    }
-    if let Some(rest) = bytes.strip_prefix(b"\xEF\xBB\xBF") {
-        bytes = rest;
-    }
-    let root: Json = serde_json::from_slice(bytes).map_err(|_| Unreadable)?;
-    let Json::Object(object) = &root else {
-        return Err(Unreadable);
-    };
-    // Members that differ only in case are both read; the later one stands.
-    let Some(value) = member(object, MEMBER) else {
-        return Ok(Bindings::default());
-    };
-    match value {
-        Json::Null => Ok(Bindings::default()),
-        Json::Array(elements) => bindings_of(elements),
-        _ => Err(Unreadable),
+    let preferences = bind(content, Read::Input).map_err(|_| Unreadable)?;
+    match preferences.member(MEMBER) {
+        None | Some(Json::Null) => Ok(Bindings::default()),
+        Some(Json::Array(elements)) => bindings_of(elements),
+        Some(_) => Err(Unreadable),
     }
 }
 
-fn bindings_of(elements: &[Json]) -> Result<Bindings, Unreadable> {
+/// Bound elements; a value the bind refused is unreadable here too.
+fn bindings_of(elements: &[Json<'_>]) -> Result<Bindings, Unreadable> {
     let mut bindings = Bindings::default();
     let mut seen = [false; SLOT_COUNT];
     for element in elements {
-        let Json::Object(element) = element else {
+        if !matches!(element, Json::Object(_)) {
             return Err(Unreadable);
-        };
-        let slot = match member(element, "slot") {
+        }
+        let slot = match element.member("slot") {
             None => Some(Slot::M1),
-            Some(value) => slot_of(parse_enum(value, &SLOT_NAMES)?),
+            Some(value) => slot_of(enum_value("SpecialKeySlot", value).ok_or(Unreadable)?),
         };
-        let action = match member(element, "action") {
+        let action = match element.member("action") {
             None | Some(Json::Null) => Action::DEFAULT,
-            Some(Json::Object(action)) => action_of(action)?,
+            Some(action @ Json::Object(_)) => action_of(action)?,
             Some(_) => return Err(Unreadable),
         };
         if let Some(slot) = slot
@@ -246,30 +225,23 @@ fn bindings_of(elements: &[Json]) -> Result<Bindings, Unreadable> {
     Ok(bindings)
 }
 
-fn action_of(action: &[(String, Json)]) -> Result<Action, Unreadable> {
-    let kind = match member(action, "kind") {
+fn action_of(action: &Json<'_>) -> Result<Action, Unreadable> {
+    let kind = match action.member("kind") {
         None => Some(ActionKind::Default),
-        Some(value) => kind_of(parse_enum(value, &KIND_NAMES)?),
+        Some(value) => kind_of(enum_value("SpecialKeyActionKind", value).ok_or(Unreadable)?),
     };
-    let value = match member(action, "value") {
+    let value = match action.member("value") {
         None | Some(Json::Null) => None,
-        Some(Json::String(text)) => Some(text.as_str()),
+        Some(Json::String(text)) => match text.decode() {
+            Decoded::Text(text) => Some(text),
+            _ => return Err(Unreadable),
+        },
         Some(_) => return Err(Unreadable),
     };
     Ok(match kind {
-        Some(kind) => Action::normalized(kind, value),
+        Some(kind) => Action::normalized(kind, value.as_deref()),
         None => Action::DEFAULT,
     })
-}
-
-/// The member of `object` named `name` without regard to ASCII case. Of two
-/// that differ only in case the later one stands, as the reader writes each
-/// into the same property in turn.
-fn member<'a>(object: &'a [(String, Json)], name: &str) -> Option<&'a Json> {
-    object
-        .iter()
-        .rfind(|(candidate, _)| candidate.eq_ignore_ascii_case(name))
-        .map(|(_, value)| value)
 }
 
 fn slot_of(value: i32) -> Option<Slot> {
@@ -284,58 +256,6 @@ fn kind_of(value: i32) -> Option<ActionKind> {
         .ok()
         .and_then(|index| ActionKind::ALL.get(index))
         .copied()
-}
-
-const SLOT_NAMES: [&str; SLOT_COUNT] = ["M1", "M2", "M3", "M4", "M5"];
-const KIND_NAMES: [&str; 24] = {
-    let mut names = [""; 24];
-    let mut index = 0;
-    while index < 24 {
-        names[index] = ActionKind::ALL[index].name();
-        index += 1;
-    }
-    names
-};
-
-/// `JsonStringEnumConverter` for an enum whose members are `names` in
-/// declaration order: an integer, or a name read as
-/// `Enum.TryParse(ignoreCase: true)` reads it.
-fn parse_enum(value: &Json, names: &[&str]) -> Result<i32, Unreadable> {
-    match value {
-        Json::Number(number) => number
-            .as_i64()
-            .and_then(|value| i32::try_from(value).ok())
-            .ok_or(Unreadable),
-        Json::String(text) => enum_parse(text, names).ok_or(Unreadable),
-        _ => Err(Unreadable),
-    }
-}
-
-/// `Enum.TryParse(ignoreCase: true)`:
-/// - leading white space is skipped;
-/// - text that then starts with a digit or sign is one 32-bit integer with
-///   optional trailing white space and NULs; never comma-joined;
-/// - anything else is comma-separated names, each trimmed and matched without
-///   ASCII case, combined with OR; an empty or unknown name fails.
-fn enum_parse(text: &str, names: &[&str]) -> Option<i32> {
-    let text = text.trim_start();
-    let first = text.chars().next()?;
-    if first.is_ascii_digit() || first == '-' || first == '+' {
-        return text
-            .trim_end_matches('\0')
-            .trim_end_matches([' ', '\t', '\n', '\u{b}', '\u{c}', '\r'])
-            .parse()
-            .ok();
-    }
-    let mut value = 0;
-    for part in text.split(',') {
-        let part = part.trim();
-        let index = names
-            .iter()
-            .position(|name| name.eq_ignore_ascii_case(part))?;
-        value |= i32::try_from(index).ok()?;
-    }
-    Some(value)
 }
 
 #[cfg(test)]

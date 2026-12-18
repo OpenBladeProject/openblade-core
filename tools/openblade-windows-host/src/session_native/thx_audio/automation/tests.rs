@@ -694,6 +694,90 @@ fn the_preference_watch_reports_changes_and_failed_reads() {
     std::fs::remove_dir_all(&directory).unwrap();
 }
 
+/// What the controller's fresh read and a first watch poll report for a
+/// preference file holding `content` (`None` removes it).
+fn read_and_poll(path: &std::path::Path, content: Option<&[u8]>) -> (bool, Option<bool>) {
+    match content {
+        Some(content) => std::fs::write(path, content).unwrap(),
+        None => {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+    (
+        preference::read(path),
+        preference::Watch::default().poll(path),
+    )
+}
+
+fn preference_scratch(name: &str) -> std::path::PathBuf {
+    let directory = std::env::temp_dir().join(format!(
+        "openblade-thx-preference-{name}-{}",
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&directory);
+    std::fs::create_dir_all(&directory).unwrap();
+    directory
+}
+
+/// The controller binds the whole record (`LoadAsync`) and the watch only
+/// the input members (`PreferencesObserved`), as their managed reads do.
+#[test]
+fn a_member_that_does_not_bind_turns_the_preference_off_where_managed_does() {
+    let directory = preference_scratch("bind");
+    let path = directory.join("preferences.json");
+    for (content, expected) in [
+        (r#"{"thxAudioIntegrationEnabled":true}"#, (true, Some(true))),
+        (
+            r#"{"thxAudioIntegrationEnabled":true,"theme":"Purple"}"#,
+            (false, Some(true)),
+        ),
+        (
+            r#"{"thxAudioIntegrationEnabled":true,"notifications":{"x":1,"AppUpdatesEnabled":1}}"#,
+            (false, Some(true)),
+        ),
+        (
+            r#"{"thxAudioIntegrationEnabled":true,"snapTapEnabled":"yes"}"#,
+            (false, Some(false)),
+        ),
+        (
+            r#"{"thxAudioIntegrationEnabled":true,"specialKeyBindings":[null],"x":1}"#,
+            (true, Some(false)),
+        ),
+        (
+            r#"{"thxAudioIntegrationEnabled":true,"trayDashboard":{"schemaVersion":3,"controls":5}}"#,
+            (true, Some(true)),
+        ),
+    ] {
+        assert_eq!(
+            read_and_poll(&path, Some(content.as_bytes())),
+            expected,
+            "{content}"
+        );
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+}
+
+/// Every row of the shared preference vectors through the controller's read,
+/// which managed makes with `LoadAsync`, and the watch, which follows
+/// `SpecialKeyBindingSource.PreferencesObserved`: the observed integration,
+/// or off for a failed read.
+#[test]
+fn the_controller_and_the_watch_read_every_shared_vector_as_managed_does() {
+    let directory = preference_scratch("vectors");
+    let path = directory.join("preferences.json");
+    let mut differences = Vec::new();
+    for (row, content) in crate::session_native::ui_preferences::tests::rows() {
+        let observed = row["source"] == "read" && row["observedThx"] == true;
+        let expected = (row["thx"].as_bool().unwrap(), Some(observed));
+        let actual = read_and_poll(&path, content.as_deref());
+        if actual != expected {
+            differences.push(format!("{}: {expected:?}, read {actual:?}", row["case"]));
+        }
+    }
+    std::fs::remove_dir_all(&directory).unwrap();
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+}
+
 #[tokio::test]
 async fn a_destination_changed_during_an_uncertain_application_waits_for_an_explicit_read() {
     let coordinator = Coordinator::default();

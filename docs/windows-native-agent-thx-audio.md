@@ -354,10 +354,15 @@ order, pause and reset:
   newer notice arrived meanwhile. The preference file
   (`%LOCALAPPDATA%\OpenBlade\preferences.json`, `thxAudioIntegrationEnabled`)
   is read freshly before every request and polled every second for the
-  coordinator. A missing, unreadable, oversized or malformed file, or a
-  member that is not a JSON boolean, is off. Of repeated members the last
-  one counts, as managed reads them, and arrays or objects nested deeper
-  than managed's `MaxDepth` of 64 (counting the root object) are off.
+  coordinator. Both go through the shared preference read
+  (`session_native/ui_preferences`). The controller's read is managed
+  `UiPreferenceStore.LoadAsync`: any member of the whole `UiPreferences`
+  record that does not bind turns the integration off. The coordinator's
+  watch is managed `SpecialKeyBindingSource.PreferencesObserved`, which
+  binds only the `UiInputPreferences` members. A missing, unreadable,
+  oversized or malformed file, or a member that is not a JSON boolean, is
+  off in both. Of repeated members the last one counts, matched ignoring
+  ordinal case.
 - **Stop.** Stop, a lost Origin, a fatal endpoint error or a source failure
   (including a sources thread that ends without reporting one, as a panic
   does) ends the endpoint, waits for its started dispatch, then retires the
@@ -483,15 +488,9 @@ consumes `ready` or `canInstall`.
   .NET trims one. A failed activation that still returned an object
   releases it; managed leaves it to the service.
 - **Automation sources.** The automation reads only the camelCase status
-  members the Service writes. The preference read takes only
-  `thxAudioIntegrationEnabled`, and other members are not validated. Managed
-  falls back to its defaults, and so to off, when any member of the
-  preference record does not bind, at any depth: for example a wrong JSON
-  type, `null` or an undefined name for an enum such as `theme`, a number
-  out of range, a malformed date, or a lone surrogate in a known string such
-  as `customAccentColor`. The vectors pin five such cases. Full parity is
-  deferred to a shared fail-closed preference validator for THX, the
-  function row and special keys, which comes before cutover. The file is
+  members the Service writes. A preference date without an offset within
+  14 hours of either end of the `DateTime` range is malformed here; managed
+  converts it with the machine's time zone. The file is
   polled every second by length and write time instead of managed's
   directory watcher with its one-second fallback; the controller still reads
   it freshly before every request. The active input session also requires
@@ -628,6 +627,14 @@ Each vector file is recorded from the real managed code under
   `UiPreferenceStore.LoadAsync`, including repeated members, a non-boolean
   member before an enabled one, nesting at and past the depth limit,
   unknown members managed skips unread, and malformed other members.
+- `ui-preference-vectors.json` (`UiPreferenceNativeVectorTests`): more than
+  2,000 preference files through `UiPreferenceStore.LoadAsync` and the real
+  `SpecialKeyBindingSource`: every member path of the recorded schema with
+  each JSON kind and the values its type treats specially, and the grammar,
+  depth, byte order marks, names, surrogates, invalid UTF-8, future-dashboard
+  and size rows. The THX tests replay every row through the controller's
+  fresh read and the coordinator's watch, and the function-row and
+  special-keys tests through their readers.
 - `thx-application-profile-catalog.json`
   (`ThxAudioApplicationProfileCatalogNativeVectorTests`): every managed
   catalog row in ordinal order and `MaximumProfiles`. The Rust rows must equal

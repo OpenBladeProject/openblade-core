@@ -84,6 +84,14 @@ mod token;
 // The roles host their transports only in the non-test installed monitor.
 mod transport_thread;
 #[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-special-keys-v1",
+    feature = "agent-thx-audio-v1"
+))]
+// The preference readers of the THX integration, the function row and the
+// special keys bind preferences.json through one shared read.
+mod ui_preferences;
+#[cfg(any(
     openblade_display_write,
     feature = "agent-function-row-v1",
     feature = "agent-special-keys-v1",

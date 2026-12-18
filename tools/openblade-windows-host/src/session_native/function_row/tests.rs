@@ -1405,9 +1405,27 @@ fn the_preference_follows_the_managed_converter() {
         (br#"{"functionRowBackend":null}"#, Ok(None)),
         (br#"{"functionRowBackend":true}"#, Err(Unreadable)),
         (br#"{"functionRowBackend":[]}"#, Err(Unreadable)),
+        // Of members that differ only in case the last one stands.
         (
             br#"{"functionRowBackend":"WindowsHook","functionrowbackend":2}"#,
+            Ok(Some(RazerDriver)),
+        ),
+        // Every input member must bind, and only those.
+        (
+            br#"{"functionRowBackend":2,"snapTapEnabled":"yes"}"#,
             Err(Unreadable),
+        ),
+        (
+            br#"{"functionRowBackend":2,"specialKeyBindings":[{"slot":"M9"}]}"#,
+            Err(Unreadable),
+        ),
+        (
+            br#"{"functionRowBackend":2,"specialKeyBindings":[null]}"#,
+            Err(Unreadable),
+        ),
+        (
+            br#"{"functionRowBackend":2,"theme":"Purple","x":"\ud800"}"#,
+            Ok(Some(RazerDriver)),
         ),
         (
             b"\xEF\xBB\xBF{\"functionRowBackend\":2}",

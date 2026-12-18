@@ -203,8 +203,13 @@ The backend is the `functionRowBackend` member of
 `%LOCALAPPDATA%\OpenBlade\preferences.json`, read as managed
 `UiPreferenceStore.LoadInputPreferencesAsync` and
 `KeyboardInputBackendJsonConverter` read it: a missing file or member is
-WindowsHook, the file is bounded at 1 MiB and may start with a BOM, and members
-match case-insensitively. A string is read as `Enum.TryParse(ignoreCase: true)`
+WindowsHook, the file is bounded at 1 MiB and may start with a BOM, every
+`UiInputPreferences` member must bind, and members match ignoring ordinal case,
+the last of a repeated member standing. The shared preference read (`session_native/ui_preferences`) binds the file
+against the `UiPreferences` schema `UiPreferenceNativeSchemaTests` records
+from the managed serializer options, and `UiPreferenceNativeVectorTests` pins
+it to both managed reads over more than 2,000 files
+(`tests/data/ui-preference-vectors.json`). A string is read as `Enum.TryParse(ignoreCase: true)`
 reads it: leading white space is skipped, text starting with a digit or sign is
 one integer with optional trailing ASCII white space, and anything else is
 comma-joined names. A number must be a 32-bit integer. A failed read keeps the
@@ -213,9 +218,6 @@ managed:
 
 - Before the first successful read the backend is unknown, so no hook is
   installed. Managed starts at WindowsHook.
-- Other members are not validated.
-- Two members whose names differ only in case fail the read. Managed takes the
-  last one.
 - The file is polled every second by its length and write time. Managed also
   watches the directory.
 

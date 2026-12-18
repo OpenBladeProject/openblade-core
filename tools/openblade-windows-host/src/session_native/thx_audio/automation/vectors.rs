@@ -14,6 +14,7 @@ use super::{
     },
     *,
 };
+use crate::session_native::ui_preferences::Read;
 use serde_json::{Value, json};
 use std::{
     cell::{Cell, RefCell},
@@ -441,18 +442,9 @@ fn only_a_v4_host_observes_its_default_output() {
     );
 }
 
-/// Rows where managed falls back to its default preferences because another
-/// member of the record does not bind; the native read does not validate other
-/// members (see `preference`), so it reads these as enabled. They are examples,
-/// not every such case.
-const OTHER_MEMBERS_UNVALIDATED: [&str; 5] = [
-    "a malformed other member",
-    "an undefined enum name",
-    "a malformed date",
-    "a wrong-typed nested item",
-    "a wrong-typed nested list",
-];
-
+/// The controller's read, which managed makes with `LoadAsync`. The shared
+/// preference read replays its own, broader managed vectors for both reads
+/// (`ui_preferences`).
 #[test]
 fn the_managed_preference_reads_replay_alike() {
     let vectors = vectors();
@@ -467,15 +459,9 @@ fn the_managed_preference_reads_replay_alike() {
             bytes.extend_from_slice(content.replace("PAD", &"x".repeat(1024 * 1024)).as_bytes());
             bytes
         });
-        let managed = row["enabled"].as_bool().unwrap();
-        let unvalidated = OTHER_MEMBERS_UNVALIDATED.contains(&case);
-        assert!(
-            !(unvalidated && managed),
-            "{case}: managed no longer refuses it"
-        );
         assert_eq!(
-            preference::parse(content.as_deref()),
-            managed || unvalidated,
+            preference::parse(content.as_deref(), Read::Preferences),
+            row["enabled"].as_bool().unwrap(),
             "{case}"
         );
     }
