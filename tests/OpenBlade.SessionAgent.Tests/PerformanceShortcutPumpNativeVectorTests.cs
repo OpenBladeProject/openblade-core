@@ -8,10 +8,11 @@ namespace OpenBlade.SessionAgent.Tests;
 
 // The native Session Agent's performance-shortcut coalescing is pinned
 // against managed PerformanceShortcutTriggerPump. Each schedule runs on a
-// real pump with the vector's quiet period; every event is at least 120 ms
-// from any wake the pump can make, so the recorded sends do not depend on
-// timer jitter, even on a loaded runner. The schedules run at once to keep
-// the test short; each waits only on its own timers.
+// real pump with the vector's quiet period, on a virtual clock: time moves
+// only when the replay advances it, one due timer at a time, and the replay
+// waits for the pump's worker to block again before the next step. The
+// recorded sends therefore do not depend on timer jitter or runner load, and
+// the schedules cost no wall-clock time.
 // The Rust pump tests replay the same schedules on a scripted clock.
 public sealed class PerformanceShortcutPumpNativeVectorTests
 {
@@ -97,6 +98,7 @@ public sealed class PerformanceShortcutPumpNativeVectorTests
         var sent = new List<long>();
         var sync = new object();
         TaskCompletionSource? inFlight = null;
+        var clock = new ManualTimeProvider();
         var pump = new PerformanceShortcutTriggerPump(
             async (intent, cancellationToken) =>
             {
@@ -116,44 +118,87 @@ public sealed class PerformanceShortcutPumpNativeVectorTests
                     await release.Task.WaitAsync(cancellationToken);
                 }
             },
-            TimeSpan.FromMilliseconds(QuietPeriodMilliseconds));
-        Stopwatch clock = Stopwatch.StartNew();
+            TimeSpan.FromMilliseconds(QuietPeriodMilliseconds),
+            timeProvider: clock);
+        TimeSpan last = TimeSpan.Zero;
         foreach (string item in events)
         {
             string[] parts = item.Split(':');
-            int at = int.Parse(parts[0]);
-            TimeSpan wait = TimeSpan.FromMilliseconds(at) - clock.Elapsed;
-            if (wait > TimeSpan.Zero)
-            {
-                await Task.Delay(wait);
-            }
+            last = TimeSpan.FromMilliseconds(int.Parse(parts[0]));
+            await AdvanceToAsync(clock, pump, last);
 
             switch (parts[1])
             {
                 case "press":
+                    // Only a press that finds the worker idle wakes it. The wake
+                    // is handed over by a cancellable semaphore wait, whose task
+                    // completes late, so wait for the timer it starts instead.
+                    bool idle;
+                    lock (sync)
+                    {
+                        idle = clock.NextDue is null && inFlight is null;
+                    }
+
                     Assert.True(pump.TryEnqueue(new PerformanceShortcutIntent(
                         PerformanceShortcutSource.FunctionP, null, null, long.Parse(parts[2]))));
+                    while (idle && clock.NextDue is null)
+                    {
+                        await Task.Yield();
+                    }
+
                     break;
                 case "clear":
                     _ = pump.ClearPending();
                     break;
                 case "release":
+                    // The worker stays on the send's task until the send returns.
+                    Task? send = pump.AwaitedTask;
                     lock (sync)
                     {
                         inFlight?.TrySetResult();
                         inFlight = null;
                     }
 
+                    await WaitUntilBlockedAsync(pump, send);
                     break;
             }
         }
 
         // Long enough for any pending press to be taken.
-        await Task.Delay(TimeSpan.FromMilliseconds(3 * QuietPeriodMilliseconds));
+        await AdvanceToAsync(clock, pump, last + TimeSpan.FromMilliseconds(3 * QuietPeriodMilliseconds));
         await pump.DisposeAsync();
         lock (sync)
         {
             return new JsonArray(sent.Select(id => (JsonNode)id).ToArray());
+        }
+    }
+
+    // Moves the clock to target, stopping at each due timer so a timer the
+    // worker creates after a wake starts from that wake's time, as on a real
+    // clock, and lets the worker act on each before time moves on.
+    private static async Task AdvanceToAsync(
+        ManualTimeProvider clock,
+        PerformanceShortcutTriggerPump pump,
+        TimeSpan target)
+    {
+        while (clock.NextDue is { } due && due <= target)
+        {
+            clock.FireDueAt(due);
+            await WaitUntilBlockedAsync(pump, stale: null);
+        }
+
+        clock.Now = target;
+    }
+
+    // Waits until the worker is blocked on something other than stale: a
+    // fired timer, a released wake-up or a returned send leaves it runnable.
+    private static async Task WaitUntilBlockedAsync(PerformanceShortcutTriggerPump pump, Task? stale)
+    {
+        var watchdog = Stopwatch.StartNew();
+        while (pump.AwaitedTask is not { IsCompleted: false } blocked || blocked == stale)
+        {
+            Assert.True(watchdog.Elapsed < TimeSpan.FromSeconds(30), "the pump worker never blocked");
+            await Task.Yield();
         }
     }
 
@@ -183,5 +228,84 @@ public sealed class PerformanceShortcutPumpNativeVectorTests
         }
 
         return rows;
+    }
+
+    private sealed class ManualTimeProvider : TimeProvider
+    {
+        // Timers are created and disposed on the pump worker, read by the replay.
+        private readonly object sync = new();
+        private readonly List<ManualTimer> timers = [];
+
+        public TimeSpan Now { get; set; }
+
+        public TimeSpan? NextDue
+        {
+            get
+            {
+                lock (sync)
+                {
+                    return timers.Count == 0 ? null : timers.Min(timer => timer.Due);
+                }
+            }
+        }
+
+        public override ITimer CreateTimer(
+            TimerCallback callback,
+            object? state,
+            TimeSpan dueTime,
+            TimeSpan period)
+        {
+            Assert.Equal(Timeout.InfiniteTimeSpan, period);
+            var timer = new ManualTimer(this, callback, state, Now + dueTime);
+            lock (sync)
+            {
+                timers.Add(timer);
+            }
+
+            return timer;
+        }
+
+        public void FireDueAt(TimeSpan due)
+        {
+            Now = due;
+            ManualTimer[] fired;
+            lock (sync)
+            {
+                fired = timers.Where(timer => timer.Due <= due).ToArray();
+            }
+
+            foreach (ManualTimer timer in fired)
+            {
+                timer.Dispose();
+                timer.Fire();
+            }
+        }
+
+        private sealed class ManualTimer(
+            ManualTimeProvider owner,
+            TimerCallback callback,
+            object? state,
+            TimeSpan due) : ITimer
+        {
+            public TimeSpan Due { get; } = due;
+
+            public void Fire() => callback(state);
+
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+
+            public void Dispose()
+            {
+                lock (owner.sync)
+                {
+                    owner.timers.Remove(this);
+                }
+            }
+
+            public ValueTask DisposeAsync()
+            {
+                Dispose();
+                return ValueTask.CompletedTask;
+            }
+        }
     }
 }
