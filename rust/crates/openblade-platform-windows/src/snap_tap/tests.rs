@@ -26,7 +26,7 @@ fn ownership() -> OwnershipAdmission<fn() -> bool> {
 }
 
 fn start() -> SnapTap {
-    SnapTap::start(0, &admission(), Some(31), false, ownership())
+    SnapTap::start(admission().rejection(), Some(31), false, ownership(), || 0)
         .unwrap()
         .unwrap()
 }
@@ -384,44 +384,44 @@ fn exact_admission_expiry_and_ownership_gates() {
         ),
     ] {
         assert_eq!(
-            SnapTap::start(0, &snapshot, Some(31), false, ownership()).err(),
+            SnapTap::start(snapshot.rejection(), Some(31), false, ownership(), || 0).err(),
             Some(reason)
         );
     }
     assert_eq!(
-        SnapTap::start(0, &admission(), Some(32), false, ownership()).err(),
+        SnapTap::start(admission().rejection(), Some(32), false, ownership(), || 0).err(),
         Some(Reason::KeyboardSpeedUnavailable)
     );
     assert_eq!(
         SnapTap::start(
-            0,
-            &admission(),
+            admission().rejection(),
             Some(31),
             false,
             OwnershipAdmission {
                 driver_marker_clear: false,
                 ..ownership()
-            }
+            },
+            || 0
         )
         .err(),
         Some(Reason::DriverOwnershipRecoveryRequired)
     );
     assert_eq!(
         SnapTap::start(
-            0,
-            &admission(),
+            admission().rejection(),
             Some(31),
             false,
             OwnershipAdmission {
                 driver_marker_clear: true,
                 acquire_windows_marker: || false,
-            }
+            },
+            || 0
         )
         .err(),
         Some(Reason::WindowsOwnershipRecoveryRequired)
     );
     assert!(
-        SnapTap::start(0, &admission(), Some(31), true, ownership())
+        SnapTap::start(admission().rejection(), Some(31), true, ownership(), || 0)
             .unwrap()
             .is_none()
     );
@@ -501,8 +501,7 @@ fn the_windows_marker_is_acquired_only_after_every_other_gate() {
     let acquired = std::cell::Cell::new(0);
     let attempt = |driver_clear, snapshot: &Admission<'_>, speed, stop| {
         SnapTap::start(
-            0,
-            snapshot,
+            snapshot.rejection(),
             speed,
             stop,
             OwnershipAdmission {
@@ -512,6 +511,7 @@ fn the_windows_marker_is_acquired_only_after_every_other_gate() {
                     true
                 },
             },
+            || 0,
         )
         .map(|state| state.is_some())
     };

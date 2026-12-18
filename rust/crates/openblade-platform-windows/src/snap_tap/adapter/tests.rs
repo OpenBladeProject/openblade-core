@@ -56,6 +56,8 @@ struct State {
     events: Vec<Event>,
     publisher_failed: bool,
     published: Vec<(Status, Option<Failure>)>,
+    /// Time the marker acquisition takes.
+    marker_delay: u64,
 }
 
 impl Default for State {
@@ -73,6 +75,7 @@ impl Default for State {
             events: Vec::new(),
             publisher_failed: false,
             published: Vec::new(),
+            marker_delay: 0,
         }
     }
 }
@@ -289,7 +292,11 @@ fn run_state(
         },
         OwnershipAdmission {
             driver_marker_clear: true,
-            acquire_windows_marker: || true,
+            acquire_windows_marker: || {
+                let mut state = fake.0.borrow_mut();
+                state.at += state.marker_delay;
+                true
+            },
         },
     );
     (result, Rc::try_unwrap(fake.0).ok().unwrap().into_inner())
@@ -661,4 +668,19 @@ fn status_follows_each_message_and_a_failed_write_ends_the_run() {
         [(Status::WaitingForRelease, None), (Status::Failed, failure)]
     );
     assert!(!state.events.contains(&Event::Forward(0x1e, 0, 0x100)));
+}
+
+/// Managed starts the admission's age when its input loop exists, after the
+/// marker: a slow marker write cannot expire the first edge.
+#[test]
+fn the_admission_age_starts_once_the_marker_is_held() {
+    let (result, events) = run_fake(
+        State {
+            marker_delay: 6_000_000,
+            ..State::default()
+        },
+        [key(0x1e, 0x100), Step::Quit],
+    );
+    assert!(result.unwrap().unwrap().clean());
+    assert_eq!(&events[2..3], [Event::Forward(0x1e, 0, 0x100)]);
 }

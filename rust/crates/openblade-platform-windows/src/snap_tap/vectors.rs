@@ -37,7 +37,7 @@ fn start(speed: u32) -> SnapTap {
         driver_marker_clear: true,
         acquire_windows_marker: || true,
     };
-    let mut state = SnapTap::start(0, &admission(), Some(speed), false, ownership)
+    let mut state = SnapTap::start(admission().rejection(), Some(speed), false, ownership, || 0)
         .unwrap()
         .unwrap();
     state.reconcile(TARGET, true, true);

@@ -228,18 +228,21 @@ pub struct SnapTap {
 }
 
 impl SnapTap {
-    /// Startup is driven by synthetic observations. None means canceled before arming.
+    /// Startup is driven by synthetic observations. None means canceled before
+    /// arming. `rejection` is the start snapshot's `Admission::rejection`.
+    /// The admission's age starts at `armed_at`, read once the marker is held,
+    /// as managed constructs its input loop after creating the marker.
     pub fn start(
-        at: u64,
-        admission: &Admission<'_>,
+        rejection: Option<Reason>,
         keyboard_speed: Option<u32>,
         stop_requested: bool,
         ownership: OwnershipAdmission<impl FnOnce() -> bool>,
+        armed_at: impl FnOnce() -> u64,
     ) -> Result<Option<Self>, Reason> {
         if !ownership.driver_marker_clear {
             return Err(Reason::DriverOwnershipRecoveryRequired);
         }
-        if let Some(reason) = admission.rejection() {
+        if let Some(reason) = rejection {
             return Err(reason);
         }
         let speed = keyboard_speed
@@ -253,7 +256,7 @@ impl SnapTap {
         }
         Ok(Some(Self {
             target: Context::default(),
-            checked_at: at,
+            checked_at: armed_at(),
             cadence: repeat_cadence(speed),
             older: None,
             newer: None,

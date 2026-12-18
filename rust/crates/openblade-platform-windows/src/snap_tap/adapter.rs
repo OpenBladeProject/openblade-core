@@ -172,15 +172,12 @@ fn run<I: Input, M: Messages>(
     ownership: OwnershipAdmission<impl FnOnce() -> bool>,
 ) -> Result<Option<Retirement>, Reason> {
     let mut input = input;
-    let observation = input.observe();
     let speed = input.keyboard_speed();
-    let Some(state) = SnapTap::start(
-        observation.at,
-        &input.admission(),
-        speed,
-        observation.stop_requested,
-        ownership,
-    )?
+    let rejection = input.admission().rejection();
+    let stop_requested = input.stop_requested();
+    let Some(state) = SnapTap::start(rejection, speed, stop_requested, ownership, || {
+        input.observe().at
+    })?
     else {
         return Ok(None);
     };
