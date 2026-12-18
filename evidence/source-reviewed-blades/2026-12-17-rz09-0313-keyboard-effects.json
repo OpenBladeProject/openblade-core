@@ -1,0 +1,169 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-17",
+  "trackingIssue": "https://github.com/OpenBladeProject/openblade-core/issues/1081",
+  "model": {
+    "modelNumber": "RZ09-0313",
+    "productName": "Blade 15 Advanced Model - Late 2019",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "024B"
+    },
+    "vendorProductId": 587
+  },
+  "sourceHandling": "Static vendor sources and pinned upstream sources were read as inert data. No vendor code, driver or installer was executed. Hashes are of the original served bytes.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js",
+      "sha256": "2e5b0655443d22022a1a5c846ff4b0fa0e8a8f3013b62e8b6f0cb95431d91070",
+      "finding": "Product 587's own effect catalog: QUICK_EFFECTS includes Breathing, Spectrum, Static and Wave; LOGO_EFFECTS is Static, Breathing and Off; the device config declares WAVE_DIRECTION \"LeftRight\", category SYSTEM and claimInterface 2."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+      "sha256": "d1e72517062db2fd408a7e8e2b6a3ff0f8fd29df7af31b531f61aaf1970b285a",
+      "finding": "Product 587's shared quick-effect settings and Wave direction flags; lighting and effect lines are an identical normalized multiset to reviewed product 633."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25.3f6122e4198db2aa2c78.js",
+      "sha256": "e9d7eee99e20994ed8216887ae6be2c72ca738ea1bb915b6faceba79648638b3",
+      "finding": "Effect encoder builds the 03/0A arguments from its effect enum (Off 0, Wave 1, Afterglow 2, Breathing 3, SpectrumCycling 4, CustomFrame 5, Static 6): Off [0]; Wave [1,dir]; Breathing random [3,3], single [3,1,R,G,B], dual [3,2,R1,G1,B1,R2,G2,B2]; Spectrum [4]; Static [6,R,G,B]. It also has Afterglow/Reactive [2,...] and CustomFrame [5,0].",
+      "excerpts": [
+        {
+          "utf8Offset": 39295,
+          "text": "const r={Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6"
+        },
+        {
+          "utf8Offset": 26260,
+          "text": "case r.UE.Breathing:switch(m[1]=e,e){case 1:s=5"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrix.995c8aa6f51ef945c621.js",
+      "sha256": "132d3e6c7a1350f2c0fa864ec7b4d474b718edb9a1e1afd69c16feb8afb1b8fe",
+      "finding": "Legacy effect selection, argument mapping and payload lengths, identical to product 633's module except build identifiers."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrixBlade.eec0b14e04fe602ee0c5.js",
+      "sha256": "7c13d26ede6cc1f3ce112a8e9a5c0f41d8495dd4a4fc34764007b4ad4cbb733c",
+      "finding": "Product 587 Blade LED module: brightness and logo setters, and no matrix effect getter, so Synapse keeps the effect as its own saved state."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_587_0.json",
+      "sha256": "71b63de8bf7e59d5695d50cd9b61e273982b0cbb2e0e70d9432172a7f6f57081",
+      "finding": "Wired lighting-engine interface selection: rzDeviceConfig claimInterface 2 with rzDevice25LedMatrixSkipSetEffect, identical to the pinned product 633 manifest."
+    }
+  ],
+  "productExcerpts": [
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 144812,
+      "utf8Offset": 144812,
+      "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+    },
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 146333,
+      "utf8Offset": 146333,
+      "text": "O=[{name:n.Rb7,id:r.AoV.Ambient_Effect}",
+      "note": "QUICK_EFFECTS: the same twelve entries as products 630 and 633, including Breathing, Spectrum, Static and Wave."
+    },
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 149094,
+      "utf8Offset": 149094,
+      "text": "C=[{name:n.DU0,id:r.AoV.Static_Effect}",
+      "note": "LOGO_EFFECTS: Static, Breathing and Off, as for products 630 and 633."
+    },
+    {
+      "file": "DeviceManifest_587_0.json",
+      "path": "rzDeviceConfig",
+      "text": "{\"claimInterface\":2,\"rzDeviceName\":\"rzDevice25LedMatrixSkipSetEffect\"}",
+      "note": "Identical rzDeviceConfig to the pinned product 633 manifest (SHA-256 C7B13C465AD75280370883AEE7CDDDEE3120F55A6211D44BE9F7052363C4550E), including retry and sleep fields. The manifests differ in identity, name translations, SKU edition list, LED geometry and artwork."
+    }
+  ],
+  "equivalence": "The rzDevice25 and rzDevice25LedMatrix modules are normalized-identical to the pinned product 633 modules, and the 6737 lighting and effect lines are an identical normalized multiset (2026-12-17-rz09-0313.json, equivalenceTo633). The product 630 and 633 reviews (2026-12-02-rz09-0409-keyboard-effects.json, 2026-12-05-rz09-0406-keyboard-effects.json) established the payloads below from those modules; this record applies them to product 587 only through its own pinned catalog, interface selection and modules.",
+  "firmwareSources": "Razer publishes no keyboard MCU updater for RZ09-0313. The BIOS and EC review is recorded separately (2026-12-17-rz09-0313-bios-firmware.json); without an exact keyboard MCU image, these effects rest on the exact Synapse 587 sources and the 0F MCU lighting path stays unadmitted.",
+  "upstreamSources": [
+    {
+      "project": "OpenRazer",
+      "commit": "d2ef6275b0a4b8accc30df10993dd0c2ed7f26dd",
+      "files": [
+        {
+          "path": "driver/razerkbd_driver.c",
+          "sha256": "8ae2752a99d5fa20aa6c6f5df6bf01c7b6c91cdb606383304a34ebf1f862d78b",
+          "finding": "USB_DEVICE_ID_RAZER_BLADE_ADV_LATE_2019 (0x024B) takes the standard-matrix branch (transaction 0xFF) for none/wave/spectrum/reactive/static/breath/custom and probe creates wave, spectrum, none, reactive, breath, static, custom, custom_frame and logo_led_state. Added 2024-04-06 (7f9a2b2, v3.8.0) after owner confirmations in issue #1727/PR #1737; starlight group ignores its arguments and always sends green single, so starlight is degenerate upstream and not admitted."
+        },
+        {
+          "path": "driver/razerchromacommon.c",
+          "sha256": "1a0c9be75e82f1bf09d19f10aa3df17387e56813a2dfc443314da241f7dbbe64",
+          "finding": "Standard matrix builders send 03/0A with the same argument layouts as the Synapse 587 encoder; custom rows are 03/0B data_size 0x46 [FF,row,start,stop,RGB...]."
+        },
+        {
+          "path": "daemon/openrazer_daemon/hardware/keyboards.py",
+          "sha256": "d192b7cc09a63d18c4720c52237592c3c05223fb56f386b1ac03902c0a079683",
+          "finding": "RazerBladeAdvancedLate2019 (L1825) HAS_MATRIX with MATRIX_DIMS [6,16]; methods include wave, static, spectrum, reactive, none, breath random/single/dual, custom, key row, logo; no game/macro mode, no effect getter."
+        }
+      ]
+    },
+    {
+      "project": "OpenRGB",
+      "commit": "0589517e2ba87a13c3c9453810637b020156da53",
+      "finding": "Controllers/RazerController/RazerDevices.h (sha256 d4f49800191562937199eab7e476970eccca8ca727a23a36fd6abcf9b6547282) has no 0x024B entry; OpenRGB reaches this model only through OpenRazer. No native-controller evidence is claimed."
+    },
+    {
+      "project": "Polychromatic",
+      "commit": "9baaec5e5e210955e0cdc332b26b52e04146fe06",
+      "finding": "data/devices/openrazer.json lists Blade Advanced (Late 2019) matrix 16,6 since OpenRazer 3.8.0; capabilities are discovered from OpenRazer at runtime, no independent definitions."
+    },
+    {
+      "project": "RazerGenie/libopenrazer/Linux kernel hid-razer",
+      "finding": "No 024B definition; frontends/wrappers over OpenRazer or BlackWidow-only kernel driver."
+    },
+    {
+      "project": "razer-laptop-control lineage",
+      "finding": "Original rnd-ash (016b3fe), no-dkms (813c937), RazerControl WebHID (8b5a895) and razer-ctl forks do not list 024B. encomjp/razer-control-revived (1a34135) adds 024B in a bulk untested table transcription (logo+creator_mode, fan 3500-5300, no charge-limit feature); sqmagellan/razer-ctl (b2b2586) transcribes the same fan range as explicitly not tested. Neither admits charge limits, Maximum Fans, Creator/Silent presets or fan tachometer for 024B; Synapse 587 remains the thermal authority."
+    }
+  ],
+  "admitted": {
+    "effects": [
+      "Off",
+      "Static",
+      "Breathing",
+      "Spectrum",
+      "Wave"
+    ],
+    "breathingColorModes": [
+      "Random",
+      "Single",
+      "Dual"
+    ],
+    "waveDirections": [
+      "Leftward (1)",
+      "Rightward (2)"
+    ],
+    "command": "03/0A, LED 5 is implied by the matrix setter; variable reply, no echo required.",
+    "state": "The effect is OpenBlade intent and is never reported as a confirmed readback. Brightness (03/83 readback, 03/03 set) and logo keep their own readback.",
+    "order": "A visible effect applies its brightness first. Off, or a lit effect leaving zero brightness, is sent while the keyboard is dark.",
+    "uncertainSubmission": "Stops further writes and reports the write as indeterminate. It is never replayed."
+  },
+  "notAdmitted": [
+    {
+      "feature": "Host-drawn effects and custom frames (03/0B)",
+      "reason": "Geometry 6x16 and activation (03/0A effect 5, arg 0) are pinned upstream, but there is no effect getter, so there is no baseline to restore after host frames end; same boundary as RZ09-0370. Needs exact-model MCU review or a maintainer restoration policy change."
+    },
+    {
+      "feature": "Reactive, Ripple and Starlight",
+      "reason": "Reactive/Ripple need an exact input-to-light map; OpenRazer starlight for 024B ignores colour/speed and always sends green single. Not part of the admitted built-in set for this backend."
+    },
+    {
+      "feature": "Charge limits, Maximum Fans, Creator/Silent/Gaming presets, fan tachometer",
+      "reason": "Absent from Synapse 587; laptop-control lineage either omits 024B or transcribes it untested, with charge limit gated off. Class-07 echo-without-action is documented on a neighbouring 2020 model, so upstream tables cannot admit these."
+    },
+    {
+      "feature": "Firmware function-key toggle / Function Key Primary / SnapTap",
+      "reason": "No fn_toggle in OpenRazer for 024B and no functionLighting in Synapse 587; host path needs the reviewed 024B Razer-driver keyboard profile (rule 6), which does not exist."
+    }
+  ]
+}

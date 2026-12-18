@@ -682,6 +682,9 @@ fn only_the_exact_target_model_reads_the_devices() {
     assert_eq!(catalog_model("RZ09-0581x").unwrap(), Some("RZ09-0581"));
     assert_eq!(catalog_model("RZ09-0528").unwrap(), Some("RZ09-0528"));
     assert_eq!(catalog_model("RZ09-9999").unwrap(), None);
+    // A distinct product's SKU that shares a model's number names no model.
+    assert_eq!(catalog_model(" rz09-03135 ").unwrap(), None);
+    assert_eq!(catalog_model("RZ09-03138").unwrap(), Some("RZ09-0313"));
 }
 
 /// The capture stops reading once the host stops listening.

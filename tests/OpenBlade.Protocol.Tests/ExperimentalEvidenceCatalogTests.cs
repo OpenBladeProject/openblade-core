@@ -190,7 +190,8 @@ public sealed class ExperimentalEvidenceCatalogTests
                 {
                     // No such model has a keyboard MCU image; each effect review is
                     // its own local record plus that exact product's Synapse sources.
-                    // Only RZ09-0370's review adds pinned OpenRazer and OpenRGB.
+                    // RZ09-0370's review adds pinned OpenRazer and OpenRGB;
+                    // RZ09-0313's adds pinned OpenRazer.
                     (string basis, string record, string synapseProduct) = model.ProductId switch
                     {
                         0x0270 => ("SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
@@ -199,6 +200,8 @@ public sealed class ExperimentalEvidenceCatalogTests
                             "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", "630"),
                         0x0279 => ("SynapseSourceBackedWithoutPhysicalValidation",
                             "evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", "633"),
+                        0x024B => ("SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
+                            "evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json", "587"),
                         _ => throw new Xunit.Sdk.XunitException($"Unexpected intent-only effect model {model.ModelNumber}."),
                     };
                     Assert.Equal(basis, feature.Basis);

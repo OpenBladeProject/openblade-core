@@ -10,6 +10,7 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x0245, true },
         { 0x0246, false },
         { 0x024C, true },
+        { 0x024B, true },
         { 0x0253, true },
         { 0x0268, false },
         { 0x026F, false },
@@ -27,8 +28,8 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.True(capabilities.SupportsIndependentLightingControls);
         Assert.True(capabilities.SupportsKeyboardBrightness);
         Assert.Equal(hasLogo ? 3 : 0, capabilities.LogoLightingModes.Count);
-        Assert.Equal(product is 0x0245 or 0x0270 or 0x0276 or 0x0279, capabilities.LightingEffects.Count > 0);
-        Assert.Equal(product is 0x0270 or 0x0276 or 0x0279, capabilities.KeyboardEffectReadbackUnavailable);
+        Assert.Equal(product is 0x0245 or 0x024B or 0x0270 or 0x0276 or 0x0279, capabilities.LightingEffects.Count > 0);
+        Assert.Equal(product is 0x024B or 0x0270 or 0x0276 or 0x0279, capabilities.KeyboardEffectReadbackUnavailable);
         Assert.NotEmpty(capabilities.ObservedLightingEffects);
         Assert.Equal(product == 0x0245, capabilities.SupportsUniformLightingFrames);
         Assert.Null(capabilities.KeyboardLightingLayoutId);
@@ -69,7 +70,7 @@ public sealed partial class SourceReviewedBladeModelTests
             && command.CommandId is 3 or 0x83));
         Assert.Single(session.Commands, command => command.CommandId == 3);
         Assert.Null(await port.ReadStateAsync(default));
-        if (product is not (0x0245 or 0x0270 or 0x0276 or 0x0279))
+        if (product is not (0x0245 or 0x024B or 0x0270 or 0x0276 or 0x0279))
         {
             await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetLightingAsync(
                 LightingSettingsFactory.SpectrumCycling(73), default));

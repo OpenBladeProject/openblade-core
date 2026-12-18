@@ -35,6 +35,8 @@ const INVENTORY: &str = include_str!(
 struct Inventory<'a> {
     schema_version: u8,
     #[serde(borrow)]
+    distinct_product_sku_prefixes: Vec<&'a str>,
+    #[serde(borrow)]
     models: Vec<Model<'a>>,
 }
 
@@ -54,7 +56,11 @@ impl Inventory<'_> {
         let inventory: Self = serde_json::from_str(INVENTORY)?;
         let mut names = HashSet::new();
         let mut numbers = HashSet::new();
-        let valid = inventory.schema_version == 2
+        let valid = inventory.schema_version == 3
+            && inventory
+                .distinct_product_sku_prefixes
+                .iter()
+                .all(|prefix| !prefix.is_empty())
             && !inventory.models.is_empty()
             && inventory.models.iter().all(|model| {
                 names.insert(model.windows_registry_product_name)
@@ -99,19 +105,30 @@ impl Model<'_> {
 }
 
 /// Managed `RazerBladeModelCatalog.Find`: the catalog model number that the
-/// trimmed `text` starts with, ignoring ASCII case. The catalog is the model
-/// inventory; an invalid inventory is an error rather than an unknown model.
+/// trimmed `text` starts with, ignoring ASCII case, unless it starts with a
+/// distinct product SKU prefix, a different product that shares a model's
+/// number. The catalog is the model inventory; an invalid inventory is an
+/// error rather than an unknown model.
 #[allow(dead_code)] // The standalone discovery binary does not look a model up by text.
 pub(crate) fn catalog_model(text: &str) -> io::Result<Option<&'static str>> {
     let text = text.trim();
-    Ok(Inventory::load()?
+    let starts_with = |prefix: &str| {
+        text.get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    };
+    let inventory = Inventory::load()?;
+    if inventory
+        .distinct_product_sku_prefixes
+        .iter()
+        .any(|prefix| starts_with(prefix))
+    {
+        return Ok(None);
+    }
+    Ok(inventory
         .models
         .into_iter()
         .map(|model| model.model_number)
-        .find(|number| {
-            text.get(..number.len())
-                .is_some_and(|prefix| prefix.eq_ignore_ascii_case(number))
-        }))
+        .find(|number| starts_with(number)))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
