@@ -135,8 +135,9 @@
     "functionRow": "Default Fn layer: SynapseDefaultFnLayerCatalog Legacy (F1-F12, arrows), recorded in 2026-12-13-synapse-default-fn-layer.json.",
     "hostManagedGamingMode": {
       "admitted": true,
-      "basis": "Same bar as RZ09-0484 (product 672): the exact product declares Gaming Mode profile defaults and Synapse applies it as a host policy, while the firmware Gaming Mode setter is gated off.",
+      "basis": "Same bar as RZ09-0484 (product 672): the exact product declares Gaming Mode profile defaults and its own middleware has a host mapping generator, while every firmware-writing Gaming Mode branch is closed for product 587.",
       "result": "OpenBlade reuses its existing opt-in host Windows-key and Alt+Tab policy. No firmware Gaming Mode command or readback is admitted.",
+      "closedFirmwareBranches": "taskRunnerSetGameMode has three device-writing branches: setGameModeState behind functionLighting.config.gamingMode, setLedState(GameModeLED) behind deviceUI gameMode.hasGameModeLED, and setDeviceGameModeSelection behind DeviceInfo.OBMSpecs.supportedFeature.gameModeSelection. Product 587's runtimeData has no functionLighting, its deviceUI config has no gameMode, and no 587 file declares OBMSpecs or supportedFeature (main has no obm field), so all three stay closed.",
       "excerpts": [
         {
           "url": "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js",
@@ -146,6 +147,60 @@
           "utf8Start": 150198,
           "utf8EndExclusive": 150281,
           "text": "gamingMode:{state:0,isWindowsKeyDisabled:!1,isAltTabDisabled:!1,isAltF4Disabled:!1}"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "Module 9825 exports the host Gaming Mode mapping generator as Cp",
+          "utf16Start": 409522,
+          "utf16EndExclusive": 409553,
+          "utf8Start": 410406,
+          "utf8EndExclusive": 410437,
+          "text": "t.Cp=n.getKeyMappingForGameMode"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "getKeyMappingForGameMode sets the active profile's app-engine gamemode flag and builds its keyboard mappings when Gaming Mode is on",
+          "utf16Start": 433895,
+          "utf16EndExclusive": 434023,
+          "utf8Start": 434779,
+          "utf8EndExclusive": 434907,
+          "text": "if(d>0&&(yield T(d,t))){s.appEngine.gamemode=!0,r.defaultMappings.appEngine.mappings||(r.defaultMappings.appEngine.mappings=[]);"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "Key-property changes pass the device data through Cp (R = module 9825) and hand the result to the mapping engine",
+          "utf16Start": 1715269,
+          "utf16EndExclusive": 1715453,
+          "utf8Start": 1716265,
+          "utf8EndExclusive": 1716449,
+          "text": "const s=yield(0,R.Cp)(e,u.A),l=yield(0,Mc.c)(e);(null===(A=null==a?void 0:a.snapTap)||void 0===A?void 0:A.isEnabled)&&(s.profiles=l.profiles),yield(0,r.mappingEngineSetLocalStorage)(s)"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "The macro-recording key-property path does the same",
+          "utf16Start": 1716849,
+          "utf16EndExclusive": 1716920,
+          "utf8Start": 1717845,
+          "utf8EndExclusive": 1717916,
+          "text": "const a=yield(0,R.Cp)(e,u.A);yield(0,r.mappingEngineSetLocalStorage)(a)"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "The typing-mode quick toggle regenerates Gaming Mode mappings while Gaming Mode is on",
+          "utf16Start": 1738702,
+          "utf16EndExclusive": 1738797,
+          "utf8Start": 1739698,
+          "utf8EndExclusive": 1739793,
+          "text": "(null===(l=null==g?void 0:g.gamingMode)||void 0===l?void 0:l.state)>0&&(t=yield(0,R.Cp)(t,u.A))"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "The legacy Gaming Mode model (logged as [GM] applyLegacyGameModeModel) copies Gaming Mode into every profile and sets its app-engine gamemode flag",
+          "utf16Start": 1705007,
+          "utf16EndExclusive": 1705206,
+          "utf8Start": 1706003,
+          "utf8EndExclusive": 1706202,
+          "text": "for(const t of e.profiles)t.gamingMode=o,t.appEngine||(t.appEngine={hash:\"\",mappings:[],gamemode:!1},n.appEngine.gamemode=!!o.state,n.appEngine.hash=(0,P.Zd)(n.appEngine)),s&&(t.appEngine.gamemode=s)"
         },
         {
           "url": "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js",
@@ -166,22 +221,40 @@
           "text": "const i=E.A.getFeatureParam(\"functionLighting\",\"config\");if(null==i?void 0:i.gamingMode){"
         },
         {
-          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
-          "claim": "The same task always publishes the Gaming Mode policy to the host",
-          "utf16Start": 1892617,
-          "utf16EndExclusive": 1892673,
-          "utf8Start": 1893613,
-          "utf8EndExclusive": 1893669,
-          "text": "(0,f.QY)({type:\"GAME_MODE_INFO\",payload:{gamingMode:D}})"
+          "url": "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js",
+          "claim": "Product 587's deviceUI config has no gameMode entry, so the hasGameModeLED branch stays closed",
+          "utf16Start": 155700,
+          "utf16EndExclusive": 155841,
+          "utf8Start": 155700,
+          "utf8EndExclusive": 155841,
+          "text": "d={brightness:{hasTwoMode:!0},performance:{hasPerformanceMode:!0,hasFanSpeed:!0},notification:{hasCustomFooter:!0},power:{hasSystemPower:!0}}"
         },
         {
-          "url": "https://apps.razer.com/synapse/products/587/ui/static/js/main.ae21ac62.js",
-          "claim": "SYSTEM Gaming Mode changes build a host key policy: Windows always, Alt+Tab and Alt+F4 from the profile",
-          "utf16Start": 489688,
-          "utf16EndExclusive": 489833,
-          "utf8Start": 489990,
-          "utf8EndExclusive": 490135,
-          "text": "T={Enabled:0!==E.state,ApplyInGameOnly:E.enableInGame,DisabledKeys:{Windows:!0,CopilotMenu:!0,AltTab:E.isAltTabDisabled,AltF4:E.isAltF4Disabled}}"
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "The same task writes the Gaming Mode LED only when deviceUI gameMode.hasGameModeLED is set (Ce is deviceUI gameMode in module 34737)",
+          "utf16Start": 1890632,
+          "utf16EndExclusive": 1890746,
+          "utf8Start": 1891628,
+          "utf8EndExclusive": 1891742,
+          "text": "if(null==Ce?void 0:Ce.hasGameModeLED){const i=0,n=r.h_p.GameModeLED,o=yield T(e.state);yield t.setLedState(i,n,o)}"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "It writes the onboard-memory Game Mode selection only when DeviceInfo.OBMSpecs.supportedFeature.gameModeSelection is set",
+          "utf16Start": 1890872,
+          "utf16EndExclusive": 1891031,
+          "utf8Start": 1891868,
+          "utf8EndExclusive": 1892027,
+          "text": "if(null===(g=null===(d=null===(u=c.A.DeviceInfo)||void 0===u?void 0:u.OBMSpecs)||void 0===d?void 0:d.supportedFeature)||void 0===g?void 0:g.gameModeSelection){"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+          "claim": "The OBM branch's device write",
+          "utf16Start": 1892426,
+          "utf16EndExclusive": 1892540,
+          "utf8Start": 1893422,
+          "utf8EndExclusive": 1893536,
+          "text": "yield t.setDeviceGameModeSelection(e,A),console.log(`[taskRunnerSetGameMode] GameModeSelection set for slot ${e}`)"
         },
         {
           "url": "https://apps.razer.com/synapse/products/587/ui/static/js/main.ae21ac62.js",
@@ -206,7 +279,7 @@
     "Nothing in BIOS 1.05 contradicts or restricts the admitted Synapse 587 controls, and no BIOS- or EC-version prerequisite is published or embedded."
   ],
   "physicalValidation": "Pending on the owner's unit: preset change and restoration, fan handback, lighting, Fn layer, Gaming Mode and lifecycle behavior.",
-  "excludedFeatureAudit": "Charge limits, HyperBoost, Maximum Fans, Silent/Turbo/Gaming/Creator presets, SnapTap and THX have no exact-model declaration in the pinned 587 sources. Custom declares 4000-5300 RPM, but product 587 does not set customModeSupportsMoreThanAuto, so Synapse forces Auto in Custom. Per-key host frames have no effect getter to restore after frames end. BladeDLL GPU overclocking is unreachable (no Gaming preset or NVIDIA overclock UI flag). Reopening any of these needs new exact-model vendor sources or a rule-6 driver review.",
+  "excludedFeatureAudit": "Charge limits, HyperBoost, Maximum Fans, Silent/Turbo/Gaming/Creator presets and THX have no exact-model declaration in the pinned 587 sources (runtimeData has no THX flag). SnapTap is declared: the 587 default profile has a snapTap entry (mw main utf8 150282, between gamingMode and functionKeyPrimary) and the UI renders the SnapTap widget BS (defined at UI main utf8 6244641, rendered at utf8 6254118 after the Gaming Mode panel). It stays not established because no reviewed 024B Razer keyboard-driver profile or installation recipe exists (architecture rule 6; see 2026-12-17-rz09-0313-keyboard-effects.json). Custom declares 4000-5300 RPM, but product 587 does not set customModeSupportsMoreThanAuto, so Synapse forces Auto in Custom. Per-key host frames have no effect getter to restore after frames end. The 587 Wattage module's setOverClockingMode (rzDevice25LedMatrixBladeWattage utf8 944) calls native BladeDLL SetGPUValue with zeros on Balanced and, under Electron, on Custom High/Extreme; nonzero values need the Gaming preset, which 587 does not offer. OpenBlade does not replicate this call, as for 0x0245. Reopening any of these needs new exact-model vendor sources or a rule-6 driver review.",
   "upstreamMining": "Corroboration only; product 587's own sources are the basis. OpenRazer d2ef6275 puts 024B in the standard-matrix branch (6x16; wave, static, spectrum, reactive, breath, custom and logo; starlight degenerate; no game, macro, fan or charge controls), matching the Synapse 587 encoder. OpenRGB's native controller has no 024B entry; Polychromatic, RazerGenie, libopenrazer and kernel hid-razer add nothing. The razer-laptop-control lineage omits 024B or transcribes it untested with charge limits gated off, admitting nothing further. See 2026-12-17-rz09-0313-keyboard-effects.json.",
   "normalization": "Level 1 replaces Sentry UUIDs, 40-hex release IDs, 20-hex chunk hashes and the webpack chunk namespace. Level 2 also replaces minified identifiers of three characters or fewer. Modules are compared per webpack module ID after sorting, so module order is ignored.",
   "equivalenceTo633": {
