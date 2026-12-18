@@ -66,7 +66,7 @@ mod lighting_reactive;
         feature = "agent-performance-shortcut-v1"
     )
 ))]
-pub(crate) use fn_input_reset::fn_input_reset_vectors;
+pub(crate) use fn_input_reset::{Step as FnInputResetStep, fn_input_reset_vectors};
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;

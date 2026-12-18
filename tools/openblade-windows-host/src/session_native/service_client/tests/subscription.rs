@@ -468,3 +468,40 @@ async fn idle_checks_after_a_suspend_run_once_not_in_a_burst() {
         io::ErrorKind::Interrupted
     );
 }
+
+/// The recorded managed Fn-input reset rows (`fn-input-reset-vectors.json`)
+/// as the watcher delivers them: each update, whether its origin check
+/// passes, and whether the managed loop reset its Fn input there. A failed
+/// status stream is a fresh initial status whose origin check fails, which
+/// ends the native watcher.
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-performance-shortcut-v1"
+))]
+pub(in crate::session_native) fn fn_input_reset_updates()
+-> Vec<(String, Vec<(StatusUpdate, bool, bool)>)> {
+    use crate::service_status::{FnInputResetStep as Step, fn_input_reset_vectors};
+    fn_input_reset_vectors()
+        .into_iter()
+        .map(|row| {
+            let steps = row
+                .steps
+                .into_iter()
+                .map(|(step, reset)| match step {
+                    Step::Status(snapshot) => {
+                        let mut observation = fixture_initial().unwrap().1.into_observation();
+                        observation.snapshot = *snapshot;
+                        (StatusUpdate::Event(observation), true, reset)
+                    }
+                    Step::Reconnect => (StatusUpdate::Reconnecting, true, reset),
+                    Step::Fail => (
+                        StatusUpdate::Opened(fixture_initial().unwrap().1),
+                        false,
+                        reset,
+                    ),
+                })
+                .collect();
+            (row.name, steps)
+        })
+        .collect()
+}

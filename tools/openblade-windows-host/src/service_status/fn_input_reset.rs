@@ -26,13 +26,24 @@ impl Snapshot {
     }
 }
 
-/// One recorded row of `fn-input-reset-vectors.json`: each step is a status
-/// or, as `None`, a reconnect, with whether the managed loop reset its Fn
+/// One recorded step of `fn-input-reset-vectors.json`.
+#[cfg(test)]
+pub(crate) enum Step {
+    /// A status the watcher delivered.
+    Status(Box<Snapshot>),
+    /// The watcher reconnects.
+    Reconnect,
+    /// The status stream fails: a failed read, origin check or freshness
+    /// check, which ends the native watcher.
+    Fail,
+}
+
+/// One recorded row: each step with whether the managed loop reset its Fn
 /// input there.
 #[cfg(test)]
 pub(crate) struct FnInputResetRow {
     pub(crate) name: String,
-    pub(crate) steps: Vec<(Option<Snapshot>, bool)>,
+    pub(crate) steps: Vec<(Step, bool)>,
 }
 
 /// The rows the managed loop recorded
@@ -65,16 +76,19 @@ pub(crate) fn fn_input_reset_vectors() -> Vec<FnInputResetRow> {
                 .iter()
                 .zip(expect)
                 .map(|(step, reset)| {
-                    let step = step.as_str().unwrap();
-                    let snapshot = (step != "reconnect").then(|| {
-                        let mut status = base["status"].clone();
-                        merge(
-                            &mut status,
-                            &serde_json::from_str(&step.replace('\'', "\"")).unwrap(),
-                        );
-                        serde_json::from_value(status).unwrap()
-                    });
-                    (snapshot, reset.as_bool().unwrap())
+                    let step = match step.as_str().unwrap() {
+                        "reconnect" => Step::Reconnect,
+                        "fail" => Step::Fail,
+                        patch => {
+                            let mut status = base["status"].clone();
+                            merge(
+                                &mut status,
+                                &serde_json::from_str(&patch.replace('\'', "\"")).unwrap(),
+                            );
+                            Step::Status(Box::new(serde_json::from_value(status).unwrap()))
+                        }
+                    };
+                    (step, reset.as_bool().unwrap())
                 })
                 .collect();
             FnInputResetRow {
@@ -89,21 +103,21 @@ pub(crate) fn fn_input_reset_vectors() -> Vec<FnInputResetRow> {
 mod tests {
     use openblade_domain::fn_input_reset::Resets;
 
-    use super::fn_input_reset_vectors;
+    use super::{Step, fn_input_reset_vectors};
 
     /// The recorded managed loop's resets, from the status members alone.
     #[test]
     fn the_managed_loop_s_recorded_resets_match() {
         let rows = fn_input_reset_vectors();
-        assert_eq!(rows.len(), 10);
+        assert_eq!(rows.len(), 14);
         for row in rows {
             let mut resets = Resets::default();
             let observed: Vec<bool> = row
                 .steps
                 .iter()
-                .map(|(snapshot, _)| match snapshot {
-                    Some(snapshot) => resets.status(&snapshot.fn_input_reset()),
-                    None => {
+                .map(|(step, _)| match step {
+                    Step::Status(snapshot) => resets.status(&snapshot.fn_input_reset()),
+                    Step::Reconnect | Step::Fail => {
                         resets.interrupt();
                         true
                     }
