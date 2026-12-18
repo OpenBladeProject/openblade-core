@@ -34,11 +34,20 @@ Native paths:
 - `rust/crates/openblade-platform-windows/src/snap_tap/profile.rs` and
   `driver/` (feature `snap-tap-driver`): the exact-model driver profiles, the
   RzCommon hook codec (`protocol`), its closed request set over an injected
-  device file (`transport`) and one subscription's hook ownership
-  (`session`).
+  device file (`transport`), one subscription's hook ownership (`session`),
+  and the worker's parts: the A/D priority processor (`priority`), the
+  Raw Input delivery tracker and feed (`delivery`), the target and stop
+  gate on every submission (`output`), the shared progress record
+  (`progress`), the supervisor's owned-hook reconciliation (`restore`) and,
+  on Windows only, the overlapped device file and named mutation gate
+  (`native`).
 - `tools/openblade-windows-host/src/session_native/keyboard_driver/`: the
   model's RzCommon endpoint admission over an injected device and package
-  snapshot.
+  snapshot, the driver worker (`worker`, managed `SnapTapDriverLoop` with its
+  input processor, delivery monitor and function-row context) over an
+  injected machine, clock and supervisor link, and the production snapshot
+  supplier (`supplier`), which reads SetupAPI, the registry and the process
+  list and binds each package through `driver_trust::package`.
 - `tools/openblade-windows-host/src/session_native/ui_preferences/input.rs`:
   the keyboard backend reader and the polled preference the function row and
   SnapTap share.
@@ -93,12 +102,12 @@ Native paths:
 
 ## Not part of this stage
 
-- The Razer driver backend's live parts: the device and package snapshot
-  supplier, the supervisor and worker, journal writing and reconciliation,
-  the rule-6 rearm budget, the delivery tracker, and the function row's
-  driver selection through the one driver helper. The codec, session
-  ordering, driver status files and endpoint admission are ported and tested
-  offline, but no role builds them yet; the exact-model profiles, journal
+- The Razer driver backend's live parts: the supervisor and the worker
+  process that hosts the worker, journal writing and reconciliation, the
+  rule-6 rearm budget, and the function row's driver selection through the
+  one driver helper. The codec, session ordering, driver status files,
+  endpoint admission, worker and snapshot supplier are ported and tested
+  offline, but nothing calls them yet; the exact-model profiles, journal
   reader and owner flags already serve the Windows-hook roles. See the slices
   below.
 - Physical validation of the native hook: callback and SendInput order,
@@ -160,6 +169,19 @@ Native paths:
 - The worker hands its terminal status to the coordinator directly instead of
   the coordinator reading the status file back.
 
+The driver worker differs from managed `SnapTapDriverLoop` here:
+
+- Its failures carry no admission snapshot or package causes in their
+  context: an admission refusal names its reason with stage `Capture` or
+  `Evaluate`. Delivery and desktop failures keep managed's context text.
+- It drives the function row through the shared domain processor with the
+  admitted device; a changed device reads as not ready, and the stop drain
+  ends on it.
+- Its final cleanup drops the device file instead of sending a close; the
+  session's own stop sends the one close, as managed `Dispose` after `Stop`.
+- Its priority processor ports managed `SnapTapPriorityCore` on its own
+  instead of sharing the Windows-hook policy, whose native shape differs.
+
 ## Tests
 
 Run the role's tests from `tools/openblade-windows-host`:
@@ -183,6 +205,14 @@ rows (`cargo test --locked -p openblade-platform-windows --features
 snap-tap-driver snap_tap`), and the Agent tests replay the journal and
 admission rows.
 
+`snap-tap-driver-worker-vectors.txt`, recorded by
+`SnapTapDriverWorkerNativeVectorTests`, holds the worker's rows: the input
+processor, delivery tracker, output gate and progress record, which the
+platform crate replays, and the pause, release, failure and stop decisions,
+which the Agent replays before running the worker over a scripted driver,
+desktop and supervisor. No test opens the RzCommon device, enumerates
+devices or creates the mutation gate.
+
 ## Driver slices
 
 Ported:
@@ -194,11 +224,14 @@ Ported:
    Windows-hook admission uses, and the RzCommon hook codec, hook-session
    ordering and endpoint admission over package trust evidence, which no
    role builds yet.
+3. Driver worker: the priority core over driver packets, delivery tracking,
+   the function-row context, desktop and focus pauses, the progress record,
+   stop and cleanup, the supervisor's owned-hook reconciliation, and the
+   Windows device file, mutation gate and snapshot supplier, which nothing
+   calls yet.
 
 Remaining:
 
-3. Driver worker: the priority core over driver packets, the delivery
-   tracker, the function-row context, desktop and focus pauses.
 4. Driver supervisor: the worker process and job, journals with owner
    evidence, the rule-6 rearm, terminated-owner recovery and explicit retry,
    as the single owner of the A/D and F1-F12 set.
