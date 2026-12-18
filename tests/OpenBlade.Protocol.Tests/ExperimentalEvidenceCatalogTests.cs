@@ -199,6 +199,8 @@ public sealed class ExperimentalEvidenceCatalogTests
                             "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", "630"),
                         0x0279 => ("SynapseSourceBackedWithoutPhysicalValidation",
                             "evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", "633"),
+                        0x024B => ("SynapseSourceBackedWithoutPhysicalValidation",
+                            "evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json", "587"),
                         _ => throw new Xunit.Sdk.XunitException($"Unexpected intent-only effect model {model.ModelNumber}."),
                     };
                     Assert.Equal(basis, feature.Basis);

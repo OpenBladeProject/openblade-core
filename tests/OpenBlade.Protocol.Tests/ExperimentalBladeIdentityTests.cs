@@ -93,6 +93,7 @@ public sealed class ExperimentalBladeIdentityTests
     [InlineData(0x028A, "Blade 15 (2022) - RZ09-0421")]
     [InlineData(0x028B, "Blade 17 (2022) - RZ09-0423")]
     [InlineData(0x0245, "Blade")]
+    [InlineData(0x024B, "Blade 15 Advanced Model - Late 2019")]
     [InlineData(0x0246, "Blade 15 Mid 2019-Base")]
     [InlineData(0x0253, "Blade 15 Advanced Model (Early 2020) - RZ09-033")]
     [InlineData(0x0268, "Blade 15 Base Model (Late 2020)")]
@@ -108,6 +109,21 @@ public sealed class ExperimentalBladeIdentityTests
         }
         Assert.False(ExperimentalBladeFactory.IsCandidateDescriptor(model, new(0x1111, (ushort)product, 0xFF00, 3, 91)));
         Assert.False(ExperimentalBladeFactory.IsCandidateDescriptor(model, new(0x1532, (ushort)product, 0xFF00, 3, 90)));
+    }
+
+    // RZ09-0313 is admitted only for its exact BIOS product name from the issue 1081
+    // identity report; the Late 2019 Studio Edition and RZ09-0301 names stay blocked.
+    [Theory]
+    [InlineData("Blade 15 Studio Edition - Late 2019")]
+    [InlineData("Blade 15 Advanced Model (Late 2019)")]
+    [InlineData("Blade")]
+    public void Rz090313_RejectsSiblingProductNames(string productName)
+    {
+        ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == 0x024B);
+        HostIdentityReadResult result = ExperimentalBladeModels.CreateIdentity(
+            model, new Registry(productName), new Platform()).ReadExactIdentity();
+        Assert.Null(result.Evidence);
+        Assert.Equal(HidSessionFailureKind.IdentityBlocked, result.Failure);
     }
 
     private sealed class Registry(string productName) : IRegistryValueSource

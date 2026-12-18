@@ -7,8 +7,8 @@ public sealed class RazerBladeModelCatalogTests
     [Fact]
     public void Catalog_SeparatesOfficialSupportFromPhysicalValidation()
     {
-        Assert.Equal(24, RazerBladeModelCatalog.All.Count);
-        Assert.Equal(22, RazerBladeModelCatalog.All.Count(model => model.SupportBasis == BladeSupportBasis.SourceReviewed));
+        Assert.Equal(25, RazerBladeModelCatalog.All.Count);
+        Assert.Equal(23, RazerBladeModelCatalog.All.Count(model => model.SupportBasis == BladeSupportBasis.SourceReviewed));
         Assert.All(RazerBladeModelCatalog.All, model => Assert.True(model.IsOfficiallySupported));
         Assert.Equal(new[] { "RZ09-0528", "RZ09-0581" }, RazerBladeModelCatalog.All
             .Where(model => model.HasPhysicalValidation)
@@ -90,6 +90,7 @@ public sealed class RazerBladeModelCatalogTests
 
     [Theory]
     [InlineData("RZ09-0301", "Razer Blade 15 Advanced", 2019, "0245")]
+    [InlineData("RZ09-0313", "Razer Blade 15 Advanced", 2019, "024B")]
     [InlineData("RZ09-0300", "Razer Blade 15 Base", 2019, "0246")]
     [InlineData("RZ09-0409", "Razer Blade 15 Advanced", 2021, "0276")]
     [InlineData("RZ09-0406", "Razer Blade 17", 2021, "0279")]
@@ -122,7 +123,7 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData(null)]
     [InlineData("")]
     [InlineData("RZ09-9999")]
-    [InlineData("RZ09-0313")]
+    [InlineData("RZ09-0312")]
     [InlineData("RZ09-0329")]
     public void Find_RejectsMissingOrUnsupportedModels(string? modelNumber)
     {

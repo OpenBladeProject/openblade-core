@@ -45,7 +45,7 @@ OpenBlade 需要 **Windows 11 x64（24H2 或更新版本）**。
 支持 Blade 14、15、16、17、18 和 Pro 17 系列中的部分型号。可用功能因型号而异。
 
 <details>
-<summary><strong>按年份查看全部 24 款支持的机型</strong></summary>
+<summary><strong>按年份查看全部 25 款支持的机型</strong></summary>
 
 | 笔记本 | 型号 |
 | --- | --- |
@@ -70,6 +70,7 @@ OpenBlade 需要 **Windows 11 x64（24H2 或更新版本）**。
 | Razer Blade 15 Advanced（2020 年初） | `RZ09-0330` |
 | Razer Blade 15 Base（2020 年末） | `RZ09-0351` |
 | Razer Blade 15 Advanced（2019 年中） | `RZ09-0301` |
+| Razer Blade 15 Advanced（2019 年末） | `RZ09-0313` |
 | Razer Blade 15 Base (2019) | `RZ09-0300` |
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17（2019 年末） | `RZ09-0314` |

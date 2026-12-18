@@ -122,6 +122,7 @@ public static class SynapseDefaultFnLayerCatalog
     [
         new("RZ09-0287", "0234", 564, SynapseDefaultFnShortcuts.Legacy),
         new("RZ09-0301", "0245", 581, SynapseDefaultFnShortcuts.Legacy),
+        new("RZ09-0313", "024B", 587, SynapseDefaultFnShortcuts.Legacy),
         new("RZ09-0300", "0246", 582, SynapseDefaultFnShortcuts.Legacy),
         new("RZ09-0314", "024C", 588, SynapseDefaultFnShortcuts.Legacy),
         new("RZ09-0330", "0253", 595, SynapseDefaultFnShortcuts.Legacy),

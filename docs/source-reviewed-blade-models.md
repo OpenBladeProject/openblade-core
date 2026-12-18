@@ -148,6 +148,17 @@ Product 633 runs the same command, policy and LED modules as product 630
 (RZ09-0409) once build identifiers are normalized. Its own sources set the fan
 range. See the [RZ09-0406 source review](source-reviewed-blades-issue-1048.md).
 
+## Issue 1081: Blade 15 Advanced Late 2019
+
+| Laptop | Exact Windows product name | USB identity | Synapse product | Controls |
+| --- | --- | --- | --- | --- |
+| Blade 15 Advanced (Late 2019), RZ09-0313 | `Blade 15 Advanced Model - Late 2019` | `1532:024B` | 587 | Full-power AC Balanced/Custom, CPU and GPU 0–2, Automatic fans; Balanced fixed fans and curves at 3700–5300 RPM; keyboard brightness, logo and keyboard Off/Static/Breathing/Spectrum/Wave |
+
+Product 587 runs the same command and LED modules as product 633 (RZ09-0406)
+once build identifiers are normalized. Its own sources set the fan range and
+the Low/Medium/High Custom toggle without CPU Boost. See the
+[RZ09-0313 source review](source-reviewed-blades-issue-1081.md).
+
 ## Admission and recovery
 
 Close Synapse before changing controls. Running Razer software does not stop

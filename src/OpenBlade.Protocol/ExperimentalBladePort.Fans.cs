@@ -50,6 +50,10 @@ internal sealed partial class ExperimentalBladePort
             case 0x0253:
                 Add(PerformancePreset.Balanced, 3700, 5300);
                 break;
+            case 0x024B:
+                // Product 587 declares its own Balanced 3700-5300 RPM list entry.
+                Add(PerformancePreset.Balanced, 3700, 5300);
+                break;
             case 0x0246:
                 Add(PerformancePreset.Balanced, 3500, 5500);
                 Add(PerformancePreset.Gaming, 3900, 5500);
