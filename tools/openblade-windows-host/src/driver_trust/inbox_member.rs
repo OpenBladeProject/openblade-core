@@ -81,18 +81,18 @@ pub(crate) fn identify<F: Read + Seek, W: MemberHash<F>>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{cell::Cell, io::Cursor};
+    use std::{cell::RefCell, io::Cursor};
 
     /// Hashes from the current position, as the handle-based API does, and
-    /// records where it started.
+    /// records where each call started.
     #[derive(Default)]
-    struct FromPosition(Cell<Option<u64>>);
+    struct FromPosition(RefCell<Vec<u64>>);
 
     impl MemberHash<Cursor<Vec<u8>>> for FromPosition {
         type Context = ();
 
         fn member_hash(&self, file: &mut Cursor<Vec<u8>>) -> Result<((), [u8; 32]), CatalogFault> {
-            self.0.set(Some(file.position()));
+            self.0.borrow_mut().push(file.position());
             let mut rest = Vec::new();
             file.read_to_end(&mut rest).map_err(CatalogFault::File)?;
             Ok(((), Sha256::digest(&rest).into()))
@@ -106,7 +106,8 @@ mod tests {
         file.set_position(5);
         let windows = FromPosition::default();
         let (identity, (), hash) = identify("sdcaclass.inf", 18, &mut file, &windows).unwrap();
-        assert_eq!(windows.0.get(), Some(0));
+        // One Windows hash, after the identity read, from the start.
+        assert_eq!(*windows.0.borrow(), [0]);
         assert_eq!(hash, <[u8; 32]>::from(Sha256::digest(&content)));
         assert_eq!(
             identity,
@@ -130,7 +131,7 @@ mod tests {
             assert!(
                 matches!(fault, CatalogFault::Invalid(message) if message == "Unexpected inbox audio member size.")
             );
-            assert_eq!(windows.0.get(), None);
+            assert!(windows.0.borrow().is_empty());
         }
         let windows = FromPosition::default();
         assert!(
