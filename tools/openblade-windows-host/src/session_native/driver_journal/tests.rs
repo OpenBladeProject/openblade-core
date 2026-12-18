@@ -92,7 +92,7 @@ fn every_recorded_journal_reads_as_managed() {
         }
         count += 1;
     }
-    assert!(count >= 102, "{count}");
+    assert_eq!(count, 102);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -137,7 +137,7 @@ fn every_recorded_decision_matches_managed() {
         );
         count += 1;
     }
-    assert!(count >= 58, "{count}");
+    assert_eq!(count, 58);
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -218,6 +218,21 @@ fn invalid_utf8_is_refused_anywhere() {
     for bytes in [unknown_value, name] {
         assert_eq!(bind(SNAP_TAP, &bytes, now()), Err(Unreadable));
     }
+}
+
+#[test]
+fn only_a_missing_file_or_directory_is_an_absent_journal() {
+    for code in [2, 3] {
+        let opening: std::io::Result<()> = Err(std::io::Error::from_raw_os_error(code));
+        assert_eq!(opened(opening), Ok(None), "{code}");
+    }
+    // ERROR_INVALID_DRIVE, ERROR_BAD_NETPATH, ERROR_BAD_NET_NAME and
+    // ERROR_ACCESS_DENIED: no proof that no journal exists.
+    for code in [15, 53, 67, 5] {
+        let opening: std::io::Result<()> = Err(std::io::Error::from_raw_os_error(code));
+        assert_eq!(opened(opening), Err(Unreadable), "{code}");
+    }
+    assert_eq!(opened(Ok(())), Ok(Some(())));
 }
 
 #[test]

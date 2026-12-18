@@ -284,6 +284,7 @@ public sealed class SnapTapDriverNativeVectorTests
             ("stop-before-second", RazerKeyboardHookPurpose.SnapTap, "", "stop-before2"),
             ("record-fails-first", RazerKeyboardHookPurpose.SnapTap, "", "record-fails1"),
             ("record-fails-last", RazerKeyboardHookPurpose.SnapTap, "", "record-fails2"),
+            ("record-fails-middle-combined", RazerKeyboardHookPurpose.Combined, "", "record-fails7"),
             ("record-fails-last-combined", RazerKeyboardHookPurpose.Combined, "", "record-fails14"),
             ("close-fails", RazerKeyboardHookPurpose.SnapTap, "", "close-fails"),
             ("close-fails-after-fault", RazerKeyboardHookPurpose.SnapTap, "", "fail6 close-fails"),

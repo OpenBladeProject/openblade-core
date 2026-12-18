@@ -506,7 +506,12 @@ fn shutdown_stops_the_worker_and_reports_how_it_ended() {
     harness.step(true);
     assert!(!harness.coordinator.shutdown(None));
     assert_eq!(harness.last().failure.unwrap().reason, "StopTimedOut");
-    assert!(!harness.coordinator.can_transfer_ownership());
+    // The worker outlived its stop: it still holds A/D, and its recovery is
+    // latched for when it finally exits.
+    let owner = harness.coordinator.owner();
+    assert!(owner.has_child());
+    owner.retired();
+    assert!(!owner.can_transfer_ownership());
 
     let mut harness = self::harness();
     harness.script.0.borrow_mut().on_stop = Some(exit(FAILED));

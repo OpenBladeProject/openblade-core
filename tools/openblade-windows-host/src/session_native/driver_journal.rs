@@ -18,7 +18,7 @@
 //! form `DateTimeOffset` parses more loosely; and invalid UTF-8 or a lone
 //! surrogate escape in a member STJ skips. The readers never change or delete
 //! a journal; only the driver supervisor reconciles them.
-use std::{fmt, fs, os::windows::fs::OpenOptionsExt, path::Path};
+use std::{fmt, fs, io, os::windows::fs::OpenOptionsExt, path::Path};
 
 use serde::de::{self, Deserialize, Deserializer, MapAccess};
 use serde_json::Value;
@@ -86,14 +86,12 @@ pub(super) fn read(
     now: Ticks,
 ) -> Result<Option<OwnershipJournal>, Unreadable> {
     use std::io::Read as _;
-    let file = match fs::OpenOptions::new()
+    let opening = fs::OpenOptions::new()
         .read(true)
         .share_mode(FILE_SHARE_READ)
-        .open(directory.join(name))
-    {
-        Ok(file) => file,
-        Err(error) if absence::is_missing(&error) => return Ok(None),
-        Err(_) => return Err(Unreadable),
+        .open(directory.join(name));
+    let Some(file) = opened(opening)? else {
+        return Ok(None);
     };
     if file.metadata().map_err(|_| Unreadable)?.len() > MAXIMUM_LENGTH {
         return Err(Unreadable);
@@ -106,6 +104,17 @@ pub(super) fn read(
         return Err(Unreadable);
     }
     bind(name, &bytes, now).map(Some)
+}
+
+/// The journal's open: absent only when the file or its directory is
+/// missing; any other failure, an unreachable share or drive included, leaves
+/// the journal unreadable.
+fn opened<T>(opening: io::Result<T>) -> Result<Option<T>, Unreadable> {
+    match opening {
+        Ok(file) => Ok(Some(file)),
+        Err(error) if absence::is_missing(&error) => Ok(None),
+        Err(_) => Err(Unreadable),
+    }
 }
 
 /// `JsonSerializer.Deserialize<OwnershipJournal>` and `Read`'s validation of

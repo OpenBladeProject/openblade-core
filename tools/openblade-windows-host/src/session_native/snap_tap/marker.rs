@@ -241,6 +241,7 @@ impl Lease {
     }
 }
 
+#[derive(Debug, Eq, PartialEq)]
 enum Read {
     Missing,
     Failed,
@@ -248,11 +249,7 @@ enum Read {
 
 /// Managed `Read`: bounded, and an error for anything that does not bind.
 fn read(path: &Path) -> Result<Option<Marker>, Read> {
-    let file = match fs::File::open(path) {
-        Ok(file) => file,
-        Err(error) if absence::is_missing(&error) => return Err(Read::Missing),
-        Err(_) => return Err(Read::Failed),
-    };
+    let file = opened(fs::File::open(path))?;
     let mut bytes = Vec::new();
     file.take(MAXIMUM_LENGTH + 1)
         .read_to_end(&mut bytes)
@@ -261,6 +258,19 @@ fn read(path: &Path) -> Result<Option<Marker>, Read> {
         return Err(Read::Failed);
     }
     Marker::bind(&bytes).map_err(|Unbound| Read::Failed)
+}
+
+/// The marker's open: missing only when the file or its directory is, as
+/// managed catches `FileNotFound` and `DirectoryNotFound`; any other failure,
+/// an unreachable share or drive included, is an observation failure.
+fn opened<T>(opening: io::Result<T>) -> Result<T, Read> {
+    opening.map_err(|error| {
+        if absence::is_missing(&error) {
+            Read::Missing
+        } else {
+            Read::Failed
+        }
+    })
 }
 
 /// Managed `SnapTapWindowsOwnershipJournal.Failure`.
@@ -272,4 +282,26 @@ fn failure(reason: &'static str) -> Failure {
         reason,
         true,
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use super::{Read, opened};
+
+    #[test]
+    fn only_a_missing_file_or_directory_is_an_absent_marker() {
+        for code in [2, 3] {
+            let opening: io::Result<()> = Err(io::Error::from_raw_os_error(code));
+            assert_eq!(opened(opening), Err(Read::Missing), "{code}");
+        }
+        // ERROR_INVALID_DRIVE, ERROR_BAD_NETPATH, ERROR_BAD_NET_NAME and
+        // ERROR_ACCESS_DENIED.
+        for code in [15, 53, 67, 5] {
+            let opening: io::Result<()> = Err(io::Error::from_raw_os_error(code));
+            assert_eq!(opened(opening), Err(Read::Failed), "{code}");
+        }
+        assert_eq!(opened(Ok(())), Ok(()));
+    }
 }

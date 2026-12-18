@@ -379,7 +379,7 @@ fn every_recorded_session_runs_in_the_managed_order() {
         assert_eq!(actual, row[4..], "{}", row[0]);
         count += 1;
     }
-    assert_eq!(count, 36);
+    assert_eq!(count, 37);
 }
 
 #[test]
