@@ -19,6 +19,10 @@ const ACTIVE: Observation = Observation {
     performable: Actions::ALL,
 };
 
+/// More pumps than any scripted run needs: a run that never retires fails its
+/// test here instead of looping while the call log grows.
+const PUMP_LIMIT: usize = 10_000;
+
 struct Fake<F> {
     now: Instant,
     on_pump: F,
@@ -67,6 +71,10 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
     }
 
     fn pump(&mut self, callback: &mut Callback, wait: Option<Duration>) -> Result<bool, u32> {
+        assert!(
+            self.waits.len() < PUMP_LIMIT,
+            "the run never retired after {PUMP_LIMIT} pumps"
+        );
         self.calls.push("pump");
         self.waits.push(wait);
         self.now += Duration::from_millis(50);
