@@ -28,7 +28,17 @@ Native paths:
   `publisher` write the status file, `time` reads and writes the managed
   instants, and `system` supplies Windows evidence.
 - `tools/openblade-windows-host/src/session_native/driver_journal.rs`: the
-  driver-journal guard the function row and SnapTap share.
+  driver-journal reader the function row and SnapTap share (managed
+  `DriverOwnershipJournalReader`), and `input_owner.rs`, the transfer flags
+  each key owner publishes for the other.
+- `rust/crates/openblade-platform-windows/src/snap_tap/profile.rs` and
+  `driver/` (feature `snap-tap-driver`): the exact-model driver profiles, the
+  RzCommon hook codec (`protocol`), its closed request set over an injected
+  device file (`transport`) and one subscription's hook ownership
+  (`session`).
+- `tools/openblade-windows-host/src/session_native/keyboard_driver/`: the
+  model's RzCommon endpoint admission over an injected device and package
+  snapshot.
 - `tools/openblade-windows-host/src/session_native/ui_preferences/input.rs`:
   the keyboard backend reader and the polled preference the function row and
   SnapTap share.
@@ -83,10 +93,13 @@ Native paths:
 
 ## Not part of this stage
 
-- The Razer driver backend: codec, discovery, package trust, supervisor and
-  worker, journals, the rule-6 rearm budget, the delivery tracker, the
-  keyboard-driver status file, and the function row's driver selection
-  through the one driver helper. See the slices below.
+- The Razer driver backend's live parts: the device and package snapshot
+  supplier, the supervisor and worker, journal writing and reconciliation,
+  the rule-6 rearm budget, the delivery tracker, and the function row's
+  driver selection through the one driver helper. The codec, session
+  ordering, profiles, journal reader, owner flags, driver status files and
+  endpoint admission are ported and tested offline, but no role builds them
+  yet. See the slices below.
 - Physical validation of the native hook: callback and SendInput order,
   typematic takeover, session and desktop transitions.
 
@@ -117,15 +130,29 @@ Native paths:
   Windows.
 - The 500 ms admission age starts once the marker is held, as managed
   constructs its input loop after creating the marker.
-- The driver-journal guard refuses while `snaptap-driver-ownership.json`
-  exists at all, where managed admits one that excludes SnapTap or comes from
-  an earlier boot. Without the driver backend there is no driver coordinator
-  to wait for (managed `canStartChild`); the guard stands in for it.
+- The driver-journal guard reads `snaptap-driver-ownership.json` as managed
+  `AllowsWindowsBackend` does: a journal that excludes SnapTap or comes from
+  a strictly earlier boot admits the hook, and one of this boot, or one it
+  cannot read, refuses it. Without the driver backend there is no driver
+  coordinator to wait for (managed `canStartChild`); once there is, the role
+  also waits while it holds A/D or left them in recovery.
+- The journal reader refuses some journals managed binds, none of which the
+  managed writer produces: a repeated member, of which managed keeps the
+  last; a `CreatedAt` without an offset, which managed reads as local time,
+  or with only a date, minutes but no seconds, an hour-only offset, eight
+  fraction digits or a bare fraction point; and invalid UTF-8 or a lone
+  surrogate escape in a member managed skips. A journal reads as absent only
+  for `ERROR_FILE_NOT_FOUND` and `ERROR_PATH_NOT_FOUND`, as .NET's
+  `FileNotFound` and `DirectoryNotFound`; an unreachable share or drive
+  refuses. The ownership marker's reader treats a missing file the same way.
 - A marker `HelperStartedAt` without an offset is refused as unreadable;
   managed reads it as local time.
 - The boot identity comes from the kernel boot time
   (`NtQuerySystemInformation`), truncated to microseconds as the WMI
-  `LastBootUpTime` managed reads is.
+  `LastBootUpTime` managed reads is. Like managed's, it moves with a clock
+  change: after a step forward, a journal of this boot reads as one from an
+  earlier boot, and after a step back the reverse. The port keeps managed's
+  behavior here.
 - Failures carry the Win32 error code only, without .NET exception fields,
   and two reasons have native names: `WorkerPanicked` and the hook callback
   failure.
@@ -147,12 +174,26 @@ No test installs a hook, opens a mutex the product uses, or reads the
 registry. The platform tests run with
 `cargo test --locked -p openblade-platform-windows --features snap-tap-hook`.
 
-## Remaining slices
+The driver contract's tests replay `snap-tap-driver-vectors.txt` and
+`snap-tap-driver-journal-vectors.txt`, recorded by
+`SnapTapDriverNativeVectorTests` and `SnapTapDriverJournalNativeVectorTests`
+from the managed classes. The platform crate replays the codec and session
+rows (`cargo test --locked -p openblade-platform-windows --features
+snap-tap-driver snap_tap`), and the Agent tests replay the journal and
+admission rows.
+
+## Driver slices
+
+Ported and tested offline, built by no role yet:
 
 1. Shared driver-journal reader and ownership coordination between the
-   SnapTap and function-row roles, and the keyboard-driver status file.
-2. Driver protocol and discovery: the 90-byte codec, hook-session ordering,
-   exact-model profiles and package trust.
+   SnapTap and function-row roles, and the keyboard-driver status files.
+2. Driver protocol and admission: the RzCommon hook codec, hook-session
+   ordering, exact-model profiles and endpoint admission over package trust
+   evidence.
+
+Remaining:
+
 3. Driver worker: the priority core over driver packets, the delivery
    tracker, the function-row context, desktop and focus pauses.
 4. Driver supervisor: the worker process and job, journals with owner
