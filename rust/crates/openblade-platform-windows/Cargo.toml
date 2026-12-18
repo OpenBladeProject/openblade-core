@@ -85,6 +85,11 @@ tray-message = []
 # tagged SendInput of A and D, on a thread the role owns. It needs no
 # windows-sys feature beyond the base set.
 snap-tap-hook = []
+# The Razer-driver SnapTap and function-row backend's RzCommon hook codec,
+# request set and hook-session ordering (managed RazerSnapTapDriverProtocol,
+# RazerSnapTapDriverTransport and RazerSnapTapHookSession), over an injected
+# device file. Pure; no product feature selects it yet.
+snap-tap-driver = []
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]

@@ -450,6 +450,17 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features snap-tap-hook --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features snap-tap-hook --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The Razer-driver SnapTap backend's RzCommon hook codec, request set and
+      # hook-session ordering, replayed from the managed vectors over a
+      # scripted device file. No test opens a driver.
+      - name: Test and lint the SnapTap driver contract
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features snap-tap-driver --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features snap-tap-driver --all-targets --target ${{ matrix.target }} -- -D warnings
+
       # The function row's injected keys: their sequences and how a short
       # SendInput count is read. Its tests script the call and inject no input.
       - name: Test and lint the injected keys

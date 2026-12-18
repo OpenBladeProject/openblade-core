@@ -326,7 +326,7 @@ fn sink_rechecks_and_uncertain_repeat_is_never_retried() {
 
 #[test]
 fn exact_admission_expiry_and_ownership_gates() {
-    for product in PRODUCTS {
+    for product in profile::PROFILES.map(|profile| profile.product_name) {
         assert_eq!(
             Admission {
                 bios_product: product,
@@ -347,7 +347,7 @@ fn exact_admission_expiry_and_ownership_gates() {
         ),
         (
             Admission {
-                system_product: PRODUCTS[1],
+                system_product: profile::PROFILES[1].product_name,
                 ..admission()
             },
             Reason::UnsupportedModel,

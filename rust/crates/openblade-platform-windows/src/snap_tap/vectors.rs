@@ -281,3 +281,66 @@ fn restored_repeat_timing_matches_managed() {
     }
     assert_eq!(count, 15);
 }
+
+const DRIVER_VECTORS: &str = include_str!(
+    "../../../../../tools/openblade-windows-host/tests/data/snap-tap-driver-vectors.txt"
+);
+
+fn driver_rows(kind: &str) -> impl Iterator<Item = Vec<&'static str>> {
+    let prefix = format!("{kind}|");
+    DRIVER_VECTORS
+        .lines()
+        .filter(move |line| line.starts_with(&prefix))
+        .map(|line| line.split('|').skip(1).collect())
+}
+
+#[test]
+fn every_driver_profile_and_lookup_matches_managed() {
+    let recorded: Vec<Vec<&str>> = driver_rows("profile").collect();
+    assert_eq!(recorded.len(), profile::PROFILES.len());
+    for (profile, row) in profile::PROFILES.iter().zip(recorded) {
+        let bit = |value: bool| if value { "1" } else { "0" };
+        let actual = [
+            profile.product_name.to_owned(),
+            profile.product_id.to_owned(),
+            bit(profile.automatic_installation_available).to_owned(),
+            bit(profile.physically_validated).to_owned(),
+            profile.device_service(),
+            profile.device_file_name(),
+            profile.control_instance_prefix(),
+            profile.control_ancestor_prefix(),
+            profile.keyboard_hardware_id(),
+            profile.keyboard_instance_prefix(),
+            profile.keyboard_ancestor_prefix(),
+        ];
+        assert_eq!(actual, row[..], "{}", profile.product_name);
+    }
+    let mut count = 0;
+    for row in driver_rows("find") {
+        let value = |text: &'static str| (text != "<null>").then_some(text);
+        let found = profile::find(value(row[0]), value(row[1]), value(row[2]), value(row[3]));
+        assert_eq!(
+            found.map_or("~", |profile| profile.product_name),
+            row[4],
+            "{row:?}"
+        );
+        // The Windows backend admits exactly the models the lookup finds.
+        let admission = Admission {
+            bios_manufacturer: row[0],
+            bios_product: row[1],
+            system_manufacturer: row[2],
+            system_product: row[3],
+            ..admission()
+        };
+        let all_present = row[..4].iter().all(|text| *text != "<null>");
+        if all_present {
+            assert_eq!(
+                admission.rejection() == Some(Reason::UnsupportedModel),
+                found.is_none(),
+                "{row:?}"
+            );
+        }
+        count += 1;
+    }
+    assert_eq!(count, 20);
+}
