@@ -106,14 +106,16 @@ try {
         # special_keys_vectors reads the managed special-key shortcut, binding,
         # suppression, Raw Input and Raw HID vectors. performance_shortcut_vectors reads the
         # managed performance-shortcut Raw HID and key decoder vectors and the trigger pump's
-        # coalescing schedules.
+        # coalescing schedules. default_fn_layer_vectors reads the managed shared default
+        # Fn layer catalog, assignment, topology, Fn source and latch vectors.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
             'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
             'fan_stop_guardian_vectors', 'fan_stop_automatic_vectors', 'lighting_power_policy_decode', 'special_keys_vectors',
-            'reactive_key_map_vectors', 'fan_curve_vectors', 'performance_shortcut_vectors')
+            'reactive_key_map_vectors', 'fan_curve_vectors', 'performance_shortcut_vectors',
+            'default_fn_layer_vectors')
     }
 
     $metadataJson = cargo metadata --locked --offline --format-version 1
