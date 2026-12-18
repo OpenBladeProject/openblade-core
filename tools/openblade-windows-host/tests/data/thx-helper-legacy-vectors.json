@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded by ThxAudioHelperLegacyNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_LEGACY_VECTORS set to this directory. cases: each runs ThxAudioHelperCommand over a scripted legacy adapter. lines are the helper request lines; admissions are consumed one per admission Check (model, availability, error, mutationAllowed, stack); connects one per adapter construction (null connects, a string throws that exception type); reads one per adapter Read (an object is the state, a string throws); sets one per SetSpatial (null succeeds, a string throws); outputs one per exact default output read (a string is the endpoint ID, null none, {throws} throws). responses are the command's output lines and calls every call in order; v4 is the V4 client factory, which throws. parsers: LegacyThxAudioNativeAdapter.ParseOutputDevice, ParseBoolean, ValidateMutationResult and IsExactServerPath, and the exception type Marshal.GetExceptionForHR names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, and successes throw nothing (null).",
+  "comment": "Recorded by ThxAudioHelperLegacyNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_LEGACY_VECTORS set to this directory. cases: each runs ThxAudioHelperCommand over a scripted legacy adapter. lines are the helper request lines; admissions are consumed one per admission Check (model, availability, error, mutationAllowed, stack); connects one per adapter construction (null connects, a string throws that exception type); reads one per adapter Read (an object is the state, a string throws); sets one per SetSpatial (null succeeds, a string throws); outputs one per exact default output read (a string is the endpoint ID, null none, {throws} throws). responses are the command's output lines and calls every call in order; v4 is the V4 client factory, which throws. parsers: LegacyThxAudioNativeAdapter.ParseOutputDevice, ParseBoolean, ValidateMutationResult and IsExactServerPath, and the exception type Marshal.GetExceptionForHR names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, and successes throw nothing (null). adapter: the adapter's reviewed IDs, activation context, the COM slot of each interface method, the registered APO key, SetSpatial's arguments over a recording interface, and the exception Marshal.GetObjectForIUnknown raises for no object.",
   "cases": [
     {
       "case": "a speakers read verifies the output twice",
@@ -3601,7 +3601,104 @@
         "value": " C:\\Windows\\System32\\VSSrv.exe",
         "expected": "C:\\Windows\\System32\\VSSrv.exe",
         "exact": false
+      },
+      {
+        "value": "\"C:\\Windows\\System32\\VSSrv.exex",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "xC:\\Windows\\System32\\VSSrv.exe\"",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Wındows\\System32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Windows\\Syﬆem32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Windows\\System32\\Vßrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
       }
     ]
+  },
+  "adapter": {
+    "settingsClass": "{087E4DB6-0519-4A63-9099-9201915E1371}",
+    "thxClass": "{2CCFC059-A1C5-4408-BCE5-0B23690DA7A2}",
+    "settingsInterface": "{392375FF-8204-4A26-B4C5-AF4B71ACA729}",
+    "thxInterface": "{3B3AF690-70A6-4DDA-BBEA-0B96493E9DA3}",
+    "appId": "{EF809770-D328-4410-9772-32775E710711}",
+    "typeLibrary": "{1FD49704-F52F-4A60-80C6-E22723DEEBE2}",
+    "universalMarshaler": "{00020424-0000-0000-C000-000000000046}",
+    "activationContext": 36868,
+    "legacyApoKey": "SOFTWARE\\Classes\\CLSID\\{68650828-CA0F-4196-9096-5F50931AF10A}\\InProcServer32",
+    "slots": {
+      "settings": {
+        "Init": 3,
+        "GetProcessingState": 4,
+        "SetProcessingState": 5,
+        "GetHRTFState": 6,
+        "SetHRTFState": 7,
+        "IsCustomHRTFPresent": 8,
+        "ReloadHRTF": 9,
+        "GetOutputDeviceParams": 10,
+        "GetDefaultOutputDeviceParams": 11,
+        "SetOutputDeviceParams": 12,
+        "GetOutputDevice": 13,
+        "SetOutputDevice": 14,
+        "GetInputDevice": 15,
+        "SetInputDevice": 16,
+        "GetInputSidetoneState": 17,
+        "SetInputSidetoneState": 18,
+        "GetInputSidetoneLevel": 19,
+        "SetInputSidetoneLevel": 20
+      },
+      "thx": {
+        "Init": 3,
+        "GetSpatialProcessingState": 4,
+        "SetSpatialProcessingState": 5,
+        "GetProcessingMode": 6,
+        "SetProcessingMode": 7,
+        "GetCustomRoomType": 8,
+        "SetCustomRoomType": 9,
+        "GetCurrentModeEQGains": 10,
+        "SetCurrentModeEQGains": 11,
+        "ResetCurrentModeEQGains": 12,
+        "GetListeningMode": 13,
+        "SetListeningMode": 14,
+        "GetBassBoostState": 15,
+        "SetBassBoostState": 16,
+        "GetDialogEnhanceState": 17,
+        "SetDialogEnhanceState": 18,
+        "GetDRCLevel": 19,
+        "SetDRCLevel": 20,
+        "GetTiltEnabled": 21,
+        "SetTiltEnabled": 22,
+        "GetParam": 23,
+        "SetParam": 24
+      }
+    },
+    "setSpatial": [
+      {
+        "enabled": true,
+        "originator": "OpenBlade-originator",
+        "argument": 1,
+        "notification": 4096
+      },
+      {
+        "enabled": false,
+        "originator": "OpenBlade-originator",
+        "argument": 0,
+        "notification": 4096
+      }
+    ],
+    "nullObject": "ArgumentNullException"
   }
 }

@@ -373,14 +373,23 @@ fn every_legacy_model_is_admitted_by_its_own_codec() {
 #[test]
 fn the_registered_legacy_apo_must_be_a_present_reviewed_file() {
     let unavailable = "The registered legacy THX APO is unavailable.";
-    for registered in [
-        "",
-        "   ",
-        r"THXOutAPO-AVX2-v2.6.dll",
-        r"%SystemRoot%\System32\THXOutAPO-AVX2-v2.6.dll",
-        r"C:\Windows\System32\Missing\THXOutAPO-AVX2-v2.6.dll",
+    // Each is refused by its own condition: a relative or unexpanded path
+    // even when a file of that name exists.
+    for (registered, present) in [
+        ("", false),
+        ("   ", false),
+        (r"THXOutAPO-AVX2-v2.6.dll", true),
+        (r"System32\THXOutAPO-AVX2-v2.6.dll", true),
+        (r"%SystemRoot%\System32\THXOutAPO-AVX2-v2.6.dll", true),
+        (
+            r"C:\Windows\System32\Missing\THXOutAPO-AVX2-v2.6.dll",
+            false,
+        ),
     ] {
         let mut host = legacy();
+        if present {
+            host.files.push(registered.into());
+        }
         host.legacy_apo = Ok(registered.into());
         assert_eq!(
             refused(&check(&host)),
@@ -611,4 +620,11 @@ fn identifiers_compare_like_ordinal_ignore_case() {
     assert!(!matches_codec(&PROFILES[2], [CODEC]));
     assert!(eq_ci("straße", "STRAßE"));
     assert!(!eq_ci("a", "ab"));
+}
+
+#[test]
+fn the_legacy_apo_key_is_managed_s() {
+    const VECTORS: &str = include_str!("../../../../tests/data/thx-helper-legacy-vectors.json");
+    let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+    assert_eq!(vectors["adapter"]["legacyApoKey"], LEGACY_APO_KEY);
 }

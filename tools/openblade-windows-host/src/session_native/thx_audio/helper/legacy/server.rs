@@ -3,7 +3,9 @@
 //! server and its running service, checked before and after each
 //! activation. Values are compared unexpanded and without case; any
 //! redirection, per-user override, activation override or other server
-//! fails closed.
+//! fails closed. Text compares as .NET `OrdinalIgnoreCase` does, one
+//! character to one, so no full case mapping (sharp s to `SS`) matches.
+use super::super::super::admission::eq_ci;
 use crate::driver_trust::{package::Registry, paths};
 
 /// `VSSrv` 2.6.5.0's settings and THX classes and interfaces, its AppID and
@@ -70,7 +72,7 @@ pub(crate) fn is_exact_server_path(value: &str, expected: &str) -> bool {
     } else {
         value
     };
-    paths::eq_ci(unquoted, expected)
+    eq_ci(unquoted, expected)
 }
 
 fn require_value(
@@ -80,7 +82,7 @@ fn require_value(
     expected: &str,
 ) -> Result<(), &'static str> {
     match registry.machine(path, name)? {
-        Registry::Text(actual) if paths::eq_ci(&actual, expected) => Ok(()),
+        Registry::Text(actual) if eq_ci(&actual, expected) => Ok(()),
         _ => Err(INVALID_DATA),
     }
 }

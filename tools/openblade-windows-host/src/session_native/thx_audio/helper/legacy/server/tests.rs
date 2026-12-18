@@ -144,6 +144,7 @@ fn a_misregistered_class_fails_closed() {
     let thx = format!(r"Software\Classes\CLSID\{THX_CLASS}");
     let app = format!(r"Software\Classes\AppID\{APP_ID}");
     let interface = format!(r"Software\Classes\Interface\{THX_INTERFACE}");
+    let settings_interface = format!(r"Software\Classes\Interface\{SETTINGS_INTERFACE}");
     let marshaler = format!(r"Software\Classes\CLSID\{UNIVERSAL_MARSHALER}");
     let mutations: Vec<(&str, Mutation<'_>)> = vec![
         (
@@ -245,6 +246,34 @@ fn a_misregistered_class_fails_closed() {
             }),
         ),
         (
+            "another settings interface proxy",
+            Box::new(|registry| {
+                registry.text(
+                    &format!(r"{settings_interface}\ProxyStubClsid32"),
+                    "",
+                    "{00020420-0000-0000-C000-000000000046}",
+                )
+            }),
+        ),
+        (
+            "an unregistered settings interface",
+            Box::new(|registry| {
+                registry
+                    .machine
+                    .retain(|key, _| !key.starts_with(&settings_interface.to_uppercase()));
+            }),
+        ),
+        (
+            "another interface type library",
+            Box::new(|registry| {
+                registry.text(
+                    &format!(r"{interface}\TypeLib"),
+                    "",
+                    "{00000000-0000-0000-0000-000000000000}",
+                )
+            }),
+        ),
+        (
             "another type library version",
             Box::new(|registry| registry.text(&format!(r"{interface}\TypeLib"), "Version", "2.0")),
         ),
@@ -261,6 +290,25 @@ fn a_misregistered_class_fails_closed() {
         (
             "a redirected marshaler",
             Box::new(|registry| registry.key(&format!(r"{marshaler}\TreatAs"))),
+        ),
+        (
+            "an auto-redirected marshaler",
+            Box::new(|registry| registry.key(&format!(r"{marshaler}\AutoTreatAs"))),
+        ),
+        // Full case mapping is not .NET OrdinalIgnoreCase: sharp s is not SS.
+        (
+            "a service name in another script",
+            Box::new(|registry| registry.text(&app, "LocalService", "V\u{df}rv")),
+        ),
+        (
+            "a server path in another script",
+            Box::new(|registry| {
+                registry.text(
+                    &format!(r"{thx}\LocalServer32"),
+                    "",
+                    "C:\\Windows\\Sy\u{fb06}em32\\VSSrv.exe",
+                )
+            }),
         ),
         (
             "another type library file",
@@ -307,6 +355,15 @@ fn only_the_pinned_running_own_process_service_passes() {
             INVALID_OPERATION,
         ),
         (
+            "interactive",
+            Some(ServiceStatus {
+                state: RUNNING,
+                kind: 0x110,
+                process_id: 4242,
+            }),
+            INVALID_OPERATION,
+        ),
+        (
             "no process",
             Some(ServiceStatus {
                 state: RUNNING,
@@ -345,6 +402,25 @@ fn only_the_pinned_running_own_process_service_passes() {
         running_service(&registry, &registry, SERVER_PATH),
         Err("InvalidDataException")
     );
+}
+
+#[test]
+fn the_registration_ids_are_managed_s() {
+    const VECTORS: &str =
+        include_str!("../../../../../../tests/data/thx-helper-legacy-vectors.json");
+    let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+    let adapter = &vectors["adapter"];
+    for (name, native) in [
+        ("settingsClass", SETTINGS_CLASS),
+        ("thxClass", THX_CLASS),
+        ("settingsInterface", SETTINGS_INTERFACE),
+        ("thxInterface", THX_INTERFACE),
+        ("appId", APP_ID),
+        ("typeLibrary", TYPE_LIBRARY),
+        ("universalMarshaler", UNIVERSAL_MARSHALER),
+    ] {
+        assert_eq!(adapter[name], native, "{name}");
+    }
 }
 
 #[test]

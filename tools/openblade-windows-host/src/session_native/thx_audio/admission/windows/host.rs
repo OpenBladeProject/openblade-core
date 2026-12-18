@@ -3,7 +3,9 @@
 //! `driver_trust::windows`, which builds only outside tests; every
 //! primitive this composes is in the parent and builds in tests too.
 use super::super::driver_api::{MAXIMUM_DEVICES, Node, PackageFiles};
-use super::super::{Admission, AdmissionSource, Fault, Host, HostNames, NativeComponent, Profile};
+use super::super::{
+    Admission, AdmissionSource, Fault, Host, HostNames, LEGACY_APO_KEY, NativeComponent, Profile,
+};
 use super::*;
 use crate::driver_trust::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER,
@@ -28,9 +30,6 @@ use windows_sys::Win32::{
 
 const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
 const SYSTEM_INFORMATION_KEY: &str = r"SYSTEM\CurrentControlSet\Control\SystemInformation";
-/// The legacy APO class's in-process server (managed `GetLegacyApoPath`).
-const LEGACY_APO_KEY: &str =
-    r"SOFTWARE\Classes\CLSID\{68650828-CA0F-4196-9096-5F50931AF10A}\InProcServer32";
 /// UTF-16 units read for the legacy APO path at most, after expansion.
 const MAXIMUM_LEGACY_APO_PATH: usize = 32_768;
 /// Managed `IsCompetingControllerRunning`'s process names.

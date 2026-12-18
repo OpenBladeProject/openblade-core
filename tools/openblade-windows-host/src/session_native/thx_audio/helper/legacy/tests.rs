@@ -636,14 +636,14 @@ fn the_codec_ancestry_is_bounded_and_fails_closed() {
     let profile = model("RZ09-0483");
     let codec = profile.codec_hardware_ids[0];
     let check = |tree: &Tree, id: &str| super::output::has_exact_endpoint_codec(tree, id, profile);
-    // Not a render endpoint ID, or not a present devnode.
-    assert_eq!(
-        check(
-            &tree(),
-            "{0.0.1.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
-        ),
-        Ok(false)
-    );
+    // Not a render endpoint ID, even below the codec, or not a present
+    // devnode.
+    let capture = "{0.0.1.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}";
+    let mut captured = tree();
+    captured
+        .instances
+        .push((format!(r"SWD\MMDEVAPI\{capture}"), 1));
+    assert_eq!(check(&captured, capture), Ok(false));
     let mut absent = tree();
     absent.instances.clear();
     assert_eq!(check(&absent, SPEAKERS), Ok(false));

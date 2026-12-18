@@ -269,6 +269,11 @@ pub(super) enum NativeComponent {
     Incompatible,
 }
 
+/// The legacy APO class's in-process server key (managed
+/// `LegacyApoKey`, THXRTAPO.inf's `OUT_FX_MODE_HOST_CLSID`).
+pub(super) const LEGACY_APO_KEY: &str =
+    r"SOFTWARE\Classes\CLSID\{68650828-CA0F-4196-9096-5F50931AF10A}\InProcServer32";
+
 /// The fresh Windows observations admission reads. Each call takes a new
 /// snapshot; no result survives a request.
 pub(super) trait Host: driver_api::PackageFiles {
@@ -281,8 +286,8 @@ pub(super) trait Host: driver_api::PackageFiles {
     /// Managed `IsCompetingControllerRunning`.
     fn competing_controller(&self) -> Result<bool, Fault>;
     fn native_component(&self) -> NativeComponent;
-    /// Managed `GetLegacyApoPath`: the HKLM 64-bit default value of the
-    /// legacy APO's `InProcServer32` key as managed `GetValue` returns it
+    /// Managed `GetLegacyApoPath`: the HKLM 64-bit default value of
+    /// [`LEGACY_APO_KEY`] as managed `GetValue` returns it
     /// (an expandable string expanded), or empty when the key or a string
     /// value is absent.
     fn legacy_apo_path(&self) -> Result<String, Fault>;

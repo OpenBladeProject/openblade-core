@@ -1,3 +1,5 @@
+using System.Reflection;
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 using System.Text.Json;
@@ -30,7 +32,9 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
         + "in order; v4 is the V4 client factory, which throws. parsers: LegacyThxAudioNativeAdapter.ParseOutputDevice, "
         + "ParseBoolean, ValidateMutationResult and IsExactServerPath, and the exception type Marshal.GetExceptionForHR "
         + "names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, "
-        + "and successes throw nothing (null).";
+        + "and successes throw nothing (null). adapter: the adapter's reviewed IDs, activation context, the COM slot of "
+        + "each interface method, the registered APO key, SetSpatial's arguments over a recording interface, and the "
+        + "exception Marshal.GetObjectForIUnknown raises for no object.";
 
     private const string Speakers = "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}";
     private const string Headphones = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
@@ -313,6 +317,10 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
             server + " -Embedding", "\"" + server + "\" -Embedding", @"%SystemRoot%\System32\VSSrv.exe",
             @"C:\Windows\System32\..\System32\VSSrv.exe", "VSSrv.exe", server + ",1", "\"\"", string.Empty,
             "\"" + server.ToUpperInvariant() + "\"", " " + server,
+            // One quote with one extra character, and non-ASCII letters whose full
+            // case mapping, but not OrdinalIgnoreCase, matches the server path.
+            "\"" + server + "x", "x" + server + "\"", "C:\\W\u0131ndows\\System32\\VSSrv.exe",
+            "C:\\Windows\\Sy\uFB06em32\\VSSrv.exe", "C:\\Windows\\System32\\V\u00DFrv.exe",
         })
         {
             paths.Add(new JsonObject
@@ -332,6 +340,79 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
         };
     }
 
+    // The adapter's COM contract as managed declares it: the reviewed IDs,
+    // the activation context, each interface method's COM slot, the
+    // registered APO key admission reads, SetSpatial's arguments over a
+    // recording interface, and the exception a successful activation that
+    // returns no object raises.
+    private static JsonObject Adapter()
+    {
+        Type adapter = typeof(LegacyThxAudioNativeAdapter);
+        string Constant(string name) => (string)adapter
+            .GetField(name, BindingFlags.NonPublic | BindingFlags.Static)!.GetRawConstantValue()!;
+        // An IUnknown-based interface's methods follow IUnknown's three slots in
+        // declaration order, as the runtime lays out its COM vtable.
+        static JsonObject Slots(Type type)
+        {
+            Assert.Equal(ComInterfaceType.InterfaceIsIUnknown, type.GetCustomAttribute<InterfaceTypeAttribute>()!.Value);
+            var slots = new JsonObject();
+            int slot = 3;
+            foreach (MethodInfo method in type.GetMethods().OrderBy(method => method.MetadataToken))
+            {
+                slots[method.Name] = slot++;
+            }
+            return slots;
+        }
+        var spatial = new JsonArray();
+        foreach (bool enabled in new[] { true, false })
+        {
+            var thx = new RecordingThx();
+            var instance = (LegacyThxAudioNativeAdapter)RuntimeHelpers.GetUninitializedObject(adapter);
+            void Set(string name, object value) =>
+                adapter.GetField(name, BindingFlags.NonPublic | BindingFlags.Instance)!.SetValue(instance, value);
+            Set("ownerThread", Environment.CurrentManagedThreadId);
+            Set("originator", "OpenBlade-originator");
+            Set("thx", thx);
+            instance.SetSpatial(enabled);
+            spatial.Add(new JsonObject
+            {
+                ["enabled"] = enabled,
+                ["originator"] = thx.Originator,
+                ["argument"] = thx.Enabled,
+                ["notification"] = thx.Notification,
+            });
+        }
+        string nullObject;
+        try
+        {
+            Marshal.GetObjectForIUnknown(0);
+            nullObject = "none";
+        }
+        catch (Exception exception)
+        {
+            nullObject = exception.GetType().Name;
+        }
+        return new JsonObject
+        {
+            ["settingsClass"] = Constant("SettingsClass"),
+            ["thxClass"] = Constant("ThxClass"),
+            ["settingsInterface"] = Constant("SettingsInterface"),
+            ["thxInterface"] = Constant("ThxInterface"),
+            ["appId"] = Constant("AppId"),
+            ["typeLibrary"] = Constant("TypeLibrary"),
+            ["universalMarshaler"] = Constant("UniversalMarshaler"),
+            ["activationContext"] = LegacyThxAudioNativeAdapter.ActivationContext,
+            ["legacyApoKey"] = WindowsThxAudioAdmissionSource.LegacyApoKey,
+            ["slots"] = new JsonObject
+            {
+                ["settings"] = Slots(typeof(LegacyThxAudioNativeAdapter.ILegacySettings)),
+                ["thx"] = Slots(typeof(LegacyThxAudioNativeAdapter.ILegacyThxSettings)),
+            },
+            ["setSpatial"] = spatial,
+            ["nullObject"] = nullObject,
+        };
+    }
+
     [Fact]
     public async Task NativeThxLegacyVectors_MatchTheManagedCommand()
     {
@@ -344,7 +425,7 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
             row["calls"] = calls;
             cases.Add(row);
         }
-        var observed = new JsonObject { ["comment"] = Comment, ["cases"] = cases, ["parsers"] = Parsers() };
+        var observed = new JsonObject { ["comment"] = Comment, ["cases"] = cases, ["parsers"] = Parsers(), ["adapter"] = Adapter() };
         string text = observed.ToJsonString(new JsonSerializerOptions
         {
             WriteIndented = true,
@@ -452,5 +533,42 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
         }
 
         public void Dispose() => calls.Add("dispose");
+    }
+
+    // Records SetSpatialProcessingState's arguments; the adapter calls
+    // nothing else on it here.
+    private sealed class RecordingThx : LegacyThxAudioNativeAdapter.ILegacyThxSettings
+    {
+        public string? Originator { get; private set; }
+        public int Enabled { get; private set; }
+        public int Notification { get; private set; }
+
+        public int SetSpatialProcessingState(string originator, int enabled, out ulong size, byte[] message)
+        {
+            (Originator, Enabled, Notification, size) = (originator, enabled, message.Length, 0);
+            return 0;
+        }
+
+        public int Init(uint processId) => throw new NotSupportedException();
+        public int GetSpatialProcessingState(out int enabled) => throw new NotSupportedException();
+        public int GetProcessingMode(out uint mode) => throw new NotSupportedException();
+        public int SetProcessingMode(string originator, uint mode, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetCustomRoomType(out uint room) => throw new NotSupportedException();
+        public int SetCustomRoomType(string originator, uint room, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetCurrentModeEQGains(float[] gains) => throw new NotSupportedException();
+        public int SetCurrentModeEQGains(string originator, float[] gains, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int ResetCurrentModeEQGains(string originator, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetListeningMode(out int isHeadphones) => throw new NotSupportedException();
+        public int SetListeningMode(string originator, int isHeadphones, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetBassBoostState(out int enabled) => throw new NotSupportedException();
+        public int SetBassBoostState(string originator, int enabled, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetDialogEnhanceState(out int enabled) => throw new NotSupportedException();
+        public int SetDialogEnhanceState(string originator, int enabled, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetDRCLevel(out float value) => throw new NotSupportedException();
+        public int SetDRCLevel(string originator, float value, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetTiltEnabled(out int enabled) => throw new NotSupportedException();
+        public int SetTiltEnabled(string originator, int enabled, out ulong size, byte[] message) => throw new NotSupportedException();
+        public int GetParam(uint parameter, out float value) => throw new NotSupportedException();
+        public int SetParam(string originator, uint parameter, float value, out ulong size, byte[] message) => throw new NotSupportedException();
     }
 }
