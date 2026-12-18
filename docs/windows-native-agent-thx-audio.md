@@ -362,8 +362,10 @@ order, pause and reset:
   `DecoderFallbackException`). A failing read of the registered APO path is
   a `Win32Exception`, as the other admission registry reads report it
   (managed: `SecurityException` or `IOException`). Registry strings are
-  compared with every trailing NUL trimmed, as the shared `driver_trust`
-  registry read does; .NET trims one.
+  read as .NET reads them, an odd final byte included, but with every
+  trailing NUL trimmed, as the shared `driver_trust` registry read does;
+  .NET trims one. A failed activation that still returned an object
+  releases it; managed leaves it to the service.
 - **Automation sources.** The automation reads only the camelCase status
   members the Service writes. The preference read takes only
   `thxAudioIntegrationEnabled`, and other members are not validated. Managed
@@ -471,8 +473,13 @@ Each vector file is recorded from the real managed code under
   a write without write admission or before a first read, each refused
   operation, and successive writes on one helper. Its parser section records
   managed's output device, boolean and mutation-result parsing, the server
-  path comparison and `Marshal.GetExceptionForHR` over every failure code of
-  eight facilities (114 codes that are not a `COMException`).
+  path comparison (non-ASCII letters included) and
+  `Marshal.GetExceptionForHR` over every failure code of eight facilities
+  (114 codes that are not a `COMException`). Its adapter section records
+  the adapter's class, interface, AppID and type library IDs, the
+  activation context, the COM slot of every interface method, the
+  registered APO key, `SetSpatial`'s arguments over a recording interface,
+  and the exception a successful activation without an object raises.
 - `thx-helper-client-vectors.json` (`ThxAudioHelperClientNativeVectorTests`):
   20 cases through the real `ThxAudioHelperProcessClient` over scripted
   children (100 ms read and 150 ms write bounds), recording every result and
@@ -521,12 +528,18 @@ ported as Rust unit tests over a scripted host and in-memory package files
 rather than recorded, including the legacy service and registered APO
 binding. The legacy COM registration and service checks are unit tests over
 a scripted registry and service manager (every redirection and override,
-another server, a stopped, shared or replaced service), and the exact
+another server or script, a stopped, shared, interactive or replaced
+service). The COM construction runs over scripted objects: the vtable
+slots against the recorded ones, managed's order of checks, activations
+and `Init` calls, nothing activated before the first checks pass, each
+fault releasing what was activated, a failed activation with or without an
+object, and the read and `SetSpatial` arguments; and the exact
 default output over a scripted device tree (form factors, codec depth,
 property failures and malformed values). Legacy failure tests cover a
 legacy write whose helper times out (the pause until an explicit Read,
 nothing resent), a failed connection that remembers no identity, a
-changed stack, and the gate that keeps automation off a legacy host. Native tests add: a hung write bounded by the 12 s
+changed stack, and the gate that keeps automation off a legacy host.
+Native tests add: a hung write bounded by the 12 s
 write timeout and never resent; a write canceled by a stop; a write whose
 helper dies, for each fault kind; the dispatcher over the real client, where
 a write lost with its helper pauses writes and Connect without starting a
