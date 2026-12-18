@@ -76,16 +76,18 @@ impl Edge {
 
 impl RowStroke {
     fn dispatch(self, callback: &mut Callback, now: Instant) -> bool {
-        // A suppressed down does not update Windows async key state. Until
-        // this hook observes an up, a down may belong to a pre-existing press.
-        let was_down = callback.released_keys & self.bit == 0;
-        if self.stroke.down {
-            callback.released_keys &= !self.bit;
-        } else {
-            callback.released_keys |= self.bit;
-        }
+        let was_down = callback.note_row_key(self.bit, self.stroke.down);
         callback.route(self.stroke, was_down, now)
     }
+}
+
+/// The row key's bit for a non-extended F-row scan code, as `decode` assigns
+/// it from the key's virtual key.
+pub(super) fn row_bit(scan_code: u16) -> Option<u16> {
+    ROW_SCANS
+        .iter()
+        .position(|&scan| scan == u32::from(scan_code))
+        .map(|index| 1 << index)
 }
 
 pub(super) fn decode_edge(down: bool, packet: &KBDLLHOOKSTRUCT) -> Option<Edge> {

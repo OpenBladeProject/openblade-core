@@ -115,9 +115,13 @@ A later unknown status does not remove the hook; it passes keys through, as the
 managed hook stays installed. Driver mode gates which presses the hook may
 admit, not whether it is installed.
 
-The first press of each key after every install passes through. The hook did
-not see that key go down, so it treats the first down as a press that may have
-started before it and keeps that press's repeats and release paired with it.
+The first press of each key after every run start passes through, including
+the start of a run the supervisor recreated. The run did not see that key go
+down, so it treats the first down as a press that may have started before it
+and keeps that press's repeats and release paired with it. A reinstall within
+a run keeps what the run saw, and an edge the hook missed that Raw Input
+reports for the row's own keyboard updates it: after a missed release the
+next press is new, and a missed down's repeats pass with its press.
 A swallowed press stays latched until its release: Windows never sets the
 async key-down bit for a key a low-level hook swallowed, so its repeats look
 like fresh downs (managed `PrepareKeyDown`). Only a passed-through key's
@@ -261,8 +265,9 @@ catalogued models:
   correlation, `LowLevelKeyboardHookHealthTracker`): a missed release acts, and
   a missed press passes the rest of its press and resets a delivered one. On
   RZ09-0581 and RZ09-0528 a missed F-row edge also reconciles the row
-  (`FunctionRowHookRecovery`): a missed release delivers the release its
-  suppressed press owes. A packet stamped no later than the hook's latest
+  (`FunctionRowHookRecovery`): a missed down passes the rest of its press,
+  and a missed release delivers the release its suppressed press owes. A
+  packet stamped no later than the hook's latest
   install was typed before that hook existed, so it is reconciled but
   reinstalls nothing. A feed that cannot start is recorded
   (`LayerInputUnavailable`); Fn then stays unknown and every key passes.
@@ -296,9 +301,9 @@ Native differs from managed here:
   bound; managed retries it every second.
 - **Row first press.** The row's Fn+F1-F12 decide whether a down is a new
   press from the keys the run saw released (`released_keys`), not from
-  `GetAsyncKeyState`, so the first press of each row key after every install
-  passes through. Managed reads `GetAsyncKeyState` for the row as for the
-  layer. The row's rule predates the layer and is physically validated.
+  `GetAsyncKeyState`, so the first press of each row key after every run
+  start passes through. Managed reads `GetAsyncKeyState` for the row as for
+  the layer. The row's rule predates the layer and is physically validated.
 - **Diagnostics.** A refused navigation key or touchpad toggle is not
   recorded; the row's `ActionNotApplied` names row actions only.
 - **Fn+P cancel.** Every reset cancels a pending Fn+P, as managed's does when

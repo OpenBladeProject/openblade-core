@@ -1050,48 +1050,400 @@ fn a_layer_press_in_the_pass_of_a_cancel_passes_through() {
 /// Managed `FunctionRowHookRecovery`: an F-row release of the row model's
 /// own keyboard that the hook missed delivers the release its suppressed
 /// press owes, and replaces the hook unless it was typed before the
-/// install. Another keyboard's packet changes nothing.
+/// install, across the message clock's wrap. Another keyboard's packet, and
+/// an extended key with F2's scan code, change nothing.
 #[test]
 fn a_missed_row_release_of_the_row_keyboard_recovers_the_row() {
-    static SLOT: AtomicBool = AtomicBool::new(false);
-    let row_keyboard = find(Some("RZ09-0581"));
-    for (installed, expected) in [(0, 1), (100, 0)] {
+    for device in [Device::Rz09_0581, Device::Rz09_0528] {
+        for (installed, released, expected) in [
+            (0, 4, 1),
+            (100, 4, 0),
+            (100, 100, 0),
+            (100, 101, 1),
+            (u32::MAX, 0, 1),
+            (5, u32::MAX, 0),
+        ] {
+            let case = format!("{device:?} installed at {installed}, released at {released}");
+            let (result, run) = RowRun::new(device, installed).script(|callback, now, pass| {
+                if pass.number > 1 {
+                    return true;
+                }
+                // Fn up: the layer passes F2, and the row swallows it.
+                edge(callback, VOLUME_DOWN, false, 1, now);
+                pass.row_key(1, false);
+                assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+                // An unnamed keyboard's F3, and an extended key with F2's
+                // scan code, typed after every install.
+                pass.feed.key(0x3D, 0, 200, None);
+                pass.feed.key(0x3C, 3, 200, pass.keyboard);
+                pass.row_key(released, false);
+                false
+            });
+            assert_eq!(result, Ok(()), "{case}");
+            assert_eq!(run.replaces, expected, "{case}");
+            assert_eq!(run.phases, F2_TAP, "{case}");
+            assert!(run.clean, "{case}");
+        }
+    }
+}
+
+const F2_TAP: [(u16, Phase); 2] = [(0x3C, Phase::Down), (0x3C, Phase::Up)];
+
+/// A row run on RZ09-0581 or RZ09-0528 from the message time `installed`,
+/// its layer admitted for RZ09-0508 and Fn released. After it ran: the
+/// replacements, the row phases still delivered and whether it retired
+/// cleanly.
+struct RowRun {
+    device: Device,
+    installed: u32,
+    replaces: usize,
+    phases: Vec<(u16, Phase)>,
+    clean: bool,
+}
+
+/// One pump of a [`RowRun`].
+struct Pass<'a> {
+    number: usize,
+    feed: &'a LayerFeed,
+    control: &'a HookControl,
+    /// The worker's end, which a script may take.
+    actions: &'a mut Option<HookActions>,
+    /// The row model's laptop keyboard.
+    keyboard: Option<&'static Profile>,
+}
+
+impl Pass<'_> {
+    /// The Raw Input packet of an F2 edge of the row model's keyboard.
+    fn row_key(&self, time: u32, down: bool) {
+        self.feed.key(0x3C, u16::from(!down), time, self.keyboard);
+    }
+}
+
+impl RowRun {
+    fn new(device: Device, installed: u32) -> Self {
+        Self {
+            device,
+            installed,
+            replaces: 0,
+            phases: Vec::new(),
+            clean: false,
+        }
+    }
+
+    /// Run `script` on every pump; it returns true to stop the run.
+    fn script(
+        mut self,
+        mut script: impl FnMut(&mut Callback, Instant, Pass<'_>) -> bool,
+    ) -> (Result<(), HookError>, Self) {
+        let slot: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(false)));
         let topology = Topology::exclusive();
         let (hook, control, actions, feed) = hook(&topology);
-        let mut pumps = 0;
+        let mut actions = Some(actions);
+        let keyboard = find(Some(match self.device {
+            Device::Rz09_0581 => "RZ09-0581",
+            Device::Rz09_0528 => "RZ09-0528",
+            Device::Rz09_0484 => "RZ09-0484",
+        }));
+        let mut number = 0;
         let mut messages = Fake::new(|callback: &mut Callback, now| {
-            pumps += 1;
-            if pumps == 1 {
-                // Fn up: the layer passes F2, and the row swallows it.
+            number += 1;
+            if number == 1 {
                 hold_fn(&feed, false);
-                edge(callback, VOLUME_DOWN, false, 1, now);
-                feed.key(0x3C, 1, 1, row_keyboard);
-                assert!(edge(callback, VOLUME_DOWN, true, 2, now));
-                // An unnamed keyboard's F3, typed after either install.
-                feed.key(0x3D, 0, 200, None);
-                feed.key(0x3C, 1, 4, row_keyboard);
-            } else {
+            }
+            let pass = Pass {
+                number,
+                feed: &feed,
+                control: &control,
+                actions: &mut actions,
+                keyboard,
+            };
+            if script(callback, now, pass) {
                 control.stop();
             }
             Ok(true)
         });
-        messages.tick.store(installed, SeqCst);
+        messages.tick.store(self.installed, SeqCst);
         let until = messages.now + Duration::from_secs(60);
-        control.publish(ACTIVE_ROW, until);
+        let row = Observation {
+            exact_device: Some(self.device),
+            ..ACTIVE_ROW
+        };
+        control.publish(row, until);
         control.publish_layer(layer(), until);
-        assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
-        assert_eq!(replaces(&messages.calls), expected, "{installed}");
+        let result = hook.run_with(ADMITTED, &mut messages, slot);
+        self.replaces = replaces(&messages.calls);
         drop(messages);
-        let phases: Vec<_> = delivered(actions)
-            .into_iter()
-            .map(|delivered| match delivered {
-                Delivered::Row(event) => (event.scan_code, event.phase),
-                other => panic!("{other:?}"),
-            })
-            .collect();
-        assert_eq!(phases, [(0x3C, Phase::Down), (0x3C, Phase::Up)]);
-        assert!(control.retired_cleanly());
+        self.phases = actions.map_or_else(Vec::new, row_phases);
+        self.clean = control.retired_cleanly();
+        (result, self)
     }
+}
+
+fn row_phases(actions: HookActions) -> Vec<(u16, Phase)> {
+    delivered(actions)
+        .into_iter()
+        .map(|delivered| match delivered {
+            Delivered::Row(event) => (event.scan_code, event.phase),
+            other => panic!("{other:?}"),
+        })
+        .collect()
+}
+
+/// Managed passes a press whose down the hook missed: Windows got the down,
+/// so its repeats and release pass too. The run takes the missed down as the
+/// key's state, so a repeat never reads as a new press, whatever the run saw
+/// of the key before.
+#[test]
+fn a_missed_row_down_passes_the_rest_of_its_press() {
+    // 0: no earlier edge, 1: a release, 2: a whole tap.
+    for earlier in 0..3 {
+        let mut verdicts = Vec::new();
+        let (result, run) =
+            RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| match pass.number {
+                1 => {
+                    if earlier >= 1 {
+                        edge(callback, VOLUME_DOWN, false, 1, now);
+                        pass.row_key(1, false);
+                    }
+                    if earlier == 2 {
+                        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+                        assert!(edge(callback, VOLUME_DOWN, false, 3, now));
+                        pass.row_key(2, true);
+                        pass.row_key(3, false);
+                    }
+                    pass.row_key(10, true);
+                    false
+                }
+                _ => {
+                    verdicts.push(edge(callback, VOLUME_DOWN, true, 20, now));
+                    verdicts.push(edge(callback, VOLUME_DOWN, false, 30, now));
+                    true
+                }
+            });
+        assert_eq!(result, Ok(()), "{earlier}");
+        assert_eq!(verdicts, [false, false], "{earlier}");
+        let tapped = if earlier == 2 { &F2_TAP[..] } else { &[] };
+        assert_eq!(run.phases, tapped, "{earlier}");
+        assert_eq!(run.replaces, 1, "{earlier}");
+        assert!(run.clean, "{earlier}");
+    }
+}
+
+/// After a missed release that the run recovered, the key is up in Windows:
+/// its next press is new, swallowed and delivered, as managed's is.
+#[test]
+fn the_press_after_a_missed_row_release_acts() {
+    let mut verdicts = Vec::new();
+    let (result, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
+        if pass.number == 1 {
+            edge(callback, VOLUME_DOWN, false, 1, now);
+            pass.row_key(1, false);
+            assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+            pass.row_key(2, true);
+            // Its release, which the hook missed.
+            pass.row_key(4, false);
+            return false;
+        }
+        for time in [20, 40] {
+            verdicts.push(edge(callback, VOLUME_DOWN, true, time, now));
+            verdicts.push(edge(callback, VOLUME_DOWN, false, time + 10, now));
+        }
+        true
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(verdicts, [true; 4]);
+    assert_eq!(run.phases, F2_TAP.repeat(3));
+    assert!(run.clean);
+}
+
+/// An F-row edge the hook saw recovers nothing when its Raw Input packet
+/// arrives: the press keeps its release, and the hook is not replaced.
+#[test]
+fn an_observed_row_edge_recovers_nothing() {
+    let (result, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
+        edge(callback, VOLUME_DOWN, false, 1, now);
+        pass.row_key(1, false);
+        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+        pass.row_key(2, true);
+        callback.drain_layer(now);
+        assert!(edge(callback, VOLUME_DOWN, false, 3, now));
+        pass.row_key(3, false);
+        callback.drain_layer(now);
+        true
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(run.replaces, 0);
+    assert_eq!(run.phases, F2_TAP);
+    assert!(run.clean);
+}
+
+/// The packet's keyboard is the run's row model, whatever the status says
+/// when it arrives: an invalidated status still recovers the release.
+#[test]
+fn a_missed_row_release_recovers_after_the_status_is_invalidated() {
+    let (result, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
+        edge(callback, VOLUME_DOWN, false, 1, now);
+        pass.row_key(1, false);
+        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+        pass.row_key(2, true);
+        callback.drain_layer(now);
+        pass.control.invalidate();
+        pass.row_key(4, false);
+        callback.drain_layer(now);
+        true
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(run.phases, F2_TAP);
+    assert!(run.clean);
+}
+
+/// A recovered release that cannot reach the worker leaves its output held:
+/// the run needs recovery and does not hand off.
+#[test]
+fn a_recovered_row_release_that_cannot_be_queued_is_lost() {
+    let (_, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
+        if pass.number == 1 {
+            edge(callback, VOLUME_DOWN, false, 1, now);
+            pass.row_key(1, false);
+            assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+            pass.row_key(2, true);
+            callback.drain_layer(now);
+            *pass.actions = None;
+            pass.row_key(4, false);
+            callback.drain_layer(now);
+            assert!(pass.control.needs_recovery(Recovery::ReleaseLost));
+        }
+        false
+    });
+    assert!(!run.clean);
+}
+
+/// A row press in the pass that stops the run or loses its worker passes
+/// through, and a run whose worker is gone retires by itself.
+#[test]
+fn a_row_press_in_the_pass_of_a_stop_or_a_lost_worker_passes_through() {
+    for stop in [true, false] {
+        let mut verdicts = Vec::new();
+        let (result, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
+            if pass.number == 1 {
+                edge(callback, VOLUME_DOWN, false, 1, now);
+                if stop {
+                    pass.control.stop();
+                } else {
+                    *pass.actions = None;
+                }
+                verdicts.push(edge(callback, VOLUME_DOWN, true, 2, now));
+                verdicts.push(edge(callback, VOLUME_DOWN, false, 3, now));
+            }
+            false
+        });
+        assert_eq!(result, Ok(()), "{stop}");
+        assert_eq!(verdicts, [false, false], "{stop}");
+        assert_eq!(run.phases, [], "{stop}");
+    }
+}
+
+/// Windows removes the hook a fourth time in the window while a swallowed
+/// row key is down, its press already performed. The run retires as
+/// `HookLost` and never hands off, whether the key's release then reached
+/// Raw Input or the key stays down: the supervisor blocks rather than guess
+/// the output's state.
+#[test]
+fn a_hook_lost_while_a_row_key_is_down_never_hands_off() {
+    for released in [true, false] {
+        let mut performed = Vec::new();
+        let (result, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
+            // Layer key edges of the laptop keyboard that the hook missed.
+            let missed = |time, down: bool| {
+                pass.feed
+                    .key(0x48, 2 | u16::from(!down), time, Some(modern()))
+            };
+            match pass.number {
+                1 => {
+                    edge(callback, VOLUME_DOWN, false, 1, now);
+                    pass.row_key(1, false);
+                    assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+                    if let Some(actions) = pass.actions.as_mut() {
+                        actions.dispatch(|event| {
+                            performed.push(event);
+                            Ok(())
+                        });
+                    }
+                    missed(10, true);
+                }
+                2 => missed(20, false),
+                3 => missed(30, true),
+                4 if released => pass.row_key(40, false),
+                4 => missed(40, false),
+                _ => {}
+            }
+            false
+        });
+        assert_eq!(result, Err(HookError::HookLost), "{released}");
+        assert_eq!(run.replaces, 3, "{released}");
+        assert!(
+            matches!(
+                performed[..],
+                [Delivered::Row(Event {
+                    scan_code: 0x3C,
+                    phase: Phase::Down,
+                    ..
+                })]
+            ),
+            "{performed:?}"
+        );
+        assert_eq!(run.phases, [], "{released}");
+        assert!(!run.clean, "{released}");
+    }
+}
+
+/// A cancel releases what a delivered F-row action holds: once the executor
+/// has its reset, a stop no longer waits for the key's release.
+#[test]
+fn a_cancel_releases_the_output_a_layer_press_holds() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+        hold_fn(&feed, true);
+        edge(callback, VOLUME_DOWN, false, 1, now);
+        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+        assert_ne!(callback.layer.holding, 0);
+        feed.device_changed();
+        callback.drain_layer(now);
+        assert_eq!(callback.layer.holding, 0);
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(delivered(actions).last(), Some(&Delivered::Reset));
+    assert!(control.retired_cleanly());
+}
+
+/// A missed down of a delivered F-row press whose reset cannot reach the
+/// worker leaves the output held: the stop waits for it and the run needs
+/// recovery.
+#[test]
+fn a_missed_down_whose_reset_is_lost_keeps_the_output_held() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let mut actions = Some(actions);
+    let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+        hold_fn(&feed, true);
+        edge(callback, VOLUME_DOWN, false, 1, now);
+        feed.key(0x3C, 1, 1, Some(modern()));
+        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+        feed.key(0x3C, 0, 2, Some(modern()));
+        callback.drain_layer(now);
+        actions = None;
+        feed.key(0x3C, 0, 4, Some(modern()));
+        callback.drain_layer(now);
+        assert_eq!(callback.layer.confirmed, 0);
+        assert_ne!(callback.layer.holding, 0);
+    });
+    assert_eq!(result, Ok(()));
+    assert!(actions.is_none());
+    assert!(control.needs_recovery(Recovery::KeysHeld));
+    assert!(!control.retired_cleanly());
 }
 
 /// Invalidating the admission withdraws the layer's word as well as the

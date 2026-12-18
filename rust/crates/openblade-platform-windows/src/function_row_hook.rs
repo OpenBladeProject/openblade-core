@@ -778,6 +778,20 @@ struct Callback {
 }
 
 impl Callback {
+    /// Record a row key's edge and return whether the key was already down.
+    /// A suppressed down does not update Windows async key state, so until
+    /// the run sees a key up, a down may belong to a press that began before
+    /// it.
+    fn note_row_key(&mut self, bit: u16, down: bool) -> bool {
+        let was_down = self.released_keys & bit == 0;
+        if down {
+            self.released_keys &= !bit;
+        } else {
+            self.released_keys |= bit;
+        }
+        was_down
+    }
+
     fn route(&mut self, stroke: Stroke, was_down: bool, now: Instant) -> bool {
         let shared = &self.hook.shared;
         let mut observation = shared.admission.read(now);
@@ -1176,9 +1190,11 @@ impl Callback {
 
     /// Managed `FunctionRowHookRecovery.EvaluateTargetPacket`: an F-row edge
     /// of the row model's own keyboard that the hook did not see already
-    /// reached the foreground application. A missed down passes the rest of
-    /// its press; a missed release delivers the release a suppressed press
-    /// owes. Returns whether the hook may have been removed.
+    /// reached the foreground application, and the run records it as the
+    /// key's state. A missed down passes the rest of its press, and its
+    /// repeats read the key as already down; a missed release delivers the
+    /// release a suppressed press owes, and the next down is a new press.
+    /// Returns whether the hook may have been removed.
     fn recover_row_edge(
         &mut self,
         key: Key,
@@ -1192,6 +1208,9 @@ impl Callback {
         };
         if key.extended || !row_keyboard(device, keyboard) {
             return false;
+        }
+        if !observed && let Some(bit) = native::row_bit(key.scan_code) {
+            self.note_row_key(bit, down);
         }
         // The packet's keyboard is the run's row model, whatever the status
         // says now (managed reads the packet's device kind).
