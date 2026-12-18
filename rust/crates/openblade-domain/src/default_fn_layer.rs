@@ -14,6 +14,7 @@
 
 pub mod catalog;
 pub mod fn_source;
+pub mod health;
 pub mod keyboard;
 pub mod topology;
 
@@ -178,7 +179,8 @@ impl Action {
     }
 
     /// The slot of this action in a fixed per-key table.
-    pub(crate) const fn index(self) -> usize {
+    #[must_use]
+    pub const fn index(self) -> usize {
         self as usize
     }
 }

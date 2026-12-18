@@ -74,6 +74,17 @@ impl Keyboard {
             .any(|(key, press)| press.is_some() && is_function_row_scan(key.scan_code))
     }
 
+    /// How many swallowed presses still owe a release: the hook keeps a
+    /// delivery slot free for each.
+    #[must_use]
+    pub fn consumed_keys(&self) -> usize {
+        self.presses
+            .iter()
+            .flatten()
+            .filter(|press| press.consume)
+            .count()
+    }
+
     /// A swallowed press whose release is still owed.
     #[must_use]
     pub fn has_consumed_keys(&self) -> bool {
