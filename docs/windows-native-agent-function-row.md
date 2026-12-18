@@ -294,6 +294,11 @@ Native differs from managed here:
   fresh run after one second, as managed re-creates a failed source. Managed
   reinstalls without a bound. A failed install is retried within the same
   bound; managed retries it every second.
+- **Row first press.** The row's Fn+F1-F12 decide whether a down is a new
+  press from the keys the run saw released (`released_keys`), not from
+  `GetAsyncKeyState`, so the first press of each row key after every install
+  passes through. Managed reads `GetAsyncKeyState` for the row as for the
+  layer. The row's rule predates the layer and is physically validated.
 - **Diagnostics.** A refused navigation key or touchpad toggle is not
   recorded; the row's `ActionNotApplied` names row actions only.
 - **Fn+P cancel.** Every reset cancels a pending Fn+P, as managed's does when
