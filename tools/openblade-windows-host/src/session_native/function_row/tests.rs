@@ -1152,7 +1152,7 @@ fn the_recorded_layer_catalog_reaches_the_hook_through_the_status() {
         );
     }
     let profiles = root["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 24);
+    assert_eq!(profiles.len(), 25);
     for row in profiles {
         let layer = published(&row["model"]);
         let owned = row["expect"]["driverModeOwnsFunctionRow"]

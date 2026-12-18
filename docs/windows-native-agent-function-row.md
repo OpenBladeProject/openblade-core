@@ -212,11 +212,14 @@ Two further choices differ from managed's observer:
 Managed `WindowsReactiveKeyboardSource` runs the shared Synapse default Fn
 layer (`Blade18DefaultFnInputState`, catalog `SynapseDefaultFnLayerCatalog`)
 in the same low-level hook, before `FunctionRowKeyboardHookProcessor`. The
-native hook does the same, in the same order, on every one of the 24
+native hook does the same, in the same order, on every one of the 25
 catalogued models:
 
 - **Admission.** The status's verified model selects the layer's profile
-  (`SynapseDefaultFnLayerCatalog.Find`). The layer is admitted as
+  (`SynapseDefaultFnLayerCatalog.Find`). A Blade 15 Studio Edition SKU
+  (`RZ09-03135`) has none, as `RazerBladeModelCatalog.Find` names no model for
+  it; the domain catalog's copy of that prefix list is pinned to the model
+  inventory. The layer is admitted as
   `ReadBlade18Admission` admits it: the status admits Fn input
   (`fn_input_reset`'s `admitted`, managed `blade18FnInputAdmitted`) and, on
   RZ09-0581 and RZ09-0528, where Driver mode owns the row, Driver mode is

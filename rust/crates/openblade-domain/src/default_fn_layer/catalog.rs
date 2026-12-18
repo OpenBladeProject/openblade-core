@@ -139,10 +139,11 @@ pub fn is_function_held(report: &[u8]) -> bool {
 }
 
 /// Every catalogued profile, in managed order.
-pub const PROFILES: [Profile; 24] = [
+pub const PROFILES: [Profile; 25] = [
     Profile::new("RZ09-0287", "0234", 564, Shortcuts::LEGACY),
     Profile::new("RZ09-0301", "0245", 581, Shortcuts::LEGACY),
     Profile::new("RZ09-0300", "0246", 582, Shortcuts::LEGACY),
+    Profile::new("RZ09-0313", "024B", 587, Shortcuts::LEGACY),
     Profile::new("RZ09-0314", "024C", 588, Shortcuts::LEGACY),
     Profile::new("RZ09-0330", "0253", 595, Shortcuts::LEGACY),
     Profile::new("RZ09-0328", "0255", 597, Shortcuts::LEGACY),
@@ -172,19 +173,35 @@ pub const PROFILES: [Profile; 24] = [
     Profile::new("RZ09-0581", "02E0", 736, Shortcuts::DRIVER_MODE).driver_mode(),
 ];
 
+/// Managed `RazerBladeModelCatalog.DistinctProductSkuPrefixes`: full SKUs that
+/// begin with a catalogued model number but name a different product. The
+/// Blade 15 Studio Edition (RZ09-03135) shares RZ09-0313's number and BIOS.
+/// The host pins this copy against the frozen model inventory that its
+/// `catalog_model` reads, and the managed recorder pins `find` over it.
+pub const DISTINCT_PRODUCT_SKU_PREFIXES: [&str; 1] = ["RZ09-03135"];
+
 /// Managed `SynapseDefaultFnLayerCatalog.Find`: the model number trimmed and
 /// matched by prefix, ignoring ASCII case, as `RazerBladeModelCatalog.Find`
-/// normalizes it, then bound to that exact profile. Every admitted model has a
-/// profile and every profile is an admitted model, which the managed recorder
-/// pins.
+/// normalizes it, unless it starts with a distinct product SKU prefix, then
+/// bound to that exact profile. Every admitted model has a profile and every
+/// profile is an admitted model, which the managed recorder pins.
 #[must_use]
 pub fn find(model_number: Option<&str>) -> Option<&'static Profile> {
     let candidate = model_number?.trim().as_bytes();
-    PROFILES.iter().find(|profile| {
+    let starts_with = |prefix: &str| {
         candidate
-            .get(..profile.model_number.len())
-            .is_some_and(|prefix| prefix.eq_ignore_ascii_case(profile.model_number.as_bytes()))
-    })
+            .get(..prefix.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+    };
+    if DISTINCT_PRODUCT_SKU_PREFIXES
+        .iter()
+        .any(|prefix| starts_with(prefix))
+    {
+        return None;
+    }
+    PROFILES
+        .iter()
+        .find(|profile| starts_with(profile.model_number))
 }
 
 /// Managed `FindByUsbProductId`: the profile whose laptop keyboard is this USB

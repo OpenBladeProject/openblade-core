@@ -4,6 +4,7 @@
 {"model":"RZ09-0287","expect":{"usbProductId":"0234","synapseProductId":564,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
 {"model":"RZ09-0301","expect":{"usbProductId":"0245","synapseProductId":581,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
 {"model":"RZ09-0300","expect":{"usbProductId":"0246","synapseProductId":582,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
+{"model":"RZ09-0313","expect":{"usbProductId":"024B","synapseProductId":587,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
 {"model":"RZ09-0314","expect":{"usbProductId":"024C","synapseProductId":588,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
 {"model":"RZ09-0330","expect":{"usbProductId":"0253","synapseProductId":595,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
 {"model":"RZ09-0328","expect":{"usbProductId":"0255","synapseProductId":597,"shortcuts":3,"reportLength":null,"driverModeOwnsFunctionRow":false}},
@@ -40,7 +41,11 @@
 {"input":"\tRZ09-0287\n","expect":"RZ09-0287"},
 {"input":"XRZ09-0287","expect":null},
 {"input":"RZ09-0529","expect":"RZ09-0529"},
-{"input":"RZ09-0530","expect":"RZ09-0530"}
+{"input":"RZ09-0530","expect":"RZ09-0530"},
+{"input":"RZ09-03135","expect":null},
+{"input":" rz09-03135 ","expect":null},
+{"input":"RZ09-03138","expect":"RZ09-0313"},
+{"input":"rz09-0313","expect":"RZ09-0313"}
 ],
 "findByProductId":[
 {"input":"02E0","expect":"RZ09-0581"},
@@ -86,6 +91,7 @@
 {"model":"RZ09-0287","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
 {"model":"RZ09-0301","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
 {"model":"RZ09-0300","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
+{"model":"RZ09-0313","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
 {"model":"RZ09-0314","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
 {"model":"RZ09-0330","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
 {"model":"RZ09-0328","expect":[true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,true,false,false,false,false,true,true,true,true,true,true,true]},
@@ -146,6 +152,7 @@
 {"model":"RZ09-0287","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
 {"model":"RZ09-0301","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
 {"model":"RZ09-0300","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
+{"model":"RZ09-0313","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
 {"model":"RZ09-0314","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
 {"model":"RZ09-0330","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},
 {"model":"RZ09-0328","expect":[null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null,null]},

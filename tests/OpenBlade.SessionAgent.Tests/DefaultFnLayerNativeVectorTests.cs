@@ -51,6 +51,8 @@ public sealed class DefaultFnLayerNativeVectorTests
     [
         "RZ09-0581", "rz09-0581", " RZ09-0528 ", "RZ09-0484X", "RZ09-0484-01", "RZ09-048", "RZ09-0999",
         "", " ", null, "\tRZ09-0287\n", "XRZ09-0287", "RZ09-0529", "RZ09-0530",
+        // The Blade 15 Studio Edition SKU is a different product; the Advanced SKUs keep RZ09-0313.
+        "RZ09-03135", " rz09-03135 ", "RZ09-03138", "rz09-0313",
     ];
 
     private static readonly string?[] ProductIdInputs =
