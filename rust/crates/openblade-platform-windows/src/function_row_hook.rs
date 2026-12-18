@@ -38,7 +38,7 @@ mod tests;
 pub mod topology;
 
 pub use layer::{Exclusive, LayerFeed, LayerObservation, keyboard_profile};
-use layer::{LayerHook, LayerInput, LayerShared};
+use layer::{KeyState, LayerHook, LayerInput, LayerShared};
 
 const ACTION_CAPACITY: usize = 64;
 /// One pending release per row key and per layer key: repeats never take
@@ -47,10 +47,14 @@ const ACTION_CAPACITY: usize = 64;
 const ROW_KEYS: usize = 12;
 const RELEASE_RESERVE: usize = ROW_KEYS + ACTION_COUNT;
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
-/// How often one run installs the hook again after Raw Input showed that
-/// Windows removed it (managed `ReinstallKeyboardHook`). A run whose hook is
-/// removed again after that retires instead of fighting Windows.
-const MAX_REINSTALLS: u8 = 3;
+/// How often one run installs the hook again, within [`REINSTALL_WINDOW`],
+/// after Raw Input showed that Windows removed it (managed
+/// `ReinstallKeyboardHook`, which has no bound). A run whose hook is removed
+/// faster than that retires as `HookLost` instead of spinning, and the
+/// supervisor starts a fresh run after its backoff, as managed re-creates a
+/// failed source after one second.
+const MAX_REINSTALLS: usize = 3;
+const REINSTALL_WINDOW: Duration = Duration::from_secs(10);
 static OWNED: AtomicBool = AtomicBool::new(false);
 
 /// Proofs supplied by the current-user host before claiming this backend.
@@ -260,6 +264,14 @@ impl Shared {
         {
             wake.signal();
         }
+    }
+
+    /// The run is stopping, its consumer is gone or it needs recovery: no new
+    /// press is admitted, and every edge passes or pairs an earlier one.
+    fn retiring(&self) -> bool {
+        self.stop.load(SeqCst)
+            || !self.consumer_ready.load(SeqCst)
+            || self.recovery.load(SeqCst) != 0
     }
 
     fn flag(&self, reason: Recovery) {
@@ -529,6 +541,7 @@ pub struct FunctionRowHook {
     layer_sender: SyncSender<LayerInput>,
     layer_inputs: Receiver<LayerInput>,
     exclusive: Exclusive,
+    key_down: KeyState,
 }
 
 impl FunctionRowHook {
@@ -561,6 +574,10 @@ impl FunctionRowHook {
                 layer_sender,
                 layer_inputs,
                 exclusive: layer::refuse_exclusive(),
+                #[cfg(not(test))]
+                key_down: Box::new(native::async_key_down),
+                #[cfg(test)]
+                key_down: layer::no_key_down(),
             },
             HookControl(Arc::clone(&shared)),
             HookActions(receiver, shared),
@@ -635,6 +652,7 @@ impl FunctionRowHook {
         self.shared.owns_slot.store(true, SeqCst);
         let shared = Arc::clone(&self.shared);
         let exclusive = std::mem::replace(&mut self.exclusive, layer::refuse_exclusive());
+        let key_down = std::mem::replace(&mut self.key_down, Box::new(|_| false));
         let (_, idle) = sync_channel(0);
         let inputs = std::mem::replace(&mut self.layer_inputs, idle);
         let mut callback = Callback {
@@ -646,26 +664,24 @@ impl FunctionRowHook {
             layer: LayerHook::new(
                 inputs,
                 exclusive,
+                key_down,
                 owns_function_row,
                 shared.layer.resets.load(SeqCst),
             ),
         };
         let mut handle = messages.install(&shared)?;
+        callback.layer.installed_at = messages.message_time();
         let mut drain_deadline = None;
-        let mut reinstalls = 0;
+        let mut reinstalls = Reinstalls::default();
         let mut kept = Ok(());
         let result = loop {
             let now = messages.now();
             callback.drain_layer(now);
             if std::mem::take(&mut callback.layer.reinstall) && kept.is_ok() {
-                kept = callback.replace(messages, &mut handle, &mut reinstalls);
+                kept = callback.replace(messages, &mut handle, &mut reinstalls, now);
             }
-            if callback.draining
-                || shared.stop.load(SeqCst)
-                || !shared.consumer_ready.load(SeqCst)
-                || shared.recovery.load(SeqCst) != 0
-            {
-                callback.draining = true;
+            callback.draining |= shared.retiring();
+            if callback.draining {
                 let deadline = *drain_deadline.get_or_insert(now + DRAIN_LIMIT);
                 if !callback.holds_keys() || now >= deadline {
                     break Ok(());
@@ -700,6 +716,9 @@ trait Messages {
     type Handle;
 
     fn now(&self) -> Instant;
+    /// The message clock (`GetTickCount`), which stamps both a hook edge and
+    /// the Raw Input packet of that edge.
+    fn message_time(&self) -> u32;
     fn install(&mut self, shared: &Arc<Shared>) -> Result<Self::Handle, HookError>;
     fn pump(&mut self, callback: &mut Callback, wait: Option<Duration>) -> Result<bool, u32>;
     fn uninstall(&mut self, handle: Self::Handle, shared: &Shared) -> Result<(), u32>;
@@ -708,6 +727,24 @@ trait Messages {
     /// install keeps `handle`; a failed unhook leaves the old hook unconfirmed.
     fn replace(&mut self, handle: &mut Self::Handle, shared: &Arc<Shared>)
     -> Result<(), HookError>;
+}
+
+/// When a run installed its hook again, oldest first.
+#[derive(Default)]
+struct Reinstalls([Option<Instant>; MAX_REINSTALLS]);
+
+impl Reinstalls {
+    /// Spend one reinstall at `now`, unless [`MAX_REINSTALLS`] were spent
+    /// within the last [`REINSTALL_WINDOW`].
+    fn take(&mut self, now: Instant) -> bool {
+        if self.0[0].is_some_and(|oldest| now.saturating_duration_since(oldest) < REINSTALL_WINDOW)
+        {
+            return false;
+        }
+        self.0.rotate_left(1);
+        self.0[MAX_REINSTALLS - 1] = Some(now);
+        true
+    }
 }
 
 struct Callback {
@@ -724,12 +761,10 @@ impl Callback {
     fn route(&mut self, stroke: Stroke, was_down: bool, now: Instant) -> bool {
         let shared = &self.hook.shared;
         let mut observation = shared.admission.read(now);
-        self.draining |= shared.stop.load(SeqCst)
-            || !shared.consumer_ready.load(SeqCst)
-            || shared.recovery.load(SeqCst) != 0;
         if self.device.is_none() || observation.exact_device != self.device {
             observation = UNKNOWN;
         }
+        self.draining |= shared.retiring();
         if self.draining {
             observation.lifecycle = Lifecycle::Stopping;
         }
@@ -810,28 +845,33 @@ impl Callback {
 }
 
 impl Callback {
-    /// A row or layer press is swallowed and its release still owed.
+    /// A row or layer press holds output whose release is still owed: a
+    /// swallowed row key, or a delivered layer F-row action. A swallowed layer
+    /// key whose delivery holds nothing owes nothing at a stop.
     fn holds_keys(&self) -> bool {
-        self.policy.has_suppressed_keys() || self.layer.keyboard.has_consumed_keys()
+        self.policy.has_suppressed_keys() || self.layer.holding != 0
     }
 
     /// Install the hook again after Raw Input showed Windows removed it, at
-    /// most [`MAX_REINSTALLS`] times a run. Any failure retires the run.
+    /// most [`MAX_REINSTALLS`] times within [`REINSTALL_WINDOW`]. Past that,
+    /// or on any failure, the run retires.
     fn replace<M: Messages>(
         &mut self,
         messages: &mut M,
         handle: &mut M::Handle,
-        reinstalls: &mut u8,
+        reinstalls: &mut Reinstalls,
+        now: Instant,
     ) -> Result<(), HookError> {
         let shared = Arc::clone(&self.hook.shared);
-        let result = if *reinstalls >= MAX_REINSTALLS {
-            Err(HookError::HookLost)
-        } else {
-            *reinstalls += 1;
+        let result = if reinstalls.take(now) {
             messages.replace(handle, &shared)
+        } else {
+            Err(HookError::HookLost)
         };
         match result {
-            Ok(()) => self.layer.health.clear(),
+            // The health records stay: the Raw Input copies of edges the old
+            // hook saw may still be on their way.
+            Ok(()) => self.layer.installed_at = messages.message_time(),
             Err(HookError::Unhook { .. }) => {
                 shared.flag(Recovery::UnhookUnconfirmed);
                 shared.flag(Recovery::HookLost);
@@ -841,9 +881,11 @@ impl Callback {
         result
     }
 
-    /// The layer's admission now: none while the run drains.
+    /// The layer's admission now: none while the run drains, as the row's
+    /// `route` admits nothing once the run is retiring.
     fn layer_observation(&mut self, now: Instant) -> LayerObservation {
         let shared = &self.hook.shared;
+        self.draining |= shared.retiring();
         let resets = shared.layer.resets.load(SeqCst);
         if resets != self.layer.resets_seen {
             self.layer.resets_seen = resets;
@@ -881,17 +923,13 @@ impl Callback {
 
     /// Managed `ProcessBlade18KeyboardInput` for one physical edge. Returns
     /// whether the layer swallows it; an edge it passes goes on to the row.
-    fn route_layer(&mut self, key: Key, down: bool, now: Instant) -> bool {
+    fn route_layer(&mut self, key: Key, virtual_key: u32, down: bool, now: Instant) -> bool {
         let Some(action) = key.action() else {
             return false;
         };
-        let bit = 1 << action.index();
-        let was_down = self.layer.released & bit == 0;
-        if down {
-            self.layer.released &= !bit;
-        } else {
-            self.layer.released |= bit;
-        }
+        // The callback runs before Windows updates the key state, so it tells
+        // a held repeat from a new down whose release the hook never saw.
+        let was_down = down && (self.layer.key_down)(virtual_key);
         let observation = self.layer_observation(now);
         let assigned = observation.admitted
             && allows_function_row(key.scan_code, observation.windows_hook)
@@ -937,14 +975,20 @@ impl Callback {
     /// a delivered press. A press that cannot be delivered is not confirmed.
     fn confirm(&mut self, event: LayerEvent) {
         let bit = 1 << event.action.index();
+        let row = event.action.function_row();
         match event.phase {
-            Phase::Down => self.layer.confirmed |= bit,
+            Phase::Down => {
+                self.layer.confirmed |= bit;
+                if row.is_some() {
+                    self.layer.holding |= bit;
+                }
+            }
             Phase::Up if self.layer.confirmed & bit == 0 => return,
-            Phase::Up => self.layer.confirmed &= !bit,
+            Phase::Up => self.unconfirm(bit),
             Phase::Repeat if self.layer.confirmed & bit == 0 => return,
             Phase::Repeat => {}
         }
-        let delivered = if let Some(row) = event.action.function_row() {
+        let delivered = if let Some(row) = row {
             Some(Delivered::Row(Event {
                 scan_code: event.key.scan_code,
                 action: row,
@@ -965,8 +1009,14 @@ impl Callback {
             && !self.deliver(delivered)
             && event.phase == Phase::Down
         {
-            self.layer.confirmed &= !bit;
+            self.unconfirm(bit);
         }
+    }
+
+    /// The presses of `bits` no longer owe a release.
+    fn unconfirm(&mut self, bits: u32) {
+        self.layer.confirmed &= !bits;
+        self.layer.holding &= !bits;
     }
 
     /// Queue one layer delivery. A repeat with no room is dropped; any other
@@ -1009,8 +1059,9 @@ impl Callback {
     /// delivered press holds.
     fn cancel_layer(&mut self) {
         self.layer.keyboard.cancel();
-        if std::mem::take(&mut self.layer.confirmed) != 0 {
-            self.deliver(Delivered::Reset);
+        // Output stays held until the executor has its reset.
+        if std::mem::take(&mut self.layer.confirmed) != 0 && self.deliver(Delivered::Reset) {
+            self.layer.holding = 0;
         }
     }
 
@@ -1051,6 +1102,9 @@ impl Callback {
             .layer
             .health
             .consume(u32::from(key.scan_code), down, time);
+        // An edge typed before the hook's latest install reached Windows
+        // without it: reconcile it, but it shows nothing about that hook.
+        let after_install = time.wrapping_sub(self.layer.installed_at).cast_signed() > 0;
         let observation = self.layer_observation(now);
         let laptop = observation
             .profile
@@ -1070,10 +1124,13 @@ impl Callback {
                     && down
                     && self.layer.confirmed & (1 << action.index()) != 0
                 {
-                    self.layer.confirmed &= !(1 << action.index());
-                    self.deliver(Delivered::Reset);
+                    let bit = 1 << action.index();
+                    self.layer.confirmed &= !bit;
+                    if self.deliver(Delivered::Reset) {
+                        self.layer.holding &= !bit;
+                    }
                 }
-                self.layer.reinstall |= reconciled.reinstall;
+                self.layer.reinstall |= reconciled.reinstall && after_install;
             }
         }
         let function_held = self.hook.shared.layer.function_held.load(SeqCst);
@@ -1092,5 +1149,61 @@ impl Callback {
         {
             self.deliver(Delivered::Shortcut(shortcut));
         }
+        if self.recover_row_edge(key, down, observed, keyboard, now) {
+            self.layer.reinstall |= after_install;
+        }
     }
+
+    /// Managed `FunctionRowHookRecovery.EvaluateTargetPacket`: an F-row edge
+    /// of the row model's own keyboard that the hook did not see already
+    /// reached the foreground application. A missed down passes the rest of
+    /// its press; a missed release delivers the release a suppressed press
+    /// owes. Returns whether the hook may have been removed.
+    fn recover_row_edge(
+        &mut self,
+        key: Key,
+        down: bool,
+        observed: bool,
+        keyboard: Option<&'static openblade_domain::default_fn_layer::catalog::Profile>,
+        now: Instant,
+    ) -> bool {
+        let Some(device) = self.device else {
+            return false;
+        };
+        if key.extended || !row_keyboard(device, keyboard) {
+            return false;
+        }
+        // The packet's keyboard is the run's row model, whatever the status
+        // says now (managed reads the packet's device kind).
+        let observation = Observation {
+            exact_device: Some(device),
+            ..self.hook.shared.admission.read(now)
+        };
+        let stroke = Stroke {
+            scan_code: key.scan_code,
+            down,
+        };
+        let recovery = self
+            .policy
+            .recover_missed_edge(stroke, observed, observation);
+        if let Some(release) = recovery.release
+            && !self.deliver(Delivered::Row(release))
+        {
+            self.hook.shared.flag(Recovery::ReleaseLost);
+        }
+        recovery.reinstall
+    }
+}
+
+/// The laptop keyboard of the row's model sent the packet.
+fn row_keyboard(
+    device: Device,
+    keyboard: Option<&'static openblade_domain::default_fn_layer::catalog::Profile>,
+) -> bool {
+    let model = match device {
+        Device::Rz09_0581 => "RZ09-0581",
+        Device::Rz09_0528 => "RZ09-0528",
+        Device::Rz09_0484 => "RZ09-0484",
+    };
+    keyboard.is_some_and(|profile| profile.model_number == model)
 }

@@ -29,6 +29,8 @@ struct Fake<F> {
     replace_results: Vec<Result<(), HookError>>,
     handle: u32,
     waits: Vec<Option<Duration>>,
+    /// The message clock, which a test may move from its pump.
+    tick: Arc<AtomicU32>,
 }
 
 impl<F> Fake<F> {
@@ -42,6 +44,7 @@ impl<F> Fake<F> {
             replace_results: Vec::new(),
             handle: 42,
             waits: Vec::new(),
+            tick: Arc::default(),
         }
     }
 }
@@ -51,6 +54,10 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
 
     fn now(&self) -> Instant {
         self.now
+    }
+
+    fn message_time(&self) -> u32 {
+        self.tick.load(SeqCst)
     }
 
     fn install(&mut self, _: &Arc<Shared>) -> Result<u32, HookError> {
@@ -840,3 +847,23 @@ fn a_release_arriving_after_a_delivery_loss_is_flagged_lost() {
 
 #[path = "layer_tests.rs"]
 mod layer_tests;
+
+/// Managed reinstalls without a bound. Here a burst is bounded per window, so
+/// a hook Windows keeps removing cannot spin the run, while missed edges
+/// spread over time never run out of reinstalls.
+#[test]
+fn reinstalls_are_bounded_per_window_not_per_run() {
+    let start = Instant::now();
+    let at = |seconds| start + Duration::from_secs(seconds);
+    let mut reinstalls = Reinstalls::default();
+    for second in 0..3 {
+        assert!(reinstalls.take(at(second)));
+    }
+    assert!(!reinstalls.take(at(9)));
+    assert!(reinstalls.take(start + REINSTALL_WINDOW));
+    assert!(!reinstalls.take(start + REINSTALL_WINDOW));
+    let mut reinstalls = Reinstalls::default();
+    for minute in 0..100 {
+        assert!(reinstalls.take(at(4 * minute)), "{minute}");
+    }
+}

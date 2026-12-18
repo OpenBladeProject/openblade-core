@@ -9,12 +9,13 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{
-    Foundation::{GetLastError, LPARAM, LRESULT, WAIT_FAILED, WPARAM},
+    Foundation::{ERROR_INVALID_HOOK_HANDLE, GetLastError, LPARAM, LRESULT, WAIT_FAILED, WPARAM},
     System::{
         LibraryLoader::{
             GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
             GetModuleHandleExW,
         },
+        SystemInformation::GetTickCount,
         Threading::{CreateEventW, SetEvent},
     },
     UI::{
@@ -51,6 +52,7 @@ struct RowStroke {
 /// One physical edge: the layer sees every key, the row only its own.
 pub(super) struct Edge {
     key: Key,
+    virtual_key: u32,
     scan_code: u32,
     down: bool,
     time: u32,
@@ -65,7 +67,7 @@ impl Edge {
             .layer
             .health
             .record(self.scan_code, self.down, self.time);
-        if callback.route_layer(self.key, self.down, now) {
+        if callback.route_layer(self.key, self.virtual_key, self.down, now) {
             return true;
         }
         self.row.is_some_and(|row| row.dispatch(callback, now))
@@ -95,6 +97,7 @@ pub(super) fn decode_edge(down: bool, packet: &KBDLLHOOKSTRUCT) -> Option<Edge> 
             u16::try_from(packet.scanCode).ok().unwrap_or(u16::MAX),
             packet.flags & LLKHF_EXTENDED != 0,
         ),
+        virtual_key: packet.vkCode,
         scan_code: packet.scanCode,
         down,
         time: packet.time,
@@ -235,18 +238,19 @@ impl Messages for WindowsMessages {
         Ok(hook)
     }
 
+    fn message_time(&self) -> u32 {
+        // SAFETY: GetTickCount has no preconditions.
+        unsafe { GetTickCount() }
+    }
+
     fn replace(&mut self, hook: &mut HHOOK, _: &Arc<Shared>) -> Result<(), HookError> {
         let replacement = set_hook().map_err(HookError::Replace)?;
         let retiring = std::mem::replace(hook, replacement);
-        // SAFETY: This run installed the retiring handle and no longer uses it.
-        if unsafe { UnhookWindowsHookEx(retiring) } == 0 {
-            // SAFETY: Read the failed operation's error from this thread.
-            return Err(HookError::Unhook {
-                code: unsafe { GetLastError() },
-                message_loop: None,
-            });
-        }
-        Ok(())
+        // This run installed the retiring handle and no longer uses it.
+        unhook(retiring).map_err(|code| HookError::Unhook {
+            code,
+            message_loop: None,
+        })
     }
 
     fn pump(&mut self, callback: &mut Callback, drain: Option<Duration>) -> Result<bool, u32> {
@@ -291,14 +295,9 @@ impl Messages for WindowsMessages {
     }
 
     fn uninstall(&mut self, hook: HHOOK, shared: &Shared) -> Result<(), u32> {
-        // SAFETY: This is the single handle installed by this run. The pump's
-        // loan has ended, so any late callback passes through.
-        let result = if unsafe { UnhookWindowsHookEx(hook) } == 0 {
-            // SAFETY: Read the failed operation's error from this thread.
-            Err(unsafe { GetLastError() })
-        } else {
-            Ok(())
-        };
+        // This is the single handle installed by this run. The pump's loan
+        // has ended, so any late callback passes through.
+        let result = unhook(hook);
         shared
             .wake
             .lock()
@@ -307,6 +306,41 @@ impl Messages for WindowsMessages {
         self.wake.take();
         result
     }
+}
+
+/// Remove one hook this run installed.
+fn unhook(hook: HHOOK) -> Result<(), u32> {
+    // SAFETY: The caller installed `hook` on this thread and no longer uses it.
+    let result = if unsafe { UnhookWindowsHookEx(hook) } == 0 {
+        // SAFETY: Read the failed operation's error from this thread.
+        Err(unsafe { GetLastError() })
+    } else {
+        Ok(())
+    };
+    unhooked(result)
+}
+
+/// Windows may already have removed a hook that timed out, which is the end
+/// state an unhook wants (as `special_key_hook` treats it). Any other failure
+/// leaves the hook unconfirmed.
+fn unhooked(result: Result<(), u32>) -> Result<(), u32> {
+    match result {
+        Err(ERROR_INVALID_HOOK_HANDLE) => Ok(()),
+        other => other,
+    }
+}
+
+/// Managed `GetAsyncKeyState`: whether Windows holds `virtual_key` down.
+#[cfg(not(test))]
+pub(super) fn async_key_down(virtual_key: u32) -> bool {
+    let Ok(virtual_key) = i32::try_from(virtual_key) else {
+        return false;
+    };
+    use windows_sys::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
+    // SAFETY: GetAsyncKeyState reads the calling thread's desktop key state
+    // and has no other preconditions.
+    let state = unsafe { GetAsyncKeyState(virtual_key) };
+    state.cast_unsigned() & 0x8000 != 0
 }
 
 /// Install this module's low-level keyboard hook on the current thread.
@@ -338,6 +372,14 @@ fn set_hook() -> Result<HHOOK, u32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_hook_windows_already_removed_counts_as_unhooked() {
+        assert_eq!(unhooked(Ok(())), Ok(()));
+        assert_eq!(unhooked(Err(ERROR_INVALID_HOOK_HANDLE)), Ok(()));
+        // Any other failure leaves the hook unconfirmed.
+        assert_eq!(unhooked(Err(5)), Err(5));
+    }
 
     #[test]
     fn native_routes_only_canonical_uninjected_function_keys() {

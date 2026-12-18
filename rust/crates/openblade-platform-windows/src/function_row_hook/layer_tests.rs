@@ -620,13 +620,14 @@ fn a_failed_replacement_is_never_retried_while_the_run_drains() {
     let mut messages = Fake::new(|callback: &mut Callback, now| {
         pumps += 1;
         if pumps == 1 {
+            // Fn+F2 held: its delivered action holds output until its release.
             hold_fn(&feed, true);
-            edge(callback, TOUCHPAD, false, 1, now);
-            feed.key(0x14, 1, 1, Some(modern()));
-            assert!(edge(callback, TOUCHPAD, true, 2, now));
+            edge(callback, VOLUME_DOWN, false, 1, now);
+            feed.key(0x3C, 1, 1, Some(modern()));
+            assert!(edge(callback, VOLUME_DOWN, true, 2, now));
         }
-        // An F-row release of the laptop keyboard the hook never saw.
-        feed.key(0x3C, 1, pumps + 2, Some(modern()));
+        // An F3 release of the laptop keyboard the hook never saw.
+        feed.key(0x3D, 1, pumps + 2, Some(modern()));
         Ok(true)
     });
     messages.replace_results = vec![Err(HookError::Replace(5))];
@@ -705,7 +706,11 @@ fn the_recorded_latch_vectors_replay_through_the_hook() {
     assert!(rows.len() >= 10, "{} rows", rows.len());
     let topology = Topology::default();
     // Room for every delivery of the replay: nothing consumes them.
-    let (hook, control, _actions) = FunctionRowHook::with_capacity(4096);
+    let (mut hook, control, _actions) = FunctionRowHook::with_capacity(4096);
+    // Windows key state, as each step reads it.
+    let held = Arc::new(AtomicBool::new(false));
+    let key_down = Arc::clone(&held);
+    hook.key_down = Box::new(move |_| key_down.load(SeqCst));
     let hook = hook.with_exclusive(topology.check());
     hook.layer_feed().set_local_session(true);
     let mut replayed = 0;
@@ -721,14 +726,15 @@ fn the_recorded_latch_vectors_replay_through_the_hook() {
                 match step[0] {
                     "h" => {
                         let key = key();
-                        let bit = key.action().map_or(0, |action| 1 << action.index());
-                        let (down, was_down, held, admitted) = (flag(3), flag(4), flag(5), flag(6));
-                        if was_down {
-                            callback.layer.released &= !bit;
-                        } else {
-                            callback.layer.released |= bit;
-                        }
-                        callback.hook.shared.layer.function_held.store(held, SeqCst);
+                        let (down, was_down, fn_held, admitted) =
+                            (flag(3), flag(4), flag(5), flag(6));
+                        held.store(was_down, SeqCst);
+                        callback
+                            .hook
+                            .shared
+                            .layer
+                            .function_held
+                            .store(fn_held, SeqCst);
                         topology.exclusive.store(flag(7), SeqCst);
                         control.publish_layer(
                             LayerObservation {
@@ -747,7 +753,7 @@ fn the_recorded_latch_vectors_replay_through_the_hook() {
                             key,
                             down,
                             was_down,
-                            held,
+                            fn_held,
                             admitted,
                             || {
                                 asked = true;
@@ -797,4 +803,288 @@ fn the_recorded_latch_vectors_replay_through_the_hook() {
     });
     assert_eq!(result, Ok(()));
     assert!(replayed > 40, "{replayed} steps");
+}
+
+fn replaces(calls: &[&'static str]) -> usize {
+    calls.iter().filter(|call| **call == "replace").count()
+}
+
+/// The Raw Input feed is subscribed before the hook thread installs, so keys
+/// typed in between are queued for the first drain. Windows sends the hook a
+/// key before its Raw Input packet, stamped with the same message time: a
+/// packet stamped no later than the install was typed before the hook
+/// existed, and shows nothing about it (managed registers Raw Input and
+/// installs the hook back to back on one thread).
+#[test]
+fn packets_typed_before_the_install_never_replace_the_hook() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let layer_only = StartupAdmission {
+        requested_backend: None,
+        startup_recovery_clear: false,
+        driver_can_transfer: false,
+        ..ADMITTED
+    };
+    for (admission, make, typed, expected) in [
+        // P typed and released just before the install, then just after.
+        (ADMITTED, 0x19, 199, 0),
+        (ADMITTED, 0x19, 200, 0),
+        (ADMITTED, 0x19, 201, 1),
+        // An arrow on a layer-only run.
+        (layer_only, 0x48, 150, 0),
+        (layer_only, 0x48, 250, 1),
+    ] {
+        let topology = Topology::exclusive();
+        let (hook, control, _actions, feed) = hook(&topology);
+        let mut pumps = 0;
+        let mut messages = Fake::new(|_: &mut Callback, _| {
+            pumps += 1;
+            if pumps == 2 {
+                control.stop();
+            }
+            Ok(true)
+        });
+        messages.tick.store(200, SeqCst);
+        publish(&control, messages.now, layer());
+        let flags = if make == 0x48 { 2 } else { 0 };
+        feed.key(make, flags, typed, Some(modern()));
+        feed.key(make, flags | 1, typed, Some(modern()));
+        assert_eq!(hook.run_with(admission, &mut messages, &SLOT), Ok(()));
+        assert_eq!(replaces(&messages.calls), expected, "{make:#x} at {typed}");
+    }
+}
+
+/// A replacement moves the install time: a packet typed before it, which
+/// reaches the hook thread after it, does not replace the new hook.
+#[test]
+fn a_packet_typed_before_a_replacement_never_replaces_it_again() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, _actions, feed) = hook(&topology);
+    let clock = Arc::new(AtomicU32::new(0));
+    let mut pumps = 0;
+    let pump_clock = Arc::clone(&clock);
+    let mut messages = Fake::new(|_: &mut Callback, _| {
+        pumps += 1;
+        // F3 releases of the laptop keyboard that the hook never saw.
+        match pumps {
+            1 => {
+                feed.key(0x3D, 1, 5, Some(modern()));
+                pump_clock.store(10, SeqCst);
+            }
+            2 => feed.key(0x3D, 1, 7, Some(modern())),
+            3 => feed.key(0x3D, 1, 11, Some(modern())),
+            _ => control.stop(),
+        }
+        Ok(true)
+    });
+    messages.tick = clock;
+    publish(&control, messages.now, layer());
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    assert_eq!(
+        messages.calls[..7],
+        [
+            "install", "pump", "replace", "pump", "pump", "replace", "pump"
+        ]
+    );
+}
+
+/// A replacement keeps the records of edges the old hook saw: their Raw
+/// Input packets may still be on their way, and must not read as missed.
+#[test]
+fn the_health_records_survive_a_replacement() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, _actions, feed) = hook(&topology);
+    let mut pumps = 0_u32;
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        pumps += 1;
+        if pumps == 1 {
+            // The one edge the hook never saw: R down on the laptop keyboard.
+            feed.key(0x13, 0, 1000, Some(modern()));
+        } else {
+            // The Raw Input copy of the edge the hook saw in the last pass.
+            let previous = pumps - 1;
+            feed.key(0x14, u16::from(previous.is_multiple_of(2)), previous, Some(modern()));
+        }
+        // The hook sees the next edge of T, typed without Fn.
+        assert!(!edge(callback, TOUCHPAD, pumps % 2 == 1, pumps, now));
+        if pumps > 20 {
+            control.stop();
+        }
+        Ok(true)
+    });
+    publish(&control, messages.now, layer());
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    assert_eq!(replaces(&messages.calls), 1);
+    assert!(!control.needs_recovery(Recovery::HookLost));
+}
+
+/// A swallowed layer key whose delivery holds no output (Fn+Up's Page Up is
+/// sent at its press) owes nothing at a stop or handoff. A delivered F-row
+/// action holds output until its release, as a suppressed row key does.
+#[test]
+fn only_a_layer_key_that_holds_output_keeps_a_stop_waiting() {
+    // An unclean run delivers nothing more.
+    for (key, holds, expected) in [
+        (PAGE_UP, false, vec![navigation(Phase::Down)]),
+        (VOLUME_DOWN, true, vec![]),
+    ] {
+        let slot = Box::leak(Box::new(AtomicBool::new(false)));
+        let topology = Topology::exclusive();
+        let (hook, control, actions, feed) = hook(&topology);
+        let result = run(hook, &control, slot, ADMITTED, |callback, now| {
+            hold_fn(&feed, true);
+            edge(callback, key, false, 1, now);
+            assert!(edge(callback, key, true, 2, now));
+        });
+        assert_eq!(result, Ok(()));
+        assert_eq!(delivered(actions), expected, "{key:?}");
+        assert_eq!(control.needs_recovery(Recovery::KeysHeld), holds, "{key:?}");
+        assert_eq!(
+            control.needs_recovery(Recovery::ReleaseLost),
+            holds,
+            "{key:?}"
+        );
+        assert_eq!(control.retired_cleanly(), !holds, "{key:?}");
+    }
+}
+
+/// Managed reads `GetAsyncKeyState` in the hook: a down is new unless Windows
+/// already holds the key. The first press of a run is swallowed, a key held
+/// before the run passes through, and the reader gets the packet's key.
+#[test]
+fn a_layer_down_repeats_a_press_only_while_windows_holds_the_key() {
+    for held in [false, true] {
+        let slot = Box::leak(Box::new(AtomicBool::new(false)));
+        let topology = Topology::exclusive();
+        let (mut hook, control, _actions, feed) = hook(&topology);
+        let asked = Arc::new(Mutex::new(Vec::new()));
+        let reader = Arc::clone(&asked);
+        hook.key_down = Box::new(move |virtual_key| {
+            reader.lock().unwrap().push(virtual_key);
+            held
+        });
+        let result = run(hook, &control, slot, ADMITTED, |callback, now| {
+            hold_fn(&feed, true);
+            // No release seen first.
+            assert_eq!(edge(callback, VOLUME_DOWN, true, 1, now), !held);
+            assert_eq!(edge(callback, VOLUME_DOWN, false, 2, now), !held);
+        });
+        assert_eq!(result, Ok(()));
+        // Asked for the down only, with the packet's virtual key.
+        assert_eq!(*asked.lock().unwrap(), [u32::from(VK_F1) + 1], "{held}");
+    }
+}
+
+/// A release the hook missed and Raw Input reconciled leaves the key up in
+/// Windows: its next Fn press is swallowed and acts.
+#[test]
+fn the_press_after_a_reconciled_release_is_swallowed() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let mut pumps = 0;
+    let mut next = Vec::new();
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        pumps += 1;
+        match pumps {
+            1 => {
+                hold_fn(&feed, true);
+                edge(callback, PAGE_UP, false, 1, now);
+                assert!(edge(callback, PAGE_UP, true, 2, now));
+                // Windows removed the hook; the release reaches Raw Input only.
+                feed.key(0x48, 3, 9, Some(modern()));
+            }
+            2 => {
+                next.push(edge(callback, PAGE_UP, true, 20, now));
+                next.push(edge(callback, PAGE_UP, false, 21, now));
+                control.stop();
+            }
+            _ => {}
+        }
+        Ok(true)
+    });
+    publish(&control, messages.now, layer());
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    assert_eq!(replaces(&messages.calls), 1);
+    drop(messages);
+    assert_eq!(next, [true, true]);
+    assert_eq!(
+        delivered(actions),
+        [navigation(Phase::Down), navigation(Phase::Down)]
+    );
+}
+
+/// A cancel retires the run: a layer press that arrives before the loop sees
+/// it passes through, as the row's own press does, and nothing acts.
+#[test]
+fn a_layer_press_in_the_pass_of_a_cancel_passes_through() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let mut pumps = 0;
+    let mut edges = Vec::new();
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        pumps += 1;
+        if pumps == 1 {
+            hold_fn(&feed, true);
+            edge(callback, PAGE_UP, false, 1, now);
+            control.cancel();
+            edges.push(edge(callback, PAGE_UP, true, 2, now));
+            edges.push(edge(callback, PAGE_UP, false, 3, now));
+        }
+        Ok(true)
+    });
+    publish(&control, messages.now, layer());
+    assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+    drop(messages);
+    assert_eq!(edges, [false, false]);
+    assert_eq!(delivered(actions), []);
+}
+
+/// Managed `FunctionRowHookRecovery`: an F-row release of the row model's
+/// own keyboard that the hook missed delivers the release its suppressed
+/// press owes, and replaces the hook unless it was typed before the
+/// install. Another keyboard's packet changes nothing.
+#[test]
+fn a_missed_row_release_of_the_row_keyboard_recovers_the_row() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let row_keyboard = find(Some("RZ09-0581"));
+    for (installed, expected) in [(0, 1), (100, 0)] {
+        let topology = Topology::exclusive();
+        let (hook, control, actions, feed) = hook(&topology);
+        let mut pumps = 0;
+        let mut messages = Fake::new(|callback: &mut Callback, now| {
+            pumps += 1;
+            if pumps == 1 {
+                // Fn up: the layer passes F2, and the row swallows it.
+                hold_fn(&feed, false);
+                edge(callback, VOLUME_DOWN, false, 1, now);
+                feed.key(0x3C, 1, 1, row_keyboard);
+                assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+                // An unnamed keyboard's F3.
+                feed.key(0x3D, 0, 3, None);
+                feed.key(0x3C, 1, 4, row_keyboard);
+            } else {
+                control.stop();
+            }
+            Ok(true)
+        });
+        messages.tick.store(installed, SeqCst);
+        let until = messages.now + Duration::from_secs(60);
+        control.publish(ACTIVE_ROW, until);
+        control.publish_layer(layer(), until);
+        assert_eq!(hook.run_with(ADMITTED, &mut messages, &SLOT), Ok(()));
+        assert_eq!(replaces(&messages.calls), expected, "{installed}");
+        drop(messages);
+        let phases: Vec<_> = delivered(actions)
+            .into_iter()
+            .map(|delivered| match delivered {
+                Delivered::Row(event) => (event.scan_code, event.phase),
+                other => panic!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(phases, [(0x3C, Phase::Down), (0x3C, Phase::Up)]);
+        assert!(control.retired_cleanly());
+    }
 }

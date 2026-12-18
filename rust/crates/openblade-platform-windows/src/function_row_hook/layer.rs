@@ -286,13 +286,20 @@ impl LayerFeed {
 pub(super) struct LayerHook {
     pub(super) keyboard: Keyboard,
     pub(super) health: HookHealth,
-    /// One bit per mapped key that this hook saw released. A suppressed down
-    /// never reaches Windows key state, so a down before the first observed
-    /// up may belong to a press already underway.
-    pub(super) released: u32,
+    /// Managed `GetAsyncKeyState` of a virtual key, read on the hook thread:
+    /// whether a down repeats a press Windows already holds. A swallowed down
+    /// never sets it, so the latch keeps a consumed press's repeats paired.
+    pub(super) key_down: KeyState,
+    /// The message time of the hook's latest install. A Raw Input packet
+    /// stamped no later was typed before that hook existed, so it cannot
+    /// show that the hook was removed.
+    pub(super) installed_at: u32,
     /// Managed `blade18ConfirmedPresses`: one bit per key whose press was
     /// delivered and whose release is still owed to the executor.
     pub(super) confirmed: u32,
+    /// The confirmed presses whose delivery holds output until its release:
+    /// the F-row actions. A navigation key or a shortcut holds nothing.
+    pub(super) holding: u32,
     pub(super) resets_seen: u32,
     pub(super) inputs: Receiver<LayerInput>,
     /// The fresh exclusive-keyboard check for this profile, given whether
@@ -309,15 +316,17 @@ impl LayerHook {
     pub(super) fn new(
         inputs: Receiver<LayerInput>,
         exclusive: Exclusive,
+        key_down: KeyState,
         owns_function_row: bool,
         resets_seen: u32,
     ) -> Self {
         Self {
             keyboard: Keyboard::default(),
             health: HookHealth::default(),
-            // No key is known to be up until the hook sees it released.
-            released: 0,
+            key_down,
+            installed_at: 0,
             confirmed: 0,
+            holding: 0,
             resets_seen,
             inputs,
             exclusive,
@@ -332,10 +341,20 @@ impl LayerHook {
         Self::new(
             std::sync::mpsc::sync_channel(0).1,
             refuse_exclusive(),
+            no_key_down(),
             false,
             0,
         )
     }
+}
+
+/// Whether Windows holds a virtual key down (managed `GetAsyncKeyState`).
+pub type KeyState = Box<dyn FnMut(u32) -> bool + Send>;
+
+/// No key reads down, so tests read no real keyboard state.
+#[cfg(test)]
+pub(super) fn no_key_down() -> KeyState {
+    Box::new(|_| false)
 }
 
 /// The exclusive-keyboard check: profile and local session.
