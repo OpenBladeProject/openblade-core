@@ -78,6 +78,16 @@ impl<T> Pump<T> {
         self.pending.take()
     }
 
+    /// Managed `ClearPending(source)`: the pending press, only when `matches`
+    /// takes it; another stays pending.
+    pub fn clear_if(&mut self, matches: impl FnOnce(&T) -> bool) -> Option<T> {
+        if self.pending.as_ref().is_some_and(matches) {
+            self.clear()
+        } else {
+            None
+        }
+    }
+
     /// Managed `DisposeAsync`'s first step: no press is accepted again and
     /// the pending one is dropped.
     pub fn close(&mut self) {
@@ -163,6 +173,17 @@ mod tests {
         pump.sent();
         assert_eq!(pump.poll(600), Step::WaitUntil(700));
         assert_eq!(pump.poll(700), Step::Send(3));
+    }
+
+    #[test]
+    fn a_filtered_clear_takes_only_a_matching_press() {
+        let mut pump = Pump::new(100);
+        assert_eq!(pump.clear_if(|_| true), None);
+        pump.enqueue(1).unwrap();
+        assert_eq!(pump.clear_if(|press| *press == 2), None);
+        assert_eq!(pump.poll(0), Step::WaitUntil(100));
+        assert_eq!(pump.clear_if(|press| *press == 1), Some(1));
+        assert_eq!(pump.poll(100), Step::Idle);
     }
 
     #[test]

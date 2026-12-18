@@ -147,6 +147,14 @@ impl Resets {
         changed || driver_mode_reset
     }
 
+    /// Managed `blade18FnInputAdmitted` after the last status: the layer's
+    /// input admission, withdrawn by a Driver-mode reset and an interruption
+    /// until the next status grants it.
+    #[must_use]
+    pub const fn admitted(&self) -> bool {
+        self.admitted
+    }
+
     /// A reconnect, a failed status read or a stop, after which managed has
     /// reset: it withdraws the admission and forgets Driver mode.
     pub fn interrupt(&mut self) {
@@ -191,9 +199,12 @@ mod tests {
         let mut resets = Resets::default();
         assert!(resets.status(&status(Some(true))));
         assert!(!resets.status(&status(Some(true))));
+        assert!(resets.admitted());
         // Leaving Driver mode resets and withdraws the admission once.
         assert!(resets.status(&status(Some(false))));
+        assert!(!resets.admitted());
         assert!(resets.status(&status(Some(false))));
+        assert!(resets.admitted());
         assert!(!resets.status(&status(None)));
         assert!(!resets.status(&status(Some(true))));
         assert!(resets.status(&status(None)));
@@ -204,6 +215,7 @@ mod tests {
         let mut resets = Resets::default();
         assert!(resets.status(&status(Some(true))));
         resets.interrupt();
+        assert!(!resets.admitted());
         // The admission it withdrew returns with a reset; Driver mode was
         // unknown, so its absence resets nothing more.
         assert!(resets.status(&status(Some(false))));
