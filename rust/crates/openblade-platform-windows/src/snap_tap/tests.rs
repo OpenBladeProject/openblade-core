@@ -18,10 +18,10 @@ fn admission() -> Admission<'static> {
     }
 }
 
-fn ownership() -> OwnershipAdmission {
+fn ownership() -> OwnershipAdmission<fn() -> bool> {
     OwnershipAdmission {
         driver_marker_clear: true,
-        windows_marker_acquired: true,
+        acquire_windows_marker: || true,
     }
 }
 
@@ -413,8 +413,8 @@ fn exact_admission_expiry_and_ownership_gates() {
             Some(31),
             false,
             OwnershipAdmission {
-                windows_marker_acquired: false,
-                ..ownership()
+                driver_marker_clear: true,
+                acquire_windows_marker: || false,
             }
         )
         .err(),
@@ -492,4 +492,81 @@ fn exact_admission_expiry_and_ownership_gates() {
         })
     );
     assert!(fake.submitted.is_empty());
+}
+
+/// Managed creates the Windows marker only after the driver journal, the exact
+/// host, the keyboard speed and a last stop check pass.
+#[test]
+fn the_windows_marker_is_acquired_only_after_every_other_gate() {
+    let acquired = std::cell::Cell::new(0);
+    let attempt = |driver_clear, snapshot: &Admission<'_>, speed, stop| {
+        SnapTap::start(
+            0,
+            snapshot,
+            speed,
+            stop,
+            OwnershipAdmission {
+                driver_marker_clear: driver_clear,
+                acquire_windows_marker: || {
+                    acquired.set(acquired.get() + 1);
+                    true
+                },
+            },
+        )
+        .map(|state| state.is_some())
+    };
+    let foreign = Admission {
+        system_product: "Blade 16 - RZ09-0582",
+        ..admission()
+    };
+    assert_eq!(
+        attempt(false, &admission(), Some(31), false),
+        Err(Reason::DriverOwnershipRecoveryRequired)
+    );
+    assert_eq!(
+        attempt(true, &foreign, Some(31), false),
+        Err(Reason::UnsupportedModel)
+    );
+    assert_eq!(
+        attempt(true, &admission(), None, false),
+        Err(Reason::KeyboardSpeedUnavailable)
+    );
+    assert_eq!(attempt(true, &admission(), Some(31), true), Ok(false));
+    assert_eq!(acquired.get(), 0);
+    assert_eq!(attempt(true, &admission(), Some(31), false), Ok(true));
+    assert_eq!(acquired.get(), 1);
+}
+
+#[test]
+fn key_release_admission_reads_the_mapped_pair_and_every_virtual_key() {
+    let none = |_| 0i16;
+    let map = |scan| if scan == 0x1e { 0x41 } else { 0x44 };
+    assert!(pair_released(map, none));
+    assert!(virtual_keys_released(none));
+    assert!(!pair_released(map, |key| if key == 0x44 {
+        -32768
+    } else {
+        0
+    }));
+    assert!(!pair_released(|_| 0x41, none));
+    assert!(!pair_released(
+        |scan| if scan == 0x1e { 0 } else { 0x44 },
+        none
+    ));
+    assert!(!pair_released(
+        |scan| if scan == 0x1e { 256 } else { 0x44 },
+        none
+    ));
+    // Only the down bit counts; the toggle bit does not.
+    assert!(pair_released(map, |_| 1));
+    assert!(!virtual_keys_released(|key| if key == 255 {
+        -1
+    } else {
+        0
+    }));
+    assert!(virtual_keys_released(|key| if key == 0 || key == 256 {
+        -1
+    } else {
+        0
+    }));
 }

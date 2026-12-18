@@ -80,6 +80,11 @@ special-key-hook = []
 # registered message name and a posted integer, with no laptop command. It
 # needs no windows-sys feature beyond the base set.
 tray-message = []
+# The Windows-hook SnapTap adapter for the Agent role: managed
+# SnapTapWindowsHookLoop's own low-level keyboard hook, 10 ms timer and
+# tagged SendInput of A and D, on a thread the role owns. It needs no
+# windows-sys feature beyond the base set.
+snap-tap-hook = []
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]

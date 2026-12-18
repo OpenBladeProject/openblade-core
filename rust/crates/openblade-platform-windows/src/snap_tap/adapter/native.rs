@@ -1,4 +1,5 @@
-//! Win32 ABI for the synchronous adapter. The supervised product has no caller.
+//! Win32 ABI for the synchronous adapter, run by the Agent role built with
+//! `snap-tap-hook`. No test installs this hook.
 #![allow(unsafe_code)]
 
 use std::{cell::Cell, ffi::c_void, mem::size_of, ptr, time::Instant};
@@ -26,23 +27,30 @@ use windows_sys::Win32::{
     },
 };
 
-use super::super::{Batch, Key, Observation, Stroke, Submission};
+use super::super::{
+    Batch, Failure, Key, Observation, Status, Stroke, Submission, pair_released,
+    virtual_keys_released,
+};
 use super::{
     Admission, Context, HookEvent, Input, Messages, Output, OwnershipAdmission, Reason, Retirement,
     Route, run,
 };
 
-/// The isolated supervisor must supply current registry/controller evidence and
-/// a fast nonblocking stop check that includes loss of supervision.
-pub(super) trait Host {
+/// The Agent role's facade. Admission reads registry and controller evidence
+/// on this thread between messages, never inside the callback. The stop check
+/// (which includes loss of supervision) runs in the callback and publication
+/// between messages; neither may block or write a file.
+pub trait Host {
     fn admission(&mut self) -> Admission<'_>;
     fn stop_requested(&self) -> bool;
+    fn publisher_failed(&self) -> bool;
+    fn publish(&mut self, status: Status, failure: Option<Failure>);
 }
 
 /// Must run on the owning helper thread for its full lifetime.
-pub(super) fn run_windows(
+pub fn run_windows(
     host: &mut dyn Host,
-    ownership: OwnershipAdmission,
+    ownership: OwnershipAdmission<impl FnOnce() -> bool>,
 ) -> Result<Option<Retirement>, Reason> {
     run(
         WindowsInput {
@@ -227,20 +235,21 @@ impl Input for WindowsInput<'_> {
     }
 
     fn released(&self, context: Context) -> (bool, bool) {
-        if !context.valid() || !(1..=255).all(key_released) {
+        if !context.valid() || !virtual_keys_released(key_state) {
             return (false, false);
         }
-
         // SAFETY: The layout comes from GetKeyboardLayout. Invalid mappings
         // yield zero, which cannot admit an all-released observation.
-        let [a, d] = [0x1e, 0x20]
-            .map(|scan| unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, context.layout as _) });
-        let mapped = (1..=255).contains(&a)
-            && (1..=255).contains(&d)
-            && a != d
-            && key_released(a as i32)
-            && key_released(d as i32);
-        (true, mapped)
+        let map = |scan| unsafe { MapVirtualKeyExW(scan, MAPVK_VSC_TO_VK_EX, context.layout as _) };
+        (true, pair_released(map, key_state))
+    }
+
+    fn publisher_failed(&self) -> bool {
+        self.host.publisher_failed()
+    }
+
+    fn publish(&mut self, status: Status, failure: Option<Failure>) {
+        self.host.publish(status, failure);
     }
 }
 
@@ -329,7 +338,7 @@ fn foreground_context() -> Context {
     }
 }
 
-fn key_released(key: i32) -> bool {
-    // SAFETY: Callers pass a checked virtual-key code.
-    unsafe { GetAsyncKeyState(key) >= 0 }
+fn key_state(key: i32) -> i16 {
+    // SAFETY: GetAsyncKeyState takes any virtual-key code and only reads.
+    unsafe { GetAsyncKeyState(key) }
 }

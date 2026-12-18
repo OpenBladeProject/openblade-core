@@ -54,6 +54,8 @@ struct State {
     retirement_errors: bool,
     results: VecDeque<Submission>,
     events: Vec<Event>,
+    publisher_failed: bool,
+    published: Vec<(Status, Option<Failure>)>,
 }
 
 impl Default for State {
@@ -69,6 +71,8 @@ impl Default for State {
             retirement_errors: false,
             results: VecDeque::new(),
             events: Vec::new(),
+            publisher_failed: false,
+            published: Vec::new(),
         }
     }
 }
@@ -123,6 +127,14 @@ impl Input for Fake {
     fn released(&self, context: Context) -> (bool, bool) {
         assert_eq!(context, TARGET);
         (true, true)
+    }
+
+    fn publisher_failed(&self) -> bool {
+        self.0.borrow().publisher_failed
+    }
+
+    fn publish(&mut self, status: Status, failure: Option<Failure>) {
+        self.0.borrow_mut().published.push((status, failure));
     }
 }
 
@@ -260,6 +272,14 @@ fn run_fake(
     state: State,
     steps: impl IntoIterator<Item = Step>,
 ) -> (Result<Option<Retirement>, Reason>, Vec<Event>) {
+    let (result, state) = run_state(state, steps);
+    (result, state.events)
+}
+
+fn run_state(
+    state: State,
+    steps: impl IntoIterator<Item = Step>,
+) -> (Result<Option<Retirement>, Reason>, State) {
     let fake = Fake(Rc::new(RefCell::new(state)));
     let result = run(
         fake.clone(),
@@ -269,11 +289,10 @@ fn run_fake(
         },
         OwnershipAdmission {
             driver_marker_clear: true,
-            windows_marker_acquired: true,
+            acquire_windows_marker: || true,
         },
     );
-    let events = Rc::try_unwrap(fake.0).ok().unwrap().into_inner().events;
-    (result, events)
+    (result, Rc::try_unwrap(fake.0).ok().unwrap().into_inner())
 }
 
 fn key(scan: u32, message: usize) -> Step {
@@ -608,4 +627,38 @@ fn message_failure_with_a_winner_poisons_output_before_retirement() {
         }),
     );
     assert_eq!(&events[4..], [Event::Unhook, Event::KillTimer]);
+}
+
+/// Managed publishes WaitingForRelease before the hook, then the policy status
+/// after each message, and fails the run once a status write has failed.
+#[test]
+fn status_follows_each_message_and_a_failed_write_ends_the_run() {
+    let (result, state) = run_state(State::default(), [ARM, key(0x1e, 0x100), ARM, Step::Quit]);
+    assert!(result.unwrap().unwrap().clean());
+    assert_eq!(
+        state.published,
+        [
+            (Status::WaitingForRelease, None),
+            (Status::Armed, None),
+            (Status::Active, None),
+        ]
+    );
+
+    let (result, state) = run_state(
+        State {
+            publisher_failed: true,
+            ..State::default()
+        },
+        [ARM, key(0x1e, 0x100)],
+    );
+    let failure = Some(Failure {
+        reason: Reason::StatusWriteFailed,
+        output_uncertain: false,
+    });
+    assert_eq!(result.unwrap().unwrap().policy_failure, failure);
+    assert_eq!(
+        state.published,
+        [(Status::WaitingForRelease, None), (Status::Failed, failure)]
+    );
+    assert!(!state.events.contains(&Event::Forward(0x1e, 0, 0x100)));
 }

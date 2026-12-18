@@ -1,4 +1,8 @@
 //! Synchronous message-loop adapter for the fixed A/D policy.
+//!
+//! It publishes the policy status after each retrieved message, as managed
+//! `SnapTapWindowsHookLoop.InputLoop` does, through the owner's publisher,
+//! which must never write a file on this thread.
 
 use super::{
     Admission, Context, Failure, HookEvent, Output, OwnershipAdmission, Reason, SnapTap, Status,
@@ -6,8 +10,9 @@ use super::{
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
 #[cfg(windows)]
-#[allow(dead_code)] // The supervised product entry point remains on the managed helper.
-mod native;
+#[cfg_attr(not(feature = "snap-tap-hook"), allow(dead_code))]
+// Only the Agent role built with `snap-tap-hook` runs the native hook.
+pub(super) mod native;
 
 pub(super) type Route<'a> = dyn FnMut(HookEvent) -> bool + 'a;
 
@@ -16,6 +21,10 @@ trait Input: Output {
     fn stop_requested(&self) -> bool;
     fn keyboard_speed(&self) -> Option<u32>;
     fn released(&self, context: Context) -> (bool, bool);
+    /// True once an earlier status write failed (managed `publisher.Failed`).
+    fn publisher_failed(&self) -> bool;
+    /// Hands the latest status to the owner's writer without blocking.
+    fn publish(&mut self, status: Status, failure: Option<Failure>);
 }
 
 trait Messages {
@@ -31,21 +40,33 @@ trait Messages {
     fn kill_timer(&mut self, timer: usize) -> Result<(), u32>;
 }
 
-#[derive(Debug, PartialEq, Eq)]
-enum LoopFailure {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LoopFailure {
     Install(u32),
     TimerSetup(u32),
     Receive(u32),
     Unwind,
 }
 
-#[derive(Debug, PartialEq, Eq)]
-struct Retirement {
-    policy_status: Status,
-    policy_failure: Option<Failure>,
-    loop_failure: Option<LoopFailure>,
-    unhook_error: Option<u32>,
-    timer_error: Option<u32>,
+/// How an armed run ended. Only a policy `Off` with no loop, unhook or timer
+/// error is a clean retirement; managed `CompleteCleanly` follows only that.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Retirement {
+    pub policy_status: Status,
+    pub policy_failure: Option<Failure>,
+    pub loop_failure: Option<LoopFailure>,
+    pub unhook_error: Option<u32>,
+    pub timer_error: Option<u32>,
+}
+
+impl Retirement {
+    pub fn clean(&self) -> bool {
+        self.policy_status == Status::Off
+            && self.policy_failure.is_none()
+            && self.loop_failure.is_none()
+            && self.unhook_error.is_none()
+            && self.timer_error.is_none()
+    }
 }
 
 struct Session<I> {
@@ -118,6 +139,11 @@ impl<I: Input> Session<I> {
             if M::timer_id(&message) == Some(timer) {
                 self.state.repeat(observation.at, false, &mut self.input);
             }
+            if self.input.publisher_failed() {
+                self.state.fail(Reason::StatusWriteFailed, false);
+            }
+            self.input
+                .publish(self.state.status(), self.state.failure());
             // Windows sees the original retrieved message after policy processing.
             messages.dispatch(message, &mut |event| self.route(event));
         }
@@ -138,10 +164,12 @@ impl<I: Input> Session<I> {
     }
 }
 
+/// `Ok(None)`: canceled before the hook was installed. The Windows marker may
+/// already be acquired then, and managed completes it as a clean stop.
 fn run<I: Input, M: Messages>(
     input: I,
     mut messages: M,
-    ownership: OwnershipAdmission,
+    ownership: OwnershipAdmission<impl FnOnce() -> bool>,
 ) -> Result<Option<Retirement>, Reason> {
     let mut input = input;
     let observation = input.observe();
@@ -157,6 +185,9 @@ fn run<I: Input, M: Messages>(
         return Ok(None);
     };
 
+    // Managed publishes WaitingForRelease before its last stop check and the
+    // hook installation, whatever the policy's initial state.
+    input.publish(Status::WaitingForRelease, None);
     if input.stop_requested() {
         return Ok(None);
     }
