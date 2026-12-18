@@ -65,9 +65,13 @@ Native paths, all under
   inside the helper. `server.rs` is the pinned COM registration and running
   service checks, `output.rs` managed
   `WindowsThxActiveOutput.ReadExactDefaultOutputId` over the device tree,
-  `hresult.rs` the exception type managed raises for a failed HRESULT, and
-  `windows.rs` the COM adapter, registry, service manager and configuration
-  manager reads. Only `windows.rs` reads Windows or activates COM.
+  `hresult.rs` the exception type managed raises for a failed HRESULT,
+  `com.rs` the two interfaces and the adapter (construction, calls and
+  `Dispose` order) over an injected activator, and `windows.rs` only the
+  raw calls: the registry, service manager and process reads,
+  `CoInitializeEx`, `CoCreateInstance`, the server pin and the
+  configuration manager reads. Only `windows.rs` reads Windows or
+  activates COM.
 - `profiles.rs`: managed `ThxAudioApplicationProfileCatalog` (231 rows,
   strictly ordinal, pinned to a recorded managed dump).
 - `operations.rs`: managed `DispatchAsync` and `RunAutomationAsync` around

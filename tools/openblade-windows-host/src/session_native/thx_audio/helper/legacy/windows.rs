@@ -1,6 +1,8 @@
-//! The legacy backend over Windows: managed `LegacyThxAudioNativeAdapter`
-//! (the pinned VSSrv local server's two COM interfaces) and the exact
-//! default output read.
+//! The legacy backend over Windows: the raw calls managed
+//! `LegacyThxAudioNativeAdapter` makes (the registry, service manager and
+//! process reads of the server checks, `CoInitializeEx`, `CoCreateInstance`
+//! and the server pin) and the exact default output read. The adapter's
+//! order, checks and ownership are [`super::com`]'s.
 //!
 //! The adapter activates COM only inside the helper process, only for a
 //! request admitted for an exact legacy model, and never in development:
@@ -14,15 +16,12 @@ use super::super::super::{
     admission::{Profile, windows::Service},
     wire::Endpoint,
 };
-use super::com::{self, Activator, Interfaces, Raw};
+use super::com::{self, Pinned, Raw, Runtime};
 use super::output::{DefaultOutput, Devnodes, exact_default_output};
-use super::server::{
-    self, ComRegistry, INVALID_OPERATION, SERVER, SERVICE, ServiceStatus, Services,
-};
-use super::{Backend, Native, NativeState, hresult};
+use super::server::{ComRegistry, INVALID_OPERATION, SERVICE, ServiceStatus, Services};
+use super::{Backend, hresult};
 use crate::driver_trust::{
     package::{Machine as _, Registry},
-    paths,
     windows::Machine,
 };
 use openblade_platform_windows::default_render_output;
@@ -44,7 +43,7 @@ use windows_sys::{
         Foundation::{ERROR_ACCESS_DENIED, ERROR_FILE_NOT_FOUND, ERROR_SUCCESS},
         Storage::FileSystem::FILE_SHARE_READ,
         System::{
-            Com::{COINIT_MULTITHREADED, CoCreateInstance, CoInitializeEx, CoUninitialize},
+            Com::{CoCreateInstance, CoInitializeEx, CoUninitialize},
             Registry::{
                 HKEY, HKEY_CURRENT_USER, KEY_READ, KEY_WOW64_64KEY, RegCloseKey, RegOpenKeyExW,
             },
@@ -58,16 +57,8 @@ use windows_sys::{
 /// Managed `MaximumPropertyBytes`.
 const MAXIMUM_PROPERTY: usize = 65_536;
 
-/// This thread's multithreaded apartment, left on drop by this thread.
-struct Apartment(std::marker::PhantomData<*const ()>);
-
-impl Apartment {
-    fn enter() -> Result<Self, &'static str> {
-        // SAFETY: no reserved pointer; balanced by drop on success.
-        hresult::check(unsafe { CoInitializeEx(null(), COINIT_MULTITHREADED as u32) })?;
-        Ok(Self(std::marker::PhantomData))
-    }
-}
+/// This thread's apartment, left on drop by this thread.
+pub(crate) struct Apartment(std::marker::PhantomData<*const ()>);
 
 impl Drop for Apartment {
     fn drop(&mut self) {
@@ -76,17 +67,11 @@ impl Drop for Apartment {
     }
 }
 
-/// Managed `LegacyThxAudioNativeAdapter`. Fields drop in managed
-/// `Dispose`'s order: both interfaces, the apartment, then the server pin.
-pub(crate) struct Adapter {
-    interfaces: Interfaces,
-    _activator: WindowsActivator,
-    _server_pin: File,
-    originator: CString,
-}
+/// Managed `LegacyThxAudioNativeAdapter` over Windows.
+pub(crate) type Adapter = com::Adapter<Pinned<Host, Ole>, File>;
 
 /// The registry, service manager and process reads of the server checks.
-struct Host;
+pub(crate) struct Host;
 
 fn registry_fault(error: &io::Error) -> &'static str {
     if error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32) {
@@ -149,28 +134,19 @@ impl Services for Host {
     }
 }
 
-/// The server checks, apartment and activation of [`com::connect`] for
-/// the pinned server in System32.
-struct WindowsActivator {
-    system: String,
-    server: String,
-    apartment: Option<Apartment>,
-}
+/// `CoInitializeEx` and `CoCreateInstance`.
+pub(crate) struct Ole;
 
 // SAFETY: `CoCreateInstance` writes null or one reference to the requested
 // interface, which the caller owns.
-unsafe impl Activator for WindowsActivator {
-    fn verify_registration(&self) -> Result<(), &'static str> {
-        server::verify_registration(&Host, &self.system)
-    }
+unsafe impl Runtime for Ole {
+    type Apartment = Apartment;
 
-    fn running_service(&self) -> Result<u32, &'static str> {
-        server::running_service(&Host, &Host, &self.server)
-    }
-
-    fn enter_apartment(&mut self) -> Result<(), &'static str> {
-        self.apartment = Some(Apartment::enter()?);
-        Ok(())
+    fn enter_apartment(&mut self, concurrency: u32) -> Result<Apartment, &'static str> {
+        // SAFETY: no reserved pointer; balanced by the guard's drop on
+        // success.
+        hresult::check(unsafe { CoInitializeEx(null(), concurrency) })?;
+        Ok(Apartment(std::marker::PhantomData))
     }
 
     fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw) {
@@ -189,44 +165,30 @@ unsafe impl Activator for WindowsActivator {
     }
 }
 
-impl Adapter {
-    /// Managed construction: the platform, the server pin, then
-    /// [`com::connect`]. A fault leaves the apartment and the pin after
-    /// releasing any interface.
-    fn connect() -> Result<Self, &'static str> {
-        if !cfg!(target_pointer_width = "64") {
-            return Err("PlatformNotSupportedException");
-        }
-        let system = crate::service_install_identity::known_folder(&FOLDERID_System)
-            .map_err(|_| "IOException")?
-            .into_os_string()
-            .into_string()
-            .map_err(|_| "IOException")?;
-        let server = paths::combine(&system, SERVER);
-        let pin = OpenOptions::new()
-            .read(true)
-            .share_mode(FILE_SHARE_READ)
-            .open(&server)
-            .map_err(|error| match error.kind() {
-                io::ErrorKind::NotFound => "FileNotFoundException",
-                io::ErrorKind::PermissionDenied => "UnauthorizedAccessException",
-                _ => "IOException",
-            })?;
-        let originator = CString::new(format!("OpenBlade-{:032x}", originator_nonce()?))
-            .map_err(|_| "ArgumentException")?;
-        let mut activator = WindowsActivator {
-            system,
-            server,
-            apartment: None,
-        };
-        let interfaces = com::connect(&mut activator, std::process::id())?;
-        Ok(Self {
-            interfaces,
-            _activator: activator,
-            _server_pin: pin,
-            originator,
-        })
+/// Managed construction: the platform, the server pin, then
+/// [`com::Adapter::connect`].
+fn connect() -> Result<Adapter, &'static str> {
+    if !cfg!(target_pointer_width = "64") {
+        return Err("PlatformNotSupportedException");
     }
+    let system = crate::service_install_identity::known_folder(&FOLDERID_System)
+        .map_err(|_| "IOException")?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| "IOException")?;
+    let activator = Pinned::new(Host, Ole, system);
+    let pin = OpenOptions::new()
+        .read(true)
+        .share_mode(FILE_SHARE_READ)
+        .open(activator.server())
+        .map_err(|error| match error.kind() {
+            io::ErrorKind::NotFound => "FileNotFoundException",
+            io::ErrorKind::PermissionDenied => "UnauthorizedAccessException",
+            _ => "IOException",
+        })?;
+    let originator = CString::new(format!("OpenBlade-{:032x}", originator_nonce()?))
+        .map_err(|_| "ArgumentException")?;
+    com::Adapter::connect(activator, pin, originator, std::process::id())
 }
 
 /// Managed `Guid.NewGuid`'s randomness for the setter's originator.
@@ -248,16 +210,6 @@ fn originator_nonce() -> Result<u128, &'static str> {
         return Err("CryptographicException");
     }
     Ok(u128::from_le_bytes(bytes))
-}
-
-impl Native for Adapter {
-    fn read(&mut self) -> Result<NativeState, &'static str> {
-        self.interfaces.read()
-    }
-
-    fn set_spatial(&mut self, enabled: bool) -> Result<(), &'static str> {
-        self.interfaces.set_spatial(&self.originator, enabled)
-    }
 }
 
 /// The configuration manager over the present device tree.
@@ -314,7 +266,7 @@ impl Backend for WindowsBackend {
     type Native = Adapter;
 
     fn connect(&mut self) -> Result<Adapter, &'static str> {
-        Adapter::connect()
+        connect()
     }
 
     fn default_output(

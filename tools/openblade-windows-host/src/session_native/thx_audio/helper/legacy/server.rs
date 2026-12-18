@@ -211,4 +211,4 @@ pub(crate) fn running_service(
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

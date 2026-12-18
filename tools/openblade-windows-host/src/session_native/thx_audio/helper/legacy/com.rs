@@ -1,19 +1,27 @@
 //! The legacy service's two COM interfaces as VSSrv 2.6.5.0's embedded type
 //! library declares them (managed `ILegacySettings` and
 //! `ILegacyThxSettings`), one owned interface reference, and managed
-//! construction's order of checks, activations and `Init` calls.
+//! `LegacyThxAudioNativeAdapter`: its construction's order of checks,
+//! activations and `Init` calls, its calls, and `Dispose`'s order.
 //!
 //! Nothing here calls Windows: an [`Activator`] supplies the registration
 //! and service checks, the apartment and `CoCreateInstance`, so tests drive
-//! the sequence and the interface calls over scripted objects.
+//! the sequence, the interface calls and the release order over scripted
+//! objects. [`Pinned`] is the production activator: the server checks over
+//! a host's registry and service reads, and a [`Runtime`]'s two COM calls,
+//! which are all the Windows backend supplies.
 #![allow(unsafe_code)]
 
 use super::server::{
-    INVALID_OPERATION, SETTINGS_CLASS, SETTINGS_INTERFACE, THX_CLASS, THX_INTERFACE, guid,
+    self, ComRegistry, INVALID_OPERATION, SERVER, SETTINGS_CLASS, SETTINGS_INTERFACE, Services,
+    THX_CLASS, THX_INTERFACE, guid,
 };
-use super::{NativeState, hresult, parse_boolean, parse_output_device, validate_mutation_result};
+use super::{
+    Native, NativeState, hresult, parse_boolean, parse_output_device, validate_mutation_result,
+};
+use crate::driver_trust::paths;
 use std::{
-    ffi::{CStr, c_char, c_void},
+    ffi::{CStr, CString, c_char, c_void},
     marker::PhantomData,
 };
 
@@ -99,6 +107,9 @@ impl<T> Drop for Com<T> {
     }
 }
 
+/// Managed `CoInitializeEx(0, 0)`: `COINIT_MULTITHREADED`.
+pub(crate) const MULTITHREADED: u32 = 0;
+
 /// What managed construction asks of Windows.
 ///
 /// # Safety
@@ -106,35 +117,138 @@ impl<T> Drop for Com<T> {
 /// `create_instance` returns either a null pointer or one reference the
 /// caller then owns to a live instance of `interface`.
 pub(crate) unsafe trait Activator {
+    /// This thread's apartment, left when dropped.
+    type Apartment;
     /// Managed `CheckRegistration`.
     fn verify_registration(&self) -> Result<(), &'static str>;
     /// Managed `RequireRunningService`: the service's process ID.
     fn running_service(&self) -> Result<u32, &'static str>;
-    /// `CoInitializeEx` for a multithreaded apartment, which the activator
-    /// leaves when it is dropped.
-    fn enter_apartment(&mut self) -> Result<(), &'static str>;
+    /// `CoInitializeEx` with `concurrency`.
+    fn enter_apartment(&mut self, concurrency: u32) -> Result<Self::Apartment, &'static str>;
     /// `CoCreateInstance`: its HRESULT and the pointer it wrote.
     fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw);
 }
 
+/// The two COM calls of construction, which only Windows supplies.
+///
+/// # Safety
+///
+/// As [`Activator::create_instance`].
+pub(crate) unsafe trait Runtime {
+    /// This thread's apartment, left when dropped.
+    type Apartment;
+    /// `CoInitializeEx` with `concurrency`.
+    fn enter_apartment(&mut self, concurrency: u32) -> Result<Self::Apartment, &'static str>;
+    /// `CoCreateInstance`: its HRESULT and the pointer it wrote.
+    fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw);
+}
+
+/// The production activator: managed's checks of the pinned server in
+/// `system` over `host`, and `runtime`'s COM calls.
+pub(crate) struct Pinned<H, R> {
+    host: H,
+    runtime: R,
+    system: String,
+    server: String,
+}
+
+impl<H, R> Pinned<H, R> {
+    pub(crate) fn new(host: H, runtime: R, system: String) -> Self {
+        let server = paths::combine(&system, SERVER);
+        Self {
+            host,
+            runtime,
+            system,
+            server,
+        }
+    }
+
+    /// The server's path, which the caller pins before construction.
+    pub(crate) fn server(&self) -> &str {
+        &self.server
+    }
+}
+
+// SAFETY: the `Runtime` contract.
+unsafe impl<H: ComRegistry + Services, R: Runtime> Activator for Pinned<H, R> {
+    type Apartment = R::Apartment;
+
+    fn verify_registration(&self) -> Result<(), &'static str> {
+        server::verify_registration(&self.host, &self.system)
+    }
+
+    fn running_service(&self) -> Result<u32, &'static str> {
+        server::running_service(&self.host, &self.host, &self.server)
+    }
+
+    fn enter_apartment(&mut self, concurrency: u32) -> Result<R::Apartment, &'static str> {
+        self.runtime.enter_apartment(concurrency)
+    }
+
+    fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw) {
+        self.runtime.create_instance(class, context, interface)
+    }
+}
+
 /// The connected interfaces. `thx` drops first, as managed `Dispose`
-/// releases it first; both drop before their activator leaves the
-/// apartment.
-pub(crate) struct Interfaces {
+/// releases it first.
+struct Interfaces {
     thx: Com<ThxVtable>,
     settings: Com<SettingsVtable>,
 }
 
-/// Managed construction after the server pin: the registration, the
+/// Managed `LegacyThxAudioNativeAdapter` once constructed. Fields drop in
+/// managed `Dispose`'s order: both interfaces, the apartment, then the
+/// server pin `P`.
+pub(crate) struct Adapter<A: Activator, P> {
+    interfaces: Interfaces,
+    _apartment: A::Apartment,
+    _activator: A,
+    _server_pin: P,
+    originator: CString,
+}
+
+impl<A: Activator, P> Adapter<A, P> {
+    /// Managed construction after the platform check and the server pin,
+    /// with the setter's `originator`. A fault releases whatever was
+    /// activated, then leaves the apartment, then drops the pin.
+    pub(crate) fn connect(
+        mut activator: A,
+        server_pin: P,
+        originator: CString,
+        process_id: u32,
+    ) -> Result<Self, &'static str> {
+        let (apartment, interfaces) = construct(&mut activator, process_id)?;
+        Ok(Self {
+            interfaces,
+            _apartment: apartment,
+            _activator: activator,
+            _server_pin: server_pin,
+            originator,
+        })
+    }
+}
+
+impl<A: Activator, P> Native for Adapter<A, P> {
+    fn read(&mut self) -> Result<NativeState, &'static str> {
+        self.interfaces.read()
+    }
+
+    fn set_spatial(&mut self, enabled: bool) -> Result<(), &'static str> {
+        self.interfaces.set_spatial(&self.originator, enabled)
+    }
+}
+
+/// Managed construction's checks and COM calls: the registration, the
 /// apartment, the running service, then each activation and `Init` between
-/// rechecks of the registration and the service's process. A fault releases
-/// whatever was activated before it returns.
-pub(crate) fn connect(
-    activator: &mut impl Activator,
+/// rechecks of the registration and the service's process. A fault
+/// releases whatever was activated before it leaves the apartment.
+fn construct<A: Activator>(
+    activator: &mut A,
     process_id: u32,
-) -> Result<Interfaces, &'static str> {
+) -> Result<(A::Apartment, Interfaces), &'static str> {
     activator.verify_registration()?;
-    activator.enter_apartment()?;
+    let apartment = activator.enter_apartment(MULTITHREADED)?;
     let service = activator.running_service()?;
     let settings = activate::<SettingsVtable>(activator, SETTINGS_CLASS, SETTINGS_INTERFACE)?;
     recheck(activator, service)?;
@@ -147,7 +261,7 @@ pub(crate) fn connect(
     recheck(activator, service)?;
     // SAFETY: as above.
     hresult::check(unsafe { (thx.table().init)(thx.raw, process_id) })?;
-    Ok(Interfaces { thx, settings })
+    Ok((apartment, Interfaces { thx, settings }))
 }
 
 fn recheck(activator: &impl Activator, service: u32) -> Result<(), &'static str> {
@@ -175,7 +289,7 @@ fn activate<T>(
 
 impl Interfaces {
     /// Managed `Read`.
-    pub(crate) fn read(&self) -> Result<NativeState, &'static str> {
+    fn read(&self) -> Result<NativeState, &'static str> {
         let mut output = [0u16; OUTPUT_DEVICE];
         let mut spatial = 0;
         let mut headphones = 0;
@@ -204,7 +318,7 @@ impl Interfaces {
 
     /// Managed `SetSpatial`: the switch as an int32 BOOL, with this
     /// adapter's originator and a notification buffer of the fixed width.
-    pub(crate) fn set_spatial(&self, originator: &CStr, enabled: bool) -> Result<(), &'static str> {
+    fn set_spatial(&self, originator: &CStr, enabled: bool) -> Result<(), &'static str> {
         let mut notification = vec![0u8; NOTIFICATION];
         let mut size = 0u64;
         // SAFETY: a live interface of the reviewed layout, a terminated ANSI

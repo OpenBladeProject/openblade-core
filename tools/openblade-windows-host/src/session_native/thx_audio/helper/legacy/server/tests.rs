@@ -4,17 +4,17 @@
 use super::*;
 use std::collections::BTreeMap;
 
-const SYSTEM: &str = r"C:\Windows\System32";
-const SERVER_PATH: &str = r"C:\Windows\System32\VSSrv.exe";
+pub(crate) const SYSTEM: &str = r"C:\Windows\System32";
+pub(crate) const SERVER_PATH: &str = r"C:\Windows\System32\VSSrv.exe";
 
 /// HKLM values by `(key, name)`, upper-cased keys standing for the
 /// registry's case-insensitive lookup, and the HKCU keys that exist.
 #[derive(Clone, Default)]
-struct Scripted {
+pub(crate) struct Scripted {
     machine: BTreeMap<String, BTreeMap<String, Registry>>,
-    user: Vec<String>,
+    pub(crate) user: Vec<String>,
     status: Option<ServiceStatus>,
-    image: Option<String>,
+    pub(crate) image: Option<String>,
 }
 
 impl Scripted {
@@ -62,7 +62,7 @@ impl Services for Scripted {
 
 /// VSSrv 2.6.5.0's registration as its installer writes it, and its
 /// running service.
-fn pinned() -> Scripted {
+pub(crate) fn pinned() -> Scripted {
     let mut registry = Scripted::default();
     for class in [SETTINGS_CLASS, THX_CLASS] {
         let path = format!(r"Software\Classes\CLSID\{class}");

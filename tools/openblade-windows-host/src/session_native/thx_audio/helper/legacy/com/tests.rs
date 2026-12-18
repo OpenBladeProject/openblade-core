@@ -198,6 +198,25 @@ fn raw<T>(object: &'static Object<T>) -> Raw {
     (&raw const *object).cast_mut().cast()
 }
 
+/// Logs `event` when dropped: a scripted apartment or server pin.
+struct Logged {
+    log: Log,
+    event: &'static str,
+}
+
+impl Drop for Logged {
+    fn drop(&mut self) {
+        self.log.borrow_mut().push(self.event.into());
+    }
+}
+
+fn pin(log: &Log) -> Logged {
+    Logged {
+        log: log.clone(),
+        event: "unpin",
+    }
+}
+
 /// The checks and activations of one construction.
 struct Script {
     log: Log,
@@ -222,9 +241,28 @@ impl Script {
     }
 }
 
+/// The scripted apartment's and the create calls' log entries.
+fn enter(
+    log: &Log,
+    concurrency: u32,
+    result: Result<(), &'static str>,
+) -> Result<Logged, &'static str> {
+    log.borrow_mut().push(format!("apartment {concurrency}"));
+    result.map(|()| Logged {
+        log: log.clone(),
+        event: "leave apartment",
+    })
+}
+
+fn create_entry(class: u128, context: u32, interface: u128) -> String {
+    format!("create {class:032x} {context:#x} {interface:032x}")
+}
+
 // SAFETY: every scripted pointer is null or a scripted object of the
 // requested interface's layout, which the tests hand over once.
 unsafe impl Activator for Script {
+    type Apartment = Logged;
+
     fn verify_registration(&self) -> Result<(), &'static str> {
         self.log.borrow_mut().push("registration".into());
         let call = self.registrations.get() + 1;
@@ -243,28 +281,34 @@ unsafe impl Activator for Script {
             .unwrap_or(Ok(SERVICE))
     }
 
-    fn enter_apartment(&mut self) -> Result<(), &'static str> {
-        self.log.borrow_mut().push("apartment".into());
-        self.apartment
+    fn enter_apartment(&mut self, concurrency: u32) -> Result<Logged, &'static str> {
+        enter(&self.log, concurrency, self.apartment)
     }
 
     fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw) {
         self.log
             .borrow_mut()
-            .push(format!("create {class:032x} {context:#x} {interface:032x}"));
+            .push(create_entry(class, context, interface));
         self.created.pop_front().unwrap()
     }
+}
+
+type ScriptedAdapter = Adapter<Script, Logged>;
+
+fn adapter_for(script: Script, originator: &str) -> Result<ScriptedAdapter, &'static str> {
+    let log = script.log.clone();
+    let originator = CString::new(originator).unwrap();
+    Adapter::connect(script, pin(&log), originator, PROCESS)
 }
 
 /// The create call managed makes for a class and interface named in the
 /// recorded adapter.
 fn create(class: &str, interface: &str) -> String {
     let adapter = adapter();
-    format!(
-        "create {:032x} {:#x} {:032x}",
+    create_entry(
         guid(adapter[class].as_str().unwrap()),
-        adapter["activationContext"].as_u64().unwrap(),
-        guid(adapter[interface].as_str().unwrap())
+        adapter["activationContext"].as_u64().unwrap() as u32,
+        guid(adapter[interface].as_str().unwrap()),
     )
 }
 
@@ -277,6 +321,11 @@ fn the_activation_constants_are_managed_s() {
     let adapter = adapter();
     assert_eq!(adapter["activationContext"], ACTIVATION_CONTEXT);
     assert_eq!(adapter["nullObject"], NO_OBJECT);
+    // Managed passes 0, `COINIT_MULTITHREADED`, as a literal.
+    assert_eq!(
+        MULTITHREADED,
+        windows_sys::Win32::System::Com::COINIT_MULTITHREADED as u32
+    );
 }
 
 #[test]
@@ -357,14 +406,14 @@ fn an_object_returned_by_a_failed_activation_is_released_once() {
 }
 
 #[test]
-fn construction_follows_managed_order() {
+fn construction_and_disposal_follow_managed_order() {
     let log = Log::default();
     let settings = settings(&log, Answers::default());
     let thx = thx(&log, Answers::default());
-    let mut script = Script::new(&log, [(S_OK, raw(settings)), (S_OK, raw(thx))]);
-    let interfaces = connect(&mut script, PROCESS).unwrap();
+    let script = Script::new(&log, [(S_OK, raw(settings)), (S_OK, raw(thx))]);
+    let adapter = adapter_for(script, "OpenBlade-originator").unwrap();
     let recheck = ["registration", "service"].map(String::from);
-    let mut expected: Vec<String> = ["registration", "apartment", "service"]
+    let mut expected: Vec<String> = ["registration", "apartment 0", "service"]
         .map(String::from)
         .to_vec();
     expected.push(create("settingsClass", "settingsInterface"));
@@ -375,9 +424,18 @@ fn construction_follows_managed_order() {
     expected.extend(recheck);
     expected.push(format!("init thx {PROCESS}"));
     assert_eq!(taken(&log), expected);
-    // Dropping releases THX first, then the settings, once each.
-    drop(interfaces);
-    assert_eq!(taken(&log), ["release thx", "release settings"]);
+    // Managed `Dispose`: THX, then the settings, once each, then the
+    // apartment, then the server pin.
+    drop(adapter);
+    assert_eq!(
+        taken(&log),
+        [
+            "release thx",
+            "release settings",
+            "leave apartment",
+            "unpin"
+        ]
+    );
 }
 
 #[test]
@@ -385,24 +443,33 @@ fn nothing_is_activated_before_the_registration_and_service_pass() {
     let log = Log::default();
     let mut script = Script::new(&log, []);
     script.registration_fails_at = Some(1);
-    assert_eq!(
-        connect(&mut script, PROCESS).err(),
-        Some("InvalidDataException")
-    );
-    assert_eq!(taken(&log), ["registration"]);
+    assert_eq!(adapter_for(script, "o").err(), Some("InvalidDataException"));
+    assert_eq!(taken(&log), ["registration", "unpin"]);
 
     let mut script = Script::new(&log, []);
     script.apartment = Err("COMException");
-    assert_eq!(connect(&mut script, PROCESS).err(), Some("COMException"));
-    assert_eq!(taken(&log), ["registration", "apartment"]);
+    assert_eq!(adapter_for(script, "o").err(), Some("COMException"));
+    assert_eq!(taken(&log), ["registration", "apartment 0", "unpin"]);
 
-    let mut script = Script::new(&log, []);
-    script.services = RefCell::new([Err("InvalidOperationException")].into());
+    let script = Script::new(&log, []);
+    script
+        .services
+        .borrow_mut()
+        .push_back(Err("InvalidOperationException"));
     assert_eq!(
-        connect(&mut script, PROCESS).err(),
+        adapter_for(script, "o").err(),
         Some("InvalidOperationException")
     );
-    assert_eq!(taken(&log), ["registration", "apartment", "service"]);
+    assert_eq!(
+        taken(&log),
+        [
+            "registration",
+            "apartment 0",
+            "service",
+            "leave apartment",
+            "unpin"
+        ]
+    );
 }
 
 /// A change to a construction's script.
@@ -436,7 +503,7 @@ fn a_fault_after_an_activation_releases_what_was_activated() {
         let settings = settings(&log, answers);
         let mut script = Script::new(&log, [(S_OK, raw(settings)), (E_FAIL, null_mut())]);
         setup(&mut script);
-        assert_eq!(connect(&mut script, PROCESS).err(), Some(error), "{name}");
+        assert_eq!(adapter_for(script, "o").err(), Some(error), "{name}");
         assert_eq!(settings.header.releases.get(), 1, "{name}");
         assert!(
             !taken(&log).iter().any(|call| call.starts_with("init thx")),
@@ -445,21 +512,21 @@ fn a_fault_after_an_activation_releases_what_was_activated() {
     }
 }
 
-fn connected(log: &Log, answers: Answers) -> Interfaces {
+fn connected(log: &Log, answers: Answers, originator: &str) -> ScriptedAdapter {
     let settings = settings(log, answers.clone());
     let thx = thx(log, answers);
-    let mut script = Script::new(log, [(S_OK, raw(settings)), (S_OK, raw(thx))]);
-    let interfaces = connect(&mut script, PROCESS).unwrap();
+    let script = Script::new(log, [(S_OK, raw(settings)), (S_OK, raw(thx))]);
+    let adapter = adapter_for(script, originator).unwrap();
     taken(log);
-    interfaces
+    adapter
 }
 
 #[test]
 fn a_read_parses_the_three_getters() {
     let log = Log::default();
-    let interfaces = connected(&log, Answers::default());
+    let mut adapter = connected(&log, Answers::default(), "o");
     assert_eq!(
-        interfaces.read(),
+        adapter.read(),
         Ok(NativeState {
             output_device_id: "{0.0.0.00000000}.{a}".into(),
             spatial_enabled: true,
@@ -470,12 +537,13 @@ fn a_read_parses_the_three_getters() {
         taken(&log),
         ["getOutputDevice", "getSpatial", "getListeningMode"]
     );
-    let invalid = connected(
+    let mut invalid = connected(
         &log,
         Answers {
             listening: 2,
             ..Answers::default()
         },
+        "o",
     );
     assert_eq!(invalid.read(), Err("InvalidDataException"));
 }
@@ -483,25 +551,20 @@ fn a_read_parses_the_three_getters() {
 #[test]
 fn set_spatial_passes_managed_s_arguments() {
     let log = Log::default();
-    let interfaces = connected(&log, Answers::default());
     for row in adapter()["setSpatial"].as_array().unwrap() {
-        let originator = CString::new(row["originator"].as_str().unwrap()).unwrap();
+        let originator = row["originator"].as_str().unwrap();
+        let mut adapter = connected(&log, Answers::default(), originator);
         assert_eq!(row["notification"], NOTIFICATION);
         assert_eq!(
-            interfaces.set_spatial(&originator, row["enabled"].as_bool().unwrap()),
+            adapter.set_spatial(row["enabled"].as_bool().unwrap()),
             Ok(())
         );
         assert_eq!(
             taken(&log),
-            [format!(
-                "setSpatial {} {}",
-                row["originator"].as_str().unwrap(),
-                row["argument"]
-            )]
+            [format!("setSpatial {originator} {}", row["argument"])]
         );
     }
     // A failed result or an oversized notification fails after the call.
-    let originator = CString::new("OpenBlade-originator").unwrap();
     for (answers, error) in [
         (
             Answers {
@@ -518,8 +581,83 @@ fn set_spatial_passes_managed_s_arguments() {
             "InvalidDataException",
         ),
     ] {
-        let interfaces = connected(&log, answers);
-        assert_eq!(interfaces.set_spatial(&originator, true), Err(error));
+        let mut adapter = connected(&log, answers, "o");
+        assert_eq!(adapter.set_spatial(true), Err(error));
         assert_eq!(taken(&log).len(), 1);
     }
+}
+
+/// The two COM calls over scripted objects.
+struct ScriptedRuntime {
+    log: Log,
+    created: VecDeque<(i32, Raw)>,
+}
+
+// SAFETY: as `Script`'s.
+unsafe impl Runtime for ScriptedRuntime {
+    type Apartment = Logged;
+
+    fn enter_apartment(&mut self, concurrency: u32) -> Result<Logged, &'static str> {
+        enter(&self.log, concurrency, Ok(()))
+    }
+
+    fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw) {
+        self.log
+            .borrow_mut()
+            .push(create_entry(class, context, interface));
+        self.created.pop_front().unwrap()
+    }
+}
+
+#[test]
+fn the_production_activator_checks_the_pinned_server_in_system32() {
+    use super::super::server::tests::{SERVER_PATH, SYSTEM, pinned};
+    let log = Log::default();
+    let runtime = |log: &Log| {
+        let settings = settings(log, Answers::default());
+        let thx = thx(log, Answers::default());
+        ScriptedRuntime {
+            log: log.clone(),
+            created: [(S_OK, raw(settings)), (S_OK, raw(thx))].into(),
+        }
+    };
+    let activator = Pinned::new(pinned(), runtime(&log), SYSTEM.into());
+    assert_eq!(activator.server(), SERVER_PATH);
+    let originator = CString::new("o").unwrap();
+    let adapter = Adapter::connect(activator, pin(&log), originator, PROCESS).unwrap();
+    let calls = taken(&log);
+    assert_eq!(calls[0], "apartment 0");
+    assert_eq!(
+        calls
+            .iter()
+            .filter(|call| call.starts_with("create"))
+            .count(),
+        2
+    );
+    drop(adapter);
+    taken(&log);
+
+    // A per-user override fails the registration check before any
+    // activation, and a service running another image fails the service
+    // check after the apartment.
+    let mut overridden = pinned();
+    overridden
+        .user
+        .push(format!(r"Software\Classes\CLSID\{SETTINGS_CLASS}"));
+    let activator = Pinned::new(overridden, runtime(&log), SYSTEM.into());
+    let originator = CString::new("o").unwrap();
+    assert_eq!(
+        Adapter::connect(activator, pin(&log), originator, PROCESS).err(),
+        Some("InvalidDataException")
+    );
+    assert_eq!(taken(&log), ["unpin"]);
+    let mut moved = pinned();
+    moved.image = Some(r"C:\Temp\VSSrv.exe".into());
+    let activator = Pinned::new(moved, runtime(&log), SYSTEM.into());
+    let originator = CString::new("o").unwrap();
+    assert_eq!(
+        Adapter::connect(activator, pin(&log), originator, PROCESS).err(),
+        Some("InvalidDataException")
+    );
+    assert_eq!(taken(&log), ["apartment 0", "leave apartment", "unpin"]);
 }
