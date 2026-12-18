@@ -709,11 +709,16 @@ fn a_layer_only_run_starts_without_the_hook_selected_or_an_admitted_row() {
 #[test]
 fn the_layer_is_admitted_as_managed_reads_its_admission() {
     let now = Instant::now();
-    let admitted = |model: &str, driver: Value| {
+    let admitted_with = |model: &str, driver: Value, writes_blocked: bool| {
         let rig = Rig::new();
         rig.admission.attach(Box::new(rig.hooks.1.clone()));
         rig.admission.observe(
-            &verified(model, driver, json!(1)),
+            &snapshot(&[
+                ("deviceVerified", Some(json!(true))),
+                ("firmware", Some(firmware(model))),
+                ("keyboardDriverModeActive", Some(driver)),
+                ("writesBlocked", Some(json!(writes_blocked))),
+            ]),
             now + Duration::from_secs(60),
         );
         // The first status is also a reset, published after the observation.
@@ -723,12 +728,17 @@ fn the_layer_is_admitted_as_managed_reads_its_admission() {
             _ => panic!("{model}: {published:?}"),
         }
     };
+    let admitted = |model: &str, driver: Value| admitted_with(model, driver, false);
     // Driver mode owns the row on the RZ09-0581 and RZ09-0528 only.
     assert!(admitted("RZ09-0581", json!(true)));
     assert!(!admitted("RZ09-0581", json!(false)));
     assert!(!admitted("RZ09-0528", Value::Null));
     assert!(admitted("RZ09-0484", json!(false)));
     assert!(admitted("RZ09-0484", Value::Null));
+    // The status must admit Fn input (`IsBlade18FnInputAdmitted`): blocked
+    // writes withdraw it on every model.
+    assert!(!admitted_with("RZ09-0484", Value::Null, true));
+    assert!(!admitted_with("RZ09-0581", json!(true), true));
 }
 
 /// What the installed hook decides for a fresh press of `scan_code`.

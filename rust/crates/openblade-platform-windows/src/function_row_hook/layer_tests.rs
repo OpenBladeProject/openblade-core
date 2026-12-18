@@ -609,6 +609,42 @@ fn reinstalls_are_bounded_and_a_failed_replacement_retires_the_run() {
     }
 }
 
+/// A failed replacement retires the run; a missed edge seen while it drains a
+/// held press never replaces the hook again.
+#[test]
+fn a_failed_replacement_is_never_retried_while_the_run_drains() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, _actions, feed) = hook(&topology);
+    let mut pumps = 0_u32;
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        pumps += 1;
+        if pumps == 1 {
+            hold_fn(&feed, true);
+            edge(callback, TOUCHPAD, false, 1, now);
+            feed.key(0x14, 1, 1, Some(modern()));
+            assert!(edge(callback, TOUCHPAD, true, 2, now));
+        }
+        // An F-row release of the laptop keyboard the hook never saw.
+        feed.key(0x3C, 1, pumps + 2, Some(modern()));
+        Ok(true)
+    });
+    messages.replace_results = vec![Err(HookError::Replace(5))];
+    publish(&control, messages.now, layer());
+    assert_eq!(
+        hook.run_with(ADMITTED, &mut messages, &SLOT),
+        Err(HookError::Replace(5))
+    );
+    let calls = &messages.calls;
+    assert_eq!(calls.iter().filter(|call| **call == "replace").count(), 1);
+    // The run kept pumping, and seeing missed edges, while it drained the held
+    // press until its deadline.
+    assert!(
+        calls.iter().filter(|call| **call == "pump").count() > 2,
+        "{calls:?}"
+    );
+}
+
 #[test]
 fn an_observed_edge_or_an_unowned_key_never_reinstalls() {
     static SLOT: AtomicBool = AtomicBool::new(false);
