@@ -116,7 +116,7 @@ impl Output for Fake {
         let mut state = self.0.borrow_mut();
         state.events.push(Event::Submit(batch));
         if let Some(change) = state.change_during_submit.take() {
-            change(&mut *state);
+            change(&mut state);
         }
         let (now, later) = std::mem::take(&mut state.during_submit)
             .into_iter()
