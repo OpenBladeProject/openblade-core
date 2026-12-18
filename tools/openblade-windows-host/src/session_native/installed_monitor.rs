@@ -129,9 +129,9 @@ pub(super) fn run(
         let special_key_bindings = Arc::new(super::special_keys::Bound::default());
         // The performance shortcuts read the same statuses: the latest selects the
         // next preset, and they release Fn where managed resets its Fn input
-        // (`fn_input_reset`). Their pending press survives a reset, as managed's
-        // does. Their feature builds the special keys, whose overridden M4 press
-        // is theirs, as in managed's one source.
+        // (`fn_input_reset`), where a pending Fn+P is canceled and a pending
+        // button press survives, as in managed. Their feature builds the special
+        // keys, whose overridden M4 press is theirs, as in managed's one source.
         #[cfg(feature = "agent-performance-shortcut-v1")]
         let (performance_shortcuts, performance_previews) =
             super::performance_shortcut::create(function_key.clone());

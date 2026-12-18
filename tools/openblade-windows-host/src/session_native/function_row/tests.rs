@@ -1145,7 +1145,9 @@ fn the_recorded_layer_catalog_reaches_the_hook_through_the_status() {
     assert_eq!(profiles.len(), 24);
     for row in profiles {
         let layer = published(&row["model"]);
-        let owned = row["expect"]["driverModeOwnsFunctionRow"].as_bool().unwrap();
+        let owned = row["expect"]["driverModeOwnsFunctionRow"]
+            .as_bool()
+            .unwrap();
         assert_eq!(layer.admitted, !owned, "{row}");
     }
 }
