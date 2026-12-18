@@ -1018,3 +1018,20 @@ fn an_inspection_failure_carries_the_system_text_without_the_os_error_suffix() {
     let other = Reject::from(io::Error::other("driver trust cache poisoned"));
     assert_eq!(other.message, "driver trust cache poisoned");
 }
+
+/// `RegistryKey.GetValue`'s text: an odd final byte is one more unit, as
+/// .NET pads the length, so a stray byte after pinned text never matches it.
+#[test]
+fn registry_text_reads_an_odd_final_byte_as_a_unit() {
+    let units =
+        |text: &str| -> Vec<u8> { text.encode_utf16().flat_map(u16::to_le_bytes).collect() };
+    assert_eq!(package::registry_text(&units("VSSrv\0")), "VSSrv");
+    assert_eq!(package::registry_text(&units("VSSrv\0\0")), "VSSrv");
+    assert_eq!(package::registry_text(&[]), "");
+    let mut stray = units("VSSrv");
+    stray.push(b'x');
+    assert_eq!(package::registry_text(&stray), "VSSrvx");
+    let mut padded = units("VSSrv\0");
+    padded.push(0);
+    assert_eq!(package::registry_text(&padded), "VSSrv");
+}

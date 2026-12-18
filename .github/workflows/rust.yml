@@ -673,11 +673,12 @@ jobs:
           # application profiles: the Audio.v2 codec, dispatcher and server,
           # admission over a scripted host, the driver API binding, the helper
           # client and command over scripted children and a stateful scripted
-          # vendor client, and the automation over a scripted helper and
-          # session, with the managed-recorded codec, dispatcher, helper, client
+          # vendor client, the legacy COM command over a scripted adapter, and
+          # the automation over a scripted helper and session, with the
+          # managed-recorded codec, dispatcher, helper, legacy helper, client
           # and automation vectors. Its tests start no process, open no pipe,
-          # hook no window, read no Core Audio endpoint, load no vendor client
-          # and call no setter on a device.
+          # hook no window, read no Core Audio endpoint, load no vendor client,
+          # activate no COM class and call no setter on a device.
           $agentThxAudio = @('openblade-windows-agent-candidate', 'agent-thx-audio-v1')
           # The read-only keyboard Driver mode alone, and beside every Service
           # write it can publish through. The lanes without it pin that their

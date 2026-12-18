@@ -38,6 +38,24 @@ pub(crate) enum Registry {
     Other,
 }
 
+/// A REG_SZ or REG_EXPAND_SZ value's bytes as `RegistryKey.GetValue` reads
+/// them: little-endian UTF-16, an odd final byte read as one more unit with
+/// a zero high byte (.NET pads the length), then the trailing NULs trimmed.
+/// .NET trims one NUL; trimming every one accepts a value it would refuse
+/// only when the stored string carries several.
+pub(crate) fn registry_text(data: &[u8]) -> String {
+    let (pairs, odd) = data.as_chunks::<2>();
+    let mut units: Vec<u16> = pairs
+        .iter()
+        .map(|pair| u16::from_le_bytes(*pair))
+        .chain(odd.first().map(|byte| u16::from(*byte)))
+        .collect();
+    while units.last() == Some(&0) {
+        units.pop();
+    }
+    String::from_utf16_lossy(&units)
+}
+
 /// One package file, opened for reading while denying writers, with its
 /// contents.
 pub(crate) struct Opened {

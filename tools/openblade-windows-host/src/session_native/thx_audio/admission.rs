@@ -5,17 +5,22 @@
 //! backend; discovery and the helper both run it before every operation.
 //!
 //! Each profile admits the typed writes managed declares for it (every V4
-//! profile does), so an admitted V4 stack reports `Available`. Admission
-//! is a gate only: the helper reruns it before every request and again
-//! immediately before a write's first possible submission. The legacy 2.6.5
-//! profiles are
-//! recognized for host and controller admission and then refused with
-//! `LegacyComponentsUnavailable`, because the legacy COM backend is a later
-//! stage.
+//! and legacy 2.6.5 profile does), so an admitted stack reports
+//! `Available`. Admission is a gate only: the helper reruns it before every
+//! request and again immediately before a write's first possible
+//! submission. A legacy stack is admitted through its bound packages and
+//! the APO its HKLM COM registration names; it needs no native component.
 pub(super) mod driver_api;
 pub(super) mod windows;
 
 use super::wire::Availability;
+
+/// .NET `OrdinalIgnoreCase` for the identifiers compared here: the shared
+/// comparer over managed's recorded case table. It maps one character to
+/// one and keeps managed's exclusions, so neither a full case mapping (sharp
+/// s to `SS`) nor a non-ASCII letter whose upper case is ASCII (dotless i,
+/// long s, Kelvin sign) matches.
+pub(super) use openblade_domain::profile_set::text::same_ordinal_ignoring_case as eq_ci;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Backend {
@@ -115,8 +120,7 @@ const fn legacy(
         service_executable: "VSSrv.exe",
         apo_members: &[],
         backend: Backend::Legacy265,
-        // As managed declares it; this Agent refuses the legacy backend
-        // before availability is decided.
+        // As managed declares it: the spatial switch only.
         mutation_allowed: true,
     }
 }
@@ -215,17 +219,9 @@ pub(super) fn matches_codec<'a>(
     })
 }
 
-/// .NET `OrdinalIgnoreCase` for the identifiers compared here.
-pub(super) fn eq_ci(left: &str, right: &str) -> bool {
-    left.len() == right.len()
-        && left
-            .chars()
-            .zip(right.chars())
-            .all(|(a, b)| a == b || simple_upper(a) == simple_upper(b))
-}
-
-/// The one-to-one upper-case mapping `ToUpperInvariant` and
-/// `OrdinalIgnoreCase` use; a character without one stays itself.
+/// The one-to-one upper-case mapping of `ToUpperInvariant`; a character
+/// without one stays itself. It is not `OrdinalIgnoreCase`'s, which keeps
+/// a dotless i or a long s apart from its ASCII upper case.
 pub(super) fn simple_upper(character: char) -> char {
     let mut upper = character.to_uppercase();
     match (upper.next(), upper.next()) {
@@ -272,6 +268,11 @@ pub(super) enum NativeComponent {
     Incompatible,
 }
 
+/// The legacy APO class's in-process server key (managed
+/// `LegacyApoKey`, THXRTAPO.inf's `OUT_FX_MODE_HOST_CLSID`).
+pub(super) const LEGACY_APO_KEY: &str =
+    r"SOFTWARE\Classes\CLSID\{68650828-CA0F-4196-9096-5F50931AF10A}\InProcServer32";
+
 /// The fresh Windows observations admission reads. Each call takes a new
 /// snapshot; no result survives a request.
 pub(super) trait Host: driver_api::PackageFiles {
@@ -284,6 +285,11 @@ pub(super) trait Host: driver_api::PackageFiles {
     /// Managed `IsCompetingControllerRunning`.
     fn competing_controller(&self) -> Result<bool, Fault>;
     fn native_component(&self) -> NativeComponent;
+    /// Managed `GetLegacyApoPath`: the HKLM 64-bit default value of
+    /// [`LEGACY_APO_KEY`] as managed `GetValue` returns it
+    /// (an expandable string expanded), or empty when the key or a string
+    /// value is absent.
+    fn legacy_apo_path(&self) -> Result<String, Fault>;
     /// Managed `TryGetRunningServiceBinary`: the normalized configured image
     /// of a running own-process service that runs from it.
     fn running_service_binary(&self, service: &str) -> Result<Option<String>, Fault>;
@@ -341,8 +347,6 @@ const UNVERIFIED_HOST: &str =
     "The exact Razer model, USB identity, and signed-package audio codec could not be verified.";
 const CONTROLLER_ACTIVE: &str =
     "Razer Synapse or THX Spatial Audio is active. Close it before controlling THX audio.";
-const LEGACY_NOT_SERVED: &str =
-    "This native Session Agent does not serve the legacy THX backend yet.";
 const NATIVE_COMPONENT: &str = "ThxV4Native_v1.1.1.0.dll";
 
 /// Managed `Check`, in its order.
@@ -417,13 +421,6 @@ fn admit(host: &impl Host, found: &mut Option<&'static Profile>) -> Result<Admis
             Some(profile),
         ));
     }
-    if profile.backend == Backend::Legacy265 {
-        return Ok(Admission::refused(
-            Availability::LegacyComponentsUnavailable,
-            LEGACY_NOT_SERVED.into(),
-            Some(profile),
-        ));
-    }
     let identity = match components(host, profile)? {
         Ok(identity) => identity,
         Err(error) => {
@@ -448,26 +445,33 @@ fn admit(host: &impl Host, found: &mut Option<&'static Profile>) -> Result<Admis
     })
 }
 
-/// Managed `HasCompatibleComponents` for a V4 profile: the stack identity,
-/// or the component error.
+/// Managed `HasCompatibleComponents`: the stack identity, or the component
+/// error. Only a V4 stack loads the native component; a legacy stack's APO
+/// is the one its COM registration names.
 fn components(
     host: &impl Host,
     profile: &'static Profile,
 ) -> Result<Result<String, String>, Fault> {
-    match host.native_component() {
-        NativeComponent::Verified => (),
-        NativeComponent::Missing => {
-            return Ok(Err(format!(
-                "The pinned THX native component {NATIVE_COMPONENT} is missing."
-            )));
+    let registered_apo = match profile.backend {
+        Backend::V4 => {
+            match host.native_component() {
+                NativeComponent::Verified => (),
+                NativeComponent::Missing => {
+                    return Ok(Err(format!(
+                        "The pinned THX native component {NATIVE_COMPONENT} is missing."
+                    )));
+                }
+                NativeComponent::Incompatible => {
+                    return Ok(Err(format!(
+                        "The pinned THX native component {NATIVE_COMPONENT} is incompatible or unreadable."
+                    )));
+                }
+            }
+            None
         }
-        NativeComponent::Incompatible => {
-            return Ok(Err(format!(
-                "The pinned THX native component {NATIVE_COMPONENT} is incompatible or unreadable."
-            )));
-        }
-    }
-    let evidence = driver_api::capture(host, profile);
+        Backend::Legacy265 => Some(host.legacy_apo_path()?),
+    };
+    let evidence = driver_api::capture(host, profile, registered_apo.as_deref());
     if !evidence.trusted {
         return Ok(Err(evidence.error.unwrap_or_else(|| {
             "The installed THX API packages are unavailable.".into()

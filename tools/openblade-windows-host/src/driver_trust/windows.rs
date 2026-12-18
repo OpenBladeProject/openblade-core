@@ -53,7 +53,9 @@ use windows_sys::{
     core::GUID,
 };
 
-use super::package::{MAXIMUM_PACKAGE_FILE, Machine as PackageMachine, Opened, Registry};
+use super::package::{
+    MAXIMUM_PACKAGE_FILE, Machine as PackageMachine, Opened, Registry, registry_text,
+};
 use super::paths::{self, eq_ci, full_path};
 use super::{
     Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
@@ -148,18 +150,7 @@ impl PackageMachine for Machine {
         }
         data.truncate(size as usize);
         Ok(match kind {
-            REG_SZ | REG_EXPAND_SZ => {
-                let mut units: Vec<u16> = data
-                    .as_chunks::<2>()
-                    .0
-                    .iter()
-                    .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
-                    .collect();
-                while units.last() == Some(&0) {
-                    units.pop();
-                }
-                Registry::Text(String::from_utf16_lossy(&units))
-            }
+            REG_SZ | REG_EXPAND_SZ => Registry::Text(registry_text(&data)),
             REG_DWORD => data.try_into().map_or(Registry::Other, |bytes| {
                 Registry::Number(i32::from_le_bytes(bytes))
             }),

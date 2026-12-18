@@ -3,7 +3,9 @@
 //! `driver_trust::windows`, which builds only outside tests; every
 //! primitive this composes is in the parent and builds in tests too.
 use super::super::driver_api::{MAXIMUM_DEVICES, Node, PackageFiles};
-use super::super::{Admission, AdmissionSource, Fault, Host, HostNames, NativeComponent, Profile};
+use super::super::{
+    Admission, AdmissionSource, Fault, Host, HostNames, LEGACY_APO_KEY, NativeComponent, Profile,
+};
 use super::*;
 use crate::driver_trust::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER,
@@ -16,22 +18,20 @@ use windows_sys::Win32::{
         DeviceAndDriverInstallation::CM_Get_DevNode_Status,
         Properties::{DEVPKEY_Device_DriverInfPath, DEVPKEY_Device_Parent},
     },
-    System::Services::{GetServiceKeyNameW, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS},
+    Foundation::{ERROR_FILE_NOT_FOUND, ERROR_MORE_DATA, ERROR_SUCCESS, ERROR_UNSUPPORTED_TYPE},
+    System::{
+        Registry::{
+            HKEY_LOCAL_MACHINE, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ, RRF_SUBKEY_WOW6464KEY,
+            RegGetValueW,
+        },
+        Services::{GetServiceKeyNameW, SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS},
+    },
 };
 
 const BIOS_KEY: &str = r"HARDWARE\DESCRIPTION\System\BIOS";
 const SYSTEM_INFORMATION_KEY: &str = r"SYSTEM\CurrentControlSet\Control\SystemInformation";
-/// Managed `IsCompetingControllerRunning`'s process names.
-const COMPETING_PROCESSES: [&str; 8] = [
-    "RazerAppEngine",
-    "Razer Synapse Service",
-    "RazerSynapseService",
-    "THXSpatialAudioControl",
-    "thxspatialaudiosrv",
-    "thxsahelper",
-    "thxsahelper-discovery",
-    "THXSpatialAudioClient",
-];
+/// UTF-16 units read for the legacy APO path at most, after expansion.
+const MAXIMUM_LEGACY_APO_PATH: usize = 32_768;
 
 /// Managed `WindowsThxAudioAdmissionSource`.
 pub(crate) struct Source;
@@ -123,10 +123,7 @@ impl Host for Windows {
 
     fn competing_controller(&self) -> Result<bool, Fault> {
         let names = process_names()?;
-        if COMPETING_PROCESSES
-            .iter()
-            .any(|competing| names.iter().any(|name| eq_ci(name, competing)))
-        {
+        if names.iter().any(|name| is_competing(name)) {
             return Ok(true);
         }
         // Managed `HasCompetingService`, with its display-name alias.
@@ -167,6 +164,47 @@ impl Host for Windows {
             Ok(Ok(_)) => NativeComponent::Verified,
             Ok(Err(error)) if error.kind() == io::ErrorKind::NotFound => NativeComponent::Missing,
             _ => NativeComponent::Incompatible,
+        }
+    }
+
+    fn legacy_apo_path(&self) -> Result<String, Fault> {
+        // THXRTAPO.inf OUT_FX_MODE_HOST_CLSID, from HKLM only: a per-user
+        // COM registration cannot supply the admitted audio effect.
+        let key = wide(LEGACY_APO_KEY);
+        let mut buffer = vec![0u16; 1024];
+        loop {
+            let mut bytes = (buffer.len() * 2) as u32;
+            // SAFETY: the key is terminated, the default value is named by a
+            // null pointer, and the buffer holds `bytes` bytes. Without
+            // RRF_NOEXPAND an expandable string is expanded, as managed
+            // `GetValue` does.
+            let status = unsafe {
+                RegGetValueW(
+                    HKEY_LOCAL_MACHINE,
+                    key.as_ptr(),
+                    null(),
+                    RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_SUBKEY_WOW6464KEY,
+                    null_mut(),
+                    buffer.as_mut_ptr().cast(),
+                    &mut bytes,
+                )
+            };
+            match status {
+                ERROR_SUCCESS => {
+                    let end = buffer
+                        .iter()
+                        .position(|unit| *unit == 0)
+                        .unwrap_or(buffer.len());
+                    return Ok(String::from_utf16_lossy(&buffer[..end]));
+                }
+                // Managed `GetValue(null) as string`: an absent key or value,
+                // or a value that is not a string, reads as empty.
+                ERROR_FILE_NOT_FOUND | ERROR_UNSUPPORTED_TYPE => return Ok(String::new()),
+                ERROR_MORE_DATA if buffer.len() < MAXIMUM_LEGACY_APO_PATH => {
+                    buffer.resize(MAXIMUM_LEGACY_APO_PATH, 0);
+                }
+                error => return Err(Fault::Win32(error)),
+            }
         }
     }
 

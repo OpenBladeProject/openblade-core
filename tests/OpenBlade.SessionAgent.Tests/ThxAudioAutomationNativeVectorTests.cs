@@ -566,6 +566,21 @@ public sealed class ThxAudioAutomationNativeVectorTests
                 status["firmware"]!["modelNumber"] = "RZ09-0482";
                 status["capabilities"]!["thxAudio"]!["productId"] = "rznb11";
             }),
+            ("RZ09-0482 with thx-2.6.5", status =>
+            {
+                status["firmware"]!["modelNumber"] = "RZ09-0482";
+                status["capabilities"]!["thxAudio"]!["productId"] = "thx-2.6.5";
+            }),
+            ("RZ09-0483 with thx-2.6.5", status =>
+            {
+                status["firmware"]!["modelNumber"] = "RZ09-0483";
+                status["capabilities"]!["thxAudio"]!["productId"] = "thx-2.6.5";
+            }),
+            ("RZ09-0484 with thx-2.6.5", status =>
+            {
+                status["firmware"]!["modelNumber"] = "RZ09-0484";
+                status["capabilities"]!["thxAudio"]!["productId"] = "thx-2.6.5";
+            }),
             ("a lower-case model", status => status["firmware"]!["modelNumber"] = "rz09-0581"),
             ("no firmware", status => status["firmware"] = null),
             ("no model number", status => status["firmware"]!["modelNumber"] = null),

@@ -4,7 +4,7 @@
 //! submitted, and shutdown. No process is started.
 use super::super::super::{
     test_json::normalized,
-    wire::{Endpoint, Mutation, State},
+    wire::{Endpoint, FeatureAccess, Mutation, State},
 };
 use super::*;
 use serde_json::{Value, json};
@@ -648,17 +648,23 @@ impl super::super::super::admission::AdmissionSource for NoDiscovery {
     }
 }
 
-fn written(endpoint: Endpoint, spatial_enabled: bool) -> Reply {
-    let mut response = ResponseLine::new(Status::Succeeded, Availability::Available, None);
-    response.state = Some(State {
-        spatial_enabled,
-        ..state(endpoint)
-    });
-    line(&response)
-}
-
 #[tokio::test(start_paused = true)]
 async fn a_write_lost_with_its_helper_pauses_writes_until_an_explicit_read() {
+    lost_write(state).await;
+    // The legacy backend's state, the spatial switch only, pauses alike.
+    lost_write(legacy_state).await;
+}
+
+/// The legacy helper's state (`LegacyThxAudioCommand`).
+fn legacy_state(endpoint: Endpoint) -> State {
+    State {
+        equalizer: FeatureAccess::ObservedOnly,
+        application_profiles: FeatureAccess::Unavailable,
+        ..state(endpoint)
+    }
+}
+
+async fn lost_write(shape: fn(Endpoint) -> State) {
     use super::super::super::{dispatcher::Dispatcher, wire::Request};
     const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
     let request = |body: &str| {
@@ -671,15 +677,17 @@ async fn a_write_lost_with_its_helper_pauses_writes_until_an_explicit_read() {
     let read_request = request(r#""read""#);
     let connect_request = request(r#""connect""#);
     let write_request = request(r#""setSpatial","enabled":true"#);
+    let reply = |spatial_enabled| {
+        let mut response = ResponseLine::new(Status::Succeeded, Availability::Available, None);
+        response.state = Some(State {
+            spatial_enabled,
+            ..shape(Endpoint::Speakers)
+        });
+        line(&response)
+    };
     let log = Rc::new(RefCell::new(Vec::new()));
-    let first = Script::new(&log, [succeeded(Endpoint::Speakers), Reply::Hang]);
-    let second = Script::new(
-        &log,
-        [
-            succeeded(Endpoint::Speakers),
-            written(Endpoint::Speakers, true),
-        ],
-    );
+    let first = Script::new(&log, [reply(false), Reply::Hang]);
+    let second = Script::new(&log, [reply(false), reply(true)]);
     let mut dispatcher = Dispatcher::new(
         std::sync::Arc::new(NoDiscovery),
         make_client([Ok(first), Ok(second)]),

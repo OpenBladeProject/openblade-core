@@ -5472,6 +5472,708 @@
       "applied": null
     },
     {
+      "case": "RZ09-0482 with thx-2.6.5",
+      "wire": {
+        "deviceVerified": true,
+        "writesBlocked": false,
+        "controlAccess": 0,
+        "potentialControllers": [],
+        "controllerDetectionWarning": null,
+        "capabilities": {
+          "performancePresets": [],
+          "fanModes": [],
+          "lightingEffects": [],
+          "chargeLimits": [],
+          "supportsBatteryProtectionOff": false,
+          "supportsTemporaryFullCharge": false,
+          "supportsDirectManualFanTransitions": false,
+          "supportsBatterySaverFanStop": false,
+          "hasFanStopTrialEvidence": false,
+          "hasFanStopSourceEvidence": false,
+          "supportsFanStop": false,
+          "reportsPerformanceWithManualFans": false,
+          "supportsManualFansOnLimitedPower": false,
+          "supportsOrdinaryThermalControlOnUnclassifiedExternalPower": false,
+          "supportsKeyboardBrightness": false,
+          "supportsVaporChamberLighting": false,
+          "supportsTouchpadStatusIndicator": false,
+          "supportsBreathingColorSelection": true,
+          "supportedBreathingColorModes": null,
+          "supportsUniformLightingFrames": false,
+          "supportsWaveDirectionSelection": true,
+          "supportsPlaybackMuteIndicator": false,
+          "fanSpeedRange": null,
+          "fanSpeedRangesByPerformancePreset": {},
+          "observedFanSpeedRangesByPerformancePreset": {},
+          "customPerformance": null,
+          "cpuPowerLimit": null,
+          "cpuVoltageOptimizer": null,
+          "gpuOverclock": null,
+          "hyperBoostAccess": null,
+          "hyperBoostWithoutCoolingPadAccess": null,
+          "hyperBoostBaseModes": null,
+          "hyperBoostEntryRestriction": null,
+          "specialKeyBindingsAccess": null,
+          "writableSpecialKeySlots": 0,
+          "lampArrayLightingAccess": null,
+          "thxAudio": {
+            "access": 2,
+            "productId": "thx-2.6.5"
+          },
+          "keyboardLightingLayoutId": null,
+          "blade18KeyboardLayoutId": null,
+          "blade14KeyboardEdition": null,
+          "supportedLightingRefreshRates": [],
+          "observedLightingEffects": [],
+          "observedLightingZones": [],
+          "observedPowerSourceBehaviors": [],
+          "logoLightingModes": [],
+          "hostManagedLaptopControls": [],
+          "oneShotLaptopControls": []
+        },
+        "firmware": {
+          "biosVersion": "test",
+          "ecVersion": "test",
+          "mcuVersion": "test",
+          "vbiosVersion": "test",
+          "modelNumber": "RZ09-0482",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "observationReason": 0,
+        "activePowerSource": 0,
+        "profiles": {
+          "pluggedIn": {
+            "applicationRoutingEnabled": true,
+            "speakers": {
+              "spatialEnabled": false,
+              "equalizerEnabled": true,
+              "selectedPreset": 2,
+              "equalizerCurves": {
+                "game": [
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "movie": [
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2
+                ],
+                "music": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "voice": [
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5
+                ],
+                "custom": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ]
+              },
+              "voiceClarity": {
+                "enabled": true,
+                "levelPercent": 35
+              },
+              "soundNormalization": {
+                "enabled": false,
+                "levelPercent": 55
+              }
+            },
+            "headphones": {
+              "spatialEnabled": true,
+              "equalizerEnabled": false,
+              "selectedPreset": 0,
+              "equalizerCurves": {
+                "game": [
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "movie": [
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2
+                ],
+                "music": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "voice": [
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5
+                ],
+                "custom": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ]
+              },
+              "voiceClarity": {
+                "enabled": false,
+                "levelPercent": 0
+              },
+              "soundNormalization": null
+            },
+            "applicationRules": [
+              {
+                "executableName": "game.exe",
+                "output": 1
+              },
+              {
+                "executableName": "r5apex.exe",
+                "output": 5
+              },
+              {
+                "executableName": "valorant.exe",
+                "output": 6
+              },
+              {
+                "executableName": "voice.exe",
+                "output": 3
+              }
+            ]
+          },
+          "battery": null,
+          "usbC": null
+        }
+      },
+      "applied": null
+    },
+    {
+      "case": "RZ09-0483 with thx-2.6.5",
+      "wire": {
+        "deviceVerified": true,
+        "writesBlocked": false,
+        "controlAccess": 0,
+        "potentialControllers": [],
+        "controllerDetectionWarning": null,
+        "capabilities": {
+          "performancePresets": [],
+          "fanModes": [],
+          "lightingEffects": [],
+          "chargeLimits": [],
+          "supportsBatteryProtectionOff": false,
+          "supportsTemporaryFullCharge": false,
+          "supportsDirectManualFanTransitions": false,
+          "supportsBatterySaverFanStop": false,
+          "hasFanStopTrialEvidence": false,
+          "hasFanStopSourceEvidence": false,
+          "supportsFanStop": false,
+          "reportsPerformanceWithManualFans": false,
+          "supportsManualFansOnLimitedPower": false,
+          "supportsOrdinaryThermalControlOnUnclassifiedExternalPower": false,
+          "supportsKeyboardBrightness": false,
+          "supportsVaporChamberLighting": false,
+          "supportsTouchpadStatusIndicator": false,
+          "supportsBreathingColorSelection": true,
+          "supportedBreathingColorModes": null,
+          "supportsUniformLightingFrames": false,
+          "supportsWaveDirectionSelection": true,
+          "supportsPlaybackMuteIndicator": false,
+          "fanSpeedRange": null,
+          "fanSpeedRangesByPerformancePreset": {},
+          "observedFanSpeedRangesByPerformancePreset": {},
+          "customPerformance": null,
+          "cpuPowerLimit": null,
+          "cpuVoltageOptimizer": null,
+          "gpuOverclock": null,
+          "hyperBoostAccess": null,
+          "hyperBoostWithoutCoolingPadAccess": null,
+          "hyperBoostBaseModes": null,
+          "hyperBoostEntryRestriction": null,
+          "specialKeyBindingsAccess": null,
+          "writableSpecialKeySlots": 0,
+          "lampArrayLightingAccess": null,
+          "thxAudio": {
+            "access": 2,
+            "productId": "thx-2.6.5"
+          },
+          "keyboardLightingLayoutId": null,
+          "blade18KeyboardLayoutId": null,
+          "blade14KeyboardEdition": null,
+          "supportedLightingRefreshRates": [],
+          "observedLightingEffects": [],
+          "observedLightingZones": [],
+          "observedPowerSourceBehaviors": [],
+          "logoLightingModes": [],
+          "hostManagedLaptopControls": [],
+          "oneShotLaptopControls": []
+        },
+        "firmware": {
+          "biosVersion": "test",
+          "ecVersion": "test",
+          "mcuVersion": "test",
+          "vbiosVersion": "test",
+          "modelNumber": "RZ09-0483",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "observationReason": 0,
+        "activePowerSource": 0,
+        "profiles": {
+          "pluggedIn": {
+            "applicationRoutingEnabled": true,
+            "speakers": {
+              "spatialEnabled": false,
+              "equalizerEnabled": true,
+              "selectedPreset": 2,
+              "equalizerCurves": {
+                "game": [
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "movie": [
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2
+                ],
+                "music": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "voice": [
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5
+                ],
+                "custom": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ]
+              },
+              "voiceClarity": {
+                "enabled": true,
+                "levelPercent": 35
+              },
+              "soundNormalization": {
+                "enabled": false,
+                "levelPercent": 55
+              }
+            },
+            "headphones": {
+              "spatialEnabled": true,
+              "equalizerEnabled": false,
+              "selectedPreset": 0,
+              "equalizerCurves": {
+                "game": [
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "movie": [
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2
+                ],
+                "music": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "voice": [
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5
+                ],
+                "custom": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ]
+              },
+              "voiceClarity": {
+                "enabled": false,
+                "levelPercent": 0
+              },
+              "soundNormalization": null
+            },
+            "applicationRules": [
+              {
+                "executableName": "game.exe",
+                "output": 1
+              },
+              {
+                "executableName": "r5apex.exe",
+                "output": 5
+              },
+              {
+                "executableName": "valorant.exe",
+                "output": 6
+              },
+              {
+                "executableName": "voice.exe",
+                "output": 3
+              }
+            ]
+          },
+          "battery": null,
+          "usbC": null
+        }
+      },
+      "applied": null
+    },
+    {
+      "case": "RZ09-0484 with thx-2.6.5",
+      "wire": {
+        "deviceVerified": true,
+        "writesBlocked": false,
+        "controlAccess": 0,
+        "potentialControllers": [],
+        "controllerDetectionWarning": null,
+        "capabilities": {
+          "performancePresets": [],
+          "fanModes": [],
+          "lightingEffects": [],
+          "chargeLimits": [],
+          "supportsBatteryProtectionOff": false,
+          "supportsTemporaryFullCharge": false,
+          "supportsDirectManualFanTransitions": false,
+          "supportsBatterySaverFanStop": false,
+          "hasFanStopTrialEvidence": false,
+          "hasFanStopSourceEvidence": false,
+          "supportsFanStop": false,
+          "reportsPerformanceWithManualFans": false,
+          "supportsManualFansOnLimitedPower": false,
+          "supportsOrdinaryThermalControlOnUnclassifiedExternalPower": false,
+          "supportsKeyboardBrightness": false,
+          "supportsVaporChamberLighting": false,
+          "supportsTouchpadStatusIndicator": false,
+          "supportsBreathingColorSelection": true,
+          "supportedBreathingColorModes": null,
+          "supportsUniformLightingFrames": false,
+          "supportsWaveDirectionSelection": true,
+          "supportsPlaybackMuteIndicator": false,
+          "fanSpeedRange": null,
+          "fanSpeedRangesByPerformancePreset": {},
+          "observedFanSpeedRangesByPerformancePreset": {},
+          "customPerformance": null,
+          "cpuPowerLimit": null,
+          "cpuVoltageOptimizer": null,
+          "gpuOverclock": null,
+          "hyperBoostAccess": null,
+          "hyperBoostWithoutCoolingPadAccess": null,
+          "hyperBoostBaseModes": null,
+          "hyperBoostEntryRestriction": null,
+          "specialKeyBindingsAccess": null,
+          "writableSpecialKeySlots": 0,
+          "lampArrayLightingAccess": null,
+          "thxAudio": {
+            "access": 2,
+            "productId": "thx-2.6.5"
+          },
+          "keyboardLightingLayoutId": null,
+          "blade18KeyboardLayoutId": null,
+          "blade14KeyboardEdition": null,
+          "supportedLightingRefreshRates": [],
+          "observedLightingEffects": [],
+          "observedLightingZones": [],
+          "observedPowerSourceBehaviors": [],
+          "logoLightingModes": [],
+          "hostManagedLaptopControls": [],
+          "oneShotLaptopControls": []
+        },
+        "firmware": {
+          "biosVersion": "test",
+          "ecVersion": "test",
+          "mcuVersion": "test",
+          "vbiosVersion": "test",
+          "modelNumber": "RZ09-0484",
+          "vbiosGpuName": "Unavailable",
+          "thunderboltFirmwareVersion": "Unavailable",
+          "touchpadFirmwareVersion": "Unavailable",
+          "thunderboltFirmwareAccess": null,
+          "touchpadFirmwareAccess": null
+        },
+        "observationReason": 0,
+        "activePowerSource": 0,
+        "profiles": {
+          "pluggedIn": {
+            "applicationRoutingEnabled": true,
+            "speakers": {
+              "spatialEnabled": false,
+              "equalizerEnabled": true,
+              "selectedPreset": 2,
+              "equalizerCurves": {
+                "game": [
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "movie": [
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2
+                ],
+                "music": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "voice": [
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5
+                ],
+                "custom": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ]
+              },
+              "voiceClarity": {
+                "enabled": true,
+                "levelPercent": 35
+              },
+              "soundNormalization": {
+                "enabled": false,
+                "levelPercent": 55
+              }
+            },
+            "headphones": {
+              "spatialEnabled": true,
+              "equalizerEnabled": false,
+              "selectedPreset": 0,
+              "equalizerCurves": {
+                "game": [
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1,
+                  1
+                ],
+                "movie": [
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2,
+                  2
+                ],
+                "music": [
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0,
+                  0
+                ],
+                "voice": [
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5,
+                  -1.5
+                ],
+                "custom": [
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3,
+                  3
+                ]
+              },
+              "voiceClarity": {
+                "enabled": false,
+                "levelPercent": 0
+              },
+              "soundNormalization": null
+            },
+            "applicationRules": [
+              {
+                "executableName": "game.exe",
+                "output": 1
+              },
+              {
+                "executableName": "r5apex.exe",
+                "output": 5
+              },
+              {
+                "executableName": "valorant.exe",
+                "output": 6
+              },
+              {
+                "executableName": "voice.exe",
+                "output": 3
+              }
+            ]
+          },
+          "battery": null,
+          "usbC": null
+        }
+      },
+      "applied": null
+    },
+    {
       "case": "a lower-case model",
       "wire": {
         "deviceVerified": true,

@@ -41,6 +41,7 @@
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-read-vectors.json" Link="thx-helper-read-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-write-vectors.json" Link="thx-helper-write-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-client-vectors.json" Link="thx-helper-client-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\thx-helper-legacy-vectors.json" Link="thx-helper-legacy-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\thx-application-profile-catalog.json" Link="thx-application-profile-catalog.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\session-event-vectors.json" Link="session-event-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\special-keys-vectors.json" Link="special-keys-vectors.json" CopyToOutputDirectory="PreserveNewest" />

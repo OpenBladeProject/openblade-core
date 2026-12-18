@@ -1,14 +1,20 @@
-//! Managed `WindowsThxDriverApiDiscovery` for the V4 stacks: binds the THX
-//! service and APO APIs to present exact-codec SWC devnodes and their
-//! Windows-trusted DriverStore catalogs. Builds and bytes are observations
-//! only: the runtime identity changes when an update lands, which
-//! invalidates the helper's registrations, but no build is allowlisted.
-use super::{Fault, Host, Profile, eq_ci, matches_codec, simple_upper};
+//! Managed `WindowsThxDriverApiDiscovery` for the V4 and legacy 2.6.5
+//! stacks: binds the THX service and APO APIs to present exact-codec SWC
+//! devnodes and their Windows-trusted DriverStore catalogs. The legacy APO
+//! is the file its HKLM COM registration names, which must be one of the
+//! package's two reviewed APO files and a member of the APO catalog. Builds
+//! and bytes are observations only: the runtime identity changes when an
+//! update lands, which invalidates the helper's registrations, but no build
+//! is allowlisted.
+use super::{Backend, Fault, Host, Profile, eq_ci, matches_codec, simple_upper};
 use crate::driver_trust::paths::{combine, file_name, full_path, is_fully_qualified, parent};
 use sha2::{Digest, Sha256};
 
 /// Managed `MaximumDevices`.
 pub(super) const MAXIMUM_DEVICES: usize = 8192;
+/// `Legacy265Stack`'s `thxrtapo.inf` `.dll` files, in order: the APOs the
+/// legacy COM registration may name.
+const LEGACY_APOS: [&str; 2] = ["THXOutAPO-AVX2-v2.6.dll", "THXOutAPO-SSE2-v2.6.dll"];
 
 /// Managed `ThxDriverApiNode`: one relevant present devnode.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -59,8 +65,13 @@ pub(super) fn full_or_self(path: &str) -> String {
     full_path(path).unwrap_or_else(|| path.to_owned())
 }
 
-/// Managed `Capture`.
-pub(super) fn capture(host: &impl Host, profile: &Profile) -> Evidence {
+/// Managed `Capture`. `registered_apo` is the legacy APO's registered path
+/// (managed `GetLegacyApoPath`); a V4 profile passes `None`.
+pub(super) fn capture(
+    host: &impl Host,
+    profile: &Profile,
+    registered_apo: Option<&str>,
+) -> Evidence {
     // Managed reads the inventory only for a running service, so its
     // absence wins over an inventory failure.
     let inputs =
@@ -74,7 +85,7 @@ pub(super) fn capture(host: &impl Host, profile: &Profile) -> Evidence {
             "THX service {} is not running.",
             profile.service_name
         )),
-        Ok(Some((binary, nodes))) => evaluate(host, profile, &nodes, &binary),
+        Ok(Some((binary, nodes))) => evaluate(host, profile, &nodes, &binary, registered_apo),
         Err(fault) => Evidence::rejected(format!(
             "The installed THX API packages could not be verified ({}).",
             fault.describe()
@@ -85,30 +96,81 @@ pub(super) fn capture(host: &impl Host, profile: &Profile) -> Evidence {
 struct Contract {
     role: &'static str,
     inf_name: String,
-    hardware_id: String,
+    hardware_ids: Vec<String>,
     service: bool,
+    /// The legacy APO contract: its registered APO joins the members.
+    registered_apo: bool,
     members: &'static [&'static str],
 }
 
-/// Managed `Contracts` for a V4 profile.
+/// Managed `Contracts`.
 fn contracts(profile: &Profile) -> [Contract; 2] {
-    let family: String = profile.product_id.to_ascii_uppercase();
-    [
-        Contract {
-            role: "service",
-            inf_name: format!("thx_{}_svc.inf", profile.product_id),
-            hardware_id: format!(r"SWC\VEN_THX&SID_{family}SVC"),
-            service: true,
-            members: &[],
-        },
-        Contract {
-            role: "APO",
-            inf_name: format!("thx_{}_apo4.inf", profile.product_id),
-            hardware_id: format!(r"SWC\VEN_THX&AID_{family}APO4"),
-            service: false,
-            members: profile.apo_members,
-        },
-    ]
+    match profile.backend {
+        Backend::Legacy265 => [
+            Contract {
+                role: "service",
+                inf_name: "THXRTSVC.inf".into(),
+                hardware_ids: vec![r"SWC\VEN_THX&PID_THXSVC".into()],
+                service: true,
+                registered_apo: false,
+                members: &[],
+            },
+            Contract {
+                role: "APO",
+                inf_name: "THXRTAPO.inf".into(),
+                hardware_ids: vec![
+                    r"SWC\VEN_THX&CID_THXAPO".into(),
+                    r"SWC\VEN_THX&CID_THXAPO_SSE2".into(),
+                ],
+                service: false,
+                registered_apo: true,
+                members: &[],
+            },
+        ],
+        Backend::V4 => {
+            let family: String = profile.product_id.to_ascii_uppercase();
+            [
+                Contract {
+                    role: "service",
+                    inf_name: format!("thx_{}_svc.inf", profile.product_id),
+                    hardware_ids: vec![format!(r"SWC\VEN_THX&SID_{family}SVC")],
+                    service: true,
+                    registered_apo: false,
+                    members: &[],
+                },
+                Contract {
+                    role: "APO",
+                    inf_name: format!("thx_{}_apo4.inf", profile.product_id),
+                    hardware_ids: vec![format!(r"SWC\VEN_THX&AID_{family}APO4")],
+                    service: false,
+                    registered_apo: false,
+                    members: profile.apo_members,
+                },
+            ]
+        }
+    }
+}
+
+/// Managed `Evaluate`'s legacy APO checks: the registered APO's full path,
+/// or the rejection.
+fn registered_apo_member(
+    files: &impl PackageFiles,
+    registered: Option<&str>,
+) -> Result<String, &'static str> {
+    let registered = registered.unwrap_or_default();
+    if registered.trim().is_empty()
+        || !is_fully_qualified(registered)
+        || !files.file_exists(registered)
+    {
+        return Err("The registered legacy THX APO is unavailable.");
+    }
+    if !LEGACY_APOS
+        .iter()
+        .any(|name| eq_ci(name, file_name(registered)))
+    {
+        return Err("The registered legacy THX APO does not match the admitted API contract.");
+    }
+    Ok(full_or_self(registered))
 }
 
 fn healthy(node: &Node) -> bool {
@@ -139,6 +201,7 @@ pub(crate) fn evaluate(
     profile: &Profile,
     nodes: &[Node],
     service_binary: &str,
+    registered_apo: Option<&str>,
 ) -> Evidence {
     if service_binary.trim().is_empty()
         || !is_fully_qualified(service_binary)
@@ -177,7 +240,7 @@ pub(crate) fn evaluate(
                 && node
                     .hardware_ids
                     .iter()
-                    .any(|id| eq_ci(id, &contract.hardware_id))
+                    .any(|id| contract.hardware_ids.iter().any(|known| eq_ci(id, known)))
                 && descends_from(node, &codecs, nodes)
         }) {
             let inf = full_or_self(&node.store_inf);
@@ -201,6 +264,12 @@ pub(crate) fn evaluate(
         let mut members = vec![store_inf.clone()];
         if contract.service {
             members.push(service_binary.clone());
+        }
+        if contract.registered_apo {
+            match registered_apo_member(files, registered_apo) {
+                Ok(apo) => members.push(apo),
+                Err(error) => return Evidence::rejected(error),
+            }
         }
         for name in contract.members {
             let member = combine(root, name);

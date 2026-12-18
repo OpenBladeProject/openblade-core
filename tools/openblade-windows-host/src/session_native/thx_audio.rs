@@ -7,6 +7,10 @@
 //! managed Agent isolates them; discovery runs the same admission in-process
 //! and loads no native code.
 //!
+//! The helper serves the V4 vendor client on RZ09-0581, RZ09-0528 and
+//! RZ09-0530, and the legacy THX 2.6.5 COM service (manual spatial audio
+//! only) on RZ09-0482, RZ09-0483 and RZ09-0484 (`helper::legacy`).
+//!
 //! A write passes the dispatcher's checks against the last confirmed read,
 //! then the helper's fresh admission, its both-endpoint read of the same
 //! stack identity, a second admission and a full read immediately before the
@@ -18,8 +22,8 @@
 //! - Requests are read in the encoding the managed codec writes, as for the
 //!   Session GPU endpoint.
 //! - Discovery never carries the optional `baseAudio` diagnostic proof.
-//! - The legacy 2.6.5 COM backend is not served: its models answer
-//!   `LegacyComponentsUnavailable` after host and controller admission.
+//! - The legacy 2.6.5 COM backend's own differences are listed in
+//!   `helper::legacy`.
 //! - The automation's own differences are listed in `automation`.
 pub(super) mod admission;
 mod automation;

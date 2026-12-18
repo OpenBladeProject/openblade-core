@@ -276,8 +276,10 @@ audio discovery, Read, Connect and the five explicit typed writes on the
 managed Audio.v2 pipe for the exact admitted models, as managed
 `SessionAudioPipeServer` does, with managed admission, the same write gate
 and readback, and every vendor call in an isolated helper process of the
-Agent image. An uncertain write is never replayed and pauses writes until an
-explicit read. No automation is served. Both package readers refuse the
+Agent image. It applies managed's automatic application profiles on the V4
+stacks, and serves manual spatial audio on the legacy THX 2.6.5 COM stack of
+RZ09-0482, RZ09-0483 and RZ09-0484. An uncertain write is never replayed and
+pauses writes until an explicit read. Both package readers refuse the
 feature and the marker. See
 [Native Agent THX audio](../docs/windows-native-agent-thx-audio.md).
 
