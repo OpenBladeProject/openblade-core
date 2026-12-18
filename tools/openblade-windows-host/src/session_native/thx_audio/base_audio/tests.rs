@@ -46,6 +46,14 @@ fn node(value: &Value) -> Node {
     }
 }
 
+/// The recorder's `Padding` device `index`: it only counts toward the bound.
+fn padding(index: u64) -> Node {
+    Node {
+        id: format!(r"ROOT\PAD\{index}"),
+        ..Node::default()
+    }
+}
+
 fn nodes(value: &Value) -> Vec<Node> {
     value.as_array().unwrap().iter().map(node).collect()
 }
@@ -166,10 +174,12 @@ fn the_managed_base_audio_evaluations_replay() {
     assert!(evaluations.len() >= 60);
     for case in evaluations {
         let name = case["name"].as_str().unwrap();
+        let mut inventory = nodes(&case["nodes"]);
+        inventory.extend((0..case["padding"].as_u64().unwrap()).map(padding));
         let calls = RefCell::new(Vec::new());
         let result = evaluate(
             profile(case["model"].as_str().unwrap()),
-            &nodes(&case["nodes"]),
+            &inventory,
             |node, recipe| {
                 assert!(std::ptr::eq(
                     recipe,
@@ -222,7 +232,7 @@ impl Host for Scripted {
         self.host.clone()
     }
 
-    fn inventory(&self, _: &Recipe) -> Result<Vec<Node>, Failure> {
+    fn inventory(&self, _: &Profile) -> Result<Vec<Node>, Failure> {
         self.inventory_reads.set(self.inventory_reads.get() + 1);
         self.inventory.clone()
     }
@@ -256,9 +266,16 @@ fn the_managed_base_audio_captures_replay() {
             Err(fault(&case["inventoryThrow"]))
         };
         let scripted = Scripted::new(host, inventory);
-        let result = capture(profile(case["model"].as_str().unwrap()), &scripted)
-            .unwrap_or_else(|failure| panic!("{name}: {failure:?}"));
-        assert_eq!(result, snapshot(&case["expected"]), "{name}");
+        let result = capture(profile(case["model"].as_str().unwrap()), &scripted);
+        match case["escapes"].as_str() {
+            // Managed's filters do not catch it, so it reaches the dispatcher.
+            Some(escapes) => assert_eq!(result.unwrap_err().type_name, escapes, "{name}"),
+            None => assert_eq!(
+                result.unwrap_or_else(|failure| panic!("{name}: {failure:?}")),
+                snapshot(&case["expected"]),
+                "{name}"
+            ),
+        }
         assert_eq!(
             scripted.inventory_reads.get() as u64,
             case["inventoryCalls"].as_u64().unwrap(),
@@ -426,4 +443,99 @@ fn the_proof_is_omitted_or_serialized_as_managed_writes_it() {
         detail: "x".repeat(MAXIMUM_DETAIL + 1),
     });
     assert!(response.validate().is_err());
+}
+
+/// The recorded inclusive UTF-16 ranges of `section`.
+fn ranges(vectors: &Value, section: &str) -> Vec<(u16, u16)> {
+    vectors[section]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|range| {
+            let unit =
+                |index: usize| u16::from_str_radix(range[index].as_str().unwrap(), 16).unwrap();
+            (unit(0), unit(1))
+        })
+        .collect()
+}
+
+fn in_ranges(ranges: &[(u16, u16)], unit: u16) -> bool {
+    ranges
+        .iter()
+        .any(|&(first, last)| (first..=last).contains(&unit))
+}
+
+/// The detail of an exact, unready snapshot whose identity is `identity`.
+fn sanitized(identity: String) -> String {
+    let snapshot = Snapshot {
+        exact_root: true,
+        ready: false,
+        can_install: false,
+        target: String::new(),
+        identity,
+    };
+    diagnostic_proof(Ok(Some(snapshot)), &[]).unwrap().detail
+}
+
+#[test]
+fn the_word_class_is_the_recorded_dotnet_table() {
+    let vectors = vectors();
+    let recorded = ranges(&vectors, "wordCharacters");
+    assert_eq!(word_class::WORD_UNITS.to_vec(), recorded);
+    // Through the sanitizer, for every unit Rust can hold: a word unit
+    // before the name keeps the identifier, any other unit lets it match.
+    for unit in (0..=u16::MAX).filter(|unit| !(0xD800..=0xDFFF).contains(unit)) {
+        let character = char::from_u32(u32::from(unit)).unwrap();
+        assert_eq!(
+            sanitized(format!(r"{character}PCI\X")).contains(r"PCI\X"),
+            in_ranges(&recorded, unit),
+            "U+{unit:04X}"
+        );
+    }
+    // .NET reads one UTF-16 unit, and a supplementary character's preceding
+    // unit is a low surrogate, so an astral letter never blocks the match.
+    assert!(!word_class::is_word('\u{1D400}'));
+    assert_eq!(sanitized("\u{1D400}PCI\\X".into()), "\u{1D400}[REDACTED]");
+}
+
+#[test]
+fn the_identifier_ends_where_dotnet_s_class_ends() {
+    let vectors = vectors();
+    let recorded = ranges(&vectors, "identifierEnds");
+    for unit in (0..=u16::MAX).filter(|unit| !(0xD800..=0xDFFF).contains(unit)) {
+        let character = char::from_u32(u32::from(unit)).unwrap();
+        assert_eq!(
+            sanitized(format!(r"PCI\X{character}Y")) != "[REDACTED]",
+            in_ranges(&recorded, unit),
+            "U+{unit:04X}"
+        );
+    }
+}
+
+#[test]
+fn recipe_paths_follow_validate_relative_path() {
+    let vectors = vectors();
+    let paths = vectors["relativePaths"].as_array().unwrap();
+    assert!(paths.len() >= 40);
+    for case in paths {
+        let path = case["path"].as_str().unwrap();
+        assert_eq!(
+            recipe::validate_relative_path(path).ok().as_deref(),
+            case["result"].as_str(),
+            "{path:?}"
+        );
+    }
+}
+
+#[test]
+fn recipe_sources_follow_validate_source() {
+    let vectors = vectors();
+    for case in vectors["sources"].as_array().unwrap() {
+        let source = case["source"].as_str().unwrap();
+        assert_eq!(
+            recipe::validate_source(source).is_ok(),
+            case["accepted"].as_bool().unwrap(),
+            "{source}"
+        );
+    }
 }

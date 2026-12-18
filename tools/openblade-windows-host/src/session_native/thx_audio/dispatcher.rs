@@ -11,13 +11,18 @@
 use super::{
     Cancel,
     admission::{Admission, AdmissionSource},
+    base_audio::{self, Proof},
     helper::{HelperRequest, WorkerResult},
     wire::{
         ApplicationMode, Availability, Endpoint, FeatureAccess, Mutation, Operation, Request,
         Response, State, Status,
     },
 };
-use std::{future::Future, sync::Arc};
+use std::{
+    future::Future,
+    panic::{AssertUnwindSafe, catch_unwind},
+    sync::Arc,
+};
 
 /// Managed `IThxAudioWorker`: the helper process client.
 pub(super) trait Worker {
@@ -33,6 +38,14 @@ pub(super) struct Dispatcher<A, W> {
     worker: W,
     confirmed: [Option<State>; 2],
     mutations_paused: bool,
+}
+
+/// Managed `ReadBaseAudioDiagnostics` catches every exception, so a panic while
+/// the proof is read becomes its catch-all proof and leaves the rest of the
+/// discovery reply intact. A panic has no .NET type; `Exception` names it.
+fn contained_base_audio(admission: &impl AdmissionSource) -> Option<Proof> {
+    catch_unwind(AssertUnwindSafe(|| admission.base_audio()))
+        .unwrap_or_else(|_| Some(base_audio::failed_proof("Exception")))
 }
 
 const PAUSED: &str = "An explicit THX read is required after an uncertain write.";
@@ -108,7 +121,12 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
         let admission = self.admission.clone();
         let Ok((current, base_audio)) = tokio::task::spawn_blocking(move || {
             let current = admission.check();
-            (current, explicit.then(|| admission.base_audio()).flatten())
+            (
+                current,
+                explicit
+                    .then(|| contained_base_audio(&*admission))
+                    .flatten(),
+            )
         })
         .await
         else {

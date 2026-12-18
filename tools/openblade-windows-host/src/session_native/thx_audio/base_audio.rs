@@ -17,8 +17,6 @@
 //!
 //! Deliberate differences from managed (also in
 //! `docs/windows-native-agent-thx-audio.md`):
-//! - The device-identifier `\b` approximates .NET's word class outside the
-//!   recorded cases (see `sanitize`).
 //! - A 1024-unit cut inside a surrogate pair drops the whole pair; managed
 //!   keeps the lone high surrogate.
 //! - Nodes and members are ordered by folded case, managed by upper case;
@@ -30,6 +28,7 @@ mod recipe;
 mod sanitize;
 #[cfg(test)]
 mod tests;
+mod word_class;
 
 use super::admission::{Profile, eq_ci, matches_codec, matches_usb};
 use crate::driver_trust::paths::file_name;
@@ -41,7 +40,7 @@ use std::collections::{HashMap, HashSet};
 
 #[cfg_attr(test, allow(unused_imports))]
 pub(super) use recipe::{File as RecipeFile, Recipe, for_model};
-pub(super) use sanitize::{MAXIMUM_DETAIL, Proof, diagnostic_proof};
+pub(super) use sanitize::{MAXIMUM_DETAIL, Proof, diagnostic_proof, failed_proof};
 
 const INTEL_ROOT: &str = r"PCI\VEN_8086&DEV_E328&SUBSYS_30101A58";
 const INTEL_OED: &str = r"INTELAUDIO\DSP_CTLR_DEV_E328&VEN_8086&DEV_0222&SUBSYS_30101A58";
@@ -96,7 +95,7 @@ pub(super) struct Failure {
 
 /// Each exception type's default `HResult`, as the managed recorder's
 /// `exceptions` section pins it.
-const DEFAULT_HRESULTS: [(&str, u32); 12] = [
+const DEFAULT_HRESULTS: [(&str, u32); 14] = [
     ("InvalidDataException", 0x8013_1501),
     ("IOException", 0x8013_1620),
     ("FileNotFoundException", 0x8007_0002),
@@ -108,6 +107,8 @@ const DEFAULT_HRESULTS: [(&str, u32); 12] = [
     ("InvalidOperationException", 0x8013_1509),
     ("ArgumentException", 0x8007_0057),
     ("ArgumentOutOfRangeException", 0x8013_1502),
+    ("ArgumentNullException", 0x8000_4003),
+    ("DecoderFallbackException", 0x8007_0057),
     ("OperationCanceledException", 0x8013_153B),
 ];
 
@@ -115,7 +116,7 @@ const DEFAULT_HRESULTS: [(&str, u32); 12] = [
 /// `IOException`, `InvalidDataException`, `UnauthorizedAccessException`,
 /// `CryptographicException`, `Win32Exception`, `InvalidOperationException`
 /// and `ArgumentException` families this port can raise.
-const CAUGHT: [&str; 11] = [
+const CAUGHT: [&str; 13] = [
     "IOException",
     "FileNotFoundException",
     "DirectoryNotFoundException",
@@ -127,6 +128,8 @@ const CAUGHT: [&str; 11] = [
     "InvalidOperationException",
     "ArgumentException",
     "ArgumentOutOfRangeException",
+    "ArgumentNullException",
+    "DecoderFallbackException",
 ];
 
 impl Failure {
@@ -190,8 +193,9 @@ impl Failure {
 pub(super) trait Host {
     /// Managed `GetExactHostProfile`.
     fn exact_host_profile(&self) -> Result<Option<&'static Profile>, Failure>;
-    /// Managed `ReadInventory`.
-    fn inventory(&self, recipe: &Recipe) -> Result<Vec<Node>, Failure>;
+    /// Managed `ReadInventory`, which resolves the model's recipe after it
+    /// opens the device set.
+    fn inventory(&self, profile: &Profile) -> Result<Vec<Node>, Failure>;
     /// Managed `VerifyPinnedPackage`.
     fn verify_pinned(&self, node: &Node, recipe: &Recipe) -> Result<String, Failure>;
     /// Managed `VerifyInbox`.
@@ -241,9 +245,7 @@ pub(super) fn capture(profile: &Profile, host: &impl Host) -> Result<Snapshot, F
         }
         Err(failure) => return unreadable(failure),
     }
-    // `ReadInventory` resolves the recipe before its first Windows read.
-    let recipe = for_model(profile.model_number)?;
-    let nodes = match host.inventory(recipe) {
+    let nodes = match host.inventory(profile) {
         Ok(nodes) => nodes,
         Err(failure) => return unreadable(failure),
     };

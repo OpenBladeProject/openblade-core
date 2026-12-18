@@ -9,12 +9,10 @@
 //! `\b(?:PCI|HDAUDIO|INTELAUDIO|SOUNDWIRE|USB|SDCA|SWD|SWC)\\[^\s|,]+`
 //! (ignoring case, invariant culture) is matched by hand. Its names are
 //! ASCII and .NET pairs none of their letters with another character, so
-//! ASCII case-insensitive matching is exact. `\b` uses .NET's word class:
-//! letters, decimal digits, connector punctuation, nonspacing marks, and the
-//! zero-width joiner and non-joiner. Rust has no general-category query, so
-//! letters and digits are `char::is_alphanumeric` (which also counts letter
-//! numbers, other numbers and a few spacing marks) and the nonspacing marks
-//! are the combining diacritical block; [`super`] lists this approximation.
+//! ASCII case-insensitive matching is exact. `\b` uses .NET's word class as
+//! [`word_class`] records it, and `[^\s|,]` uses `char::is_whitespace`, whose
+//! set the vector tests compare with the recorded identifier ends.
+use super::word_class::is_word;
 use super::{Failure, Snapshot};
 use openblade_domain::ordinal_case::strip_prefix_ordinal_ignoring_case;
 use serde::Serialize;
@@ -51,6 +49,17 @@ pub(in crate::session_native::thx_audio) struct Proof {
     pub(in crate::session_native::thx_audio) detail: String,
 }
 
+/// Managed `ReadBaseAudioDiagnostics`'s proof for a failure: it admits nothing
+/// and names the exception type.
+pub(in crate::session_native::thx_audio) fn failed_proof(type_name: &str) -> Proof {
+    Proof {
+        exact_root: false,
+        ready: false,
+        can_install: false,
+        detail: format!("The base-audio diagnostic query failed: {type_name}."),
+    }
+}
+
 /// Managed `ReadBaseAudioDiagnostics` of the provider's outcome: no proof
 /// without a snapshot, and a failure, including inconsistent flags,
 /// becomes a proof that admits nothing and names the exception type.
@@ -58,21 +67,15 @@ pub(in crate::session_native::thx_audio) fn diagnostic_proof(
     snapshot: Result<Option<Snapshot>, Failure>,
     sensitive_tokens: &[String],
 ) -> Option<Proof> {
-    let failed = |type_name: &str| Proof {
-        exact_root: false,
-        ready: false,
-        can_install: false,
-        detail: format!("The base-audio diagnostic query failed: {type_name}."),
-    };
     let snapshot = match snapshot {
         Ok(None) => return None,
         Ok(Some(snapshot)) => snapshot,
-        Err(failure) => return Some(failed(failure.type_name)),
+        Err(failure) => return Some(failed_proof(failure.type_name)),
     };
     if (snapshot.ready || snapshot.can_install) && !snapshot.exact_root
         || snapshot.ready && snapshot.can_install
     {
-        return Some(failed("InvalidDataException"));
+        return Some(failed_proof("InvalidDataException"));
     }
     // The target is private transaction identity: remove it defensively
     // before forwarding the identity-free explanation.
@@ -120,25 +123,6 @@ fn replace_ignoring_case(value: &str, old: &str, new: &str) -> String {
         }
     }
     result
-}
-
-/// .NET's `\b` word character (`RegexCharClass.IsBoundaryWordChar`), as
-/// approximated in the module documentation.
-fn is_word(character: char) -> bool {
-    character.is_alphanumeric()
-        || matches!(
-            character,
-            '_' | '\u{203F}'
-                | '\u{2040}'
-                | '\u{2054}'
-                | '\u{FE33}'
-                | '\u{FE34}'
-                | '\u{FE4D}'..='\u{FE4F}'
-                | '\u{FF3F}'
-                | '\u{200C}'
-                | '\u{200D}'
-                | '\u{0300}'..='\u{036F}'
-        )
 }
 
 /// The device identifier at the start of `text`: its byte length.

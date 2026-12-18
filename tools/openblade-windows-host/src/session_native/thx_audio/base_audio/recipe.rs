@@ -11,8 +11,8 @@ use std::sync::OnceLock;
 
 const SOURCE: &str =
     include_str!("../../../../../../src/OpenBlade.SessionAgent/ThxBaseAudioPackage.json");
-/// The reviewed acquisition origin (managed `LoadRecipes`).
-const SOURCE_PREFIX: &str = "https://catalog.s.download.windowsupdate.com/";
+/// The reviewed acquisition host (managed `ValidateSource`).
+const SOURCE_HOST: &str = "catalog.s.download.windowsupdate.com";
 
 /// Managed `ThxBaseAudioFile`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -190,13 +190,7 @@ fn recipe(raw: RawRecipe) -> Result<Recipe, String> {
             })
         })
         .collect::<Result<Vec<_>, String>>()?;
-    let rest = raw
-        .source
-        .strip_prefix(SOURCE_PREFIX)
-        .ok_or("the source is not the reviewed HTTPS origin")?;
-    if rest.contains(['#', '@']) {
-        return Err("the source carries user information or a fragment".into());
-    }
+    validate_source(&raw.source)?;
     Ok(Recipe {
         family: raw.family,
         source: raw.source,
@@ -212,9 +206,30 @@ fn recipe(raw: RawRecipe) -> Result<Recipe, String> {
     })
 }
 
+/// Managed `ValidateSource` over `Uri`: HTTPS (any case) to the reviewed host
+/// (any case) on the default port, without user information or a fragment.
+/// Forms `Uri` would normalize further, such as an empty port, are refused.
+pub(super) fn validate_source(source: &str) -> Result<(), String> {
+    let refused = || Err(format!("unreviewed base-audio source {source}"));
+    let Some((scheme, rest)) = source.split_once("://") else {
+        return refused();
+    };
+    let (authority, tail) = rest.split_at(rest.find(['/', '?', '#']).unwrap_or(rest.len()));
+    let (host, port) = authority.split_once(':').unwrap_or((authority, "443"));
+    if !scheme.eq_ignore_ascii_case("https")
+        || authority.contains('@')
+        || !host.eq_ignore_ascii_case(SOURCE_HOST)
+        || port != "443"
+        || tail.contains('#')
+    {
+        return refused();
+    }
+    Ok(())
+}
+
 /// Managed `ValidateRelativePath`: separators become `\`, and each part is
 /// printable ASCII without reserved characters or device names.
-fn validate_relative_path(value: &str) -> Result<String, String> {
+pub(super) fn validate_relative_path(value: &str) -> Result<String, String> {
     let path = value.replace('/', "\\");
     if path.is_empty() || path.encode_utf16().count() > 240 {
         return Err(format!("invalid package member path {value}"));

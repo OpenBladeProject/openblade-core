@@ -272,8 +272,9 @@ impl Host for Windows {
         exact_host_profile().map_err(failure)
     }
 
-    fn inventory(&self, recipe: &Recipe) -> Result<Vec<Node>, Failure> {
+    fn inventory(&self, profile: &Profile) -> Result<Vec<Node>, Failure> {
         let devices = DeviceSet::present().map_err(failure)?;
+        let recipe = base_audio::for_model(profile.model_number)?;
         let mut result = Vec::new();
         for index in 0..MAXIMUM_DEVICES as u32 {
             let Some(device) = devices.device(index).map_err(failure)? else {

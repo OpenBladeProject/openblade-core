@@ -119,13 +119,23 @@ fn response_from(value: &Value) -> Option<Response> {
     };
     let state = serde_json::from_value::<Option<State>>(value["state"].clone()).ok()?;
     (value["version"] == 2).then_some(())?;
-    Some(Response::new(
+    let mut response = Response::new(
         value["requestId"].as_str()?,
         Status::try_from(number("status")?).ok()?,
         Availability::try_from(number("availability")?).ok()?,
         value["error"].as_str().map(str::to_owned),
         state,
-    ))
+    );
+    response.base_audio = match &value["baseAudio"] {
+        Value::Null => None,
+        proof => Some(Proof {
+            exact_root: proof["exactRoot"].as_bool()?,
+            ready: proof["ready"].as_bool()?,
+            can_install: proof["canInstall"].as_bool()?,
+            detail: proof["detail"].as_str()?.to_owned(),
+        }),
+    };
+    Some(response)
 }
 
 /// The helper line managed's dispatcher sends, member for member.
@@ -162,7 +172,7 @@ fn the_managed_codec_s_recorded_responses_validate_alike() {
         let native = response_from(&body).is_some_and(|response| response.frame().is_ok());
         assert_eq!(native, row["valid"].as_bool().unwrap(), "{}", row["case"]);
     }
-    assert_eq!(rows.len(), 19);
+    assert_eq!(rows.len(), 30);
 }
 
 #[tokio::test]
@@ -251,6 +261,50 @@ async fn only_an_explicit_discovery_carries_the_base_audio_proof() {
     let body: Value = serde_json::from_slice(&automatic.frame().unwrap()[4..]).unwrap();
     assert!(body.get("baseAudio").is_none());
     assert_eq!(admission.1.lock().unwrap().1, 1);
+    assert!(dispatcher.worker().requests.is_empty());
+}
+
+/// An admission whose base-audio proof panics.
+struct PanickingProof(Admission);
+
+impl admission::AdmissionSource for PanickingProof {
+    fn check(&self) -> Admission {
+        self.0.clone()
+    }
+
+    fn base_audio(&self) -> Option<Proof> {
+        panic!("scripted base-audio panic")
+    }
+}
+
+#[tokio::test]
+async fn a_panicking_base_audio_proof_keeps_the_discovery_reply() {
+    let admission = admission_from(&json!({
+        "availability": 2, "error": "The THX stack is not installed.", "model": "RZ09-0528"
+    }));
+    let mut dispatcher = Dispatcher::new(
+        Arc::new(PanickingProof(admission)),
+        ScriptedWorker::default(),
+    );
+    let (_sender, cancel) = Cancel::new();
+    let request = Request::parse(
+        format!(r#"{{"operation":"discover","version":2,"requestId":"{ID}"}}"#).as_bytes(),
+    )
+    .unwrap();
+
+    let response = dispatcher.dispatch(&request, &cancel).await;
+    let body: Value = serde_json::from_slice(&response.frame().unwrap()[4..]).unwrap();
+    // Managed's catch-all proof, beside the unchanged admission reply.
+    assert_eq!(body["status"], 1);
+    assert_eq!(body["availability"], 2);
+    assert_eq!(body["error"], "The THX stack is not installed.");
+    assert_eq!(
+        body["baseAudio"],
+        json!({
+            "exactRoot": false, "ready": false, "canInstall": false,
+            "detail": "The base-audio diagnostic query failed: Exception."
+        })
+    );
     assert!(dispatcher.worker().requests.is_empty());
 }
 
