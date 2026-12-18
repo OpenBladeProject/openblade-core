@@ -28,6 +28,7 @@
 //! - A registry string is compared with every trailing NUL trimmed, as the
 //!   shared `driver_trust` registry read does; .NET trims one, so managed
 //!   refuses a pinned value stored with several NULs that this accepts.
+pub(crate) mod com;
 pub(crate) mod hresult;
 pub(crate) mod output;
 pub(crate) mod server;

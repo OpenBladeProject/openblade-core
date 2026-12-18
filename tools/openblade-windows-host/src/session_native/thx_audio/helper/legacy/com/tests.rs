@@ -1,0 +1,525 @@
+//! The interface layout, construction order and interface calls against
+//! managed's recorded COM contract, over scripted objects that log every
+//! call. No COM class is activated.
+use super::*;
+use serde_json::Value;
+use std::{
+    cell::{Cell, RefCell},
+    collections::VecDeque,
+    ffi::CString,
+    mem::{offset_of, size_of},
+    ptr::null_mut,
+    rc::Rc,
+};
+
+const VECTORS: &str = include_str!("../../../../../../tests/data/thx-helper-legacy-vectors.json");
+const S_OK: i32 = 0;
+const E_FAIL: i32 = 0x8000_4005_u32 as i32;
+const PROCESS: u32 = 4321;
+const SERVICE: u32 = 77;
+
+fn adapter() -> Value {
+    serde_json::from_str::<Value>(VECTORS).unwrap()["adapter"].clone()
+}
+
+type Log = Rc<RefCell<Vec<String>>>;
+
+/// What a scripted object answers.
+#[derive(Clone)]
+struct Answers {
+    init: i32,
+    output: [u16; 80],
+    spatial: i32,
+    listening: i32,
+    set: i32,
+    size: u64,
+}
+
+impl Default for Answers {
+    fn default() -> Self {
+        let mut output = [0u16; 80];
+        for (unit, byte) in output.iter_mut().zip(b"{0.0.0.00000000}.{a}") {
+            *unit = u16::from(*byte);
+        }
+        Self {
+            init: S_OK,
+            output,
+            spatial: 1,
+            listening: 0,
+            set: S_OK,
+            size: 0,
+        }
+    }
+}
+
+/// The part of every scripted object its functions read, whatever its
+/// vtable layout: it precedes the table in [`Object`].
+#[repr(C)]
+struct Header {
+    vtable: *const c_void,
+    name: &'static str,
+    log: Log,
+    releases: Cell<u32>,
+    answers: Answers,
+}
+
+#[repr(C)]
+struct Object<T> {
+    header: Header,
+    table: T,
+}
+
+/// # Safety
+/// `raw` is a scripted [`Object`].
+unsafe fn header<'a>(raw: Raw) -> &'a Header {
+    unsafe { &*raw.cast::<Header>() }
+}
+
+unsafe extern "system" fn release(raw: Raw) -> u32 {
+    let header = unsafe { header(raw) };
+    header.releases.set(header.releases.get() + 1);
+    header
+        .log
+        .borrow_mut()
+        .push(format!("release {}", header.name));
+    0
+}
+
+unsafe extern "system" fn init(raw: Raw, process_id: u32) -> i32 {
+    let header = unsafe { header(raw) };
+    header
+        .log
+        .borrow_mut()
+        .push(format!("init {} {process_id}", header.name));
+    header.answers.init
+}
+
+unsafe extern "system" fn get_output_device(raw: Raw, output: *mut u16) -> i32 {
+    let header = unsafe { header(raw) };
+    header.log.borrow_mut().push("getOutputDevice".into());
+    unsafe { output.copy_from_nonoverlapping(header.answers.output.as_ptr(), 80) };
+    S_OK
+}
+
+unsafe extern "system" fn get_spatial(raw: Raw, value: *mut i32) -> i32 {
+    let header = unsafe { header(raw) };
+    header.log.borrow_mut().push("getSpatial".into());
+    unsafe { *value = header.answers.spatial };
+    S_OK
+}
+
+unsafe extern "system" fn get_listening_mode(raw: Raw, value: *mut i32) -> i32 {
+    let header = unsafe { header(raw) };
+    header.log.borrow_mut().push("getListeningMode".into());
+    unsafe { *value = header.answers.listening };
+    S_OK
+}
+
+unsafe extern "system" fn set_spatial(
+    raw: Raw,
+    originator: *const c_char,
+    enabled: i32,
+    size: *mut u64,
+    notification: *mut u8,
+) -> i32 {
+    let header = unsafe { header(raw) };
+    let originator = unsafe { CStr::from_ptr(originator) }.to_string_lossy();
+    // The whole fixed buffer is writable.
+    unsafe { notification.add(NOTIFICATION - 1).write(0) };
+    header
+        .log
+        .borrow_mut()
+        .push(format!("setSpatial {originator} {enabled}"));
+    unsafe { *size = header.answers.size };
+    header.answers.set
+}
+
+fn unknown() -> UnknownVtable {
+    UnknownVtable {
+        query_interface: std::ptr::null(),
+        add_ref: std::ptr::null(),
+        release,
+    }
+}
+
+/// A scripted object: leaked, so a test that releases it can still read
+/// its header.
+fn object<T: 'static>(
+    name: &'static str,
+    log: &Log,
+    answers: Answers,
+    table: T,
+) -> &'static Object<T> {
+    let object = Box::leak(Box::new(Object {
+        header: Header {
+            vtable: std::ptr::null(),
+            name,
+            log: log.clone(),
+            releases: Cell::new(0),
+            answers,
+        },
+        table,
+    }));
+    object.header.vtable = (&raw const object.table).cast();
+    object
+}
+
+fn settings(log: &Log, answers: Answers) -> &'static Object<SettingsVtable> {
+    object(
+        "settings",
+        log,
+        answers,
+        SettingsVtable {
+            unknown: unknown(),
+            init,
+            unused: [std::ptr::null(); 9],
+            get_output_device,
+        },
+    )
+}
+
+fn thx(log: &Log, answers: Answers) -> &'static Object<ThxVtable> {
+    object(
+        "thx",
+        log,
+        answers,
+        ThxVtable {
+            unknown: unknown(),
+            init,
+            get_spatial_processing_state: get_spatial,
+            set_spatial_processing_state: set_spatial,
+            unused: [std::ptr::null(); 7],
+            get_listening_mode,
+        },
+    )
+}
+
+fn raw<T>(object: &'static Object<T>) -> Raw {
+    (&raw const *object).cast_mut().cast()
+}
+
+/// The checks and activations of one construction.
+struct Script {
+    log: Log,
+    /// The call (counted from 1) at which the registration check fails.
+    registration_fails_at: Option<usize>,
+    registrations: Cell<usize>,
+    apartment: Result<(), &'static str>,
+    services: RefCell<VecDeque<Result<u32, &'static str>>>,
+    created: VecDeque<(i32, Raw)>,
+}
+
+impl Script {
+    fn new(log: &Log, created: impl IntoIterator<Item = (i32, Raw)>) -> Self {
+        Self {
+            log: log.clone(),
+            registration_fails_at: None,
+            registrations: Cell::new(0),
+            apartment: Ok(()),
+            services: RefCell::new(VecDeque::new()),
+            created: created.into_iter().collect(),
+        }
+    }
+}
+
+// SAFETY: every scripted pointer is null or a scripted object of the
+// requested interface's layout, which the tests hand over once.
+unsafe impl Activator for Script {
+    fn verify_registration(&self) -> Result<(), &'static str> {
+        self.log.borrow_mut().push("registration".into());
+        let call = self.registrations.get() + 1;
+        self.registrations.set(call);
+        match self.registration_fails_at {
+            Some(at) if at == call => Err("InvalidDataException"),
+            _ => Ok(()),
+        }
+    }
+
+    fn running_service(&self) -> Result<u32, &'static str> {
+        self.log.borrow_mut().push("service".into());
+        self.services
+            .borrow_mut()
+            .pop_front()
+            .unwrap_or(Ok(SERVICE))
+    }
+
+    fn enter_apartment(&mut self) -> Result<(), &'static str> {
+        self.log.borrow_mut().push("apartment".into());
+        self.apartment
+    }
+
+    fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw) {
+        self.log
+            .borrow_mut()
+            .push(format!("create {class:032x} {context:#x} {interface:032x}"));
+        self.created.pop_front().unwrap()
+    }
+}
+
+/// The create call managed makes for a class and interface named in the
+/// recorded adapter.
+fn create(class: &str, interface: &str) -> String {
+    let adapter = adapter();
+    format!(
+        "create {:032x} {:#x} {:032x}",
+        guid(adapter[class].as_str().unwrap()),
+        adapter["activationContext"].as_u64().unwrap(),
+        guid(adapter[interface].as_str().unwrap())
+    )
+}
+
+fn taken(log: &Log) -> Vec<String> {
+    std::mem::take(&mut *log.borrow_mut())
+}
+
+#[test]
+fn the_activation_constants_are_managed_s() {
+    let adapter = adapter();
+    assert_eq!(adapter["activationContext"], ACTIVATION_CONTEXT);
+    assert_eq!(adapter["nullObject"], NO_OBJECT);
+}
+
+#[test]
+fn each_called_method_sits_at_managed_s_slot() {
+    let adapter = adapter();
+    let slot = |offset: usize| offset / size_of::<Slot>();
+    assert_eq!(slot(offset_of!(UnknownVtable, release)), 2);
+    for (method, offset) in [
+        ("Init", offset_of!(SettingsVtable, init)),
+        (
+            "GetOutputDevice",
+            offset_of!(SettingsVtable, get_output_device),
+        ),
+    ] {
+        assert_eq!(
+            adapter["slots"]["settings"][method],
+            slot(offset),
+            "{method}"
+        );
+    }
+    for (method, offset) in [
+        ("Init", offset_of!(ThxVtable, init)),
+        (
+            "GetSpatialProcessingState",
+            offset_of!(ThxVtable, get_spatial_processing_state),
+        ),
+        (
+            "SetSpatialProcessingState",
+            offset_of!(ThxVtable, set_spatial_processing_state),
+        ),
+        (
+            "GetListeningMode",
+            offset_of!(ThxVtable, get_listening_mode),
+        ),
+    ] {
+        assert_eq!(adapter["slots"]["thx"][method], slot(offset), "{method}");
+    }
+    // Each table ends at its last called method.
+    assert_eq!(size_of::<SettingsVtable>(), 14 * size_of::<Slot>());
+    assert_eq!(size_of::<ThxVtable>(), 14 * size_of::<Slot>());
+}
+
+#[test]
+fn a_null_pointer_is_never_owned() {
+    // SAFETY: a null pointer owns nothing.
+    assert!(unsafe { Com::<ThxVtable>::adopt(null_mut()) }.is_none());
+    let log = Log::default();
+    // A failed activation without an object fails as managed's HRESULT
+    // does; a successful one without an object as managed's
+    // `GetObjectForIUnknown` does. Neither releases anything.
+    let mut script = Script::new(&log, [(E_FAIL, null_mut()), (S_OK, null_mut())]);
+    assert_eq!(
+        activate::<ThxVtable>(&mut script, THX_CLASS, THX_INTERFACE).err(),
+        Some("COMException")
+    );
+    assert_eq!(
+        activate::<ThxVtable>(&mut script, THX_CLASS, THX_INTERFACE).err(),
+        Some("ArgumentNullException")
+    );
+    assert!(taken(&log).iter().all(|call| call.starts_with("create")));
+}
+
+#[test]
+fn an_object_returned_by_a_failed_activation_is_released_once() {
+    let log = Log::default();
+    let failed = thx(&log, Answers::default());
+    let kept = thx(&log, Answers::default());
+    let mut script = Script::new(&log, [(E_FAIL, raw(failed)), (S_OK, raw(kept))]);
+    assert_eq!(
+        activate::<ThxVtable>(&mut script, THX_CLASS, THX_INTERFACE).err(),
+        Some("COMException")
+    );
+    assert_eq!(failed.header.releases.get(), 1);
+    let owned = activate::<ThxVtable>(&mut script, THX_CLASS, THX_INTERFACE).unwrap();
+    assert_eq!(kept.header.releases.get(), 0);
+    drop(owned);
+    assert_eq!(kept.header.releases.get(), 1);
+}
+
+#[test]
+fn construction_follows_managed_order() {
+    let log = Log::default();
+    let settings = settings(&log, Answers::default());
+    let thx = thx(&log, Answers::default());
+    let mut script = Script::new(&log, [(S_OK, raw(settings)), (S_OK, raw(thx))]);
+    let interfaces = connect(&mut script, PROCESS).unwrap();
+    let recheck = ["registration", "service"].map(String::from);
+    let mut expected: Vec<String> = ["registration", "apartment", "service"]
+        .map(String::from)
+        .to_vec();
+    expected.push(create("settingsClass", "settingsInterface"));
+    expected.extend(recheck.clone());
+    expected.push(format!("init settings {PROCESS}"));
+    expected.extend(recheck.clone());
+    expected.push(create("thxClass", "thxInterface"));
+    expected.extend(recheck);
+    expected.push(format!("init thx {PROCESS}"));
+    assert_eq!(taken(&log), expected);
+    // Dropping releases THX first, then the settings, once each.
+    drop(interfaces);
+    assert_eq!(taken(&log), ["release thx", "release settings"]);
+}
+
+#[test]
+fn nothing_is_activated_before_the_registration_and_service_pass() {
+    let log = Log::default();
+    let mut script = Script::new(&log, []);
+    script.registration_fails_at = Some(1);
+    assert_eq!(
+        connect(&mut script, PROCESS).err(),
+        Some("InvalidDataException")
+    );
+    assert_eq!(taken(&log), ["registration"]);
+
+    let mut script = Script::new(&log, []);
+    script.apartment = Err("COMException");
+    assert_eq!(connect(&mut script, PROCESS).err(), Some("COMException"));
+    assert_eq!(taken(&log), ["registration", "apartment"]);
+
+    let mut script = Script::new(&log, []);
+    script.services = RefCell::new([Err("InvalidOperationException")].into());
+    assert_eq!(
+        connect(&mut script, PROCESS).err(),
+        Some("InvalidOperationException")
+    );
+    assert_eq!(taken(&log), ["registration", "apartment", "service"]);
+}
+
+/// A change to a construction's script.
+type Setup = fn(&mut Script);
+
+#[test]
+fn a_fault_after_an_activation_releases_what_was_activated() {
+    // A changed service process, a changed registration, a failed Init and
+    // a failed second activation each end the construction with the
+    // settings interface released.
+    let log = Log::default();
+    let cases: [(&str, Setup, &str); 4] = [
+        (
+            "service changed",
+            |script| script.services = RefCell::new([Ok(SERVICE), Ok(SERVICE + 1)].into()),
+            "InvalidOperationException",
+        ),
+        (
+            "registration changed",
+            |script| script.registration_fails_at = Some(2),
+            "InvalidDataException",
+        ),
+        ("init failed", |_| (), "COMException"),
+        ("second activation failed", |_| (), "COMException"),
+    ];
+    for (name, setup, error) in cases {
+        let answers = Answers {
+            init: if name == "init failed" { E_FAIL } else { S_OK },
+            ..Answers::default()
+        };
+        let settings = settings(&log, answers);
+        let mut script = Script::new(&log, [(S_OK, raw(settings)), (E_FAIL, null_mut())]);
+        setup(&mut script);
+        assert_eq!(connect(&mut script, PROCESS).err(), Some(error), "{name}");
+        assert_eq!(settings.header.releases.get(), 1, "{name}");
+        assert!(
+            !taken(&log).iter().any(|call| call.starts_with("init thx")),
+            "{name}"
+        );
+    }
+}
+
+fn connected(log: &Log, answers: Answers) -> Interfaces {
+    let settings = settings(log, answers.clone());
+    let thx = thx(log, answers);
+    let mut script = Script::new(log, [(S_OK, raw(settings)), (S_OK, raw(thx))]);
+    let interfaces = connect(&mut script, PROCESS).unwrap();
+    taken(log);
+    interfaces
+}
+
+#[test]
+fn a_read_parses_the_three_getters() {
+    let log = Log::default();
+    let interfaces = connected(&log, Answers::default());
+    assert_eq!(
+        interfaces.read(),
+        Ok(NativeState {
+            output_device_id: "{0.0.0.00000000}.{a}".into(),
+            spatial_enabled: true,
+            listening_mode_is_headphones: false,
+        })
+    );
+    assert_eq!(
+        taken(&log),
+        ["getOutputDevice", "getSpatial", "getListeningMode"]
+    );
+    let invalid = connected(
+        &log,
+        Answers {
+            listening: 2,
+            ..Answers::default()
+        },
+    );
+    assert_eq!(invalid.read(), Err("InvalidDataException"));
+}
+
+#[test]
+fn set_spatial_passes_managed_s_arguments() {
+    let log = Log::default();
+    let interfaces = connected(&log, Answers::default());
+    for row in adapter()["setSpatial"].as_array().unwrap() {
+        let originator = CString::new(row["originator"].as_str().unwrap()).unwrap();
+        assert_eq!(row["notification"], NOTIFICATION);
+        assert_eq!(
+            interfaces.set_spatial(&originator, row["enabled"].as_bool().unwrap()),
+            Ok(())
+        );
+        assert_eq!(
+            taken(&log),
+            [format!(
+                "setSpatial {} {}",
+                row["originator"].as_str().unwrap(),
+                row["argument"]
+            )]
+        );
+    }
+    // A failed result or an oversized notification fails after the call.
+    let originator = CString::new("OpenBlade-originator").unwrap();
+    for (answers, error) in [
+        (
+            Answers {
+                set: E_FAIL,
+                ..Answers::default()
+            },
+            "COMException",
+        ),
+        (
+            Answers {
+                size: 4097,
+                ..Answers::default()
+            },
+            "InvalidDataException",
+        ),
+    ] {
+        let interfaces = connected(&log, answers);
+        assert_eq!(interfaces.set_spatial(&originator, true), Err(error));
+        assert_eq!(taken(&log).len(), 1);
+    }
+}

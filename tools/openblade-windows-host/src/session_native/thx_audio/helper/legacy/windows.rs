@@ -4,21 +4,22 @@
 //!
 //! The adapter activates COM only inside the helper process, only for a
 //! request admitted for an exact legacy model, and never in development:
-//! tests drive [`super::Command`] through a scripted backend. Its interface
-//! pointers are raw, so it is neither `Send` nor `Sync`: it stays on the
-//! thread that initialized its apartment, which managed checks at runtime.
+//! tests drive [`super::Command`] through a scripted backend and
+//! [`super::com`] over scripted objects. Its interface pointers are raw, so
+//! it is neither `Send` nor `Sync`: it stays on the thread that initialized
+//! its apartment, which managed checks at runtime.
 #![allow(unsafe_code)]
 
 use super::super::super::{
     admission::{Profile, windows::Service},
     wire::Endpoint,
 };
+use super::com::{self, Activator, Interfaces, Raw};
 use super::output::{DefaultOutput, Devnodes, exact_default_output};
 use super::server::{
-    self, ComRegistry, INVALID_OPERATION, SERVER, SERVICE, SETTINGS_CLASS, SETTINGS_INTERFACE,
-    ServiceStatus, Services, THX_CLASS, THX_INTERFACE,
+    self, ComRegistry, INVALID_OPERATION, SERVER, SERVICE, ServiceStatus, Services,
 };
-use super::{Backend, Native, NativeState, hresult, parse_boolean, parse_output_device};
+use super::{Backend, Native, NativeState, hresult};
 use crate::driver_trust::{
     package::{Machine as _, Registry},
     paths,
@@ -26,7 +27,7 @@ use crate::driver_trust::{
 };
 use openblade_platform_windows::default_render_output;
 use std::{
-    ffi::{CString, c_char, c_void},
+    ffi::CString,
     fs::{File, OpenOptions},
     io,
     os::windows::fs::OpenOptionsExt,
@@ -54,71 +55,8 @@ use windows_sys::{
     core::GUID,
 };
 
-/// Local server only, no custom `IMarshal`, no activate-as-activator.
-const ACTIVATION_CONTEXT: u32 = 0x4 | 0x1000 | 0x8000;
-/// `GetOutputDevice`'s fixed array width.
-const OUTPUT_DEVICE: usize = 80;
-/// The fixed notification buffer of a THX setter.
-const NOTIFICATION: usize = 4096;
 /// Managed `MaximumPropertyBytes`.
 const MAXIMUM_PROPERTY: usize = 65_536;
-
-type Raw = *mut c_void;
-/// A vtable slot this adapter never calls, kept so later offsets match.
-type Slot = *const c_void;
-
-#[repr(C)]
-struct UnknownVtable {
-    query_interface: Slot,
-    add_ref: Slot,
-    release: unsafe extern "system" fn(Raw) -> u32,
-}
-
-/// `ILegacySettings` from VSSrv 2.6.5.0's embedded type library, through
-/// `GetOutputDevice`.
-#[repr(C)]
-struct SettingsVtable {
-    unknown: UnknownVtable,
-    init: unsafe extern "system" fn(Raw, u32) -> i32,
-    /// `GetProcessingState` through `SetOutputDeviceParams`.
-    unused: [Slot; 9],
-    get_output_device: unsafe extern "system" fn(Raw, *mut u16) -> i32,
-}
-
-/// `ILegacyThxSettings` from the same type library, through
-/// `GetListeningMode`.
-#[repr(C)]
-struct ThxVtable {
-    unknown: UnknownVtable,
-    init: unsafe extern "system" fn(Raw, u32) -> i32,
-    get_spatial_processing_state: unsafe extern "system" fn(Raw, *mut i32) -> i32,
-    set_spatial_processing_state:
-        unsafe extern "system" fn(Raw, *const c_char, i32, *mut u64, *mut u8) -> i32,
-    /// `GetProcessingMode` through `ResetCurrentModeEQGains`.
-    unused: [Slot; 7],
-    get_listening_mode: unsafe extern "system" fn(Raw, *mut i32) -> i32,
-}
-
-/// One owned reference to an interface with vtable `T`.
-struct Com<T> {
-    raw: Raw,
-    marker: std::marker::PhantomData<*const T>,
-}
-
-impl<T> Com<T> {
-    fn table(&self) -> &T {
-        // SAFETY: a live interface pointer begins with its vtable pointer.
-        unsafe { &**self.raw.cast::<*const T>() }
-    }
-}
-
-impl<T> Drop for Com<T> {
-    fn drop(&mut self) {
-        // SAFETY: every interface begins with IUnknown, and this is the one
-        // reference this wrapper owns.
-        unsafe { ((**self.raw.cast::<*const UnknownVtable>()).release)(self.raw) };
-    }
-}
 
 /// This thread's multithreaded apartment, left on drop by this thread.
 struct Apartment(std::marker::PhantomData<*const ()>);
@@ -138,39 +76,11 @@ impl Drop for Apartment {
     }
 }
 
-fn guid(text: &str) -> GUID {
-    GUID::from_u128(server::guid(text))
-}
-
-fn activate<T>(class: &str, interface: &str) -> Result<Com<T>, &'static str> {
-    let mut raw = null_mut();
-    // SAFETY: fixed reviewed class and interface IDs; the output owns one
-    // reference.
-    let status = unsafe {
-        CoCreateInstance(
-            &guid(class),
-            null_mut(),
-            ACTIVATION_CONTEXT,
-            &guid(interface),
-            &mut raw,
-        )
-    };
-    // Own a returned object at once, so a failed call that returned one
-    // releases it.
-    let owned = (!raw.is_null()).then_some(Com {
-        raw,
-        marker: std::marker::PhantomData,
-    });
-    hresult::check(status)?;
-    owned.ok_or("NullReferenceException")
-}
-
 /// Managed `LegacyThxAudioNativeAdapter`. Fields drop in managed
 /// `Dispose`'s order: both interfaces, the apartment, then the server pin.
 pub(crate) struct Adapter {
-    thx: Option<Com<ThxVtable>>,
-    settings: Option<Com<SettingsVtable>>,
-    apartment: Option<Apartment>,
+    interfaces: Interfaces,
+    _activator: WindowsActivator,
     _server_pin: File,
     originator: CString,
 }
@@ -239,10 +149,50 @@ impl Services for Host {
     }
 }
 
+/// The server checks, apartment and activation of [`com::connect`] for
+/// the pinned server in System32.
+struct WindowsActivator {
+    system: String,
+    server: String,
+    apartment: Option<Apartment>,
+}
+
+// SAFETY: `CoCreateInstance` writes null or one reference to the requested
+// interface, which the caller owns.
+unsafe impl Activator for WindowsActivator {
+    fn verify_registration(&self) -> Result<(), &'static str> {
+        server::verify_registration(&Host, &self.system)
+    }
+
+    fn running_service(&self) -> Result<u32, &'static str> {
+        server::running_service(&Host, &Host, &self.server)
+    }
+
+    fn enter_apartment(&mut self) -> Result<(), &'static str> {
+        self.apartment = Some(Apartment::enter()?);
+        Ok(())
+    }
+
+    fn create_instance(&mut self, class: u128, context: u32, interface: u128) -> (i32, Raw) {
+        let mut raw = null_mut();
+        // SAFETY: valid class and interface IDs; the output is writable.
+        let status = unsafe {
+            CoCreateInstance(
+                &GUID::from_u128(class),
+                null_mut(),
+                context,
+                &GUID::from_u128(interface),
+                &mut raw,
+            )
+        };
+        (status, raw)
+    }
+}
+
 impl Adapter {
-    /// Managed construction: the server pin and registration, the
-    /// apartment, the running service, then each activation and `Init`
-    /// between rechecks of the registration and the service's process.
+    /// Managed construction: the platform, the server pin, then
+    /// [`com::connect`]. A fault leaves the apartment and the pin after
+    /// releasing any interface.
     fn connect() -> Result<Self, &'static str> {
         if !cfg!(target_pointer_width = "64") {
             return Err("PlatformNotSupportedException");
@@ -262,46 +212,20 @@ impl Adapter {
                 io::ErrorKind::PermissionDenied => "UnauthorizedAccessException",
                 _ => "IOException",
             })?;
-        let mut adapter = Self {
-            thx: None,
-            settings: None,
+        let originator = CString::new(format!("OpenBlade-{:032x}", originator_nonce()?))
+            .map_err(|_| "ArgumentException")?;
+        let mut activator = WindowsActivator {
+            system,
+            server,
             apartment: None,
+        };
+        let interfaces = com::connect(&mut activator, std::process::id())?;
+        Ok(Self {
+            interfaces,
+            _activator: activator,
             _server_pin: pin,
-            originator: CString::new(format!("OpenBlade-{:032x}", originator_nonce()?))
-                .map_err(|_| "ArgumentException")?,
-        };
-        let process = std::process::id();
-        server::verify_registration(&Host, &system)?;
-        adapter.apartment = Some(Apartment::enter()?);
-        let service = server::running_service(&Host, &Host, &server)?;
-        let recheck = || -> Result<(), &'static str> {
-            server::verify_registration(&Host, &system)?;
-            if server::running_service(&Host, &Host, &server)? != service {
-                return Err(INVALID_OPERATION);
-            }
-            Ok(())
-        };
-        let settings = adapter
-            .settings
-            .insert(activate(SETTINGS_CLASS, SETTINGS_INTERFACE)?);
-        recheck()?;
-        // SAFETY: a live interface of the reviewed layout.
-        hresult::check(unsafe { (settings.table().init)(settings.raw, process) })?;
-        // COM can still race a service exit: recheck immediately before the
-        // second activation.
-        recheck()?;
-        let thx = adapter.thx.insert(activate(THX_CLASS, THX_INTERFACE)?);
-        recheck()?;
-        // SAFETY: as above.
-        hresult::check(unsafe { (thx.table().init)(thx.raw, process) })?;
-        Ok(adapter)
-    }
-
-    fn interfaces(&self) -> (&Com<SettingsVtable>, &Com<ThxVtable>) {
-        match (&self.settings, &self.thx) {
-            (Some(settings), Some(thx)) => (settings, thx),
-            _ => unreachable!("a connected adapter holds both interfaces"),
-        }
+            originator,
+        })
     }
 }
 
@@ -328,46 +252,11 @@ fn originator_nonce() -> Result<u128, &'static str> {
 
 impl Native for Adapter {
     fn read(&mut self) -> Result<NativeState, &'static str> {
-        let (settings, thx) = self.interfaces();
-        let mut output = [0u16; OUTPUT_DEVICE];
-        let mut spatial = 0;
-        let mut headphones = 0;
-        // SAFETY: live interfaces of the reviewed layout; each output is
-        // writable for its declared width.
-        unsafe {
-            hresult::check((settings.table().get_output_device)(
-                settings.raw,
-                output.as_mut_ptr(),
-            ))?;
-            hresult::check((thx.table().get_spatial_processing_state)(
-                thx.raw,
-                &mut spatial,
-            ))?;
-            hresult::check((thx.table().get_listening_mode)(thx.raw, &mut headphones))?;
-        }
-        Ok(NativeState {
-            output_device_id: parse_output_device(&output)?,
-            spatial_enabled: parse_boolean(spatial)?,
-            listening_mode_is_headphones: parse_boolean(headphones)?,
-        })
+        self.interfaces.read()
     }
 
     fn set_spatial(&mut self, enabled: bool) -> Result<(), &'static str> {
-        let (_, thx) = self.interfaces();
-        let mut notification = vec![0u8; NOTIFICATION];
-        let mut size = 0u64;
-        // SAFETY: a live interface of the reviewed layout, a terminated ANSI
-        // originator and a notification buffer of the fixed width.
-        let result = unsafe {
-            (thx.table().set_spatial_processing_state)(
-                thx.raw,
-                self.originator.as_ptr(),
-                i32::from(enabled),
-                &mut size,
-                notification.as_mut_ptr(),
-            )
-        };
-        super::validate_mutation_result(result, size)
+        self.interfaces.set_spatial(&self.originator, enabled)
     }
 }
 

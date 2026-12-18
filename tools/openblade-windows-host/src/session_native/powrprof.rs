@@ -29,7 +29,9 @@ impl Library {
                 LOAD_LIBRARY_SEARCH_SYSTEM32,
             )
         };
-        (!module.is_null()).then_some(Self(module))
+        // `then`, not `then_some`: a `Library` built for a null module would be
+        // freed when dropped.
+        (!module.is_null()).then(|| Self(module))
     }
 
     /// The NUL-terminated export `name`, valid while this library is held.
