@@ -56,7 +56,9 @@ struct Windows;
 
 /// Managed `WindowsThxBaseAudioAdmission.ResolveStoreInf`.
 fn resolve_store_inf(published: &str) -> Result<String, Fault> {
-    if paths::file_name(published) != published || !paths::ends_with_ci(published, ".inf") {
+    if paths::file_name(published) != published
+        || !ends_with_ordinal_ignoring_case(published, ".inf")
+    {
         return Err(invalid());
     }
     let machine = Machine;
@@ -69,7 +71,7 @@ fn resolve_store_inf(published: &str) -> Result<String, Fault> {
         windows.trim_end_matches('\\')
     );
     let full = paths::full_path(&path).ok_or_else(invalid)?;
-    if !starts_with_ci(&full, &store) {
+    if !starts_with_ordinal_ignoring_case(&full, &store) {
         return Err(invalid());
     }
     paths::ensure_no_reparse_points(&path, is_reparse_point).map_err(|error| io_fault(&error))?;
@@ -267,7 +269,7 @@ impl PackageFiles for Windows {
             let entry = entry.map_err(|error| io_fault(&error))?;
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if paths::ends_with_ci(name, ".cat")
+            if ends_with_ordinal_ignoring_case(name, ".cat")
                 && entry
                     .file_type()
                     .map_err(|error| io_fault(&error))?

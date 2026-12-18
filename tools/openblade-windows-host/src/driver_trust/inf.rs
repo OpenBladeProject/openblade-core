@@ -5,7 +5,12 @@
 
 use std::collections::HashMap;
 
-use super::paths::{ends_with_ci, eq_ci, require_file_name, starts_with_ci};
+use openblade_domain::ordinal_case::{
+    ends_with_ordinal_ignoring_case, fold_ordinal_case, same_ordinal_ignoring_case,
+    starts_with_ordinal_ignoring_case,
+};
+
+use super::paths::require_file_name;
 use super::{Reject, reject};
 
 /// Managed's bound on the INF text, in UTF-16 code units.
@@ -51,6 +56,12 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
     String::from_utf8_lossy(rest).into_owned()
 }
 
+/// The key managed's `Dictionary(StringComparer.OrdinalIgnoreCase)` files
+/// `name` under: names it holds equal share one key.
+fn key_of(name: &str) -> String {
+    name.chars().map(fold_ordinal_case).collect()
+}
+
 struct Inf<'a> {
     sections: HashMap<String, Vec<&'a str>>,
     strings: HashMap<String, String>,
@@ -58,9 +69,7 @@ struct Inf<'a> {
 
 impl<'a> Inf<'a> {
     fn section(&self, name: &str) -> &[&'a str] {
-        self.sections
-            .get(&name.to_uppercase())
-            .map_or(&[], Vec::as_slice)
+        self.sections.get(&key_of(name)).map_or(&[], Vec::as_slice)
     }
 
     /// Managed `Expand`: a whole `%name%` value from `[Strings]`. A bare
@@ -74,7 +83,7 @@ impl<'a> Inf<'a> {
                     "The driver INF has an invalid string reference.",
                 ));
             }
-            if let Some(expanded) = self.strings.get(&value[1..value.len() - 1].to_uppercase()) {
+            if let Some(expanded) = self.strings.get(&key_of(&value[1..value.len() - 1])) {
                 return Ok(expanded.clone());
             }
         }
@@ -93,7 +102,7 @@ impl<'a> Inf<'a> {
 
 /// Managed `Key`: the trimmed text before the first `=`.
 fn key(line: &str, name: &str) -> bool {
-    eq_ci(line.split('=').next().unwrap_or("").trim(), name)
+    same_ordinal_ignoring_case(line.split('=').next().unwrap_or("").trim(), name)
 }
 
 fn any<'a>(
@@ -114,7 +123,7 @@ fn parse(text: &str) -> Result<Inf<'_>, Reject> {
     for raw in text.split('\n') {
         let line = raw.split(';').next().unwrap_or("").trim();
         if line.len() >= 2 && line.starts_with('[') && line.ends_with(']') {
-            let name = line[1..line.len() - 1].to_uppercase();
+            let name = key_of(&line[1..line.len() - 1]);
             if sections.contains_key(&name) {
                 return Err(reject(
                     "DuplicateInfSection",
@@ -130,10 +139,13 @@ fn parse(text: &str) -> Result<Inf<'_>, Reject> {
         }
     }
     let mut strings = HashMap::new();
-    for line in sections.get("STRINGS").map_or(&[][..], Vec::as_slice) {
+    for line in sections
+        .get(&key_of("Strings"))
+        .map_or(&[][..], Vec::as_slice)
+    {
         if let Some((name, value)) = line.split_once('=') {
             strings.insert(
-                name.trim().to_uppercase(),
+                key_of(name.trim()),
                 value.trim().trim_matches('"').to_owned(),
             );
         }
@@ -175,10 +187,10 @@ pub(crate) fn validate_contract(
         if values.len() < 2 {
             continue;
         }
-        for decoration in values[1..]
-            .iter()
-            .filter(|value| eq_ci(value, "NTamd64") || starts_with_ci(value, "NTamd64."))
-        {
+        for decoration in values[1..].iter().filter(|value| {
+            same_ordinal_ignoring_case(value, "NTamd64")
+                || starts_with_ordinal_ignoring_case(value, "NTamd64.")
+        }) {
             models.push(format!("{}.{decoration}", values[0]));
         }
     }
@@ -186,7 +198,11 @@ pub(crate) fn validate_contract(
     for model in &models {
         for line in inf.section(model) {
             let values = inf.values(line)?;
-            if values.len() < 2 || !values[1..].iter().any(|id| eq_ci(id, hardware_id)) {
+            if values.len() < 2
+                || !values[1..]
+                    .iter()
+                    .any(|id| same_ordinal_ignoring_case(id, hardware_id))
+            {
                 continue;
             }
             for suffix in [".NTamd64.Services", ".NT.Services", ".Services"] {
@@ -194,7 +210,7 @@ pub(crate) fn validate_contract(
                     let declaration = inf.values(service_line)?;
                     if !key(service_line, "AddService")
                         || declaration.len() < 3
-                        || !eq_ci(&declaration[0], service)
+                        || !same_ordinal_ignoring_case(&declaration[0], service)
                     {
                         continue;
                     }
@@ -205,7 +221,7 @@ pub(crate) fn validate_contract(
                     })?;
                     let image = any(section, |entry| {
                         Ok(key(entry, "ServiceBinary")
-                            && matches!(inf.values(entry)?.as_slice(), [path] if eq_ci(path, &binary)))
+                            && matches!(inf.values(entry)?.as_slice(), [path] if same_ordinal_ignoring_case(path, &binary)))
                     })?;
                     if !kernel || !image {
                         continue;
@@ -214,7 +230,10 @@ pub(crate) fn validate_contract(
                     for entry in version {
                         if key(entry, "CatalogFile.NTamd64") || key(entry, "CatalogFile") {
                             for value in inf.values(entry)? {
-                                if !catalogs.iter().any(|known| eq_ci(known, &value)) {
+                                if !catalogs
+                                    .iter()
+                                    .any(|known| same_ordinal_ignoring_case(known, &value))
+                                {
                                     catalogs.push(value);
                                 }
                             }
@@ -227,7 +246,7 @@ pub(crate) fn validate_contract(
                         ));
                     };
                     require_file_name(catalog)?;
-                    if !ends_with_ci(catalog, ".cat") {
+                    if !ends_with_ordinal_ignoring_case(catalog, ".cat") {
                         return Err(reject(
                             "CatalogExtensionMismatch",
                             "The package catalog has an invalid extension.",

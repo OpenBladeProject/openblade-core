@@ -346,6 +346,14 @@ fn the_adapter_driver_store_must_be_the_display_service_package() {
         mismatch
     );
     assert_eq!(case(Some(&[r"nvrzi.inf_amd64_0123456789abcdef"])), mismatch);
+    // The package compares as managed `OrdinalIgnoreCase`: a dotless i or a
+    // long s is not I or S.
+    for store in [
+        "\\SystemRoot\\System32\\DriverStore\\FileRepos\u{131}tory\\nvrzi.inf_amd64_0123456789abcdef",
+        "\\SystemRoot\\\u{17f}ystem32\\DriverStore\\FileRepository\\nvrzi.inf_amd64_0123456789abcdef",
+    ] {
+        assert_eq!(case(Some(&[store])), mismatch, "{store}");
+    }
     assert_eq!(case(Some(&[""])), mismatch);
     assert_eq!(case(None), Err(("DisplayAdapter", "InspectionFailed")));
 }
@@ -461,13 +469,22 @@ fn a_loaded_module_other_than_the_held_file_is_freed_and_refused() {
     );
     assert_eq!((fake.loads(), fake.freed.get(), fake.live.get()), (1, 1, 0));
 
+    // The loaded path compares as managed `OrdinalIgnoreCase`: a dotless i
+    // is not I.
+    *fake.module_path.borrow_mut() = LIBRARY.replace("Windows", "W\u{131}ndows");
+    assert_eq!(
+        refused(fake.open(&Gate::new(), Instant::now())),
+        ("Load", "LoadedModuleMismatch")
+    );
+    assert_eq!((fake.loads(), fake.freed.get(), fake.live.get()), (2, 2, 0));
+
     *fake.module_path.borrow_mut() = LIBRARY.into();
     fake.loadable.set(false);
     assert_eq!(
         refused(fake.open(&Gate::new(), Instant::now())),
         ("Load", "LoadFailed")
     );
-    assert_eq!(fake.freed.get(), 1);
+    assert_eq!(fake.freed.get(), 2);
 }
 
 #[test]
@@ -502,6 +519,12 @@ fn the_display_service_must_run_from_one_driver_store_package_with_one_catalog()
     assert_eq!(
         case(&image(
             r"\SystemRoot\System32\DriverStore\FileRepository\nvrzi.inf_amd64_0123456789abcdef\other.sys"
+        )),
+        ("ServiceImage", "ServiceImageNameMismatch")
+    );
+    assert_eq!(
+        case(&image(
+            "\\SystemRoot\\System32\\DriverStore\\FileRepository\\nvrzi.inf_amd64_0123456789abcdef\\nvlddmkm.\u{17f}y\u{17f}"
         )),
         ("ServiceImage", "ServiceImageNameMismatch")
     );
@@ -589,6 +612,40 @@ fn an_unchanged_refusal_is_reused_until_a_file_changes_or_its_lifetime_ends() {
     assert_eq!(fake.open(&gate, later), Ok(MODULE));
     assert_eq!(fake.holds.get(), 7);
     assert_eq!(fake.loads(), 2);
+}
+
+/// A refusal is keyed by the service image as the gate compares paths,
+/// managed `OrdinalIgnoreCase`: a case variant reuses it, and a spelling
+/// the recorded table keeps apart (ß against SS) is verified again. The
+/// fake file system joins ß and SS, so only the key tells them apart.
+#[test]
+fn the_refusal_key_spells_the_image_as_managed_ordinal_ignore_case() {
+    let (fake, gate, now) = (Fake::installed(), Gate::new(), Instant::now());
+    fake.signer(None);
+    let first = fake.open(&gate, now);
+    assert_eq!(fake.holds.get(), 1);
+    let variant = r"\SYSTEMROOT\system32\DRIVERSTORE\filerepository\NVRZI.INF_AMD64_0123456789ABCDEF\NVLDDMKM.SYS";
+    fake.set("ImagePath", Registry::Text(variant.into()));
+    assert_eq!(fake.open(&gate, now), first);
+    assert_eq!(fake.holds.get(), 1);
+
+    // No adapter: the stub falls back to the ImagePath's package.
+    fake.adapters(Some(&[]));
+    let package = |name: &str| format!(r"C:\Windows\System32\DriverStore\FileRepository\{name}");
+    fake.set_stamp(
+        &format!(r"{}\nvlddmkm.sys", package("stra\u{df}e")),
+        Some(stamp(1)),
+    );
+    fake.set_stamp(
+        &format!(r"{}\nvml.dll", package("stra\u{df}e")),
+        Some(stamp(1)),
+    );
+    for (name, holds) in [("stra\u{df}e", 2), ("STRA\u{df}E", 2), ("STRASSE", 3)] {
+        let image = format!(r"\SystemRoot\System32\DriverStore\FileRepository\{name}\nvlddmkm.sys");
+        fake.set("ImagePath", Registry::Text(image));
+        assert_eq!(fake.open(&gate, now), first, "{name}");
+        assert_eq!(fake.holds.get(), holds, "{name}");
+    }
 }
 
 #[test]

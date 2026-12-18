@@ -165,6 +165,7 @@ pub mod automation;
 pub mod function_row;
 pub mod lighting_policy;
 pub mod low_power_gate;
+pub mod ordinal_case;
 pub mod performance_shortcut;
 pub mod power_setting;
 pub mod reactive_key_map;

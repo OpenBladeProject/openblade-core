@@ -33,9 +33,7 @@ const ORDINAL_CASE: &str = include_str!(
 /// managed tests take the same variable to record the vectors.
 const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS";
 
-use openblade_domain::profile_set::text::{
-    fold_ordinal_case, same_ordinal_ignoring_case as same_path,
-};
+use openblade_domain::ordinal_case::{fold_ordinal_case, same_ordinal_ignoring_case as same_path};
 
 fn text(value: &Json) -> Option<String> {
     value.text().map(str::to_owned)
@@ -474,10 +472,7 @@ fn every_character_compares_as_managed_ordinal_ignore_case_records() {
     assert!(folds.len() > 1400, "{} folds", folds.len());
 
     if std::env::var_os(REGENERATE).is_some() {
-        let path = concat!(
-            env!("CARGO_MANIFEST_DIR"),
-            "/src/profile_set/ordinal_case.rs"
-        );
+        let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/ordinal_case/folds.rs");
         std::fs::write(path, ordinal_case_table(&folds)).expect("the table is written");
         return;
     }

@@ -15,6 +15,7 @@ use std::{
     ptr::{null, null_mut},
 };
 
+use openblade_domain::ordinal_case::same_ordinal_ignoring_case;
 use sha2::{Digest, Sha256};
 use windows_sys::{
     Win32::{
@@ -56,7 +57,7 @@ use windows_sys::{
 use super::package::{
     MAXIMUM_PACKAGE_FILE, Machine as PackageMachine, Opened, Registry, registry_text,
 };
-use super::paths::{self, eq_ci, full_path};
+use super::paths::{self, full_path};
 use super::{
     Content, MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, error_message, matches_publisher,
     reject, validate_publishers, verify_member_algorithms,
@@ -304,7 +305,10 @@ pub(crate) fn verify_catalog_members(
     let mut paths = vec![catalog];
     for member in members {
         let member = normalize(member)?;
-        if paths.iter().any(|known| eq_ci(known, &member)) {
+        if paths
+            .iter()
+            .any(|known| same_ordinal_ignoring_case(known, &member))
+        {
             return Err(other(
                 "A catalog or member path was supplied more than once.",
             ));
@@ -395,7 +399,7 @@ pub(crate) fn verify_held_catalog_member(
 ) -> io::Result<()> {
     let publishers = validate_publishers(publishers)?;
     let catalog = normalize(catalog)?;
-    if eq_ci(&catalog, &member.hold.path) {
+    if same_ordinal_ignoring_case(&catalog, &member.hold.path) {
         return Err(other(
             "A catalog or member path was supplied more than once.",
         ));

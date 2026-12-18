@@ -7,9 +7,10 @@ use super::{Machine, Stamp};
 use crate::driver_trust::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject,
     package::{Machine as _, Registry},
-    paths::{MAXIMUM_PATH, ends_with_ci},
+    paths::MAXIMUM_PATH,
     windows::{self as trust, HeldFile},
 };
+use openblade_domain::ordinal_case::ends_with_ordinal_ignoring_case;
 use std::{
     ffi::c_void,
     io,
@@ -216,7 +217,7 @@ impl Machine for Windows {
             // A name that is not valid Unicode is no catalog the gate can
             // name; it still counts towards an ambiguous package.
             let name = entry.file_name().to_string_lossy().into_owned();
-            if ends_with_ci(&name, ".cat") {
+            if ends_with_ordinal_ignoring_case(&name, ".cat") {
                 catalogs.push(name);
             }
         }

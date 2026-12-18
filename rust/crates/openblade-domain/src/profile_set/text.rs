@@ -1,7 +1,6 @@
 //! The .NET string and path rules the profile contract depends on, without
 //! the operating system: lengths are UTF-16 code units, as `string.Length` is.
 
-use super::ordinal_case::FOLDS;
 use std::string::String;
 
 /// `string.Length`.
@@ -46,32 +45,9 @@ fn lower_invariant(text: &str) -> String {
         .collect()
 }
 
-/// The character managed `StringComparison.OrdinalIgnoreCase` compares
-/// `character` as: the least member of the set it holds equal. The sets are
-/// managed's own, recorded by a managed test and compiled in as a table, so
-/// this does not follow the case tables of the Rust standard library or of
-/// Windows, which both differ from managed's for some letters.
-pub fn fold_ordinal_case(character: char) -> char {
-    let scalar = character as u32;
-    let index = FOLDS.partition_point(|&(_, last, _, _)| last < scalar);
-    match FOLDS.get(index) {
-        Some(&(first, _, step, folded))
-            if scalar >= first && (scalar - first).is_multiple_of(step) =>
-        {
-            char::from_u32(folded + (scalar - first)).unwrap_or(character)
-        }
-        _ => character,
-    }
-}
-
-/// Managed `StringComparison.OrdinalIgnoreCase` equality, which finds
-/// duplicate executable paths and rule names. Characters are compared one to
-/// one: a sharp s is not `SS`, and a dotless i is not `I`.
-pub fn same_ordinal_ignoring_case(left: &str, right: &str) -> bool {
-    left.chars()
-        .map(fold_ordinal_case)
-        .eq(right.chars().map(fold_ordinal_case))
-}
+/// Managed `StringComparison.OrdinalIgnoreCase`, which finds duplicate
+/// executable paths and rule names: the crate's one recorded comparer.
+pub use crate::ordinal_case::{fold_ordinal_case, same_ordinal_ignoring_case};
 
 /// Managed `ThxApplicationAudioRule.NormalizeExecutableName`; `None` where
 /// its constructor throws.

@@ -260,6 +260,174 @@ fn inf_contract_refuses_every_unbound_or_indirect_declaration() {
     );
 }
 
+/// Managed compares INF names, keys and values with `OrdinalIgnoreCase`:
+/// one character to one through its recorded case table, so ß is not SS
+/// and ı, ſ and the Kelvin sign are not I, S and K. Each row names the
+/// site it reaches.
+#[test]
+fn inf_names_compare_as_managed_ordinal_ignore_case() {
+    let accepted = Ok("rzcommon.cat".to_owned());
+    let cases: [(String, Result<String, &str>); 11] = [
+        // Section names, keys and string references in another case.
+        (
+            INF.replace("[Standard.NTamd64]", "[sTANDARD.ntAMD64]")
+                .replace("Provider=", "PROVIDER=")
+                .replace("ManufacturerName=", "manufacturername="),
+            accepted.clone(),
+        ),
+        // Section lookup: a model section spelled with SS for ß.
+        (
+            INF.replace("Standard,NTamd64", "Stra\u{df}e,NTamd64")
+                .replace("[Standard.NTamd64]", "[STRASSE.NTamd64]"),
+            Err("HardwareServiceMismatch"),
+        ),
+        (
+            INF.replace("Standard,NTamd64", "Stra\u{df}e,NTamd64")
+                .replace("[Standard.NTamd64]", "[STRA\u{df}E.ntamd64]"),
+            accepted.clone(),
+        ),
+        // Section duplicates: managed holds é and É equal, ß and SS apart.
+        (
+            format!("{INF}[Stra\u{df}e]\r\n[STRASSE]\r\n"),
+            accepted.clone(),
+        ),
+        (
+            format!("{INF}[\u{e9}]\r\n[\u{c9}]\r\n"),
+            Err("DuplicateInfSection"),
+        ),
+        // `Key`: a dotless i does not spell Provider.
+        (
+            INF.replace("Provider=", "Prov\u{131}der="),
+            Err("ProviderMismatch"),
+        ),
+        // `[Strings]` lookup: %Straße% is not the string STRASSE.
+        (
+            INF.replace("%ManufacturerName% ;", "%Stra\u{df}e% ;")
+                .replace("[Strings]\r\n", "[Strings]\r\nSTRASSE=\"Razer Inc\"\r\n"),
+            Err("ProviderMismatch"),
+        ),
+        // The model's hardware ID.
+        (
+            INF.replace(r"RAZER\DeviceContol", "RAZER\\Dev\u{131}ceContol"),
+            Err("HardwareServiceMismatch"),
+        ),
+        // The service binary's name.
+        (
+            INF.replace(r"%12%\RzCommon.sys", "%12%\\RzCommon.\u{17f}y\u{17f}"),
+            Err("HardwareServiceMismatch"),
+        ),
+        // Catalog de-duplication: two names managed keeps apart.
+        (
+            INF.replace("rzcommon.cat", "Stra\u{df}e.cat").replace(
+                "CatalogFile=Stra\u{df}e.cat",
+                "CatalogFile=Stra\u{df}e.cat\r\nCatalogFile.NTamd64=STRASSE.cat",
+            ),
+            Err("CatalogMissingOrAmbiguous"),
+        ),
+        (
+            INF.replace("rzcommon.cat", "\u{e9}.cat").replace(
+                "CatalogFile=\u{e9}.cat",
+                "CatalogFile=\u{e9}.cat\r\nCatalogFile.NTamd64=\u{c9}.CAT",
+            ),
+            Ok("\u{e9}.cat".to_owned()),
+        ),
+    ];
+    for (text, expected) in cases {
+        assert_eq!(
+            contract(&text).map_err(|refusal| refusal.reason),
+            expected,
+            "{text}"
+        );
+    }
+    // The AddService name against the service: a long s is not S. The
+    // service binary is the service's own, so only the declaration differs.
+    let service = |declared: &str| {
+        let text = INF
+            .replace(
+                "AddService = RzCommon,",
+                &format!("AddService = {declared},"),
+            )
+            .replace(r"%12%\RzCommon.sys", r"%12%\RsCommon.sys");
+        inf::validate_contract(&text, "RsCommon", HARDWARE_ID).map_err(|refusal| refusal.reason)
+    };
+    assert_eq!(service("RSCOMMON"), Ok("rzcommon.cat".to_owned()));
+    assert_eq!(service("R\u{17f}Common"), Err("HardwareServiceMismatch"));
+}
+
+/// The path rules' `OrdinalIgnoreCase` prefixes and names, with rows the
+/// recorded case table decides.
+#[test]
+fn path_rules_compare_as_managed_ordinal_ignore_case() {
+    // `RequireUnder`: a root outside ASCII in another case is the same root;
+    // a dotless i is not I, and ß is not SS.
+    let root = "C:\\W\u{ed}ndows\\System32\\drivers";
+    assert!(require_under("C:\\W\u{cd}NDOWS\\System32\\drivers\\x.sys", root).is_ok());
+    for (outside, root) in [
+        (
+            "C:\\W\u{131}ndows\\System32\\drivers\\x.sys",
+            r"C:\Windows\System32\drivers",
+        ),
+        ("C:\\Stra\u{df}e\\x.sys", r"C:\STRASSE"),
+    ] {
+        assert_eq!(
+            require_under(outside, root).unwrap_err().reason,
+            "UnprotectedPath",
+            "{outside}"
+        );
+    }
+    // `WindowsDriverServiceImagePath.Resolve`: a long s does not spell an
+    // alias, so the path stays relative.
+    assert_eq!(
+        resolve_image(
+            "\\\u{17f}ystemRoot\\System32\\drivers\\RzCommon.sys",
+            WINDOWS,
+            true
+        ),
+        Err("The driver image path is not absolute or a supported Windows alias.")
+    );
+    assert_eq!(
+        resolve_image(r"%SYSTEMROOT%\System32\drivers\RzCommon.sys", WINDOWS, true).as_deref(),
+        Ok(r"C:\Windows\System32\drivers\RzCommon.sys")
+    );
+    // `ResolveServiceImage`: the image name against `<service>.sys`.
+    for (image, reason) in [
+        (
+            "\\SystemRoot\\System32\\drivers\\RzCommon.\u{17f}y\u{17f}",
+            "ServiceImageNameMismatch",
+        ),
+        (
+            "\\SystemRoot\\System32\\drivers\\RzComm\u{f6}n.sys",
+            "ServiceImageNameMismatch",
+        ),
+    ] {
+        assert_eq!(
+            resolve_service_image(Some(image), WINDOWS, SERVICE)
+                .unwrap_err()
+                .reason,
+            reason,
+            "{image}"
+        );
+    }
+    assert!(
+        resolve_service_image(
+            Some("\\SystemRoot\\System32\\drivers\\Stra\u{df}e.SYS"),
+            WINDOWS,
+            "STRA\u{df}E"
+        )
+        .is_ok()
+    );
+    assert_eq!(
+        resolve_service_image(
+            Some("\\SystemRoot\\System32\\drivers\\Stra\u{df}e.sys"),
+            WINDOWS,
+            "STRASSE"
+        )
+        .unwrap_err()
+        .reason,
+        "ServiceImageNameMismatch"
+    );
+}
+
 #[test]
 fn member_algorithms_fall_back_to_sha1_only_for_an_unsigned_lookup() {
     let mut asked = Vec::new();

@@ -3,25 +3,14 @@
 //! discovery's `ResolveServiceImage`, `RequireUnder` and `RequireFileName`.
 //! Only local drive paths are produced; a UNC or device path is never under
 //! a protected Windows directory, so it fails `require_under` as managed's
-//! does.
+//! does. Comparisons that managed makes with `OrdinalIgnoreCase` use the
+//! domain's recorded comparer (`openblade_domain::ordinal_case`).
 
 use super::{Reject, reject};
-
-pub(crate) fn starts_with_ci(text: &str, prefix: &str) -> bool {
-    text.len() >= prefix.len()
-        && text.is_char_boundary(prefix.len())
-        && text[..prefix.len()].eq_ignore_ascii_case(prefix)
-}
-
-pub(crate) fn ends_with_ci(text: &str, suffix: &str) -> bool {
-    text.len() >= suffix.len()
-        && text.is_char_boundary(text.len() - suffix.len())
-        && text[text.len() - suffix.len()..].eq_ignore_ascii_case(suffix)
-}
-
-pub(crate) fn eq_ci(left: &str, right: &str) -> bool {
-    left.eq_ignore_ascii_case(right) || left.to_uppercase() == right.to_uppercase()
-}
+use openblade_domain::ordinal_case::{
+    same_ordinal_ignoring_case, starts_with_ordinal_ignoring_case,
+    strip_prefix_ordinal_ignoring_case,
+};
 
 fn separator(character: char) -> bool {
     matches!(character, '\\' | '/')
@@ -118,15 +107,14 @@ pub(crate) fn resolve_image(
             Ok(combine(windows, suffix))
         }
     };
-    let path = if starts_with_ci(value, r"\SystemRoot\") {
-        system_root(&value[12..])?
-    } else if starts_with_ci(value, r"%SystemRoot%\") {
-        system_root(&value[13..])?
+    let alias = |prefix: &str| strip_prefix_ordinal_ignoring_case(value, prefix);
+    let path = if let Some(rest) = alias(r"\SystemRoot\").or_else(|| alias(r"%SystemRoot%\")) {
+        system_root(rest)?
     } else if let Some(rest) = value.strip_prefix(r"\??\") {
         rest.to_owned()
-    } else if starts_with_ci(value, r"\DosDevices\") {
-        value[12..].to_owned()
-    } else if allow_system32_relative && starts_with_ci(value, r"System32\") {
+    } else if let Some(rest) = alias(r"\DosDevices\") {
+        rest.to_owned()
+    } else if allow_system32_relative && starts_with_ordinal_ignoring_case(value, r"System32\") {
         combine(windows, value)
     } else {
         value.to_owned()
@@ -150,7 +138,7 @@ pub(crate) fn require_under(path: &str, root: &str) -> Result<(), Reject> {
     let path = full_path(path).ok_or_else(outside)?;
     let root = full_path(root).ok_or_else(outside)?;
     let prefix = format!("{}\\", root.trim_end_matches('\\'));
-    if starts_with_ci(&path, &prefix) {
+    if starts_with_ordinal_ignoring_case(&path, &prefix) {
         Ok(())
     } else {
         Err(outside())
@@ -186,7 +174,7 @@ pub(crate) fn resolve_service_image(
     let drivers = combine(&combine(windows, "System32"), "drivers");
     require_under(&path, &drivers)?;
     let path = full_path(&path).expect("a path under the drivers directory is a drive path");
-    if !eq_ci(file_name(&path), &format!("{service}.sys")) {
+    if !same_ordinal_ignoring_case(file_name(&path), &format!("{service}.sys")) {
         return Err(reject(
             "ServiceImageNameMismatch",
             "The service image is not the selected Razer API driver.",
