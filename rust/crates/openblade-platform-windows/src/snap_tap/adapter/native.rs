@@ -2,7 +2,13 @@
 //! `snap-tap-hook`. No test installs this hook.
 #![allow(unsafe_code)]
 
-use std::{cell::Cell, ffi::c_void, mem::size_of, ptr, time::Instant};
+use std::{
+    cell::{Cell, RefCell},
+    ffi::c_void,
+    mem::size_of,
+    ptr,
+    time::Instant,
+};
 
 use windows_sys::Win32::{
     Foundation::{GetLastError, LPARAM, LRESULT, WPARAM},
@@ -32,8 +38,8 @@ use super::super::{
     virtual_keys_released,
 };
 use super::{
-    Admission, Context, HookEvent, Input, Messages, Output, OwnershipAdmission, Reason, Retirement,
-    Route, run,
+    Admission, Context, HookEvent, Input, Messages, Output, OwnershipAdmission, Pending, Reason,
+    Retirement, Route, Unleased, run,
 };
 
 /// The Agent role's facade. Admission reads registry and controller evidence
@@ -52,6 +58,7 @@ pub fn run_windows(
     host: &mut dyn Host,
     ownership: OwnershipAdmission<impl FnOnce() -> bool>,
 ) -> Result<Option<Retirement>, Reason> {
+    UNLEASED.with(|unleased| *unleased.borrow_mut() = Pending::default());
     run(
         WindowsInput {
             host,
@@ -66,6 +73,9 @@ thread_local! {
     // WH_KEYBOARD_LL calls back on the installing thread. Store a thin pointer
     // to the borrowed callback reference only while USER32 pumps this thread.
     static ACTIVE: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) };
+    // The A/D edges a callback passed on with no lease, while this thread was
+    // inside its own SendInput. The adapter settles them after the call.
+    static UNLEASED: RefCell<Pending> = RefCell::new(Pending::default());
 }
 
 struct Restore<'a>(&'a Cell<*mut c_void>, *mut c_void);
@@ -86,22 +96,31 @@ fn with_route<T>(mut route: &mut Route<'_>, pump: impl FnOnce() -> T) -> T {
 
 unsafe extern "system" fn callback(code: i32, message: WPARAM, data: LPARAM) -> LRESULT {
     if code == HC_ACTION as i32 && data != 0 {
+        // SAFETY: USER32 supplies a live packet at HC_ACTION.
+        let packet = unsafe { &*(data as *const KBDLLHOOKSTRUCT) };
+        let event = HookEvent {
+            scan: packet.scanCode,
+            flags: packet.flags,
+            message,
+        };
         let suppress = ACTIVE.with(|active| {
             let route = active.replace(ptr::null_mut());
             if route.is_null() {
+                // No lease: this thread waits inside its own SendInput. Pass
+                // the edge on and leave it for the adapter to settle.
+                UNLEASED.with(|unleased| {
+                    if let Ok(mut pending) = unleased.try_borrow_mut() {
+                        pending.record(event);
+                    }
+                });
                 return false;
             }
             let _restore = Restore(active, route);
-            // SAFETY: USER32 supplies a live packet at HC_ACTION. The erased
-            // reference belongs to with_route on this thread. Removing it from
-            // ACTIVE prevents a nested call from borrowing it again.
-            let packet = unsafe { &*(data as *const KBDLLHOOKSTRUCT) };
+            // SAFETY: The erased reference belongs to with_route on this
+            // thread. Removing it from ACTIVE prevents a nested call from
+            // borrowing it again.
             let route = unsafe { &mut *route.cast::<&mut Route<'_>>() };
-            route(HookEvent {
-                scan: packet.scanCode,
-                flags: packet.flags,
-                message,
-            })
+            route(event)
         });
         if suppress {
             return 1;
@@ -250,6 +269,12 @@ impl Input for WindowsInput<'_> {
 
     fn publish(&mut self, status: Status, failure: Option<Failure>) {
         self.host.publish(status, failure);
+    }
+
+    fn unleased(&mut self) -> Option<Unleased> {
+        // The borrow ends before the adapter submits anything, so a callback
+        // never finds the queue borrowed.
+        UNLEASED.with(|unleased| unleased.borrow_mut().take())
     }
 }
 

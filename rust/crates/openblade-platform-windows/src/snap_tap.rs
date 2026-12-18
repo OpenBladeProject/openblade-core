@@ -175,6 +175,7 @@ pub trait Output {
     fn submit(&mut self, batch: Batch) -> Submission;
 }
 
+#[derive(Clone, Copy)]
 pub struct HookEvent {
     pub scan: u32,
     pub flags: u32,
@@ -526,6 +527,19 @@ impl SnapTap {
             }
         }
         self.stopped = true;
+    }
+
+    /// Releases `key` once more after Windows passed on its physical release
+    /// while this thread was inside its own `SendInput`, unseen by the policy
+    /// until now. That release reached Windows in an unknown order against
+    /// the down the policy last submitted for `key`, so the down may have
+    /// landed after it. A release is the safe direction: like the retirement
+    /// release it is allowed while stopping, and fresh admission and the
+    /// focus and layout binding still apply.
+    pub fn release_forwarded(&mut self, key: Key, sink: &mut impl Output) {
+        if self.live() && self.winner.is_none() {
+            self.emit(Batch::One(Stroke { key, down: false }), None, true, sink);
+        }
     }
 
     fn emit(

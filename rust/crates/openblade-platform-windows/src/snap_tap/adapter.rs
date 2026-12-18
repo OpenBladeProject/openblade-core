@@ -3,6 +3,12 @@
 //! It publishes the policy status after each retrieved message, as managed
 //! `SnapTapWindowsHookLoop.InputLoop` does, through the owner's publisher,
 //! which must never write a file on this thread.
+//!
+//! Windows delivers low-level hook calls as sent messages, so they also arrive
+//! while this thread waits inside its own `SendInput`: during a leased
+//! callback's submission, a timer repeat, or the retirement release. The
+//! policy is busy then, so the hook passes such an edge on and queues it
+//! (`Unleased`), and the adapter settles it right after the submission.
 
 use super::{
     Admission, Context, Failure, HookEvent, Output, OwnershipAdmission, Reason, SnapTap, Status,
@@ -16,6 +22,58 @@ pub(super) mod native;
 
 pub(super) type Route<'a> = dyn FnMut(HookEvent) -> bool + 'a;
 
+/// What the hook passed on with no callback lease: a physical A/D edge, or
+/// the loss of one when the bounded queue was full.
+#[derive(Clone, Copy)]
+pub(super) enum Unleased {
+    Edge(HookEvent),
+    Lost,
+}
+
+/// Room for the edges one `SendInput` call can overlap. Physical A/D edges
+/// come at least a key press apart, so more than this means input was lost.
+const PENDING: usize = 8;
+
+/// The unleased edges awaiting settlement, oldest first. Fixed storage: the
+/// hook callback records into it and must not allocate.
+#[derive(Default)]
+struct Pending {
+    edges: [Option<HookEvent>; PENDING],
+    len: usize,
+    lost: bool,
+}
+
+impl Pending {
+    /// Keeps a physical A/D edge. Injected and unrelated traffic is not the
+    /// policy's to settle.
+    fn record(&mut self, event: HookEvent) {
+        if event.flags & 0x12 != 0 || event.stroke().is_none() {
+            return;
+        }
+        match self.edges.get_mut(self.len) {
+            Some(slot) => {
+                *slot = Some(event);
+                self.len += 1;
+            }
+            None => self.lost = true,
+        }
+    }
+
+    /// A loss comes first, so the run fails before anything else settles.
+    fn take(&mut self) -> Option<Unleased> {
+        if std::mem::take(&mut self.lost) {
+            return Some(Unleased::Lost);
+        }
+        if self.len == 0 {
+            return None;
+        }
+        let first = self.edges[0].take();
+        self.edges.rotate_left(1);
+        self.len -= 1;
+        first.map(Unleased::Edge)
+    }
+}
+
 trait Input: Output {
     fn admission(&mut self) -> Admission<'_>;
     fn stop_requested(&self) -> bool;
@@ -25,6 +83,8 @@ trait Input: Output {
     fn publisher_failed(&self) -> bool;
     /// Hands the latest status to the owner's writer without blocking.
     fn publish(&mut self, status: Status, failure: Option<Failure>);
+    /// The oldest edge the hook passed on with no callback lease.
+    fn unleased(&mut self) -> Option<Unleased>;
 }
 
 trait Messages {
@@ -75,6 +135,40 @@ struct Session<I> {
 }
 
 impl<I: Input> Session<I> {
+    /// A leased hook callback: the policy decides, then settles the edges
+    /// Windows delivered during any submission that decision made.
+    fn callback(&mut self, event: HookEvent) -> bool {
+        let suppress = self.route(event);
+        self.settle();
+        suppress
+    }
+
+    /// Settles the edges Windows passed on while this thread was inside its
+    /// own `SendInput`. They already reached Windows, so each is routed as a
+    /// forwarded edge and its decision is moot. Managed handles the same
+    /// edge reentrantly and ends with no further repeats; a forwarded release
+    /// of the key the policy holds also ends that hold here, and since the
+    /// policy's own down of that key may have landed after it, the key is
+    /// released once more. A lost edge leaves the held keys unknown and fails
+    /// the run. After retirement the policy is no longer live: an edge then
+    /// belongs to Windows and is dropped.
+    fn settle(&mut self) {
+        while let Some(unleased) = self.input.unleased() {
+            let Unleased::Edge(event) = unleased else {
+                self.state.fail(Reason::HeldOutputUncertain, false);
+                continue;
+            };
+            let winner = self.state.winner();
+            self.route(event);
+            if let (Some(stroke), Some(key)) = (event.stroke(), winner)
+                && !stroke.down
+                && stroke.key == key
+            {
+                self.state.release_forwarded(key, &mut self.input);
+            }
+        }
+    }
+
     fn route(&mut self, event: HookEvent) -> bool {
         // Keep unrelated traffic out of the policy and out of foreground/session
         // sampling. The timer and admitted A/D events still check admission.
@@ -117,7 +211,7 @@ impl<I: Input> Session<I> {
     fn drive<M: Messages>(&mut self, messages: &mut M, timer: usize) -> Result<(), LoopFailure> {
         while self.state.live() && !self.input.stop_requested() {
             let Some(message) = messages
-                .receive(&mut |event| self.route(event))
+                .receive(&mut |event| self.callback(event))
                 .map_err(LoopFailure::Receive)?
             else {
                 break;
@@ -138,6 +232,7 @@ impl<I: Input> Session<I> {
             self.state.reconcile(observation.context, global, mapped);
             if M::timer_id(&message) == Some(timer) {
                 self.state.repeat(observation.at, false, &mut self.input);
+                self.settle();
             }
             if self.input.publisher_failed() {
                 self.state.fail(Reason::StatusWriteFailed, false);
@@ -145,7 +240,7 @@ impl<I: Input> Session<I> {
             self.input
                 .publish(self.state.status(), self.state.failure());
             // Windows sees the original retrieved message after policy processing.
-            messages.dispatch(message, &mut |event| self.route(event));
+            messages.dispatch(message, &mut |event| self.callback(event));
         }
         Ok(())
     }
@@ -161,6 +256,7 @@ impl<I: Input> Session<I> {
             observation.active_console &= self.input.admission().rejection().is_none();
         }
         self.state.stop(observation, &mut self.input);
+        self.settle();
     }
 }
 

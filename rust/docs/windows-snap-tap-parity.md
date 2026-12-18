@@ -151,3 +151,22 @@ after its last stop check and immediately before the hook installs. The role
 supplies the managed marker, status file, mutexes and supervisor rules. See
 [Native Agent SnapTap](../../docs/windows-native-agent-snap-tap.md). The
 private supervisor fixture above stays a test model.
+
+### Edges during the adapter's own SendInput
+
+Windows delivers low-level hook calls as sent messages, so they also arrive
+while the owner thread waits inside its own `SendInput`: during a callback's
+submission, a timer repeat or the retirement release. The policy is busy
+then, so the callback passes a physical A/D edge on and queues it in fixed
+storage, and the adapter settles it as a forwarded edge right after the
+call. Managed handles the same edge reentrantly. For a release of the held
+key during a repeat, managed ends with no further repeats and keeps its
+winner until the next edge or retirement; the native adapter ends the hold
+and releases the key once more, because the repeated down may have reached
+Windows after the physical release. More than eight edges during one call
+fail the run, since the held keys are then unknown. After retirement the
+policy is no longer live, and an edge during the final release belongs to
+Windows.
+
+The admission's 500 ms age starts once the marker is held, as managed
+constructs its input loop after creating the marker.
