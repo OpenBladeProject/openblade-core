@@ -1,4 +1,5 @@
-//! Verified Service status to the hook's single expiring observation.
+//! Verified Service status to the hook's two expiring observations: the
+//! function row's and the shared default Fn layer's.
 //!
 //! Managed `ServiceReactiveLightingLoop.ObserveStatus` keeps Driver-mode
 //! knowledge as Unknown, Inactive or Active, and only Active lets the hook
@@ -21,12 +22,13 @@ use std::{
 };
 
 use openblade_domain::{
+    default_fn_layer::catalog::{self, Profile},
     fn_input_reset::Resets,
     function_row::{Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status},
 };
-use openblade_platform_windows::function_row_hook::HookControl;
+use openblade_platform_windows::function_row_hook::{HookControl, LayerObservation};
 
-use super::effects::{self, Served};
+use super::effects::{self, LayerShortcuts, Served};
 use crate::{
     service_status::Snapshot,
     session_native::{
@@ -66,6 +68,9 @@ pub(crate) enum DriverMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) struct Projection {
     pub(crate) device: Option<Device>,
+    /// The verified model's default Fn layer (managed
+    /// `SynapseDefaultFnLayerCatalog.Find`), on every catalogued model.
+    pub(crate) layer: Option<&'static Profile>,
     pub(crate) driver_mode: DriverMode,
     pub(crate) primary: Option<PrimaryMode>,
     /// The actions' Service requests the status offers.
@@ -81,6 +86,7 @@ impl Projection {
             .map(|(_, device)| *device);
         Self {
             device,
+            layer: catalog::find(model),
             driver_mode: match snapshot.keyboard_driver_mode_active() {
                 Some(true) => DriverMode::Active,
                 Some(false) => DriverMode::Inactive,
@@ -94,6 +100,29 @@ impl Projection {
                 keyboard_brightness: snapshot.supports_keyboard_brightness(),
                 display_usage: snapshot.display_brightness_hid_available(),
             },
+        }
+    }
+
+    /// The layer's observation, managed `ReadBlade18Admission`: the status
+    /// admits its input (`admitted`, managed `blade18FnInputAdmitted`) and,
+    /// where Driver mode owns the model's function row, confirms Driver mode.
+    /// The layer takes Fn+F1-F12 only with the Windows hook selected.
+    pub(crate) fn layer_observation(
+        self,
+        admitted: bool,
+        backend: Option<Backend>,
+        shortcuts: LayerShortcuts,
+    ) -> LayerObservation {
+        LayerObservation {
+            profile: self.layer,
+            admitted: admitted
+                && self.layer.is_some_and(|profile| {
+                    !profile.driver_mode_owns_function_row || self.driver_mode == DriverMode::Active
+                }),
+            windows_hook: backend == Some(Backend::WindowsHook),
+            performance: shortcuts.performance,
+            refresh_rate: shortcuts.refresh_rate,
+            touchpad: shortcuts.touchpad,
         }
     }
 
@@ -126,12 +155,23 @@ impl Projection {
 /// Where the admission goes: the running hook's control in production.
 pub(crate) trait Sink: Send {
     fn publish(&self, observation: Observation, valid_until: Instant);
+    fn publish_layer(&self, observation: LayerObservation, valid_until: Instant);
+    /// Managed `ResetFunctionPInput` for the layer's Fn and actions.
+    fn reset_layer_fn(&self);
     fn invalidate(&self);
 }
 
 impl Sink for HookControl {
     fn publish(&self, observation: Observation, valid_until: Instant) {
         HookControl::publish(self, observation, valid_until);
+    }
+
+    fn publish_layer(&self, observation: LayerObservation, valid_until: Instant) {
+        HookControl::publish_layer(self, observation, valid_until);
+    }
+
+    fn reset_layer_fn(&self) {
+        HookControl::reset_layer_fn(self);
     }
 
     fn invalidate(&self) {
@@ -152,6 +192,8 @@ struct State {
     performable: Actions,
     /// What decides managed `ResetFunctionPInput`.
     resets: Resets,
+    /// The layer shortcuts the Agent performs now; none until the role says.
+    layer_shortcuts: LayerShortcuts,
     sink: Option<Box<dyn Sink>>,
 }
 
@@ -169,6 +211,14 @@ impl State {
             (Some(status), Some(until)) => {
                 sink.publish(
                     status.observation(self.backend, self.fn_pressed, self.performable),
+                    until,
+                );
+                sink.publish_layer(
+                    status.layer_observation(
+                        self.resets.admitted(),
+                        self.backend,
+                        self.layer_shortcuts,
+                    ),
                     until,
                 );
             }
@@ -216,8 +266,10 @@ impl Admission {
             let mut state = self.state();
             state.status = Some(Projection::of(snapshot));
             state.valid_until = Some(fresh_until);
+            // The reset decides the layer's admission before it is pushed.
+            let reset = state.resets.status(&snapshot.fn_input_reset());
             state.push(&self.usage);
-            state.resets.status(&snapshot.fn_input_reset())
+            reset
         };
         if reset {
             self.release_fn();
@@ -240,9 +292,13 @@ impl Admission {
         self.release_fn();
     }
 
-    /// Managed `ResetFunctionPInput`'s `AssumeReleased`. Outside the lock: the
-    /// observer calls back into it.
+    /// Managed `ResetFunctionPInput`: the layer forgets its Fn and pending
+    /// actions, and the shared observer `AssumeReleased`, outside the lock
+    /// because the observer calls back into it.
     fn release_fn(&self) {
+        if let Some(sink) = &self.state().sink {
+            sink.reset_layer_fn();
+        }
         if let Some(function_key) = &self.function_key {
             function_key.assume_released();
         }
@@ -296,6 +352,15 @@ impl Admission {
             && state.valid_until.is_some_and(|until| now < until)
     }
 
+    /// A layer-only hook may start: the latest status, still admitted, names
+    /// a model with a default Fn layer. Its input admission is not required;
+    /// the hook passes keys through until the status grants it.
+    pub(crate) fn admits_layer_install(&self, now: Instant) -> bool {
+        let state = self.state();
+        state.status.is_some_and(|status| status.layer.is_some())
+            && state.valid_until.is_some_and(|until| now < until)
+    }
+
     /// Whether the latest status offers the display-brightness usage, as the
     /// effects read it.
     pub(crate) fn display_usage(&self) -> Arc<AtomicBool> {
@@ -313,6 +378,16 @@ impl Admission {
         let mut state = self.state();
         if state.performable != performable {
             state.performable = performable;
+            state.push(&self.usage);
+        }
+    }
+
+    /// The layer shortcuts the Agent performs now. A shortcut it cannot
+    /// perform passes through.
+    pub(crate) fn set_layer_shortcuts(&self, shortcuts: LayerShortcuts) {
+        let mut state = self.state();
+        if state.layer_shortcuts != shortcuts {
+            state.layer_shortcuts = shortcuts;
             state.push(&self.usage);
         }
     }

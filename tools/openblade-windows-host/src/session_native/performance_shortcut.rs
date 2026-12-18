@@ -5,7 +5,8 @@
 //! stages it as the typed requests the Service already serves (AGENTS.md
 //! architecture rules 1 and 2). It touches no hardware. Fn+P on every model
 //! is the shared default Fn layer's (managed `Blade18DefaultFnInputState`),
-//! which the Agent does not port.
+//! which the function-row role's hook runs and which queues it here when
+//! both roles are built.
 //!
 //! The parts:
 //! - `input`: the Raw Input sink and the performance-button decoder, routed

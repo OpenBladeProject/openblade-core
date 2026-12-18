@@ -1,15 +1,19 @@
 //! Selected installed function-row role: the Windows-hook backend on exact
 //! RZ09-0581 and RZ09-0528, driven by the Service's confirmed keyboard Driver
 //! mode and the keyboard's Fn reports (managed `WindowsReactiveKeyboardSource`
-//! with `FunctionRowKeyboardHookProcessor`).
+//! with `FunctionRowKeyboardHookProcessor`), and the shared Synapse default Fn
+//! layer on every catalogued model (managed `Blade18DefaultFnInputState`),
+//! which runs first in the same hook.
 //! AGENTS.md architecture rule 1: the Service alone owns Driver mode and the
 //! Agent consumes its confirmed status only. Any unknown status passes every
 //! key through.
 //!
 //! Layers:
 //! - `admission` turns verified, fresh status and the shared Fn observer
-//!   (`function_key`) into the hook's single expiring observation and
-//!   invalidates it on reconnect, staleness or stop.
+//!   (`function_key`) into the hook's two expiring observations, the row's
+//!   and the layer's, and invalidates them on reconnect, staleness or stop.
+//!   The layer reads its own Fn from the keyboard's report 4 through the
+//!   hook's Raw Input feed.
 //! - `preference` reads the per-user backend choice (managed
 //!   `SpecialKeyBindingSource.FunctionRowBackend`).
 //! - `ownership` refuses installation while a Razer-driver journal may still
@@ -19,6 +23,8 @@
 //!   keyboard brightness step and the display-brightness usage through the
 //!   Service (`service`), and the display brightness WMI fallback in a build
 //!   that also selects the manual brightness write (`display_brightness`).
+//!   The layer's navigation keys and touchpad toggle inject keys, and Fn+P
+//!   goes to the performance shortcut role when it is built (`effects`).
 //! - `host` owns the hook and worker threads and their retirement.
 //!
 //! The renewal tick runs on the Agent's shared runtime, beside the status
@@ -54,6 +60,10 @@ mod service;
 
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use admission::{Admission, publish_status};
+
+/// Fn+P's destination: the performance shortcut role's queue (managed
+/// `publishPerformanceShortcut(FunctionP)`), from a build with both roles.
+pub(crate) type PerformancePort = Arc<dyn Fn() + Send + Sync>;
 use host::{Hooks, Supervisor, WindowsHooks};
 use ownership::{Guard, JournalGuard};
 use preference::{FilePreference, Preference};
@@ -98,9 +108,12 @@ pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
     admission: Arc<Admission>,
+    performance: Option<PerformancePort>,
     #[cfg(openblade_function_row_brightness)] brightness: Arc<super::display_query::BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
+    // Only layer shortcuts this build can perform now are suppressed.
+    admission.set_layer_shortcuts(effects::LayerShortcuts::of(performance.is_some()));
     // Only keys whose action this build can perform now are suppressed.
     #[cfg(openblade_function_row_brightness)]
     effects::watch(&admission, &brightness);
@@ -117,6 +130,7 @@ pub(super) async fn run(
         WindowsHooks::new(
             record,
             Arc::clone(&origin),
+            performance,
             #[cfg(openblade_function_row_brightness)]
             display,
         ),

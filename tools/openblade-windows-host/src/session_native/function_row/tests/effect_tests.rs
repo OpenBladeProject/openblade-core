@@ -10,8 +10,9 @@ use std::{
 use openblade_domain::function_row::{Action, Actions};
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice, NotApplied},
-    function_row_hook::executor::{
-        ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect,
+    function_row_hook::{
+        Navigation,
+        executor::{ActionEffects, Direction, DisplayBrightnessUsage, EffectOutcome, MediaEffect},
     },
     key_input::{Inject, Sent, Sequence, Stroke},
 };
@@ -24,6 +25,7 @@ use crate::{
     service_status::PROTOCOL_VERSION,
     session_native::{
         function_row::{
+            PerformancePort,
             effects::{self, Served, StageEffects},
             media,
             service::{self, APPLIED, BLOCKED, Reply, Request, STORED, Service},
@@ -248,27 +250,29 @@ fn each_media_effect_sends_the_managed_keys_in_one_call() {
 /// The shortcut keys agree with managed `SpecialKeyShortcutParser` as
 /// `SpecialKeyActionExecutorTests.NativeVectors` recorded it: "PrintScreen"
 /// is 0x2C alone and "Win" is 0x5B. P is its letter.
-#[test]
-fn the_shortcut_keys_match_the_recorded_managed_parser() {
+/// The recorded managed `SpecialKeyShortcutParser` result for `value`.
+fn parsed(value: &str) -> (u16, Vec<u16>) {
     const VECTORS: &str = include_str!("../../../../tests/data/special-keys-vectors.json");
     let vectors: Value = serde_json::from_str(VECTORS).unwrap();
-    let parsed = |value: &str| {
-        let row = vectors["shortcut"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|row| row["value"] == value)
-            .unwrap_or_else(|| panic!("{value} is recorded"));
-        let expect = &row["expect"];
-        let key = expect["key"].as_u64().unwrap() as u16;
-        let modifiers: Vec<u16> = expect["modifiers"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|key| key.as_u64().unwrap() as u16)
-            .collect();
-        (key, modifiers)
-    };
+    let row = vectors["shortcut"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|row| row["value"] == value)
+        .unwrap_or_else(|| panic!("{value} is recorded"));
+    let expect = &row["expect"];
+    let key = expect["key"].as_u64().unwrap() as u16;
+    let modifiers: Vec<u16> = expect["modifiers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|key| key.as_u64().unwrap() as u16)
+        .collect();
+    (key, modifiers)
+}
+
+#[test]
+fn the_shortcut_keys_match_the_recorded_managed_parser() {
     let (print_screen, none) = parsed("PrintScreen");
     assert!(none.is_empty());
     assert_eq!(
@@ -280,6 +284,96 @@ fn the_shortcut_keys_match_the_recorded_managed_parser() {
     assert_eq!(
         media::sequence(MediaEffect::Project).strokes(),
         Sequence::shortcut(u16::from(b'P'), &win).strokes()
+    );
+}
+
+/// The default Fn layer's keys send what managed parses from the action's
+/// name and from `WindowsBladeTouchpadController`'s "Ctrl+Win+F24".
+#[test]
+fn the_layer_keys_match_the_recorded_managed_parser() {
+    for (key, name) in [
+        (Navigation::PageUp, "Page Up"),
+        (Navigation::Home, "Home"),
+        (Navigation::PageDown, "PageDown"),
+        (Navigation::End, "End"),
+        (Navigation::Insert, "Insert"),
+    ] {
+        let (code, none) = parsed(name);
+        assert!(none.is_empty());
+        assert_eq!(
+            media::navigation(key).strokes(),
+            Sequence::shortcut(code, &[]).strokes(),
+            "{name}"
+        );
+    }
+    // The parser's modifier order, with F24 as its F-key rule maps it.
+    let (_, control_win) = parsed("Control+Win+Left");
+    let (f12, _) = parsed("Alt+F12");
+    assert_eq!(
+        media::TOUCHPAD.strokes(),
+        Sequence::shortcut(f12 + 12, &control_win).strokes()
+    );
+}
+
+#[test]
+fn the_layer_shortcuts_go_where_this_build_sends_them() {
+    use openblade_domain::default_fn_layer::Shortcut;
+    let keys = Keys::new();
+    let mut service = Scripted::default();
+    let (effects, _) = effects(&keys, &mut service, false);
+    let queued = Arc::new(Mutex::new(0));
+    let port: PerformancePort = {
+        let queued = Arc::clone(&queued);
+        Arc::new(move || *queued.lock().unwrap() += 1)
+    };
+    let mut effects = effects.with_performance(Some(port));
+    assert_eq!(
+        effects.layer_shortcut(Shortcut::Touchpad),
+        EffectOutcome::Confirmed(())
+    );
+    assert_eq!(keys.take(), [media::TOUCHPAD.strokes().to_vec()]);
+    assert_eq!(
+        effects.layer_shortcut(Shortcut::Performance),
+        EffectOutcome::Confirmed(())
+    );
+    assert_eq!(*queued.lock().unwrap(), 1);
+    // Fn+R cycles the refresh rate, which this role does not write.
+    assert_eq!(
+        effects.layer_shortcut(Shortcut::RefreshRate),
+        EffectOutcome::Unsupported
+    );
+    assert!(keys.take().is_empty());
+    assert_eq!(
+        effects.navigation(Navigation::End),
+        EffectOutcome::Confirmed(())
+    );
+    assert_eq!(
+        keys.take(),
+        [media::navigation(Navigation::End).strokes().to_vec()]
+    );
+    // Input Windows refused, or took only part of, is reported as the media
+    // keys report it.
+    keys.answer(Sent::Nothing(5));
+    assert_eq!(
+        effects.navigation(Navigation::End),
+        EffectOutcome::Unsupported
+    );
+    keys.answer(Sent::Partly {
+        inserted: 1,
+        error: 5,
+    });
+    assert_eq!(
+        effects.layer_shortcut(Shortcut::Touchpad),
+        EffectOutcome::PossiblySubmitted
+    );
+    drop(effects);
+    assert!(service.take().is_empty());
+    // Without the performance role, Fn+P is not this build's.
+    let mut service = Scripted::default();
+    let (mut effects, _) = self::effects(&keys, &mut service, false);
+    assert_eq!(
+        effects.layer_shortcut(Shortcut::Performance),
+        EffectOutcome::Unsupported
     );
 }
 
