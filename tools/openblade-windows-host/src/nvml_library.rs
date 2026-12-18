@@ -101,10 +101,11 @@
 use crate::driver_trust::{
     Reject, error_message, matches_publisher_identity,
     package::{Registry, TRUST_LIFETIME},
-    paths::{
-        combine, ends_with_ci, eq_ci, file_name, full_path, parent, require_under, resolve_image,
-    },
+    paths::{combine, file_name, full_path, parent, require_under, resolve_image},
     reject,
+};
+use openblade_domain::ordinal_case::{
+    ends_with_ordinal_ignoring_case, fold_ordinal_case, same_ordinal_ignoring_case,
 };
 use std::{
     ffi::CStr,
@@ -261,7 +262,8 @@ pub(crate) trait Machine {
     fn free(&self, library: Self::Library);
 }
 
-/// The library and service image a refusal was for.
+/// The library and service image a refusal was for. The image is keyed as
+/// the gate compares paths, ignoring case as managed `OrdinalIgnoreCase` does.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Key {
     library: Stamp,
@@ -409,7 +411,7 @@ impl Gate {
             })?;
         let key = Key {
             library: library_stamp,
-            image: image.to_uppercase(),
+            image: image.chars().map(fold_ordinal_case).collect(),
             image_stamp,
         };
         if let Some(refusal) = self.cached(&key, caller, now) {
@@ -526,7 +528,7 @@ fn package_image(value: Option<&str>, windows: &str) -> Result<String, Reject> {
     );
     require_under(&path, &repository)?;
     let path = full_path(&path).expect("a path under the driver store is a drive path");
-    if !eq_ci(file_name(&path), &format!("{DISPLAY_SERVICE}.sys")) {
+    if !same_ordinal_ignoring_case(file_name(&path), &format!("{DISPLAY_SERVICE}.sys")) {
         return Err(reject(
             "ServiceImageNameMismatch",
             "The service image is not the NVIDIA display driver.",
@@ -535,7 +537,7 @@ fn package_image(value: Option<&str>, windows: &str) -> Result<String, Reject> {
     let in_package = parent(&path)
         .and_then(parent)
         .zip(full_path(&repository))
-        .is_some_and(|(above, repository)| eq_ci(above, &repository));
+        .is_some_and(|(above, repository)| same_ordinal_ignoring_case(above, &repository));
     if !in_package {
         return Err(reject(
             "ServiceImageOutsidePackage",
@@ -569,7 +571,7 @@ fn verify_and_load<M: Machine>(
         let store = resolve_image(value.trim(), windows, false).map_err(|_| mismatch())?;
         // A directory path may end in a separator; the package does not.
         let store = store.trim_end_matches(['\\', '/']);
-        if !full_path(store).is_some_and(|store| eq_ci(&store, package)) {
+        if !full_path(store).is_some_and(|store| same_ordinal_ignoring_case(&store, package)) {
             return Err(mismatch());
         }
     }
@@ -581,7 +583,7 @@ fn verify_and_load<M: Machine>(
             "The NVIDIA display driver package catalog is ambiguous or missing.",
         ));
     };
-    if file_name(catalog) != catalog || !ends_with_ci(catalog, ".cat") {
+    if file_name(catalog) != catalog || !ends_with_ordinal_ignoring_case(catalog, ".cat") {
         return Err(refusal(
             "Catalog",
             "InvalidPackageFileName",
@@ -623,7 +625,7 @@ fn verify_and_load<M: Machine>(
     // the module it returned instead.
     drop(held);
     match loaded {
-        Ok(path) if eq_ci(&path, library) => Ok(module),
+        Ok(path) if same_ordinal_ignoring_case(&path, library) => Ok(module),
         loaded => {
             machine.free(module);
             Err(match loaded {

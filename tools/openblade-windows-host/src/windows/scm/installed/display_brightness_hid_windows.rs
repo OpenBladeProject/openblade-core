@@ -12,6 +12,9 @@
 //! validates the path and the virtual device again, and sends one IOCTL.
 #![allow(unsafe_code)]
 
+use openblade_domain::ordinal_case::{
+    same_ordinal_ignoring_case, starts_with_ordinal_ignoring_case,
+};
 use std::{
     ffi::c_void,
     io,
@@ -67,10 +70,6 @@ const MAXIMUM_PROPERTY: u32 = 64 * 1024;
 
 fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
-}
-
-fn starts_with_ci(text: &str, prefix: &str) -> bool {
-    crate::driver_trust::paths::starts_with_ci(text, prefix)
 }
 
 fn os_message(error: u32) -> String {
@@ -311,7 +310,7 @@ fn instance_id(instance: u32) -> Result<String, String> {
 fn has_exact_ancestor(instance: u32, prefix: &str) -> Result<bool, String> {
     let mut current = instance;
     for _ in 0..MAXIMUM_ANCESTORS {
-        if starts_with_ci(&instance_id(current)?, prefix) {
+        if starts_with_ordinal_ignoring_case(&instance_id(current)?, prefix) {
             return Ok(true);
         }
         let mut parent = 0;
@@ -332,11 +331,11 @@ fn is_exact_control_device(
     log: &Log,
 ) -> Result<bool, String> {
     let instance = instance_id(device.DevInst)?;
-    if !starts_with_ci(&instance, CONTROL_PREFIX) {
+    if !starts_with_ordinal_ignoring_case(&instance, CONTROL_PREFIX) {
         return Ok(false);
     }
     let service = set.service(device).map_err(|error| message(&error))?;
-    if !crate::driver_trust::paths::eq_ci(&service, CONTROL_SERVICE) {
+    if !same_ordinal_ignoring_case(&service, CONTROL_SERVICE) {
         return Err(format!(
             "The exact Razer control device uses unexpected service '{service}'."
         ));
@@ -382,7 +381,9 @@ fn resolve_path(log: &Log) -> io::Result<(Option<String>, WriteResult)> {
                 if let Some(failure) = &failure {
                     search.inspection_failed(failure.clone());
                 }
-                if instance_id(device.DevInst).is_ok_and(|id| starts_with_ci(&id, CONTROL_PREFIX)) {
+                if instance_id(device.DevInst)
+                    .is_ok_and(|id| starts_with_ordinal_ignoring_case(&id, CONTROL_PREFIX))
+                {
                     search.exact_seen(failure);
                 }
             }
@@ -412,7 +413,7 @@ fn validate_virtual_consumer_device(log: &Log) -> WriteResult {
                 continue;
             }
         };
-        if !starts_with_ci(&instance, CONSUMER_PREFIX) {
+        if !starts_with_ordinal_ignoring_case(&instance, CONSUMER_PREFIX) {
             continue;
         }
         search.exact_seen(None);
@@ -424,7 +425,7 @@ fn validate_virtual_consumer_device(log: &Log) -> WriteResult {
             }
         };
         // As managed: the ancestor is walked only for the exact service.
-        if !crate::driver_trust::paths::eq_ci(&service, CONSUMER_SERVICE) {
+        if !same_ordinal_ignoring_case(&service, CONSUMER_SERVICE) {
             continue;
         }
         match has_exact_ancestor(device.DevInst, CONSUMER_ANCESTOR) {
@@ -463,7 +464,7 @@ fn validate_exact_path(path: &str, log: &Log) -> Result<(), String> {
         let Ok((current, device)) = set.path(&interface) else {
             continue;
         };
-        if !crate::driver_trust::paths::eq_ci(path, &current) {
+        if !same_ordinal_ignoring_case(path, &current) {
             continue;
         }
         return match is_exact_control_device(&set, &device, log) {

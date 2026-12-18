@@ -284,6 +284,38 @@ fn the_driver_image_resolves_only_to_the_driver_store_package() {
     }
 }
 
+/// Managed `ValidateDriverPath` compares with `OrdinalIgnoreCase`: its
+/// recorded case table joins í and Í but keeps ß, ı, ſ and the Kelvin sign
+/// apart from SS, I, S and K.
+#[test]
+fn the_driver_path_compares_as_managed_ordinal_ignore_case() {
+    let windows = "C:\\W\u{ed}ndows";
+    let store = "C:\\W\u{cd}NDOWS\\System32\\DriverStore\\FileRepository";
+    let driver = format!(r"{store}\pawnio.inf_amd64_0123abcd\PawnIO.sys");
+    assert_eq!(normalize_driver_path(&driver, windows).unwrap(), driver);
+    for (image, windows) in [
+        (
+            "C:\\W\u{131}ndows\\System32\\DriverStore\\FileRepository\\pawnio.inf_amd64_0123abcd\\PawnIO.sys",
+            WINDOWS,
+        ),
+        (
+            "C:\\STRASSE\\System32\\DriverStore\\FileRepository\\pawnio.inf_amd64_0123abcd\\PawnIO.sys",
+            "C:\\Stra\u{df}e",
+        ),
+        (
+            "C:\\Windows\\System32\\DriverStore\\FileRepository\\pawnio.inf_amd64_0123abcd\\PawnIO.\u{17f}y\u{17f}",
+            WINDOWS,
+        ),
+        (
+            "C:\\Windows\\System32\\DriverStore\\FileRepository\\pawn\u{131}o.inf_amd64_0123abcd\\PawnIO.sys",
+            WINDOWS,
+        ),
+    ] {
+        let error = normalize_driver_path(image, windows).unwrap_err();
+        assert_eq!(error.kind(), io::ErrorKind::InvalidData, "{image}");
+    }
+}
+
 #[test]
 fn an_unexpected_service_image_is_refused_before_the_catalog() {
     let mut machine = Fake::installed();
@@ -337,6 +369,15 @@ fn the_device_must_be_one_present_bound_instance_with_a_status() {
         Binding {
             service: Some("PawnIO".into()),
             hardware_ids: None,
+        },
+        // Managed `OrdinalIgnoreCase`: a dotless i is not I.
+        Binding {
+            service: Some("Pawn\u{131}O".into()),
+            hardware_ids: Some(vec![r"Root\PawnIO".into()]),
+        },
+        Binding {
+            service: Some("PawnIO".into()),
+            hardware_ids: Some(vec!["Root\\Pawn\u{131}O".into()]),
         },
     ] {
         let mut machine = Fake::installed();

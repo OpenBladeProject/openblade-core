@@ -35,7 +35,10 @@
 //! driver's file version is managed provenance only and is not read here.
 
 use crate::driver_trust::paths::{
-    combine, eq_ci, file_name, full_path, is_fully_qualified, parent, resolve_image, starts_with_ci,
+    combine, file_name, full_path, is_fully_qualified, parent, resolve_image,
+};
+use openblade_domain::ordinal_case::{
+    same_ordinal_ignoring_case, starts_with_ordinal_ignoring_case,
 };
 use std::io;
 
@@ -200,11 +203,11 @@ pub(crate) fn normalize_driver_path(image_path: &str, windows: &str) -> io::Resu
             "FileRepository"
         )
     );
-    let normalized = full_path(&path).is_some_and(|full| eq_ci(&full, &path));
+    let normalized = full_path(&path).is_some_and(|full| same_ordinal_ignoring_case(&full, &path));
     if !is_fully_qualified(&path)
         || !normalized
-        || !starts_with_ci(&path, &root)
-        || !eq_ci(file_name(&path), "PawnIO.sys")
+        || !starts_with_ordinal_ignoring_case(&path, &root)
+        || !same_ordinal_ignoring_case(file_name(&path), "PawnIO.sys")
     {
         return Err(invalid_data(
             "PawnIO must bind the signed package in the Windows DriverStore.",
@@ -212,8 +215,8 @@ pub(crate) fn normalize_driver_path(image_path: &str, windows: &str) -> io::Resu
     }
     let package = parent(&path).unwrap_or_default();
     let store = parent(package).map(|store| format!("{store}\\"));
-    if !store.is_some_and(|store| eq_ci(&store, &root))
-        || !starts_with_ci(file_name(package), "pawnio.inf_amd64_")
+    if !store.is_some_and(|store| same_ordinal_ignoring_case(&store, &root))
+        || !starts_with_ordinal_ignoring_case(file_name(package), "pawnio.inf_amd64_")
     {
         return Err(invalid_data(
             "PawnIO has an unexpected driver package identity.",
@@ -236,11 +239,11 @@ fn inspect_device(machine: &impl Machine, state: u32) -> io::Result<bool> {
     let bound = binding
         .service
         .as_deref()
-        .is_some_and(|service| eq_ci(service, SERVICE))
-        && binding
-            .hardware_ids
-            .as_deref()
-            .is_some_and(|ids| ids.iter().any(|id| eq_ci(id, HARDWARE_ID)));
+        .is_some_and(|service| same_ordinal_ignoring_case(service, SERVICE))
+        && binding.hardware_ids.as_deref().is_some_and(|ids| {
+            ids.iter()
+                .any(|id| same_ordinal_ignoring_case(id, HARDWARE_ID))
+        });
     if !bound {
         return Err(invalid_data(
             "The PawnIO device is not bound to its reviewed service and hardware ID.",

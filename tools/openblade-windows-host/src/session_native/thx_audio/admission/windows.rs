@@ -14,7 +14,10 @@ pub(crate) use host::Source;
 pub(in crate::session_native::thx_audio) use host::exact_host_profile;
 
 use super::{Fault, eq_ci};
-use crate::driver_trust::paths::{self, starts_with_ci};
+use crate::driver_trust::paths;
+use openblade_domain::ordinal_case::{
+    ends_with_ordinal_ignoring_case, starts_with_ordinal_ignoring_case,
+};
 use openblade_platform_windows::process_snapshot::visit_processes;
 use sha2::{Digest, Sha256};
 use std::{
@@ -264,11 +267,11 @@ fn devnode_hardware_ids(node: u32) -> Result<Vec<String>, Fault> {
 
 /// Managed `IsRelevant`.
 fn relevant(instance_id: &str, ids: &[String]) -> bool {
-    starts_with_ci(instance_id, r"SWC\VEN_THX&")
+    starts_with_ordinal_ignoring_case(instance_id, r"SWC\VEN_THX&")
         || ids.iter().any(|id| {
             [r"SWC\VEN_THX&", r"HDAUDIO\", r"INTELAUDIO\", r"SOUNDWIRE\"]
                 .iter()
-                .any(|prefix| starts_with_ci(id, prefix))
+                .any(|prefix| starts_with_ordinal_ignoring_case(id, prefix))
         })
 }
 
@@ -493,7 +496,7 @@ fn process_name(image: &[u16]) -> String {
         .position(|unit| *unit == 0)
         .unwrap_or(image.len());
     let name = String::from_utf16_lossy(&image[..end]);
-    match paths::ends_with_ci(&name, ".exe") {
+    match ends_with_ordinal_ignoring_case(&name, ".exe") {
         true => name[..name.len() - 4].to_owned(),
         false => name,
     }

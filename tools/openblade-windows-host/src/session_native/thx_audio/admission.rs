@@ -20,7 +20,7 @@ use super::wire::Availability;
 /// one and keeps managed's exclusions, so neither a full case mapping (sharp
 /// s to `SS`) nor a non-ASCII letter whose upper case is ASCII (dotless i,
 /// long s, Kelvin sign) matches.
-pub(super) use openblade_domain::profile_set::text::same_ordinal_ignoring_case as eq_ci;
+pub(super) use openblade_domain::ordinal_case::same_ordinal_ignoring_case as eq_ci;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Backend {

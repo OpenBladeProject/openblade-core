@@ -346,6 +346,14 @@ fn the_adapter_driver_store_must_be_the_display_service_package() {
         mismatch
     );
     assert_eq!(case(Some(&[r"nvrzi.inf_amd64_0123456789abcdef"])), mismatch);
+    // The package compares as managed `OrdinalIgnoreCase`: a dotless i or a
+    // long s is not I or S.
+    for store in [
+        "\\SystemRoot\\System32\\DriverStore\\FileRepos\u{131}tory\\nvrzi.inf_amd64_0123456789abcdef",
+        "\\SystemRoot\\\u{17f}ystem32\\DriverStore\\FileRepository\\nvrzi.inf_amd64_0123456789abcdef",
+    ] {
+        assert_eq!(case(Some(&[store])), mismatch, "{store}");
+    }
     assert_eq!(case(Some(&[""])), mismatch);
     assert_eq!(case(None), Err(("DisplayAdapter", "InspectionFailed")));
 }
@@ -502,6 +510,12 @@ fn the_display_service_must_run_from_one_driver_store_package_with_one_catalog()
     assert_eq!(
         case(&image(
             r"\SystemRoot\System32\DriverStore\FileRepository\nvrzi.inf_amd64_0123456789abcdef\other.sys"
+        )),
+        ("ServiceImage", "ServiceImageNameMismatch")
+    );
+    assert_eq!(
+        case(&image(
+            "\\SystemRoot\\System32\\DriverStore\\FileRepository\\nvrzi.inf_amd64_0123456789abcdef\\nvlddmkm.\u{17f}y\u{17f}"
         )),
         ("ServiceImage", "ServiceImageNameMismatch")
     );
