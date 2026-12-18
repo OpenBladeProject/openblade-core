@@ -1,7 +1,11 @@
 //! Managed `WindowsThxActiveOutput.Classify` and the executable name managed
 //! `WindowsThxForegroundSource` reports: the pure halves of the foreground
-//! observation, which the Windows sources feed.
-use super::super::wire::Endpoint;
+//! observation, which the Windows sources feed, and the host gate of the
+//! output observation.
+use super::super::{
+    admission::{Backend, Profile},
+    wire::Endpoint,
+};
 use openblade_domain::profile_set::text;
 
 /// The default output's container sentinel for the built-in speakers
@@ -57,4 +61,17 @@ pub(in crate::session_native::thx_audio) fn executable_name(path: &str) -> Optio
     // ApplicationFrameHost does not identify the hosted application.
     (!name.trim().is_empty() && !text::same_ordinal_ignoring_case(name, "ApplicationFrameHost.exe"))
         .then_some(name)
+}
+
+/// Managed `WindowsThxActiveOutput.Read`'s gate: only an exact V4 host
+/// profile has an admitted automatic output contract, so the default output
+/// is read only for one. Legacy manual control verifies its output in the
+/// helper instead.
+pub(in crate::session_native::thx_audio) fn admitted_output(
+    host: Option<&Profile>,
+    read: impl FnOnce() -> Option<Endpoint>,
+) -> Option<Endpoint> {
+    (host.map(|profile| profile.backend) == Some(Backend::V4))
+        .then(read)
+        .flatten()
 }

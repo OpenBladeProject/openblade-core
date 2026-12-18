@@ -60,6 +60,13 @@ public sealed class SessionAudioNativeVectorTests
         + "'soundNormalization':null,'voiceClarity':{'enabled':false,'levelPercent':0},'applicationProfiles':1,"
         + "'applicationProfileCatalog':[],'applicationAutomationPaused':false,'systemEffectsDisabled':null}";
 
+    // LegacyThxAudioCommand's state: the spatial switch only.
+    private const string LegacySpeakers =
+        "{'endpoint':0,'spatialEnabled':false,'equalizerEnabled':false,'selectedPresetId':null,'presets':[],"
+        + "'equalizer':1,'selectedNativeProfileId':null,'equalizerBands':[],'factoryPresetCurves':[],"
+        + "'soundNormalization':null,'voiceClarity':null,'applicationProfiles':2,"
+        + "'applicationProfileCatalog':[],'applicationAutomationPaused':false,'systemEffectsDisabled':null}";
+
     private static readonly (string Case, string Body)[] Requests =
     [
         ("discover", "{'operation':'discover'," + Head + "}"),
@@ -316,6 +323,21 @@ public sealed class SessionAudioNativeVectorTests
             HeadphonesClarity(),
             Read(1, Result(0, 4, null, Headphones)),
             HeadphonesClarity(Result(2, 4, "The THX service is not ready.", null)),
+        ]),
+        ("the legacy backend exposes only the spatial switch", [
+            Discover("{'availability':4,'error':null,'model':'RZ09-0483'}"),
+            Read(0, Result(0, 4, null, LegacySpeakers)),
+            new("{'operation':'setEqualizer'," + Head + ",'endpoint':0,'enabled':true}"),
+            new("{'operation':'selectPreset'," + Head + ",'endpoint':0,'presetId':'game','gainsDb':[0,0,0,0,0,0,0]}"),
+            new("{'operation':'applyApplicationProfile'," + Head + ",'endpoint':0,'executableName':'r5apex.exe','mode':0}"),
+            Spatial(true, Result(0, 4, null, LegacySpeakers.Replace("'spatialEnabled':false", "'spatialEnabled':true"))),
+            new("{'operation':'setEnhancement'," + Head + ",'endpoint':0,'kind':1,'enabled':true,'levelPercent':35}",
+                Worker: Result(2, 4, "Only spatial audio control is admitted for this THX version.", null)),
+            Spatial(false),
+            Read(0, Result(0, 4, null, LegacySpeakers.Replace("'spatialEnabled':false", "'spatialEnabled':true"))),
+            Spatial(false, Result(3, 4, "Legacy THX settings could not be confirmed: COMException.", null)),
+            Connect(0),
+            Read(0, Result(0, 4, null, LegacySpeakers)),
         ]),
     ];
 

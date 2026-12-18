@@ -203,7 +203,7 @@ async fn the_managed_dispatcher_s_recorded_sequences_replay_alike() {
             steps += 1;
         }
     }
-    assert_eq!(steps, 89);
+    assert_eq!(steps, 101);
 }
 
 #[test]

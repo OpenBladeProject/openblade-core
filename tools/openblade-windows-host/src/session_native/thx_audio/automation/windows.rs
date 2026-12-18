@@ -37,11 +37,10 @@ const PREFERENCE_POLL: Duration = Duration::from_secs(1);
 /// not be read, which managed's callers see as an exception.
 fn active_output() -> Result<Option<Endpoint>, ()> {
     let profile = admission::windows::exact_host_profile().map_err(drop)?;
-    if profile.map(|profile| profile.backend) != Some(admission::Backend::V4) {
-        return Ok(None);
-    }
-    Ok(default_render_output::read()
-        .and_then(|output| output::classify(output.name.as_deref(), output.container)))
+    Ok(output::admitted_output(profile, || {
+        default_render_output::read()
+            .and_then(|output| output::classify(output.name.as_deref(), output.container))
+    }))
 }
 
 /// The controller's session checks.

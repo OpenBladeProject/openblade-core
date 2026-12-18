@@ -121,7 +121,7 @@ async fn the_managed_status_observations_replay_alike() {
             }
         }
     }
-    assert_eq!(rows.len(), 35);
+    assert_eq!(rows.len(), 38);
 }
 
 #[tokio::test]
@@ -412,6 +412,33 @@ fn the_managed_output_classification_replays_alike() {
         );
     }
     assert_eq!(rows.len(), 22);
+}
+
+/// Managed `WindowsThxActiveOutput.Read` returns no output, and reads none,
+/// unless the exact host is a V4 profile: automation never reaches a legacy
+/// or unrecognized host.
+#[test]
+fn only_a_v4_host_observes_its_default_output() {
+    use super::super::admission::{Backend, PROFILES};
+    for profile in &PROFILES {
+        let reads = Cell::new(0);
+        let observed = output::admitted_output(Some(profile), || {
+            reads.set(reads.get() + 1);
+            Some(Endpoint::Speakers)
+        });
+        let v4 = profile.backend == Backend::V4;
+        assert_eq!(
+            observed,
+            v4.then_some(Endpoint::Speakers),
+            "{}",
+            profile.model_number
+        );
+        assert_eq!(reads.get(), usize::from(v4), "{}", profile.model_number);
+    }
+    assert_eq!(
+        output::admitted_output(None, || panic!("no host profile reads no output")),
+        None
+    );
 }
 
 /// Rows where managed falls back to its default preferences because another

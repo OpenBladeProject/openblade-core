@@ -4085,6 +4085,205 @@
           ]
         }
       ]
+    },
+    {
+      "case": "the legacy backend exposes only the spatial switch",
+      "steps": [
+        {
+          "request": "{\"operation\":\"discover\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}",
+          "admission": {
+            "availability": 4,
+            "error": null,
+            "model": "RZ09-0483"
+          },
+          "worker": null,
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":null}",
+          "workerRequests": []
+        },
+        {
+          "request": "{\"operation\":\"read\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0}",
+          "admission": null,
+          "worker": {
+            "status": 0,
+            "availability": 4,
+            "error": null,
+            "state": {
+              "endpoint": 0,
+              "spatialEnabled": false,
+              "equalizerEnabled": false,
+              "selectedPresetId": null,
+              "presets": [],
+              "equalizer": 1,
+              "selectedNativeProfileId": null,
+              "equalizerBands": [],
+              "factoryPresetCurves": [],
+              "soundNormalization": null,
+              "voiceClarity": null,
+              "applicationProfiles": 2,
+              "applicationProfileCatalog": [],
+              "applicationAutomationPaused": false,
+              "systemEffectsDisabled": null
+            }
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ]
+        },
+        {
+          "request": "{\"operation\":\"setEqualizer\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"enabled\":true}",
+          "admission": null,
+          "worker": null,
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":2,\"availability\":4,\"error\":\"The current THX backend does not expose an equalizer switch.\",\"state\":null}",
+          "workerRequests": []
+        },
+        {
+          "request": "{\"operation\":\"selectPreset\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"presetId\":\"game\",\"gainsDb\":[0,0,0,0,0,0,0]}",
+          "admission": null,
+          "worker": null,
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":2,\"availability\":4,\"error\":\"The preset ID was not returned by the latest THX read.\",\"state\":null}",
+          "workerRequests": []
+        },
+        {
+          "request": "{\"operation\":\"applyApplicationProfile\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"executableName\":\"r5apex.exe\",\"mode\":0}",
+          "admission": null,
+          "worker": null,
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":2,\"availability\":4,\"error\":\"The application profile was not returned by the latest THX read.\",\"state\":null}",
+          "workerRequests": []
+        },
+        {
+          "request": "{\"operation\":\"setSpatial\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"enabled\":true}",
+          "admission": null,
+          "worker": {
+            "status": 0,
+            "availability": 4,
+            "error": null,
+            "state": {
+              "endpoint": 0,
+              "spatialEnabled": true,
+              "equalizerEnabled": false,
+              "selectedPresetId": null,
+              "presets": [],
+              "equalizer": 1,
+              "selectedNativeProfileId": null,
+              "equalizerBands": [],
+              "factoryPresetCurves": [],
+              "soundNormalization": null,
+              "voiceClarity": null,
+              "applicationProfiles": 2,
+              "applicationProfileCatalog": [],
+              "applicationAutomationPaused": false,
+              "systemEffectsDisabled": null
+            }
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+          ]
+        },
+        {
+          "request": "{\"operation\":\"setEnhancement\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"kind\":1,\"enabled\":true,\"levelPercent\":35}",
+          "admission": null,
+          "worker": {
+            "status": 2,
+            "availability": 4,
+            "error": "Only spatial audio control is admitted for this THX version.",
+            "state": null
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":2,\"availability\":4,\"error\":\"Only spatial audio control is admitted for this THX version.\",\"state\":null}",
+          "workerRequests": [
+            "{\"operation\":\"setEnhancement\",\"kind\":1,\"enabled\":true,\"levelPercent\":35,\"version\":2,\"endpoint\":0}"
+          ]
+        },
+        {
+          "request": "{\"operation\":\"setSpatial\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"enabled\":false}",
+          "admission": null,
+          "worker": null,
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":1,\"availability\":4,\"error\":\"Read THX state before changing it.\",\"state\":null}",
+          "workerRequests": []
+        },
+        {
+          "request": "{\"operation\":\"read\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0}",
+          "admission": null,
+          "worker": {
+            "status": 0,
+            "availability": 4,
+            "error": null,
+            "state": {
+              "endpoint": 0,
+              "spatialEnabled": true,
+              "equalizerEnabled": false,
+              "selectedPresetId": null,
+              "presets": [],
+              "equalizer": 1,
+              "selectedNativeProfileId": null,
+              "equalizerBands": [],
+              "factoryPresetCurves": [],
+              "soundNormalization": null,
+              "voiceClarity": null,
+              "applicationProfiles": 2,
+              "applicationProfileCatalog": [],
+              "applicationAutomationPaused": false,
+              "systemEffectsDisabled": null
+            }
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ]
+        },
+        {
+          "request": "{\"operation\":\"setSpatial\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0,\"enabled\":false}",
+          "admission": null,
+          "worker": {
+            "status": 3,
+            "availability": 4,
+            "error": "Legacy THX settings could not be confirmed: COMException.",
+            "state": null
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":3,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: COMException.\",\"state\":null}",
+          "workerRequests": [
+            "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":false,\"version\":2,\"endpoint\":0}"
+          ]
+        },
+        {
+          "request": "{\"operation\":\"connect\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0}",
+          "admission": null,
+          "worker": null,
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":1,\"availability\":4,\"error\":\"An explicit THX read is required after an uncertain write.\",\"state\":null}",
+          "workerRequests": []
+        },
+        {
+          "request": "{\"operation\":\"read\",\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"endpoint\":0}",
+          "admission": null,
+          "worker": {
+            "status": 0,
+            "availability": 4,
+            "error": null,
+            "state": {
+              "endpoint": 0,
+              "spatialEnabled": false,
+              "equalizerEnabled": false,
+              "selectedPresetId": null,
+              "presets": [],
+              "equalizer": 1,
+              "selectedNativeProfileId": null,
+              "equalizerBands": [],
+              "factoryPresetCurves": [],
+              "soundNormalization": null,
+              "voiceClarity": null,
+              "applicationProfiles": 2,
+              "applicationProfileCatalog": [],
+              "applicationAutomationPaused": false,
+              "systemEffectsDisabled": null
+            }
+          },
+          "response": "{\"version\":2,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\",\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+          "workerRequests": [
+            "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+          ]
+        }
+      ]
     }
   ]
 }
