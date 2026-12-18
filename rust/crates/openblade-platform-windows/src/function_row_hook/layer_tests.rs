@@ -1319,27 +1319,34 @@ fn a_recovered_row_release_that_cannot_be_queued_is_lost() {
 }
 
 /// A row press in the pass that stops the run or loses its worker passes
-/// through, and a run whose worker is gone retires by itself.
+/// through. The row's own route sees the stop too, without the layer's
+/// route before it. A run whose worker is gone retires by itself, typed
+/// into or not.
 #[test]
 fn a_row_press_in_the_pass_of_a_stop_or_a_lost_worker_passes_through() {
-    for stop in [true, false] {
+    for (stop, typed) in [(true, true), (false, true), (false, false)] {
+        let case = format!("stop {stop}, typed {typed}");
         let mut verdicts = Vec::new();
         let (result, run) = RowRun::new(Device::Rz09_0581, 0).script(|callback, now, pass| {
             if pass.number == 1 {
                 edge(callback, VOLUME_DOWN, false, 1, now);
                 if stop {
                     pass.control.stop();
+                    verdicts.push(callback.route(key(0x3C, true), false, now));
+                    verdicts.push(callback.route(key(0x3C, false), true, now));
                 } else {
                     *pass.actions = None;
                 }
-                verdicts.push(edge(callback, VOLUME_DOWN, true, 2, now));
-                verdicts.push(edge(callback, VOLUME_DOWN, false, 3, now));
+                if typed {
+                    verdicts.push(edge(callback, VOLUME_DOWN, true, 2, now));
+                    verdicts.push(edge(callback, VOLUME_DOWN, false, 3, now));
+                }
             }
             false
         });
-        assert_eq!(result, Ok(()), "{stop}");
-        assert_eq!(verdicts, [false, false], "{stop}");
-        assert_eq!(run.phases, [], "{stop}");
+        assert_eq!(result, Ok(()), "{case}");
+        assert!(verdicts.iter().all(|swallowed| !swallowed), "{case}");
+        assert_eq!(run.phases, [], "{case}");
     }
 }
 
@@ -1418,32 +1425,41 @@ fn a_cancel_releases_the_output_a_layer_press_holds() {
     assert!(control.retired_cleanly());
 }
 
-/// A missed down of a delivered F-row press whose reset cannot reach the
-/// worker leaves the output held: the stop waits for it and the run needs
-/// recovery.
+/// A missed down of a delivered F-row press whose reset cannot be queued
+/// leaves the output held: the stop waits for it and the run needs recovery.
 #[test]
 fn a_missed_down_whose_reset_is_lost_keeps_the_output_held() {
     static SLOT: AtomicBool = AtomicBool::new(false);
     let topology = Topology::exclusive();
-    let (hook, control, actions, feed) = hook(&topology);
-    let mut actions = Some(actions);
+    // Room for F2's press and its release only.
+    let (hook, control, actions) = FunctionRowHook::with_capacity(2);
+    let hook = hook.with_exclusive(topology.check());
+    let feed = hook.layer_feed();
+    feed.set_local_session(true);
     let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
         hold_fn(&feed, true);
         edge(callback, VOLUME_DOWN, false, 1, now);
         feed.key(0x3C, 1, 1, Some(modern()));
         assert!(edge(callback, VOLUME_DOWN, true, 2, now));
         feed.key(0x3C, 0, 2, Some(modern()));
+        // Fn+T without room for its release passes, and its Raw Input
+        // packet queues the touchpad toggle into the last slot.
+        edge(callback, TOUCHPAD, false, 3, now);
+        assert!(!edge(callback, TOUCHPAD, true, 4, now));
+        feed.key(0x14, 0, 4, Some(modern()));
         callback.drain_layer(now);
-        actions = None;
-        feed.key(0x3C, 0, 4, Some(modern()));
+        assert_eq!(callback.hook.shared.pending.load(SeqCst), 2);
+        // F2's down, which the hook missed: its reset finds the queue full.
+        feed.key(0x3C, 0, 5, Some(modern()));
         callback.drain_layer(now);
         assert_eq!(callback.layer.confirmed, 0);
         assert_ne!(callback.layer.holding, 0);
     });
     assert_eq!(result, Ok(()));
-    assert!(actions.is_none());
     assert!(control.needs_recovery(Recovery::KeysHeld));
     assert!(!control.retired_cleanly());
+    // A run that needs recovery performs nothing more.
+    assert_eq!(delivered(actions), []);
 }
 
 /// Invalidating the admission withdraws the layer's word as well as the
