@@ -904,7 +904,12 @@ fn the_health_records_survive_a_replacement() {
         } else {
             // The Raw Input copy of the edge the hook saw in the last pass.
             let previous = pumps - 1;
-            feed.key(0x14, u16::from(previous.is_multiple_of(2)), previous, Some(modern()));
+            feed.key(
+                0x14,
+                u16::from(previous.is_multiple_of(2)),
+                previous,
+                Some(modern()),
+            );
         }
         // The hook sees the next edge of T, typed without Fn.
         assert!(!edge(callback, TOUCHPAD, pumps % 2 == 1, pumps, now));
@@ -1086,5 +1091,155 @@ fn a_missed_row_release_of_the_row_keyboard_recovers_the_row() {
             .collect();
         assert_eq!(phases, [(0x3C, Phase::Down), (0x3C, Phase::Up)]);
         assert!(control.retired_cleanly());
+    }
+}
+
+/// Invalidating the admission withdraws the layer's word as well as the
+/// row's: a layer key then passes.
+#[test]
+fn an_invalidated_admission_passes_every_layer_key() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+        hold_fn(&feed, true);
+        control.invalidate();
+        assert!(!edge(callback, PAGE_UP, true, 1, now));
+        assert!(!edge(callback, PAGE_UP, false, 2, now));
+    });
+    assert_eq!(result, Ok(()));
+    assert_eq!(delivered(actions), []);
+}
+
+/// A press is swallowed only while the queue keeps a slot for its release:
+/// without one it passes, and its release passes with it.
+#[test]
+fn a_layer_press_without_room_for_its_release_passes() {
+    for (capacity, swallowed) in [(1, false), (2, true)] {
+        let slot = Box::leak(Box::new(AtomicBool::new(false)));
+        let topology = Topology::exclusive();
+        let (hook, control, actions) = FunctionRowHook::with_capacity(capacity);
+        let hook = hook.with_exclusive(topology.check());
+        let feed = hook.layer_feed();
+        feed.set_local_session(true);
+        let result = run(hook, &control, slot, ADMITTED, |callback, now| {
+            hold_fn(&feed, true);
+            assert_eq!(edge(callback, PAGE_UP, true, 1, now), swallowed);
+            assert_eq!(edge(callback, PAGE_UP, false, 2, now), swallowed);
+        });
+        assert_eq!(result, Ok(()));
+        let expected = if swallowed {
+            vec![navigation(Phase::Down)]
+        } else {
+            vec![]
+        };
+        assert_eq!(delivered(actions), expected, "{capacity}");
+    }
+}
+
+/// Managed `ProcessKeyboard`: a down the hook missed of a key whose press
+/// was delivered means its release was missed too, so the executor resets.
+/// A missed down of a key with nothing delivered resets nothing.
+#[test]
+fn a_missed_down_of_a_delivered_press_resets_it() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, actions, feed) = hook(&topology);
+    let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+        hold_fn(&feed, true);
+        edge(callback, VOLUME_DOWN, false, 1, now);
+        feed.key(0x3C, 1, 1, Some(modern()));
+        assert!(edge(callback, VOLUME_DOWN, true, 2, now));
+        feed.key(0x3D, 0, 3, Some(modern()));
+        callback.drain_layer(now);
+        assert_eq!(
+            callback.layer.confirmed,
+            1 << VOLUME_DOWN.action().unwrap().index()
+        );
+        feed.key(0x3C, 0, 4, Some(modern()));
+        callback.drain_layer(now);
+        assert_eq!(callback.layer.confirmed, 0);
+        assert_eq!(callback.layer.holding, 0);
+    });
+    assert_eq!(result, Ok(()));
+    let delivered = delivered(actions);
+    assert!(
+        matches!(
+            delivered[..],
+            [
+                Delivered::Row(Event {
+                    scan_code: 0x3C,
+                    phase: Phase::Down,
+                    ..
+                }),
+                Delivered::Reset
+            ]
+        ),
+        "{delivered:?}"
+    );
+    assert!(control.retired_cleanly());
+}
+
+/// Managed `ResetFunctionPInput` resets the Fn source itself: a packet that
+/// follows it cannot publish the Fn held before the reset. An unadmitted
+/// layer invalidates the source the same way.
+#[test]
+fn a_reset_or_an_unadmitted_layer_clears_the_fn_source() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    for reset in [true, false] {
+        let topology = Topology::exclusive();
+        let (hook, control, _actions, feed) = hook(&topology);
+        let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+            hold_fn(&feed, true);
+            assert!(feed_holds_fn(callback));
+            if reset {
+                control.reset_layer_fn();
+            } else {
+                control.publish_layer(
+                    LayerObservation {
+                        admitted: false,
+                        ..layer()
+                    },
+                    now + Duration::from_secs(60),
+                );
+            }
+            // Any packet republishes the source's Fn.
+            feed.key(0x1E, 0, 3, Some(modern()));
+            assert!(!feed_holds_fn(callback), "{reset}");
+        });
+        assert_eq!(result, Ok(()));
+    }
+}
+
+/// A report of the bound collection with a length the profile does not
+/// accept invalidates Fn and cancels a delivered press. Another collection's
+/// such report changes nothing.
+#[test]
+fn a_report_of_the_wrong_length_invalidates_only_its_bound_collection() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let mut long = [0; 65];
+    long[..FN_HELD.len()].copy_from_slice(&FN_HELD);
+    for bound in [true, false] {
+        let topology = Topology::exclusive();
+        let (hook, control, actions, feed) = hook(&topology);
+        let result = run(hook, &control, &SLOT, ADMITTED, |callback, now| {
+            hold_fn(&feed, true);
+            edge(callback, PAGE_UP, false, 1, now);
+            assert!(edge(callback, PAGE_UP, true, 2, now));
+            let collection = if bound {
+                feed.collection(KEYBOARD)
+            } else {
+                feed.collection(&KEYBOARD.replace("Col01", "Col02"))
+            };
+            feed.report(modern(), collection, &long);
+            callback.drain_layer(now);
+            assert_eq!(feed_holds_fn(callback), !bound, "{bound}");
+        });
+        assert_eq!(result, Ok(()));
+        let mut expected = vec![navigation(Phase::Down)];
+        if bound {
+            expected.push(Delivered::Reset);
+        }
+        assert_eq!(delivered(actions), expected, "{bound}");
     }
 }
