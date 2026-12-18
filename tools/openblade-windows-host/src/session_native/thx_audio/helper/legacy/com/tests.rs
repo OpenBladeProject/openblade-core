@@ -475,40 +475,143 @@ fn nothing_is_activated_before_the_registration_and_service_pass() {
 /// A change to a construction's script.
 type Setup = fn(&mut Script);
 
+/// The service's process ID as each of `count` calls reads it, the last
+/// one changed.
+fn service_changes_at(script: &mut Script, count: usize) {
+    let mut services: VecDeque<_> = std::iter::repeat_n(Ok(SERVICE), count - 1).collect();
+    services.push_back(Ok(SERVICE + 1));
+    script.services = RefCell::new(services);
+}
+
 #[test]
 fn a_fault_after_an_activation_releases_what_was_activated() {
-    // A changed service process, a changed registration, a failed Init and
-    // a failed second activation each end the construction with the
-    // settings interface released.
-    let log = Log::default();
-    let cases: [(&str, Setup, &str); 4] = [
-        (
-            "service changed",
-            |script| script.services = RefCell::new([Ok(SERVICE), Ok(SERVICE + 1)].into()),
+    // Each fault after the settings activation ends the construction with
+    // every activated interface released once, THX first, then the
+    // apartment left and the pin dropped, and nothing activated after it.
+    struct Case {
+        name: &'static str,
+        setup: Setup,
+        settings_init: i32,
+        thx_created: (i32, bool),
+        thx_init: i32,
+        error: &'static str,
+        /// Whether THX was activated before the fault.
+        thx_activated: bool,
+    }
+    let case = |name, setup: Setup, error, thx_activated| Case {
+        name,
+        setup,
+        settings_init: S_OK,
+        thx_created: (S_OK, true),
+        thx_init: S_OK,
+        error,
+        thx_activated,
+    };
+    let cases = [
+        case(
+            "service changed after the settings activation",
+            |script| service_changes_at(script, 2),
             "InvalidOperationException",
+            false,
         ),
-        (
-            "registration changed",
+        case(
+            "registration changed after the settings activation",
             |script| script.registration_fails_at = Some(2),
             "InvalidDataException",
+            false,
         ),
-        ("init failed", |_| (), "COMException"),
-        ("second activation failed", |_| (), "COMException"),
+        Case {
+            settings_init: E_FAIL,
+            ..case("settings Init failed", |_| (), "COMException", false)
+        },
+        case(
+            "service changed before the THX activation",
+            |script| service_changes_at(script, 3),
+            "InvalidOperationException",
+            false,
+        ),
+        case(
+            "registration changed before the THX activation",
+            |script| script.registration_fails_at = Some(3),
+            "InvalidDataException",
+            false,
+        ),
+        Case {
+            thx_created: (E_FAIL, false),
+            ..case("THX activation failed", |_| (), "COMException", false)
+        },
+        Case {
+            thx_created: (S_OK, false),
+            ..case("THX activation returned nothing", |_| (), NO_OBJECT, false)
+        },
+        case(
+            "service changed after the THX activation",
+            |script| service_changes_at(script, 4),
+            "InvalidOperationException",
+            true,
+        ),
+        case(
+            "registration changed after the THX activation",
+            |script| script.registration_fails_at = Some(4),
+            "InvalidDataException",
+            true,
+        ),
+        Case {
+            thx_init: E_FAIL,
+            ..case("THX Init failed", |_| (), "COMException", true)
+        },
     ];
-    for (name, setup, error) in cases {
-        let answers = Answers {
-            init: if name == "init failed" { E_FAIL } else { S_OK },
-            ..Answers::default()
-        };
-        let settings = settings(&log, answers);
-        let mut script = Script::new(&log, [(S_OK, raw(settings)), (E_FAIL, null_mut())]);
-        setup(&mut script);
-        assert_eq!(adapter_for(script, "o").err(), Some(error), "{name}");
+    let log = Log::default();
+    for case in cases {
+        let name = case.name;
+        let settings = settings(
+            &log,
+            Answers {
+                init: case.settings_init,
+                ..Answers::default()
+            },
+        );
+        let thx = thx(
+            &log,
+            Answers {
+                init: case.thx_init,
+                ..Answers::default()
+            },
+        );
+        let (status, object) = case.thx_created;
+        let created = if object { raw(thx) } else { null_mut() };
+        let mut script = Script::new(&log, [(S_OK, raw(settings)), (status, created)]);
+        (case.setup)(&mut script);
+        assert_eq!(adapter_for(script, "o").err(), Some(case.error), "{name}");
+        let log = taken(&log);
+        let creates = log.iter().filter(|call| call.starts_with("create")).count();
+        let thx_attempted = case.thx_activated || case.thx_created != (S_OK, true);
+        assert_eq!(
+            creates,
+            if thx_attempted { 2 } else { 1 },
+            "{name}: {log:?}"
+        );
         assert_eq!(settings.header.releases.get(), 1, "{name}");
-        assert!(
-            !taken(&log).iter().any(|call| call.starts_with("init thx")),
+        assert_eq!(
+            thx.header.releases.get(),
+            u32::from(case.thx_activated),
             "{name}"
         );
+        let inits = log
+            .iter()
+            .filter(|call| call.starts_with("init thx"))
+            .count();
+        assert_eq!(inits, usize::from(case.thx_init != S_OK), "{name}");
+        let release = log
+            .iter()
+            .position(|call| call.starts_with("release"))
+            .unwrap();
+        let mut tail = Vec::new();
+        if case.thx_activated {
+            tail.push("release thx");
+        }
+        tail.extend(["release settings", "leave apartment", "unpin"]);
+        assert_eq!(log[release..], tail, "{name}");
     }
 }
 

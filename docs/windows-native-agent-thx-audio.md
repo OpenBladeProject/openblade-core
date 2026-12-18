@@ -537,11 +537,15 @@ rather than recorded, including the legacy service and registered APO
 binding. The legacy COM registration and service checks are unit tests over
 a scripted registry and service manager (every redirection and override,
 another server or script, a stopped, shared, interactive or replaced
-service). The COM construction runs over scripted objects: the vtable
+service). The COM adapter runs over scripted objects: the vtable
 slots against the recorded ones, managed's order of checks, activations
 and `Init` calls, nothing activated before the first checks pass, each
-fault releasing what was activated, a failed activation with or without an
-object, and the read and `SetSpatial` arguments; and the exact
+fault after an activation (every recheck, either `Init`, the second
+activation) releasing each activated interface once, THX first, before
+the apartment is left and the server pin dropped, managed `Dispose`'s
+order, a failed activation with or without an object, the production
+activator's checks of the pinned server in System32, and the read and
+`SetSpatial` arguments through the adapter; and the exact
 default output over a scripted device tree (form factors, codec depth,
 property failures and malformed values). Legacy failure tests cover a
 legacy write whose helper times out (the pause until an explicit Read,
