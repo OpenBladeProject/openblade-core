@@ -184,7 +184,8 @@ Physical validation is pending. See the
 Fixed fans and curves are available in Balanced. Preset changes from manual
 control require Automatic handback to preserve range continuity.
 Physical validation is pending. See the [exact-model review](source-reviewed-blades-issue-949.md)
-for source pins and limits for all three exact profiles.
+for source pins and limits for RZ09-0409, RZ09-0287 and RZ09-0314, and the
+[RZ09-0313 review](source-reviewed-rz09-0313.md) for RZ09-0313.
 
 ### Blade 17 Mid 2021
 
@@ -269,7 +270,8 @@ Battery Saver and Battery Balanced on battery power.
 - Blade 18 startup animation is available experimentally after its state can be
   read. Each change is checked by a fresh readback.
 - Blade 18 Gaming Mode can block the Windows key and Alt+Tab while
-  OpenBlade is running. Blocking applies to all keyboards. See the
+  OpenBlade is running. Blocking applies to all keyboards, as it does with
+  Gaming Mode on Blade 15 Advanced (Late 2019). See the
   [source recovery notes](blade18-source-feature-recovery.md) for remaining gaps.
 - Every laptop on this page offers its own [default Synapse Fn shortcuts](synapse-default-fn-layer.md#per-product-shortcuts):
   F1–F12 and the arrows on all of them, Fn+Delete on many, and Fn+P

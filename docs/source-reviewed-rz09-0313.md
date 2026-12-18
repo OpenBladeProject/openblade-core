@@ -71,17 +71,24 @@ default Fn layer applies as on the other 2019 profiles.
 
 Product 587's default profile declares `gamingMode` Windows-key, Alt+Tab and
 Alt+F4 disable flags, its laptop customize view renders the Gaming Mode panel,
-and its middleware always publishes the Gaming Mode policy to the host.
-Firmware `setGameModeState` requires `functionLighting.config.gamingMode`,
-absent from 587 `runtimeData`. Gaming Mode is therefore host-managed only, as
-on RZ09-0484, without claiming firmware readback. The manifest records the
-exact source offsets. Function Key Primary is
+and its middleware has a host mapping generator, `getKeyMappingForGameMode`,
+which sets the app-engine Gaming Mode flag and feeds the mapping engine. The
+Gaming Mode task's three firmware writes are all closed for 587:
+`setGameModeState` requires `functionLighting.config.gamingMode`, absent from
+587 `runtimeData`; the Gaming Mode LED requires a `deviceUI` `gameMode` entry,
+absent from 587's config; and the onboard-memory selection requires
+`OBMSpecs`, which no 587 file declares. Gaming Mode is therefore host-managed
+only, as on RZ09-0484, without claiming firmware readback. The manifest
+records the exact source offsets. Function Key Primary is
 likewise host-side in Synapse (`useFunctionKeySwap`/`functionLighting` absent)
 and stays unadmitted: OpenBlade's host path needs the reviewed Razer-driver
 keyboard profile, which 024B does not have.
 
-No charge-limit, battery-protection, HyperBoost, Maximum Fans, SnapTap or THX
-surface is declared in the pinned product 587 sources, so none is admitted.
+No charge-limit, battery-protection, HyperBoost, Maximum Fans or THX surface
+is declared in the pinned product 587 sources, so none is admitted. SnapTap is
+declared by 587's default profile and UI but is not established: no reviewed
+`024B` Razer keyboard-driver profile or installation recipe exists
+(architecture rule 6).
 Silent, Turbo, Gaming and Creator presets are absent from 587's mode list.
 Custom manual fan targets stay unadmitted: 587 declares the 4000–5300 RPM
 range, but Synapse forces Auto in Custom because the product does not enable
@@ -91,9 +98,12 @@ razer-laptop-control lineage was also mined: the original, no-dkms, WebHID and r
 `024B`, and the two successors that do (razer-control-revived,
 sqmagellan/razer-ctl) transcribe it untested with charge limits gated off,
 so they admit no charge limit, Maximum Fans, Creator/Silent preset or fan
-tachometer for this model. Vendor native
-GPU overclocking through `BladeDLL` remains outside scope and is unreachable
-in current Synapse on this model (no Gaming preset, no NVIDIA-OC UI flag).
+tachometer for this model. Product 587's Wattage module calls native
+`BladeDLL` `SetGPUValue` with zeros on Balanced and, in Synapse's Electron
+host, on Custom High/Extreme; nonzero values need the Gaming preset, which 587
+does not offer. OpenBlade does not replicate this call, as for RZ09-0301.
+Runtime data sets `hasGPUmode`, but GPU mode switching is not admitted and
+stays `ObservedOnly`, as on RZ09-0301.
 Driver-catalog applicability is NotEstablished for every catalog artifact; no
 keyboard-driver or audio integration is admitted. Battery health, battery
 power flow and CPU/GPU temperatures are model-agnostic Windows/PawnIO/NVML
@@ -107,5 +117,6 @@ add no command contract or prerequisite and restrict none of the admitted
 controls. Razer publishes no EC or keyboard MCU updater for this model, so the
 MCU lighting path, Fan Stop and EC-only contracts stay unadmitted. Physical
 validation — preset change and
-restoration, fan handback, lighting, Fn layer and lifecycle behavior — remains
+restoration, fan handback, lighting, Fn layer, Gaming Mode and lifecycle
+behavior — remains
 pending on the owner's unit, which is available for attended testing.

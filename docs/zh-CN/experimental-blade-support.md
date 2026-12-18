@@ -158,8 +158,9 @@ Windows 身份的候选型号见 [2019/2020 来源审核](../source-reviewed-bla
 
 平衡模式可使用固定转速和风扇曲线。手动控制下更改性能模式前，
 需确认交还自动控制，以保持转速范围的连续性。
-这三款型号基于已审核的对应型号来源获得支持，实机验证仍待完成。
-来源固定值及限制见[精确型号来源审核](../source-reviewed-blades-issue-949.md)。
+这些型号基于已审核的对应型号来源获得支持，实机验证仍待完成。
+RZ09-0409、RZ09-0287 和 RZ09-0314 的来源固定值及限制见[精确型号来源审核](../source-reviewed-blades-issue-949.md)，
+RZ09-0313 见 [RZ09-0313 来源审核](../source-reviewed-rz09-0313.md)。
 
 ### Blade 17 Mid 2021
 
@@ -298,7 +299,8 @@ OpenBlade 会在下一次更改 GPU 或性能设置时重新发送。
 
 Blade 18 还支持通过经典 Keyboard .chroma 文件导入逐键颜色和动画序列，
 以及主机渲染的单色、双色 Breathing 和向左 Wave。Gaming Mode 可在
-OpenBlade 运行时屏蔽 Windows 键和 Alt+Tab，作用于所有键盘。
+OpenBlade 运行时屏蔽 Windows 键和 Alt+Tab，作用于所有键盘；
+Blade 15 Advanced (Late 2019) 的 Gaming Mode 同样作用于所有键盘。
 详见[灯光说明](../blade18-spatial-lighting.md#per-key-colors-and-playback)和
 [来源核查](../blade18-source-feature-recovery.md)。
 
