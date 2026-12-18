@@ -375,6 +375,9 @@ already belongs to the Audio v2 response, so no IPC member or protocol
 version is new. The native codec now applies managed's rule to it: a proof
 only without state, `ready` or `canInstall` only with `exactRoot` and never
 both, and valid text of at most 1,024 characters.
+Managed's diagnostic read catches every exception, so a panic while the
+native proof is read becomes its catch-all proof (`The base-audio diagnostic
+query failed: Exception.`) and the rest of the discovery reply is kept.
 
 - `base_audio.rs`: managed `Capture` and `Evaluate`, over a `Host` that
   supplies the exact host profile, the inventory and the two verifiers.
@@ -389,7 +392,8 @@ both, and valid text of at most 1,024 characters.
   any other escapes to the sanitizer's failure text, as in managed.
 - `base_audio/json.rs`: the inventory digest is the SHA-256 of the relevant
   nodes as System.Text.Json writes them by default, byte for byte:
-  camelCase members in declaration order and the default encoder's
+  PascalCase members (the property names, with no naming policy) in
+  declaration order and the default encoder's
   escaping. `"`, `&`, `'`, `+`, `<`, `>` and `` ` `` become `\u00XX`, the
   short escapes stay short, and every other control character, DEL and
   non-ASCII UTF-16 unit becomes upper-case `\uXXXX`.
@@ -406,14 +410,24 @@ both, and valid text of at most 1,024 characters.
   runs (the shared `diagnostic_export::redact` patterns, then the sensitive
   tokens, longest first), then the device-identifier pattern; control
   characters become spaces, an empty result takes the fallback text, and the
-  text is cut to 1,024 characters.
+  text is cut to 1,024 characters. The pattern's `\b` uses .NET's word
+  class over UTF-16 units as the recorder reads it through the production
+  sanitizer (`base_audio/word_class.rs`; a supplementary character is not a
+  word character, because .NET sees its surrogates), and the vectors also
+  compare the identifier's end with `char::is_whitespace`, `|` and `,`.
 - `admission/windows/base_audio.rs`: the Windows host. It ports
   `ReadInventory` over the existing SetupAPI and configuration manager
   primitives, `ResolveStoreInf`, `VerifyPinnedPackage` and `VerifyInbox`,
   and assembles the default sensitive tokens: the user and machine names,
   the current directory, the image's directory, the profile and
-  LocalAppData. `driver_trust/windows/base_audio.rs` holds the two catalog
-  checks. Every call reads only, and none runs in tests.
+  LocalAppData. It resolves the recipe after it opens the device set, inside
+  the inventory read, as managed `ReadInventory` does.
+  `driver_trust/windows/base_audio.rs` holds the two catalog checks. Every
+  call reads only, and none runs in tests. The inbox member's identity and
+  read order live in the test-compiled `driver_trust/inbox_member.rs`: the
+  member is hashed for its `name:SHA256` identity, then rewound to its start
+  before Windows computes the catalog hash, as managed sets
+  `file.Position = 0`; a test pins that Windows sees position 0.
 
 ### Catalog publisher decision
 
@@ -432,16 +446,11 @@ catalog keeps managed's `CN=Microsoft Windows` publisher pin, read from the
 signer of the successful trust state. `verify_catalog_members`,
 `validate_publishers` and every other native pin are unchanged for their
 callers.
+Revisit this no-publisher-pin choice before any write or install path
+consumes `ready` or `canInstall`.
 
 ### Base-audio differences
 
-- **Identifier boundaries.** The device-identifier pattern's `\b` matches
-  .NET for every recorded case: ASCII, the zero-width joiners, combining
-  marks U+0300 to U+036F, and the Unicode spaces. Elsewhere it is an
-  approximation: letter and other numbers (Nl, No) are word characters here
-  but not in .NET, and some nonspacing marks outside U+0300 to U+036F are
-  word characters in .NET but not here. The difference only decides whether
-  an identifier directly after such a character is redacted.
 - **Cut surrogate pairs.** When the 1,024-character cut falls inside a
   surrogate pair, managed keeps the lone high surrogate; the native text
   drops the whole pair and is one unit shorter.
