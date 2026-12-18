@@ -338,9 +338,17 @@ impl Admission {
     }
 }
 
-/// Managed `IThxAudioAdmissionSource`.
+/// Managed `IThxAudioAdmissionSource`, with the dispatcher's base-audio
+/// diagnostic provider, which only an explicit discovery runs.
 pub(super) trait AdmissionSource: Send + Sync + 'static {
     fn check(&self) -> Admission;
+
+    /// Managed `ReadBaseAudioDiagnostics` over the production provider: the
+    /// sanitized proof, or none when the host has no reviewed recipe. The
+    /// default, like a dispatcher without a provider, has none.
+    fn base_audio(&self) -> Option<super::base_audio::Proof> {
+        None
+    }
 }
 
 const UNVERIFIED_HOST: &str =

@@ -5,6 +5,7 @@
 use super::test_json::normalized;
 use super::{
     admission::{Admission, PROFILES},
+    base_audio::Proof,
     dispatcher::Dispatcher,
     helper::{HelperRequest, WorkerResult},
     wire::{Availability, Endpoint, Response, State, Status},
@@ -24,9 +25,10 @@ const REPLAY: &str =
     include_str!("../../../../../tests/OpenBlade.Session.Tests/WindowsReplay/v1/session.json");
 const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
-/// Discovery's admission, replaced by each step.
+/// Discovery's admission, replaced by each step, and the base-audio proof
+/// with the number of times it was read.
 #[derive(Default)]
-pub(super) struct ScriptedAdmission(Mutex<Option<Admission>>);
+pub(super) struct ScriptedAdmission(Mutex<Option<Admission>>, Mutex<(Option<Proof>, usize)>);
 
 impl admission::AdmissionSource for ScriptedAdmission {
     fn check(&self) -> Admission {
@@ -35,6 +37,12 @@ impl admission::AdmissionSource for ScriptedAdmission {
             .unwrap()
             .clone()
             .expect("admission was not scripted")
+    }
+
+    fn base_audio(&self) -> Option<Proof> {
+        let mut proof = self.1.lock().unwrap();
+        proof.1 += 1;
+        proof.0.clone()
     }
 }
 
@@ -204,6 +212,46 @@ async fn the_managed_dispatcher_s_recorded_sequences_replay_alike() {
         }
     }
     assert_eq!(steps, 101);
+}
+
+#[tokio::test]
+async fn only_an_explicit_discovery_carries_the_base_audio_proof() {
+    let admission = Arc::new(ScriptedAdmission::default());
+    admission.set(Some(admission_from(&json!({
+        "availability": 2, "error": "The THX stack is not installed.", "model": "RZ09-0528"
+    }))));
+    let proof = Proof {
+        exact_root: true,
+        ready: false,
+        can_install: true,
+        detail: "The exact audio root is unbound; the reviewed base driver can be installed."
+            .into(),
+    };
+    admission.1.lock().unwrap().0 = Some(proof.clone());
+    let mut dispatcher = Dispatcher::new(admission.clone(), ScriptedWorker::default());
+    let (_sender, cancel) = Cancel::new();
+    let request = Request::parse(
+        format!(r#"{{"operation":"discover","version":2,"requestId":"{ID}"}}"#).as_bytes(),
+    )
+    .unwrap();
+
+    let explicit = dispatcher.dispatch(&request, &cancel).await;
+    assert_eq!(explicit.base_audio, Some(proof));
+    let body: Value = serde_json::from_slice(&explicit.frame().unwrap()[4..]).unwrap();
+    // The proof changes neither THX availability nor the reply status.
+    assert_eq!(body["status"], 1);
+    assert_eq!(body["availability"], 2);
+    assert_eq!(body["baseAudio"]["canInstall"], true);
+    assert_eq!(admission.1.lock().unwrap().1, 1);
+
+    let automatic = dispatcher
+        .dispatch_automatic(ID, &request.operation, &cancel)
+        .await;
+    assert_eq!(automatic.base_audio, None);
+    let body: Value = serde_json::from_slice(&automatic.frame().unwrap()[4..]).unwrap();
+    assert!(body.get("baseAudio").is_none());
+    assert_eq!(admission.1.lock().unwrap().1, 1);
+    assert!(dispatcher.worker().requests.is_empty());
 }
 
 #[test]

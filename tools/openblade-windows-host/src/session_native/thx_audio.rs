@@ -5,7 +5,8 @@
 //! automatic application profiles (`automation`) through the same dispatcher. Reads and writes run
 //! in an isolated helper process of this image (`helper`), exactly as the
 //! managed Agent isolates them; discovery runs the same admission in-process
-//! and loads no native code.
+//! and loads no native code. An explicit discovery also carries the
+//! observational `baseAudio` proof (`base_audio`).
 //!
 //! The helper serves the V4 vendor client on RZ09-0581, RZ09-0528 and
 //! RZ09-0530, and the legacy THX 2.6.5 COM service (manual spatial audio
@@ -21,12 +22,13 @@
 //! `docs/windows-native-agent-thx-audio.md`):
 //! - Requests are read in the encoding the managed codec writes, as for the
 //!   Session GPU endpoint.
-//! - Discovery never carries the optional `baseAudio` diagnostic proof.
+//! - The base-audio proof's own differences are listed in `base_audio`.
 //! - The legacy 2.6.5 COM backend's own differences are listed in
 //!   `helper::legacy`.
 //! - The automation's own differences are listed in `automation`.
 pub(super) mod admission;
 mod automation;
+mod base_audio;
 mod dispatcher;
 pub(crate) mod helper;
 mod operations;

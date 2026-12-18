@@ -85,7 +85,7 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
         cancel: &Cancel,
     ) -> Response {
         match operation {
-            Operation::Discover => self.discover(id).await,
+            Operation::Discover => self.discover(id, explicit).await,
             Operation::Read(endpoint) if explicit => self.read(id, *endpoint, true, cancel).await,
             Operation::Read(_) | Operation::Connect(_) if self.mutations_paused => Response::new(
                 id,
@@ -101,10 +101,17 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
         }
     }
 
-    /// Discovery is observational and loads no native code.
-    async fn discover(&self, id: &str) -> Response {
+    /// Discovery is observational and loads no native code. An explicit
+    /// discovery also carries the base-audio proof, which changes neither
+    /// THX availability nor the helper's own fresh admission.
+    async fn discover(&self, id: &str, explicit: bool) -> Response {
         let admission = self.admission.clone();
-        let Ok(current) = tokio::task::spawn_blocking(move || admission.check()).await else {
+        let Ok((current, base_audio)) = tokio::task::spawn_blocking(move || {
+            let current = admission.check();
+            (current, explicit.then(|| admission.base_audio()).flatten())
+        })
+        .await
+        else {
             // Managed's catch-all reply for an unexpected dispatcher failure.
             return Response::new(
                 id,
@@ -119,11 +126,13 @@ impl<A: AdmissionSource, W: Worker> Dispatcher<A, W> {
             error,
             ..
         } = &current;
-        if current.is_available() {
+        let mut response = if current.is_available() {
             Response::new(id, Status::Succeeded, *availability, None, None)
         } else {
             Response::new(id, Status::Unavailable, *availability, error.clone(), None)
-        }
+        };
+        response.base_audio = base_audio;
+        response
     }
 
     /// Managed `ExecuteReadAsync`. The helper performs fresh full admission

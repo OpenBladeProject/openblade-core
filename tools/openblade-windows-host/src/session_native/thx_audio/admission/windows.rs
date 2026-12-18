@@ -7,6 +7,8 @@
 #![allow(unsafe_code)]
 
 #[cfg(not(test))]
+mod base_audio;
+#[cfg(not(test))]
 mod host;
 #[cfg(not(test))]
 pub(crate) use host::Source;

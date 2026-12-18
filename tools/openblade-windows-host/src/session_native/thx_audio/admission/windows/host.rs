@@ -40,6 +40,10 @@ impl AdmissionSource for Source {
     fn check(&self) -> Admission {
         super::super::check(&Windows)
     }
+
+    fn base_audio(&self) -> Option<crate::session_native::thx_audio::base_audio::Proof> {
+        super::base_audio::proof()
+    }
 }
 
 /// Managed `GetExactHostProfile`: the profile whose exact product name both
