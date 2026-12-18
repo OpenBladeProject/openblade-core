@@ -15,15 +15,18 @@
 //! A runtime identity change (a driver update mid-session) refuses the
 //! request and ends the helper, so no stale registration or read survives
 //! it; the next helper registers afresh.
+//!
+//! An admitted legacy 2.6.5 profile goes to [`legacy::Command`] before any
+//! V4 check, as managed routes it, and never loads the V4 client.
 use super::super::{
-    admission::{Admission, AdmissionSource},
+    admission::{Admission, AdmissionSource, Backend},
     profiles,
     wire::{
         ApplicationMode, Availability, Endpoint, Enhancement, EnhancementKind, EqualizerBand,
         FeatureAccess, NATIVE_BANDS, PRESET_IDS, Preset, State, Status,
     },
 };
-use super::{HelperRequest, MAXIMUM_LINE, ResponseLine, SPATIAL, curves, vendor_json};
+use super::{HelperRequest, MAXIMUM_LINE, ResponseLine, SPATIAL, curves, legacy, vendor_json};
 use std::io::{self, BufRead, Write};
 
 const PRESET_GROUP: &str = "profile_presets";
@@ -90,7 +93,7 @@ struct Identity {
 impl Identity {
     /// The admitted profile's identity, only for one of managed's exact V4
     /// product tuples: the V4 client never registers a device for another
-    /// profile, a legacy one included, even if admission were to pass it.
+    /// profile.
     fn of(admission: &Admission) -> Option<Self> {
         let profile = admission
             .profile
@@ -123,8 +126,10 @@ fn acknowledged(accepted: bool) -> Submitted {
     }
 }
 
-pub(crate) struct Command<'a, A, V, L, E> {
+pub(crate) struct Command<'a, A, V, L, E, B> {
     admission: &'a A,
+    /// Managed `legacy`: the legacy COM backend's command.
+    legacy: legacy::Command<B>,
     load: L,
     /// Managed `readSystemEffectsDisabled`: an advisory observation for a
     /// product and endpoint, `None` when it cannot be made.
@@ -172,20 +177,22 @@ fn succeeded(mutation_allowed: bool, state: State) -> ResponseLine {
     response
 }
 
-impl<'a, A, V, L, E> Command<'a, A, V, L, E>
+impl<'a, A, V, L, E, B> Command<'a, A, V, L, E, B>
 where
     A: AdmissionSource,
     V: Vendor,
     L: FnMut() -> Result<V, &'static str>,
     E: FnMut(&str, Endpoint) -> Option<bool>,
+    B: legacy::Backend,
 {
     /// `load` verifies and loads the vendor client when the first request
     /// needs it; refused requests never call it. `system_effects` runs once
     /// per successful read, for the requested endpoint only, and never after
-    /// a write.
-    pub(crate) fn new(admission: &'a A, load: L, system_effects: E) -> Self {
+    /// a write. `legacy` serves an admitted legacy profile.
+    pub(crate) fn new(admission: &'a A, load: L, system_effects: E, legacy: B) -> Self {
         Self {
             admission,
+            legacy: legacy::Command::new(legacy),
             load,
             system_effects,
             vendor: None,
@@ -259,6 +266,16 @@ where
                     .as_deref()
                     .unwrap_or("THX audio is unavailable."),
             );
+        }
+        if let Some(profile) = current
+            .profile
+            .filter(|profile| profile.backend == Backend::Legacy265)
+        {
+            // The legacy COM service has a different endpoint and setting
+            // contract; it never reaches the V4 client.
+            return self
+                .legacy
+                .execute(self.admission, request, &current, profile);
         }
         let Some(identity) = Identity::of(&current) else {
             return unavailable(

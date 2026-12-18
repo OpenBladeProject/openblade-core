@@ -3,7 +3,7 @@
 //! bounds. No vendor client is loaded and no setter reaches a device.
 use super::super::super::test_json::normalized;
 use super::super::super::{
-    admission::{Backend, PROFILES},
+    admission::{Backend, PROFILES, Profile},
     wire::Mutation,
 };
 use super::*;
@@ -187,6 +187,58 @@ fn unobserved(_: &str, _: Endpoint) -> Option<bool> {
     None
 }
 
+/// A legacy connection that cannot exist.
+enum Disconnected {}
+
+impl legacy::Native for Disconnected {
+    fn read(&mut self) -> Result<legacy::NativeState, &'static str> {
+        match *self {}
+    }
+
+    fn set_spatial(&mut self, _: bool) -> Result<(), &'static str> {
+        match *self {}
+    }
+}
+
+/// The legacy backend of a V4 helper: never reached.
+struct NoLegacy;
+
+impl legacy::Backend for NoLegacy {
+    type Native = Disconnected;
+
+    fn connect(&mut self) -> Result<Disconnected, &'static str> {
+        panic!("a V4 profile never reaches the legacy backend")
+    }
+
+    fn default_output(
+        &mut self,
+        _: &'static Profile,
+        _: Endpoint,
+    ) -> Result<Option<String>, &'static str> {
+        panic!("a V4 profile never reaches the legacy backend")
+    }
+}
+
+/// A legacy backend whose every connection fails, counting them.
+struct Unconnectable(Rc<RefCell<usize>>);
+
+impl legacy::Backend for Unconnectable {
+    type Native = Disconnected;
+
+    fn connect(&mut self) -> Result<Disconnected, &'static str> {
+        *self.0.borrow_mut() += 1;
+        Err("COMException")
+    }
+
+    fn default_output(
+        &mut self,
+        _: &'static Profile,
+        _: Endpoint,
+    ) -> Result<Option<String>, &'static str> {
+        panic!("nothing is verified without a connection")
+    }
+}
+
 fn unloadable() -> Result<ScriptedVendor, &'static str> {
     panic!("no client is loaded for this request")
 }
@@ -223,6 +275,7 @@ fn the_managed_helper_s_recorded_reads_replay_alike() {
                 // Managed reports a throwing reader as null.
                 case["systemEffects"][role].as_bool()
             },
+            NoLegacy,
         );
         let input = request_lines(
             requests
@@ -269,14 +322,12 @@ fn row() -> Value {
 }
 
 #[test]
-fn a_legacy_profile_never_reaches_the_v4_client() {
-    // Admission refuses the legacy backend today; the helper still refuses
-    // it on its own, before the vendor client is loaded.
+fn a_legacy_profile_goes_to_the_legacy_backend_and_never_to_the_v4_client() {
     let legacy: Vec<_> = PROFILES
         .iter()
         .filter(|profile| profile.backend == Backend::Legacy265)
         .collect();
-    assert!(!legacy.is_empty());
+    assert_eq!(legacy.len(), 3);
     for profile in legacy {
         for request in [
             HelperRequest::read(Endpoint::Speakers),
@@ -289,20 +340,23 @@ fn a_legacy_profile_never_reaches_the_v4_client() {
                 availability: Availability::Available,
                 profile: Some(profile),
                 mutation_allowed: true,
+                requires_endpoint_probe: false,
                 ..admitted("stack")
             }]);
-            let mut command = Command::new(&admission, unloadable, unobserved);
-            let response = command.execute(&request);
-            assert_eq!(
-                response.status,
-                Status::Unavailable,
-                "{}",
-                profile.model_number
+            let connects = Rc::new(RefCell::new(0));
+            let mut command = Command::new(
+                &admission,
+                unloadable,
+                unobserved,
+                Unconnectable(Rc::clone(&connects)),
             );
-            assert_eq!(response.availability, Availability::ComponentsUnavailable);
+            let response = command.execute(&request);
+            assert_eq!(*connects.borrow(), 1, "{}", profile.model_number);
+            assert_eq!(response.status, Status::Failed);
+            assert_eq!(response.availability, Availability::Available);
             assert_eq!(
                 response.error.as_deref(),
-                Some("The THX product identity is unverified.")
+                Some("Legacy THX settings could not be confirmed: COMException.")
             );
         }
     }
@@ -323,6 +377,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
         &admission,
         || Ok(ScriptedVendor::new(row(), &calls)),
         unobserved,
+        NoLegacy,
     );
     // CRLF ends a line, and EOF without a newline still serves the last.
     let input = b"{\"operation\":\"read\",\"version\":2,\"endpoint\":0}\r\n{\"operation\":\"read\",\"version\":2,\"endpoint\":1}".to_vec();
@@ -332,7 +387,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
     assert!(calls.borrow().last().unwrap().starts_with("remove:"));
 
     let admission = sequenced([]);
-    let mut command = Command::new(&admission, unloadable, unobserved);
+    let mut command = Command::new(&admission, unloadable, unobserved, NoLegacy);
     let mut input = vec![b' '; MAXIMUM_LINE + 1];
     input.push(b'\n');
     let mut output = Vec::new();
@@ -341,7 +396,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
     assert!(output.is_empty());
 
     // A line of exactly 64 KiB is read, then refused as malformed.
-    let mut command = Command::new(&admission, unloadable, unobserved);
+    let mut command = Command::new(&admission, unloadable, unobserved, NoLegacy);
     let mut input = vec![b' '; MAXIMUM_LINE];
     input.push(b'\n');
     let mut output = Vec::new();
@@ -349,7 +404,7 @@ fn request_lines_are_bounded_and_end_cleanly() {
     assert_eq!(lines(&output).len(), 1);
 
     // Parent loss is EOF: nothing is written and nothing was registered.
-    let mut command = Command::new(&admission, unloadable, unobserved);
+    let mut command = Command::new(&admission, unloadable, unobserved, NoLegacy);
     let mut output = Vec::new();
     command.run(&mut &b""[..], &mut output).unwrap();
     assert!(output.is_empty());
@@ -362,6 +417,7 @@ fn a_client_that_cannot_be_loaded_fails_without_registration() {
         &admission,
         || -> Result<ScriptedVendor, _> { Err("Win32Exception") },
         unobserved,
+        NoLegacy,
     );
     let mut output = Vec::new();
     command
@@ -385,6 +441,7 @@ fn a_vendor_fault_mid_read_fails_and_unregisters() {
             Ok(vendor)
         },
         unobserved,
+        NoLegacy,
     );
     let mut output = Vec::new();
     command
@@ -418,6 +475,7 @@ fn a_new_helper_after_an_update_registers_and_probes_afresh() {
             &admission,
             || Ok(ScriptedVendor::new(row(), &calls)),
             unobserved,
+            NoLegacy,
         );
         let mut output = Vec::new();
         command
@@ -641,6 +699,7 @@ fn the_managed_helper_s_recorded_writes_replay_alike() {
                     .push(format!("effects:{product}:{role}"));
                 Some(false)
             },
+            NoLegacy,
         );
         let input: Vec<u8> = case["lines"]
             .as_array()
@@ -745,6 +804,7 @@ fn a_fault_in_the_setter_sequence_before_any_setter_is_indeterminate() {
             ))
         },
         |_: &str, _: Endpoint| panic!("no advisory call after a possible write"),
+        NoLegacy,
     );
     let response = command.execute(&HelperRequest::SelectPreset {
         preset_id: "game".into(),
@@ -832,6 +892,7 @@ fn a_parent_lost_during_a_write_ends_the_helper_without_a_retry() {
         &admission,
         || Ok(StatefulVendor::new(row, &vendor_calls)),
         unobserved,
+        NoLegacy,
     );
     // The same write twice: the helper stops at the first lost answer.
     let line = serde_json::to_vec(&HelperRequest::from(&Mutation::SetSpatial {

@@ -9,6 +9,7 @@
 pub(super) mod client;
 pub(super) mod command;
 mod curves;
+pub(super) mod legacy;
 mod system_effects;
 mod vendor_json;
 #[cfg(not(test))]

@@ -1,0 +1,3607 @@
+{
+  "comment": "Recorded by ThxAudioHelperLegacyNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_LEGACY_VECTORS set to this directory. cases: each runs ThxAudioHelperCommand over a scripted legacy adapter. lines are the helper request lines; admissions are consumed one per admission Check (model, availability, error, mutationAllowed, stack); connects one per adapter construction (null connects, a string throws that exception type); reads one per adapter Read (an object is the state, a string throws); sets one per SetSpatial (null succeeds, a string throws); outputs one per exact default output read (a string is the endpoint ID, null none, {throws} throws). responses are the command's output lines and calls every call in order; v4 is the V4 client factory, which throws. parsers: LegacyThxAudioNativeAdapter.ParseOutputDevice, ParseBoolean, ValidateMutationResult and IsExactServerPath, and the exception type Marshal.GetExceptionForHR names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, and successes throw nothing (null).",
+  "cases": [
+    {
+      "case": "a speakers read verifies the output twice",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "three headphones reads on RZ09-0482",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":1}",
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":1}",
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":1}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0482",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0482",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0482",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+          "spatial": false,
+          "headphones": true
+        },
+        {
+          "output": "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+          "spatial": true,
+          "headphones": true
+        },
+        {
+          "output": "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+          "spatial": true,
+          "headphones": true
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0482:headphones",
+        "output:RZ09-0482:headphones",
+        "dispose",
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0482:headphones",
+        "output:RZ09-0482:headphones",
+        "dispose",
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0482:headphones",
+        "output:RZ09-0482:headphones",
+        "dispose"
+      ]
+    },
+    {
+      "case": "RZ09-0484 reads",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0484",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0484:speakers",
+        "output:RZ09-0484:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "the output ID matches ignoring case",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6F1B6A0E-3C2D-4E5F-8A9B-0C1D2E3F4A5B}",
+        "{0.0.0.00000000}.{6F1B6A0E-3C2D-4E5F-8A9B-0C1D2E3F4A5B}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "no exact default output",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        null
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"The selected THX output does not match the exact active Realtek output. Select the output currently used by Windows.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "another default output",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"The selected THX output does not match the exact active Realtek output. Select the output currently used by Windows.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a listening mode of the other endpoint",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": true
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"The selected THX output does not match the exact active Realtek output. Select the output currently used by Windows.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a failing output read",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        {
+          "throws": "InvalidDataException"
+        }
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: InvalidDataException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "an output that changes during a read",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        null
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"The selected THX output does not match the exact active Realtek output. Select the output currently used by Windows.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "an adapter that cannot connect",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        "COMException"
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: COMException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect"
+      ]
+    },
+    {
+      "case": "a misregistered COM class",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        "InvalidDataException"
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: InvalidDataException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect"
+      ]
+    },
+    {
+      "case": "a service that is not running",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        "InvalidOperationException"
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: InvalidOperationException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect"
+      ]
+    },
+    {
+      "case": "a read that throws",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        "COMException"
+      ],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: COMException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "dispose"
+      ]
+    },
+    {
+      "case": "each request connects afresh",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a changed stack refuses the request",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-b"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"The THX device or driver stack identity changed.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission"
+      ]
+    },
+    {
+      "case": "a changed model refuses the request",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0482",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"The THX device or driver stack identity changed.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission"
+      ]
+    },
+    {
+      "case": "an unavailable admission",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 6,
+          "error": "The registered legacy THX APO is unavailable.",
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":6,\"error\":\"The registered legacy THX APO is unavailable.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "a controller-active admission",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 3,
+          "error": "Razer Synapse or THX Spatial Audio is active. Close it before controlling THX audio.",
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":3,\"error\":\"Razer Synapse or THX Spatial Audio is active. Close it before controlling THX audio.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "spatial on",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "spatial off on the headphones",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":false,\"version\":2,\"endpoint\":1}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+          "spatial": true,
+          "headphones": true
+        },
+        {
+          "output": "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+          "spatial": true,
+          "headphones": true
+        },
+        {
+          "output": "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+          "spatial": false,
+          "headphones": true
+        }
+      ],
+      "sets": [
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":1,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:headphones",
+        "admission",
+        "read",
+        "output:RZ09-0483:headphones",
+        "set:false",
+        "read",
+        "output:RZ09-0483:headphones",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a matching value is still set",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a readback that does not match",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":3,\"availability\":4,\"error\":\"The THX mutation could not be confirmed by readback.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a failing setter",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        "COMException"
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":3,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: COMException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "dispose"
+      ]
+    },
+    {
+      "case": "an oversized notification",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        "InvalidDataException"
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":3,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: InvalidDataException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a failing readback",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        "COMException"
+      ],
+      "sets": [
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":3,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: COMException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "read",
+        "dispose"
+      ]
+    },
+    {
+      "case": "an output that changes after the write",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":3,\"availability\":4,\"error\":\"The selected THX output does not match the exact active Realtek output. Select the output currently used by Windows.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "an output that changes before the write",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        null
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"The selected THX output does not match the exact active Realtek output. Select the output currently used by Windows.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a pre-write read that throws",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        "COMException"
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: COMException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "dispose"
+      ]
+    },
+    {
+      "case": "the write admission becomes unavailable",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 3,
+          "error": "Razer Synapse or THX Spatial Audio is active. Close it before controlling THX audio.",
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":3,\"error\":\"Razer Synapse or THX Spatial Audio is active. Close it before controlling THX audio.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "dispose"
+      ]
+    },
+    {
+      "case": "the write admission changes stack",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-b"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"THX write admission changed.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "dispose"
+      ]
+    },
+    {
+      "case": "the write admission changes model",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0484",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"THX write admission changed.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "dispose"
+      ]
+    },
+    {
+      "case": "the write admission withdraws writes",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": false,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"THX write admission changed.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "dispose"
+      ]
+    },
+    {
+      "case": "the first read fails before a write",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        "InvalidDataException"
+      ],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Legacy THX settings could not be confirmed: InvalidDataException.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "dispose"
+      ]
+    },
+    {
+      "case": "a write without write admission",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": false,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"This THX stack is read-only.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "the equalizer switch is not admitted",
+      "lines": [
+        "{\"operation\":\"setProperty\",\"propertyId\":\"eq_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Only spatial audio control is admitted for this THX version.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "presets are not admitted",
+      "lines": [
+        "{\"operation\":\"selectPreset\",\"presetId\":\"game\",\"gainsDb\":[0,0,0,0,0,0,0,0,0,0],\"version\":2,\"endpoint\":1}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Only spatial audio control is admitted for this THX version.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "enhancements are not admitted",
+      "lines": [
+        "{\"operation\":\"setEnhancement\",\"kind\":1,\"enabled\":true,\"levelPercent\":35,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Only spatial audio control is admitted for this THX version.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "application profiles are not admitted",
+      "lines": [
+        "{\"operation\":\"applyApplicationProfile\",\"executableName\":\"r5apex.exe\",\"mode\":0,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [],
+      "sets": [],
+      "outputs": [],
+      "responses": [
+        "{\"version\":2,\"status\":2,\"availability\":4,\"error\":\"Only spatial audio control is admitted for this THX version.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission"
+      ]
+    },
+    {
+      "case": "an identity change outranks a refused operation",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"setProperty\",\"propertyId\":\"eq_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-b"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        }
+      ],
+      "sets": [],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":1,\"availability\":4,\"error\":\"The THX device or driver stack identity changed.\",\"state\":null}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission"
+      ]
+    },
+    {
+      "case": "successive writes on one helper",
+      "lines": [
+        "{\"operation\":\"read\",\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":true,\"version\":2,\"endpoint\":0}",
+        "{\"operation\":\"setProperty\",\"propertyId\":\"spatial_enabled\",\"value\":false,\"version\":2,\"endpoint\":0}"
+      ],
+      "admissions": [
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        },
+        {
+          "model": "RZ09-0483",
+          "availability": 4,
+          "error": null,
+          "mutationAllowed": true,
+          "stack": "stack-a"
+        }
+      ],
+      "connects": [
+        null,
+        null,
+        null,
+        null
+      ],
+      "reads": [
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": true,
+          "headphones": false
+        },
+        {
+          "output": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+          "spatial": false,
+          "headphones": false
+        }
+      ],
+      "sets": [
+        null,
+        null
+      ],
+      "outputs": [
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}",
+        "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      ],
+      "responses": [
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":true,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}",
+        "{\"version\":2,\"status\":0,\"availability\":4,\"error\":null,\"state\":{\"endpoint\":0,\"spatialEnabled\":false,\"equalizerEnabled\":false,\"selectedPresetId\":null,\"presets\":[],\"equalizer\":1,\"selectedNativeProfileId\":null,\"equalizerBands\":[],\"factoryPresetCurves\":[],\"soundNormalization\":null,\"voiceClarity\":null,\"applicationProfiles\":2,\"applicationProfileCatalog\":[],\"applicationAutomationPaused\":false,\"systemEffectsDisabled\":null}}"
+      ],
+      "calls": [
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:true",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose",
+        "admission",
+        "connect",
+        "read",
+        "output:RZ09-0483:speakers",
+        "admission",
+        "read",
+        "output:RZ09-0483:speakers",
+        "set:false",
+        "read",
+        "output:RZ09-0483:speakers",
+        "dispose"
+      ]
+    }
+  ],
+  "parsers": {
+    "outputDevices": [
+      {
+        "case": "an endpoint ID",
+        "units": [
+          123,
+          48,
+          46,
+          48,
+          46,
+          48,
+          46,
+          48,
+          48,
+          48,
+          48,
+          48,
+          48,
+          48,
+          48,
+          125,
+          46,
+          123,
+          54,
+          102,
+          49,
+          98,
+          54,
+          97,
+          48,
+          101,
+          45,
+          51,
+          99,
+          50,
+          100,
+          45,
+          52,
+          101,
+          53,
+          102,
+          45,
+          56,
+          97,
+          57,
+          98,
+          45,
+          48,
+          99,
+          49,
+          100,
+          50,
+          101,
+          51,
+          102,
+          52,
+          97,
+          53,
+          98,
+          125,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "value": "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}"
+      },
+      {
+        "case": "seventy-nine characters",
+        "units": [
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          0
+        ],
+        "value": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+      },
+      {
+        "case": "unterminated",
+        "units": [
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97,
+          97
+        ],
+        "throws": "InvalidDataException"
+      },
+      {
+        "case": "empty",
+        "units": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "throws": "InvalidDataException"
+      },
+      {
+        "case": "a space and a tilde",
+        "units": [
+          32,
+          126,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "value": " ~"
+      },
+      {
+        "case": "a control character",
+        "units": [
+          97,
+          9,
+          98,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "throws": "InvalidDataException"
+      },
+      {
+        "case": "delete",
+        "units": [
+          97,
+          127,
+          98,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "throws": "InvalidDataException"
+      },
+      {
+        "case": "a surrogate",
+        "units": [
+          97,
+          55296,
+          98,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "throws": "InvalidDataException"
+      },
+      {
+        "case": "non-ASCII",
+        "units": [
+          99,
+          97,
+          102,
+          233,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "throws": "InvalidDataException"
+      },
+      {
+        "case": "text after the terminator",
+        "units": [
+          97,
+          98,
+          0,
+          99,
+          100,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "value": "ab"
+      },
+      {
+        "case": "the wrong capacity",
+        "units": [
+          97,
+          98,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0,
+          0
+        ],
+        "throws": "InvalidDataException"
+      }
+    ],
+    "booleans": [
+      {
+        "value": 0,
+        "result": false
+      },
+      {
+        "value": 1,
+        "result": true
+      },
+      {
+        "value": 2,
+        "throws": "InvalidDataException"
+      },
+      {
+        "value": -1,
+        "throws": "InvalidDataException"
+      },
+      {
+        "value": -2147483648,
+        "throws": "InvalidDataException"
+      }
+    ],
+    "mutationResults": [
+      {
+        "result": 0,
+        "size": 0,
+        "throws": null
+      },
+      {
+        "result": 1,
+        "size": 4096,
+        "throws": null
+      },
+      {
+        "result": 0,
+        "size": 4097,
+        "throws": "InvalidDataException"
+      },
+      {
+        "result": 0,
+        "size": 18446744073709551615,
+        "throws": "InvalidDataException"
+      },
+      {
+        "result": -2147467259,
+        "size": 0,
+        "throws": "COMException"
+      },
+      {
+        "result": -2147024891,
+        "size": 4097,
+        "throws": "UnauthorizedAccessException"
+      },
+      {
+        "result": -2147023174,
+        "size": 0,
+        "throws": "COMException"
+      }
+    ],
+    "hresults": {
+      "facilities": [
+        32768,
+        32769,
+        32770,
+        32771,
+        32772,
+        32775,
+        32776,
+        32787
+      ],
+      "mapped": [
+        {
+          "hresult": -2147483633,
+          "exception": "TypeLoadException"
+        },
+        {
+          "hresult": -2147483629,
+          "exception": "ObjectDisposedException"
+        },
+        {
+          "hresult": -2147475171,
+          "exception": "AmbiguousMatchException"
+        },
+        {
+          "hresult": -2147467263,
+          "exception": "NotImplementedException"
+        },
+        {
+          "hresult": -2147467262,
+          "exception": "InvalidCastException"
+        },
+        {
+          "hresult": -2147467261,
+          "exception": "NullReferenceException"
+        },
+        {
+          "hresult": -2147352562,
+          "exception": "TargetParameterCountException"
+        },
+        {
+          "hresult": -2147352558,
+          "exception": "DivideByZeroException"
+        },
+        {
+          "hresult": -2147287037,
+          "exception": "DirectoryNotFoundException"
+        },
+        {
+          "hresult": -2147024894,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147024893,
+          "exception": "DirectoryNotFoundException"
+        },
+        {
+          "hresult": -2147024892,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147024891,
+          "exception": "UnauthorizedAccessException"
+        },
+        {
+          "hresult": -2147024885,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147024882,
+          "exception": "OutOfMemoryException"
+        },
+        {
+          "hresult": -2147024875,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147024864,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147024863,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147024858,
+          "exception": "EndOfStreamException"
+        },
+        {
+          "hresult": -2147024843,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147024829,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147024809,
+          "exception": "ArgumentException"
+        },
+        {
+          "hresult": -2147024786,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147024773,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147024770,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147024714,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147024704,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147024703,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147024690,
+          "exception": "PathTooLongException"
+        },
+        {
+          "hresult": -2147024362,
+          "exception": "ArithmeticException"
+        },
+        {
+          "hresult": -2147023898,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147023895,
+          "exception": "StackOverflowException"
+        },
+        {
+          "hresult": -2147023891,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147023890,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147023783,
+          "exception": "ArgumentOutOfRangeException"
+        },
+        {
+          "hresult": -2147023782,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147023742,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147023739,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2147023504,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2147023503,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2147023500,
+          "exception": "FileNotFoundException"
+        },
+        {
+          "hresult": -2146234349,
+          "exception": "TypeUnloadedException"
+        },
+        {
+          "hresult": -2146234346,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2146234344,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146234341,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146234304,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2146234297,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2146234280,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146234262,
+          "exception": "AmbiguousImplementationException"
+        },
+        {
+          "hresult": -2146234105,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146234098,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146234076,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146233966,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146233882,
+          "exception": "MethodAccessException"
+        },
+        {
+          "hresult": -2146233318,
+          "exception": "SecurityException"
+        },
+        {
+          "hresult": -2146233315,
+          "exception": "BadImageFormatException"
+        },
+        {
+          "hresult": -2146233314,
+          "exception": "SecurityException"
+        },
+        {
+          "hresult": -2146233312,
+          "exception": "SecurityException"
+        },
+        {
+          "hresult": -2146233296,
+          "exception": "CryptographicException"
+        },
+        {
+          "hresult": -2146233088,
+          "exception": "Exception"
+        },
+        {
+          "hresult": -2146233087,
+          "exception": "SystemException"
+        },
+        {
+          "hresult": -2146233086,
+          "exception": "ArgumentOutOfRangeException"
+        },
+        {
+          "hresult": -2146233085,
+          "exception": "ArrayTypeMismatchException"
+        },
+        {
+          "hresult": -2146233082,
+          "exception": "ExecutionEngineException"
+        },
+        {
+          "hresult": -2146233081,
+          "exception": "FieldAccessException"
+        },
+        {
+          "hresult": -2146233080,
+          "exception": "IndexOutOfRangeException"
+        },
+        {
+          "hresult": -2146233079,
+          "exception": "InvalidOperationException"
+        },
+        {
+          "hresult": -2146233078,
+          "exception": "SecurityException"
+        },
+        {
+          "hresult": -2146233076,
+          "exception": "SerializationException"
+        },
+        {
+          "hresult": -2146233075,
+          "exception": "VerificationException"
+        },
+        {
+          "hresult": -2146233072,
+          "exception": "MethodAccessException"
+        },
+        {
+          "hresult": -2146233071,
+          "exception": "MissingFieldException"
+        },
+        {
+          "hresult": -2146233070,
+          "exception": "MissingMemberException"
+        },
+        {
+          "hresult": -2146233069,
+          "exception": "MissingMethodException"
+        },
+        {
+          "hresult": -2146233068,
+          "exception": "MulticastNotSupportedException"
+        },
+        {
+          "hresult": -2146233067,
+          "exception": "NotSupportedException"
+        },
+        {
+          "hresult": -2146233066,
+          "exception": "OverflowException"
+        },
+        {
+          "hresult": -2146233065,
+          "exception": "RankException"
+        },
+        {
+          "hresult": -2146233064,
+          "exception": "SynchronizationLockException"
+        },
+        {
+          "hresult": -2146233063,
+          "exception": "ThreadInterruptedException"
+        },
+        {
+          "hresult": -2146233062,
+          "exception": "MemberAccessException"
+        },
+        {
+          "hresult": -2146233056,
+          "exception": "ThreadStateException"
+        },
+        {
+          "hresult": -2146233054,
+          "exception": "TypeLoadException"
+        },
+        {
+          "hresult": -2146233053,
+          "exception": "EntryPointNotFoundException"
+        },
+        {
+          "hresult": -2146233052,
+          "exception": "DllNotFoundException"
+        },
+        {
+          "hresult": -2146233051,
+          "exception": "ThreadStartException"
+        },
+        {
+          "hresult": -2146233049,
+          "exception": "InvalidComObjectException"
+        },
+        {
+          "hresult": -2146233048,
+          "exception": "NotFiniteNumberException"
+        },
+        {
+          "hresult": -2146233047,
+          "exception": "DuplicateWaitObjectException"
+        },
+        {
+          "hresult": -2146233040,
+          "exception": "ThreadAbortException"
+        },
+        {
+          "hresult": -2146233039,
+          "exception": "InvalidOleVariantTypeException"
+        },
+        {
+          "hresult": -2146233038,
+          "exception": "MissingManifestResourceException"
+        },
+        {
+          "hresult": -2146233037,
+          "exception": "SafeArrayTypeMismatchException"
+        },
+        {
+          "hresult": -2146233036,
+          "exception": "TypeInitializationException"
+        },
+        {
+          "hresult": -2146233035,
+          "exception": "MarshalDirectiveException"
+        },
+        {
+          "hresult": -2146233033,
+          "exception": "FormatException"
+        },
+        {
+          "hresult": -2146233032,
+          "exception": "SafeArrayRankMismatchException"
+        },
+        {
+          "hresult": -2146233031,
+          "exception": "PlatformNotSupportedException"
+        },
+        {
+          "hresult": -2146233030,
+          "exception": "InvalidProgramException"
+        },
+        {
+          "hresult": -2146233029,
+          "exception": "OperationCanceledException"
+        },
+        {
+          "hresult": -2146233026,
+          "exception": "MissingMethodException"
+        },
+        {
+          "hresult": -2146233023,
+          "exception": "DataMisalignedException"
+        },
+        {
+          "hresult": -2146233022,
+          "exception": "ContractException"
+        },
+        {
+          "hresult": -2146233021,
+          "exception": "TypeAccessException"
+        },
+        {
+          "hresult": -2146232968,
+          "exception": "InsufficientExecutionStackException"
+        },
+        {
+          "hresult": -2146232832,
+          "exception": "ApplicationException"
+        },
+        {
+          "hresult": -2146232831,
+          "exception": "InvalidFilterCriteriaException"
+        },
+        {
+          "hresult": -2146232830,
+          "exception": "MissingMethodException"
+        },
+        {
+          "hresult": -2146232829,
+          "exception": "TargetException"
+        },
+        {
+          "hresult": -2146232828,
+          "exception": "MissingMethodException"
+        },
+        {
+          "hresult": -2146232827,
+          "exception": "CustomAttributeFormatException"
+        },
+        {
+          "hresult": -2146232800,
+          "exception": "IOException"
+        },
+        {
+          "hresult": -2146232799,
+          "exception": "FileLoadException"
+        },
+        {
+          "hresult": -2146232798,
+          "exception": "ObjectDisposedException"
+        }
+      ],
+      "successes": [
+        {
+          "hresult": 0,
+          "exception": null
+        },
+        {
+          "hresult": 1,
+          "exception": null
+        },
+        {
+          "hresult": 2147483647,
+          "exception": null
+        }
+      ]
+    },
+    "serverPaths": [
+      {
+        "value": "C:\\Windows\\System32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": true
+      },
+      {
+        "value": "c:\\windows\\system32\\vssrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": true
+      },
+      {
+        "value": "\"C:\\Windows\\System32\\VSSrv.exe\"",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": true
+      },
+      {
+        "value": "\"C:\\Windows\\System32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Windows\\System32\\VSSrv.exe\"",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Windows\\System32\\VSSrv.exe -Embedding",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "\"C:\\Windows\\System32\\VSSrv.exe\" -Embedding",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "%SystemRoot%\\System32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Windows\\System32\\..\\System32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Windows\\System32\\VSSrv.exe,1",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "\"\"",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "\"C:\\WINDOWS\\SYSTEM32\\VSSRV.EXE\"",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": true
+      },
+      {
+        "value": " C:\\Windows\\System32\\VSSrv.exe",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      }
+    ]
+  }
+}

@@ -12,6 +12,7 @@ use super::super::admission::windows::{Source, component_path, open_verified_com
 use super::super::wire;
 use super::client::{Child, Factory, TERMINATION};
 use super::command::{Command, Vendor};
+use super::legacy::windows::WindowsBackend;
 use super::{COMMAND_SWITCH, MAXIMUM_LINE, pipe_name, system_effects};
 use crate::driver_trust::{
     package::{Machine as _, Registry},
@@ -309,7 +310,15 @@ pub(crate) fn entry(pipe: &str, parent: u32) -> u8 {
     let mut input = BufReader::new(channel);
     let mut output = writer;
     let source = Source;
-    let mut command = Command::new(&source, NativeClient::load, system_effects_disabled);
+    // This thread never enters a single-threaded apartment, so the legacy
+    // adapter's multithreaded apartment is its own, as managed's pool thread
+    // is.
+    let mut command = Command::new(
+        &source,
+        NativeClient::load,
+        system_effects_disabled,
+        WindowsBackend,
+    );
     match command.run(&mut input, &mut output) {
         Ok(()) => 0,
         Err(_) => 1,
