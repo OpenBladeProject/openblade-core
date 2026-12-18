@@ -46,20 +46,49 @@ public sealed class SynapseDefaultFnLayerTests
     }
 
     [Fact]
-    public void EveryAdmittedModelHasExactlyOneFnLayerOwner()
+    public void EveryAdmittedModelHasExactlyOneFnLayerProfile()
     {
         foreach (RazerBladeModelInfo model in RazerBladeModelCatalog.All)
         {
-            bool profiled = SynapseDefaultFnLayerCatalog.All.Any(
+            Assert.Single(
+                SynapseDefaultFnLayerCatalog.All,
                 profile => profile.ModelNumber == model.ModelNumber);
-            bool separate = SynapseDefaultFnLayerCatalog.SeparatelyOwnedModels
-                .ContainsKey(model.ModelNumber);
-            Assert.True(profiled ^ separate, model.ModelNumber);
         }
+        Assert.Equal(RazerBladeModelCatalog.All.Count, SynapseDefaultFnLayerCatalog.All.Count);
+    }
+
+    [Theory]
+    [InlineData("RZ09-0581", "02E0", 736)]
+    [InlineData("RZ09-0528", "02C6", 710)]
+    public void DriverModeModelsLeaveTheirFunctionRowToDriverMode(
+        string model, string productId, int synapseProduct)
+    {
+        SynapseDefaultFnLayerProfile profile = SynapseDefaultFnLayerCatalog.Find(model)!;
+        Assert.True(profile.DriverModeOwnsFunctionRow);
+        Assert.Equal(productId, profile.UsbProductId);
+        Assert.Equal(synapseProduct, profile.SynapseProductId);
+        Assert.Equal(SynapseDefaultFnShortcuts.DriverMode, profile.Shortcuts);
+        Assert.False(profile.Allows(SynapseDefaultFnShortcuts.FunctionRow));
+        Assert.False(profile.Allows(SynapseDefaultFnShortcuts.Insert));
+        Assert.True(profile.Allows(SynapseDefaultFnShortcuts.Navigation));
+        Assert.True(profile.Allows(
+            SynapseDefaultFnShortcuts.Performance
+            | SynapseDefaultFnShortcuts.RefreshRate
+            | SynapseDefaultFnShortcuts.Touchpad));
+        Assert.Same(profile, SynapseDefaultFnLayerCatalog.FindByUsbProductId(productId.ToLowerInvariant()));
+    }
+
+    [Fact]
+    public void OnlyDriverModeModelsLeaveTheirFunctionRow()
+    {
         Assert.Equal(
-            RazerBladeModelCatalog.All.Count,
-            SynapseDefaultFnLayerCatalog.All.Count
-                + SynapseDefaultFnLayerCatalog.SeparatelyOwnedModels.Count);
+            [RazerBladeModelCatalog.Rz090528ModelNumber, RazerBladeModelCatalog.OpenBladeTargetModelNumber],
+            SynapseDefaultFnLayerCatalog.All
+                .Where(profile => profile.DriverModeOwnsFunctionRow)
+                .Select(profile => profile.ModelNumber));
+        Assert.All(
+            SynapseDefaultFnLayerCatalog.All.Where(profile => !profile.DriverModeOwnsFunctionRow),
+            profile => Assert.True(profile.Allows(SynapseDefaultFnShortcuts.FunctionRow)));
     }
 
     [Fact]
@@ -72,7 +101,12 @@ public sealed class SynapseDefaultFnLayerTests
                 candidate => candidate.ModelNumber == profile.ModelNumber);
             Assert.Equal("1532", model.UsbVendorId);
             Assert.Equal(model.UsbProductId, profile.UsbProductId);
-            Assert.True(profile.Allows(SynapseDefaultFnShortcuts.Legacy), profile.ModelNumber);
+            // Every product defines the arrow defaults; Driver mode owns the
+            // RZ09-0581 and RZ09-0528 function row instead of this layer.
+            Assert.True(profile.Allows(SynapseDefaultFnShortcuts.Navigation), profile.ModelNumber);
+            Assert.Equal(
+                !profile.DriverModeOwnsFunctionRow,
+                profile.Allows(SynapseDefaultFnShortcuts.FunctionRow));
         }
         Assert.Equal(
             SynapseDefaultFnLayerCatalog.All.Count,
@@ -102,8 +136,9 @@ public sealed class SynapseDefaultFnLayerTests
     public void FindUsesTheCatalogModelNormalizationAndExcludesSeparateOwners()
     {
         Assert.Equal("RZ09-0483", SynapseDefaultFnLayerCatalog.Find(" rz09-0483x4 ")?.ModelNumber);
-        Assert.Null(SynapseDefaultFnLayerCatalog.Find(RazerBladeModelCatalog.OpenBladeTargetModelNumber));
-        Assert.Null(SynapseDefaultFnLayerCatalog.Find(RazerBladeModelCatalog.Rz090528ModelNumber));
+        Assert.Equal(
+            RazerBladeModelCatalog.OpenBladeTargetModelNumber,
+            SynapseDefaultFnLayerCatalog.Find(RazerBladeModelCatalog.OpenBladeTargetModelNumber)?.ModelNumber);
         Assert.Null(SynapseDefaultFnLayerCatalog.Find("RZ09-9999"));
         Assert.Null(SynapseDefaultFnLayerCatalog.Find(null));
     }
@@ -150,13 +185,15 @@ public sealed class SynapseDefaultFnLayerTests
     }
 
     [Fact]
-    public void ProfiledUsbProductIdsExcludeSeparatelyOwnedKeyboards()
+    public void ProfiledUsbProductIdsCoverEveryLaptopKeyboard()
     {
         Assert.True(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("029F"));
         Assert.True(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02a0"));
-        Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02E0"));
-        Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02C6"));
+        Assert.True(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02E0"));
+        Assert.True(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("02C6"));
+        Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId("0F43"));
         Assert.False(SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId(null));
+        Assert.Null(SynapseDefaultFnLayerCatalog.FindByUsbProductId(null));
     }
 
     [Fact]
@@ -192,12 +229,10 @@ public sealed class SynapseDefaultFnLayerTests
     {
         bool functionPressed = false;
         bool dedicatedPressed = false;
-        bool functionPPressed = false;
         Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0x0A, 0xD3, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out _));
         Assert.True(functionPressed);
     }

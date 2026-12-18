@@ -5,6 +5,11 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- Default Fn shortcuts such as Fn+P now act instead of only swallowing the key, including on Blade laptops with Intel processors, where built-in hotkey devices had turned them off. On the Blade 16 (2026, RZ09-0581) and Blade 16 (2025, RZ09-0528), Fn+P no longer also types P, and Fn+R, Fn+T and Fn+arrows now work. With another keyboard connected, Fn+P, Fn+R and Fn+T also type their letter; experimental, physical validation is pending. ([#1080](https://github.com/OpenBladeProject/openblade-core/pull/1080))
+- With Windows hook function-row handling on the Blade 16 (2026, RZ09-0581) and Blade 16 (2025, RZ09-0528), holding F1 (mute), a play or track key, Project or Print Screen no longer repeats the action. Volume and brightness keys still ramp while held. ([#1080](https://github.com/OpenBladeProject/openblade-core/pull/1080))
+
 ## [0.85.0-nightly.123] - 2026-12-13
 
 ### Added

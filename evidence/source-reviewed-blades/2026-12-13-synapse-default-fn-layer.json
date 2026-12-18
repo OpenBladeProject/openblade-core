@@ -1649,7 +1649,7 @@
         "vid": "1532",
         "pid": "02C6"
       },
-      "decision": "Separately owned: Driver-mode function row and its own Fn+P decoder.",
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog; keyboard Driver mode keeps the function row.",
       "defaultHypershiftMappings": [
         "B=assignment:toggle",
         "T=toggle",
@@ -1676,7 +1676,12 @@
         "PAGE_DOWN=disabled",
         "DKM_D2=key:KEY_APPLICATION"
       ],
-      "openBladeShortcutGroups": [],
+      "openBladeShortcutGroups": [
+        "Navigation (arrows)",
+        "Performance",
+        "RefreshRate",
+        "Touchpad"
+      ],
       "notImplementedAssignments": [
         "PAGE_UP (disabled)",
         "PAGE_DOWN (disabled)",
@@ -1822,7 +1827,7 @@
         "vid": "1532",
         "pid": "02E0"
       },
-      "decision": "Separately owned: Driver-mode function row and its own Fn+P decoder.",
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog; keyboard Driver mode keeps the function row.",
       "defaultHypershiftMappings": [
         "B=assignment:toggle",
         "T=toggle",
@@ -1849,7 +1854,12 @@
         "PAGE_DOWN=disabled",
         "DKM_D2=key:KEY_APPLICATION"
       ],
-      "openBladeShortcutGroups": [],
+      "openBladeShortcutGroups": [
+        "Navigation (arrows)",
+        "Performance",
+        "RefreshRate",
+        "Touchpad"
+      ],
       "notImplementedAssignments": [
         "PAGE_UP (disabled)",
         "PAGE_DOWN (disabled)",

@@ -38,6 +38,7 @@ while the set contains `0x0A` or `0x0B`.
 | 694–696 | RZ09-0508, -0510, -0509 | Yes | Yes | Fn+B |
 | 709 | RZ09-0530 | Yes | Yes | Fn+B, Fn+Left Shift, Fn+Copilot, Fn+Page Up/Down |
 | 711 | RZ09-0529 | Yes | No | Fn+B, Fn+V, Fn+Copilot, Fn+Page Up/Down |
+| 710, 736 | RZ09-0528, RZ09-0581 | Yes | No | Fn+B, Fn+Left Shift, Fn+Copilot, Fn+Page Up/Down |
 
 Fn+P selects the next performance mode, Fn+R the next fixed refresh rate, and
 Fn+T toggles the touchpad. On products 709 and 711, Synapse also maps
@@ -46,9 +47,13 @@ product does not assign, and the assignments OpenBlade does not implement,
 pass through unchanged. Under architecture
 rule 9 the unimplemented toggles stay recorded here and in the evidence file.
 
-Products 710 (RZ09-0528) and 736 (RZ09-0581) define the same report, factory
-and 709-style assignments, but keyboard Driver mode owns their function row and their own Fn+P
-decoder does not suppress keys. They use the shared report decoder only.
+Products 710 (RZ09-0528) and 736 (RZ09-0581) define the same report and
+factory, and the arrows, Fn+P, Fn+R and Fn+T, without Fn+Delete. Keyboard Driver
+mode owns their function row, so their profiles leave Fn+F1–F12 to the
+function-row backend, and the layer acts only while Driver mode is confirmed.
+Their report 4 also still feeds their own M-key, Gaming Mode, microphone and
+performance-button decoders. On the RZ09-0581 the report arrives on the
+16-byte Generic Desktop collection `MI_01&COL04`, its only report-4 collection.
 
 ## Runtime
 
@@ -62,9 +67,30 @@ a second collection makes Fn unknown until reset.
 
 Everything else follows the existing Blade 18 path described in
 [Runtime admission and verification](blade18-fn-decoder.md#runtime-admission-and-verification):
-local session, exclusive built-in keyboard, hook and Raw Input correlation,
+local session, exclusive built-in keyboard checked before each suppressed
+edge, hook-confirmed actions (a blocked edge never reaches Raw Input),
 cancellation on loss of admission, and the existing typed executors. The Fn
 action executor rechecks that the verified model's profile assigns the action.
+
+### Built-in platform devices
+
+Windows lists some platform hardware as keyboards, such as the Intel HID event
+filter (`INTC816` on the RZ09-0581) and the Windows button converter it feeds
+(`ConvertedDevice`). They report system buttons, not typed keys. A
+keyboard-type Raw Input device does not count as another keyboard when it is a
+HID collection whose first transport ancestor, skipping HID and
+`ButtonConverter` nodes, is an ACPI device. USB, Bluetooth, PS/2,
+root-enumerated and software keyboards still count, and an unreadable ancestry
+counts as unknown, which pauses suppression.
+
+### Another keyboard present
+
+With another keyboard present, the hook cannot tell which keyboard pressed a
+key, so the layer lets every key through. Fn+P, Fn+R and Fn+T still act once
+per new press when the Raw Input packet comes from the verified laptop keyboard
+while its Fn snapshot is held, so the letter is typed as well. F-row, arrow and
+Delete shortcuts pass through without an action, so they never produce both the
+key and its shortcut. The diagnostic stage is `PassThroughRawInputConfirmed`.
 
 ## Remaining tests
 
@@ -72,4 +98,6 @@ Physical validation is pending on every model. It must establish that report 4
 arrives through the registered Generic Desktop or Consumer collections without
 Synapse, that Fn reports precede ordinary key events, and that firmware does
 not perform the same F-row action itself. If report 4 never arrives, Fn stays
-unknown and keys pass through.
+unknown and keys pass through. On the RZ09-0581 and RZ09-0528 it must also
+establish that Fn+P is no longer typed, and that firmware does not already
+translate Fn+arrows in Driver mode.

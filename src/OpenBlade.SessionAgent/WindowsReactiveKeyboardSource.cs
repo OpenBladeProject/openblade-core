@@ -98,7 +98,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private readonly Action<Blade18FnDiagnostic> reportBlade18FnDiagnostic;
     private readonly SynapseFnLayerInputState blade18Fn = new();
     private readonly Blade18DefaultFnInputState blade18Keyboard = new();
-    private readonly Blade18FnHookCorrelation blade18Correlation = new();
     private readonly HashSet<(uint ScanCode, bool Extended)> blade18ConfirmedPresses = [];
     private readonly Action resetFunctionRowInput;
     private readonly Action<ushort, ushort>? observeKeyboardInput;
@@ -109,7 +108,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private readonly SpecialKeyKeyboardSuppressionState specialKeyKeyboardInput = new();
     private readonly GamingModeKeyBlockState gamingModeKeyBlockState = new();
     private readonly LowLevelKeyboardHookHealthTracker hookHealth = new();
-    private readonly Rz090528FunctionPInputState rz090528FunctionPInput = new();
     private readonly string windowClassName = $"OpenBlade.Reactive.{Guid.NewGuid():N}";
     private readonly TaskCompletionSource initialization =
         new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -125,7 +123,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private bool performanceFunctionKeyPressed;
     private readonly FunctionKeyObservation functionKeyObservation = new();
     private bool dedicatedPerformanceButtonPressed;
-    private bool functionPPressed;
     private bool defaultGamingModePressed;
     private bool defaultMicrophoneMutePressed;
     private readonly bool[] specialKeyPressed = new bool[5];
@@ -250,7 +247,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     public void ResetFunctionPInput()
     {
         ResetFunctionKeyKnowledge(functionKeyObservation, blade18Fn);
-        rz090528FunctionPInput.RequestReset();
         Interlocked.Exchange(ref blade18ResetRequested, 1);
     }
 
@@ -273,8 +269,12 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             blade18Fn.Reset();
             CancelBlade18Input();
         }
-        bool admitted = readDefaultFnLayerProfile() is not null
-            && isBlade18FnInputAdmitted();
+        // On Driver-mode models the firmware handles Fn itself in Normal mode,
+        // so the layer acts only while confirmed Driver mode hands Fn to the host.
+        bool admitted = readDefaultFnLayerProfile() is { } profile
+            && isBlade18FnInputAdmitted()
+            && (!profile.DriverModeOwnsFunctionRow
+                || readDriverModeObservation().AllowsFunctionRowInterception);
         if (!admitted)
         {
             blade18Fn.Invalidate();
@@ -286,7 +286,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private void CancelBlade18Input()
     {
         blade18Keyboard.Cancel();
-        blade18Correlation.Clear();
         if (blade18ConfirmedPresses.Count > 0)
         {
             blade18ConfirmedPresses.Clear();
@@ -354,11 +353,45 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             ReportBlade18FnDiagnostic(
                 reportDiagnostic,
                 new(
-                    Blade18FnDiagnosticStage.HookRawInputConfirmed,
+                    Blade18FnDiagnosticStage.HookConfirmed,
                     shortcut,
                     input.Phase));
         }
         route(input, extended);
+    }
+
+    /// <summary>
+    /// Fn+P, Fn+R and Fn+T still act when the hook let the key through, for
+    /// example because another keyboard makes suppression ambiguous. The Raw
+    /// Input packet itself proves the press came from the verified laptop
+    /// keyboard. Other Fn-layer keys pass through without an action, so they
+    /// never produce both the key and its shortcut.
+    /// </summary>
+    internal static bool TryCreatePassThroughFnShortcut(
+        Blade18DefaultFnAction action,
+        SynapseFnLayerDevice device,
+        bool admitted,
+        bool functionHeld,
+        out Blade18FnShortcut shortcut) =>
+        TryGetBlade18FnShortcut(action, out shortcut)
+        && admitted
+        && functionHeld
+        && device.Profile is { } profile
+        && profile.Allows(Blade18FnActionExecutor.ToLayerShortcut(shortcut));
+
+    private void PublishPassThroughFnShortcut(Blade18FnShortcut shortcut)
+    {
+        ReportBlade18FnDiagnostic(
+            reportBlade18FnDiagnostic,
+            new(Blade18FnDiagnosticStage.PassThroughRawInputConfirmed, shortcut, FunctionRowInputPhase.Down));
+        if (shortcut == Blade18FnShortcut.Performance)
+        {
+            publishPerformanceShortcut(PerformanceShortcutSource.FunctionP);
+        }
+        else
+        {
+            publishBlade18FnShortcut?.Invoke(shortcut);
+        }
     }
 
     internal static bool TryGetBlade18FnShortcut(
@@ -640,7 +673,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
             catch (Exception exception)
             {
-                source.rz090528FunctionPInput.Reset();
                 source.ResetFunctionPInput();
                 // A failed packet may have hidden an Fn transition.
                 source.functionKeyObservation.Invalidate();
@@ -656,7 +688,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             // and driver restarts. Never retain an identity decision for a
             // handle after Windows reports either arrival or removal.
             changedSource.inputDevices.TryRemove(messageParameter, out _);
-            changedSource.rz090528FunctionPInput.Reset();
             changedSource.ResetFunctionPInput();
             changedSource.CancelBlade18InputForTopology();
         }
@@ -746,17 +777,35 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                         && Blade18DefaultFnInputState.ProfileAssigns(
                             owner.readDefaultFnLayerProfile(), input.ScanCode, extendedKey),
                     owner.HasExclusiveDefaultFnLayerKeyboard,
-                    owner.CancelBlade18InputForTopology,
+                    owner.CancelBlade18InputForSharedKeyboard,
                     out Blade18DefaultFnInputEvent? blade18Event);
                 Volatile.Write(ref owner.blade18FunctionRowHeld,
                     owner.blade18Keyboard.HasActiveFunctionRowKeys ? 1 : 0);
                 if (blade18Suppressed)
                 {
-                    if (!owner.blade18Correlation.Record(
-                        input.ScanCode, (input.Flags & 0x01) != 0,
-                        keyDown, input.Time, blade18Event))
+                    // Windows sends no Raw Input packet for an edge a
+                    // low-level hook blocks, so the hook edge is the only
+                    // confirmation there will be. The fresh exclusive-keyboard
+                    // check made before suppressing it ties it to the laptop.
+                    if (blade18Event is { } confirmed)
                     {
-                        owner.CancelBlade18Input();
+                        try
+                        {
+                            EmitAndRouteConfirmedBlade18Shortcut(
+                                confirmed,
+                                extendedKey,
+                                owner.reportBlade18FnDiagnostic,
+                                owner.ConfirmBlade18Input);
+                        }
+                        catch (Exception exception)
+                        {
+                            // An exception must not unwind out of the hook.
+                            // Drop the press's action; the key stays swallowed.
+                            owner.CancelBlade18Input();
+                            Trace.TraceError(
+                                "Default Fn layer action routing failed: {0}",
+                                exception.GetType().Name);
+                        }
                     }
                     return 1;
                 }
@@ -834,6 +883,15 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     private void CancelBlade18InputForTopology()
     {
         blade18Fn.Invalidate();
+        CancelBlade18InputForSharedKeyboard();
+    }
+
+    /// <summary>
+    /// Another keyboard makes hook suppression ambiguous, but not the laptop's
+    /// own Fn snapshot, which still identifies Raw Input Fn shortcuts.
+    /// </summary>
+    private void CancelBlade18InputForSharedKeyboard()
+    {
         blade18Keyboard.PassThroughAllPresses();
         CancelBlade18Input();
     }
@@ -844,20 +902,53 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         return profile is not null && HasExclusiveBlade18Keyboard(
             IsLocalInputSession(),
             GetRawInputDeviceList,
-            handle => TryResolveInputIdentity(handle) is { } identity
-                ? identity.IsDefaultFnLayerDevice(profile)
-                : null,
+            handle => ClassifyTopologyKeyboard(handle, profile),
             static reason => Trace.TraceInformation("Default Fn layer interception paused: {0}", reason));
     }
 
-    /// <param name="isLaptopKeyboard">
-    /// True for the verified model's exact keyboard, false for any other
-    /// device, and null when the identity could not be read.
+    private static KeyboardTopologyRole? ClassifyTopologyKeyboard(
+        nint handle,
+        SynapseDefaultFnLayerProfile profile)
+    {
+        if (TryReadInputDeviceName(handle) is not { } name)
+        {
+            return null;
+        }
+        if (InputDeviceIdentity.FromPath(name).IsDefaultFnLayerDevice(profile))
+        {
+            return KeyboardTopologyRole.LaptopKeyboard;
+        }
+        return PlatformKeyboardDevice.IsPlatformDevice(name) switch
+        {
+            true => KeyboardTopologyRole.PlatformDevice,
+            false => KeyboardTopologyRole.Other,
+            null => null,
+        };
+    }
+
+    internal enum KeyboardTopologyRole
+    {
+        /// <summary>The verified model's exact laptop keyboard.</summary>
+        LaptopKeyboard,
+
+        /// <summary>
+        /// A built-in ACPI platform button collection, such as the Intel HID
+        /// event filter. It cannot be a second keyboard someone types on.
+        /// </summary>
+        PlatformDevice,
+
+        /// <summary>Any other keyboard, including USB, Bluetooth and software keyboards.</summary>
+        Other,
+    }
+
+    /// <param name="classifyKeyboard">
+    /// The role of a keyboard-type Raw Input device, or null when its identity
+    /// or ancestry could not be read.
     /// </param>
     internal static bool HasExclusiveBlade18Keyboard(
         bool localSession,
         RawInputDeviceListReader readDevices,
-        Func<nint, bool?> isLaptopKeyboard,
+        Func<nint, KeyboardTopologyRole?> classifyKeyboard,
         Action<string>? reportUnavailable = null)
     {
         // RDP devices are omitted from GetRawInputDeviceList, so a confirmed
@@ -892,10 +983,16 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             {
                 continue;
             }
-            if (device.Device == 0
-                || isLaptopKeyboard(device.Device) != true)
+            KeyboardTopologyRole? role = device.Device == 0 ? null : classifyKeyboard(device.Device);
+            if (role == KeyboardTopologyRole.PlatformDevice)
             {
-                reportUnavailable?.Invoke("Another keyboard is present or a keyboard identity could not be verified.");
+                continue;
+            }
+            if (role != KeyboardTopologyRole.LaptopKeyboard)
+            {
+                reportUnavailable?.Invoke(role is null
+                    ? "A keyboard identity could not be verified."
+                    : "Another keyboard is present.");
                 return false;
             }
             foundKeyboard = true;
@@ -963,9 +1060,12 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         _ = TryGetInputIdentity(header.Device, out InputDeviceIdentity identity);
         RazerBladeInputDeviceKind deviceKind = identity.Kind;
         SynapseDefaultFnLayerProfile? fnProfile = readDefaultFnLayerProfile();
+        SynapseDefaultFnLayerProfile? keyboardProfile =
+            SynapseDefaultFnLayerCatalog.FindByUsbProductId(identity.RazerProductId);
         var fnLayerDevice = new SynapseFnLayerDevice(
             identity.IsDefaultFnLayerDevice(fnProfile) ? fnProfile : null,
-            SynapseDefaultFnLayerCatalog.IsProfiledUsbProductId(identity.RazerProductId));
+            keyboardProfile is not null,
+            keyboardProfile?.DriverModeOwnsFunctionRow == true);
         bool targetDevice = deviceKind != RazerBladeInputDeviceKind.Unsupported || fnLayerDevice.Matches;
         // Every keyboard packet must consume its exact hook observation. If
         // non-target keyboards left observations behind, an identical target
@@ -1077,51 +1177,14 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             nint.Add(buffer, checked((int)headerSize)));
         bool keyDown = (keyboard.Flags & RawKeyboardBreakFlag) == 0;
 
-        if (rz090528FunctionPInput.TryCreateTrigger(
-                deviceKind,
-                keyboard.MakeCode,
-                keyboard.Flags,
-                keyboard.VirtualKey,
-                IsRz090528FunctionPAdmitted()))
-        {
-            publishPerformanceShortcut(PerformanceShortcutSource.FunctionP);
-        }
-
         bool observedByHook = hookHealth.Consume(
             keyboard.MakeCode,
             keyDown,
             messageTime);
         bool extended = (keyboard.Flags & 0x02) != 0;
         bool blade18Admitted = ReadBlade18Admission();
-        bool correlated = blade18Correlation.TryConsume(
-            keyboard.MakeCode, extended, keyDown, messageTime,
-            out Blade18DefaultFnInputEvent? blade18Event);
-        if (correlated && !HasExclusiveDefaultFnLayerKeyboard())
-        {
-            CancelBlade18InputForTopology();
-            blade18Admitted = false;
-        }
-        if (correlated)
-        {
-            if (fnLayerDevice.Matches && blade18Admitted)
-            {
-                if (blade18Event is { } confirmed)
-                {
-                    EmitAndRouteConfirmedBlade18Shortcut(
-                        confirmed,
-                        extended,
-                        reportBlade18FnDiagnostic,
-                        ConfirmBlade18Input);
-                }
-            }
-            else
-            {
-                // A hook has no keyboard identity. Never execute its tentative
-                // action until the matching Raw Input packet confirms it.
-                CancelBlade18Input();
-            }
-        }
-        else if (!observedByHook
+        // Suppressed hook edges produce no packet here; the hook routes them.
+        if (!observedByHook
             && fnLayerDevice.Matches
             && ReconcileBlade18PassedThroughEdge(
                 blade18Keyboard, keyboard.MakeCode, extended, keyDown, readFunctionRowBackend(),
@@ -1139,6 +1202,24 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             {
                 ReinstallKeyboardHook();
             }
+        }
+        // Check the packet's keyboard and admission before taking the hook's
+        // pass-through decision, so another keyboard's packet with the same
+        // scan code cannot use it up.
+        if (keyDown
+            && fnLayerDevice.Profile is not null
+            && blade18Admitted
+            && blade18Fn.FunctionHeld
+            && blade18Keyboard.TryTakeFreshPassThrough(
+                keyboard.MakeCode, extended, out Blade18DefaultFnAction passedAction)
+            && TryCreatePassThroughFnShortcut(
+                passedAction,
+                fnLayerDevice,
+                blade18Admitted,
+                blade18Fn.FunctionHeld,
+                out Blade18FnShortcut passedShortcut))
+        {
+            PublishPassThroughFnShortcut(passedShortcut);
         }
         Volatile.Write(ref blade18FunctionRowHeld, blade18Keyboard.HasActiveFunctionRowKeys ? 1 : 0);
         FunctionRowHookRecoveryResult recovery =
@@ -1159,16 +1240,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
 
             ReinstallKeyboardHook();
-        }
-        if (deviceKind == RazerBladeInputDeviceKind.Rz09_0581
-            && Rz09_0581PerformanceShortcutRawHidInput.TryCreateFunctionPTrigger(
-            keyboard.MakeCode,
-            keyboard.Flags,
-            performanceFunctionKeyPressed,
-            ref functionPPressed,
-            out PerformanceShortcutSource shortcut))
-        {
-            publishPerformanceShortcut(shortcut);
         }
         if (SpecialKeyRawKeyboardState.TryCreateTrigger(
                 deviceKind,
@@ -1271,7 +1342,11 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                 blade18Fn.Invalidate();
                 CancelBlade18Input();
             }
-            return;
+            if (!fnLayerDevice.SharesReportWithModelDecoders)
+            {
+                return;
+            }
+            blade18 = false;
         }
         // Copy the whole Razer-key snapshot: Synapse scans every slot.
         Span<byte> report = stackalloc byte[SynapseRazerKeyReport.MaximumLength];
@@ -1290,7 +1365,8 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             {
                 // A profiled model's keyboard: its report 4 belongs to the
                 // shared default Fn layer, never to another model's
-                // special-key or performance decoder below.
+                // special-key or performance decoder below. Driver-mode
+                // models also feed the same report to their own decoders.
                 ObserveBlade18FnReport(
                     blade18Fn,
                     fnLayerDevice,
@@ -1302,12 +1378,11 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                 {
                     CancelBlade18Input();
                 }
-                continue;
+                if (!fnLayerDevice.SharesReportWithModelDecoders)
+                {
+                    continue;
+                }
             }
-            rz090528FunctionPInput.ObserveHid(
-                deviceKind,
-                report[..inspectedBytes],
-                IsRz090528FunctionPAdmitted());
             bool specialTriggered = RazerBladeSpecialKeyRawHidInput.TryCreateTrigger(
                 deviceKind,
                 report[..inspectedBytes],
@@ -1335,8 +1410,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             }
             if (deviceKind == RazerBladeInputDeviceKind.Rz09_0528)
             {
-                // PID 02C6 Fn+P is handled by its composite HID/keyboard
-                // state above. Its M4 packet must not reach the 02E0 decoder.
+                // PID 02C6's M4 packet must not reach the 02E0 decoders.
                 continue;
             }
             if (Rz09_0581DefaultLaptopKeyRawHidInput.TryCreateTrigger(
@@ -1351,7 +1425,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
                 report[..inspectedBytes],
                 ref performanceFunctionKeyPressed,
                 ref dedicatedPerformanceButtonPressed,
-                ref functionPPressed,
                 out PerformanceShortcutSource shortcut))
             {
                 publishPerformanceShortcut(shortcut);
@@ -1362,10 +1435,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             // the firmware overlay with an incorrect host-rendered frame.
         }
     }
-
-    private bool IsRz090528FunctionPAdmitted() =>
-        readVerifiedInputDeviceKind() == RazerBladeInputDeviceKind.Rz09_0528
-        && readDriverModeObservation().AllowsFunctionRowInterception;
 
     internal static bool ShouldOverrideSpecialKey(
         RazerBladeInputDeviceKind deviceKind,
@@ -1399,7 +1468,6 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             throw;
         }
         hookHealth.Clear();
-        blade18Correlation.Clear();
         Trace.TraceWarning(
             "OpenBlade restored a missing function-row keyboard hook from target-device Raw Input.");
     }
@@ -1461,6 +1529,19 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             return InputDeviceIdentity.Unknown;
         }
 
+        string? name = TryReadInputDeviceName(deviceHandle, out bool oversized);
+        return oversized
+            ? InputDeviceIdentity.Unknown
+            : name is null ? null : InputDeviceIdentity.FromPath(name);
+    }
+
+    /// <summary>Reads the device's Raw Input interface path, or null on failure.</summary>
+    private static string? TryReadInputDeviceName(nint deviceHandle) =>
+        deviceHandle == 0 ? null : TryReadInputDeviceName(deviceHandle, out _);
+
+    private static string? TryReadInputDeviceName(nint deviceHandle, out bool oversized)
+    {
+        oversized = false;
         uint characterCount = 0;
         uint sizingResult = GetRawInputDeviceInfo(
             deviceHandle,
@@ -1473,7 +1554,8 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
         }
         if (characterCount > 4096)
         {
-            return InputDeviceIdentity.Unknown;
+            oversized = true;
+            return null;
         }
 
         var name = new StringBuilder(checked((int)characterCount));
@@ -1482,9 +1564,7 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
             RawInputDeviceName,
             name,
             ref characterCount);
-        return result == uint.MaxValue
-            ? null
-            : InputDeviceIdentity.FromPath(name.ToString());
+        return result == uint.MaxValue ? null : name.ToString();
     }
 
     /// <param name="Kind">The model-specific lighting and input classification.</param>
