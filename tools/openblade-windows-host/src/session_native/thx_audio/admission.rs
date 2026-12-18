@@ -15,6 +15,13 @@ pub(super) mod windows;
 
 use super::wire::Availability;
 
+/// .NET `OrdinalIgnoreCase` for the identifiers compared here: the shared
+/// comparer over managed's recorded case table. It maps one character to
+/// one and keeps managed's exclusions, so neither a full case mapping (sharp
+/// s to `SS`) nor a non-ASCII letter whose upper case is ASCII (dotless i,
+/// long s, Kelvin sign) matches.
+pub(super) use openblade_domain::profile_set::text::same_ordinal_ignoring_case as eq_ci;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Backend {
     V4,
@@ -212,17 +219,9 @@ pub(super) fn matches_codec<'a>(
     })
 }
 
-/// .NET `OrdinalIgnoreCase` for the identifiers compared here.
-pub(super) fn eq_ci(left: &str, right: &str) -> bool {
-    left.len() == right.len()
-        && left
-            .chars()
-            .zip(right.chars())
-            .all(|(a, b)| a == b || simple_upper(a) == simple_upper(b))
-}
-
-/// The one-to-one upper-case mapping `ToUpperInvariant` and
-/// `OrdinalIgnoreCase` use; a character without one stays itself.
+/// The one-to-one upper-case mapping of `ToUpperInvariant`; a character
+/// without one stays itself. It is not `OrdinalIgnoreCase`'s, which keeps
+/// a dotless i or a long s apart from its ASCII upper case.
 pub(super) fn simple_upper(character: char) -> char {
     let mut upper = character.to_uppercase();
     match (upper.next(), upper.next()) {

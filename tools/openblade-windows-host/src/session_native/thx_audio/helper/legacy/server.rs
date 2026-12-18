@@ -3,8 +3,10 @@
 //! server and its running service, checked before and after each
 //! activation. Values are compared unexpanded and without case; any
 //! redirection, per-user override, activation override or other server
-//! fails closed. Text compares as .NET `OrdinalIgnoreCase` does, one
-//! character to one, so no full case mapping (sharp s to `SS`) matches.
+//! fails closed. Text compares as .NET `OrdinalIgnoreCase` does, through
+//! managed's recorded case table: one character to one, so neither a full
+//! case mapping (sharp s to `SS`) nor a dotless i or long s for its ASCII
+//! upper case matches.
 use super::super::super::admission::eq_ci;
 use crate::driver_trust::{package::Registry, paths};
 

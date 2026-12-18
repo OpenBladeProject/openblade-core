@@ -618,8 +618,28 @@ fn identifiers_compare_like_ordinal_ignore_case() {
         [CODEC.to_ascii_lowercase().as_str()]
     ));
     assert!(!matches_codec(&PROFILES[2], [CODEC]));
-    assert!(eq_ci("straße", "STRAßE"));
-    assert!(!eq_ci("a", "ab"));
+    // A dotless i compares as itself, not as the `I` it upper-cases to.
+    assert!(!matches_codec(
+        &PROFILES[1],
+        [CODEC.replacen('I', "\u{131}", 1).as_str()]
+    ));
+}
+
+#[test]
+fn text_compares_as_managed_s_recorded_ordinal_ignore_case() {
+    const VECTORS: &str = include_str!("../../../../tests/data/thx-helper-legacy-vectors.json");
+    let vectors: serde_json::Value = serde_json::from_str(VECTORS).unwrap();
+    let rows = vectors["ordinalIgnoreCase"].as_array().unwrap();
+    assert!(rows.len() > 20, "{} rows", rows.len());
+    for row in rows {
+        let (left, right) = (
+            row["left"].as_str().unwrap(),
+            row["right"].as_str().unwrap(),
+        );
+        let equal = row["equal"].as_bool().unwrap();
+        assert_eq!(eq_ci(left, right), equal, "{row}");
+        assert_eq!(eq_ci(right, left), equal, "{row}");
+    }
 }
 
 #[test]

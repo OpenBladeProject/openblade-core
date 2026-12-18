@@ -479,7 +479,11 @@ Each vector file is recorded from the real managed code under
   the adapter's class, interface, AppID and type library IDs, the
   activation context, the COM slot of every interface method, the
   registered APO key, `SetSpatial`'s arguments over a recording interface,
-  and the exception a successful activation without an object raises.
+  and the exception a successful activation without an object raises. Its
+  `ordinalIgnoreCase` section records `string.Equals` with
+  `OrdinalIgnoreCase` over text shaped like what the legacy checks and V4
+  admission compare, including a dotless i or long s, which managed keeps
+  apart from its ASCII upper case; admission's comparer replays it.
 - `thx-helper-client-vectors.json` (`ThxAudioHelperClientNativeVectorTests`):
   20 cases through the real `ThxAudioHelperProcessClient` over scripted
   children (100 ms read and 150 ms write bounds), recording every result and

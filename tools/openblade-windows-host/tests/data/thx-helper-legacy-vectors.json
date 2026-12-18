@@ -1,5 +1,5 @@
 {
-  "comment": "Recorded by ThxAudioHelperLegacyNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_LEGACY_VECTORS set to this directory. cases: each runs ThxAudioHelperCommand over a scripted legacy adapter. lines are the helper request lines; admissions are consumed one per admission Check (model, availability, error, mutationAllowed, stack); connects one per adapter construction (null connects, a string throws that exception type); reads one per adapter Read (an object is the state, a string throws); sets one per SetSpatial (null succeeds, a string throws); outputs one per exact default output read (a string is the endpoint ID, null none, {throws} throws). responses are the command's output lines and calls every call in order; v4 is the V4 client factory, which throws. parsers: LegacyThxAudioNativeAdapter.ParseOutputDevice, ParseBoolean, ValidateMutationResult and IsExactServerPath, and the exception type Marshal.GetExceptionForHR names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, and successes throw nothing (null). adapter: the adapter's reviewed IDs, activation context, the COM slot of each interface method, the registered APO key, SetSpatial's arguments over a recording interface, and the exception Marshal.GetObjectForIUnknown raises for no object.",
+  "comment": "Recorded by ThxAudioHelperLegacyNativeVectorTests; regenerate with OPENBLADE_REGENERATE_THX_LEGACY_VECTORS set to this directory. cases: each runs ThxAudioHelperCommand over a scripted legacy adapter. lines are the helper request lines; admissions are consumed one per admission Check (model, availability, error, mutationAllowed, stack); connects one per adapter construction (null connects, a string throws that exception type); reads one per adapter Read (an object is the state, a string throws); sets one per SetSpatial (null succeeds, a string throws); outputs one per exact default output read (a string is the endpoint ID, null none, {throws} throws). responses are the command's output lines and calls every call in order; v4 is the V4 client factory, which throws. parsers: LegacyThxAudioNativeAdapter.ParseOutputDevice, ParseBoolean, ValidateMutationResult and IsExactServerPath, and the exception type Marshal.GetExceptionForHR names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, and successes throw nothing (null). adapter: the adapter's reviewed IDs, activation context, the COM slot of each interface method, the registered APO key, SetSpatial's arguments over a recording interface, and the exception Marshal.GetObjectForIUnknown raises for no object. ordinalIgnoreCase: string.Equals with StringComparison.OrdinalIgnoreCase, which the legacy checks and V4 admission compare text with.",
   "cases": [
     {
       "case": "a speakers read verifies the output twice",
@@ -3626,6 +3626,26 @@
         "value": "C:\\Windows\\System32\\Vßrv.exe",
         "expected": "C:\\Windows\\System32\\VSSrv.exe",
         "exact": false
+      },
+      {
+        "value": "C:\\Wındows\\System32\\VSSrv.ex",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "c:\\wındows\\system32\\vssrv.ex",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "C:\\Wındowſ\\ſyſtem32\\Vſſ",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
+      },
+      {
+        "value": "\"C:\\Wındowſ\\ſyſtem32\\Vſſ\"",
+        "expected": "C:\\Windows\\System32\\VSSrv.exe",
+        "exact": false
       }
     ]
   },
@@ -3700,5 +3720,122 @@
       }
     ],
     "nullObject": "ArgumentNullException"
-  }
+  },
+  "ordinalIgnoreCase": [
+    {
+      "left": "VSSrv",
+      "right": "vssrv",
+      "equal": true
+    },
+    {
+      "left": "VSSrv",
+      "right": "Vſſ",
+      "equal": false
+    },
+    {
+      "left": "VSSrv",
+      "right": "VſSr",
+      "equal": false
+    },
+    {
+      "left": "VSSrv",
+      "right": "VſSrv",
+      "equal": false
+    },
+    {
+      "left": "VSSrv.exe",
+      "right": "Vſſrv.e",
+      "equal": false
+    },
+    {
+      "left": "LocalService",
+      "right": "LOCALSERVICE",
+      "equal": true
+    },
+    {
+      "left": "Windows",
+      "right": "Wındows",
+      "equal": false
+    },
+    {
+      "left": "S",
+      "right": "ſ",
+      "equal": false
+    },
+    {
+      "left": "I",
+      "right": "ı",
+      "equal": false
+    },
+    {
+      "left": "i",
+      "right": "İ",
+      "equal": false
+    },
+    {
+      "left": "k",
+      "right": "K",
+      "equal": false
+    },
+    {
+      "left": "STRASSE",
+      "right": "Straße",
+      "equal": false
+    },
+    {
+      "left": "STRAßE",
+      "right": "straße",
+      "equal": true
+    },
+    {
+      "left": "ab",
+      "right": "a",
+      "equal": false
+    },
+    {
+      "left": "Bär",
+      "right": "BÄR",
+      "equal": true
+    },
+    {
+      "left": "ΣΑΣ",
+      "right": "σας",
+      "equal": true
+    },
+    {
+      "left": "ǅ",
+      "right": "ǆ",
+      "equal": true
+    },
+    {
+      "left": "\uD801\uDC00",
+      "right": "\uD801\uDC28",
+      "equal": true
+    },
+    {
+      "left": "HDAUDIO\\FUNC_01&VEN_10EC&DEV_0298&SUBSYS_1A58300E",
+      "right": "hdaudio\\func_01&ven_10ec&dev_0298&subsys_1a58300e",
+      "equal": true
+    },
+    {
+      "left": "HDAUDIO\\FUNC_01&VEN_10EC&DEV_0298&SUBSYS_1A58300E",
+      "right": "HDAUDıO\\FUNC_01&VEN_10EC&DEV_0298&SUBSYS_1A58300E",
+      "equal": false
+    },
+    {
+      "left": "oem12.inf",
+      "right": "OEM12.ınf",
+      "equal": false
+    },
+    {
+      "left": "RazerAppEngine",
+      "right": "razerappengine",
+      "equal": true
+    },
+    {
+      "left": "RazerAppEngine",
+      "right": "RazerAppEngıne",
+      "equal": false
+    }
+  ]
 }

@@ -34,7 +34,8 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
         + "names: hresults.mapped lists every failure code of hresults.facilities that is not a COMException, "
         + "and successes throw nothing (null). adapter: the adapter's reviewed IDs, activation context, the COM slot of "
         + "each interface method, the registered APO key, SetSpatial's arguments over a recording interface, and the "
-        + "exception Marshal.GetObjectForIUnknown raises for no object.";
+        + "exception Marshal.GetObjectForIUnknown raises for no object. ordinalIgnoreCase: string.Equals with "
+        + "StringComparison.OrdinalIgnoreCase, which the legacy checks and V4 admission compare text with.";
 
     private const string Speakers = "{0.0.0.00000000}.{6f1b6a0e-3c2d-4e5f-8a9b-0c1d2e3f4a5b}";
     private const string Headphones = "{0.0.0.00000000}.{11111111-2222-3333-4444-555555555555}";
@@ -321,6 +322,11 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
             // case mapping, but not OrdinalIgnoreCase, matches the server path.
             "\"" + server + "x", "x" + server + "\"", "C:\\W\u0131ndows\\System32\\VSSrv.exe",
             "C:\\Windows\\Sy\uFB06em32\\VSSrv.exe", "C:\\Windows\\System32\\V\u00DFrv.exe",
+            // A dotless i or long s, whose upper case is ASCII but which OrdinalIgnoreCase
+            // keeps apart, with trailing characters dropped to equal the path's UTF-8 length.
+            "C:\\W\u0131ndows\\System32\\VSSrv.ex", "c:\\w\u0131ndows\\system32\\vssrv.ex",
+            "C:\\W\u0131ndow\u017F\\\u017Fy\u017Ftem32\\V\u017F\u017F",
+            "\"C:\\W\u0131ndow\u017F\\\u017Fy\u017Ftem32\\V\u017F\u017F\"",
         })
         {
             paths.Add(new JsonObject
@@ -338,6 +344,36 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
             ["hresults"] = hresults,
             ["serverPaths"] = paths,
         };
+    }
+
+    // string.Equals with OrdinalIgnoreCase over text shaped like what the legacy
+    // registration and service checks and V4 admission compare: ASCII case,
+    // one-to-one non-ASCII case, full case mappings, letters whose upper case is
+    // ASCII (alone and with a trailing character dropped), and a surrogate pair.
+    private static JsonArray OrdinalIgnoreCase()
+    {
+        const string codec = @"HDAUDIO\FUNC_01&VEN_10EC&DEV_0298&SUBSYS_1A58300E";
+        var rows = new JsonArray();
+        foreach ((string left, string right) in new[]
+        {
+            ("VSSrv", "vssrv"), ("VSSrv", "V\u017F\u017F"), ("VSSrv", "V\u017FSr"), ("VSSrv", "V\u017FSrv"),
+            ("VSSrv.exe", "V\u017F\u017Frv.e"), ("LocalService", "LOCALSERVICE"), ("Windows", "W\u0131ndows"),
+            ("S", "\u017F"), ("I", "\u0131"), ("i", "\u0130"), ("k", "\u212A"), ("STRASSE", "Stra\u00DFe"),
+            ("STRA\u00DFE", "stra\u00DFe"), ("ab", "a"), ("B\u00E4r", "B\u00C4R"),
+            ("\u03A3\u0391\u03A3", "\u03C3\u03B1\u03C2"), ("\u01C5", "\u01C6"), ("\U00010400", "\U00010428"),
+            (codec, codec.ToLowerInvariant()), (codec, "HDAUD\u0131O" + codec["HDAUDIO".Length..]),
+            ("oem12.inf", "OEM12.\u0131nf"), ("RazerAppEngine", "razerappengine"),
+            ("RazerAppEngine", "RazerAppEng\u0131ne"),
+        })
+        {
+            rows.Add(new JsonObject
+            {
+                ["left"] = left,
+                ["right"] = right,
+                ["equal"] = string.Equals(left, right, StringComparison.OrdinalIgnoreCase),
+            });
+        }
+        return rows;
     }
 
     // The adapter's COM contract as managed declares it: the reviewed IDs,
@@ -425,7 +461,7 @@ public sealed class ThxAudioHelperLegacyNativeVectorTests
             row["calls"] = calls;
             cases.Add(row);
         }
-        var observed = new JsonObject { ["comment"] = Comment, ["cases"] = cases, ["parsers"] = Parsers(), ["adapter"] = Adapter() };
+        var observed = new JsonObject { ["comment"] = Comment, ["cases"] = cases, ["parsers"] = Parsers(), ["adapter"] = Adapter(), ["ordinalIgnoreCase"] = OrdinalIgnoreCase() };
         string text = observed.ToJsonString(new JsonSerializerOptions
         {
             WriteIndented = true,

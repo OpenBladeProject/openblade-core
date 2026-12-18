@@ -310,6 +310,22 @@ fn a_misregistered_class_fails_closed() {
                 )
             }),
         ),
+        // Nor is a long s or a dotless i its ASCII upper case, even where
+        // dropping a character keeps the UTF-8 length.
+        (
+            "a service name with long s",
+            Box::new(|registry| registry.text(&app, "LocalService", "V\u{17f}\u{17f}")),
+        ),
+        (
+            "a server path with dotless i and long s",
+            Box::new(|registry| {
+                registry.text(
+                    &format!(r"{thx}\LocalServer32"),
+                    "",
+                    "C:\\W\u{131}ndow\u{17f}\\\u{17f}y\u{17f}tem32\\V\u{17f}\u{17f}",
+                )
+            }),
+        ),
         (
             "another type library file",
             Box::new(|registry| {
@@ -387,11 +403,17 @@ fn only_the_pinned_running_own_process_service_passes() {
         running_service(&registry, &registry, SERVER_PATH),
         Err("InvalidDataException")
     );
-    registry.image = Some(r"C:\Temp\VSSrv.exe".into());
-    assert_eq!(
-        running_service(&registry, &registry, SERVER_PATH),
-        Err("InvalidDataException")
-    );
+    for image in [
+        r"C:\Temp\VSSrv.exe",
+        "c:\\w\u{131}ndows\\system32\\vssrv.ex",
+    ] {
+        registry.image = Some(image.into());
+        assert_eq!(
+            running_service(&registry, &registry, SERVER_PATH),
+            Err("InvalidDataException"),
+            "{image}"
+        );
+    }
     let mut registry = pinned();
     registry.text(
         r"SYSTEM\CurrentControlSet\Services\VSSrv",

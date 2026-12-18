@@ -13,8 +13,8 @@ pub(crate) use host::Source;
 #[cfg(not(test))]
 pub(in crate::session_native::thx_audio) use host::exact_host_profile;
 
-use super::Fault;
-use crate::driver_trust::paths::{self, eq_ci, starts_with_ci};
+use super::{Fault, eq_ci};
+use crate::driver_trust::paths::{self, starts_with_ci};
 use openblade_platform_windows::process_snapshot::visit_processes;
 use sha2::{Digest, Sha256};
 use std::{
