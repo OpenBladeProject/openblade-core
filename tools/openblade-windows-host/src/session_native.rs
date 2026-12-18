@@ -47,6 +47,10 @@ mod gpu;
 mod input_owner;
 #[cfg(not(test))]
 mod installed_monitor;
+#[cfg(feature = "agent-snap-tap-windows-v1")]
+#[cfg_attr(not(test), allow(dead_code))]
+// The Razer-driver backend has no role caller yet.
+mod keyboard_driver;
 #[cfg(openblade_agent_lighting)]
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.
