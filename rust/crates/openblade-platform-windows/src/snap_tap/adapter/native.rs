@@ -2,13 +2,7 @@
 //! `snap-tap-hook`. No test installs this hook.
 #![allow(unsafe_code)]
 
-use std::{
-    cell::{Cell, RefCell},
-    ffi::c_void,
-    mem::size_of,
-    ptr,
-    time::Instant,
-};
+use std::{cell::Cell, ffi::c_void, mem::size_of, ptr, time::Instant};
 
 use windows_sys::Win32::{
     Foundation::{GetLastError, LPARAM, LRESULT, WPARAM},
@@ -39,7 +33,7 @@ use super::super::{
 };
 use super::{
     Admission, Context, HookEvent, Input, Messages, Output, OwnershipAdmission, Pending, Reason,
-    Retirement, Route, Unleased, run,
+    Retirement, Route, run,
 };
 
 /// The Agent role's facade. Admission reads registry and controller evidence
@@ -58,7 +52,7 @@ pub fn run_windows(
     host: &mut dyn Host,
     ownership: OwnershipAdmission<impl FnOnce() -> bool>,
 ) -> Result<Option<Retirement>, Reason> {
-    UNLEASED.with(|unleased| *unleased.borrow_mut() = Pending::default());
+    UNLEASED.with(Cell::take);
     run(
         WindowsInput {
             host,
@@ -74,8 +68,10 @@ thread_local! {
     // to the borrowed callback reference only while USER32 pumps this thread.
     static ACTIVE: Cell<*mut c_void> = const { Cell::new(ptr::null_mut()) };
     // The A/D edges a callback passed on with no lease, while this thread was
-    // inside its own SendInput. The adapter settles them after the call.
-    static UNLEASED: RefCell<Pending> = RefCell::new(Pending::default());
+    // inside its own SendInput. The adapter settles them after the call. A
+    // Cell, not a RefCell: no borrow can be outstanding when a callback
+    // arrives, so no edge is dropped unrecorded.
+    static UNLEASED: Cell<Pending> = Cell::new(Pending::default());
 }
 
 struct Restore<'a>(&'a Cell<*mut c_void>, *mut c_void);
@@ -109,9 +105,9 @@ unsafe extern "system" fn callback(code: i32, message: WPARAM, data: LPARAM) -> 
                 // No lease: this thread waits inside its own SendInput. Pass
                 // the edge on and leave it for the adapter to settle.
                 UNLEASED.with(|unleased| {
-                    if let Ok(mut pending) = unleased.try_borrow_mut() {
-                        pending.record(event);
-                    }
+                    let mut pending = unleased.take();
+                    pending.record(event);
+                    unleased.set(pending);
                 });
                 return false;
             }
@@ -271,10 +267,8 @@ impl Input for WindowsInput<'_> {
         self.host.publish(status, failure);
     }
 
-    fn unleased(&mut self) -> Option<Unleased> {
-        // The borrow ends before the adapter submits anything, so a callback
-        // never finds the queue borrowed.
-        UNLEASED.with(|unleased| unleased.borrow_mut().take())
+    fn unleased(&mut self) -> Pending {
+        UNLEASED.with(Cell::take)
     }
 }
 
@@ -389,5 +383,75 @@ mod tests {
                 assert_eq!(keyboard.dwExtraInfo, 0x4f42);
             }
         }
+    }
+
+    struct NoHost;
+
+    impl Host for NoHost {
+        fn admission(&mut self) -> Admission<'_> {
+            unreachable!("the queue needs no admission")
+        }
+        fn stop_requested(&self) -> bool {
+            false
+        }
+        fn publisher_failed(&self) -> bool {
+            false
+        }
+        fn publish(&mut self, _: Status, _: Option<Failure>) {}
+    }
+
+    /// Calls the hook procedure the way USER32 does; nothing is installed.
+    fn deliver(scan: u32, flags: u32, message: usize) -> LRESULT {
+        let packet = KBDLLHOOKSTRUCT {
+            vkCode: 0,
+            scanCode: scan,
+            flags,
+            time: 0,
+            dwExtraInfo: 0,
+        };
+        // SAFETY: a live packet for the call's duration, as at HC_ACTION.
+        // CallNextHookEx with no hook installed only returns 0.
+        unsafe { callback(HC_ACTION as i32, message, ptr::from_ref(&packet) as LPARAM) }
+    }
+
+    fn scans(pending: &Pending) -> Vec<(u32, usize)> {
+        pending
+            .edges()
+            .iter()
+            .map(|event| (event.scan, event.message))
+            .collect()
+    }
+
+    #[test]
+    fn an_edge_with_no_lease_is_passed_on_and_queued_for_the_adapter() {
+        UNLEASED.with(Cell::take);
+        assert_eq!(deliver(0x1e, 0x80, 0x101), 0);
+        assert_eq!(deliver(0x20, 0x10, 0x100), 0, "injected");
+        assert_eq!(deliver(0x20, 0, 0x100), 0);
+        let mut host = NoHost;
+        let mut input = WindowsInput {
+            host: &mut host,
+            started: Instant::now(),
+        };
+        let pending = input.unleased();
+        assert_eq!(scans(&pending), [(0x1e, 0x101), (0x20, 0x100)]);
+        assert!(!pending.lost);
+        assert!(input.unleased().is_empty(), "taking empties the queue");
+    }
+
+    #[test]
+    fn a_leased_edge_is_routed_and_not_queued() {
+        UNLEASED.with(Cell::take);
+        let mut routed = Vec::new();
+        let suppressed = with_route(
+            &mut |event: HookEvent| {
+                routed.push((event.scan, event.message));
+                true
+            },
+            || deliver(0x20, 0, 0x100),
+        );
+        assert_eq!(suppressed, 1);
+        assert_eq!(routed, [(0x20, 0x100)]);
+        assert!(UNLEASED.with(Cell::take).is_empty());
     }
 }

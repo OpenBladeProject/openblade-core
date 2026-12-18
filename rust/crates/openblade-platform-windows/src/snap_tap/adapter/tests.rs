@@ -29,14 +29,17 @@ enum Step {
     Revoke,
     ReceiveError,
     Quit,
-    /// A physical edge Windows delivers while this thread waits inside the
-    /// next `SendInput`: the hook finds no lease and passes it on.
-    DuringNextSubmit {
+    /// A physical edge Windows delivers while this thread waits inside a
+    /// later `SendInput`, after `skip` others: the hook finds no lease and
+    /// passes it on.
+    DuringSubmit {
+        skip: usize,
         scan: u32,
         message: usize,
     },
-    /// The supervisor requests the stop while the next `SendInput` waits.
-    StopDuringNextSubmit,
+    /// The state changes while the next `SendInput` waits, as when the
+    /// supervisor requests the stop.
+    ChangeDuringNextSubmit(fn(&mut State)),
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,8 +69,8 @@ struct State {
     published: Vec<(Status, Option<Failure>)>,
     /// Time the marker acquisition takes.
     marker_delay: u64,
-    during_submit: Vec<HookEvent>,
-    stop_during_submit: bool,
+    during_submit: Vec<(usize, HookEvent)>,
+    change_during_submit: Option<fn(&mut State)>,
     unleased: Pending,
 }
 
@@ -88,7 +91,7 @@ impl Default for State {
             published: Vec::new(),
             marker_delay: 0,
             during_submit: Vec::new(),
-            stop_during_submit: false,
+            change_during_submit: None,
             unleased: Pending::default(),
         }
     }
@@ -112,10 +115,17 @@ impl Output for Fake {
     fn submit(&mut self, batch: Batch) -> Submission {
         let mut state = self.0.borrow_mut();
         state.events.push(Event::Submit(batch));
-        if std::mem::take(&mut state.stop_during_submit) {
-            state.stop = true;
+        if let Some(change) = state.change_during_submit.take() {
+            change(&mut *state);
         }
-        for event in std::mem::take(&mut state.during_submit) {
+        let (now, later) = std::mem::take(&mut state.during_submit)
+            .into_iter()
+            .partition::<Vec<_>, _>(|(skip, _)| *skip == 0);
+        state.during_submit = later
+            .into_iter()
+            .map(|(skip, event)| (skip - 1, event))
+            .collect();
+        for (_, event) in now {
             state.unleased.record(event);
             state
                 .events
@@ -163,8 +173,8 @@ impl Input for Fake {
         self.0.borrow_mut().published.push((status, failure));
     }
 
-    fn unleased(&mut self) -> Option<Unleased> {
-        self.0.borrow_mut().unleased.take()
+    fn unleased(&mut self) -> Pending {
+        std::mem::take(&mut self.0.borrow_mut().unleased)
     }
 }
 
@@ -258,13 +268,22 @@ impl Messages for FakeMessages {
                     return Ok(Some(TIMER));
                 }
                 Step::ReceiveError => return Err(13),
-                Step::StopDuringNextSubmit => self.state.0.borrow_mut().stop_during_submit = true,
-                Step::DuringNextSubmit { scan, message } => {
-                    self.state.0.borrow_mut().during_submit.push(HookEvent {
-                        scan,
-                        flags: 0,
-                        message,
-                    });
+                Step::ChangeDuringNextSubmit(change) => {
+                    self.state.0.borrow_mut().change_during_submit = Some(change);
+                }
+                Step::DuringSubmit {
+                    skip,
+                    scan,
+                    message,
+                } => {
+                    self.state.0.borrow_mut().during_submit.push((
+                        skip,
+                        HookEvent {
+                            scan,
+                            flags: 0,
+                            message,
+                        },
+                    ));
                 }
                 Step::Quit => return Ok(None),
             }
@@ -706,7 +725,11 @@ fn status_follows_each_message_and_a_failed_write_ends_the_run() {
 }
 
 fn during_next_submit(scan: u32, message: usize) -> Step {
-    Step::DuringNextSubmit { scan, message }
+    Step::DuringSubmit {
+        skip: 0,
+        scan,
+        message,
+    }
 }
 
 /// Hold A, tap D: A is restored and repeats. The physical A release arrives
@@ -873,7 +896,7 @@ fn the_admission_age_starts_once_the_marker_is_held() {
 }
 
 #[test]
-fn the_unleased_queue_keeps_order_and_reports_a_loss_first() {
+fn the_unleased_queue_keeps_order_and_marks_a_loss() {
     let edge = |scan, flags, message| HookEvent {
         scan,
         flags,
@@ -886,23 +909,27 @@ fn the_unleased_queue_keeps_order_and_reports_a_loss_first() {
     pending.record(edge(0x12, 0, 0x100)); // not A or D
     pending.record(edge(0x20, 0x01, 0x100)); // extended
     pending.record(edge(0x20, 0, 0x101));
-    let scans: Vec<_> = std::iter::from_fn(|| pending.take())
-        .map(|unleased| match unleased {
-            Unleased::Edge(event) => (event.scan, event.message),
-            Unleased::Lost => panic!("nothing was lost"),
-        })
-        .collect();
-    assert_eq!(scans, [(0x1e, 0x100), (0x20, 0x101)]);
+    let scans = |pending: &Pending| -> Vec<_> {
+        pending
+            .edges()
+            .iter()
+            .map(|event| (event.scan, event.message))
+            .collect()
+    };
+    assert_eq!(scans(&pending), [(0x1e, 0x100), (0x20, 0x101)]);
+    assert!(!pending.lost);
 
-    for _ in 0..=PENDING {
+    for _ in 0..PENDING {
         pending.record(edge(0x20, 0, 0x100));
     }
-    assert!(matches!(pending.take(), Some(Unleased::Lost)));
+    assert!(pending.lost);
     assert_eq!(
-        std::iter::from_fn(|| pending.take()).count(),
+        pending.edges().len(),
         PENDING,
         "the kept edges still settle"
     );
+    assert!(!pending.is_empty());
+    assert!(Pending::default().is_empty());
 }
 
 /// The stop can arrive while the repeat waits too: the release of the key the
@@ -917,7 +944,7 @@ fn a_release_during_a_repeat_is_released_even_while_stopping() {
             key(0x20, 0x100),
             key(0x20, 0x101),
             during_next_submit(0x1e, 0x101),
-            Step::StopDuringNextSubmit,
+            Step::ChangeDuringNextSubmit(|state| state.stop = true),
             Step::Tick {
                 id: TIMER,
                 at: 360_000,
@@ -936,4 +963,225 @@ fn a_release_during_a_repeat_is_released_even_while_stopping() {
             Event::KillTimer,
         ]
     );
+}
+
+/// Hold A, tap D: A is restored and repeats.
+const RESTORED_A: [Step; 4] = [
+    ARM,
+    Step::Key {
+        scan: 0x1e,
+        flags: 0,
+        message: 0x100,
+    },
+    Step::Key {
+        scan: 0x20,
+        flags: 0,
+        message: 0x100,
+    },
+    Step::Key {
+        scan: 0x20,
+        flags: 0,
+        message: 0x101,
+    },
+];
+
+fn during_submit(skip: usize, scan: u32, message: usize) -> Step {
+    Step::DuringSubmit {
+        skip,
+        scan,
+        message,
+    }
+}
+
+fn restored_a_then(steps: impl IntoIterator<Item = Step>) -> Vec<Step> {
+    RESTORED_A.into_iter().chain(steps).collect()
+}
+
+/// A tapped again within one repeat: Windows ends with A down whatever the
+/// order, so no extra release follows, and the policy holds A again until
+/// retirement releases it.
+#[test]
+fn a_release_and_press_during_one_repeat_keep_a_held() {
+    let (result, events) = run_fake(
+        State::default(),
+        restored_a_then([
+            during_next_submit(0x1e, 0x101),
+            during_next_submit(0x1e, 0x100),
+            Step::Tick {
+                id: TIMER,
+                at: 360_000,
+            },
+            Step::Tick {
+                id: TIMER,
+                at: 800_000,
+            },
+            Step::Cancel,
+        ]),
+    );
+    assert!(result.unwrap().unwrap().clean());
+    assert_eq!(
+        &events[8..],
+        [
+            Event::Submit(Batch::One(stroke(Key::A, true))),
+            Event::Forward(0x1e, 0, 0x101),
+            Event::Forward(0x1e, 0, 0x100),
+            Event::Dispatch(TIMER),
+            Event::Dispatch(TIMER),
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Unhook,
+            Event::KillTimer,
+        ]
+    );
+}
+
+/// The remaining race: the press arrives during the extra release itself.
+/// It is settled as a press after that release, so the policy holds A again;
+/// if Windows took the release last, A stays up until its next typematic
+/// repeat presses it again.
+#[test]
+fn a_press_during_the_extra_release_is_settled_after_it() {
+    let (result, events) = run_fake(
+        State::default(),
+        restored_a_then([
+            during_next_submit(0x1e, 0x101),
+            during_submit(1, 0x1e, 0x100),
+            Step::Tick {
+                id: TIMER,
+                at: 360_000,
+            },
+            Step::Cancel,
+        ]),
+    );
+    assert!(result.unwrap().unwrap().clean());
+    assert_eq!(
+        &events[8..],
+        [
+            Event::Submit(Batch::One(stroke(Key::A, true))),
+            Event::Forward(0x1e, 0, 0x101),
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Forward(0x1e, 0, 0x100),
+            Event::Dispatch(TIMER),
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Unhook,
+            Event::KillTimer,
+        ]
+    );
+}
+
+/// Hold A, press D, and release D while the hand-off's release of A waits:
+/// settling D's release restores A, which supersedes an extra release of D.
+#[test]
+fn a_restore_while_settling_supersedes_the_extra_release() {
+    let (result, events) = run_fake(
+        State::default(),
+        [
+            ARM,
+            key(0x1e, 0x100),
+            during_next_submit(0x20, 0x101),
+            key(0x20, 0x100),
+            Step::Cancel,
+        ],
+    );
+    assert!(result.unwrap().unwrap().clean());
+    assert_eq!(
+        &events[4..],
+        [
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Forward(0x20, 0, 0x101),
+            Event::Submit(Batch::Pair(stroke(Key::D, false), stroke(Key::A, true))),
+            Event::Forward(0x20, 0, 0x100),
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Unhook,
+            Event::KillTimer,
+        ]
+    );
+}
+
+/// The same restore failing ends the run; no extra release follows.
+#[test]
+fn a_failed_restore_while_settling_sends_no_extra_release() {
+    let (result, events) = run_fake(
+        State {
+            results: VecDeque::from([
+                Submission::Count {
+                    accepted: 1,
+                    completed_at: 0,
+                },
+                Submission::Uncertain,
+            ]),
+            ..State::default()
+        },
+        [
+            ARM,
+            key(0x1e, 0x100),
+            during_next_submit(0x20, 0x101),
+            key(0x20, 0x100),
+            Step::Cancel,
+        ],
+    );
+    assert_eq!(
+        result.unwrap().unwrap().policy_failure,
+        Some(Failure {
+            reason: Reason::OutputFailed,
+            output_uncertain: true,
+        })
+    );
+    assert_eq!(
+        &events[4..],
+        [
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Forward(0x20, 0, 0x101),
+            Event::Submit(Batch::Pair(stroke(Key::D, false), stroke(Key::A, true))),
+            Event::Forward(0x20, 0, 0x100),
+            Event::Unhook,
+            Event::KillTimer,
+        ]
+    );
+}
+
+/// The key may still be down when its extra release is refused.
+#[test]
+fn a_refused_extra_release_leaves_the_output_uncertain() {
+    let (result, events) = run_fake(
+        State::default(),
+        restored_a_then([
+            during_next_submit(0x1e, 0x101),
+            Step::ChangeDuringNextSubmit(|state| {
+                state.stop = true;
+                state.at += 6_000_000;
+            }),
+            Step::Tick {
+                id: TIMER,
+                at: 360_000,
+            },
+        ]),
+    );
+    assert_eq!(
+        result.unwrap().unwrap().policy_failure,
+        Some(Failure {
+            reason: Reason::OutputAdmissionRejected,
+            output_uncertain: true,
+        })
+    );
+    assert_eq!(
+        &events[8..],
+        [
+            Event::Submit(Batch::One(stroke(Key::A, true))),
+            Event::Forward(0x1e, 0, 0x101),
+            Event::Dispatch(TIMER),
+            Event::Unhook,
+            Event::KillTimer,
+        ]
+    );
+}
+
+/// Edges lost during the retirement release belong to Windows too: the
+/// completed stop stays clean.
+#[test]
+fn edges_lost_during_the_retirement_release_leave_it_clean() {
+    let mut steps = vec![ARM, key(0x1e, 0x100)];
+    steps.extend((0..=PENDING).map(|_| during_next_submit(0x20, 0x100)));
+    steps.push(Step::Quit);
+    let (result, _) = run_fake(State::default(), steps);
+    assert!(result.unwrap().unwrap().clean());
 }

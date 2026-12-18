@@ -175,7 +175,7 @@ pub trait Output {
     fn submit(&mut self, batch: Batch) -> Submission;
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub struct HookEvent {
     pub scan: u32,
     pub flags: u32,
@@ -535,9 +535,11 @@ impl SnapTap {
     /// the down the policy last submitted for `key`, so the down may have
     /// landed after it. A release is the safe direction: like the retirement
     /// release it is allowed while stopping, and fresh admission and the
-    /// focus and layout binding still apply.
+    /// focus and layout binding still apply. Until it lands the key may be
+    /// down, so a rejected or uncertain release leaves the output uncertain.
     pub fn release_forwarded(&mut self, key: Key, sink: &mut impl Output) {
         if self.live() && self.winner.is_none() {
+            self.winner = Some(key);
             self.emit(Batch::One(Stroke { key, down: false }), None, true, sink);
         }
     }

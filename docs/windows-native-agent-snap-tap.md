@@ -109,8 +109,12 @@ Native paths:
   on and queues it, and the worker settles it as a forwarded edge right
   after the call. A release of the held key during a restored-key repeat
   ends the hold and is released once more; managed handles it reentrantly,
-  keeps its winner and may leave one repeated press after the release. More
-  than eight such edges in one call fail the run.
+  keeps its winner and may leave one repeated press after the release. A
+  press of the same key later in that call skips the extra release, so both
+  end with the key down. A press during the extra release itself may leave
+  the key up until its next typematic repeat. More than eight such edges in
+  one call fail the run; edges during the retirement release belong to
+  Windows.
 - The 500 ms admission age starts once the marker is held, as managed
   constructs its input loop after creating the marker.
 - The driver-journal guard refuses while `snaptap-driver-ownership.json`

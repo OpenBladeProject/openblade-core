@@ -8,10 +8,12 @@
 //! while this thread waits inside its own `SendInput`: during a leased
 //! callback's submission, a timer repeat, or the retirement release. The
 //! policy is busy then, so the hook passes such an edge on and queues it
-//! (`Unleased`), and the adapter settles it right after the submission.
+//! (`Pending`), and the adapter settles it right after the submission. The
+//! retirement release is not settled: its edges belong to Windows.
 
 use super::{
     Admission, Context, Failure, HookEvent, Output, OwnershipAdmission, Reason, SnapTap, Status,
+    Stroke,
 };
 use std::panic::{AssertUnwindSafe, catch_unwind};
 
@@ -22,23 +24,16 @@ pub(super) mod native;
 
 pub(super) type Route<'a> = dyn FnMut(HookEvent) -> bool + 'a;
 
-/// What the hook passed on with no callback lease: a physical A/D edge, or
-/// the loss of one when the bounded queue was full.
-#[derive(Clone, Copy)]
-pub(super) enum Unleased {
-    Edge(HookEvent),
-    Lost,
-}
-
 /// Room for the edges one `SendInput` call can overlap. Physical A/D edges
 /// come at least a key press apart, so more than this means input was lost.
 const PENDING: usize = 8;
 
-/// The unleased edges awaiting settlement, oldest first. Fixed storage: the
+/// The A/D edges the hook passed on with no callback lease, oldest first,
+/// and whether one was lost because the storage was full. Fixed storage: the
 /// hook callback records into it and must not allocate.
-#[derive(Default)]
-struct Pending {
-    edges: [Option<HookEvent>; PENDING],
+#[derive(Clone, Copy, Default)]
+pub(super) struct Pending {
+    edges: [HookEvent; PENDING],
     len: usize,
     lost: bool,
 }
@@ -52,25 +47,19 @@ impl Pending {
         }
         match self.edges.get_mut(self.len) {
             Some(slot) => {
-                *slot = Some(event);
+                *slot = event;
                 self.len += 1;
             }
             None => self.lost = true,
         }
     }
 
-    /// A loss comes first, so the run fails before anything else settles.
-    fn take(&mut self) -> Option<Unleased> {
-        if std::mem::take(&mut self.lost) {
-            return Some(Unleased::Lost);
-        }
-        if self.len == 0 {
-            return None;
-        }
-        let first = self.edges[0].take();
-        self.edges.rotate_left(1);
-        self.len -= 1;
-        first.map(Unleased::Edge)
+    fn is_empty(&self) -> bool {
+        self.len == 0 && !self.lost
+    }
+
+    fn edges(&self) -> &[HookEvent] {
+        &self.edges[..self.len]
     }
 }
 
@@ -83,8 +72,8 @@ trait Input: Output {
     fn publisher_failed(&self) -> bool;
     /// Hands the latest status to the owner's writer without blocking.
     fn publish(&mut self, status: Status, failure: Option<Failure>);
-    /// The oldest edge the hook passed on with no callback lease.
-    fn unleased(&mut self) -> Option<Unleased>;
+    /// Takes every edge the hook passed on with no callback lease so far.
+    fn unleased(&mut self) -> Pending;
 }
 
 trait Messages {
@@ -144,27 +133,38 @@ impl<I: Input> Session<I> {
     }
 
     /// Settles the edges Windows passed on while this thread was inside its
-    /// own `SendInput`. They already reached Windows, so each is routed as a
+    /// own `SendInput`, then those passed on during the settlement's own
+    /// submissions. They already reached Windows, so each is routed as a
     /// forwarded edge and its decision is moot. Managed handles the same
-    /// edge reentrantly and ends with no further repeats; a forwarded release
+    /// edge reentrantly and ends with no further repeats. A forwarded release
     /// of the key the policy holds also ends that hold here, and since the
     /// policy's own down of that key may have landed after it, the key is
-    /// released once more. A lost edge leaves the held keys unknown and fails
-    /// the run. After retirement the policy is no longer live: an edge then
-    /// belongs to Windows and is dropped.
+    /// released once more, unless a later edge of the same call presses it
+    /// again: Windows then ends with the key down whatever the order, as
+    /// managed does. A lost edge leaves the held keys unknown and fails the
+    /// run.
     fn settle(&mut self) {
-        while let Some(unleased) = self.input.unleased() {
-            let Unleased::Edge(event) = unleased else {
+        loop {
+            let pending = self.input.unleased();
+            if pending.is_empty() {
+                return;
+            }
+            if pending.lost {
                 self.state.fail(Reason::HeldOutputUncertain, false);
-                continue;
-            };
-            let winner = self.state.winner();
-            self.route(event);
-            if let (Some(stroke), Some(key)) = (event.stroke(), winner)
-                && !stroke.down
-                && stroke.key == key
-            {
-                self.state.release_forwarded(key, &mut self.input);
+            }
+            let edges = pending.edges();
+            for (index, &event) in edges.iter().enumerate() {
+                let winner = self.state.winner();
+                self.route(event);
+                if let (Some(stroke), Some(key)) = (event.stroke(), winner)
+                    && !stroke.down
+                    && stroke.key == key
+                    && !edges[index + 1..]
+                        .iter()
+                        .any(|later| later.stroke() == Some(Stroke { key, down: true }))
+                {
+                    self.state.release_forwarded(key, &mut self.input);
+                }
             }
         }
     }
@@ -255,8 +255,9 @@ impl<I: Input> Session<I> {
         if self.state.winner().is_some() {
             observation.active_console &= self.input.admission().rejection().is_none();
         }
+        // No settlement follows: the policy has retired, and an edge passed on
+        // during this last release belongs to Windows, like any later one.
         self.state.stop(observation, &mut self.input);
-        self.settle();
     }
 }
 
