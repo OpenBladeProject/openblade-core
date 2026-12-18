@@ -25,6 +25,9 @@ struct Fake<F> {
     calls: Vec<&'static str>,
     install_error: Option<u32>,
     uninstall_error: Option<u32>,
+    /// The result of each replacement in turn; `Ok` once they run out.
+    replace_results: Vec<Result<(), HookError>>,
+    handle: u32,
     waits: Vec<Option<Duration>>,
 }
 
@@ -36,6 +39,8 @@ impl<F> Fake<F> {
             calls: Vec::new(),
             install_error: None,
             uninstall_error: None,
+            replace_results: Vec::new(),
+            handle: 42,
             waits: Vec::new(),
         }
     }
@@ -63,8 +68,23 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
 
     fn uninstall(&mut self, handle: u32, _: &Shared) -> Result<(), u32> {
         self.calls.push("uninstall");
-        assert_eq!(handle, 42);
+        assert_eq!(handle, self.handle);
         self.uninstall_error.map_or(Ok(()), Err)
+    }
+
+    fn replace(&mut self, handle: &mut u32, _: &Arc<Shared>) -> Result<(), HookError> {
+        self.calls.push("replace");
+        assert_eq!(*handle, self.handle);
+        let result = if self.replace_results.is_empty() {
+            Ok(())
+        } else {
+            self.replace_results.remove(0)
+        };
+        if !matches!(result, Err(HookError::Replace(_))) {
+            self.handle += 1;
+            *handle = self.handle;
+        }
+        result
     }
 }
 
@@ -256,7 +276,7 @@ fn repeats_behind_another_slow_action_leave_room_for_presses_and_releases() {
         pumps += 1;
         if pumps == 1 {
             // A slow action (a Service request) runs while another key is
-            // held: its repeats leave a slot for every row key's release, and
+            // held: its repeats leave a slot for every row and layer key's release, and
             // the rest are dropped without a loss.
             assert!(callback.route(key(0x44, true), false, now));
             assert!(actions.dispatch_next(|event| {
@@ -279,7 +299,7 @@ fn repeats_behind_another_slow_action_leave_room_for_presses_and_releases() {
     assert_eq!(ran, [(Action::KeyboardBrightnessDown, Phase::Down)]);
     // The running delivery and the press take two of the slots repeats may use.
     let mut expected = vec![(Action::VolumeDown, Phase::Down)];
-    expected.extend([(Action::VolumeDown, Phase::Repeat); ACTION_CAPACITY - ROW_KEYS - 2]);
+    expected.extend([(Action::VolumeDown, Phase::Repeat); ACTION_CAPACITY - RELEASE_RESERVE - 2]);
     expected.extend([
         (Action::VolumeDown, Phase::Up),
         (Action::KeyboardBrightnessDown, Phase::Up),
@@ -817,3 +837,6 @@ fn a_release_arriving_after_a_delivery_loss_is_flagged_lost() {
     assert!(control.needs_recovery(Recovery::ReleaseLost));
     assert!(!control.retired_cleanly());
 }
+
+#[path = "layer_tests.rs"]
+mod layer_tests;

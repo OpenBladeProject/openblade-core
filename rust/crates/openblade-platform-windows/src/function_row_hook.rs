@@ -2,6 +2,12 @@
 //! status and ownership observations, and executes typed actions off-thread.
 //! The low-level hook has desktop scope. An exact host observation admits the
 //! managed backend, while the callback packet itself has no device identity.
+//!
+//! The hook is the single owner of managed's one low-level keyboard hook for
+//! the function row and the shared Synapse default Fn layer (`layer`): each
+//! edge goes to the layer first, and an edge the layer does not swallow goes
+//! on to the function-row policy, as managed's `ProcessLowLevelKeyboard` runs
+//! `ProcessBlade18KeyboardInput` before `FunctionRowKeyboardHookProcessor`.
 
 use std::{
     sync::{
@@ -12,26 +18,47 @@ use std::{
     time::{Duration, Instant},
 };
 
-use openblade_domain::function_row::{
-    Actions, Backend, Device, Event, Lifecycle, Observation, Phase, PrimaryMode, Status, Stroke,
-    WindowsHook,
+use openblade_domain::{
+    default_fn_layer::{
+        ACTION_COUNT, Action as LayerAction, Key, Shortcut, allows_function_row,
+        keyboard::Event as LayerEvent, pass_through_shortcut, profile_assigns,
+    },
+    function_row::{
+        Actions, Backend, Device, Event, Lifecycle, Observation, Phase, PrimaryMode, Status,
+        Stroke, WindowsHook,
+    },
 };
 
 pub mod executor;
+mod layer;
 mod native;
 #[cfg(test)]
 mod tests;
+#[cfg(feature = "default-fn-layer")]
+pub mod topology;
 
-const ACTION_CAPACITY: usize = 32;
-/// One pending release per row key: repeats never take these slots, and a
-/// press is admitted only while every suppressed key keeps one (see
-/// `FunctionRowHook::has_release_room`).
+pub use layer::{Exclusive, LayerFeed, LayerObservation, keyboard_profile};
+use layer::{LayerHook, LayerInput, LayerShared};
+
+const ACTION_CAPACITY: usize = 64;
+/// One pending release per row key and per layer key: repeats never take
+/// these slots, and a press is admitted only while every suppressed key keeps
+/// one (see `FunctionRowHook::has_release_room`).
 const ROW_KEYS: usize = 12;
+const RELEASE_RESERVE: usize = ROW_KEYS + ACTION_COUNT;
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
+/// How often one run installs the hook again after Raw Input showed that
+/// Windows removed it (managed `ReinstallKeyboardHook`). A run whose hook is
+/// removed again after that retires instead of fighting Windows.
+const MAX_REINSTALLS: u8 = 3;
 static OWNED: AtomicBool = AtomicBool::new(false);
 
 /// Proofs supplied by the current-user host before claiming this backend.
 /// The startup guard must have checked the driver journal outside the hook.
+///
+/// The function row needs every proof. The default Fn layer needs only the
+/// local session and the previous hook's retirement; without the function-row
+/// proofs it takes no F-row key.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct StartupAdmission {
     pub requested_backend: Option<Backend>,
@@ -53,6 +80,10 @@ pub enum HookError {
         code: u32,
         message_loop: Option<MessageLoopError>,
     },
+    /// The replacement for a hook Windows removed could not be installed.
+    Replace(u32),
+    /// Windows removed the hook more often than one run replaces it.
+    HookLost,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -70,6 +101,9 @@ pub enum Recovery {
     KeysHeld = 8,
     UnhookUnconfirmed = 16,
     MessageLoopFailed = 32,
+    /// The hook was removed and could not be kept (`HookError::Replace`,
+    /// `HookError::HookLost`).
+    HookLost = 64,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -83,6 +117,9 @@ pub enum ActionFailure {
 struct AdmissionSnapshot {
     origin: Instant,
     word: AtomicU64,
+    /// The default Fn layer's admission, in the same layout: its own expiry
+    /// above [`OBSERVATION_BITS`] and a [`LayerObservation`] below.
+    layer: AtomicU64,
 }
 
 /// The observation's low bits: device, backend, Driver mode, Fn, primary mode
@@ -102,6 +139,7 @@ impl Default for AdmissionSnapshot {
         Self {
             origin: Instant::now(),
             word: AtomicU64::new(0),
+            layer: AtomicU64::new(0),
         }
     }
 }
@@ -144,6 +182,20 @@ impl AdmissionSnapshot {
             | (primary << PRIMARY_SHIFT)
             | (u64::from(observation.performable.bits()) << PERFORMABLE_SHIFT);
         self.word.store(word, SeqCst);
+    }
+
+    fn publish_layer(&self, observation: LayerObservation, valid_until: Instant) {
+        let word = (self.ticks(valid_until) << OBSERVATION_BITS) | observation.pack();
+        self.layer.store(word, SeqCst);
+    }
+
+    /// The layer's admission, or nothing once it expired.
+    fn read_layer(&self, now: Instant) -> LayerObservation {
+        let word = self.layer.load(SeqCst);
+        if self.ticks(now) >= word >> OBSERVATION_BITS {
+            return LayerObservation::default();
+        }
+        LayerObservation::unpack(word & ((1 << OBSERVATION_BITS) - 1))
     }
 
     fn read(&self, now: Instant) -> Observation {
@@ -196,6 +248,7 @@ struct Shared {
     /// One more than the scan code of the press or repeat the consumer is
     /// running, or zero.
     running: AtomicU32,
+    layer: LayerShared,
 }
 
 impl Shared {
@@ -267,8 +320,26 @@ impl HookControl {
         self.0.admission.publish(observation, valid_until);
     }
 
+    /// Replace the default Fn layer's admission. The host controls its
+    /// expiry as it does the row's.
+    pub fn publish_layer(&self, observation: LayerObservation, valid_until: Instant) {
+        self.0.admission.publish_layer(observation, valid_until);
+    }
+
+    /// Nothing is known: every key passes through, the layer's included.
     pub fn invalidate(&self) {
         self.0.admission.word.store(0, SeqCst);
+        self.0.admission.layer.store(0, SeqCst);
+    }
+
+    /// Managed `ResetFunctionPInput` for the layer: Fn reads released at
+    /// once, the Fn source resets before its next report and the hook cancels
+    /// the layer's actions before its next edge.
+    pub fn reset_layer_fn(&self) {
+        let layer = &self.0.layer;
+        layer.function_held.store(false, SeqCst);
+        layer.resets.fetch_add(1, SeqCst);
+        self.0.notify();
     }
 
     pub fn stop(&self) {
@@ -295,9 +366,76 @@ impl HookControl {
     }
 }
 
+/// The default Fn layer's navigation keys, which managed's function-row
+/// executor sends as the named key (`SendKeyboardShortcut`).
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Navigation {
+    PageUp,
+    Home,
+    PageDown,
+    End,
+    Insert,
+}
+
+impl Navigation {
+    const fn of(action: LayerAction) -> Option<Self> {
+        Some(match action {
+            LayerAction::PageUp => Self::PageUp,
+            LayerAction::Home => Self::Home,
+            LayerAction::PageDown => Self::PageDown,
+            LayerAction::End => Self::End,
+            LayerAction::Insert => Self::Insert,
+            _ => return None,
+        })
+    }
+}
+
+/// One queued action for the consumer.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum Delivered {
+    /// A function-row action edge: the row's own, or a layer F-row key's,
+    /// which managed sends to the same function-row executor.
+    Row(Event),
+    /// A layer navigation key's press or repeat (its release does nothing).
+    Navigation {
+        key: Navigation,
+        scan_code: u16,
+        phase: Phase,
+    },
+    /// A layer shortcut, on its release (managed `PublishBlade18Input`) or
+    /// from a fresh pass-through Raw Input packet.
+    Shortcut(Shortcut),
+    /// Managed `ResetFunctionRowInput`: the layer cancelled a press whose
+    /// action was delivered, so the executor releases what it holds.
+    Reset,
+}
+
+impl Delivered {
+    fn phase(self) -> Option<Phase> {
+        match self {
+            Self::Row(event) => Some(event.phase),
+            Self::Navigation { phase, .. } => Some(phase),
+            Self::Shortcut(_) | Self::Reset => None,
+        }
+    }
+
+    fn scan_code(self) -> Option<u16> {
+        match self {
+            Self::Row(event) => Some(event.scan_code),
+            Self::Navigation { scan_code, .. } => Some(scan_code),
+            Self::Shortcut(_) | Self::Reset => None,
+        }
+    }
+
+    /// A release or a reset, which a cancellation still performs.
+    fn is_cleanup(self) -> bool {
+        matches!(self, Self::Reset) || self.phase() == Some(Phase::Up)
+    }
+}
+
 struct Delivery {
     shared: Arc<Shared>,
-    event: Option<Event>,
+    event: Option<Delivered>,
     in_flight: bool,
 }
 
@@ -306,7 +444,10 @@ impl Drop for Delivery {
         if self.event.is_some() {
             self.shared.flag(Recovery::DeliveryLost);
         }
-        if self.event.is_some_and(|event| event.phase == Phase::Up) {
+        if self
+            .event
+            .is_some_and(|event| event.phase() == Some(Phase::Up))
+        {
             self.shared.flag(Recovery::ReleaseLost);
         }
         if self.in_flight {
@@ -328,11 +469,23 @@ impl Drop for HookActions {
 }
 
 impl HookActions {
-    /// Wait for one delivery. Returns false after the hook closes its sender.
-    /// No event is retried, including when the executor unwinds.
+    /// Wait for one function-row delivery; every other delivery succeeds
+    /// unperformed. Returns false after the hook closes its sender.
     pub fn dispatch_next(
         &mut self,
         mut execute: impl FnMut(Event) -> Result<(), ActionFailure>,
+    ) -> bool {
+        self.dispatch(|delivered| match delivered {
+            Delivered::Row(event) => execute(event),
+            _ => Ok(()),
+        })
+    }
+
+    /// Wait for one delivery. Returns false after the hook closes its sender.
+    /// No event is retried, including when the executor unwinds.
+    pub fn dispatch(
+        &mut self,
+        mut execute: impl FnMut(Delivered) -> Result<(), ActionFailure>,
     ) -> bool {
         let Ok(mut delivery) = self.0.recv() else {
             return false;
@@ -344,11 +497,13 @@ impl HookActions {
             return true;
         }
         delivery.in_flight = true;
-        if event.phase != Phase::Up {
+        if let Some(scan_code) = event.scan_code()
+            && event.phase() != Some(Phase::Up)
+        {
             delivery
                 .shared
                 .running
-                .store(u32::from(event.scan_code) + 1, SeqCst);
+                .store(u32::from(scan_code) + 1, SeqCst);
         }
         let result = execute(event);
         delivery.shared.running.store(0, SeqCst);
@@ -368,19 +523,22 @@ pub struct FunctionRowHook {
     sender: SyncSender<Delivery>,
     /// A typematic repeat is queued only while fewer deliveries than this are
     /// pending, so repeats behind a slow action leave room for a release of
-    /// every row key.
+    /// every row and layer key.
     repeat_limit: usize,
     capacity: usize,
+    layer_sender: SyncSender<LayerInput>,
+    layer_inputs: Receiver<LayerInput>,
+    exclusive: Exclusive,
 }
 
 impl FunctionRowHook {
     /// A fresh press is admitted only while the slots left after its own
-    /// delivery still cover a release for every key it leaves suppressed
-    /// (`policy`'s count after the press). Taps of other keys behind a slow
-    /// action therefore cannot take the slot a held key's release needs.
-    fn has_release_room(&self, policy: &WindowsHook) -> bool {
+    /// delivery still cover a release for every key left suppressed after the
+    /// press: the row policy's and the layer's. Taps of other keys behind a
+    /// slow action therefore cannot take the slot a held key's release needs.
+    fn has_release_room(&self, suppressed: usize) -> bool {
         let pending = self.shared.pending.load(SeqCst);
-        self.capacity.saturating_sub(pending + 1) >= policy.suppressed_keys()
+        self.capacity.saturating_sub(pending + 1) >= suppressed
     }
 
     pub fn new() -> (Self, HookControl, HookActions) {
@@ -393,16 +551,35 @@ impl FunctionRowHook {
             ..Shared::default()
         });
         let (sender, receiver) = sync_channel(capacity);
+        let (layer_sender, layer_inputs) = sync_channel(layer::INPUTS);
         (
             Self {
                 shared: Arc::clone(&shared),
                 sender,
-                repeat_limit: capacity.saturating_sub(ROW_KEYS),
+                repeat_limit: capacity.saturating_sub(RELEASE_RESERVE),
                 capacity,
+                layer_sender,
+                layer_inputs,
+                exclusive: layer::refuse_exclusive(),
             },
             HookControl(Arc::clone(&shared)),
             HookActions(receiver, shared),
         )
+    }
+
+    /// The fresh exclusive-keyboard check the layer runs before it swallows
+    /// an edge. Without one the layer swallows nothing.
+    #[must_use]
+    pub fn with_exclusive(mut self, exclusive: Exclusive) -> Self {
+        self.exclusive = exclusive;
+        self
+    }
+
+    /// The Raw Input side of the layer for this run. Its observations reach
+    /// only this run's hook.
+    #[must_use]
+    pub fn layer_feed(&self) -> LayerFeed {
+        LayerFeed::new(Arc::clone(&self.shared), self.layer_sender.clone())
     }
 
     pub fn run(self, admission: StartupAdmission) -> Result<(), HookError> {
@@ -422,21 +599,29 @@ impl FunctionRowHook {
     }
 
     fn run_registered<M: Messages>(
-        self,
+        mut self,
         admission: StartupAdmission,
         messages: &mut M,
         ownership: &'static AtomicBool,
     ) -> Result<(), HookError> {
-        let startup = self.shared.admission.read(messages.now());
-        let Some(device @ (Device::Rz09_0581 | Device::Rz09_0528)) = startup.exact_device else {
-            return Err(HookError::StartupRefused);
-        };
-        if admission.requested_backend != Some(Backend::WindowsHook)
-            || !admission.local_session_confirmed
-            || !admission.startup_recovery_clear
-            || !admission.driver_can_transfer
+        let now = messages.now();
+        let startup = self.shared.admission.read(now);
+        // The function row needs every ownership proof and an exact row model;
+        // the layer needs a profiled model and only the local session and the
+        // previous hook's retirement. Either admits the run.
+        let owns_function_row = admission.requested_backend == Some(Backend::WindowsHook)
+            && admission.startup_recovery_clear
+            && admission.driver_can_transfer;
+        let device = startup
+            .exact_device
+            .filter(|device| matches!(device, Device::Rz09_0581 | Device::Rz09_0528))
+            .filter(|_| {
+                owns_function_row && startup.selected_backend == Some(Backend::WindowsHook)
+            });
+        let layer = self.shared.admission.read_layer(now).profile.is_some();
+        if !admission.local_session_confirmed
             || !admission.previous_windows_hook_retired
-            || startup.selected_backend != Some(Backend::WindowsHook)
+            || (device.is_none() && !layer)
         {
             return Err(HookError::StartupRefused);
         }
@@ -449,17 +634,32 @@ impl FunctionRowHook {
         let _ = self.shared.slot.set(ownership);
         self.shared.owns_slot.store(true, SeqCst);
         let shared = Arc::clone(&self.shared);
+        let exclusive = std::mem::replace(&mut self.exclusive, layer::refuse_exclusive());
+        let (_, idle) = sync_channel(0);
+        let inputs = std::mem::replace(&mut self.layer_inputs, idle);
         let mut callback = Callback {
             hook: self,
             device,
             policy: WindowsHook::default(),
             released_keys: 0,
             draining: false,
+            layer: LayerHook::new(
+                inputs,
+                exclusive,
+                owns_function_row,
+                shared.layer.resets.load(SeqCst),
+            ),
         };
-        let handle = messages.install(&shared)?;
+        let mut handle = messages.install(&shared)?;
         let mut drain_deadline = None;
+        let mut reinstalls = 0;
+        let mut kept = Ok(());
         let result = loop {
             let now = messages.now();
+            callback.drain_layer(now);
+            if std::mem::take(&mut callback.layer.reinstall) && kept.is_ok() {
+                kept = callback.replace(messages, &mut handle, &mut reinstalls);
+            }
             if callback.draining
                 || shared.stop.load(SeqCst)
                 || !shared.consumer_ready.load(SeqCst)
@@ -467,7 +667,7 @@ impl FunctionRowHook {
             {
                 callback.draining = true;
                 let deadline = *drain_deadline.get_or_insert(now + DRAIN_LIMIT);
-                if !callback.policy.has_suppressed_keys() || now >= deadline {
+                if !callback.holds_keys() || now >= deadline {
                     break Ok(());
                 }
             }
@@ -481,7 +681,7 @@ impl FunctionRowHook {
         if result.is_err() {
             shared.flag(Recovery::MessageLoopFailed);
         }
-        if callback.policy.has_suppressed_keys() {
+        if callback.holds_keys() {
             shared.flag(Recovery::KeysHeld);
             shared.flag(Recovery::ReleaseLost);
         }
@@ -492,7 +692,7 @@ impl FunctionRowHook {
                 message_loop: result.err(),
             });
         }
-        result.map_err(HookError::MessageLoop)
+        result.map_err(HookError::MessageLoop).and(kept)
     }
 }
 
@@ -503,14 +703,21 @@ trait Messages {
     fn install(&mut self, shared: &Arc<Shared>) -> Result<Self::Handle, HookError>;
     fn pump(&mut self, callback: &mut Callback, wait: Option<Duration>) -> Result<bool, u32>;
     fn uninstall(&mut self, handle: Self::Handle, shared: &Shared) -> Result<(), u32>;
+    /// Managed `WindowsKeyboardHookLifetime.InstallOrReplace`: install a new
+    /// hook, then unhook `handle`, which then names the new one. A failed
+    /// install keeps `handle`; a failed unhook leaves the old hook unconfirmed.
+    fn replace(&mut self, handle: &mut Self::Handle, shared: &Arc<Shared>)
+    -> Result<(), HookError>;
 }
 
 struct Callback {
     hook: FunctionRowHook,
-    device: Device,
+    /// The row model this run serves, or none when it serves only the layer.
+    device: Option<Device>,
     policy: WindowsHook,
     released_keys: u16,
     draining: bool,
+    layer: LayerHook,
 }
 
 impl Callback {
@@ -520,7 +727,7 @@ impl Callback {
         self.draining |= shared.stop.load(SeqCst)
             || !shared.consumer_ready.load(SeqCst)
             || shared.recovery.load(SeqCst) != 0;
-        if observation.exact_device != Some(self.device) {
+        if self.device.is_none() || observation.exact_device != self.device {
             observation = UNKNOWN;
         }
         if self.draining {
@@ -533,7 +740,9 @@ impl Callback {
         if decision
             .event
             .is_some_and(|event| event.phase == Phase::Down)
-            && !self.hook.has_release_room(&candidate)
+            && !self
+                .hook
+                .has_release_room(candidate.suppressed_keys() + self.layer.keyboard.consumed_keys())
         {
             // No room to owe another release: this press passes unsuppressed,
             // as one whose action cannot be performed does, so no release
@@ -571,7 +780,7 @@ impl Callback {
             shared.pending.fetch_add(1, SeqCst);
             let delivery = Delivery {
                 shared: Arc::clone(shared),
-                event: Some(event),
+                event: Some(Delivered::Row(event)),
                 in_flight: false,
             };
             match self.hook.sender.try_send(delivery) {
@@ -597,5 +806,291 @@ impl Callback {
             shared.flag(Recovery::ReleaseLost);
         }
         fallback.suppress
+    }
+}
+
+impl Callback {
+    /// A row or layer press is swallowed and its release still owed.
+    fn holds_keys(&self) -> bool {
+        self.policy.has_suppressed_keys() || self.layer.keyboard.has_consumed_keys()
+    }
+
+    /// Install the hook again after Raw Input showed Windows removed it, at
+    /// most [`MAX_REINSTALLS`] times a run. Any failure retires the run.
+    fn replace<M: Messages>(
+        &mut self,
+        messages: &mut M,
+        handle: &mut M::Handle,
+        reinstalls: &mut u8,
+    ) -> Result<(), HookError> {
+        let shared = Arc::clone(&self.hook.shared);
+        let result = if *reinstalls >= MAX_REINSTALLS {
+            Err(HookError::HookLost)
+        } else {
+            *reinstalls += 1;
+            messages.replace(handle, &shared)
+        };
+        match result {
+            Ok(()) => self.layer.health.clear(),
+            Err(HookError::Unhook { .. }) => {
+                shared.flag(Recovery::UnhookUnconfirmed);
+                shared.flag(Recovery::HookLost);
+            }
+            Err(_) => shared.flag(Recovery::HookLost),
+        }
+        result
+    }
+
+    /// The layer's admission now: none while the run drains.
+    fn layer_observation(&mut self, now: Instant) -> LayerObservation {
+        let shared = &self.hook.shared;
+        let resets = shared.layer.resets.load(SeqCst);
+        if resets != self.layer.resets_seen {
+            self.layer.resets_seen = resets;
+            self.cancel_layer();
+        }
+        let mut observation = self.hook.shared.admission.read_layer(now);
+        if self.draining || observation.active().is_none() {
+            observation.admitted = false;
+            // Managed `ReadBlade18Admission`: an unadmitted layer cancels.
+            self.cancel_layer();
+        }
+        observation.windows_hook &= self.layer.owns_function_row;
+        observation
+    }
+
+    /// Whether this run can perform `action` now. A key it cannot perform
+    /// passes through.
+    fn performs(&self, action: LayerAction, observation: LayerObservation, now: Instant) -> bool {
+        if let Some(row) = action.function_row() {
+            return self
+                .hook
+                .shared
+                .admission
+                .read(now)
+                .performable
+                .contains(row);
+        }
+        match action.shortcut() {
+            Some(Shortcut::Performance) => observation.performance,
+            Some(Shortcut::RefreshRate) => observation.refresh_rate,
+            Some(Shortcut::Touchpad) => observation.touchpad,
+            None => true,
+        }
+    }
+
+    /// Managed `ProcessBlade18KeyboardInput` for one physical edge. Returns
+    /// whether the layer swallows it; an edge it passes goes on to the row.
+    fn route_layer(&mut self, key: Key, down: bool, now: Instant) -> bool {
+        let Some(action) = key.action() else {
+            return false;
+        };
+        let bit = 1 << action.index();
+        let was_down = self.layer.released & bit == 0;
+        if down {
+            self.layer.released &= !bit;
+        } else {
+            self.layer.released |= bit;
+        }
+        let observation = self.layer_observation(now);
+        let assigned = observation.admitted
+            && allows_function_row(key.scan_code, observation.windows_hook)
+            && profile_assigns(observation.profile, key)
+            && self.performs(action, observation, now);
+        let function_held = self.hook.shared.layer.function_held.load(SeqCst);
+        let local = self.hook.shared.layer.local_session.load(SeqCst);
+        let profile = observation.profile;
+        let exclusive = &mut self.layer.exclusive;
+        let mut candidate = self.layer.keyboard;
+        let decision =
+            candidate.process_exclusive(key, down, was_down, function_held, assigned, || {
+                profile.is_some_and(|profile| exclusive(profile, local))
+            });
+        if decision.topology_lost {
+            // Managed `CancelBlade18InputForSharedKeyboard`.
+            self.layer.keyboard = candidate;
+            self.cancel_layer();
+        }
+        let Some(event) = decision.event.filter(|_| decision.suppress) else {
+            self.layer.keyboard = candidate;
+            return decision.suppress;
+        };
+        if event.phase == Phase::Down
+            && !self
+                .hook
+                .has_release_room(self.policy.suppressed_keys() + candidate.consumed_keys())
+        {
+            // No room to owe another release: this press passes, as one the
+            // layer cannot perform does.
+            let mut refused = self.layer.keyboard;
+            let (suppress, _) = refused.process(key, down, was_down, function_held, false);
+            self.layer.keyboard = refused;
+            return suppress;
+        }
+        self.layer.keyboard = candidate;
+        self.confirm(event);
+        true
+    }
+
+    /// Managed `ConfirmBlade18Input` and `PublishBlade18Input`: deliver a
+    /// press, a repeat of a delivered press, and the release that pairs with
+    /// a delivered press. A press that cannot be delivered is not confirmed.
+    fn confirm(&mut self, event: LayerEvent) {
+        let bit = 1 << event.action.index();
+        match event.phase {
+            Phase::Down => self.layer.confirmed |= bit,
+            Phase::Up if self.layer.confirmed & bit == 0 => return,
+            Phase::Up => self.layer.confirmed &= !bit,
+            Phase::Repeat if self.layer.confirmed & bit == 0 => return,
+            Phase::Repeat => {}
+        }
+        let delivered = if let Some(row) = event.action.function_row() {
+            Some(Delivered::Row(Event {
+                scan_code: event.key.scan_code,
+                action: row,
+                phase: event.phase,
+            }))
+        } else if let Some(shortcut) = event.action.shortcut() {
+            (event.phase == Phase::Up).then_some(Delivered::Shortcut(shortcut))
+        } else {
+            Navigation::of(event.action)
+                .filter(|_| event.phase != Phase::Up)
+                .map(|key| Delivered::Navigation {
+                    key,
+                    scan_code: event.key.scan_code,
+                    phase: event.phase,
+                })
+        };
+        if let Some(delivered) = delivered
+            && !self.deliver(delivered)
+            && event.phase == Phase::Down
+        {
+            self.layer.confirmed &= !bit;
+        }
+    }
+
+    /// Queue one layer delivery. A repeat with no room is dropped; any other
+    /// that cannot be queued is lost, which the delivery records and which
+    /// retires the run.
+    fn deliver(&mut self, delivered: Delivered) -> bool {
+        let shared = &self.hook.shared;
+        if shared.recovery.load(SeqCst) != 0 {
+            return false;
+        }
+        let repeat = delivered.phase() == Some(Phase::Repeat);
+        if repeat
+            && (shared.pending.load(SeqCst) >= self.hook.repeat_limit
+                || delivered.scan_code().map(|scan| u32::from(scan) + 1)
+                    == Some(shared.running.load(SeqCst)))
+        {
+            return true;
+        }
+        shared.pending.fetch_add(1, SeqCst);
+        let delivery = Delivery {
+            shared: Arc::clone(shared),
+            event: Some(delivered),
+            in_flight: false,
+        };
+        match self.hook.sender.try_send(delivery) {
+            Ok(()) => true,
+            Err(TrySendError::Full(mut delivery)) if repeat => {
+                delivery.event = None;
+                true
+            }
+            Err(_) => {
+                self.draining = true;
+                false
+            }
+        }
+    }
+
+    /// Managed `CancelBlade18Input`: latched presses stay swallowed through
+    /// their release without their action, and the executor releases what a
+    /// delivered press holds.
+    fn cancel_layer(&mut self) {
+        self.layer.keyboard.cancel();
+        if std::mem::take(&mut self.layer.confirmed) != 0 {
+            self.deliver(Delivered::Reset);
+        }
+    }
+
+    /// Managed `ProcessKeyboard`'s layer half, for the Raw Input observations
+    /// queued since the last message: hook health, a missed edge of the
+    /// laptop keyboard, and Fn shortcuts that passed through the hook.
+    fn drain_layer(&mut self, now: Instant) {
+        if self.hook.shared.layer.overflowed.swap(false, SeqCst) {
+            self.layer.keyboard.pass_through_all_presses();
+            self.cancel_layer();
+        }
+        while let Ok(input) = self.layer.inputs.try_recv() {
+            match input {
+                LayerInput::Cancel => self.cancel_layer(),
+                LayerInput::PassThroughAll => {
+                    self.layer.keyboard.pass_through_all_presses();
+                    self.cancel_layer();
+                }
+                LayerInput::Key {
+                    key,
+                    down,
+                    time,
+                    keyboard,
+                } => self.observe_packet(key, down, time, keyboard, now),
+            }
+        }
+    }
+
+    fn observe_packet(
+        &mut self,
+        key: Key,
+        down: bool,
+        time: u32,
+        keyboard: Option<&'static openblade_domain::default_fn_layer::catalog::Profile>,
+        now: Instant,
+    ) {
+        let observed = self
+            .layer
+            .health
+            .consume(u32::from(key.scan_code), down, time);
+        let observation = self.layer_observation(now);
+        let laptop = observation
+            .profile
+            .is_some_and(|profile| layer::same_profile(keyboard, profile));
+        if !observed && laptop {
+            let reconciled =
+                self.layer
+                    .keyboard
+                    .reconcile_missed_edge(key, down, observation.windows_hook);
+            if reconciled.reconciled {
+                if observation.admitted
+                    && let Some(release) = reconciled.release
+                {
+                    self.confirm(release);
+                }
+                if let Some(action) = key.action()
+                    && down
+                    && self.layer.confirmed & (1 << action.index()) != 0
+                {
+                    self.layer.confirmed &= !(1 << action.index());
+                    self.deliver(Delivered::Reset);
+                }
+                self.layer.reinstall |= reconciled.reinstall;
+            }
+        }
+        let function_held = self.hook.shared.layer.function_held.load(SeqCst);
+        if down
+            && laptop
+            && observation.admitted
+            && function_held
+            && let Some(action) = self.layer.keyboard.take_fresh_pass_through(key)
+            && let Some(shortcut) = pass_through_shortcut(
+                action,
+                observation.profile,
+                observation.admitted,
+                function_held,
+            )
+            && self.performs(action, observation, now)
+        {
+            self.deliver(Delivered::Shortcut(shortcut));
+        }
     }
 }

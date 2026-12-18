@@ -29,7 +29,7 @@ use windows_sys::Win32::{
     },
 };
 
-use super::{Callback, HookError, Instant, Messages, Shared, Stroke};
+use super::{Callback, HookError, Instant, Key, Messages, Shared, Stroke};
 
 const ROW_SCANS: [u32; 12] = [
     0x3b, 0x3c, 0x3d, 0x3e, 0x3f, 0x40, 0x41, 0x42, 0x43, 0x44, 0x57, 0x58,
@@ -48,6 +48,30 @@ struct RowStroke {
     stroke: Stroke,
 }
 
+/// One physical edge: the layer sees every key, the row only its own.
+pub(super) struct Edge {
+    key: Key,
+    scan_code: u32,
+    down: bool,
+    time: u32,
+    row: Option<RowStroke>,
+}
+
+impl Edge {
+    /// Record the edge for the hook-health check, then the layer first and
+    /// the row with what the layer passes, as managed's one hook does.
+    pub(super) fn dispatch(self, callback: &mut Callback, now: Instant) -> bool {
+        callback
+            .layer
+            .health
+            .record(self.scan_code, self.down, self.time);
+        if callback.route_layer(self.key, self.down, now) {
+            return true;
+        }
+        self.row.is_some_and(|row| row.dispatch(callback, now))
+    }
+}
+
 impl RowStroke {
     fn dispatch(self, callback: &mut Callback, now: Instant) -> bool {
         // A suppressed down does not update Windows async key state. Until
@@ -60,6 +84,22 @@ impl RowStroke {
         }
         callback.route(self.stroke, was_down, now)
     }
+}
+
+pub(super) fn decode_edge(down: bool, packet: &KBDLLHOOKSTRUCT) -> Option<Edge> {
+    if packet.flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED) != 0 {
+        return None;
+    }
+    Some(Edge {
+        key: Key::new(
+            u16::try_from(packet.scanCode).ok().unwrap_or(u16::MAX),
+            packet.flags & LLKHF_EXTENDED != 0,
+        ),
+        scan_code: packet.scanCode,
+        down,
+        time: packet.time,
+        row: decode(down, packet),
+    })
 }
 
 fn decode(down: bool, packet: &KBDLLHOOKSTRUCT) -> Option<RowStroke> {
@@ -105,7 +145,7 @@ unsafe extern "system" fn callback(code: i32, message: WPARAM, data: LPARAM) -> 
                 let _restore = Restore(active, state);
                 // SAFETY: At HC_ACTION Windows supplies a live KBDLLHOOKSTRUCT.
                 let packet = unsafe { &*(data as *const KBDLLHOOKSTRUCT) };
-                route_packet(down, packet, |edge| {
+                decode_edge(down, packet).is_some_and(|edge| {
                     // SAFETY: pump lends this state to the current thread, and
                     // ACTIVE is cleared until this mutable borrow ends.
                     edge.dispatch(unsafe { &mut *state }, Instant::now())
@@ -138,6 +178,7 @@ fn hook_result(
     }
 }
 
+#[cfg(test)]
 fn route_packet(
     down: bool,
     packet: &KBDLLHOOKSTRUCT,
@@ -188,31 +229,24 @@ impl Messages for WindowsMessages {
 
     fn install(&mut self, shared: &Arc<Shared>) -> Result<HHOOK, HookError> {
         let wake = Arc::new(Wake::create()?);
-        let mut module = ptr::null_mut();
-        // SAFETY: FROM_ADDRESS treats the pointer as a code address, and the
-        // out-pointer is writable. The module stays loaded while this code runs.
-        let found = unsafe {
-            GetModuleHandleExW(
-                GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS
-                    | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                callback as *const u16,
-                &mut module,
-            )
-        };
-        if found == 0 {
-            // SAFETY: Read the failed operation's error from this thread.
-            return Err(HookError::Install(unsafe { GetLastError() }));
-        }
-        // SAFETY: The callback matches HOOKPROC. WH_KEYBOARD_LL with thread
-        // zero is serviced on this thread and does not inject a DLL.
-        let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(callback), module, 0) };
-        if hook.is_null() {
-            // SAFETY: Read the failed operation's error from this thread.
-            return Err(HookError::Install(unsafe { GetLastError() }));
-        }
+        let hook = set_hook().map_err(HookError::Install)?;
         *shared.wake.lock().unwrap_or_else(PoisonError::into_inner) = Some(Arc::clone(&wake));
         self.wake = Some(wake);
         Ok(hook)
+    }
+
+    fn replace(&mut self, hook: &mut HHOOK, _: &Arc<Shared>) -> Result<(), HookError> {
+        let replacement = set_hook().map_err(HookError::Replace)?;
+        let retiring = std::mem::replace(hook, replacement);
+        // SAFETY: This run installed the retiring handle and no longer uses it.
+        if unsafe { UnhookWindowsHookEx(retiring) } == 0 {
+            // SAFETY: Read the failed operation's error from this thread.
+            return Err(HookError::Unhook {
+                code: unsafe { GetLastError() },
+                message_loop: None,
+            });
+        }
+        Ok(())
     }
 
     fn pump(&mut self, callback: &mut Callback, drain: Option<Duration>) -> Result<bool, u32> {
@@ -273,6 +307,32 @@ impl Messages for WindowsMessages {
         self.wake.take();
         result
     }
+}
+
+/// Install this module's low-level keyboard hook on the current thread.
+fn set_hook() -> Result<HHOOK, u32> {
+    let mut module = ptr::null_mut();
+    // SAFETY: FROM_ADDRESS treats the pointer as a code address, and the
+    // out-pointer is writable. The module stays loaded while this code runs.
+    let found = unsafe {
+        GetModuleHandleExW(
+            GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+            callback as *const u16,
+            &mut module,
+        )
+    };
+    if found == 0 {
+        // SAFETY: Read the failed operation's error from this thread.
+        return Err(unsafe { GetLastError() });
+    }
+    // SAFETY: The callback matches HOOKPROC. WH_KEYBOARD_LL with thread
+    // zero is serviced on this thread and does not inject a DLL.
+    let hook = unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(callback), module, 0) };
+    if hook.is_null() {
+        // SAFETY: Read the failed operation's error from this thread.
+        return Err(unsafe { GetLastError() });
+    }
+    Ok(hook)
 }
 
 #[cfg(test)]
@@ -346,7 +406,8 @@ mod tests {
         );
         let mut callback = Callback {
             hook,
-            device: Device::Rz09_0581,
+            device: Some(Device::Rz09_0581),
+            layer: crate::function_row_hook::LayerHook::idle(),
             policy: WindowsHook::default(),
             released_keys: 0,
             draining: false,

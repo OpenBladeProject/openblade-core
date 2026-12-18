@@ -1,7 +1,13 @@
 //! Typed current-user action boundary for the function-row queue.
 
-use super::{ActionFailure, FunctionRowHook, HookActions, HookControl, Recovery, SeqCst};
-use openblade_domain::function_row::{Action, Event, Phase};
+use super::{
+    ActionFailure, Delivered, FunctionRowHook, HookActions, HookControl, Navigation, Recovery,
+    SeqCst,
+};
+use openblade_domain::{
+    default_fn_layer::Shortcut,
+    function_row::{Action, Event, Phase},
+};
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Direction {
@@ -68,6 +74,18 @@ pub trait ActionEffects {
     fn display_brightness_usage(&mut self, usage: DisplayBrightnessUsage) -> EffectOutcome<()>;
     fn adjust_wmi_brightness(&mut self, direction: Direction) -> EffectOutcome<u8>;
     fn show_brightness_osd(&mut self, confirmed_level: u8);
+    /// A default Fn layer navigation key's press or repeat: managed
+    /// `FunctionRowActionExecutor` sends the named key.
+    fn navigation(&mut self, key: Navigation) -> EffectOutcome<()> {
+        let _ = key;
+        EffectOutcome::Unsupported
+    }
+    /// A default Fn layer shortcut (Fn+P, Fn+R, Fn+T). The hook delivers only
+    /// what the host published as performable.
+    fn layer_shortcut(&mut self, shortcut: Shortcut) -> EffectOutcome<()> {
+        let _ = shortcut;
+        EffectOutcome::Unsupported
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -303,11 +321,18 @@ impl ActionWorker {
         let shared = std::sync::Arc::clone(&self.actions.1);
         let cancelled = &shared.cancel_actions;
         let mut action_failure = None;
-        while self.actions.dispatch_next(|event| {
-            if cancelled.load(SeqCst) && event.phase != Phase::Up {
+        while self.actions.dispatch(|delivered| {
+            if cancelled.load(SeqCst) && !delivered.is_cleanup() {
                 return Ok(());
             }
-            let result = self.executor.execute(event, effects);
+            let result = match delivered {
+                Delivered::Row(event) => self.executor.execute(event, effects),
+                Delivered::Navigation { key, .. } => effects.navigation(key).delivery_result(),
+                Delivered::Shortcut(shortcut) => effects.layer_shortcut(shortcut).delivery_result(),
+                // Managed `ResetFunctionRowInput` after the layer cancelled a
+                // delivered press.
+                Delivered::Reset => self.executor.reset(effects),
+            };
             action_failure = result.err();
             result
         }) {}
