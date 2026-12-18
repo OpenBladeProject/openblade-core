@@ -74,6 +74,15 @@ public static class RazerBladeModelCatalog
         new("RZ09-0313", "Razer Blade 15 Advanced", 2019) { UsbVendorId = "1532", UsbProductId = "024B", SupportBasis = BladeSupportBasis.SourceReviewed },
     ];
 
+    // Full SKUs that begin with a catalog model number but belong to a
+    // different product, so they must not borrow that model's name, USB
+    // identity or diagnostics. RZ09-03135 is the Blade 15 Studio Edition
+    // (Late 2019): it shares RZ09-0313's BIOS image but reports the product
+    // "Blade 15 Studio Edition - Late 2019"
+    // (evidence/source-reviewed-blades/2026-12-17-rz09-0313-bios-firmware.json).
+    // Other RZ09-0313x SKUs, including RZ09-03138, keep the RZ09-0313 match.
+    private static readonly string[] DistinctProductSkuPrefixes = ["RZ09-03135"];
+
     public static IReadOnlyList<RazerBladeModelInfo> All { get; } = Array.AsReadOnly(Models);
 
     public static RazerBladeModelInfo? Find(string? modelNumber)
@@ -84,6 +93,13 @@ public static class RazerBladeModelCatalog
         }
 
         string candidate = modelNumber.Trim();
+        if (DistinctProductSkuPrefixes.Any(prefix => candidate.StartsWith(
+            prefix,
+            StringComparison.OrdinalIgnoreCase)))
+        {
+            return null;
+        }
+
         return Models.FirstOrDefault(model => candidate.StartsWith(
             model.ModelNumber,
             StringComparison.OrdinalIgnoreCase));

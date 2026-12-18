@@ -129,4 +129,27 @@ public sealed class RazerBladeModelCatalogTests
     {
         Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
     }
+
+    // The Blade 15 Studio Edition (Late 2019) SKU shares the RZ09-0313 prefix
+    // and BIOS but is a different product; the Advanced SKUs keep the match.
+    [Theory]
+    [InlineData("RZ09-03135")]
+    [InlineData(" rz09-03135 ")]
+    public void Find_KeepsStudioEditionSkuOffRz090313(string modelNumber)
+    {
+        Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
+    }
+
+    [Theory]
+    [InlineData("RZ09-03137")]
+    [InlineData("rz09-03137")]
+    [InlineData("RZ09-03138")]
+    public void Find_ResolvesRz090313AdvancedSkus(string modelNumber)
+    {
+        RazerBladeModelInfo model = Assert.IsType<RazerBladeModelInfo>(
+            RazerBladeModelCatalog.Find(modelNumber));
+
+        Assert.Equal("RZ09-0313", model.ModelNumber);
+        Assert.Equal("024B", model.UsbProductId);
+    }
 }
