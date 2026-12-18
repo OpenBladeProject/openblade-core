@@ -355,13 +355,20 @@ impl DriverStatusFiles {
     }
 
     /// Managed forces the `RazerDriver` backend: a status without the
-    /// driver's members is written with none.
+    /// driver's members is written with none. Features beyond SnapTap and the
+    /// function row write nothing (managed `Validate`).
     pub(super) fn write(
         &self,
         status: &Status,
         features: Features,
         function_key_known: bool,
     ) -> io::Result<()> {
+        if features.0 & !Features::BOTH.0 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "undefined keyboard-driver features",
+            ));
+        }
         let status = Status {
             driver: Some(status.driver.unwrap_or_default()),
             ..status.clone()

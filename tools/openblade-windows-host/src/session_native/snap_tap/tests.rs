@@ -189,6 +189,13 @@ fn every_recorded_driver_status_is_written_to_its_files_byte_for_byte() {
     };
     files.write(&status, Features(0), false).unwrap();
     assert!(read("keyboard-driver-status").ends_with(r#","backend":"RazerDriver"}}"#));
+    // Undefined features write no file, as managed `Validate` throws first.
+    std::fs::remove_file(directory.join("keyboard-driver-status-7.json")).unwrap();
+    for features in [4, -1, 7] {
+        let error = files.write(&status, Features(features), true).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(read("keyboard-driver-status"), "-");
+    }
     let _ = std::fs::remove_dir_all(directory);
 }
 
