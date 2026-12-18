@@ -11,25 +11,80 @@
     },
     "vendorProductId": 587
   },
-  "sourceHandling": "Static vendor sources and pinned upstream sources were read as inert data. No vendor code, driver or installer was executed, and no USB capture or Synapse Observer recording was used as an evidence source. Hashes are of the original served bytes.",
+  "sourceHandling": "Static vendor sources and pinned upstream sources were read as inert data. No vendor code, driver or installer was executed. Hashes are of the original served bytes.",
   "physicalValidationPerformed": false,
   "vendorSources": [
     {
       "url": "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js",
       "sha256": "2e5b0655443d22022a1a5c846ff4b0fa0e8a8f3013b62e8b6f0cb95431d91070",
-      "finding": "Product 587 device config declares WAVE_DIRECTION \"LeftRight\" and claimInterface 2; manifest binds NormalDriver_PID024bDrv to this product."
+      "finding": "Product 587's own effect catalog: QUICK_EFFECTS includes Breathing, Spectrum, Static and Wave; LOGO_EFFECTS is Static, Breathing and Off; the device config declares WAVE_DIRECTION \"LeftRight\", category SYSTEM and claimInterface 2."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+      "sha256": "d1e72517062db2fd408a7e8e2b6a3ff0f8fd29df7af31b531f61aaf1970b285a",
+      "finding": "Product 587's shared quick-effect settings and Wave direction flags; lighting and effect lines are an identical normalized multiset to reviewed product 633."
     },
     {
       "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25.3f6122e4198db2aa2c78.js",
       "sha256": "e9d7eee99e20994ed8216887ae6be2c72ca738ea1bb915b6faceba79648638b3",
-      "finding": "Effect encoder builds the 03/0A arguments: Off [0]; Wave [1,dir]; Breathing random [3,3], single [3,1,R,G,B], dual [3,2,R1,G1,B1,R2,G2,B2]; Spectrum [4]; Static [6,R,G,B]. It also has Afterglow/Reactive [2,...] and CustomFrame [5,0]."
+      "finding": "Effect encoder builds the 03/0A arguments from its effect enum (Off 0, Wave 1, Afterglow 2, Breathing 3, SpectrumCycling 4, CustomFrame 5, Static 6): Off [0]; Wave [1,dir]; Breathing random [3,3], single [3,1,R,G,B], dual [3,2,R1,G1,B1,R2,G2,B2]; Spectrum [4]; Static [6,R,G,B]. It also has Afterglow/Reactive [2,...] and CustomFrame [5,0].",
+      "excerpts": [
+        {
+          "utf8Offset": 39295,
+          "text": "const r={Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6"
+        },
+        {
+          "utf8Offset": 26260,
+          "text": "case r.UE.Breathing:switch(m[1]=e,e){case 1:s=5"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrix.995c8aa6f51ef945c621.js",
+      "sha256": "132d3e6c7a1350f2c0fa864ec7b4d474b718edb9a1e1afd69c16feb8afb1b8fe",
+      "finding": "Legacy effect selection, argument mapping and payload lengths, identical to product 633's module except build identifiers."
     },
     {
       "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrixBlade.eec0b14e04fe602ee0c5.js",
       "sha256": "7c13d26ede6cc1f3ce112a8e9a5c0f41d8495dd4a4fc34764007b4ad4cbb733c",
-      "finding": "Product 587 LED matrix module, normalized-identical to product 588's reviewed module apart from chunk identifiers; no matrix effect getter, so Synapse keeps the effect as its own saved state."
+      "finding": "Product 587 Blade LED module: brightness and logo setters, and no matrix effect getter, so Synapse keeps the effect as its own saved state."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_587_0.json",
+      "sha256": "71b63de8bf7e59d5695d50cd9b61e273982b0cbb2e0e70d9432172a7f6f57081",
+      "finding": "Wired lighting-engine interface selection: rzDeviceConfig claimInterface 2 with rzDevice25LedMatrixSkipSetEffect, identical to the pinned product 633 manifest."
     }
   ],
+  "productExcerpts": [
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 144812,
+      "utf8Offset": 144812,
+      "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+    },
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 146333,
+      "utf8Offset": 146333,
+      "text": "O=[{name:n.Rb7,id:r.AoV.Ambient_Effect}",
+      "note": "QUICK_EFFECTS: the same twelve entries as products 630 and 633, including Breathing, Spectrum, Static and Wave."
+    },
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 149094,
+      "utf8Offset": 149094,
+      "text": "C=[{name:n.DU0,id:r.AoV.Static_Effect}",
+      "note": "LOGO_EFFECTS: Static, Breathing and Off, as for products 630 and 633."
+    },
+    {
+      "file": "DeviceManifest_587_0.json",
+      "path": "rzDeviceConfig",
+      "text": "{\"claimInterface\":2,\"rzDeviceName\":\"rzDevice25LedMatrixSkipSetEffect\"}",
+      "note": "Identical rzDeviceConfig to the pinned product 633 manifest (SHA-256 C7B13C465AD75280370883AEE7CDDDEE3120F55A6211D44BE9F7052363C4550E), including retry and sleep fields. The manifests differ in identity, name translations, SKU edition list, LED geometry and artwork."
+    }
+  ],
+  "equivalence": "The rzDevice25 and rzDevice25LedMatrix modules are normalized-identical to the pinned product 633 modules, and the 6737 lighting and effect lines are an identical normalized multiset (2026-12-17-rz09-0313.json, equivalenceTo633). The product 630 and 633 reviews (2026-12-02-rz09-0409-keyboard-effects.json, 2026-12-05-rz09-0406-keyboard-effects.json) established the payloads below from those modules; this record applies them to product 587 only through its own pinned catalog, interface selection and modules.",
+  "firmwareSources": "Razer publishes no keyboard MCU updater for RZ09-0313. The BIOS and EC review is recorded separately (2026-12-17-rz09-0313-bios-firmware.json); without an exact keyboard MCU image, these effects rest on the exact Synapse 587 sources and the 0F MCU lighting path stays unadmitted.",
   "upstreamSources": [
     {
       "project": "OpenRazer",

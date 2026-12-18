@@ -90,7 +90,7 @@
     },
     {
       "path": "2026-12-17-rz09-0313-keyboard-effects.json",
-      "sha256": "38c93721bad4901dd02ee3bc2d3ae31143888706cc4c2f075ed8ce33b376a2f0"
+      "sha256": "7dd99e906f8f546dfe9e08d3f0d7aa25da0296d187ee11a0cbeaf4d18d2fef39"
     }
   ],
   "models": [
@@ -1048,9 +1048,9 @@
     {
       "model": "RZ09-0313",
       "pid": "024B",
-      "primaryEvidence": "Exact-model Synapse independent fields; pinned OpenRazer setter cross-check after MCU inventory (OpenRGB native controller has no 024B entry)",
-      "mcuAvailabilityRecord": "2026-11-13-mcu-availability.json",
-      "upstreamReview": "2026-11-13-upstream-lighting.json",
+      "primaryEvidence": "Exact-model Synapse product 587 independent LED fields, effect catalog, wired interface and 03/0A encoder; pinned OpenRazer corroborates the setters (OpenRGB native controller has no 024B entry). See 2026-12-17-rz09-0313.json.",
+      "mcuAvailabilityRecord": "Razer publishes no keyboard MCU updater for RZ09-0313; the BIOS and EC review is 2026-12-17-rz09-0313-bios-firmware.json. No exact keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "upstreamReview": "Pinned OpenRazer corroboration is recorded in the effect review.",
       "effectReview": "2026-12-17-rz09-0313-keyboard-effects.json",
       "brightness": true,
       "logo": [
