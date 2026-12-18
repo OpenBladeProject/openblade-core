@@ -1,4 +1,4 @@
-# Native Agent THX audio (stage 3: reads, explicit writes and application profiles)
+# Native Agent THX audio (stage 4: reads, writes, application profiles and legacy THX)
 
 The managed Session Agent serves THX audio to the Tray over the current-user
 Audio IPC (`SessionAudioPipeServer`, pipe `OpenBlade.Session.Audio.v2`,
@@ -24,8 +24,11 @@ active power profile's application routing on, a known foreground executable
 and the exact recognized active Realtek output, the Agent applies that
 profile's settings for the foreground application through the same
 dispatcher and helper as the Tray's writes (see [Automatic application
-profiles](#automatic-application-profiles)). See [THX audio](thx-audio.md)
-for the managed integration and its model scope.
+profiles](#automatic-application-profiles)). Stage 4 serves managed's legacy
+THX 2.6.5 COM backend on RZ09-0482, RZ09-0483 and RZ09-0484: Read, Connect
+and the spatial audio switch, nothing else (see [Legacy THX](#legacy-thx)).
+See [THX audio](thx-audio.md) and [legacy THX](thx-legacy-interface.md) for
+the managed integrations and their model scope.
 
 Native paths, all under
 `tools/openblade-windows-host/src/session_native/thx_audio/`:
@@ -58,6 +61,13 @@ Native paths, all under
   double; `system_effects.rs` is managed `ReadSystemEffectsDisabled`'s
   matching; `windows.rs` is the process, pipe, job, vendor client loader and
   the Windows suppliers.
+- `helper/legacy.rs` and `helper/legacy/`: managed `LegacyThxAudioCommand`
+  inside the helper. `server.rs` is the pinned COM registration and running
+  service checks, `output.rs` managed
+  `WindowsThxActiveOutput.ReadExactDefaultOutputId` over the device tree,
+  `hresult.rs` the exception type managed raises for a failed HRESULT, and
+  `windows.rs` the COM adapter, registry, service manager and configuration
+  manager reads. Only `windows.rs` reads Windows or activates COM.
 - `profiles.rs`: managed `ThxAudioApplicationProfileCatalog` (231 rows,
   strictly ordinal, pinned to a recorded managed dump).
 - `operations.rs`: managed `DispatchAsync` and `RunAutomationAsync` around
@@ -110,7 +120,8 @@ request, and a newer notice supersedes an unpublished one.
   identity, which changes after an update, and no build is allowlisted
   (AGENTS.md, API-based driver compatibility). Each profile carries managed's
   `MutationAllowed`; all three V4 profiles admit writes, so an admitted V4
-  stack reports `Available`.
+  stack reports `Available`. The legacy components are described in
+  [Legacy THX](#legacy-thx).
 - **Helper.** A helper is this Agent image started with exactly
   `--thx-audio-helper <pipe> <parent>`; the entry checks the arguments first,
   a helper never acquires the Agent origin, and no other argument selects
@@ -204,6 +215,70 @@ request, and a newer notice supersedes an unpublished one.
   succeeds; Connect confirms but never clears the pause. A successful write
   keeps the previous `systemEffectsDisabled`, which only reads refresh.
 
+## Legacy THX
+
+Stage 4 ports managed `LegacyThxAudioCommand`, `LegacyThxAudioNativeAdapter`
+and the legacy half of `WindowsThxDriverApiDiscovery` for exact RZ09-0482
+(`029D`), RZ09-0483 (`029F`) and RZ09-0484 (`02A0`), under the same Audio IPC,
+dispatcher, helper process and write pause as the V4 stacks:
+
+- **Admission.** Host, controller and codec admission are the V4 path's.
+  The components are the installed `THXRTSVC.inf` service package bound to a
+  present `SWC\VEN_THX&PID_THXSVC` devnode and the `THXRTAPO.inf` package
+  bound to `SWC\VEN_THX&CID_THXAPO` or `SWC\VEN_THX&CID_THXAPO_SSE2`, each
+  under the exact codec and verified against its DriverStore catalog as for
+  V4, and the running `VSSrv` service binary. No vendor client is loaded.
+  The APO registered as the 64-bit `InProcServer32` default of
+  `{68650828-CA0F-4196-9096-5F50931AF10A}` must be a fully qualified existing
+  `THXOutAPO-AVX2-v2.6.dll` or `THXOutAPO-SSE2-v2.6.dll` and is checked as a
+  member of the bound APO package's catalog. No endpoint probe is required.
+  Discovery reports `Available`, because the legacy profiles keep managed's
+  `MutationAllowed`.
+- **Routing.** Inside the helper, a request for a legacy profile goes to the
+  legacy command right after the availability check and never reaches the V4
+  vendor client, its registrations or its both-endpoint read.
+- **Connection.** Each request connects afresh and releases the connection
+  before it answers. The helper pins `System32\VSSrv.exe` without write or
+  delete sharing, checks the pinned COM registration (both classes, their
+  interfaces, AppID, type library and the universal marshaler, in the 64-bit
+  machine hive with no per-user override, no in-process server or handler,
+  no `TreatAs`, surrogate, remote server, `RunAs` or service parameters),
+  enters a multithreaded apartment, and requires the `VSSrv` service running
+  in its own process from the pinned image. Each activation and `Init` is
+  surrounded by rechecks of the registration and the service process.
+  Activation is local server only. Any mismatch fails closed with the
+  exception type managed names.
+- **Reads.** The service's output device ID must equal, ignoring case, the
+  active multimedia default render output, which must also be the console
+  default, below the exact codec within eight parents, with the form factor
+  of the requested endpoint (speakers 1, headphones 3 or 5). The listening
+  mode must match the endpoint. State is the spatial switch with
+  `equalizer` `ObservedOnly` and `applicationProfiles` `Unavailable`; a read
+  of the wrong output is refused with managed's "Select the output currently
+  used by Windows." message.
+- **Writes.** Only `setSpatial` reaches the helper; the dispatcher refuses
+  the equalizer switch, presets and application profiles from the
+  confirmed read, and the helper refuses enhancements with "Only spatial
+  audio control is admitted for this THX version." A spatial write repeats
+  the full admission immediately before its submission (same model and
+  stack, still writable), reads and verifies the output once more, calls
+  `SetSpatial` even when the value already matches, and must read the value
+  back. From the setter on, every fault is `Indeterminate` and pauses writes
+  until an explicit Read, as for V4; nothing is sent again.
+- **Identity.** The first successful connection remembers the model and
+  stack identity; a later request under another identity is refused with
+  "The THX device or driver stack identity changed." and ends the helper.
+- **Automation.** Automatic application profiles never reach a legacy
+  stack: a Service status for these models applies nothing, even with a
+  ReadWrite `thx-2.6.5` capability, because only the V4 model and product
+  pairs are admitted (the vectors record all three), and the active output
+  is observed only on a V4 host profile, as managed
+  `WindowsThxActiveOutput.Read` does.
+
+Reading and releasing never select an output, listening mode, processing
+mode or EQ configuration. No INF, endpoint APO registration or other setting
+is written.
+
 ## Automatic application profiles
 
 Stage 3 ports managed `ServiceThxAudioAutomationLoop`,
@@ -277,10 +352,18 @@ order, pause and reset:
 
 ## Deliberate differences from managed
 
-- **Legacy THX is not served.** RZ09-0482, RZ09-0483 and RZ09-0484 pass host
-  and controller admission and then report `LegacyComponentsUnavailable` with
-  "This native Session Agent does not serve the legacy THX backend yet." Their
-  profiles keep managed's `MutationAllowed`, but no request reaches a helper.
+- **Legacy failure names.** A failed HRESULT names the exception managed
+  `Marshal.ThrowExceptionForHR` raises for it within the recorded facilities
+  (DISPATCH, STORAGE, ITF, WIN32, WINDOWS and URT); any other failure is a
+  `COMException`. `0x8013153B` is `OperationCanceledException`, which
+  managed lets escape the helper; here it is an ordinary failure, and
+  `Indeterminate` after a possible submission. A `HardwareIds` value that is
+  not valid UTF-16 is an `InvalidDataException` (managed:
+  `DecoderFallbackException`). A failing read of the registered APO path is
+  a `Win32Exception`, as the other admission registry reads report it
+  (managed: `SecurityException` or `IOException`). Registry strings are
+  compared with every trailing NUL trimmed, as the shared `driver_trust`
+  registry read does; .NET trims one.
 - **Automation sources.** The automation reads only the camelCase status
   members the Service writes. The preference read takes only
   `thxAudioIntegrationEnabled`, and other members are not validated. Managed
@@ -340,14 +423,15 @@ Each vector file is recorded from the real managed code under
 
 - `session-audio-vectors.json` (`SessionAudioNativeVectorTests`): 34 request
   bodies through `SessionAudioIpcCodec.ReadRequestAsync`, 19 response bodies
-  through `ReadResponseAsync`, and 20 request sequences (89 steps) through the
+  through `ReadResponseAsync`, and 21 request sequences (101 steps) through the
   real `SessionAudioRequestDispatcher` with a scripted admission and worker,
   covering the discovery availability matrix, confirmation, every write
   operation's helper request and outcome, readback mismatch and an
   indeterminate helper result (the pause until an explicit Read), a write
-  after Connect only, invalidation of one or both outputs, and the
-  dispatcher's own refusals. Each step compares the exact helper request
-  lines.
+  after Connect only, invalidation of one or both outputs, the
+  dispatcher's own refusals, and a legacy RZ09-0483 sequence where only the
+  spatial switch reaches the helper. Each step compares the exact helper
+  request lines.
 - `thx-helper-read-vectors.json` (`ThxAudioHelperNativeVectorTests`): 29 cases
   through the real `ThxAudioHelperCommand` over a scripted vendor client,
   admission and `readSystemEffectsDisabled` supplier (including one that
@@ -373,6 +457,22 @@ Each vector file is recorded from the real managed code under
   `NotSupportedException` for a discriminator that is not first, and
   `InvalidDataException` for an empty or null line and what `Validate`
   refuses).
+- `thx-helper-legacy-vectors.json` (`ThxAudioHelperLegacyNativeVectorTests`):
+  40 cases through the real `ThxAudioHelperCommand` and
+  `LegacyThxAudioCommand` over a scripted COM adapter, default output and
+  admission, recording each response line and every admission, connection,
+  output, read, setter and release call: reads on each model and output, a
+  case-insensitive output match, missing, other and changing outputs, a
+  listening mode of the other endpoint, connection, registration and
+  service failures, a changed stack or model, unavailable and
+  controller-active admissions, spatial on and off, a matching value still
+  set, readback mismatch, failing and oversized setters and readbacks, the
+  output changing before and after the write, each write admission change,
+  a write without write admission or before a first read, each refused
+  operation, and successive writes on one helper. Its parser section records
+  managed's output device, boolean and mutation-result parsing, the server
+  path comparison and `Marshal.GetExceptionForHR` over every failure code of
+  eight facilities (114 codes that are not a `COMException`).
 - `thx-helper-client-vectors.json` (`ThxAudioHelperClientNativeVectorTests`):
   20 cases through the real `ThxAudioHelperProcessClient` over scripted
   children (100 ms read and 150 ms write bounds), recording every result and
@@ -385,10 +485,10 @@ Each vector file is recorded from the real managed code under
   termination after a timeout and a crash, and start and containment
   failures.
 - `thx-audio-automation-vectors.json` (`ThxAudioAutomationNativeVectorTests`):
-  7 named settings as the Service status writes them; 35 statuses edited on
+  7 named settings as the Service status writes them; 38 statuses edited on
   the wire and read through the managed status codec into a ready
   coordinator (each admission condition, the model and product pairs, the
-  power sources, and settings the codec refuses); 14 coordinator sequences
+  legacy models, the power sources, and settings the codec refuses); 14 coordinator sequences
   (83 steps) through the real `ThxAudioAutomationCoordinator` over a scripted
   controller (the opt-ins, foreground changes, name normalization, edited and
   withdrawn settings, unretried failures, rules matched ignoring ordinal
@@ -418,7 +518,15 @@ Each vector file is recorded from the real managed code under
 Managed `Check` and `WindowsThxDriverApiDiscovery.Evaluate` read Windows or
 the file system directly, so their order, messages and binding rules are
 ported as Rust unit tests over a scripted host and in-memory package files
-rather than recorded. Native tests add: a hung write bounded by the 12 s
+rather than recorded, including the legacy service and registered APO
+binding. The legacy COM registration and service checks are unit tests over
+a scripted registry and service manager (every redirection and override,
+another server, a stopped, shared or replaced service), and the exact
+default output over a scripted device tree (form factors, codec depth,
+property failures and malformed values). Legacy failure tests cover a
+legacy write whose helper times out (the pause until an explicit Read,
+nothing resent), a failed connection that remembers no identity, a
+changed stack, and the gate that keeps automation off a legacy host. Native tests add: a hung write bounded by the 12 s
 write timeout and never resent; a write canceled by a stop; a write whose
 helper dies, for each fault kind; the dispatcher over the real client, where
 a write lost with its helper pauses writes and Connect without starting a
@@ -429,7 +537,7 @@ indeterminate; managed member order for every request kind; and the .NET
 double text. The helper command is also tested for malformed and oversized
 lines, parent loss (EOF), a client that cannot be loaded, a vendor fault
 mid-read and a new helper after an update. None of these tests starts a
-process, loads the vendor client or calls a setter on a device. The Win32
+process, loads the vendor client, activates a COM class or calls a setter on a device. The Win32
 primitives of `admission/windows.rs` build in tests, and a few read-only tests
 run them on the runner: the Toolhelp walk to its `ERROR_NO_MORE_FILES` end,
 and this process's parent and image. The shared pipe has a test that a second
@@ -464,13 +572,16 @@ platform crate's `foreground-watcher` feature, alone and beside
 
 ## Not validated
 
-Nothing in `admission/windows/host.rs` or `helper/windows.rs` has run on a
-laptop: the SetupAPI and configuration manager inventory, the SCM service
+Nothing in `admission/windows/host.rs`, `helper/windows.rs` or
+`helper/legacy/windows.rs` has run on a laptop: the SetupAPI and configuration manager inventory, the SCM service
 binary, the helper process, its pipe, job and parent checks, the vendor client
 load and calls (the setters included), the default output and
 `FxProperties` reads, and the automation's Windows sources: the foreground
 hook and sampler, the output change notifications, the preference poll and
-the session checks. The setter ABI follows managed `ThxAudioNativeAdapter`
+the session checks; and the legacy COM activation, its registration,
+service and configuration manager reads, and `SetSpatial`. The legacy
+vtable slots and `SetSpatial`'s signature follow managed
+`LegacyThxAudioNativeAdapter`; no legacy setter has been called. The setter ABI follows managed `ThxAudioNativeAdapter`
 (`SetProperty(device, id, value, type)` with a null type for a switch, and
 `SelectPreset(device, group, preset)`, cdecl, UTF-8, one-byte boolean
 result); no native setter has been called. RZ09-0528, RZ09-0530 and the
@@ -512,9 +623,18 @@ authorization for these reversible audio writes, needs to confirm:
    the automation pauses until the Tray reads, then does not reapply. Stop
    the Agent during an application and confirm nothing applies after it.
    Restore the saved baseline with typed Tray writes and confirm it by Read.
+6. Legacy THX, on RZ09-0482, RZ09-0483 and RZ09-0484 with their installed
+   THX 2.6.5 stack and the user's authorization for this reversible switch:
+   confirm discovery's availability and a Read of the active output; that a
+   Read of the other endpoint, another default output and Synapse running
+   are refused; and that no helper outlives the Agent. Save the spatial
+   switch, set the other value through the Tray, confirm it by the reply and
+   a fresh Read, restore the saved value and confirm it by Read, on the
+   speakers and on headphones. Confirm the equalizer, presets, enhancements
+   and application profiles stay unavailable and automation applies
+   nothing. Step 4 applies.
 
 ## Later stages
 
-The legacy COM backend and the base-audio diagnostic proof are not
-implemented. Their seams are the legacy profiles' refusal in admission and
-the dispatcher's discovery response for `baseAudio`.
+The base-audio diagnostic proof is not implemented. Its seam is the
+dispatcher's discovery response for `baseAudio`.
