@@ -149,10 +149,12 @@ agent-special-keys-v1 = [
 # preferences.json enables SnapTap with the WindowsHook backend, a supervised
 # thread runs the A/D low-level hook on the exact SnapTap profiles, with the
 # managed ownership marker, status file and latch rules. It touches no
-# hardware and installs no driver. It also compiles the Razer-driver worker,
-# which has no caller yet; packaging refuses an image that carries this role.
+# hardware and installs no driver. It also compiles the Razer-driver worker
+# and its Windows snapshot supplier, which have no caller yet; packaging
+# refuses an image that carries this role.
 agent-snap-tap-windows-v1 = [
     "native-agent-entry-compile-check",
+    "driver-api-trust",
     "openblade-platform-windows/snap-tap-driver",
     "openblade-platform-windows/snap-tap-hook",
     "windows-sys/Wdk_System_SystemInformation",

@@ -59,7 +59,7 @@ mod marker;
 mod preference;
 mod publisher;
 pub(super) mod status;
-mod system;
+pub(super) mod system;
 mod worker;
 
 /// Managed `UiPreferenceStore.DefaultPath` and the journal directory.

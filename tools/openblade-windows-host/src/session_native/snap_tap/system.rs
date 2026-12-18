@@ -90,7 +90,7 @@ fn helper(started_at: Ticks) -> Option<Helper> {
 }
 
 /// Managed `HasActiveConsoleSession`.
-fn active_console() -> bool {
+pub(in crate::session_native) fn active_console() -> bool {
     let mut session = 0;
     // SAFETY: this process's id and a writable session slot.
     if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
@@ -105,7 +105,7 @@ fn active_console() -> bool {
 /// as string` from the 64-bit view: a string value as stored, less its
 /// terminating NUL; anything else, or no value, is empty, which no profile
 /// matches.
-fn machine_string(key: &str, name: &str) -> String {
+pub(in crate::session_native) fn machine_string(key: &str, name: &str) -> String {
     let key = wide(key.as_ref());
     let name = wide(name.as_ref());
     let flags = RRF_RT_REG_SZ | RRF_RT_REG_EXPAND_SZ | RRF_NOEXPAND | RRF_SUBKEY_WOW6464KEY;
@@ -165,7 +165,7 @@ const COMPETING: [&str; 3] = [
 
 /// Managed `ObserveControllers`: (detected, complete) over one complete
 /// process walk, names compared as managed `Process.ProcessName`.
-fn controllers() -> (bool, bool) {
+pub(in crate::session_native) fn controllers() -> (bool, bool) {
     observe_controllers(|each| visit_processes(|entry| each(&entry.szExeFile)))
 }
 

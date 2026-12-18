@@ -755,7 +755,7 @@ fn the_shared_readers_are_private_to_the_two_process_hosts() {
     assert!(library.contains(&format!("{guardian}#[allow(dead_code)]\nmod driver_trust;")));
     assert_eq!(agent.matches("mod driver_trust;").count(), 1);
     assert!(agent.contains(
-        "#[cfg(all(windows, feature = \"agent-thx-audio-v1\"))]\n\
+        "#[cfg(all(windows, feature = \"driver-api-trust\"))]\n\
          #[allow(dead_code)] // Shared with the Service's driver API backends.\n\
          mod driver_trust;"
     ));
