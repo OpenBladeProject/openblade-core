@@ -4,7 +4,7 @@
 
 English | [简体中文](zh-CN/experimental-blade-support.md) | [Русский](ru-RU/experimental-blade-support.md)
 
-These twenty-two laptop families are officially supported using reviewed exact-model
+These twenty-three laptop families are officially supported using reviewed exact-model
 Synapse and upstream sources. OpenBlade recognizes them automatically in both
 stable and pre-release builds. Physical validation is tracked separately for each
 model and feature; source-reviewed support does not claim complete hardware
@@ -44,7 +44,7 @@ map and remain unavailable. Host-drawn effects on RZ09-0509 and RZ09-0510 are
 not established. The added controls
 use exact-model source evidence; physical validation remains pending. Existing
 lighting backends retain their own admission. See the
-[lighting review](source-reviewed-lighting.md) for all 24 profiles, MCU-first
+[lighting review](source-reviewed-lighting.md) for all 25 profiles, MCU-first
 and upstream evidence, frame/input mapping and remaining gaps.
 
 ## Available controls
@@ -179,7 +179,7 @@ Physical validation is pending. See the
 | Blade 15 Advanced (Mid 2021) | `RZ09-0409` | Balanced/Custom on full-power AC; CPU Low/Medium/High/Boost, GPU Low/Medium/High; Automatic, fixed fans and curves |
 | Blade Pro 17 (2019) | `RZ09-0287` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves |
 | Blade Pro 17 (Late 2019) | `RZ09-0314` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves |
-| Blade 15 Advanced (Late 2019) | `RZ09-0313` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves; host-managed Gaming Mode |
+| Blade 15 Advanced (Late 2019) | `RZ09-0313` | Balanced/Custom on full-power AC; CPU/GPU Low/Medium/High; Automatic, fixed fans and curves; Gaming Mode can block the Windows key and Alt+Tab |
 
 Fixed fans and curves are available in Balanced. Preset changes from manual
 control require Automatic handback to preserve range continuity.

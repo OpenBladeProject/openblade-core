@@ -48,7 +48,7 @@ OpenBlade runs on **Windows 11 x64, version 24H2 or later**. It supports select
 Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
 
 <details>
-<summary><strong>See all 24 supported models by year</strong></summary>
+<summary><strong>See all 25 supported models by year</strong></summary>
 
 | Laptop | Model number |
 | --- | --- |
@@ -73,10 +73,10 @@ Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
 | Razer Blade 15 Advanced (Early 2020) | `RZ09-0330` |
 | Razer Blade 15 Base (Late 2020) | `RZ09-0351` |
 | Razer Blade 15 Advanced (Mid 2019) | `RZ09-0301` |
+| Razer Blade 15 Advanced (Late 2019) | `RZ09-0313` |
 | Razer Blade 15 Base (2019) | `RZ09-0300` |
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17 (Late 2019) | `RZ09-0314` |
-| Razer Blade 15 Advanced (Late 2019) | `RZ09-0313` |
 
 See [features and testing by model](docs/experimental-blade-support.md).
 

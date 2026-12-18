@@ -53,7 +53,7 @@ OpenBlade хранит отдельные настройки для адапте
 отдельные модели Blade 14, 15, 16, 17, 18 и Pro 17. Набор функций зависит от модели.
 
 <details>
-<summary><strong>Все 24 модели по годам выпуска</strong></summary>
+<summary><strong>Все 25 моделей по годам выпуска</strong></summary>
 
 | Ноутбук | Номер модели |
 | --- | --- |
@@ -78,6 +78,7 @@ OpenBlade хранит отдельные настройки для адапте
 | Razer Blade 15 Advanced (начало 2020 года) | `RZ09-0330` |
 | Razer Blade 15 Base (конец 2020 года) | `RZ09-0351` |
 | Razer Blade 15 Advanced (середина 2019 года) | `RZ09-0301` |
+| Razer Blade 15 Advanced (конец 2019 года) | `RZ09-0313` |
 | Razer Blade 15 Base (2019) | `RZ09-0300` |
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17 (конец 2019 года) | `RZ09-0314` |
