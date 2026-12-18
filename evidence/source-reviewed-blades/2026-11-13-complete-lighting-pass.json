@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reviewDate": "2026-11-13",
-  "scope": "Feature-by-feature lighting pass across all 22 supported profiles, with exact-model MCU evidence first and pinned upstream fallback where no exact keyboard MCU was located.",
+  "scope": "Feature-by-feature lighting pass across all 25 supported profiles, with exact-model MCU evidence first and pinned upstream fallback where no exact keyboard MCU was located.",
   "physicalValidationPerformed": false,
   "knownCustomState": {
     "mode": 8,
@@ -87,6 +87,10 @@
     {
       "path": "2026-12-05-rz09-0406-keyboard-effects.json",
       "sha256": "fab98548171bb7a9e0ee0a190eea4abd767cff3d858267e3c0d7591237af99d1"
+    },
+    {
+      "path": "2026-12-17-rz09-0313-keyboard-effects.json",
+      "sha256": "7fdca3d50b4dd01b47852af62795944937d6831e27d27abb90caf32776a7f262"
     }
   ],
   "models": [
@@ -185,6 +189,39 @@
       "gaps": [
         "Custom pixels are write-only; a GPIO event can report the saved mode while the frame stays visible.",
         "Key input mapping, Reactive, Ripple and sequences need their own source review."
+      ],
+      "physicalValidation": "Pending for these additions."
+    },
+    {
+      "model": "RZ09-0313",
+      "pid": "024B",
+      "primaryEvidence": "Exact-model Synapse product 587 independent LED fields, effect catalog and wired lighting-engine interface; its LED and command modules are normalized-identical to reviewed product 633 (RZ09-0406). See 2026-12-17-rz09-0313.json.",
+      "mcuAvailabilityRecord": "Razer publishes no keyboard MCU updater for RZ09-0313; the BIOS and EC review is 2026-12-17-rz09-0313-bios-firmware.json. No exact keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "upstreamReview": "Not performed for this addition; OpenRazer pins the PID only.",
+      "effectReview": "2026-12-17-rz09-0313-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A matrix effects from the Synapse 587 wired encoder (2026-12-17-rz09-0313-keyboard-effects.json); host-drawn frames not admitted.",
+      "geometry": "Not admitted by this backend; no exact-model geometry reviewed.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Independent brightness and available logo fields; the wired source has no keyboard effect getter, so the effect stays OpenBlade intent, as in Synapse.",
+      "restoration": "Field-specific brightness and logo baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU located in reviewed sources.",
+        "No wired firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Host-drawn frames are not admitted: no restore baseline."
       ],
       "physicalValidation": "Pending for these additions."
     },

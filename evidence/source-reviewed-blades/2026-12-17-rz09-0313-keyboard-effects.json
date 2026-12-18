@@ -1,0 +1,88 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-17",
+  "model": "RZ09-0313",
+  "usbIdentity": "1532:024B",
+  "synapseProduct": 587,
+  "interface": 2,
+  "physicalValidationPerformed": false,
+  "sources": [
+    {
+      "role": "Exact product effect catalog and left/right Wave options",
+      "url": "https://apps.razer.com/synapse/products/587/mw/main.44e05d7f0ebbdb40eb9a.js",
+      "sha256": "2E5B0655443D22022A1A5C846FF4B0FA0E8A8F3013B62E8B6F0CB95431D91070"
+    },
+    {
+      "role": "Exact product's shared quick-effect settings and Wave direction flags",
+      "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+      "sha256": "D1E72517062DB2FD408A7E8E2B6A3FF0F8FD29DF7AF31B531F61AAF1970B285A"
+    },
+    {
+      "role": "Legacy matrix command dispatcher, selected by the exact matrix encoder",
+      "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25.3f6122e4198db2aa2c78.js",
+      "sha256": "E9D7EEE99E20994ED8216887AE6BE2C72CA738EA1BB915B6FACEBA79648638B3"
+    },
+    {
+      "role": "Legacy effect selection, argument mapping and payload lengths",
+      "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25LedMatrix.995c8aa6f51ef945c621.js",
+      "sha256": "132D3E6C7A1350F2C0FA864EC7B4D474B718EDB9A1E1AFD69C16FEB8AFB1B8FE"
+    },
+    {
+      "role": "Wired lighting-engine interface selection",
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_587_0.json",
+      "sha256": "71B63DE8BF7E59D5695D50CD9B61E273982B0CBB2E0E70D9432172A7F6F57081",
+      "bytes": 956544
+    }
+  ],
+  "productExcerpts": [
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 144812,
+      "utf8Offset": 144812,
+      "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+    },
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 146333,
+      "utf8Offset": 146333,
+      "text": "O=[{name:n.Rb7,id:r.AoV.Ambient_Effect}",
+      "note": "QUICK_EFFECTS: the same twelve entries as products 630 and 633, including Breathing, Spectrum, Static and Wave."
+    },
+    {
+      "file": "main.44e05d7f0ebbdb40eb9a.js",
+      "utf16Offset": 149094,
+      "utf8Offset": 149094,
+      "text": "C=[{name:n.DU0,id:r.AoV.Static_Effect}",
+      "note": "LOGO_EFFECTS: Static, Breathing and Off, as for products 630 and 633."
+    },
+    {
+      "file": "DeviceManifest_587_0.json",
+      "path": "rzDeviceConfig",
+      "text": "{\"claimInterface\":2,\"rzDeviceName\":\"rzDevice25LedMatrixSkipSetEffect\"}",
+      "note": "Identical rzDeviceConfig to the pinned product 633 manifest (SHA-256 C7B13C465AD75280370883AEE7CDDDEE3120F55A6211D44BE9F7052363C4550E), including retry and sleep fields. The manifests differ in identity, name translations, SKU edition list, LED geometry and artwork."
+    }
+  ],
+  "equivalence": "The rzDevice25 and rzDevice25LedMatrix modules are normalized-identical to the pinned product 633 modules, and the 6737 lighting and effect lines are an identical normalized multiset (2026-12-17-rz09-0313.json, equivalenceTo633). The product 630 and 633 reviews (2026-12-02-rz09-0409-keyboard-effects.json, 2026-12-05-rz09-0406-keyboard-effects.json) established the payloads below from those modules; this record applies them to product 587 only through its own pinned catalog, interface selection and modules.",
+  "effectSetter": "03/0A",
+  "writableEffects": [
+    "Off",
+    "Static",
+    "Breathing",
+    "Spectrum",
+    "Wave"
+  ],
+  "payloads": {
+    "Off": "00",
+    "Static": "06 R G B",
+    "BreathingRandom": "03 03",
+    "BreathingSingle": "03 01 R G B",
+    "BreathingDual": "03 02 R1 G1 B1 R2 G2 B2",
+    "Spectrum": "04",
+    "WaveLeftward": "01 01",
+    "WaveRightward": "01 02"
+  },
+  "firmwareSources": "Razer publishes no keyboard MCU updater for RZ09-0313. The BIOS and EC review is recorded separately (2026-12-17-rz09-0313-bios-firmware.json); without an exact keyboard MCU image, these effects rest on the exact Synapse 587 sources and the 0F MCU lighting path stays unadmitted.",
+  "confirmation": "A matched response acknowledges the submitted command. No wired source has an effect getter, so the active keyboard effect and parameters stay OpenBlade intent, as in Synapse.",
+  "brightness": "Shared with RZ09-0370, RZ09-0409 and RZ09-0406 (UsesIntentOnlyMatrixEffects): 03/83 baseline, one guarded 03/03 write only when the target differs, and 03/83 readback. A visible effect gets its brightness first; Off, or a lit effect leaving zero brightness, is staged while the keyboard is dark. Logo keeps its own readback.",
+  "ownership": "Each effect write passes fresh write admission and stops without replay on an uncertain submission. A profile that controls the effect re-applies it on full transitions, as for RZ09-0370, RZ09-0409 and RZ09-0406. Host framing and effect restoration are outside this admission."
+}
