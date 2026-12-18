@@ -21,8 +21,10 @@
 //!   and the special keys' hooks; the key sets are disjoint and every hook
 //!   passes other and injected keys on, so their order does not matter. If
 //!   the Agent ends abruptly the hook ends with it and the marker stays, so
-//!   the next start in that boot reports `RecoveryRequired`, as a crashed
-//!   managed helper's marker does.
+//!   SnapTap reports `RecoveryRequired` until Windows restarts. Managed keeps
+//!   it only when its own helper process ends abruptly; here any Agent crash,
+//!   forced end or sign-out while armed does, and the Agent has no orderly
+//!   session-end path to release it.
 //! - The Razer-driver journal guard refuses while
 //!   `snaptap-driver-ownership.json` exists at all (`driver_journal`), where
 //!   managed admits one that excludes SnapTap or comes from an earlier boot.

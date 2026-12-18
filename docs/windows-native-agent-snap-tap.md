@@ -97,8 +97,22 @@ Native paths:
   beside the function row's and the special keys' hooks; the key sets are
   disjoint and every hook passes other and injected keys on, so their order
   does not matter. If the Agent ends abruptly the hook ends with it and the
-  marker stays, so the next start in that boot reports recovery, as a crashed
-  managed helper's marker does.
+  marker stays, so SnapTap reports recovery until Windows restarts. Managed
+  keeps the marker only when its own helper process ends abruptly; its helper
+  watches the Agent and still releases the marker when the Agent crashes. Here
+  a crash in any Agent role, a forced end of the Agent or a sign-out while
+  SnapTap is armed leaves it. Shutting down with Fast Startup keeps the boot
+  time, so only Restart clears it. The Agent has no orderly session-end path
+  to release it, and managed has none either.
+- Low-level hook calls also arrive while the worker waits inside its own
+  `SendInput`, when the policy is busy. The hook passes such an A or D edge
+  on and queues it, and the worker settles it as a forwarded edge right
+  after the call. A release of the held key during a restored-key repeat
+  ends the hold and is released once more; managed handles it reentrantly,
+  keeps its winner and may leave one repeated press after the release. More
+  than eight such edges in one call fail the run.
+- The 500 ms admission age starts once the marker is held, as managed
+  constructs its input loop after creating the marker.
 - The driver-journal guard refuses while `snaptap-driver-ownership.json`
   exists at all, where managed admits one that excludes SnapTap or comes from
   an earlier boot. Without the driver backend there is no driver coordinator
