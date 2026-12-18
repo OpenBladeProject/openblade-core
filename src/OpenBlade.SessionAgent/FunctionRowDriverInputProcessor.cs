@@ -46,9 +46,9 @@ internal sealed class FunctionRowDriverInputProcessor(
             bool suppress;
             if (deviceKind == RazerBladeInputDeviceKind.Rz09_0484)
             {
-                if (stroke.IsDown && state.PrepareKeyDown(stroke.ScanCode, wasDown) is { } stale)
+                if (stroke.IsDown)
                 {
-                    Publish(stale);
+                    state.PrepareKeyDown(stroke.ScanCode, wasDown);
                 }
                 suppress = state.Process(stroke.ScanCode, stroke.IsDown, functionKeyPressed,
                     primaryMode, driverModeActive && !stopping, out FunctionRowInputEvent? input);

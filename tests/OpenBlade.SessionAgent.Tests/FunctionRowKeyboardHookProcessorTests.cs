@@ -100,8 +100,10 @@ public sealed class FunctionRowKeyboardHookProcessorTests
     }
 
     [Fact]
-    public void NewPhysicalDownClosesStaleSuppressionBeforeNextAction()
+    public void SwallowedRepeatWithoutTheHeldBitStaysOnePress()
     {
+        // Windows never sets the async key-down bit for a key a low-level hook
+        // swallowed, so its repeats arrive looking like fresh downs.
         var state = new RazerBladeFunctionRowInputState();
         var published = new List<FunctionRowInputEvent>();
 
@@ -111,14 +113,48 @@ public sealed class FunctionRowKeyboardHookProcessorTests
             keyDown: true,
             published.Add,
             keyWasAlreadyDown: false));
+        Assert.True(Process(state, keyDown: false, published.Add));
+        Assert.True(Process(state, keyDown: true, published.Add));
 
         Assert.Equal(
             [
                 FunctionRowInputPhase.Down,
+                FunctionRowInputPhase.Repeat,
                 FunctionRowInputPhase.Up,
                 FunctionRowInputPhase.Down,
             ],
             published.Select(inputEvent => inputEvent.Phase));
+    }
+
+    [Fact]
+    public void HeldOneShotKeyActsOnceWithoutTheHeldBit()
+    {
+        var state = new RazerBladeFunctionRowInputState();
+        var published = new List<FunctionRowInputEvent>();
+
+        for (int edge = 0; edge < 4; edge++)
+        {
+            Assert.True(ProcessMute(keyDown: true));
+        }
+        Assert.True(ProcessMute(keyDown: false));
+
+        Assert.Equal(
+            [
+                new FunctionRowInputEvent(0x3B, FunctionRowAction.VolumeMute, FunctionRowInputPhase.Down),
+                new FunctionRowInputEvent(0x3B, FunctionRowAction.VolumeMute, FunctionRowInputPhase.Up),
+            ],
+            published);
+
+        bool ProcessMute(bool keyDown) => FunctionRowKeyboardHookProcessor.Process(
+            state,
+            RazerBladeInputDeviceKind.Rz09_0581,
+            scanCode: 0x3B,
+            keyDown,
+            keyWasAlreadyDown: false,
+            functionKeyPressed: false,
+            FunctionKeyPrimaryMode.MultimediaKeys,
+            driverModeActive: true,
+            published.Add);
     }
 
     private static bool Process(

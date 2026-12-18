@@ -24,11 +24,9 @@ internal static class FunctionRowKeyboardHookProcessor
         ArgumentNullException.ThrowIfNull(inputState);
         ArgumentNullException.ThrowIfNull(publish);
 
-        if (keyDown
-            && inputState.PrepareKeyDown(scanCode, keyWasAlreadyDown)
-                is { } staleRelease)
+        if (keyDown)
         {
-            publish(staleRelease);
+            inputState.PrepareKeyDown(scanCode, keyWasAlreadyDown);
         }
 
         bool suppress = inputState.Process(

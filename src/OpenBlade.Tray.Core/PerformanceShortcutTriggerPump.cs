@@ -76,11 +76,21 @@ public sealed class PerformanceShortcutTriggerPump : IAsyncDisposable
         return true;
     }
 
-    public PerformanceShortcutIntent? ClearPending()
+    public PerformanceShortcutIntent? ClearPending() => ClearPending(source: null);
+
+    /// <summary>
+    /// Discards the pending intent only when it came from
+    /// <paramref name="source"/>, or any pending intent when it is null.
+    /// </summary>
+    public PerformanceShortcutIntent? ClearPending(PerformanceShortcutSource? source)
     {
         lock (sync)
         {
             PerformanceShortcutIntent? discarded = pending;
+            if (discarded is null || source is { } only && discarded.Source != only)
+            {
+                return null;
+            }
             pending = null;
             pendingRevision++;
             return discarded;

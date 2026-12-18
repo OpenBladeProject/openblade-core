@@ -152,12 +152,15 @@ input injection, installation, driver changes or recording were performed.
 Physical validation must still establish that the report is available without
 Synapse, that Fn reports precede the ordinary keys, and that firmware or another
 controller does not produce duplicate actions. The hook's ordinary keyboard
-events have no device identity, so actions also wait for the matching Raw Input
-keyboard identity and recheck topology before confirmation. Foreign-keyboard
-packets cancel the tentative action. Missing hook edges reconcile releases
-without replaying a missed down.
-An unmatched-event overflow cancels pending actions. Test one attended press of
-each materially different action path and check restoration where applicable.
+events have no device identity, and Windows sends no Raw Input packet for an
+edge a low-level hook blocks (observed on the RZ09-0581 on 2026-12-17: blocked
+keys produced none, passed keys produced one after the hook). A suppressed
+edge therefore acts from the hook itself, tied to the laptop by the fresh
+exclusive-keyboard check made before suppressing it. A keyboard that appears
+before the release makes the release pass through, which cancels the press.
+Missing hook edges reconcile releases without replaying a missed down. Test one
+attended press of each materially different action path and check restoration
+where applicable.
 
 No programmable M-key slots, remapping, function-key-primary writes, Gaming Mode,
 keyboard Driver mode or additional firmware capability follows from this decoder.
@@ -165,8 +168,8 @@ keyboard Driver mode or additional firmware capability follows from this decoder
 ## Offline diagnostic checkpoints
 
 The Session Agent's existing persistent log now records the first admitted Fn
-report and subsequent Fn state changes, confirmed hook/Raw Input correlation for
-Fn+P, Fn+R and Fn+T, and their queue/executor stages. Diagnostics record only
+report and subsequent Fn state changes, confirmed hook edges (`HookConfirmed`)
+for Fn+P, Fn+R and Fn+T, and their queue/executor stages. Diagnostics record only
 closed shortcut/stage/phase identities and exception type names. They contain
 no arbitrary key codes, HID bytes, device handles, paths or exception messages.
 Repeated reports with unchanged Fn state do not add a record. Existing topology
