@@ -38,10 +38,14 @@ Native paths:
 
 - **Bindings.** The role polls `%LOCALAPPDATA%\OpenBlade\preferences.json` once
   a second by length and write time and reads the `specialKeyBindings` member
-  when it changes, as `UiPreferenceStore` does (BOM allowed, 1 MiB cap, member
-  names without regard to ASCII case, slot and kind as names or integers, an
-  undefined slot skipped, an undefined kind Default, the first element of a
-  slot wins). A missing file, a `null` member or no member is every slot Default.
+  when it changes, as `UiPreferenceStore.LoadInputPreferencesAsync` does (BOM
+  allowed, 1 MiB cap, every `UiInputPreferences` member must bind, member
+  names ignoring ordinal case, slot and kind as `JsonStringEnumConverter`
+  reads them, an undefined slot skipped, an undefined kind Default, the first
+  element of a slot wins). The shared preference read
+  (`session_native/ui_preferences`) binds the file against the schema
+  `UiPreferenceNativeSchemaTests` records, pinned to the managed source read
+  by `tests/data/ui-preference-vectors.json`. A missing file, a `null` member or no member is every slot Default.
   A failed read keeps the last bindings, is reported once, and retries after
   1 s, 2 s, 4 s and so on up to 30 s. The reader runs on a thread of its own;
   stopping the role waits at most 2 s for it and returns `TimedOut` when it is
@@ -207,11 +211,7 @@ overrides. Nothing else queues a press.
 
 ## Deviations from managed
 
-- Other members of the preference file are not validated. Managed fails the
-  whole read when, for example, `snapTapEnabled` is not a boolean; this role
-  reads only `specialKeyBindings`.
-- A JSON text with a lone surrogate fails the read; managed keeps it. A value
-  cut inside a surrogate pair drops the half pair (managed keeps half a pair; a
+- A value cut inside a surrogate pair drops the half pair (managed keeps half a pair; a
   Rust string cannot).
 - Website validation is an approximation of `Uri.TryCreate` (scheme, two
   slashes, host labels and port), matched to the 40 addresses the vectors
