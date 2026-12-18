@@ -291,12 +291,13 @@ fn repeats_behind_another_slow_action_leave_room_for_presses_and_releases() {
 }
 
 #[test]
-fn stale_release_is_delivered_before_replacement_down() {
+fn a_swallowed_press_s_repeats_stay_latched_until_its_release() {
     static SLOT: AtomicBool = AtomicBool::new(false);
     let (hook, control, actions) = FunctionRowHook::new();
     let mut messages = Fake::new(|callback: &mut Callback, now| {
         assert!(!callback.route(key(0x3c, true), true, now)); // Started mid-press.
         assert!(callback.route(key(0x3c, true), false, now));
+        // Windows never marks a swallowed key down, so its repeat looks fresh.
         assert!(callback.route(key(0x3c, true), false, now));
         assert!(callback.route(key(0x3c, false), false, now));
         control.stop();
@@ -308,8 +309,7 @@ fn stale_release_is_delivered_before_replacement_down() {
         actions,
         &[
             (Action::VolumeDown, Phase::Down),
-            (Action::VolumeDown, Phase::Up),
-            (Action::VolumeDown, Phase::Down),
+            (Action::VolumeDown, Phase::Repeat),
             (Action::VolumeDown, Phase::Up),
         ],
     );

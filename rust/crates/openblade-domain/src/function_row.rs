@@ -257,8 +257,6 @@ impl Press {
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct HookDecision {
     pub suppress: bool,
-    /// A missed release is closed before the event for the new edge.
-    pub stale_release: Option<Event>,
     pub event: Option<Event>,
 }
 
@@ -300,11 +298,13 @@ impl WindowsHook {
             return HookDecision::default();
         };
         let press = &mut self.keys[index];
-        let stale_release = if stroke.down && !was_down {
-            press.take_release(index).map(|(up, _)| up)
-        } else {
-            None
-        };
+        // Managed `PrepareKeyDown`: a fresh physical down of a passed-through
+        // key proves its old latch is stale. Windows never sets the async
+        // key-down bit for a key a low-level hook swallowed, so a suppressed
+        // press's own repeats look like fresh downs; only its release ends it.
+        if stroke.down && !was_down && *press == Press::Passed {
+            *press = Press::Idle;
+        }
         // The managed hook repeats a latched action even as Fn or service
         // knowledge changes. Only admission of a new press uses that knowledge.
         let (event, suppress) = press.handle(
@@ -317,11 +317,7 @@ impl WindowsHook {
                 && observation.performable.contains(ROW[index].1),
             observation.lifecycle == Lifecycle::Active,
         );
-        HookDecision {
-            suppress,
-            stale_release,
-            event,
-        }
+        HookDecision { suppress, event }
     }
 
     /// The target edge may already have reached the foreground application.

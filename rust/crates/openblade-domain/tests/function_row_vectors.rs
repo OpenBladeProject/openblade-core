@@ -319,13 +319,7 @@ fn replay(vector: &Map<String, Value>) -> Vec<(bool, Vec<Event>)> {
                 step["wasDown"].as_bool().unwrap(),
                 current.observation(),
             );
-            (
-                decision.suppress,
-                [decision.stale_release, decision.event]
-                    .into_iter()
-                    .flatten()
-                    .collect(),
-            )
+            (decision.suppress, decision.event.into_iter().collect())
         } else {
             let recovery = policy.recover_missed_edge(
                 Stroke {

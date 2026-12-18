@@ -297,21 +297,16 @@ impl HookControl {
 
 struct Delivery {
     shared: Arc<Shared>,
-    events: [Option<Event>; 2],
+    event: Option<Event>,
     in_flight: bool,
 }
 
 impl Drop for Delivery {
     fn drop(&mut self) {
-        if self.events.iter().any(Option::is_some) {
+        if self.event.is_some() {
             self.shared.flag(Recovery::DeliveryLost);
         }
-        if self
-            .events
-            .iter()
-            .flatten()
-            .any(|event| event.phase == Phase::Up)
-        {
+        if self.event.is_some_and(|event| event.phase == Phase::Up) {
             self.shared.flag(Recovery::ReleaseLost);
         }
         if self.in_flight {
@@ -333,7 +328,7 @@ impl Drop for HookActions {
 }
 
 impl HookActions {
-    /// Wait for one batch. Returns false after the hook closes its sender.
+    /// Wait for one delivery. Returns false after the hook closes its sender.
     /// No event is retried, including when the executor unwinds.
     pub fn dispatch_next(
         &mut self,
@@ -342,27 +337,24 @@ impl HookActions {
         let Ok(mut delivery) = self.0.recv() else {
             return false;
         };
-        for index in 0..delivery.events.len() {
-            let Some(event) = delivery.events[index] else {
-                continue;
-            };
-            if delivery.shared.recovery.load(SeqCst) != 0 {
-                break;
-            }
-            delivery.in_flight = true;
-            if event.phase != Phase::Up {
-                delivery
-                    .shared
-                    .running
-                    .store(u32::from(event.scan_code) + 1, SeqCst);
-            }
-            let result = execute(event);
-            delivery.shared.running.store(0, SeqCst);
-            delivery.in_flight = result == Err(ActionFailure::PossiblySubmitted);
-            if result.is_err() {
-                break;
-            }
-            delivery.events[index] = None;
+        let Some(event) = delivery.event else {
+            return true;
+        };
+        if delivery.shared.recovery.load(SeqCst) != 0 {
+            return true;
+        }
+        delivery.in_flight = true;
+        if event.phase != Phase::Up {
+            delivery
+                .shared
+                .running
+                .store(u32::from(event.scan_code) + 1, SeqCst);
+        }
+        let result = execute(event);
+        delivery.shared.running.store(0, SeqCst);
+        delivery.in_flight = result == Err(ActionFailure::PossiblySubmitted);
+        if result.is_ok() {
+            delivery.event = None;
         }
         true
     }
@@ -535,8 +527,7 @@ impl Callback {
             observation.lifecycle = Lifecycle::Stopping;
         }
 
-        // Commit a new suppression only after queuing all its actions. A stale
-        // release and the new down must succeed or fail as one batch.
+        // Commit a new suppression only after queuing its action.
         let mut candidate = self.policy.clone();
         let mut decision = candidate.handle(stroke, was_down, observation);
         if decision
@@ -554,20 +545,16 @@ impl Callback {
             };
             decision = candidate.handle(stroke, was_down, refused);
         }
-        let events = [decision.stale_release, decision.event];
-        if events.iter().all(Option::is_none) {
+        let Some(event) = decision.event else {
             self.policy = candidate;
             return decision.suppress;
-        }
+        };
         // Coalesce typematic repeats into the running action of the same key:
         // queued behind a slow action, they would fill the queue while the
         // key is held. Windows repeats again within one typematic interval
         // of the action ending, which queues the next one.
-        if decision.stale_release.is_none()
-            && decision.event.is_some_and(|event| {
-                event.phase == Phase::Repeat
-                    && shared.running.load(SeqCst) == u32::from(event.scan_code) + 1
-            })
+        if event.phase == Phase::Repeat
+            && shared.running.load(SeqCst) == u32::from(event.scan_code) + 1
         {
             self.policy = candidate;
             return decision.suppress;
@@ -575,10 +562,7 @@ impl Callback {
         // A repeat carries no pairing obligation, so one with no room is
         // dropped, as managed's full pump drops repeats; the key stays
         // suppressed and its release still pairs with its press.
-        let repeat = decision.stale_release.is_none()
-            && decision
-                .event
-                .is_some_and(|event| event.phase == Phase::Repeat);
+        let repeat = event.phase == Phase::Repeat;
         if shared.recovery.load(SeqCst) == 0 {
             if repeat && shared.pending.load(SeqCst) >= self.hook.repeat_limit {
                 self.policy = candidate;
@@ -587,7 +571,7 @@ impl Callback {
             shared.pending.fetch_add(1, SeqCst);
             let delivery = Delivery {
                 shared: Arc::clone(shared),
-                events,
+                event: Some(event),
                 in_flight: false,
             };
             match self.hook.sender.try_send(delivery) {
@@ -596,7 +580,7 @@ impl Callback {
                     return decision.suppress;
                 }
                 Err(TrySendError::Full(mut delivery)) if repeat => {
-                    delivery.events = [None, None];
+                    delivery.event = None;
                     self.policy = candidate;
                     return decision.suppress;
                 }
@@ -609,11 +593,7 @@ impl Callback {
         self.draining = true;
         observation.lifecycle = Lifecycle::Stopping;
         let fallback = self.policy.handle(stroke, was_down, observation);
-        if [fallback.stale_release, fallback.event]
-            .into_iter()
-            .flatten()
-            .any(|event| event.phase == Phase::Up)
-        {
+        if fallback.event.is_some_and(|event| event.phase == Phase::Up) {
             shared.flag(Recovery::ReleaseLost);
         }
         fallback.suppress

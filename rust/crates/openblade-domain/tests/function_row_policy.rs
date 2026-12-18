@@ -165,7 +165,6 @@ fn all_typed_actions_have_paired_edges_and_managed_repeat_rules() {
                 HookDecision {
                     suppress: true,
                     event: Some(event(scan, action, Phase::Down)),
-                    ..HookDecision::default()
                 }
             );
             let repeated = hook.handle(stroke(scan, true), true, observation);
@@ -261,7 +260,7 @@ fn windows_hook_admission_requires_exact_blade16_selected_hook_and_known_layer()
 }
 
 #[test]
-fn hook_new_physical_down_closes_stale_press_before_emitting_new_action() {
+fn hook_new_down_readmits_a_passed_key_but_not_a_suppressed_one() {
     let mut hook = WindowsHook::default();
     let observation = firmware(Device::Rz09_0528, Backend::WindowsHook);
     let down = stroke(0x43, true);
@@ -270,6 +269,7 @@ fn hook_new_physical_down_closes_stale_press_before_emitting_new_action() {
         ..observation
     };
     assert_eq!(hook.handle(down, false, lost), HookDecision::default());
+    // A fresh down of the passed-through key chooses again.
     assert_eq!(
         hook.handle(down, false, observation).event,
         Some(event(0x43, Action::DisplayBrightnessUp, Phase::Down))
@@ -280,14 +280,19 @@ fn hook_new_physical_down_closes_stale_press_before_emitting_new_action() {
         repeat.event,
         Some(event(0x43, Action::DisplayBrightnessUp, Phase::Repeat))
     );
-    let next = hook.handle(down, false, observation);
-    assert_eq!(
-        next.stale_release,
-        Some(event(0x43, Action::DisplayBrightnessUp, Phase::Up))
-    );
+    // Windows never marks a swallowed key down, so the suppressed press's
+    // repeat looks fresh; it stays latched until its release.
+    let next = hook.handle(down, false, lost);
+    assert!(next.suppress);
     assert_eq!(
         next.event,
-        Some(event(0x43, Action::DisplayBrightnessUp, Phase::Down))
+        Some(event(0x43, Action::DisplayBrightnessUp, Phase::Repeat))
+    );
+    let up = hook.handle(stroke(0x43, false), false, lost);
+    assert!(up.suppress);
+    assert_eq!(
+        up.event,
+        Some(event(0x43, Action::DisplayBrightnessUp, Phase::Up))
     );
 }
 

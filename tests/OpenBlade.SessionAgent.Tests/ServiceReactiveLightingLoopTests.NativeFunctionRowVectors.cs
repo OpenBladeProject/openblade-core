@@ -413,8 +413,14 @@ public sealed partial class ServiceReactiveLightingLoopTests
         cases.Add(Case("fn/unknown", "Rz09_0581", "WindowsHook", "Active", null, "MultimediaKeys", Press(0x3C)));
         cases.Add(Case("fn/unknown-function-keys", "Rz09_0581", "WindowsHook", "Active", null, "FunctionKeys", Press(0x3C)));
 
-        cases.Add(Admitted("sequence/stale-release",
+        // Windows never marks a swallowed key down, so a suppressed press's
+        // repeat looks fresh; only its release ends the press.
+        cases.Add(Admitted("sequence/swallowed-repeat-looks-fresh",
             Hook(0x3C, true, false), Hook(0x3C, true, false), Hook(0x3C, false, false)));
+        // A fresh down of a passed-through key chooses again.
+        cases.Add(Admitted("sequence/passed-key-chooses-again",
+            Hook(0x3C, true, false, ("driverMode", "Unknown")), Hook(0x3C, true, false, ("driverMode", "Active")),
+            Hook(0x3C, false, false)));
         cases.Add(Admitted("sequence/started-mid-press",
             Hook(0x3C, true, true), Hook(0x3C, true, true), Hook(0x3C, false, false)));
         cases.Add(Admitted("sequence/latched-through-fn-change",
