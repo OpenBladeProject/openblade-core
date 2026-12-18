@@ -1266,6 +1266,7 @@ public sealed class WindowsNativeEpochTests
     [InlineData("agent-microphone-mute-v1", "session-microphone-mute-v1", "The microphone mute indicator is not admitted for packaging.")]
     [InlineData("agent-special-keys-v1", "session-special-keys-v1", "The special keys are not admitted for packaging.")]
     [InlineData("agent-performance-shortcut-v1", "session-performance-shortcut-v1", "The performance shortcuts are not admitted for packaging.")]
+    [InlineData("agent-snap-tap-windows-v1", "session-snap-tap-windows-v1", "SnapTap is not admitted for packaging.")]
     [InlineData("agent-thx-audio-v1", "session-thx-audio-v1", "The THX audio endpoint is not admitted for packaging.")]
     public void UnadmittedAgentRoleIsRefusedByFeatureAndMarker(string feature, string marker, string message)
     {

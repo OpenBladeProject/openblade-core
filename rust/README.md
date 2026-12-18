@@ -271,6 +271,14 @@ package readers refuse the feature and the marker.
 See
 [Native Agent performance shortcuts](../docs/windows-native-agent-performance-shortcut.md).
 
+The `agent-snap-tap-windows-v1` build (marker `session-snap-tap-windows-v1`)
+runs SnapTap on the Windows-hook backend as managed `SnapTapProcessCoordinator`,
+`SnapTapInputHost` and `SnapTapWindowsHookLoop` do: its own A/D low-level hook
+on the exact SnapTap profiles, with the managed ownership marker, status file,
+mutexes and latch rules. The Razer driver backend is not ported, so both
+package readers refuse the feature and the marker. See
+[Native Agent SnapTap](../docs/windows-native-agent-snap-tap.md).
+
 The `agent-thx-audio-v1` build (marker `session-thx-audio-v1`) serves THX
 audio discovery, Read, Connect and the five explicit typed writes on the
 managed Audio.v2 pipe for the exact admitted models, as managed

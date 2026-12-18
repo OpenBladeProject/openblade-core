@@ -140,3 +140,14 @@ managed product path remains the default. Production activation still requires
 real boot, token, session, image and host identity, the shared managed
 ownership and status integration, review of protected storage and abrupt
 host/power loss, and live native input and recovery validation.
+
+## Native Agent role
+
+The `snap-tap-hook` feature exposes `run_windows` and its `Host` to the
+native Agent's `agent-snap-tap-windows-v1` role. The adapter publishes the
+policy status after each message, ends with `StatusWriteFailed` once the
+host's status writer has failed, and acquires the ownership marker lazily,
+after its last stop check and immediately before the hook installs. The role
+supplies the managed marker, status file, mutexes and supervisor rules. See
+[Native Agent SnapTap](../../docs/windows-native-agent-snap-tap.md). The
+private supervisor fixture above stays a test model.
