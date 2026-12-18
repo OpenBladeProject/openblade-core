@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.87.0-nightly.124] - 2026-12-18
+
 ### Added
 
 - Support Blade 15 Advanced (Late 2019, RZ09-0313) with Balanced and Custom modes with CPU and GPU Low, Medium and High, Automatic fans, fixed fans and fan curves from 3700 to 5300 RPM in Balanced, keyboard brightness, logo lighting, keyboard effects (Off, Static, Breathing, Spectrum and Wave), Gaming Mode for the Windows key and Alt+Tab, and Razer's default Fn shortcuts. The keyboard does not report its current effect, so a profile with an effect applies it again on power, profile and resume changes. Physical validation is pending. Thanks to [@sidhant07chaudhary-lgtm](https://github.com/sidhant07chaudhary-lgtm). ([#1082](https://github.com/OpenBladeProject/openblade-core/pull/1082))
@@ -1404,7 +1406,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...HEAD
+[0.87.0-nightly.124]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...v0.87.0-nightly.124
 [0.85.0-nightly.123]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...v0.85.0-nightly.123
 [0.84.2-nightly.122]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...v0.84.2-nightly.122
 [0.83.0-nightly.121]: https://github.com/OpenBladeProject/openblade-core/compare/v0.79.5-nightly.120...v0.83.0-nightly.121
