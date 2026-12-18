@@ -30,13 +30,18 @@ public sealed class ThxBaseAudioNativeVectorTests
         + "otherwise the pinned verifier returns '<file>=trusted-hash' and the inbox one '<inf>=trusted-windows-member'), "
         + "every verifier call in order, and the snapshot. captures: Capture over a scripted host profile and "
         + "inventory. sanitizer: ReadBaseAudioDiagnostics with DiagnosticText.Redact over fixed tokens. gating: "
-        + "CaptureBaseAudioForDiagnostics per profile.";
+        + "CaptureBaseAudioForDiagnostics per profile. wordCharacters and identifierEnds: inclusive UTF-16 unit ranges, "
+        + "read through ReadBaseAudioDiagnostics, of the units before a device identifier that keep it (a .NET \\b word "
+        + "character) and of the units after it that end it. relativePaths: ThxBaseAudioPackage.ValidateRelativePath, "
+        + "null when refused. sources: whether ThxBaseAudioPackage.ValidateSource accepts each source. An evaluation's "
+        + "padding is that many ROOT\\PAD\\<n> devices with empty fields, appended after its nodes.";
 
     private static readonly string[] ExceptionTypes =
     [
         "InvalidDataException", "IOException", "FileNotFoundException", "DirectoryNotFoundException",
         "PathTooLongException", "UnauthorizedAccessException", "CryptographicException", "Win32Exception",
-        "InvalidOperationException", "ArgumentException", "ArgumentOutOfRangeException",
+        "InvalidOperationException", "ArgumentException", "ArgumentOutOfRangeException", "ArgumentNullException",
+        "DecoderFallbackException",
     ];
 
     [Fact]
@@ -77,6 +82,38 @@ public sealed class ThxBaseAudioNativeVectorTests
                     });
                     return (JsonNode)new JsonObject { ["model"] = model, ["queried"] = queried };
                 }).ToArray()),
+            // The device-identifier pattern over every UTF-16 unit, read through
+            // the production sanitizer: a unit before the name that keeps the
+            // identifier (a .NET \b word character), and a unit after it that
+            // ends the identifier ([^\s|,]).
+            ["wordCharacters"] = Ranges(unit => SanitizedDetail(unit + @"PCI\X").Contains(@"PCI\X", StringComparison.Ordinal)),
+            ["identifierEnds"] = Ranges(unit => SanitizedDetail(@"PCI\X" + unit + "Y") != "[REDACTED]"),
+            ["relativePaths"] = new JsonArray(RelativePaths().Select(path =>
+            {
+                string? result;
+                try
+                {
+                    result = ThxBaseAudioPackage.ValidateRelativePath(path);
+                }
+                catch (InvalidDataException)
+                {
+                    result = null;
+                }
+                return (JsonNode)new JsonObject { ["path"] = path, ["result"] = result };
+            }).ToArray()),
+            ["sources"] = new JsonArray(Sources().Select(source =>
+            {
+                bool accepted;
+                try
+                {
+                    accepted = ThxBaseAudioPackage.ValidateSource(source) is not null;
+                }
+                catch (Exception exception) when (exception is InvalidDataException or UriFormatException)
+                {
+                    accepted = false;
+                }
+                return (JsonNode)new JsonObject { ["source"] = source, ["accepted"] = accepted };
+            }).ToArray()),
         };
         string? output = Environment.GetEnvironmentVariable(Regenerate);
         if (!string.IsNullOrEmpty(output))
@@ -99,6 +136,90 @@ public sealed class ThxBaseAudioNativeVectorTests
 
     private static string Sha(string text) => Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(text)));
 
+    private static string SanitizedDetail(string identity) =>
+        SessionAudioRequestDispatcher.ReadBaseAudioDiagnostics(
+            () => new(true, false, false, string.Empty, identity), value => value)!.Detail;
+
+    // Inclusive [first, last] ranges of the UTF-16 units that satisfy member.
+    private static JsonNode Ranges(Func<char, bool> member)
+    {
+        var ranges = new JsonArray();
+        int first = -1;
+        for (int unit = 0; unit <= 0x10000; unit++)
+        {
+            bool inside = unit <= 0xFFFF && member((char)unit);
+            if (inside && first < 0)
+            {
+                first = unit;
+            }
+            else if (!inside && first >= 0)
+            {
+                ranges.Add((JsonNode)new JsonArray(Unit(first), Unit(unit - 1)));
+                first = -1;
+            }
+        }
+        return ranges;
+    }
+
+    private static string Unit(int unit) => unit.ToString("X4", System.Globalization.CultureInfo.InvariantCulture);
+
+    private static IEnumerable<string> RelativePaths()
+    {
+        yield return "IntcAudioBus.inf";
+        yield return "a/b.inf";
+        yield return @"a\b.inf";
+        yield return "x y.inf";
+        yield return "~x.inf";
+        yield return new string('a', 240);
+        yield return new string('a', 241);
+        yield return "";
+        yield return ".";
+        yield return "..";
+        yield return @"a\..\b.inf";
+        yield return @"a\.\b.inf";
+        yield return "x.inf ";
+        yield return "x.";
+        yield return @"x\";
+        yield return @"\x";
+        yield return @"a\\b";
+        foreach (string stem in new[] { "CON", "con", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "COM1", "com9",
+            "COM0", "COMX", "COM10", "LPT1", "lpt9", "LPT0", "LPTX", "LPT10" })
+        {
+            yield return stem + ".sys";
+        }
+        yield return "CON.tar.gz";
+        yield return "NUL";
+        yield return "CONSOLE.inf";
+        foreach (char unsafeCharacter in "<>:\"|?*")
+        {
+            yield return "a" + unsafeCharacter + "b";
+        }
+        foreach (char character in new[] { (char)0x09, (char)0x1F, (char)0x7F, (char)0xE9 })
+        {
+            yield return "a" + character + "b.inf";
+        }
+    }
+
+    private static IEnumerable<string> Sources()
+    {
+        const string Host = "catalog.s.download.windowsupdate.com";
+        yield return ThxBaseAudioPackage.ForModel("RZ09-0528").Source.OriginalString;
+        yield return ThxBaseAudioPackage.ForModel("RZ09-0581").Source.OriginalString;
+        yield return "http://" + Host + "/x.cab";
+        yield return "https://" + Host + "/x.cab#fragment";
+        yield return "https://" + Host + "/x.cab#";
+        yield return "https://user@" + Host + "/x.cab";
+        yield return "https://user:secret@" + Host + "/x.cab";
+        yield return "https://" + Host + ":8443/x.cab";
+        yield return "https://" + Host + ":443/x.cab";
+        yield return "https://example.test/x.cab";
+        yield return "https://" + Host + ".example.test/x.cab";
+        yield return "HTTPS://" + Host.ToUpperInvariant() + "/x.cab";
+        yield return "https://" + Host + "/a@b.cab";
+        yield return "https://" + Host + "/x.cab?query=1";
+        yield return "not a uri";
+    }
+
     private static Exception Create(string type, string message, int code) => type switch
     {
         "InvalidDataException" => new InvalidDataException(message),
@@ -112,6 +233,10 @@ public sealed class ThxBaseAudioNativeVectorTests
         "InvalidOperationException" => new InvalidOperationException(message),
         "ArgumentException" => new ArgumentException(message),
         "ArgumentOutOfRangeException" => new ArgumentOutOfRangeException(null, message),
+        "ArgumentNullException" => new ArgumentNullException(null, message),
+        "DecoderFallbackException" => new DecoderFallbackException(message),
+        "TypeInitializationException" => new TypeInitializationException("OpenBlade.SessionAgent.ThxBaseAudioPackage",
+            new InvalidDataException(message)),
         "KeyNotFoundException" => new KeyNotFoundException(message),
         _ => throw new ArgumentOutOfRangeException(nameof(type), type, null),
     };
@@ -119,7 +244,7 @@ public sealed class ThxBaseAudioNativeVectorTests
     private sealed record Fault(string Type, string Message = "", int Code = 5);
     private sealed record Rule(string Inf, string? Result = null, Fault? Throw = null);
     private sealed record EvaluationCase(string Name, string Model, ThxBaseAudioNode[] Nodes,
-        Rule[]? Pinned = null, Rule[]? Inbox = null);
+        Rule[]? Pinned = null, Rule[]? Inbox = null, int Padding = 0);
     private sealed record CaptureCase(string Name, string Model, string? Host, ThxBaseAudioNode[]? Nodes,
         Fault? HostThrow = null, Fault? InventoryThrow = null);
     private sealed record SanitizerCase(string Name, string[] Tokens, ThxBaseAudioAdmissionSnapshot? Snapshot,
@@ -192,7 +317,8 @@ public sealed class ThxBaseAudioNativeVectorTests
     private static JsonNode Record(EvaluationCase item)
     {
         var calls = new JsonArray();
-        ThxBaseAudioAdmissionSnapshot result = WindowsThxBaseAudioAdmission.Evaluate(Profile(item.Model), item.Nodes,
+        ThxBaseAudioAdmissionSnapshot result = WindowsThxBaseAudioAdmission.Evaluate(Profile(item.Model),
+            [.. item.Nodes, .. Padding(item.Padding)],
             (node, recipe) =>
             {
                 Assert.Same(ThxBaseAudioPackage.ForModel(item.Model), recipe);
@@ -217,6 +343,7 @@ public sealed class ThxBaseAudioNativeVectorTests
             ["model"] = item.Model,
             ["nodes"] = new JsonArray(item.Nodes.Select(Node).ToArray()),
             ["pinned"] = Rules(item.Pinned),
+            ["padding"] = item.Padding,
             ["inbox"] = Rules(item.Inbox),
             ["calls"] = calls,
             ["expected"] = Snapshot(result),
@@ -226,7 +353,11 @@ public sealed class ThxBaseAudioNativeVectorTests
     private static JsonNode RecordCapture(CaptureCase item)
     {
         var inventoryCalls = 0;
-        ThxBaseAudioAdmissionSnapshot result = WindowsThxBaseAudioAdmission.Capture(Profile(item.Model),
+        ThxBaseAudioAdmissionSnapshot? result = null;
+        string? escapes = null;
+        try
+        {
+            result = WindowsThxBaseAudioAdmission.Capture(Profile(item.Model),
             () => item.HostThrow is { } hostFault ? throw Create(hostFault.Type, hostFault.Message, hostFault.Code)
                 : item.Host is null ? null : Profile(item.Host),
             _ =>
@@ -237,6 +368,12 @@ public sealed class ThxBaseAudioNativeVectorTests
             },
             (node, _) => Path.GetFileName(node.StoreInf) + "=trusted-hash",
             (inf, _, _) => inf + "=trusted-windows-member");
+        }
+        catch (Exception exception)
+        {
+            // An exception Capture does not catch escapes to the dispatcher.
+            escapes = exception.GetType().Name;
+        }
         return new JsonObject
         {
             ["name"] = item.Name,
@@ -246,7 +383,8 @@ public sealed class ThxBaseAudioNativeVectorTests
             ["nodes"] = item.Nodes is null ? null : new JsonArray(item.Nodes.Select(Node).ToArray()),
             ["inventoryThrow"] = item.InventoryThrow is null ? null : FaultJson(item.InventoryThrow),
             ["inventoryCalls"] = inventoryCalls,
-            ["expected"] = Snapshot(result),
+            ["escapes"] = escapes,
+            ["expected"] = result is null ? null : Snapshot(result),
         };
     }
 
@@ -329,6 +467,44 @@ public sealed class ThxBaseAudioNativeVectorTests
         return [Usb("RZ09-0581"), root, oed, sdw, peripheral, function, dynamic, aggregator, aggregated];
     }
 
+    // Non-audio devices that only count toward the inventory bound.
+    private static IEnumerable<ThxBaseAudioNode> Padding(int count) => Enumerable.Range(0, count).Select(index =>
+        new ThxBaseAudioNode(@"ROOT\PAD\" + index.ToString(System.Globalization.CultureInfo.InvariantCulture), "",
+            [], [], 0, 0, "", "", "", "", "", "", ""));
+
+    // A reviewed Intel child `distance` parents below the root, through
+    // unbound SoundWire nodes under the OED controller.
+    private static ThxBaseAudioNode[] IntelDeepChild(int distance)
+    {
+        ThxBaseAudioNode[] graph = IntelGraph();
+        var nodes = new List<ThxBaseAudioNode>(graph);
+        string parent = graph[2].Id;
+        for (int hop = 2; hop < distance; hop++)
+        {
+            string id = @"SOUNDWIRE\CHAIN\" + hop.ToString("D2", System.Globalization.CultureInfo.InvariantCulture);
+            nodes.Add(N(id, parent, @"SOUNDWIRE\CHAIN"));
+            parent = id;
+        }
+        nodes.Add(N(@"INTELAUDIO\DEEP", parent, @"INTELAUDIO\DEEP", "IntcDMic.inf", "IntcAudModel.NT", "IntcDMic",
+            "Intel(R) Corporation", "20.43.12634.0", "MEDIA"));
+        return [.. nodes];
+    }
+
+    // The observed FUNC_1320 speaker function under its PART_1320 peripheral.
+    private static ThxBaseAudioNode[] Intel1320Graph()
+    {
+        string codec = Profile("RZ09-0581").CodecHardwareIds[4];
+        string function = codec[..codec.LastIndexOf("&DynamicEnumSpeaker0", StringComparison.OrdinalIgnoreCase)];
+        return Replace(Replace(Replace(IntelGraph(), @"SOUNDWIRE\PERIPHERAL", n => n with
+        {
+            HardwareIds = [@"SOUNDWIRE\SDCA_PERIPHERAL&MAN_025D&PART_1320&VER_03&SUBSYS_30101A58"],
+        }), @"SOUNDWIRE\FUNCTION", n => n with
+        {
+            HardwareIds = [function],
+            CompatibleIds = [@"SDCA_10\AUDIOFUNCTION"],
+        }), @"SOUNDWIRE\DYNAMIC", n => n with { HardwareIds = [codec, @"SDCA\DynamicEnumChild"] });
+    }
+
     private static ThxBaseAudioNode[] Replace(ThxBaseAudioNode[] nodes, string idPrefix,
         Func<ThxBaseAudioNode, ThxBaseAudioNode> change) =>
         nodes.Select(n => n.Id.StartsWith(idPrefix, StringComparison.Ordinal) ? change(n) : n).ToArray();
@@ -381,7 +557,8 @@ public sealed class ThxBaseAudioNativeVectorTests
             Pinned: [new("HDXACPRazer.inf", Throw: invalid)]);
         foreach (string type in new[] { "Win32Exception", "CryptographicException", "FileNotFoundException",
             "UnauthorizedAccessException", "IOException", "InvalidOperationException", "ArgumentException",
-            "DirectoryNotFoundException", "PathTooLongException", "ArgumentOutOfRangeException" })
+            "DirectoryNotFoundException", "PathTooLongException", "ArgumentOutOfRangeException", "ArgumentNullException",
+            "DecoderFallbackException" })
         {
             yield return new("realtek pinned verifier raises " + type, "RZ09-0528", [Usb("RZ09-0528"), Realtek(bound: true)],
                 Pinned: [new("hdxacprazer.inf", Throw: new(type, "Private " + type + " detail.", 1168))]);
@@ -510,6 +687,104 @@ public sealed class ThxBaseAudioNativeVectorTests
             yield return new("intel oed child named " + inf, "RZ09-0581",
                 Replace(IntelGraph(), @"INTELAUDIO\DSP", n => n with { StoreInf = Store + "\\" + inf }));
         }
+        // One field at a time, so each conjunct of the bindings is pinned alone.
+        foreach ((string field, Func<ThxBaseAudioNode, ThxBaseAudioNode> change) in new (string, Func<ThxBaseAudioNode, ThxBaseAudioNode>)[]
+        {
+            ("section", n => n with { Section = "IntcAzAudModel.Other" }),
+            ("service", n => n with { Service = "OtherService" }),
+            ("provider", n => n with { Provider = "Contoso" }),
+            ("class", n => n with { Class = "System" }),
+            ("status 0x400", n => n with { Status = 0x180240Au }),
+            ("status without the started bit", n => n with { Status = 0x1802002u }),
+            ("empty published inf", n => n with { PublishedInf = "" }),
+            ("empty store inf", n => n with { StoreInf = "" }),
+        })
+        {
+            yield return new("realtek pinned " + field, "RZ09-0528", [Usb("RZ09-0528"), change(Realtek(bound: true))]);
+        }
+        ThxBaseAudioNode basic = Realtek(bound: true) with
+        {
+            StoreInf = Store + @"\hdaudio.inf",
+            Section = "HdAudModel",
+            Provider = "Microsoft",
+            Version = "10.0.26100.1",
+            Service = "HdAudAddService",
+        };
+        foreach ((string field, Func<ThxBaseAudioNode, ThxBaseAudioNode> change) in new (string, Func<ThxBaseAudioNode, ThxBaseAudioNode>)[]
+        {
+            ("section", n => n with { Section = "HdAudModel.Other" }),
+            ("service", n => n with { Service = "OtherService" }),
+            ("provider", n => n with { Provider = "Contoso" }),
+            ("class", n => n with { Class = "System" }),
+            ("without the matching id", n => n with { CompatibleIds = [] }),
+            ("matching id as hardware id", n => n with { HardwareIds = [.. n.HardwareIds, @"HDAUDIO\FUNC_01"], CompatibleIds = [] }),
+        })
+        {
+            yield return new("realtek inbox " + field, "RZ09-0528", [Usb("RZ09-0528"), change(basic)]);
+        }
+        foreach ((string field, Func<ThxBaseAudioNode, ThxBaseAudioNode> change) in new (string, Func<ThxBaseAudioNode, ThxBaseAudioNode>)[]
+        {
+            ("problem 10", n => n with { Problem = 10 }),
+            ("store inf", n => n with { StoreInf = Store + @"\HDXACPRazer.inf" }),
+            ("service", n => n with { Service = "IntcAzAudAddService" }),
+            ("section", n => n with { Section = "IntcAzAudModel.NTamd64" }),
+            ("provider", n => n with { Provider = "Realtek Semiconductor Corp." }),
+            ("version", n => n with { Version = "6.0.9906.1" }),
+        })
+        {
+            yield return new("realtek unbound with " + field, "RZ09-0528", [Usb("RZ09-0528"), change(Realtek())]);
+        }
+        yield return new("intel inbox function inf differs", "RZ09-0581",
+            Replace(IntelGraph(), @"SOUNDWIRE\FUNCTION", n => n with { StoreInf = Store + @"\other.inf" }));
+        yield return new("intel dynamic codec without the started bit", "RZ09-0581",
+            Replace(IntelGraph(), @"SOUNDWIRE\DYNAMIC", n => n with { Status = 0x1802002u }));
+        yield return new("intel aggregator under the peripheral", "RZ09-0581",
+            Replace(IntelGraph(), @"SOUNDWIRE\AGGREGATOR", n => n with { Parent = @"SOUNDWIRE\PERIPHERAL\7&P" }));
+        yield return new("intel peripheral of another subsystem", "RZ09-0581",
+            Replace(IntelGraph(), @"SOUNDWIRE\PERIPHERAL", n => n with
+            {
+                HardwareIds = [@"SOUNDWIRE\SDCA_PERIPHERAL&MAN_025D&PART_0721&VER_03&SUBSYS_00000000"],
+            }));
+        yield return new("intel peripheral subsystem inside a part", "RZ09-0581",
+            Replace(IntelGraph(), @"SOUNDWIRE\PERIPHERAL", n => n with
+            {
+                HardwareIds = [@"SOUNDWIRE\SDCA_PERIPHERAL&MAN_025D&PART_0721&VER_03&XSUBSYS_30101A58"],
+            }));
+        yield return new("intel duplicated sdw", "RZ09-0581", [.. IntelGraph(),
+            IntelGraph()[3] with { Id = @"INTELAUDIO\SDW_SECOND" }]);
+        yield return new("intel oed under another parent", "RZ09-0581",
+            Replace(IntelGraph(), @"INTELAUDIO\DSP", n => n with { Parent = @"PCI\PARENT" }));
+        yield return new("intel oed id without revision", "RZ09-0581",
+            Replace(IntelGraph(), @"INTELAUDIO\DSP", n => n with
+            {
+                HardwareIds = [@"INTELAUDIO\DSP_CTLR_DEV_E328&VEN_8086&DEV_0222&SUBSYS_30101A58"],
+            }));
+        yield return new("intel oed id with another suffix", "RZ09-0581",
+            Replace(IntelGraph(), @"INTELAUDIO\DSP", n => n with
+            {
+                HardwareIds = [@"INTELAUDIO\DSP_CTLR_DEV_E328&VEN_8086&DEV_0222&SUBSYS_30101A580"],
+            }));
+        yield return new("intel function with an empty compatible id", "RZ09-0581",
+            Replace(IntelGraph(), @"SOUNDWIRE\FUNCTION", n => n with { CompatibleIds = [""] }));
+        yield return new("intel 1320 function graph", "RZ09-0581", Intel1320Graph());
+        yield return new("intel 1320 function under a 0721 peripheral", "RZ09-0581",
+            Replace(Intel1320Graph(), @"SOUNDWIRE\PERIPHERAL", n => n with
+            {
+                HardwareIds = [@"SOUNDWIRE\SDCA_PERIPHERAL&MAN_025D&PART_0721&VER_03&SUBSYS_30101A58"],
+            }));
+        foreach (int distance in new[] { 16, 17 })
+        {
+            yield return new("intel child at ancestry distance " + distance.ToString(System.Globalization.CultureInfo.InvariantCulture),
+                "RZ09-0581", IntelDeepChild(distance));
+        }
+        foreach (int padding in new[] { 8190, 8191 })
+        {
+            yield return new("realtek inventory of " + (padding + 2).ToString(System.Globalization.CultureInfo.InvariantCulture)
+                + " devices", "RZ09-0528", [Usb("RZ09-0528"), Realtek()], Padding: padding);
+        }
+        yield return new("realtek audio ordered ignoring case", "RZ09-0528", [Usb("RZ09-0528"), Realtek(),
+            N(@"HDAUDIO\_X", @"PCI\O", @"HDAUDIO\X"), N(@"HDAUDIO\aX", @"PCI\O", @"HDAUDIO\X"),
+            N(@"HDAUDIO\B", @"PCI\O", @"HDAUDIO\X")]);
         yield return new("realtek awkward observation text", "RZ09-0528", [Usb("RZ09-0528"), Realtek(bound: true) with
         {
             Version = "6.0.9906.1\u00e9",
@@ -525,7 +800,8 @@ public sealed class ThxBaseAudioNativeVectorTests
             HostThrow: new("UnauthorizedAccessException", "Private registry."));
         yield return new("inventory ready", "RZ09-0581", "RZ09-0581", IntelGraph());
         foreach (string type in new[] { "Win32Exception", "InvalidDataException", "IOException",
-            "UnauthorizedAccessException", "CryptographicException", "InvalidOperationException", "ArgumentException" })
+            "UnauthorizedAccessException", "CryptographicException", "InvalidOperationException", "ArgumentException",
+            "ArgumentNullException", "DecoderFallbackException", "TypeInitializationException" })
         {
             yield return new("inventory raises " + type, "RZ09-0528", "RZ09-0528", null,
                 InventoryThrow: new(type, "Private inventory detail.", 13));
@@ -552,6 +828,14 @@ public sealed class ThxBaseAudioNativeVectorTests
             + "e \u00e9\u0301 PCI\\after-mark f \u2028PCI\\line g \u00a0USB\\nbsp\u3000tail"));
         yield return new("target and tokens overlap", ["blade"],
             S(@"Root PCI\BLADE\1 and blade, BLADE_X, xblade.", @"pci\blade\1"));
+        // No digit superscript, letter number, spacing or enclosing mark, astral
+        // letter, Cyrillic titlo or Hebrew accent is assumed: each is recorded.
+        yield return new("device identifiers after other categories", tokens, S(string.Concat(
+            new[] { 0x00B2, 0x2160, 0x093E, 0x20DD, 0x1D400, 0x0483, 0x0591 }.Select((codePoint, index) =>
+                "case" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "
+                + char.ConvertFromUtf32(codePoint) + @"PCI\glued" + index.ToString(System.Globalization.CultureInfo.InvariantCulture) + " "))));
+        yield return new("target replaced ignoring case without an identifier", tokens,
+            S("Root Private-Root-Name and PRIVATE-root-name kept apart from private-root.", "private-ROOT-name"));
         yield return new("controls and whitespace", tokens, S("\t Line one\r\nline\u0001two\u007f\u0085 \u00a0"));
         yield return new("only controls", tokens, S("\u0001\u0002 \t\r\n"));
         yield return new("credentials", tokens, S("See https://user:secret@example.test/x and Authorization: Bearer abc123 and password=hunter2."));

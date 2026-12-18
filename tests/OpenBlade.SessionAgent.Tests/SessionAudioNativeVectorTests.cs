@@ -155,7 +155,26 @@ public sealed class SessionAudioNativeVectorTests
         ("a catalog entry without a mode", Response("0", "4", "null",
             Speakers.Replace("'supportsImmersive':true", "'supportsImmersive':false"))),
         ("an undefined availability", Response("0", "7", "null", "null")),
+        ("a discovery with a base-audio proof", WithProof(Response("1", "2", "'x'", "null"), true, false, true, "'Install.'")),
+        ("a ready base-audio proof", WithProof(Response("0", "4", "null", "null"), true, true, false, "'Ready.'")),
+        ("a null base-audio proof", Response("0", "4", "null", "null")[..^1] + ",'baseAudio':null}"),
+        ("a base-audio proof with state", WithProof(Response("0", "5", "null", Speakers), true, false, false, "'x'")),
+        ("a ready proof without the exact root", WithProof(Response("0", "4", "null", "null"), false, true, false, "'x'")),
+        ("an installable proof without the exact root", WithProof(Response("0", "4", "null", "null"), false, false, true, "'x'")),
+        ("a ready and installable proof", WithProof(Response("0", "4", "null", "null"), true, true, true, "'x'")),
+        ("an untrimmed proof detail", WithProof(Response("0", "4", "null", "null"), true, false, false, "' x'")),
+        ("an empty proof detail", WithProof(Response("0", "4", "null", "null"), true, false, false, "''")),
+        ("a proof detail of 1024 characters",
+            WithProof(Response("0", "4", "null", "null"), true, false, false, "'" + new string('x', 1024) + "'")),
+        ("a proof detail of 1025 characters",
+            WithProof(Response("0", "4", "null", "null"), true, false, false, "'" + new string('x', 1025) + "'")),
     ];
+
+    private static string WithProof(string response, bool exactRoot, bool ready, bool canInstall, string detail) =>
+        response[..^1] + ",'baseAudio':{'exactRoot':" + Bool(exactRoot) + ",'ready':" + Bool(ready)
+        + ",'canInstall':" + Bool(canInstall) + ",'detail':" + detail + "}}";
+
+    private static string Bool(bool value) => value ? "true" : "false";
 
     private sealed record Step(string Request, string? Admission = null, string? Worker = null);
 
