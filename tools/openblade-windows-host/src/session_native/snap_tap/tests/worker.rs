@@ -274,7 +274,7 @@ fn a_held_exclusion_or_a_stop_ends_before_the_hook() {
 #[test]
 fn a_driver_journal_that_may_own_a_d_refuses_before_admission() {
     for (journal, reason) in [
-        (Journal::Present, "DriverOwnershipRecoveryRequired"),
+        (Journal::Owned, "DriverOwnershipRecoveryRequired"),
         (Journal::Unobservable, "DriverOwnershipObservationFailed"),
     ] {
         let mut fake = Fake {

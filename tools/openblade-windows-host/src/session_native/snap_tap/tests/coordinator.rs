@@ -143,6 +143,7 @@ fn terminal(code: i32, state: State, reason: &'static str, submitted: bool) -> E
             updated_at: Ticks(1),
             process_id: 9,
             failure: Some(Failure::worker("Admission", reason, submitted)),
+            driver: None,
         }),
     }
 }
@@ -351,19 +352,166 @@ fn ownership_recovery_follows_managed_cleanup_evidence() {
 }
 
 #[test]
+fn the_published_flags_follow_the_worker_until_its_exit_is_reported() {
+    let mut harness = harness();
+    let owner = harness.coordinator.owner();
+    assert!(owner.can_transfer_ownership());
+    // A row-only owner's flag is never this coordinator's.
+    assert!(owner.can_transfer_function_row_ownership());
+    harness.step(true);
+    assert!(owner.has_child());
+    assert!(!owner.can_transfer_ownership());
+    assert!(owner.can_transfer_function_row_ownership());
+    harness.step(false);
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_ownership());
+    // A failed start never had a worker.
+    harness.script.0.borrow_mut().start_fails = true;
+    harness.step(true);
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_ownership());
+    // A stop that outlives its timeout keeps the worker and its barrier.
+    let mut harness = self::harness();
+    let owner = harness.coordinator.owner();
+    harness.script.0.borrow_mut().on_stop = None;
+    harness.step(true);
+    harness.step(false);
+    assert!(owner.has_child());
+    assert!(!owner.can_transfer_ownership());
+}
+
+#[test]
+fn a_worker_holds_a_d_until_its_exit_is_published() {
+    use crate::session_native::input_owner::InputOwner;
+    let slot: Rc<RefCell<Option<Arc<InputOwner>>>> = Rc::default();
+    let seen = Rc::new(RefCell::new(Vec::new()));
+    let (owner, sink) = (Rc::clone(&slot), Rc::clone(&seen));
+    let publish: Publish = Box::new(move |status: &Status| {
+        let held = owner
+            .borrow()
+            .as_ref()
+            .is_some_and(|owner| owner.has_child());
+        sink.borrow_mut().push((status.state, held));
+        true
+    });
+    let script = Fake::default();
+    script.0.borrow_mut().on_stop = Some(exit(CLEAN));
+    let mut coordinator = Coordinator::new(script.clone(), publish, now, 77, Duration::ZERO);
+    *slot.borrow_mut() = Some(coordinator.owner());
+    // A requested stop's Off, and an unrequested exit's failure, are both
+    // published while the worker still holds A/D.
+    for (requested, exit, state) in [
+        (false, None, State::Off),
+        (true, Some(exit(FAILED)), State::Failed),
+    ] {
+        coordinator.observe(true);
+        coordinator.step(true);
+        seen.borrow_mut().clear();
+        script.0.borrow_mut().exit = exit;
+        coordinator.observe(requested);
+        coordinator.step(true);
+        assert_eq!(seen.borrow().last(), Some(&(state, true)));
+        assert!(!coordinator.owner().has_child());
+    }
+}
+
+#[test]
+fn a_wait_that_cannot_be_published_latches() {
+    use crate::session_native::input_owner::InputOwner;
+    let driver = Arc::new(InputOwner::default());
+    let mut harness = harness();
+    harness.coordinator = std::mem::replace(
+        &mut harness.coordinator,
+        Coordinator::new(
+            Fake::default(),
+            Box::new(|_: &Status| true) as Publish,
+            now,
+            0,
+            Duration::ZERO,
+        ),
+    )
+    .gated_by(Arc::clone(&driver));
+    driver.launching(true, false);
+    driver.started();
+    *harness.fail_publish.borrow_mut() = true;
+    harness.step(true);
+    *harness.fail_publish.borrow_mut() = false;
+    driver.retired();
+    harness.step(true);
+    assert_eq!(harness.starts(), 0);
+    // Off, then on again: the user's explicit retry.
+    harness.step(false);
+    harness.step(true);
+    assert_eq!(harness.starts(), 1);
+}
+
+#[test]
+fn a_launch_waits_while_the_driver_owner_cannot_transfer_a_d() {
+    use crate::session_native::input_owner::InputOwner;
+    let driver = Arc::new(InputOwner::default());
+    let mut harness = harness();
+    harness.coordinator = std::mem::replace(
+        &mut harness.coordinator,
+        Coordinator::new(
+            Fake::default(),
+            Box::new(|_: &Status| true) as Publish,
+            now,
+            0,
+            Duration::ZERO,
+        ),
+    )
+    .gated_by(Arc::clone(&driver));
+    driver.launching(true, false);
+    driver.started();
+    harness.step(true);
+    harness.step(true);
+    assert_eq!(harness.starts(), 0);
+    // Published once: equal statuses are not written again.
+    assert_eq!(harness.states(), [State::WaitingForRelease]);
+    // A driver worker of the function row alone leaves A/D free.
+    driver.launching(false, true);
+    harness.step(true);
+    assert_eq!(harness.starts(), 1);
+    assert_eq!(
+        harness.states(),
+        [State::WaitingForRelease, State::Starting]
+    );
+    harness.step(false);
+    // A recovery left by the driver's A/D worker holds the next launch.
+    driver.launching(true, false);
+    driver.latch_recovery();
+    driver.retired();
+    harness.clear();
+    harness.step(true);
+    assert_eq!(harness.starts(), 1);
+    assert_eq!(harness.states(), [State::WaitingForRelease]);
+    driver.clear_recovery();
+    harness.step(true);
+    assert_eq!(harness.starts(), 2);
+}
+
+#[test]
 fn shutdown_stops_the_worker_and_reports_how_it_ended() {
     let mut harness = harness();
     harness.step(true);
     harness.clear();
     assert!(harness.coordinator.shutdown(None));
     assert_eq!(harness.states(), [State::Off]);
+    // A clean stop retires the worker and leaves A/D transferable.
+    assert!(!harness.coordinator.owner().has_child());
+    assert!(harness.coordinator.can_transfer_ownership());
 
     let mut harness = self::harness();
     harness.script.0.borrow_mut().on_stop = None;
     harness.step(true);
     assert!(!harness.coordinator.shutdown(None));
     assert_eq!(harness.last().failure.unwrap().reason, "StopTimedOut");
-    assert!(!harness.coordinator.can_transfer_ownership());
+    // The worker outlived its stop: it still holds A/D, and its recovery is
+    // latched for when it finally exits.
+    let owner = harness.coordinator.owner();
+    assert!(owner.has_child());
+    owner.retired();
+    assert!(!owner.can_transfer_ownership());
 
     let mut harness = self::harness();
     harness.script.0.borrow_mut().on_stop = Some(exit(FAILED));
@@ -374,6 +522,21 @@ fn shutdown_stops_the_worker_and_reports_how_it_ended() {
         (failure.reason, failure.process_exit_code),
         ("StopFailed", Some(FAILED))
     );
+    // A failed stop retires the worker but leaves A/D in recovery.
+    assert!(!harness.coordinator.owner().has_child());
+    assert!(!harness.coordinator.can_transfer_ownership());
+
+    // A failed stop that proves no write leaves A/D transferable.
+    let mut harness = self::harness();
+    harness.script.0.borrow_mut().on_stop = Some(terminal(
+        ADMISSION,
+        State::Unavailable,
+        "CompetingController",
+        false,
+    ));
+    harness.step(true);
+    assert!(harness.coordinator.shutdown(None));
+    assert!(harness.coordinator.can_transfer_ownership());
 }
 
 #[test]

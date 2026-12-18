@@ -107,7 +107,8 @@ The supervisor installs the hook only when all of these hold, rechecked for
 each install:
 
 - the per-user preference selects WindowsHook;
-- no Razer-driver ownership journal exists (see [Ownership](#ownership));
+- no Razer-driver owner may hold the function row (see
+  [Ownership](#ownership));
 - the Agent's session is the active console session;
 - a fresh, verified status names RZ09-0581 or RZ09-0528.
 
@@ -236,9 +237,9 @@ catalogued models:
   lease and is invalidated with it.
 - **Installation.** The supervisor installs the hook while a fresh status
   names a catalogued model, whatever the backend preference. A run owns the
-  function row only with the Windows hook selected and the Razer-driver
-  journal clear; otherwise it serves the layer's other keys alone, and a clear
-  journal hands it over to a run that owns the row. Both need the active
+  function row only with the Windows hook selected and no Razer-driver owner
+  holding it; otherwise it serves the layer's other keys alone, and once the
+  row is free it is handed over to a run that owns it. Both need the active
   console session.
 - **Fn.** The layer reads its own Fn from the profiled laptop keyboard's
   report 4 (key byte `0x0A` or `0x0B`) through the shared Raw Input sink,
@@ -347,12 +348,19 @@ managed:
 
 ## Ownership
 
-Managed `WindowsFunctionRowOwnershipGuard` parses
-`function-row-driver-ownership.json` and `snaptap-driver-ownership.json` and
-still admits the hook when a journal excludes the function row or comes from an
-earlier Windows boot. The native guard is stricter: any journal that exists, or
-whose existence cannot be observed, refuses installation. It never reads,
-changes or deletes a journal. Ownership is also bounded by:
+The native guard (`function_row/ownership.rs`) follows managed
+`WindowsFunctionRowOwnershipGuard`. A Razer-driver coordinator's flags come
+first: while its worker holds the row, or its uncertain exit left the row in
+recovery, the hook waits (managed `CanTransferFunctionRowOwnership`). No
+driver coordinator is built yet. Then the shared reader reads
+`function-row-driver-ownership.json` and `snaptap-driver-ownership.json`,
+which can hold a combined or legacy session, as managed
+`AllowsWindowsBackend` does: a journal that excludes the function row or comes
+from a strictly earlier Windows boot admits the hook, and one of this boot, or
+one that cannot be read, refuses it. The reader refuses a few journal forms
+managed binds; [SnapTap](windows-native-agent-snap-tap.md#deviations-from-managed)
+lists them. The guard never changes or deletes a journal. Ownership is also
+bounded by:
 
 - the stop-event singleton, which admits one native Agent per installed image
   path in the session;

@@ -24,7 +24,7 @@ use super::{
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
     effects,
     host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, note_input, prime_signal},
-    ownership::{Guard, Journal, JournalGuard},
+    ownership::{Guard, JournalGuard, Ownership},
     preference::{FilePreference, Preference, Unreadable, parse},
     serve,
 };
@@ -563,8 +563,8 @@ impl Preference for Scripted<Option<Backend>> {
     }
 }
 
-impl Guard for Scripted<Journal> {
-    fn inspect(&mut self) -> Journal {
+impl Guard for Scripted<Ownership> {
+    fn inspect(&mut self) -> Ownership {
         *self.0.lock().unwrap()
     }
 }
@@ -572,19 +572,19 @@ impl Guard for Scripted<Journal> {
 struct Rig {
     hooks: FakeHooks,
     preference: Scripted<Option<Backend>>,
-    journal: Scripted<Journal>,
+    journal: Scripted<Ownership>,
     admission: Arc<Admission>,
 }
 
 type FakeSupervisor =
-    Supervisor<FakeHooks, Scripted<Option<Backend>>, Scripted<Journal>, fn() -> bool>;
+    Supervisor<FakeHooks, Scripted<Option<Backend>>, Scripted<Ownership>, fn() -> bool>;
 
 impl Rig {
     fn new() -> Self {
         Self {
             hooks: FakeHooks::default(),
             preference: Scripted(Arc::new(Mutex::new(Some(Backend::WindowsHook)))),
-            journal: Scripted(Arc::new(Mutex::new(Journal::Clear))),
+            journal: Scripted(Arc::new(Mutex::new(Ownership::Clear))),
             admission: Arc::new(Admission::default()),
         }
     }
@@ -1169,7 +1169,7 @@ fn a_driver_journal_refuses_the_row_until_it_is_gone() {
     rig.status("RZ09-0581", now);
     events();
     let mut supervisor = rig.supervisor(local, record);
-    *rig.journal.0.lock().unwrap() = Journal::Present;
+    *rig.journal.0.lock().unwrap() = Ownership::JournalOwned;
     // The layer's other keys need no row ownership: a layer-only run starts.
     supervisor.step(now, false).unwrap();
     assert_eq!(
@@ -1190,7 +1190,7 @@ fn a_driver_journal_refuses_the_row_until_it_is_gone() {
     assert_eq!(observation.selected_backend, None);
     // While the journal stays, the run is kept and checked once per retry.
     let mut at = now;
-    for journal in [Journal::Present, Journal::Unobservable] {
+    for journal in [Ownership::JournalOwned, Ownership::Unobservable] {
         *rig.journal.0.lock().unwrap() = journal;
         for _ in 0..3 {
             at += RETRY;
@@ -1199,7 +1199,7 @@ fn a_driver_journal_refuses_the_row_until_it_is_gone() {
     }
     assert_eq!(rig.hooks.0.lock().unwrap().stops, 0);
     // A clear journal hands the run over to one that owns the row.
-    *rig.journal.0.lock().unwrap() = Journal::Clear;
+    *rig.journal.0.lock().unwrap() = Ownership::Clear;
     at += RETRY;
     supervisor.step(at, false).unwrap();
     assert_eq!(rig.hooks.0.lock().unwrap().stops, 1);
@@ -1214,6 +1214,62 @@ fn a_driver_journal_refuses_the_row_until_it_is_gone() {
     assert_eq!(
         state.starts[1].requested_backend,
         Some(Backend::WindowsHook)
+    );
+}
+
+#[test]
+fn a_driver_owner_holding_the_row_leaves_a_layer_only_run_and_is_noted() {
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    events();
+    let mut supervisor = rig.supervisor(local, record);
+    *rig.journal.0.lock().unwrap() = Ownership::DriverHolds;
+    supervisor.step(now, false).unwrap();
+    assert_eq!(rig.starts(), 1);
+    assert_eq!(
+        rig.hooks.0.lock().unwrap().starts[0].requested_backend,
+        None
+    );
+    assert_eq!(
+        events(),
+        [Event::FunctionRow(FunctionRowNotice::DriverOwnerHoldsRow {
+            recovery_required: false
+        })]
+    );
+    // The handoff check keeps the layer-only run while the owner holds the
+    // row or its recovery stands.
+    let mut at = now;
+    for ownership in [Ownership::DriverHolds, Ownership::DriverRecoveryRequired] {
+        *rig.journal.0.lock().unwrap() = ownership;
+        at += RETRY;
+        supervisor.step(at, false).unwrap();
+    }
+    assert_eq!(rig.hooks.0.lock().unwrap().stops, 0);
+    // Once the owner transfers, the layer-only run hands over; a run that
+    // starts while a recovery stands notes it and stays layer-only.
+    *rig.journal.0.lock().unwrap() = Ownership::Clear;
+    at += RETRY;
+    supervisor.step(at, false).unwrap();
+    assert_eq!(rig.hooks.0.lock().unwrap().stops, 1);
+    rig.finish(Retirement {
+        clean: true,
+        error: None,
+    });
+    *rig.journal.0.lock().unwrap() = Ownership::DriverRecoveryRequired;
+    supervisor.step(at, false).unwrap();
+    supervisor.step(at + RETRY, false).unwrap();
+    let state = rig.hooks.0.lock().unwrap();
+    assert_eq!(state.starts.len(), 2);
+    assert_eq!(state.starts[1].requested_backend, None);
+    drop(state);
+    assert_eq!(
+        events().last(),
+        Some(&Event::FunctionRow(
+            FunctionRowNotice::DriverOwnerHoldsRow {
+                recovery_required: true
+            }
+        ))
     );
 }
 
@@ -1689,23 +1745,65 @@ fn the_file_preference_keeps_the_last_value_through_a_failed_read() {
 }
 
 #[test]
-fn any_driver_journal_refuses_the_windows_hook() {
+fn a_journal_of_this_boot_that_names_the_row_refuses_the_windows_hook() {
     let directory = scratch("journal");
-    let mut guard = JournalGuard::new(directory.clone());
-    assert_eq!(guard.inspect(), Journal::Clear);
-    for name in [
-        "function-row-driver-ownership.json",
-        "snaptap-driver-ownership.json",
+    let mut guard = JournalGuard::new(directory.clone(), None);
+    assert_eq!(guard.inspect(), Ownership::Clear);
+    let boot = crate::session_native::time::boot_identity().unwrap();
+    let journal = |boot: &str, features: u8| {
+        format!(r#"{{"BootIdentity":"{boot}","BaselineHooks":[],"Features":{features}}}"#)
+    };
+    for (name, features, owns) in [
+        ("function-row-driver-ownership.json", 2, true),
+        ("snaptap-driver-ownership.json", 3, true),
+        // A SnapTap-only session never owns the row.
+        ("snaptap-driver-ownership.json", 1, false),
     ] {
         let path = directory.join(name);
-        // Its content is not interpreted: even an empty file may own the row.
+        std::fs::write(&path, journal(&boot, features)).unwrap();
+        let expected = if owns {
+            Ownership::JournalOwned
+        } else {
+            Ownership::Clear
+        };
+        assert_eq!(guard.inspect(), expected, "{name} {features}");
+        // A strictly earlier boot's subscription cannot have survived.
+        std::fs::write(&path, journal("2020-01-01T00:00:00.0000000Z", features)).unwrap();
+        assert_eq!(guard.inspect(), Ownership::Clear, "{name} {features}");
+        // A journal that cannot be read may own the row.
         std::fs::write(&path, b"").unwrap();
-        assert_eq!(guard.inspect(), Journal::Present, "{name}");
+        assert_eq!(guard.inspect(), Ownership::Unobservable, "{name}");
         std::fs::remove_file(path).unwrap();
     }
-    assert_eq!(guard.inspect(), Journal::Clear);
-    let mut missing = JournalGuard::new(directory.join("absent"));
-    assert_eq!(missing.inspect(), Journal::Clear);
+    assert_eq!(guard.inspect(), Ownership::Clear);
+    let mut missing = JournalGuard::new(directory.join("absent"), None);
+    assert_eq!(missing.inspect(), Ownership::Clear);
+    let _ = std::fs::remove_dir_all(directory);
+}
+
+#[test]
+fn the_driver_owner_holds_the_row_before_any_journal_is_read() {
+    use crate::session_native::input_owner::InputOwner;
+    let directory = scratch("driver-owner");
+    let driver = Arc::new(InputOwner::default());
+    let mut guard = JournalGuard::new(directory.clone(), Some(Arc::clone(&driver)));
+    assert_eq!(guard.inspect(), Ownership::Clear);
+    // An unreadable journal is not read while the owner holds the row.
+    std::fs::write(directory.join("function-row-driver-ownership.json"), b"").unwrap();
+    driver.launching(true, true);
+    driver.started();
+    assert_eq!(guard.inspect(), Ownership::DriverHolds);
+    driver.latch_recovery();
+    driver.retired();
+    assert_eq!(guard.inspect(), Ownership::DriverRecoveryRequired);
+    driver.launching(true, true);
+    driver.clear_recovery();
+    assert_eq!(guard.inspect(), Ownership::Unobservable);
+    // An owner of A/D alone leaves the row to the journals.
+    driver.launching(true, false);
+    driver.started();
+    std::fs::remove_file(directory.join("function-row-driver-ownership.json")).unwrap();
+    assert_eq!(guard.inspect(), Ownership::Clear);
     let _ = std::fs::remove_dir_all(directory);
 }
 

@@ -1,12 +1,17 @@
-//! The Windows-hook status file the Tray reads (managed `SnapTapStatusStore`):
-//! `%LOCALAPPDATA%\OpenBlade\snap-tap-status-{session}.json`, an envelope
-//! `{"version":1,"status":{...}}` written as managed `JsonSerializerDefaults.Web`
-//! writes `SnapTapRuntimeStatus`, replaced atomically.
+//! The SnapTap status files the Tray reads (managed `SnapTapStatusStore` and
+//! `KeyboardDriverStatusStore`): an envelope `{"version":1,"status":{...}}`
+//! written as managed `JsonSerializerDefaults.Web` writes
+//! `SnapTapRuntimeStatus`, replaced atomically.
 //!
-//! Only the members the Windows hook produces are modeled: no driver model,
-//! never experimental, the backend always `WindowsHook`, and a failure's
-//! exception, message, context and related members always null. The managed
-//! vectors' `status` rows pin the exact bytes.
+//! - The Windows hook writes `snap-tap-status-{session}.json` with no driver
+//!   model, never experimental and the backend `WindowsHook` (`StatusFile`).
+//! - The Razer-driver owner writes the joint
+//!   `keyboard-driver-status-{session}.json`, and the SnapTap and
+//!   `function-row-status-{session}.json` files for the features it holds,
+//!   the latter projected for the row (`DriverStatusFiles`).
+//!
+//! A failure's exception, message, context and related members are always
+//! null. The managed vectors' `status` rows pin the exact bytes.
 use std::{
     fmt::Write as _,
     fs, io,
@@ -16,6 +21,7 @@ use std::{
 use openblade_platform_windows::snap_tap::{Failure as PolicyFailure, Reason, Status as Policy};
 
 use super::time::Ticks;
+use crate::session_native::driver_journal::Features;
 
 /// Managed `SnapTapRuntimeState`, numbered as it serializes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -29,16 +35,26 @@ pub(super) enum State {
     Armed = 6,
     Unavailable = 7,
     RecoveryRequired = 8,
+    // Published only by the Razer-driver owner, which no role runs yet.
+    #[cfg_attr(not(test), allow(dead_code))]
+    DriverMissing = 9,
     UnsupportedModel = 10,
+    #[cfg_attr(not(test), allow(dead_code))]
+    ManualDriverSetupRequired = 11,
+    WaitingForFunctionKey = 12,
 }
 
 impl State {
-    /// Managed `SnapTapStatusStore.IsTerminalState`, over the states this
-    /// backend publishes.
+    /// Managed `SnapTapStatusStore.IsTerminalState`.
     pub(super) fn terminal(self) -> bool {
         matches!(
             self,
-            Self::Failed | Self::Unavailable | Self::RecoveryRequired | Self::UnsupportedModel
+            Self::Failed
+                | Self::Unavailable
+                | Self::RecoveryRequired
+                | Self::DriverMissing
+                | Self::UnsupportedModel
+                | Self::ManualDriverSetupRequired
         )
     }
 
@@ -154,13 +170,24 @@ pub(super) fn reason(reason: Reason) -> &'static str {
     }
 }
 
-/// A `SnapTapRuntimeStatus` with the Windows backend.
+/// A `SnapTapRuntimeStatus`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct Status {
     pub(super) state: State,
     pub(super) updated_at: Ticks,
     pub(super) process_id: u32,
     pub(super) failure: Option<Failure>,
+    /// The `RazerDriver` backend's members; none is the `WindowsHook` backend.
+    pub(super) driver: Option<Driver>,
+}
+
+/// A Razer-driver status's own members.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct Driver {
+    /// The admitted profile's product name, once admission named one.
+    pub(super) model: Option<&'static str>,
+    /// The model's driver backend is not physically validated.
+    pub(super) experimental: bool,
 }
 
 impl Status {
@@ -169,21 +196,51 @@ impl Status {
         self.state == other.state
             && self.process_id == other.process_id
             && self.failure == other.failure
+            && self.driver == other.driver
     }
 
     /// The envelope managed `SnapTapStatusStore.Write` serializes.
     pub(super) fn encode(&self) -> String {
         let mut text = String::with_capacity(256);
+        let (model, experimental) = self
+            .driver
+            .map_or((None, false), |driver| (driver.model, driver.experimental));
         let _ = write!(
             text,
-            r#"{{"version":1,"status":{{"state":{},"updatedAt":"{}","processId":{},"driverModel":null,"experimentalDriver":false,"failure":"#,
+            r#"{{"version":1,"status":{{"state":{},"updatedAt":"{}","processId":{},"driverModel":{},"experimentalDriver":{experimental},"failure":"#,
             self.state as i32,
             self.updated_at.offset_text(),
             self.process_id,
+            model.map_or_else(|| "null".to_owned(), string),
         );
         encode_failure(&mut text, self.failure.as_ref());
-        text.push_str(r#","backend":"WindowsHook"}}"#);
+        let _ = write!(
+            text,
+            r#","backend":"{}"}}}}"#,
+            if self.driver.is_some() {
+                "RazerDriver"
+            } else {
+                "WindowsHook"
+            }
+        );
         text
+    }
+
+    /// Managed `KeyboardDriverStatusStore.ProjectFunctionRow`: the row is
+    /// experimental, and waits for the Fn key until its state is known.
+    pub(super) fn function_row(&self, function_key_known: bool) -> Self {
+        let state = match self.state {
+            State::Armed | State::Active if !function_key_known => State::WaitingForFunctionKey,
+            state => state,
+        };
+        Self {
+            state,
+            driver: Some(Driver {
+                experimental: true,
+                ..self.driver.unwrap_or_default()
+            }),
+            ..self.clone()
+        }
     }
 }
 
@@ -246,8 +303,12 @@ pub(super) struct StatusFile {
 
 impl StatusFile {
     pub(super) fn new(directory: &Path, session: u32) -> Self {
+        Self::named(directory, "snap-tap-status", session)
+    }
+
+    fn named(directory: &Path, name: &str, session: u32) -> Self {
         Self {
-            path: directory.join(format!("snap-tap-status-{session}.json")),
+            path: directory.join(format!("{name}-{session}.json")),
         }
     }
 
@@ -268,6 +329,59 @@ impl StatusFile {
         // Nothing to remove after a successful swap.
         let _ = fs::remove_file(&temporary);
         result
+    }
+}
+
+/// The Razer-driver owner's status files (managed
+/// `KeyboardDriverStatusStore.Write`): the joint file always, then the
+/// SnapTap file and the projected function-row file for the features its
+/// one subscription holds. The first failed write ends the update, as the
+/// managed exception does.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) struct DriverStatusFiles {
+    joint: StatusFile,
+    snap_tap: StatusFile,
+    function_row: StatusFile,
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
+impl DriverStatusFiles {
+    pub(super) fn new(directory: &Path, session: u32) -> Self {
+        Self {
+            joint: StatusFile::named(directory, "keyboard-driver-status", session),
+            snap_tap: StatusFile::new(directory, session),
+            function_row: StatusFile::named(directory, "function-row-status", session),
+        }
+    }
+
+    /// Managed forces the `RazerDriver` backend: a status without the
+    /// driver's members is written with none. Features beyond SnapTap and the
+    /// function row write nothing (managed `Validate`).
+    pub(super) fn write(
+        &self,
+        status: &Status,
+        features: Features,
+        function_key_known: bool,
+    ) -> io::Result<()> {
+        if features.0 & !Features::BOTH.0 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "undefined keyboard-driver features",
+            ));
+        }
+        let status = Status {
+            driver: Some(status.driver.unwrap_or_default()),
+            ..status.clone()
+        };
+        self.joint.write(&status)?;
+        if features.intersects(Features::SNAP_TAP) {
+            self.snap_tap.write(&status)?;
+        }
+        if features.intersects(Features::FUNCTION_ROW) {
+            self.function_row
+                .write(&status.function_row(function_key_known))?;
+        }
+        Ok(())
     }
 }
 

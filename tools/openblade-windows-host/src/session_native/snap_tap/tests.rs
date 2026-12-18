@@ -12,7 +12,7 @@ use super::{
     marker::{FILE, Helper, Marker, MarkerFile, Unbound, can_discard},
     preference::{self, Selection},
     publisher::{Finished, Publisher},
-    status::{Failure, State, Status, StatusFile},
+    status::{Driver, DriverStatusFiles, Failure, State, Status, StatusFile},
     time::{self, Ticks},
     worker::Stop,
 };
@@ -125,11 +125,78 @@ fn every_recorded_status_is_written_byte_for_byte() {
             updated_at: time::parse_offset(row[1]).unwrap(),
             process_id: row[2].parse().unwrap(),
             failure: chain(row[3]),
+            driver: None,
         };
         assert_eq!(status.encode(), row[4], "{row:?}");
         count += 1;
     }
     assert_eq!(count, 12);
+}
+
+#[test]
+fn every_recorded_driver_status_is_written_to_its_files_byte_for_byte() {
+    use crate::session_native::driver_journal::{Features, tests::rows};
+    let directory = scratch("driver-status");
+    let files = DriverStatusFiles::new(&directory, 7);
+    let read = |name: &str| {
+        std::fs::read_to_string(directory.join(format!("{name}-7.json")))
+            .unwrap_or_else(|_| "-".to_owned())
+    };
+    let mut count = 0;
+    for row in rows("status") {
+        // features|fnKnown|state|updatedAt|pid|model|experimental|failure|
+        // joint|snap|row; no file holds a `|`.
+        for name in [
+            "keyboard-driver-status",
+            "snap-tap-status",
+            "function-row-status",
+        ] {
+            let _ = std::fs::remove_file(directory.join(format!("{name}-7.json")));
+        }
+        let model = (row[5] != "~").then(|| &*Box::leak(row[5].to_owned().into_boxed_str()));
+        let status = Status {
+            state: state(row[2]),
+            updated_at: time::parse_offset(row[3]).unwrap(),
+            process_id: row[4].parse().unwrap(),
+            failure: chain(row[7]),
+            driver: Some(Driver {
+                model,
+                experimental: row[6] == "1",
+            }),
+        };
+        files
+            .write(&status, Features(row[0].parse().unwrap()), row[1] == "1")
+            .unwrap();
+        assert_eq!(
+            [
+                read("keyboard-driver-status"),
+                read("snap-tap-status"),
+                read("function-row-status")
+            ],
+            [row[8], row[9], row[10]],
+            "{row:?}"
+        );
+        count += 1;
+    }
+    assert_eq!(count, 88);
+    // A status without the driver's members is still the driver backend's.
+    let status = Status {
+        state: State::Off,
+        updated_at: now(),
+        process_id: 0,
+        failure: None,
+        driver: None,
+    };
+    files.write(&status, Features(0), false).unwrap();
+    assert!(read("keyboard-driver-status").ends_with(r#","backend":"RazerDriver"}}"#));
+    // Undefined features write no file, as managed `Validate` throws first.
+    std::fs::remove_file(directory.join("keyboard-driver-status-7.json")).unwrap();
+    for features in [4, -1, 7] {
+        let error = files.write(&status, Features(features), true).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::InvalidInput);
+        assert_eq!(read("keyboard-driver-status"), "-");
+    }
+    let _ = std::fs::remove_dir_all(directory);
 }
 
 fn state(name: &str) -> State {
@@ -143,7 +210,10 @@ fn state(name: &str) -> State {
         "Armed" => State::Armed,
         "Unavailable" => State::Unavailable,
         "RecoveryRequired" => State::RecoveryRequired,
+        "DriverMissing" => State::DriverMissing,
         "UnsupportedModel" => State::UnsupportedModel,
+        "ManualDriverSetupRequired" => State::ManualDriverSetupRequired,
+        "WaitingForFunctionKey" => State::WaitingForFunctionKey,
         other => panic!("unknown state {other}"),
     }
 }
@@ -347,6 +417,7 @@ fn the_status_file_is_replaced_whole() {
         updated_at: now(),
         process_id: 9,
         failure: None,
+        driver: None,
     };
     file.write(&status(State::Starting)).unwrap();
     // A reader holding the old file open with delete sharing does not block

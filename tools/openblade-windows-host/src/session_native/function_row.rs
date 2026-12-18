@@ -16,8 +16,9 @@
 //!   hook's Raw Input feed.
 //! - `preference` reads the per-user backend choice (managed
 //!   `SpecialKeyBindingSource.FunctionRowBackend`).
-//! - `ownership` refuses installation while a Razer-driver journal may still
-//!   own the function row (managed `WindowsFunctionRowOwnershipGuard`).
+//! - `ownership` refuses installation while the Razer-driver coordinator or a
+//!   driver journal may still own the function row (managed
+//!   `WindowsFunctionRowOwnershipGuard` and `CanTransferFunctionRowOwnership`).
 //! - `effects` performs every admitted action as managed
 //!   `FunctionRowActionExecutor` does: the injected keys (`media`), the
 //!   keyboard brightness step and the display-brightness usage through the
@@ -134,7 +135,8 @@ pub(super) async fn run(
             display,
         ),
         FilePreference::new(directory.join(PREFERENCES), record),
-        JournalGuard::new(directory),
+        // No Razer-driver coordinator runs in this Agent yet.
+        JournalGuard::new(directory, None),
         move || super::user_environment::active_console(session),
         Arc::clone(&admission),
         record,

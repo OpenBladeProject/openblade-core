@@ -7,18 +7,6 @@ const ADMISSION_REFRESH_MS: u64 = 250;
 const ADMISSION_MAX_AGE_MS: u64 = 500;
 const TICKS_PER_MS: u64 = 10_000;
 
-// The exact strings admitted by RazerSnapTapDriverProfiles.Find at d6b003ca.
-// This does not admit a driver, keyboard collection, or other model capability.
-const PRODUCTS: [&str; 7] = [
-    "Blade 16 - RZ09-0581",
-    "Blade 16 - RZ09-0528",
-    "Blade 16 - RZ09-0483",
-    "Blade 14 - RZ09-0482",
-    "Blade 14 - RZ09-0530",
-    "Blade 15 Base Model (Early 2020) - RZ09-0328",
-    "Blade 18 - RZ09-0484",
-];
-
 pub struct Admission<'a> {
     pub bios_manufacturer: &'a str,
     pub bios_product: &'a str,
@@ -31,10 +19,15 @@ pub struct Admission<'a> {
 
 impl Admission<'_> {
     pub fn rejection(&self) -> Option<Reason> {
-        if self.bios_manufacturer != "Razer"
-            || self.system_manufacturer != "Razer"
-            || self.bios_product != self.system_product
-            || !PRODUCTS.contains(&self.bios_product)
+        // The driver profiles name the exact models; a profile admits no
+        // driver, keyboard collection or other model capability.
+        if profile::find(
+            Some(self.bios_manufacturer),
+            Some(self.bios_product),
+            Some(self.system_manufacturer),
+            Some(self.system_product),
+        )
+        .is_none()
         {
             Some(Reason::UnsupportedModel)
         } else if !self.active_console {
@@ -599,6 +592,9 @@ impl SnapTap {
 
 #[cfg(any(windows, test))]
 mod adapter;
+#[cfg(feature = "snap-tap-driver")]
+pub mod driver;
+pub mod profile;
 
 #[cfg(all(windows, feature = "snap-tap-hook"))]
 pub use adapter::native::{Host, run_windows};
