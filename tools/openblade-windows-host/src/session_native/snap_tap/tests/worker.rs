@@ -15,7 +15,7 @@ use crate::session_native::{
     driver_journal::Journal,
     snap_tap::{
         hook_lifetime,
-        marker::{FILE, Helper, MarkerFile},
+        marker::{FILE, Helper, Marker, MarkerFile, can_discard},
         status::{State, Status},
         time::Ticks,
         worker::{self, ADMISSION, CLEAN, FAILED, HookLoop, Machine, RECOVERY, Snapshot, Stop},
@@ -83,8 +83,11 @@ impl Machine for Fake {
         self.boot.clone()
     }
 
-    fn helper(&mut self) -> Option<Helper> {
-        Some(helper())
+    fn helper(&mut self, started_at: Ticks) -> Option<Helper> {
+        Some(Helper {
+            started_at,
+            ..helper()
+        })
     }
 
     fn now(&self) -> Ticks {
@@ -555,4 +558,29 @@ fn the_lifetime_returns_its_terminal_failure_for_the_coordinator() {
     );
     assert_eq!((exit.code, exit.terminal), (CLEAN, None));
     let _ = std::fs::remove_dir_all(directory);
+}
+
+/// The marker records this lifetime's start, not the Agent's creation: a
+/// forward clock step between them moves the boot identity past the Agent's
+/// creation, and a marker started before its boot is never discarded.
+#[test]
+fn the_marker_records_this_lifetime_start_so_a_later_boot_discards_it() {
+    let mut fake = Fake::default();
+    let outcome = run("lifetime-start", &mut fake, |marker| {
+        Script::new(marker, |_, marker| {
+            let written = Marker::bind(&std::fs::read(marker).unwrap())
+                .unwrap()
+                .unwrap();
+            assert_eq!(written.helper_started_at, now());
+            assert_eq!(written.boot_identity.as_deref(), Some(BOOT));
+            let later = Ticks(now().0 + 864_000_000_000);
+            assert!(can_discard(
+                Some(&written),
+                "2026-12-18T12:00:00.0000000Z",
+                later
+            ));
+            Ok(Some(clean()))
+        })
+    });
+    assert_eq!(outcome.code, CLEAN);
 }

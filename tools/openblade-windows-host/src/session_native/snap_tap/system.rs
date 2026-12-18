@@ -24,9 +24,7 @@ use windows_sys::{
             },
             RemoteDesktop::{ProcessIdToSessionId, WTSGetActiveConsoleSessionId},
             SystemInformation::GetSystemTimePreciseAsFileTime,
-            Threading::{
-                CreateMutexW, GetCurrentProcess, GetProcessTimes, ReleaseMutex, WaitForSingleObject,
-            },
+            Threading::{CreateMutexW, ReleaseMutex, WaitForSingleObject},
         },
     },
 };
@@ -136,27 +134,13 @@ fn boot_identity() -> Option<String> {
     Some(Ticks(ticks.0 - ticks.0 % 10).round_trip_text())
 }
 
-/// This process: the marker's helper is the Agent.
-fn helper() -> Option<Helper> {
-    let (mut created, mut exited, mut kernel, mut user) = Default::default();
-    // SAFETY: the current-process pseudo handle and four writable FILETIMEs.
-    if unsafe {
-        GetProcessTimes(
-            GetCurrentProcess(),
-            &mut created,
-            &mut exited,
-            &mut kernel,
-            &mut user,
-        )
-    } == 0
-    {
-        return None;
-    }
+/// This process: the marker's helper is the Agent's worker lifetime.
+fn helper(started_at: Ticks) -> Option<Helper> {
     let path = std::env::current_exe().ok()?;
     let hash = Sha256::digest(path.to_str()?.as_bytes());
     Some(Helper {
         process_id: std::process::id(),
-        started_at: Ticks::from_filetime(filetime(created))?,
+        started_at,
         version: env!("CARGO_PKG_VERSION").to_owned(),
         path_hash: hash.iter().map(|byte| format!("{byte:02X}")).collect(),
     })
@@ -379,8 +363,8 @@ impl Machine for Windows {
         boot_identity()
     }
 
-    fn helper(&mut self) -> Option<Helper> {
-        helper()
+    fn helper(&mut self, started_at: Ticks) -> Option<Helper> {
+        helper(started_at)
     }
 
     fn now(&self) -> Ticks {

@@ -76,7 +76,8 @@ pub(super) trait Machine {
     /// Registry, controller processes and console, read between messages.
     fn snapshot(&mut self) -> Snapshot;
     fn boot_identity(&mut self) -> Option<String>;
-    fn helper(&mut self) -> Option<Helper>;
+    /// The marker's writer, started at `started_at`.
+    fn helper(&mut self, started_at: Ticks) -> Option<Helper>;
     fn now(&self) -> Ticks;
 }
 
@@ -111,6 +112,11 @@ pub(super) fn run<M: Machine>(
     stop: &Stop,
     publisher: &mut Publisher,
 ) -> i32 {
+    // The marker's HelperStartedAt: this lifetime's start, as managed records
+    // its per-lifetime helper process's start. The Agent's own creation can
+    // precede a forward clock step that moves the boot identity past it,
+    // and a marker started before its boot is never discarded.
+    let started_at = machine.now();
     match machine.selected() {
         Some(true) => {}
         Some(false) => return ADMISSION,
@@ -152,7 +158,7 @@ pub(super) fn run<M: Machine>(
     // Read-only evidence for the marker, read before the loop so the
     // acquisition borrows nothing the host uses.
     let boot = machine.boot_identity();
-    let helper = machine.helper();
+    let helper = machine.helper(started_at);
     let now = machine.now();
     let mut lease: Option<Lease> = None;
     let mut refused: Option<Failure> = None;
