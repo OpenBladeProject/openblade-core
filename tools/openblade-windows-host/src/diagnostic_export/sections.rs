@@ -3,7 +3,8 @@
 //! capabilities and configuration. Enum names, the model catalog and the
 //! HyperBoost evidence gates come from the contract file the managed tests
 //! record, so a managed rename or a new model fails those tests rather than
-//! drifting here.
+//! drifting here. A reported model is looked up as discovery's
+//! `catalog_model` looks it up, over the same managed catalog.
 //!
 //! A member absent from the native status reads as the managed
 //! `ServiceStatusSnapshot` default the managed codec gives it. A capability
@@ -93,18 +94,22 @@ fn defined(name: &str) -> impl Iterator<Item = &'static (String, i64)> {
     values(name).iter()
 }
 
-/// Managed `RazerBladeModelCatalog.Find`: the first catalog model whose
-/// number prefixes the trimmed report, ignoring ASCII case.
+/// Managed `RazerBladeModelCatalog.Find`: the contract model that
+/// discovery's `catalog_model` names for the report. Both files record the
+/// same managed catalog; the inventory is compiled in, so a lookup error
+/// cannot occur in an image and would leave the model unrecognized.
 pub(crate) fn find_model(reported: Option<&str>) -> Option<&'static Model> {
-    let candidate = reported?.trim();
-    if candidate.is_empty() {
-        return None;
-    }
-    contract().models.iter().find(|model| {
-        candidate.len() >= model.model_number.len()
-            && candidate.as_bytes()[..model.model_number.len()]
-                .eq_ignore_ascii_case(model.model_number.as_bytes())
-    })
+    let number = crate::discovery::catalog_model(reported?).ok().flatten()?;
+    contract()
+        .models
+        .iter()
+        .find(|model| model.model_number == number)
+}
+
+/// The recorded catalog, in managed order.
+#[cfg(test)]
+pub(crate) fn models() -> &'static [Model] {
+    &contract().models
 }
 
 fn bool_text(value: bool) -> String {

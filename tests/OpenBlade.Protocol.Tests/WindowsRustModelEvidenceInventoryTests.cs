@@ -64,11 +64,20 @@ public sealed class WindowsRustModelEvidenceInventoryTests
             .Where(model => model.SupportBasis == BladeSupportBasis.SourceReviewed)
             .Select(model => model.ModelNumber).Order(StringComparer.Ordinal).ToArray();
         Assert.Equal(sourceReviewed, experimental.Keys.Order(StringComparer.Ordinal));
+        // Each distinct product prefix extends a catalog model number, and the
+        // managed lookup the native mirrors follow rejects it.
+        Assert.All(RazerBladeModelCatalog.DistinctProductSkuPrefixes, prefix =>
+        {
+            Assert.Contains(RazerBladeModelCatalog.All, model => prefix.Length > model.ModelNumber.Length
+                && prefix.StartsWith(model.ModelNumber, StringComparison.OrdinalIgnoreCase));
+            Assert.Null(RazerBladeModelCatalog.Find(prefix));
+        });
         return new InventorySnapshot(
-            SchemaVersion: 2,
+            SchemaVersion: 3,
             SourceApis:
             [
                 "OpenBlade.Contracts.RazerBladeModelCatalog.All",
+                "OpenBlade.Contracts.RazerBladeModelCatalog.DistinctProductSkuPrefixes",
                 "OpenBlade.Protocol.ExperimentalBladeModels.All",
                 "OpenBlade.Protocol.ExperimentalBladeModels.FeatureEvidenceFor",
                 "OpenBlade.Protocol.WindowsHostIdentitySource",
@@ -82,7 +91,9 @@ public sealed class WindowsRustModelEvidenceInventoryTests
                 "An evidence pointer records provenance only; it does not extend a backend, feature, firmware rule, or physical validation result.",
                 "This portable inventory includes catalog IDs and expected Windows registry product names. It omits SKU, BIOS, serial numbers, captures, and observed host data.",
                 "The optional Windows control usage pair comes from the physically validated handle selectors. Source-reviewed control candidates have no fixed usage filter.",
+                "A distinct product SKU prefix begins with a catalog model number but names a different product; a SKU lookup matches no model for it.",
             ],
+            DistinctProductSkuPrefixes: RazerBladeModelCatalog.DistinctProductSkuPrefixes,
             Models: RazerBladeModelCatalog.All.Select(model =>
             {
                 experimental.TryGetValue(model.ModelNumber, out ExperimentalBladeModel? profile);
@@ -214,6 +225,7 @@ public sealed class WindowsRustModelEvidenceInventoryTests
         int SchemaVersion,
         IReadOnlyList<string> SourceApis,
         IReadOnlyList<string> Boundaries,
+        IReadOnlyList<string> DistinctProductSkuPrefixes,
         IReadOnlyList<ModelSnapshot> Models);
 
     private sealed record ModelSnapshot(

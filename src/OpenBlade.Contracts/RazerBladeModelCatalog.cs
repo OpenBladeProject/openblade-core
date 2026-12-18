@@ -81,7 +81,9 @@ public static class RazerBladeModelCatalog
     // "Blade 15 Studio Edition - Late 2019"
     // (evidence/source-reviewed-blades/2026-12-17-rz09-0313-bios-firmware.json).
     // Other RZ09-0313x SKUs, including RZ09-03138, keep the RZ09-0313 match.
-    private static readonly string[] DistinctProductSkuPrefixes = ["RZ09-03135"];
+    // The native backend reads this list from the frozen Windows model
+    // inventory, so its Find mirrors reject the same SKUs.
+    public static IReadOnlyList<string> DistinctProductSkuPrefixes { get; } = Array.AsReadOnly(new[] { "RZ09-03135" });
 
     public static IReadOnlyList<RazerBladeModelInfo> All { get; } = Array.AsReadOnly(Models);
 

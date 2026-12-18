@@ -267,6 +267,19 @@ fn models_are_found_by_prefix_ignoring_case() {
     assert!(sections::find_model(Some("RZ09-05")).is_none());
     assert!(sections::find_model(Some("   ")).is_none());
     assert!(sections::find_model(None).is_none());
+    // The Studio Edition SKU shares RZ09-0313's number but not its product.
+    assert!(sections::find_model(Some(" rz09-03135 ")).is_none());
+    assert_eq!(
+        sections::find_model(Some("RZ09-03138"))
+            .unwrap()
+            .usb_product_id,
+        "024B"
+    );
+    // Every contract model is the one the discovery inventory names.
+    for model in sections::models() {
+        let found = sections::find_model(Some(&model.model_number)).unwrap();
+        assert!(std::ptr::eq(found, model), "{}", model.model_number);
+    }
 }
 
 #[test]
