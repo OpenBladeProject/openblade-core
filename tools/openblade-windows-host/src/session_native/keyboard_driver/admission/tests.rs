@@ -81,29 +81,13 @@ fn snapshot(json: &str) -> Snapshot {
     }
 }
 
-fn name(failure: Failure) -> &'static str {
-    match failure {
-        Failure::UnsupportedModel => "UnsupportedModel",
-        Failure::InactiveConsoleSession => "InactiveConsoleSession",
-        Failure::IncompleteControllerObservation => "IncompleteControllerObservation",
-        Failure::CompetingController => "CompetingController",
-        Failure::DriverSetupRequired => "DriverSetupRequired",
-        Failure::ManualDriverSetupRequired => "ManualDriverSetupRequired",
-        Failure::DriverPackageUntrusted => "DriverPackageUntrusted",
-        Failure::DriverFilesUnavailable => "DriverFilesUnavailable",
-        Failure::ControlIdentityMismatch => "ControlIdentityMismatch",
-        Failure::KeyboardIdentityMismatch => "KeyboardIdentityMismatch",
-        Failure::DiscoveryFailed => "DiscoveryFailed",
-    }
-}
-
 #[test]
 fn every_recorded_snapshot_is_admitted_or_refused_as_managed() {
     let mut count = 0;
     for row in rows() {
         let actual = match evaluate(&snapshot(row[1])) {
             Ok(endpoint) => ["None".to_owned(), endpoint.path, endpoint.identity_token],
-            Err(failure) => [name(failure).to_owned(), "-".to_owned(), "-".to_owned()],
+            Err(failure) => [failure.name().to_owned(), "-".to_owned(), "-".to_owned()],
         };
         assert_eq!(actual, row[2..], "{}", row[0]);
         count += 1;

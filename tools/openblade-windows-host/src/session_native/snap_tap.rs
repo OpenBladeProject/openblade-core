@@ -58,7 +58,7 @@ mod coordinator;
 mod marker;
 mod preference;
 mod publisher;
-mod status;
+pub(super) mod status;
 mod system;
 mod worker;
 

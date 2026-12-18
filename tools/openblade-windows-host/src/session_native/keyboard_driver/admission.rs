@@ -123,6 +123,25 @@ pub(crate) enum Failure {
     DiscoveryFailed,
 }
 
+impl Failure {
+    /// The managed `RazerSnapTapAdmissionFailure` name.
+    pub(crate) fn name(self) -> &'static str {
+        match self {
+            Self::UnsupportedModel => "UnsupportedModel",
+            Self::InactiveConsoleSession => "InactiveConsoleSession",
+            Self::IncompleteControllerObservation => "IncompleteControllerObservation",
+            Self::CompetingController => "CompetingController",
+            Self::DriverSetupRequired => "DriverSetupRequired",
+            Self::ManualDriverSetupRequired => "ManualDriverSetupRequired",
+            Self::DriverPackageUntrusted => "DriverPackageUntrusted",
+            Self::DriverFilesUnavailable => "DriverFilesUnavailable",
+            Self::ControlIdentityMismatch => "ControlIdentityMismatch",
+            Self::KeyboardIdentityMismatch => "KeyboardIdentityMismatch",
+            Self::DiscoveryFailed => "DiscoveryFailed",
+        }
+    }
+}
+
 /// Managed `RazerSnapTapDriverEndpoint`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct Endpoint {
