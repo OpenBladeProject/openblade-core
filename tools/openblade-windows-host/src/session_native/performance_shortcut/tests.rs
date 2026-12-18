@@ -32,13 +32,13 @@ use super::{
     input::{Decoders, decode},
     notify::Broadcast,
     notify::Notifier,
-    serve,
+    publish_status, serve,
     wire::Override,
     with_transport,
 };
 use crate::{
-    service_status::{Snapshot, fn_input_reset_vectors},
-    session_native::function_key::FunctionKey,
+    service_status::Snapshot,
+    session_native::{function_key::FunctionKey, service_client::tests::fn_input_reset_updates},
 };
 
 const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
@@ -586,24 +586,27 @@ fn fn_held() -> openblade_platform_windows::reactive_input::Event<Device> {
 }
 
 /// The shared Fn observation is released exactly where the recorded managed
-/// loop runs `ResetFunctionPInput`.
+/// loop runs `ResetFunctionPInput`, through the role's own status handling:
+/// statuses, reconnects and a status that fails its checks.
 #[test]
 fn the_managed_loop_s_recorded_fn_resets_match() {
-    for row in fn_input_reset_vectors() {
+    for (name, steps) in fn_input_reset_updates() {
         with_harness(|h| async move {
             let generation = h.function_key.started();
-            for (index, (snapshot, reset)) in row.steps.iter().enumerate() {
+            for (index, step) in steps.iter().enumerate() {
                 h.function_key.observe(generation, &fn_held());
-                h.shortcuts.observe(
-                    snapshot
-                        .as_ref()
-                        .map(|snapshot| Status::decode(&snapshot.performance_shortcut())),
-                );
+                let published = publish_status(&h.shortcuts, &step.update, || {
+                    if step.verified {
+                        Ok(())
+                    } else {
+                        Err(io::Error::other("origin lost"))
+                    }
+                });
+                assert_eq!(published.is_ok(), step.verified, "{name} step {index}");
                 assert_eq!(
                     h.function_key.read(),
-                    Some(!reset),
-                    "{} step {index}",
-                    row.name
+                    Some(!step.reset),
+                    "{name} step {index}"
                 );
             }
         });

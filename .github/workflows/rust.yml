@@ -921,6 +921,9 @@ jobs:
               ($functionRow + 'session_native::function_row'),
               # The Fn observer the function row reads, with the managed vectors.
               ($functionRow + 'session_native::function_key'),
+              # Where managed resets the Fn input, which the function row and the
+              # performance shortcuts share, with the managed vector replay.
+              ($functionRow + 'service_status::fn_input_reset'),
               # The status subscription every Agent role shares, including its
               # missed-tick behavior after a suspend.
               ($functionRow + 'service_client::tests::subscription'),
@@ -976,6 +979,7 @@ jobs:
               ($agentPerformanceShortcut + 'native_package'),
               ($agentPerformanceShortcut + 'feature_lifetime'),
               ($agentPerformanceShortcut + 'session_native::function_key'),
+              ($agentPerformanceShortcut + 'service_status::fn_input_reset'),
               ($performanceShortcutShared + 'session_native::performance_shortcut'),
               ($performanceShortcutShared + 'session_native::special_keys'),
               ($performanceShortcutShared + 'session_native::function_key'),

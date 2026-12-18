@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text;
 using System.Text.Json.Nodes;
 using OpenBlade.Contracts;
@@ -6,9 +7,10 @@ namespace OpenBlade.SessionAgent.Tests;
 
 // The native Session Agent releases its shared Fn observation where the real
 // managed loop runs ResetFunctionPInput. Each row delivers native Service
-// status frames and reconnects to the loop and records, per step, whether the
-// loop reset its source's Fn input. The Rust openblade-domain fn_input_reset
-// tests and the Agent's roles replay the same file.
+// status frames, reconnects and a failed status stream to the loop and
+// records, per step, whether the loop reset its source's Fn input. The Rust
+// openblade-domain fn_input_reset tests and the Agent's roles replay the same
+// file.
 public sealed partial class ServiceReactiveLightingLoopTests
 {
     private const string NativeFnInputResets = "fn-input-reset-vectors.json";
@@ -18,8 +20,8 @@ public sealed partial class ServiceReactiveLightingLoopTests
         "Recorded by ServiceReactiveLightingLoopTests.NativeFnInputResetVectors; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_FN_INPUT_RESET_VECTORS set to this directory. base is the first "
         + "special-key-native-subscription-frames.json frame (a native Service RZ09-0581 status), writable, "
-        + "plugged in, with Driver mode active. A step is reconnect (the status watcher reconnects) or a "
-        + "patch whose frame is base with that patch, delivered to the real ServiceReactiveLightingLoop. "
+        + "plugged in, with Driver mode active. A step is reconnect (the status watcher reconnects), fail "
+        + "(the status stream fails, only as a row's last step) or a patch whose frame is base with that patch, delivered to the real ServiceReactiveLightingLoop. "
         + "expect holds, per step, whether the loop called its source's ResetFunctionPInput.";
 
     private const string RecordedFnInputBase =
@@ -41,6 +43,11 @@ public sealed partial class ServiceReactiveLightingLoopTests
         ("control access and power source",
             ["{}", "{'controlAccess':1}", "{'controlAccess':1}", "{'activePowerSource':1}",
                 "{'activePowerSource':1}", "{'activePowerSource':2}", "{}"]),
+        ("control access changes while denied",
+            ["{'controlAccess':1}", "{'controlAccess':1}", "{'controlAccess':2}", "{'controlAccess':2}"]),
+        ("Driver mode leaves while control is denied",
+            ["{'controlAccess':1}", "{'controlAccess':1,'keyboardDriverModeActive':false}",
+                "{'controlAccess':1,'keyboardDriverModeActive':false}"]),
         ("writes blocked", ["{}", "{'writesBlocked':true}", "{'writesBlocked':true}", "{}", "{}"]),
         ("unclassified power",
             ["{}", "{'activePowerSource':3}", "{'activePowerSource':3,'externalPowerPresent':true}",
@@ -48,6 +55,9 @@ public sealed partial class ServiceReactiveLightingLoopTests
         ("reconnect",
             ["{}", "reconnect", "{}", "{}", "reconnect", "{'keyboardDriverModeActive':false}",
                 "{'keyboardDriverModeActive':false}"]),
+        ("status stream fails", ["{}", "{}", "fail"]),
+        ("status stream fails after Driver mode left",
+            ["{}", "{'keyboardDriverModeActive':false}", "{'keyboardDriverModeActive':false}", "fail"]),
         ("RZ09-0528",
             ["{'firmware':{'modelNumber':'RZ09-0528'}}",
                 "{'firmware':{'modelNumber':'RZ09-0528'},'keyboardDriverModeActive':false}",
@@ -115,7 +125,11 @@ public sealed partial class ServiceReactiveLightingLoopTests
     {
         var client = new WatchClient();
         var factory = new RecordingSourceFactory();
-        await using var loop = new ServiceReactiveLightingLoop(client, factory);
+        var failures = new ConcurrentQueue<Exception>();
+        await using var loop = new ServiceReactiveLightingLoop(
+            client,
+            factory,
+            new ServiceReactiveLightingLoopOptions(ErrorHandler: failures.Enqueue));
         using var cancellation = new CancellationTokenSource();
         Task running = loop.RunAsync(cancellation.Token);
         await WaitUntilAsync(() => factory.CreateCount == 1);
@@ -125,6 +139,16 @@ public sealed partial class ServiceReactiveLightingLoopTests
         for (int index = 0; index < steps.Length; index++)
         {
             int before = Volatile.Read(ref source.FunctionPResetCount);
+            if (steps[index] == "fail")
+            {
+                // The stream stays failed, so nothing can follow it.
+                Assert.Equal(steps.Length - 1, index);
+                client.FailWatch(new IOException("The status stream failed."));
+                await WaitUntilAsync(() => !failures.IsEmpty);
+                resets.Add(Volatile.Read(ref source.FunctionPResetCount) != before);
+                break;
+            }
+
             if (steps[index] == "reconnect")
             {
                 client.Reconnect();

@@ -468,3 +468,54 @@ async fn idle_checks_after_a_suspend_run_once_not_in_a_burst() {
         io::ErrorKind::Interrupted
     );
 }
+
+/// One recorded managed Fn-input reset step as the watcher delivers it.
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-performance-shortcut-v1"
+))]
+pub(in crate::session_native) struct FnInputResetUpdate {
+    pub(in crate::session_native) update: StatusUpdate,
+    /// Whether its origin check passes. A failed status stream is a fresh
+    /// initial status whose origin check fails, which ends the native watcher.
+    pub(in crate::session_native) verified: bool,
+    /// Whether the managed loop reset its Fn input there.
+    pub(in crate::session_native) reset: bool,
+}
+
+/// The recorded managed Fn-input reset rows (`fn-input-reset-vectors.json`),
+/// by name, as the watcher delivers them.
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-performance-shortcut-v1"
+))]
+pub(in crate::session_native) fn fn_input_reset_updates() -> Vec<(String, Vec<FnInputResetUpdate>)>
+{
+    use crate::service_status::{FnInputResetStep as Step, fn_input_reset_vectors};
+    fn_input_reset_vectors()
+        .into_iter()
+        .map(|row| {
+            let steps = row
+                .steps
+                .into_iter()
+                .map(|(step, reset)| {
+                    let (update, verified) = match step {
+                        Step::Status(snapshot) => {
+                            let mut observation = fixture_initial().unwrap().1.into_observation();
+                            observation.snapshot = *snapshot;
+                            (StatusUpdate::Event(observation), true)
+                        }
+                        Step::Reconnect => (StatusUpdate::Reconnecting, true),
+                        Step::Fail => (StatusUpdate::Opened(fixture_initial().unwrap().1), false),
+                    };
+                    FnInputResetUpdate {
+                        update,
+                        verified,
+                        reset,
+                    }
+                })
+                .collect();
+            (row.name, steps)
+        })
+        .collect()
+}

@@ -763,7 +763,8 @@ fn fn_decides_the_brightness_key(performable: Actions, performed: bool) {
 }
 
 /// The shared Fn observation is released exactly where the recorded managed
-/// loop runs `ResetFunctionPInput`.
+/// loop runs `ResetFunctionPInput`, through the role's own status handling:
+/// statuses, reconnects and a status that fails its checks.
 #[test]
 fn the_managed_loop_s_recorded_fn_resets_match() {
     use openblade_platform_windows::reactive_input::{Event as Input, Hid, Report};
@@ -771,24 +772,24 @@ fn the_managed_loop_s_recorded_fn_resets_match() {
         device: Device::Rz09_0581,
         report: Report::new(&[0x04, 0x0A, 0x00]),
     });
-    let now = Instant::now();
-    for row in crate::service_status::fn_input_reset_vectors() {
+    for (name, steps) in crate::session_native::service_client::tests::fn_input_reset_updates() {
         let function_key = Arc::new(FunctionKey::default());
         let admission = Admission::observing(Arc::clone(&function_key));
         let generation = function_key.started();
-        for (index, (snapshot, reset)) in row.steps.iter().enumerate() {
+        for (index, step) in steps.iter().enumerate() {
             function_key.observe(generation, &held);
-            match snapshot {
-                Some(snapshot) => admission.observe(snapshot, now + LEASE),
-                None => {
-                    publish_status(&admission, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+            let published = publish_status(&admission, &step.update, || {
+                if step.verified {
+                    Ok(())
+                } else {
+                    Err(std::io::Error::other("origin lost"))
                 }
-            }
+            });
+            assert_eq!(published.is_ok(), step.verified, "{name} step {index}");
             assert_eq!(
                 function_key.read(),
-                Some(!reset),
-                "{} step {index}",
-                row.name
+                Some(!step.reset),
+                "{name} step {index}"
             );
         }
     }
