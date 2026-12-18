@@ -289,7 +289,8 @@ impl HookSession {
                 protocol::decode_hook(record.as_slice())
                     .is_some_and(|hook| hook.is_purpose(self.purpose))
             });
-        if expected.iter().any(|record| {
+        if owned.len() != expected.len()
+            || expected.iter().any(|record| {
                 owned
                     .iter()
                     .filter(|candidate| **candidate == record)
