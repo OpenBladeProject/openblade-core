@@ -44,6 +44,7 @@
 {"input":"RZ09-0530","expect":"RZ09-0530"},
 {"input":"RZ09-03135","expect":null},
 {"input":" rz09-03135 ","expect":null},
+{"input":"RZ09-03135X","expect":null},
 {"input":"RZ09-03138","expect":"RZ09-0313"},
 {"input":"rz09-0313","expect":"RZ09-0313"}
 ],

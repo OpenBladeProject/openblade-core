@@ -14,7 +14,7 @@ use openblade_domain::function_row::{
 };
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
-    function_row_hook::{HookError, LayerObservation, StartupAdmission},
+    function_row_hook::{HookError, LayerObservation, MessageLoopError, StartupAdmission},
 };
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -1183,6 +1183,11 @@ fn a_driver_journal_refuses_the_row_until_it_is_gone() {
         rig.hooks.0.lock().unwrap().starts[0].requested_backend,
         None
     );
+    // The layer-only run's admission selects no row backend.
+    let Some(Published::Observation(observation, _)) = rig.hooks.1.last() else {
+        panic!("published at the start");
+    };
+    assert_eq!(observation.selected_backend, None);
     // While the journal stays, the run is kept and checked once per retry.
     let mut at = now;
     for journal in [Journal::Present, Journal::Unobservable] {
@@ -1272,9 +1277,25 @@ fn an_unclean_or_failed_run_is_never_replaced() {
             clean: false,
             error: Some(HookError::Install(5)),
         },
+        // Clean runs that failed natively other than by installing nothing.
         Retirement {
             clean: true,
             error: Some(HookError::AlreadyOwned),
+        },
+        Retirement {
+            clean: true,
+            error: Some(HookError::MessageLoop(MessageLoopError::Native(5))),
+        },
+        Retirement {
+            clean: true,
+            error: Some(HookError::MessageLoop(MessageLoopError::UnexpectedQuit)),
+        },
+        Retirement {
+            clean: true,
+            error: Some(HookError::Unhook {
+                code: 5,
+                message_loop: None,
+            }),
         },
         Retirement {
             clean: false,
