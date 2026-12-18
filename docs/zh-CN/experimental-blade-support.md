@@ -213,7 +213,7 @@ Blade 14 (2025) 在电池供电时还提供电池节能和电池平衡模式。
 - 本页每款笔记本都提供其型号的实验性 [Synapse 默认 Fn 快捷键](../synapse-default-fn-layer.md#per-product-shortcuts)：
   所有型号都有 F1–F12 和方向键，许多型号有 Fn+Delete，2022 年及更新的型号还有 Fn+P（性能）、
   Fn+R（刷新率）和 Fn+T（触摸板）。这些已有源码依据，仍需在每款笔记本上测试。
-  仅连接笔记本内置键盘时，OpenBlade 才会处理这些 Fn 快捷键。
+  连接其他键盘时，Fn+P、Fn+R 和 Fn+T 仍然有效，但也会输入对应字母，其他 Fn 快捷键不起作用。
 - Blade 14 (2023)、Blade 16 (2023) 和 Blade 16 (2024) 提供 HyperBoost，需要使用足功率电源，连接或不连接 Razer Laptop Cooling Pad 均可。
   Blade 16 (2023) 需要 MCU 固件 1.5.0.0 或更新版本，Blade 16 (2024) 需要 1.3.0.0 或更新版本。
   Blade 14 需要 MCU 固件 1.1.1.3 或更新版本。

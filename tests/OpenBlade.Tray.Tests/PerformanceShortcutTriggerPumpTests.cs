@@ -92,6 +92,32 @@ public sealed class PerformanceShortcutTriggerPumpTests
     }
 
     [Fact]
+    public async Task SourceScopedClearKeepsAnotherSourcesPendingShortcut()
+    {
+        var sent = new ConcurrentQueue<PerformanceShortcutIntent>();
+        await using var pump = new PerformanceShortcutTriggerPump(
+            (intent, _) =>
+            {
+                sent.Enqueue(intent);
+                return Task.CompletedTask;
+            },
+            TimeSpan.FromMilliseconds(100));
+
+        Assert.True(pump.TryEnqueue(Intent(PerformancePreset.Silent, 1)));
+        Assert.Null(pump.ClearPending(PerformanceShortcutSource.FunctionP));
+        await WaitUntilAsync(() => sent.Count == 1);
+        Assert.Equal(PerformanceShortcutSource.DedicatedButton, Assert.Single(sent).Source);
+
+        Assert.True(pump.TryEnqueue(Intent(PerformancePreset.Custom, 2) with
+        {
+            Source = PerformanceShortcutSource.FunctionP,
+        }));
+        Assert.Equal(2, pump.ClearPending(PerformanceShortcutSource.FunctionP)?.Generation);
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+        Assert.Single(sent);
+    }
+
+    [Fact]
     public async Task ThrowingErrorHandlerDoesNotStopWorker()
     {
         var sent = new ConcurrentQueue<PerformanceShortcutIntent>();

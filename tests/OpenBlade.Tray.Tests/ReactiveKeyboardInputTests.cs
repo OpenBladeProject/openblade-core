@@ -244,110 +244,49 @@ public sealed class ReactiveKeyboardInputTests
     {
         bool functionPressed = false;
         bool dedicatedPressed = false;
-        bool functionPPressed = false;
 
         Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0xD3, 0x00, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out PerformanceShortcutSource source));
         Assert.Equal(PerformanceShortcutSource.DedicatedButton, source);
         Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0xD3, 0x00, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out _));
         Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0x00, 0x00, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out _));
         Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0xD3, 0x00, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out source));
         Assert.Equal(PerformanceShortcutSource.DedicatedButton, source);
     }
 
     [Fact]
-    public void RawHid_FnPRequiresCapturedFnThenPSequence()
+    public void RawHid_FnPIsLeftToTheSharedDefaultFnLayer()
     {
         bool functionPressed = false;
         bool dedicatedPressed = false;
-        bool functionPPressed = false;
 
-        Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
-            [0x01, 0x00, 0x13, 0x00],
-            ref functionPressed,
-            ref dedicatedPressed,
-            ref functionPPressed,
-            out _));
         Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0x0A, 0x00, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out _));
-        Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
-            [0x01, 0x00, 0x13, 0x00],
-            ref functionPressed,
-            ref dedicatedPressed,
-            ref functionPPressed,
-            out PerformanceShortcutSource source));
-        Assert.Equal(PerformanceShortcutSource.FunctionP, source);
+        Assert.True(functionPressed);
         Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x01, 0x00, 0x13, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out _));
-        Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
-            [0x01, 0x00, 0x00, 0x00],
-            ref functionPressed,
-            ref dedicatedPressed,
-            ref functionPPressed,
-            out _));
-        Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
-            [0x01, 0x00, 0x13, 0x00],
-            ref functionPressed,
-            ref dedicatedPressed,
-            ref functionPPressed,
-            out source));
-        Assert.Equal(PerformanceShortcutSource.FunctionP, source);
-    }
-
-    [Fact]
-    public void RawKeyboard_FnPUsesTheWindowsPScanCodeObservedOnTargetHardware()
-    {
-        bool functionPPressed = false;
-
-        Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateFunctionPTrigger(
-            0x19,
-            0,
-            functionKeyPressed: true,
-            ref functionPPressed,
-            out PerformanceShortcutSource source));
-        Assert.Equal(PerformanceShortcutSource.FunctionP, source);
-        Assert.True(functionPPressed);
-
-        Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateFunctionPTrigger(
-            0x19,
-            0,
-            functionKeyPressed: true,
-            ref functionPPressed,
-            out _));
-        Assert.False(Rz09_0581PerformanceShortcutRawHidInput.TryCreateFunctionPTrigger(
-            0x19,
-            ReactiveRawKeyboardInput.KeyBreakFlag,
-            functionKeyPressed: true,
-            ref functionPPressed,
-            out _));
-        Assert.False(functionPPressed);
+        Assert.True(functionPressed);
     }
 
     [Fact]
@@ -355,13 +294,11 @@ public sealed class ReactiveKeyboardInputTests
     {
         bool functionPressed = true;
         bool dedicatedPressed = false;
-        bool functionPPressed = false;
 
         Assert.True(Rz09_0581PerformanceShortcutRawHidInput.TryCreateTrigger(
             [0x04, 0x0A, 0xD3, 0x00],
             ref functionPressed,
             ref dedicatedPressed,
-            ref functionPPressed,
             out PerformanceShortcutSource source));
         Assert.Equal(PerformanceShortcutSource.DedicatedButton, source);
         Assert.True(functionPressed);

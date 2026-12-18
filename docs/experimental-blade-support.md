@@ -275,8 +275,8 @@ Battery Saver and Battery Balanced on battery power.
   F1–F12 and the arrows on all of them, Fn+Delete on many, and Fn+P
   (performance), Fn+R (refresh rate) and Fn+T (touchpad) on 2022 and later
   models. These are source-backed; behavior on each laptop still needs testing.
-  OpenBlade handles these shortcuts only while the built-in keyboard is the only
-  keyboard connected.
+  With another keyboard connected, Fn+P, Fn+R and Fn+T still work but also
+  type their letter, and the other Fn shortcuts are off.
 - Blade 14 (2023), Blade 16 (2023) and Blade 16 (2024) offer HyperBoost on
   full-power AC, with or without the Razer Laptop Cooling Pad. They require MCU
   firmware 1.1.1.3 or later on the Blade 14, 1.5.0.0 or later on the Blade 16

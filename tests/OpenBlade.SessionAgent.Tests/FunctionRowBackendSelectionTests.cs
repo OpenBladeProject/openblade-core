@@ -28,8 +28,9 @@ public sealed class FunctionRowBackendSelectionTests
         Assert.True(state.HasActiveKeys);
 
         // A new selection closes admission to new presses, while the original
-        // owner's repeat and release stay on its latched media route.
-        Assert.True(Process(true, false, alreadyDown: true));
+        // owner's repeat and release stay on its latched media route. A
+        // swallowed key's repeat never has the async key-down bit set.
+        Assert.True(Process(true, false, alreadyDown: false));
         Assert.True(state.HasActiveKeys);
         Assert.True(Process(false, false));
         Assert.False(state.HasActiveKeys);

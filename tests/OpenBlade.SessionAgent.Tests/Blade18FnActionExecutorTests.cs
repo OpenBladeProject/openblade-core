@@ -39,7 +39,7 @@ public sealed class Blade18FnActionExecutorTests
             AdmissionFailure.Unverified => Status() with { DeviceVerified = false },
             AdmissionFailure.OtherModel => Status() with
             {
-                Firmware = Firmware("RZ09-0581"),
+                Firmware = Firmware("RZ09-9999"),
             },
             AdmissionFailure.InactiveSession => Status() with
             {
@@ -193,7 +193,8 @@ public sealed class Blade18FnActionExecutorTests
     [InlineData("RZ09-0421", true)]
     [InlineData("RZ09-0370", false)]
     [InlineData("RZ09-0287", false)]
-    [InlineData("RZ09-0581", false)]
+    [InlineData("RZ09-0581", true)]
+    [InlineData("RZ09-0528", true)]
     public async Task ShortcutRunsOnlyWhereTheModelsSynapseLayerAssignsIt(
         string modelNumber,
         bool assigned)

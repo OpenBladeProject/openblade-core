@@ -65,6 +65,12 @@ public enum SynapseDefaultFnShortcuts
     Legacy = FunctionRow | Navigation,
     LegacyWithInsert = Legacy | Insert,
     Modern = LegacyWithInsert | Performance | RefreshRate | Touchpad,
+
+    /// <summary>
+    /// Products 710 and 736: arrows, Fn+P, Fn+R and Fn+T. Keyboard Driver mode
+    /// owns their function row, and they assign no Fn+Delete.
+    /// </summary>
+    DriverMode = Navigation | Performance | RefreshRate | Touchpad,
 }
 
 /// <param name="ModelNumber">Exact admitted model number.</param>
@@ -84,6 +90,14 @@ public sealed record SynapseDefaultFnLayerProfile(
     public int? ReportLength { get; init; }
 
     public bool Allows(SynapseDefaultFnShortcuts shortcut) => (Shortcuts & shortcut) == shortcut;
+
+    /// <summary>
+    /// True when keyboard Driver mode owns this model's function row. The layer
+    /// then leaves Fn+F1-F12 to the function-row backend, requires confirmed
+    /// Driver mode, and shares report 4 with the model's own M-key, Gaming
+    /// Mode, microphone and performance-button decoders.
+    /// </summary>
+    public bool DriverModeOwnsFunctionRow { get; init; }
 
     public bool AcceptsReportLength(int length) => ReportLength is { } exact
         ? length == exact
@@ -132,24 +146,17 @@ public static class SynapseDefaultFnLayerCatalog
         new("RZ09-0510", "02B7", 695, SynapseDefaultFnShortcuts.Modern),
         new("RZ09-0509", "02B8", 696, SynapseDefaultFnShortcuts.Modern),
         new("RZ09-0530", "02C5", 709, SynapseDefaultFnShortcuts.Modern),
+        new(RazerBladeModelCatalog.Rz090528ModelNumber, "02C6", 710, SynapseDefaultFnShortcuts.DriverMode)
+        {
+            DriverModeOwnsFunctionRow = true,
+        },
         new("RZ09-0529", "02C7", 711,
             SynapseDefaultFnShortcuts.Modern & ~SynapseDefaultFnShortcuts.Insert),
-    ];
-
-    /// <summary>
-    /// Admitted models whose Fn layer has its own exact input path: keyboard
-    /// Driver mode owns their function row and their Fn+P decoder does not
-    /// suppress keys. They share <see cref="SynapseRazerKeyReport"/> but not
-    /// this Windows-hook layer, which would compete with that owner.
-    /// </summary>
-    public static IReadOnlyDictionary<string, string> SeparatelyOwnedModels { get; } =
-        new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        new(RazerBladeModelCatalog.OpenBladeTargetModelNumber, "02E0", 736, SynapseDefaultFnShortcuts.DriverMode)
         {
-            [RazerBladeModelCatalog.OpenBladeTargetModelNumber] =
-                "Driver-mode function row and its own Fn+P decoder (Synapse product 736).",
-            [RazerBladeModelCatalog.Rz090528ModelNumber] =
-                "Driver-mode function row and its own Fn+P decoder (Synapse product 710).",
-        };
+            DriverModeOwnsFunctionRow = true,
+        },
+    ];
 
     public static IReadOnlyList<SynapseDefaultFnLayerProfile> All { get; } = Array.AsReadOnly(Profiles);
 
@@ -169,20 +176,24 @@ public static class SynapseDefaultFnLayerCatalog
     }
 
     /// <summary>
+    /// The profile whose laptop keyboard is this USB product. Its report 4
+    /// belongs to this layer even before status verifies the model, so it must
+    /// never reach another model's decoder.
+    /// </summary>
+    public static SynapseDefaultFnLayerProfile? FindByUsbProductId(string? productId) =>
+        productId is null
+            ? null
+            : Profiles.FirstOrDefault(profile => string.Equals(
+                profile.UsbProductId, productId, StringComparison.OrdinalIgnoreCase));
+
+    public static bool IsProfiledUsbProductId(string? productId) =>
+        FindByUsbProductId(productId) is not null;
+
+    /// <summary>
     /// True when a Raw Input device path names exactly this profile's Razer
     /// USB product. Every collection and interface of that product is the
     /// laptop keyboard; Synapse's report-ID map is device-wide.
     /// </summary>
-    /// <summary>
-    /// True when the USB product is any profiled model's laptop keyboard.
-    /// Its report 4 belongs to this layer even before status verifies the
-    /// model, so it must never reach another model's decoder.
-    /// </summary>
-    public static bool IsProfiledUsbProductId(string? productId) =>
-        productId is not null
-        && Profiles.Any(profile => string.Equals(
-            profile.UsbProductId, productId, StringComparison.OrdinalIgnoreCase));
-
     public static bool IsProfileDevicePath(string? path, SynapseDefaultFnLayerProfile? profile) =>
         profile is not null
         && TryReadRazerProductId(path, out string productId)
