@@ -5,6 +5,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+// The journal and marker readers treat only a missing file as unrecorded.
+mod absence;
 #[cfg(feature = "agent-application-reporter-v1")]
 #[cfg_attr(test, allow(dead_code, unused_imports))]
 // The production transport is built only by the non-test installed monitor.

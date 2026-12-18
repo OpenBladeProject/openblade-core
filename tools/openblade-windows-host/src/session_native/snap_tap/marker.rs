@@ -30,6 +30,7 @@ use super::{
     status::{Failure, WORKER},
     time::{self, Ticks},
 };
+use crate::session_native::absence;
 
 pub(super) const FILE: &str = "snaptap-windows-ownership.json";
 /// Managed `MaximumLength`.
@@ -249,7 +250,7 @@ enum Read {
 fn read(path: &Path) -> Result<Option<Marker>, Read> {
     let file = match fs::File::open(path) {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Err(Read::Missing),
+        Err(error) if absence::is_missing(&error) => return Err(Read::Missing),
         Err(_) => return Err(Read::Failed),
     };
     let mut bytes = Vec::new();

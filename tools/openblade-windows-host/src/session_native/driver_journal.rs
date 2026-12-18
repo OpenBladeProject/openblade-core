@@ -13,15 +13,21 @@
 //! `Read` does. A journal it cannot read, bind or validate, and a boot
 //! identity it cannot read, leave ownership `Unobservable`, which refuses the
 //! hook. Where the binding cannot match managed exactly it refuses more, never
-//! less: a `CreatedAt` without an offset, which managed binds in local time,
-//! is refused. The readers never change or delete a journal; only the driver
-//! supervisor reconciles them.
-use std::{fs, io, os::windows::fs::OpenOptionsExt, path::Path};
+//! less: a repeated journal member, which managed binds as the last; a
+//! `CreatedAt` without an offset, which managed binds in local time, or in a
+//! form `DateTimeOffset` parses more loosely; and invalid UTF-8 or a lone
+//! surrogate escape in a member STJ skips. The readers never change or delete
+//! a journal; only the driver supervisor reconciles them.
+use std::{fmt, fs, os::windows::fs::OpenOptionsExt, path::Path};
 
-use serde_json::{Map, Value};
+use serde::de::{self, Deserialize, Deserializer, MapAccess};
+use serde_json::Value;
 use windows_sys::Win32::Storage::FileSystem::FILE_SHARE_READ;
 
-use super::time::{self, Ticks};
+use super::{
+    absence,
+    time::{self, Ticks},
+};
 
 /// SnapTap's journal, and the combined or legacy session's.
 pub(super) const SNAP_TAP: &str = "snaptap-driver-ownership.json";
@@ -86,7 +92,7 @@ pub(super) fn read(
         .open(directory.join(name))
     {
         Ok(file) => file,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) if absence::is_missing(&error) => return Ok(None),
         Err(_) => return Err(Unreadable),
     };
     if file.metadata().map_err(|_| Unreadable)?.len() > MAXIMUM_LENGTH {
@@ -109,21 +115,19 @@ pub(super) fn bind(name: &str, bytes: &[u8], now: Ticks) -> Result<OwnershipJour
         return Err(Unreadable);
     }
     // JSON null binds no journal, and anything but an object is none.
-    let Value::Object(members) = serde_json::from_slice(bytes).map_err(|_| Unreadable)? else {
-        return Err(Unreadable);
-    };
+    let members: Members = serde_json::from_slice(bytes).map_err(|_| Unreadable)?;
     let journal = OwnershipJournal {
         boot_identity: text(&members, "BootIdentity")?.ok_or(Unreadable)?,
         baseline_hooks: hooks(&members)?.ok_or(Unreadable)?,
         // A journal from before the feature split is SnapTap's.
         features: Features(integer(&members, "Features", false)?.unwrap_or(1)),
         supervisor_process_id: integer(&members, "SupervisorProcessId", true)?,
-        created_at: match members.get("CreatedAt") {
+        created_at: match members.get("CreatedAt")? {
             None | Some(Value::Null) => None,
             Some(Value::String(text)) => Some(time::parse_offset(text).ok_or(Unreadable)?),
             Some(_) => return Err(Unreadable),
         },
-        latched: match members.get("Latched") {
+        latched: match members.get("Latched")? {
             None => false,
             Some(Value::Bool(value)) => *value,
             Some(_) => return Err(Unreadable),
@@ -141,6 +145,45 @@ pub(super) fn bind(name: &str, bytes: &[u8], now: Ticks) -> Result<OwnershipJour
     valid.then_some(journal).ok_or(Unreadable)
 }
 
+/// The journal object's members in document order, duplicates kept.
+struct Members(Vec<(String, Value)>);
+
+impl Members {
+    /// The member `name`. STJ converts every occurrence of a repeated member
+    /// and keeps the last, so an invalid earlier one throws; refusing any
+    /// repeated journal member refuses at least that much. Repeats of a
+    /// member STJ skips stay admitted, as there.
+    fn get(&self, name: &str) -> Result<Option<&Value>, Unreadable> {
+        let mut found = self.0.iter().filter(|(key, _)| key == name);
+        match (found.next(), found.next()) {
+            (_, Some(_)) => Err(Unreadable),
+            (member, None) => Ok(member.map(|(_, value)| value)),
+        }
+    }
+}
+
+impl<'de> Deserialize<'de> for Members {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Visitor;
+        impl<'de> de::Visitor<'de> for Visitor {
+            type Value = Members;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Members, A::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry()? {
+                    members.push(member);
+                }
+                Ok(Members(members))
+            }
+        }
+        deserializer.deserialize_map(Visitor)
+    }
+}
+
 /// Managed `SnapTapDriverSupervisor.IsValidOwnershipJournalScope`.
 fn in_scope(name: &str, features: Features) -> bool {
     match name {
@@ -151,8 +194,8 @@ fn in_scope(name: &str, features: Features) -> bool {
 }
 
 /// A string member; JSON null and a missing member bind null.
-fn text(members: &Map<String, Value>, name: &str) -> Result<Option<String>, Unreadable> {
-    match members.get(name) {
+fn text(members: &Members, name: &str) -> Result<Option<String>, Unreadable> {
+    match members.get(name)? {
         None | Some(Value::Null) => Ok(None),
         Some(Value::String(text)) => Ok(Some(text.clone())),
         Some(_) => Err(Unreadable),
@@ -160,12 +203,8 @@ fn text(members: &Map<String, Value>, name: &str) -> Result<Option<String>, Unre
 }
 
 /// A 32-bit integer member; JSON null binds only when `nullable`.
-fn integer(
-    members: &Map<String, Value>,
-    name: &str,
-    nullable: bool,
-) -> Result<Option<i32>, Unreadable> {
-    match members.get(name) {
+fn integer(members: &Members, name: &str, nullable: bool) -> Result<Option<i32>, Unreadable> {
+    match members.get(name)? {
         None => Ok(None),
         Some(Value::Null) if nullable => Ok(None),
         Some(Value::Number(number)) => number
@@ -179,8 +218,8 @@ fn integer(
 
 /// `BaselineHooks`: base64 strings. A null record binds as an empty one,
 /// which validation refuses as it refuses managed's null.
-fn hooks(members: &Map<String, Value>) -> Result<Option<Vec<Vec<u8>>>, Unreadable> {
-    match members.get("BaselineHooks") {
+fn hooks(members: &Members) -> Result<Option<Vec<Vec<u8>>>, Unreadable> {
+    match members.get("BaselineHooks")? {
         None | Some(Value::Null) => Ok(None),
         Some(Value::Array(records)) => records
             .iter()

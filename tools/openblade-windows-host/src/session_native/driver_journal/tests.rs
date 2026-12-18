@@ -7,9 +7,22 @@ use super::*;
 
 const VECTORS: &str = include_str!("../../../tests/data/snap-tap-driver-journal-vectors.txt");
 
-/// Rows where managed binds a journal the native reader refuses: managed
-/// reads an offset-less `CreatedAt` in local time.
-const STRICTER: &[&str] = &["created-unspecified"];
+/// Rows where managed binds a journal the native reader refuses: a repeated
+/// member, which managed binds as the last; a `CreatedAt` without an offset,
+/// which managed reads in local time, or in a looser `DateTimeOffset` form;
+/// and a lone surrogate escape in a member STJ skips. Invalid UTF-8, which the
+/// rows cannot carry, is pinned below.
+const STRICTER: &[&str] = &[
+    "duplicate-features-last-snap",
+    "duplicate-boot-valid-later-first",
+    "created-unspecified",
+    "created-date-only",
+    "created-minutes-only",
+    "created-hour-offset",
+    "created-eight-digits",
+    "created-no-digits",
+    "extra-lone-surrogate",
+];
 
 pub(in crate::session_native) fn rows(kind: &str) -> impl Iterator<Item = Vec<&'static str>> {
     let prefix = format!("{kind}|");
@@ -79,7 +92,7 @@ fn every_recorded_journal_reads_as_managed() {
         }
         count += 1;
     }
-    assert!(count >= 85, "{count}");
+    assert!(count >= 102, "{count}");
     let _ = fs::remove_dir_all(directory);
 }
 
@@ -170,18 +183,41 @@ fn a_journal_that_is_not_a_file_or_is_held_open_cannot_be_observed() {
         Journal::Unobservable
     );
     fs::remove_dir(directory.join(SNAP_TAP)).unwrap();
-    // A writer that is still writing shuts the reader out.
-    let path = directory.join(FUNCTION_ROW);
-    let writer = fs::OpenOptions::new()
+    // A writer that is still writing shuts the reader out, even once the
+    // journal it has written so far binds.
+    let path = directory.join(SNAP_TAP);
+    let mut writer = fs::OpenOptions::new()
         .write(true)
         .create_new(true)
         .open(&path)
         .unwrap();
-    assert_eq!(read(&directory, FUNCTION_ROW, now()), Err(Unreadable));
+    std::io::Write::write_all(&mut writer, journal(0).as_bytes()).unwrap();
+    assert_eq!(read(&directory, SNAP_TAP, now()), Err(Unreadable));
     drop(writer);
+    assert!(matches!(read(&directory, SNAP_TAP, now()), Ok(Some(_))));
+    fs::remove_file(path).unwrap();
     // A name Windows cannot look up is no proof of absence.
     assert_eq!(read(&directory, "bad\0name", now()), Err(Unreadable));
     let _ = fs::remove_dir_all(directory);
+}
+
+/// Managed skips the content of a member it does not bind without validating
+/// it, and binds a member name it cannot decode as an unknown one; serde
+/// refuses both, which only refuses more.
+#[test]
+fn invalid_utf8_is_refused_anywhere() {
+    let valid = journal(0);
+    let body = &valid[1..valid.len() - 1];
+    let mut unknown_value = format!("{{{body},\"X\":\"").into_bytes();
+    unknown_value.extend_from_slice(&[0xFF, 0xFE]);
+    unknown_value.extend_from_slice(b"\"}");
+    let mut name = b"{\"".to_vec();
+    name.push(0xFF);
+    name.extend_from_slice(format!("\":1,{body}}}").as_bytes());
+    assert!(bind(SNAP_TAP, valid.as_bytes(), now()).is_ok());
+    for bytes in [unknown_value, name] {
+        assert_eq!(bind(SNAP_TAP, &bytes, now()), Err(Unreadable));
+    }
 }
 
 #[test]
