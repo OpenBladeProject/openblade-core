@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- Support Blade 15 Advanced (Late 2019, RZ09-0313) with temperatures, fan speeds, Balanced and Custom modes with CPU and GPU levels, Automatic fans, fixed fans and fan curves from 3700 to 5300 RPM in Balanced, keyboard brightness, logo lighting, keyboard effects (Off, Static, Breathing, Spectrum and Wave) and Razer's default Fn shortcuts. The keyboard does not report its current effect, so a profile with an effect applies it again on power, profile and resume changes. Physical validation is pending. ([#1083](https://github.com/OpenBladeProject/openblade-core/pull/1083))
+
 ### Fixed
 
 - Default Fn shortcuts such as Fn+P now act instead of only swallowing the key, including on Blade laptops with Intel processors, where built-in hotkey devices had turned them off. On the Blade 16 (2026, RZ09-0581) and Blade 16 (2025, RZ09-0528), Fn+P no longer also types P, and Fn+R, Fn+T and Fn+arrows now work. With another keyboard connected, Fn+P, Fn+R and Fn+T also type their letter; experimental, physical validation is pending. ([#1080](https://github.com/OpenBladeProject/openblade-core/pull/1080))
