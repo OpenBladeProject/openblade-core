@@ -26,6 +26,10 @@ const VOLUME_DOWN: Key = Key::new(0x3C, false);
 /// RZ09-0508's keyboard and its report-4 collections.
 const KEYBOARD: &str =
     r"\\?\HID#VID_1532&PID_02B6&MI_00&Col01#7&1&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
+/// A keyboard no profile names.
+#[cfg(feature = "default-fn-layer")]
+const OTHER_KEYBOARD: &str =
+    r"\\?\HID#VID_046D&PID_C52B&MI_00#7&1&0&0000#{884b96c3-56ef-11d1-bc8c-00a0c91405dd}";
 const FN_HELD: [u8; 8] = [0x04, 0x0A, 0, 0, 0, 0, 0, 0];
 const FN_RELEASED: [u8; 8] = [0x04, 0, 0, 0, 0, 0, 0, 0];
 
@@ -410,6 +414,47 @@ fn ambiguous_fn_lost_packets_device_changes_and_fn_resets_cancel_the_layer() {
 
 fn feed_holds_fn(callback: &Callback) -> bool {
     callback.hook.shared.layer.function_held.load(SeqCst)
+}
+
+/// The Raw Input sink's events reach the layer as the feed's own calls: a
+/// report sets Fn, an ended sink is a lost packet, and a session or device
+/// change reads the local session again.
+#[cfg(feature = "default-fn-layer")]
+#[test]
+fn the_raw_input_sink_s_events_drive_the_feed() {
+    use crate::reactive_input::{Event, Hid, Report, Reset};
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let topology = Topology::exclusive();
+    let (hook, control, _actions, feed) = hook(&topology);
+    let device = feed.classify(KEYBOARD);
+    let report = |bytes: &[u8]| {
+        Event::Hid(Hid {
+            device,
+            report: Report::new(bytes),
+        })
+    };
+    let local = |callback: &Callback| callback.hook.shared.layer.local_session.load(SeqCst);
+    let result = run(hook, &control, &SLOT, ADMITTED, |callback, _| {
+        feed.event(report(&FN_HELD), || unreachable!("no session read"));
+        assert!(feed_holds_fn(callback));
+        feed.event(Event::Ended, || unreachable!("no session read"));
+        assert!(!feed_holds_fn(callback));
+        feed.event(report(&FN_HELD), || true);
+        feed.event(Event::Reset(Reset::Session), || false);
+        assert!(!feed_holds_fn(callback) && !local(callback));
+        feed.event(Event::Reset(Reset::DeviceChanged), || true);
+        assert!(local(callback));
+        // A report from a keyboard no profile names carries no Fn.
+        feed.event(
+            Event::Hid(Hid {
+                device: feed.classify(OTHER_KEYBOARD),
+                report: Report::new(&FN_HELD),
+            }),
+            || true,
+        );
+        assert!(!feed_holds_fn(callback));
+    });
+    assert_eq!(result, Ok(()));
 }
 
 #[test]
