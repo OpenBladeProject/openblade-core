@@ -22,6 +22,10 @@
 //! Managed then asks its installer whether setup is available and reports
 //! a refusal as `DriverMissing`; there is no native installer, so the
 //! evaluated refusal is reported as it is.
+//!
+//! `string.IsNullOrWhiteSpace` is `char::is_whitespace` here: .NET 10's
+//! `char.IsWhiteSpace` holds exactly Unicode `White_Space` (U+001C to U+001F
+//! are not white space to it, as they were to .NET Framework).
 use openblade_domain::ordinal_case::{
     same_ordinal_ignoring_case, starts_with_ordinal_ignoring_case,
 };
@@ -289,7 +293,12 @@ fn has_ancestor(ancestors: &[String], prefix: &str) -> bool {
 }
 
 /// `ToUpperInvariant`: each character's one-to-one upper case, if it has
-/// one; the invariant culture leaves a dotless i as it is.
+/// one; the invariant culture leaves a dotless i as it is. .NET maps a Greek
+/// letter with iota subscript (U+1F80 and others) to its single title-case
+/// form, which Rust spells as two characters and so leaves alone, and the
+/// two disagree on letters newer than .NET's Unicode tables. Neither reaches
+/// the token: device instance ids, and the interface paths built from them,
+/// are ASCII.
 fn upper_invariant(text: &str) -> String {
     text.chars()
         .map(|character| {

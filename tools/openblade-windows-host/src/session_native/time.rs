@@ -70,6 +70,14 @@ impl Ticks {
     }
 }
 
+/// Managed's boot identity of the boot FILETIME: WMI `LastBootUpTime`
+/// carries microseconds, which `ManagementDateTimeConverter.ToDateTime`,
+/// `ToUniversalTime` and `ToString("O")` write with a zero seventh digit.
+fn boot_identity_text(filetime: u64) -> Option<String> {
+    let ticks = Ticks::from_filetime(filetime)?;
+    Some(Ticks(ticks.0 - ticks.0 % 10).round_trip_text())
+}
+
 /// `DateTime.TryParseExact(value, "O", RoundtripKind)` with a UTC kind: only
 /// `yyyy-MM-ddTHH:mm:ss.fffffffZ`.
 pub(super) fn parse_round_trip_utc(text: &str) -> Option<Ticks> {
@@ -200,4 +208,26 @@ fn civil_from_days(days: i64) -> (i64, i64, i64) {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     (yoe + era * 400 + i64::from(month <= 2), month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::boot_identity_text;
+
+    /// Managed `ReadBootIdentity` writes `20260101123456.123456+000` as
+    /// `2026-01-01T12:34:56.1234560Z` (computed with the System.Management
+    /// 10.0.0 converter); the boot FILETIME of that instant plus a seventh
+    /// digit truncates to it.
+    #[test]
+    fn the_boot_identity_keeps_microseconds_as_managed() {
+        assert_eq!(
+            boot_identity_text(134_117_444_961_234_567).as_deref(),
+            Some("2026-01-01T12:34:56.1234560Z")
+        );
+        assert_eq!(
+            boot_identity_text(134_117_444_961_234_560).as_deref(),
+            Some("2026-01-01T12:34:56.1234560Z")
+        );
+        assert_eq!(boot_identity_text(u64::MAX), None);
+    }
 }

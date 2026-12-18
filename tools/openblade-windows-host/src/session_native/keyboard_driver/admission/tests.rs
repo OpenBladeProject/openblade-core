@@ -108,7 +108,7 @@ fn every_recorded_snapshot_is_admitted_or_refused_as_managed() {
         assert_eq!(actual, row[2..], "{}", row[0]);
         count += 1;
     }
-    assert_eq!(count, 52);
+    assert_eq!(count, 55);
 }
 
 #[test]

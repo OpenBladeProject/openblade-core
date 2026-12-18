@@ -111,6 +111,15 @@ mod tests {
     #[test]
     fn recovery_covers_the_keys_the_worker_held_until_its_retry_clears_them() {
         let owner = InputOwner::default();
+        // A row-only worker's recovery leaves A/D transferable.
+        owner.launching(false, true);
+        owner.started();
+        owner.latch_recovery();
+        owner.retired();
+        assert!(owner.can_transfer_ownership());
+        assert!(owner.function_row_recovery_required());
+        owner.clear_recovery();
+        assert!(owner.can_transfer_function_row_ownership());
         owner.launching(true, false);
         owner.started();
         owner.latch_recovery();

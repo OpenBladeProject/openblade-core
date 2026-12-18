@@ -53,6 +53,5 @@ pub(in crate::session_native) fn boot_identity() -> Option<String> {
     if status < 0 || information.boot_time <= 0 {
         return None;
     }
-    let ticks = Ticks::from_filetime(information.boot_time as u64)?;
-    Some(Ticks(ticks.0 - ticks.0 % 10).round_trip_text())
+    super::boot_identity_text(information.boot_time as u64)
 }
