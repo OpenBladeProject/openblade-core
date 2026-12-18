@@ -223,9 +223,15 @@ const COMPETING: [&str; 3] = [
 /// Managed `ObserveControllers`: (detected, complete) over one complete
 /// process walk, names compared as managed `Process.ProcessName`.
 fn controllers() -> (bool, bool) {
+    observe_controllers(|each| visit_processes(|entry| each(&entry.szExeFile)))
+}
+
+/// (detected, complete) over one walk that hands `each` every image name
+/// and reports whether it completed.
+fn observe_controllers(walk: impl FnOnce(&mut dyn FnMut(&[u16]) -> bool) -> bool) -> (bool, bool) {
     let mut detected = false;
-    let complete = visit_processes(|entry| {
-        detected |= competing(&entry.szExeFile);
+    let complete = walk(&mut |image| {
+        detected |= competing(image);
         true
     });
     (detected, complete)
@@ -409,6 +415,27 @@ mod tests {
             *slot = unit;
         }
         image
+    }
+
+    #[test]
+    fn one_competing_process_anywhere_in_a_complete_walk_is_detected() {
+        let walk = |names: &'static [&'static str], complete: bool| {
+            move |each: &mut dyn FnMut(&[u16]) -> bool| {
+                for name in names {
+                    if !each(&image(name)) {
+                        return false;
+                    }
+                }
+                complete
+            }
+        };
+        let names = &["explorer.exe", "RazerAppEngine.exe", "notepad.exe"];
+        assert_eq!(observe_controllers(walk(names, true)), (true, true));
+        assert_eq!(observe_controllers(walk(names, false)), (true, false));
+        assert_eq!(
+            observe_controllers(walk(&["explorer.exe", "notepad.exe"], true)),
+            (false, true)
+        );
     }
 
     #[test]
