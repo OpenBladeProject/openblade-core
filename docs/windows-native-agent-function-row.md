@@ -299,6 +299,18 @@ Native differs from managed here:
   fresh run after one second, as managed re-creates a failed source. Managed
   reinstalls without a bound. A failed install is retried within the same
   bound; managed retries it every second.
+- **Lost hook with a held row key.** A run that loses its hook (`HookLost`)
+  while it still owes a swallowed row key's release retires uncleanly, so
+  the supervisor installs no other hook until the role restarts rather than
+  guess what became of the release. The key's own release reaches Windows
+  without the hook, so no key stays down. Managed, which reinstalls without
+  a bound, has no such boundary.
+- **Health records.** A reinstall keeps the records of edges the old hook
+  saw, so their Raw Input packets still in flight do not read as missed.
+  Managed clears them when it reinstalls.
+- **Removed hook handle.** Unhooking a handle Windows already removed
+  (`ERROR_INVALID_HOOK_HANDLE`) counts as unhooked, at a reinstall and at
+  the end of a run. Managed fails the reinstall.
 - **Row first press.** The row's Fn+F1-F12 decide whether a down is a new
   press from the keys the run saw released (`released_keys`), not from
   `GetAsyncKeyState`, so the first press of each row key after every run
