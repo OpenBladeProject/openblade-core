@@ -40,3 +40,34 @@ pub(super) fn inspect(directory: &Path, names: &[&str]) -> Journal {
     }
     Journal::Clear
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_first_journal_present_or_unobservable_refuses() {
+        let directory =
+            std::env::temp_dir().join(format!("openblade-driver-journal-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&directory);
+        assert_eq!(inspect(&directory, &[SNAP_TAP]), Journal::Clear);
+        std::fs::create_dir_all(&directory).unwrap();
+        assert_eq!(
+            inspect(&directory, &[SNAP_TAP, FUNCTION_ROW]),
+            Journal::Clear
+        );
+        std::fs::write(directory.join(FUNCTION_ROW), b"{}").unwrap();
+        assert_eq!(inspect(&directory, &[SNAP_TAP]), Journal::Clear);
+        assert_eq!(
+            inspect(&directory, &[SNAP_TAP, FUNCTION_ROW]),
+            Journal::Present
+        );
+        // A name Windows cannot look up is no proof of absence.
+        assert_eq!(
+            inspect(&directory, &["bad\0name", FUNCTION_ROW]),
+            Journal::Unobservable
+        );
+        assert_eq!(inspect(&directory, &[]), Journal::Clear);
+        let _ = std::fs::remove_dir_all(directory);
+    }
+}

@@ -831,6 +831,32 @@ fn an_edge_during_the_retirement_release_is_left_to_windows() {
     );
 }
 
+/// A repeat of the held key forwarded after cancellation keeps the hold, so
+/// retirement still releases it.
+#[test]
+fn a_held_repeat_after_cancellation_is_still_released_at_retirement() {
+    let (result, events) = run_fake(
+        State::default(),
+        [
+            ARM,
+            key(0x1e, 0x100),
+            Step::SignalStop,
+            key(0x1e, 0x100),
+            Step::Cancel,
+        ],
+    );
+    assert!(result.unwrap().unwrap().clean());
+    assert_eq!(
+        &events[4..],
+        [
+            Event::Forward(0x1e, 0, 0x100),
+            Event::Submit(Batch::One(stroke(Key::A, false))),
+            Event::Unhook,
+            Event::KillTimer,
+        ]
+    );
+}
+
 /// Managed starts the admission's age when its input loop exists, after the
 /// marker: a slow marker write cannot expire the first edge.
 #[test]

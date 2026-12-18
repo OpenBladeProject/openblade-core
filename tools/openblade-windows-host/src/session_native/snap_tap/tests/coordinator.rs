@@ -387,10 +387,13 @@ fn a_supervision_failure_is_published_before_the_worker_stops() {
     assert_eq!(last.failure.unwrap().reason, "SupervisionFailed");
 }
 
-/// The role's supervisor thread: a selection in the preference file starts
-/// a worker, and the role's stop shuts it down.
-#[test]
-fn the_supervisor_follows_the_preference_file_and_retires_on_stop() {
+/// Serves the role over `preference` until `until` holds for the worker
+/// starts and the written states, then stops it: (starts, written).
+fn serve_until(
+    name: &str,
+    preference: &[u8],
+    until: impl Fn(usize, &[State]) -> bool,
+) -> (usize, Vec<State>) {
     use crate::session_native::snap_tap::{preference, serve};
     use std::sync::atomic::{AtomicUsize, Ordering::SeqCst};
 
@@ -412,13 +415,9 @@ fn the_supervisor_follows_the_preference_file_and_retires_on_stop() {
         }
     }
 
-    let directory = scratch("supervisor");
+    let directory = scratch(name);
     let path = directory.join("preferences.json");
-    std::fs::write(
-        &path,
-        br#"{"snapTapEnabled":true,"snapTapBackend":"WindowsHook"}"#,
-    )
-    .unwrap();
+    std::fs::write(&path, preference).unwrap();
     let starts = Arc::new(AtomicUsize::new(0));
     let written = Arc::new(Mutex::new(Vec::<State>::new()));
     let sink = Arc::clone(&written);
@@ -447,7 +446,9 @@ fn the_supervisor_follows_the_preference_file_and_retires_on_stop() {
         );
         tokio::pin!(served);
         let deadline = tokio::time::Instant::now() + Duration::from_secs(5);
-        while starts.load(SeqCst) == 0 && tokio::time::Instant::now() < deadline {
+        while !until(starts.load(SeqCst), &written.lock().unwrap())
+            && tokio::time::Instant::now() < deadline
+        {
             tokio::select! {
                 _ = &mut served => panic!("the role ended before its stop"),
                 () = tokio::time::sleep(Duration::from_millis(5)) => {}
@@ -457,7 +458,33 @@ fn the_supervisor_follows_the_preference_file_and_retires_on_stop() {
         served.await
     });
     assert!(result.is_ok(), "{result:?}");
-    assert_eq!(starts.load(SeqCst), 1);
-    assert_eq!(*written.lock().unwrap(), [State::Starting, State::Off]);
     let _ = std::fs::remove_dir_all(directory);
+    let written = written.lock().unwrap().clone();
+    (starts.load(SeqCst), written)
+}
+
+/// The role's supervisor thread: an enabled Windows-hook selection in the
+/// preference file starts a worker, and the role's stop shuts it down.
+#[test]
+fn the_supervisor_follows_the_preference_file_and_retires_on_stop() {
+    let (starts, written) = serve_until(
+        "supervisor",
+        br#"{"snapTapEnabled":true,"snapTapBackend":"WindowsHook"}"#,
+        |starts, _| starts > 0,
+    );
+    assert_eq!(starts, 1);
+    assert_eq!(written, [State::Starting, State::Off]);
+}
+
+/// A disabled Windows-hook selection starts nothing; only its idle Off is
+/// published, since the Windows backend owns the status file.
+#[test]
+fn a_disabled_windows_hook_selection_only_publishes_off() {
+    let (starts, written) = serve_until(
+        "supervisor-disabled",
+        br#"{"snapTapEnabled":false,"snapTapBackend":"WindowsHook"}"#,
+        |_, written| !written.is_empty(),
+    );
+    assert_eq!(starts, 0);
+    assert_eq!(written, [State::Off]);
 }

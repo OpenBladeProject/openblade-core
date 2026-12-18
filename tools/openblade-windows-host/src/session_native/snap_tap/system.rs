@@ -225,26 +225,29 @@ const COMPETING: [&str; 3] = [
 fn controllers() -> (bool, bool) {
     let mut detected = false;
     let complete = visit_processes(|entry| {
-        let image = &entry.szExeFile;
-        let end = image
-            .iter()
-            .position(|unit| *unit == 0)
-            .unwrap_or(image.len());
-        let name = String::from_utf16_lossy(&image[..end]);
-        let name = match name.len().checked_sub(4) {
-            Some(stem)
-                if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") =>
-            {
-                &name[..stem]
-            }
-            _ => &name[..],
-        };
-        detected |= COMPETING
-            .iter()
-            .any(|competing| same_ordinal_ignoring_case(name, competing));
+        detected |= competing(&entry.szExeFile);
         true
     });
     (detected, complete)
+}
+
+/// A ToolHelp image name is a competing controller: its `Process.ProcessName`
+/// (the name without a final `.exe`) matches one of `COMPETING`.
+fn competing(image: &[u16]) -> bool {
+    let end = image
+        .iter()
+        .position(|unit| *unit == 0)
+        .unwrap_or(image.len());
+    let name = String::from_utf16_lossy(&image[..end]);
+    let name = match name.len().checked_sub(4) {
+        Some(stem) if name.is_char_boundary(stem) && name[stem..].eq_ignore_ascii_case(".exe") => {
+            &name[..stem]
+        }
+        _ => &name[..],
+    };
+    COMPETING
+        .iter()
+        .any(|competing| same_ordinal_ignoring_case(name, competing))
 }
 
 /// A named mutex this thread owns; released and closed on drop.
@@ -392,5 +395,56 @@ impl super::worker::HookLoop for WindowsHook {
                 acquire_windows_marker: acquire,
             },
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::session_native::snap_tap::worker::Machine;
+
+    fn image(name: &str) -> [u16; 260] {
+        let mut image = [0; 260];
+        for (slot, unit) in image.iter_mut().zip(name.encode_utf16()) {
+            *slot = unit;
+        }
+        image
+    }
+
+    #[test]
+    fn competing_controllers_match_by_process_name() {
+        for name in [
+            "RazerAppEngine.exe",
+            "razerappengine.EXE",
+            "Razer Synapse Service.exe",
+            "RAZERSYNAPSESERVICE.exe",
+            "RazerAppEngine",
+        ] {
+            assert!(competing(&image(name)), "{name}");
+        }
+        for name in [
+            "RazerAppEngine2.exe",
+            "RazerAppEngine.exe.exe",
+            "Razer Synapse.exe",
+            "explorer.exe",
+            "",
+        ] {
+            assert!(!competing(&image(name)), "{name}");
+        }
+    }
+
+    #[test]
+    fn the_driver_journal_guard_reads_the_snap_tap_journal() {
+        let directory = std::env::temp_dir().join(format!(
+            "openblade-snap-tap-system-journal-{}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&directory);
+        std::fs::create_dir_all(&directory).unwrap();
+        let mut windows = Windows::new(directory.clone());
+        assert_eq!(windows.driver_journal(), Journal::Clear);
+        std::fs::write(directory.join(driver_journal::SNAP_TAP), b"{}").unwrap();
+        assert_eq!(windows.driver_journal(), Journal::Present);
+        let _ = std::fs::remove_dir_all(directory);
     }
 }

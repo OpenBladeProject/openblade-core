@@ -367,3 +367,27 @@ fn key_state(key: i32) -> i16 {
     // SAFETY: GetAsyncKeyState takes any virtual-key code and only reads.
     unsafe { GetAsyncKeyState(key) }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn strokes_encode_their_scan_code_and_direction_with_the_tag() {
+        for (key, scan) in [(Key::A, 0x1e), (Key::D, 0x20)] {
+            for down in [true, false] {
+                let input = encode(Stroke { key, down }, 0x4f42);
+                assert_eq!(input.r#type, INPUT_KEYBOARD);
+                // SAFETY: encode writes the keyboard member.
+                let keyboard = unsafe { input.Anonymous.ki };
+                assert_eq!(keyboard.wScan, scan);
+                assert_eq!(keyboard.wVk, 0);
+                assert_eq!(
+                    keyboard.dwFlags,
+                    KEYEVENTF_SCANCODE | if down { 0 } else { KEYEVENTF_KEYUP }
+                );
+                assert_eq!(keyboard.dwExtraInfo, 0x4f42);
+            }
+        }
+    }
+}

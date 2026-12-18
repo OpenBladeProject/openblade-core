@@ -287,6 +287,15 @@ fn the_marker_refuses_without_a_boot_or_with_unreadable_evidence() {
     let refused = file.acquire(|| None, &helper(), now()).err().unwrap();
     assert_eq!(refused.reason, "WindowsBootIdentityUnavailable");
     assert!(!path.exists());
+    // Nor with one that is unreadable or later than a minute from now.
+    for boot in ["not a boot", "2026-12-18T00:01:00.0000001Z"] {
+        let refused = file
+            .acquire(|| Some(boot.into()), &helper(), now())
+            .err()
+            .unwrap();
+        assert_eq!(refused.reason, "WindowsBootIdentityUnavailable", "{boot}");
+        assert!(!path.exists(), "{boot}");
+    }
     // Malformed evidence is an observation failure and stays.
     std::fs::write(&path, b"{ not json").unwrap();
     let refused = file
@@ -445,4 +454,22 @@ fn a_stop_or_a_lost_supervisor_stops_the_worker() {
     stop.flag.store(false, std::sync::atomic::Ordering::SeqCst);
     drop(supervisor);
     assert!(stop.requested());
+}
+
+#[test]
+fn a_worker_thread_that_ends_without_reporting_is_a_panic() {
+    let (report, exit) = std::sync::mpsc::sync_channel(1);
+    let thread = std::thread::spawn(move || {
+        let _report = report;
+        panic!("scripted worker panic");
+    });
+    let mut running = super::HookThread {
+        stop: Arc::new(AtomicBool::new(false)),
+        exit,
+        thread: Some(thread),
+    };
+    let exit = super::Running::wait(&mut running, Duration::from_secs(5)).unwrap();
+    assert_eq!(exit.code, super::PANICKED);
+    assert!(exit.terminal.is_none());
+    assert!(running.thread.is_none(), "the thread was joined");
 }
