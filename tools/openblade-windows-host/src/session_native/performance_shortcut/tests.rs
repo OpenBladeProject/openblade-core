@@ -593,17 +593,21 @@ fn the_managed_loop_s_recorded_fn_resets_match() {
     for (name, steps) in fn_input_reset_updates() {
         with_harness(|h| async move {
             let generation = h.function_key.started();
-            for (index, (update, verified, reset)) in steps.iter().enumerate() {
+            for (index, step) in steps.iter().enumerate() {
                 h.function_key.observe(generation, &fn_held());
-                let published = publish_status(&h.shortcuts, update, || {
-                    if *verified {
+                let published = publish_status(&h.shortcuts, &step.update, || {
+                    if step.verified {
                         Ok(())
                     } else {
                         Err(io::Error::other("origin lost"))
                     }
                 });
-                assert_eq!(published.is_ok(), *verified, "{name} step {index}");
-                assert_eq!(h.function_key.read(), Some(!reset), "{name} step {index}");
+                assert_eq!(published.is_ok(), step.verified, "{name} step {index}");
+                assert_eq!(
+                    h.function_key.read(),
+                    Some(!step.reset),
+                    "{name} step {index}"
+                );
             }
         });
     }

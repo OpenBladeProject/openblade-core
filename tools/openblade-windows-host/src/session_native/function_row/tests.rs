@@ -776,17 +776,21 @@ fn the_managed_loop_s_recorded_fn_resets_match() {
         let function_key = Arc::new(FunctionKey::default());
         let admission = Admission::observing(Arc::clone(&function_key));
         let generation = function_key.started();
-        for (index, (update, verified, reset)) in steps.iter().enumerate() {
+        for (index, step) in steps.iter().enumerate() {
             function_key.observe(generation, &held);
-            let published = publish_status(&admission, update, || {
-                if *verified {
+            let published = publish_status(&admission, &step.update, || {
+                if step.verified {
                     Ok(())
                 } else {
                     Err(std::io::Error::other("origin lost"))
                 }
             });
-            assert_eq!(published.is_ok(), *verified, "{name} step {index}");
-            assert_eq!(function_key.read(), Some(!reset), "{name} step {index}");
+            assert_eq!(published.is_ok(), step.verified, "{name} step {index}");
+            assert_eq!(
+                function_key.read(),
+                Some(!step.reset),
+                "{name} step {index}"
+            );
         }
     }
 }
