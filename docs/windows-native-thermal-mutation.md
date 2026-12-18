@@ -2144,7 +2144,7 @@ Differences from managed:
 - Member names are matched exactly. Managed's IPC reader ignores letter case;
   the Tray writes camelCase.
 - Duplicate application executable paths and THX rule names are found by
-  `text::same_ordinal_ignoring_case`, which is managed's `OrdinalIgnoreCase`
+  `ordinal_case::same_ordinal_ignoring_case`, which is managed's `OrdinalIgnoreCase`
   as a table: one character against one, never an expansion (a sharp s is not
   `SS`) and never an ASCII letter for a character outside ASCII (a dotless i
   is not `I`). A managed test records every set of characters the comparer
@@ -2152,7 +2152,9 @@ Differences from managed:
   every character against it. The table is managed's as of the .NET runtime
   that recorded it. When a newer runtime joins more letters the managed test
   fails; record the vector again and run the domain vector tests with the
-  same variable set to rewrite `profile_set/ordinal_case.rs`.
+  same variable set to rewrite `ordinal_case/folds.rs`. The native driver-trust,
+  PawnIO, NVML, display-brightness and THX admission checks compare with the
+  same table.
 - The saved aggregate's reader and the match of the foreground application
   against a saved profile still use the Windows ordinal comparison, as the
   earlier lanes do. It keeps apart some pairs managed joins (final sigma, the

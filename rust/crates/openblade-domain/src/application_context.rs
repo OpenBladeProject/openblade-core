@@ -5,7 +5,7 @@
 //! Rules are borrowed views, so the typed `ProfileSet` and the host's replay
 //! share this one implementation. Path equality is the caller's: managed
 //! compares with `StringComparison.OrdinalIgnoreCase`, which
-//! `profile_set::text::same_ordinal_ignoring_case` reproduces from managed's
+//! `ordinal_case::same_ordinal_ignoring_case` reproduces from managed's
 //! recorded table. Allocation-free; the caller picks the owned string type.
 
 /// Managed `StringComparison.OrdinalIgnoreCase` equality, supplied by the caller
