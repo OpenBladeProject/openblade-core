@@ -7,7 +7,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Blade 15 Advanced (Late 2019, RZ09-0313) is now supported: Balanced and Custom performance with CPU/GPU Low/Medium/High, Automatic and fixed fans with curves, keyboard brightness, built-in keyboard effects (Off, Static, Breathing, Spectrum and Wave), logo lighting, host-managed Gaming Mode and Razer's default Fn shortcuts. Experimental; physical validation is pending.
+- Support Blade 15 Advanced (Late 2019, RZ09-0313) with Balanced and Custom modes with CPU and GPU Low, Medium and High, Automatic fans, fixed fans and fan curves from 3700 to 5300 RPM in Balanced, keyboard brightness, logo lighting, keyboard effects (Off, Static, Breathing, Spectrum and Wave), Gaming Mode for the Windows key and Alt+Tab, and Razer's default Fn shortcuts. The keyboard does not report its current effect, so a profile with an effect applies it again on power, profile and resume changes. Physical validation is pending. Thanks to [@sidhant07chaudhary-lgtm](https://github.com/sidhant07chaudhary-lgtm). ([#1082](https://github.com/OpenBladeProject/openblade-core/pull/1082))
 
 ### Fixed
 
