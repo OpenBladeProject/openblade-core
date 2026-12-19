@@ -22,16 +22,32 @@ pub(crate) struct InputOwner {
     function_row_input: AtomicBool,
     shared_recovery: AtomicBool,
     function_row_recovery: AtomicBool,
+    /// Every ownership change in the low half and the confirmed ones also
+    /// in the high half: one word, so a reader sees a change together with
+    /// whether it confirmed.
     changes: AtomicU64,
-    confirmed_changes: AtomicU64,
 }
 
 /// How many ownership changes an owner announced, and how many of them
 /// confirmed the cleanup of the keys its worker held.
+///
+/// The low half would carry into the high one only after 2^32 changes, and
+/// each change is a helper launch or exit.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(crate) struct Changes {
-    pub(crate) any: u64,
-    pub(crate) confirmed: u64,
+    pub(crate) any: u32,
+    pub(crate) confirmed: u32,
+}
+
+impl Changes {
+    const CONFIRMED: u64 = 1 << u32::BITS;
+
+    const fn unpack(word: u64) -> Self {
+        Self {
+            any: word as u32,
+            confirmed: (word >> u32::BITS) as u32,
+        }
+    }
 }
 
 #[cfg_attr(not(test), allow(dead_code))]
@@ -98,20 +114,16 @@ impl InputOwner {
     /// Managed `OwnershipChanged`: a worker started (`false`) or its exit
     /// was observed, with its cleanup confirmed or not.
     pub(crate) fn ownership_changed(&self, cleanup_confirmed: bool) {
-        // The confirmed count first, so a reader that sees the change sees
-        // whether it confirmed.
-        if cleanup_confirmed {
-            self.confirmed_changes.fetch_add(1, SeqCst);
-        }
-        self.changes.fetch_add(1, SeqCst);
+        let change = if cleanup_confirmed {
+            Changes::CONFIRMED + 1
+        } else {
+            1
+        };
+        self.changes.fetch_add(change, SeqCst);
     }
 
     pub(crate) fn changes(&self) -> Changes {
-        let any = self.changes.load(SeqCst);
-        Changes {
-            any,
-            confirmed: self.confirmed_changes.load(SeqCst),
-        }
+        Changes::unpack(self.changes.load(SeqCst))
     }
 }
 
