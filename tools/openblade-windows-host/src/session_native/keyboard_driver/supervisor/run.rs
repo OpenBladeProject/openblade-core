@@ -69,7 +69,9 @@ pub(crate) trait Machine {
     fn endpoint(&mut self) -> Result<Endpoint, AdmissionFailure>;
     /// An unsubscribed device file of `purpose`, independent of every
     /// worker's: a duplicate of the worker's handle would keep its
-    /// subscription after the worker died.
+    /// subscription after the worker died. Its transport re-checks this
+    /// endpoint's admission before every write, as managed binds
+    /// `admission.IsCurrent(endpoint)`.
     fn guardian(
         &mut self,
         endpoint: &Endpoint,
@@ -77,12 +79,14 @@ pub(crate) trait Machine {
     ) -> Result<Self::Guardian, Unavailable>;
     /// The shared hook-table mutation gate.
     fn enter_gate(&mut self) -> Result<Self::Gate, ()>;
-    /// Managed `ReadBootIdentity`.
+    /// Managed `ReadBootIdentity`: the boot time as round-trip UTC text.
     fn boot_identity(&mut self) -> Option<String>;
     /// Managed `IsLiveSince`: a running process with this id started no
     /// later than `not_after`; an unreadable one cannot be ruled out.
     fn is_live_since(&mut self, process_id: i32, not_after: Ticks) -> bool;
-    /// Managed `SnapTapDriverLoop.AllReleased`.
+    /// Managed `SnapTapDriverLoop.AllReleased` (`worker::all_released`):
+    /// this session's input desktop, read before and after the key scan, and
+    /// no key or button down.
     fn all_released(&mut self) -> bool;
     /// Managed `HasActiveConsoleSession`.
     fn active_console(&mut self) -> bool;
@@ -427,14 +431,13 @@ where
             // terminated before its own reconciliation.
             let same_boot = previous.boot_identity == boot;
             let mut terminated = false;
-            if same_boot
-                && let Some(owner) = journal::terminated_owner(
-                    self.store,
-                    &previous,
-                    self.supervisor,
-                    |process, not_after| self.machine.is_live_since(process, not_after),
-                )
-            {
+            if let Some(owner) = journal::terminated_owner(
+                self.store,
+                &previous,
+                boot,
+                self.supervisor,
+                |process, not_after| self.machine.is_live_since(process, not_after),
+            ) {
                 self.stage = "TerminatedOwnerReconciliation";
                 let previous_purpose =
                     worker::purpose(previous.features).ok_or_else(Unexpected::default)?;

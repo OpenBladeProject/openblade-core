@@ -51,10 +51,13 @@ where
 #[derive(Default)]
 pub(super) struct Memory {
     pub(super) files: BTreeMap<String, Vec<u8>>,
-    /// Names whose reads, writes or deletes fail.
+    /// Names whose reads, writes or deletes fail. As `Directory`, a
+    /// missing file deletes even when it is undeletable.
     pub(super) unreadable: BTreeSet<String>,
     pub(super) unwritable: BTreeSet<String>,
     pub(super) undeletable: BTreeSet<String>,
+    /// Writes that fail this many more times before they succeed.
+    pub(super) failing_writes: BTreeMap<String, u32>,
     /// Every successful write and delete, in order.
     pub(super) log: Vec<String>,
 }
@@ -95,13 +98,19 @@ impl Store for Memory {
         if self.unwritable.contains(name) {
             return Err(Self::fault());
         }
+        if let Some(remaining) = self.failing_writes.get_mut(name)
+            && *remaining > 0
+        {
+            *remaining -= 1;
+            return Err(Self::fault());
+        }
         self.files.insert(name.to_owned(), bytes.to_vec());
         self.log.push(format!("replace {name}"));
         Ok(())
     }
 
     fn delete(&mut self, name: &str) -> io::Result<()> {
-        if self.undeletable.contains(name) {
+        if self.undeletable.contains(name) && self.files.contains_key(name) {
             return Err(Self::fault());
         }
         if self.files.remove(name).is_some() {
@@ -696,13 +705,14 @@ fn terminated_owner_read_matches_managed() {
                 .files
                 .insert(evidence::name(50), document.as_bytes().to_vec());
         }
-        let owner = journal::terminated_owner(&mut store, &previous, 9, |process, not_after| {
-            if process == 50 {
-                owner_live && not_after == STARTED
-            } else {
-                process == 77 && worker_live
-            }
-        });
+        let owner =
+            journal::terminated_owner(&mut store, &previous, BOOT, 9, |process, not_after| {
+                if process == 50 {
+                    owner_live && not_after == STARTED
+                } else {
+                    process == 77 && worker_live
+                }
+            });
         let outcome = owner.map_or_else(
             || "-".to_owned(),
             |owner| {
@@ -715,9 +725,130 @@ fn terminated_owner_read_matches_managed() {
             },
         );
         assert_eq!(outcome, row[2], "{row:?}");
+        // Only a journal of this boot has a terminated owner.
+        if previous.boot_identity == BOOT {
+            let other = "2026-01-02T00:00:00.0000000Z";
+            assert_eq!(
+                journal::terminated_owner(&mut store, &previous, other, 9, |_, _| false),
+                None,
+                "{row:?}"
+            );
+        }
         count += 1;
     }
     assert_eq!(count, 11);
+}
+
+#[test]
+fn the_latch_write_retries_then_fails_closed() {
+    let now = time::now();
+    let created = OwnershipJournal {
+        boot_identity: BOOT.to_owned(),
+        baseline_hooks: Vec::new(),
+        features: Features::SNAP_TAP,
+        supervisor_process_id: Some(9),
+        created_at: Some(STARTED),
+        latched: false,
+    };
+    let fresh = || {
+        let mut store = Memory::default();
+        store.files.insert(
+            journal::name(Features::SNAP_TAP).to_owned(),
+            journal::encode(&created),
+        );
+        store
+            .files
+            .insert("e.json".to_owned(), b"evidence".to_vec());
+        store
+            .files
+            .insert("e.json.tmp".to_owned(), b"partial".to_vec());
+        store
+    };
+    let name = journal::name(Features::SNAP_TAP);
+    let latched = |store: &Memory| {
+        driver_journal::bind(name, &store.files[name], now)
+            .unwrap()
+            .latched
+    };
+
+    // Two failed rewrites, 50 ms apart, then the third lands.
+    let mut store = fresh();
+    store.failing_writes.insert(name.to_owned(), 2);
+    let mut slept = Vec::new();
+    assert!(journal::mark_latched(
+        &mut store,
+        name,
+        "e.json",
+        now,
+        &mut |ms| slept.push(ms)
+    ));
+    assert_eq!(slept, [50, 50]);
+    assert!(latched(&store));
+    assert_eq!(store.text("e.json").as_deref(), Some("evidence"));
+
+    // Three fail: the owner's evidence becomes a refusal record.
+    let mut store = fresh();
+    store.failing_writes.insert(name.to_owned(), 3);
+    assert!(!journal::mark_latched(
+        &mut store,
+        name,
+        "e.json",
+        now,
+        &mut |_| {}
+    ));
+    assert!(!latched(&store));
+    assert!(
+        store
+            .text("e.json")
+            .unwrap()
+            .starts_with(r#"{"ProcessId":0,"#)
+    );
+
+    // Nor can the refusal be written: the evidence is deleted, partial
+    // write included, so no hook can be attributed to this owner.
+    let mut store = fresh();
+    store.unwritable.insert(name.to_owned());
+    store.unwritable.insert("e.json".to_owned());
+    assert!(!journal::mark_latched(
+        &mut store,
+        name,
+        "e.json",
+        now,
+        &mut |_| {}
+    ));
+    assert!(!store.files.contains_key("e.json"));
+    assert!(!store.files.contains_key("e.json.tmp"));
+
+    // Clearing retries the same way and never touches the evidence.
+    let mut store = fresh();
+    store.failing_writes.insert(name.to_owned(), 2);
+    assert!(journal::mark_latched(
+        &mut store,
+        name,
+        "e.json",
+        now,
+        &mut |_| {}
+    ));
+    store.failing_writes.insert(name.to_owned(), 3);
+    assert!(!journal::clear_latch(&mut store, name, now, &mut |_| {}));
+    assert!(latched(&store));
+    assert_eq!(store.text("e.json").as_deref(), Some("evidence"));
+}
+
+#[test]
+fn the_journal_escapes_its_boot_identity() {
+    let journal = OwnershipJournal {
+        boot_identity: "a\"b\\c".to_owned(),
+        baseline_hooks: Vec::new(),
+        features: Features::SNAP_TAP,
+        supervisor_process_id: None,
+        created_at: None,
+        latched: false,
+    };
+    // The reader admits only a round-trip date; the writer still keeps any
+    // text a valid JSON string.
+    let document: serde_json::Value = serde_json::from_slice(&journal::encode(&journal)).unwrap();
+    assert_eq!(document["BootIdentity"], "a\"b\\c");
 }
 
 #[test]
@@ -744,6 +875,9 @@ fn the_directory_store_keeps_managed_file_semantics() {
     assert!(!path.join("a.json.tmp").exists());
     // An oversized file is an observation failure, not a short read.
     assert!(store.read("a.json", 4).is_err());
+    // Only absence deletes silently.
+    std::fs::create_dir(path.join("d.json")).unwrap();
+    assert!(store.delete("d.json").is_err());
     store.delete("a.json").unwrap();
     assert_eq!(store.read("a.json", 8).unwrap(), None);
     std::fs::remove_dir_all(&path).unwrap();

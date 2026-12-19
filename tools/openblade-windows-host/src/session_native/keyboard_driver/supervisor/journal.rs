@@ -11,6 +11,7 @@ use openblade_platform_windows::snap_tap::driver::protocol::HookRecord;
 use super::{super::worker, evidence, files::Store, policy::LATCH_MARK_ATTEMPTS};
 use crate::session_native::{
     driver_journal::{self, Features, MAXIMUM_LENGTH, OwnershipJournal},
+    snap_tap::status::string as json_string,
     time::Ticks,
 };
 
@@ -28,8 +29,8 @@ pub(crate) fn encode(journal: &OwnershipJournal) -> Vec<u8> {
     let mut text = String::with_capacity(160 + journal.baseline_hooks.len() * 400);
     let _ = write!(
         text,
-        r#"{{"BootIdentity":"{}","BaselineHooks":["#,
-        journal.boot_identity
+        r#"{{"BootIdentity":{},"BaselineHooks":["#,
+        json_string(&journal.boot_identity)
     );
     for (index, hook) in journal.baseline_hooks.iter().enumerate() {
         let separator = if index == 0 { "" } else { "," };
@@ -157,7 +158,8 @@ pub(crate) struct TerminatedOwner {
     pub(crate) worker: i32,
 }
 
-/// Managed `TryReadTerminatedOwner`: a same-boot, unlatched journal whose
+/// Managed `TryReadTerminatedOwner` with its caller's same-boot check: a
+/// journal of this boot (`boot`), unlatched, whose
 /// supervisor no longer runs was left by an owner terminated before its own
 /// reconciliation. Its hooks come only from that owner's worker evidence;
 /// none is needed when no OpenBlade hook remains, and reconciliation
@@ -166,9 +168,13 @@ pub(crate) struct TerminatedOwner {
 pub(crate) fn terminated_owner(
     store: &mut impl Store,
     previous: &OwnershipJournal,
+    boot: &str,
     current: u32,
     mut is_live_since: impl FnMut(i32, Ticks) -> bool,
 ) -> Option<TerminatedOwner> {
+    if previous.boot_identity != boot {
+        return None;
+    }
     let owner = previous
         .supervisor_process_id
         .filter(|owner| !previous.latched && *owner > 0 && owner.cast_unsigned() != current)?;

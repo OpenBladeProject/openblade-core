@@ -78,6 +78,9 @@ struct Script {
     restores: bool,
     /// The Agent asks for a stop as it exits.
     stop_agent: bool,
+    /// Its evidence: dated this long after its launch, or unreadable.
+    evidence_offset_ms: i64,
+    unreadable_evidence: bool,
 }
 
 impl Script {
@@ -90,6 +93,8 @@ impl Script {
             status: None,
             restores: true,
             stop_agent: false,
+            evidence_offset_ms: 0,
+            unreadable_evidence: false,
         }
     }
 }
@@ -116,9 +121,17 @@ struct World {
     admission: Result<(), AdmissionFailure>,
     table: Vec<(Option<u16>, HookRecord)>,
     clear_fails: bool,
+    /// Clears are accepted but leave the record.
+    clear_ignored: bool,
     store: Memory,
     /// The journal rewrites fail.
     journal_rewrite_fails: bool,
+    /// Only the rewrites that clear the latch fail.
+    journal_unlatch_fails: bool,
+    /// After each launch, the supervisor's evidence can be neither
+    /// rewritten nor deleted.
+    evidence_stuck_after_launch: bool,
+    guardians: u32,
     released: bool,
     console: bool,
     live: Vec<i32>,
@@ -127,6 +140,8 @@ struct World {
     current: Option<Running>,
     published: Vec<(State, Option<Failure>)>,
     events: Vec<String>,
+    /// When each worker exited.
+    exits: Vec<i64>,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -140,8 +155,12 @@ impl World {
             admission: Ok(()),
             table: Vec::new(),
             clear_fails: false,
+            clear_ignored: false,
             store: Memory::default(),
             journal_rewrite_fails: false,
+            journal_unlatch_fails: false,
+            evidence_stuck_after_launch: false,
+            guardians: 0,
             released: true,
             console: true,
             live: Vec::new(),
@@ -150,6 +169,7 @@ impl World {
             current: None,
             published: Vec::new(),
             events: Vec::new(),
+            exits: Vec::new(),
         }))
     }
 
@@ -186,6 +206,7 @@ impl World {
         running.exit = Some(code);
         let (id, script) = (running.id, running.script.clone());
         self.events.push(format!("exit {id} {code}"));
+        self.exits.push(self.now_ms);
         if code == 0 && script.restores {
             self.table
                 .retain(|(scan, _)| scan.is_none_or(|scan| !script.hooks.contains(&scan)));
@@ -268,7 +289,9 @@ impl Guardian for SimGuardian {
         if world.clear_fails {
             return Err(Error::Io(Fault::Win32(31)));
         }
-        if let Some(index) = index {
+        if let Some(index) = index
+            && !world.clear_ignored
+        {
             world.table.remove(index);
         }
         Ok(())
@@ -290,6 +313,7 @@ impl Machine for SimMachine {
     }
 
     fn guardian(&mut self, _: &Endpoint, _: Purpose) -> Result<SimGuardian, Unavailable> {
+        self.0.borrow_mut().guardians += 1;
         Ok(SimGuardian(self.0.clone()))
     }
 
@@ -343,14 +367,20 @@ impl Workers for SimWorkers {
             .iter()
             .map(|&scan| hook(scan, Purpose::SnapTap))
             .collect();
-        let now = world.now();
+        let dated = world.now().plus(script.evidence_offset_ms * 10_000);
+        let bytes = if script.unreadable_evidence {
+            b"{".to_vec()
+        } else {
+            evidence::encode(id.cast_signed(), dated, &records)
+        };
         world
             .store
-            .replace(
-                &evidence::name(SUPERVISOR),
-                &evidence::encode(id.cast_signed(), now, &records),
-            )
+            .replace(&evidence::name(SUPERVISOR), &bytes)
             .unwrap();
+        if world.evidence_stuck_after_launch {
+            world.store.unwritable.insert(evidence::name(SUPERVISOR));
+            world.store.undeletable.insert(evidence::name(SUPERVISOR));
+        }
         let immediate = match script.end {
             End::Exit(code) if script.beats == 0 => Some(code),
             _ => None,
@@ -521,7 +551,13 @@ impl Store for SimStore {
 
     fn replace(&mut self, name: &str, bytes: &[u8]) -> std::io::Result<()> {
         let mut world = self.0.borrow_mut();
-        if world.journal_rewrite_fails && name == JOURNAL {
+        if name == JOURNAL
+            && (world.journal_rewrite_fails
+                || world.journal_unlatch_fails
+                    && !driver_journal::bind(name, bytes, world.now())
+                        .unwrap()
+                        .latched)
+        {
             return Err(std::io::Error::from_raw_os_error(32));
         }
         world.store.replace(name, bytes)?;
@@ -988,7 +1024,7 @@ fn a_latch_that_cannot_be_written_leaves_refusal_evidence() {
         ..Memory::default()
     };
     assert_eq!(
-        journal::terminated_owner(&mut store, &previous, 10, |_, _| false),
+        journal::terminated_owner(&mut store, &previous, BOOT, 10, |_, _| false),
         None
     );
 }
@@ -1036,6 +1072,8 @@ fn a_supervisor_terminated_mid_cleanup_is_finished_by_the_next_one() {
         .position(|event| event.starts_with("launch "))
         .unwrap();
     assert!(clear < removed && removed < launch, "{:?}", world.events);
+    // The previous owner had this purpose: its own guardian serves both.
+    assert_eq!(world.guardians, 1);
     assert!(world.table.is_empty());
     assert!(world.records().is_empty(), "{:?}", world.records());
 }
@@ -1164,4 +1202,256 @@ fn admission_failures_publish_their_state_without_touching_anything() {
         assert!(world.records().is_empty());
         assert!(world.events.is_empty());
     }
+}
+
+fn context(world: &World) -> String {
+    world
+        .terminal()
+        .and_then(|(_, failure)| failure.as_ref())
+        .and_then(|failure| failure.context.clone())
+        .unwrap_or_default()
+}
+
+#[test]
+fn an_inactive_console_holds_the_rearm_even_with_input_released() {
+    let world = World::new([Launch::Runs(crash())]);
+    world.borrow_mut().console = false;
+    stop_after(&world, 30_000);
+    // Input was released, so the stop closes the journal; no worker started
+    // in the meantime.
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    assert_eq!(world.launch_times().len(), 1);
+    assert!(world.published.contains(&(State::WaitingForRelease, None)));
+    assert!(world.records().is_empty(), "{:?}", world.records());
+}
+
+#[test]
+fn evidence_that_can_be_neither_rewritten_nor_deleted_submits_no_clear() {
+    let world = World::new([Launch::Runs(crash())]);
+    world.borrow_mut().evidence_stuck_after_launch = true;
+    assert_eq!(run(&world, false), 1);
+    let world = world.borrow();
+    assert!(
+        !world.events.iter().any(|event| event == "clear"),
+        "{:?}",
+        world.events
+    );
+    assert_eq!(world.owned(), [A, D]);
+    assert!(world.journal().unwrap().latched);
+    let (state, failure) = world.terminal().unwrap();
+    let failure = failure.as_ref().unwrap();
+    assert_eq!(*state, State::Failed);
+    assert_eq!(
+        (failure.reason.as_ref(), failure.stage.as_ref()),
+        ("UnexpectedFailure", "Reconciliation")
+    );
+}
+
+#[test]
+fn a_terminated_owners_failed_cleanup_latches_its_journal() {
+    // Each clear is accepted but leaves its record: unconfirmed.
+    let world = World::new([]);
+    previous_owner(&world, false, &[A], &[A]);
+    world.borrow_mut().clear_ignored = true;
+    assert_eq!(run(&world, false), 1);
+    {
+        let world = world.borrow();
+        assert!(world.journal().unwrap().latched);
+        let (state, failure) = world.terminal().unwrap();
+        let failure = failure.as_ref().unwrap();
+        assert_eq!(*state, State::Failed);
+        assert_eq!(
+            (
+                failure.operation.as_ref(),
+                failure.reason.as_ref(),
+                failure.may_have_submitted
+            ),
+            ("ReconcileTerminatedOwner", "HookCleanupUnconfirmed", true)
+        );
+    }
+
+    // A clear whose submission is ambiguous.
+    let world = World::new([]);
+    previous_owner(&world, false, &[A], &[A]);
+    world.borrow_mut().clear_fails = true;
+    assert_eq!(run(&world, false), 1);
+    let world = world.borrow();
+    assert!(world.journal().unwrap().latched);
+    let (state, failure) = world.terminal().unwrap();
+    let failure = failure.as_ref().unwrap();
+    assert_eq!(*state, State::Failed);
+    assert_eq!(
+        (
+            failure.reason.as_ref(),
+            failure.stage.as_ref(),
+            failure.may_have_submitted
+        ),
+        ("UnexpectedFailure", "TerminatedOwnerReconciliation", true)
+    );
+}
+
+#[test]
+fn a_latch_that_cannot_be_cleared_refuses_the_rearm() {
+    let world = World::new([Launch::Runs(crash())]);
+    world.borrow_mut().journal_unlatch_fails = true;
+    assert_eq!(run(&world, false), RECOVERY);
+    let world = world.borrow();
+    assert_eq!(world.launch_times().len(), 1);
+    assert!(world.journal().unwrap().latched);
+    assert!(
+        context(&world).starts_with("Recovery=JournalUnavailable;"),
+        "{}",
+        context(&world)
+    );
+}
+
+/// From the first worker's exit to the second worker's launch.
+fn rearm_gap(world: &Shared) -> i64 {
+    let world = world.borrow();
+    world.launch_times()[1] - world.exits[0]
+}
+
+#[test]
+fn a_reported_possible_submission_alone_waits_five_quiet_seconds() {
+    // The supervisor observes only an UnexpectedExit; the worker's last,
+    // non-terminal status reports the possible submission.
+    let reported = Script {
+        restores: false,
+        status: Some((
+            State::Active,
+            Failure::new(WORKER, "Run", "InputLoop", "SendTimedOut", true),
+        )),
+        ..Script::new(End::Exit(CRASH))
+    };
+    let world = World::new([Launch::Runs(reported), Launch::Runs(stopping())]);
+    stop_after(&world, 60_000);
+    assert_eq!(run(&world, false), 0);
+    assert!(rearm_gap(&world) >= 5_000, "{}", rearm_gap(&world));
+}
+
+#[test]
+fn an_observed_possible_submission_alone_waits_five_quiet_seconds() {
+    // An input-loop stall with no worker status.
+    let stalled = Script {
+        restores: false,
+        ..Script::new(End::Hang {
+            on_stop: Some(1),
+            on_kill: None,
+        })
+    };
+    let world = World::new([Launch::Runs(stalled), Launch::Runs(stopping())]);
+    stop_after(&world, 60_000);
+    assert_eq!(run(&world, false), 0);
+    assert!(rearm_gap(&world) >= 5_000, "{}", rearm_gap(&world));
+    // Without a possible submission the ordinary backoff applies.
+    let world = World::new([Launch::Runs(crash()), Launch::Runs(stopping())]);
+    stop_after(&world, 60_000);
+    assert_eq!(run(&world, false), 0);
+    assert!(
+        (1_000..5_000).contains(&rearm_gap(&world)),
+        "{}",
+        rearm_gap(&world)
+    );
+}
+
+#[test]
+fn a_retry_waits_five_seconds_for_released_input() {
+    let world = World::new([]);
+    previous_owner(&world, true, &[], &[]);
+    world.borrow_mut().released = false;
+    assert_eq!(run(&world, true), RECOVERY);
+    let world = world.borrow();
+    assert!((5_000..5_100).contains(&world.now_ms), "{}", world.now_ms);
+    assert!(context(&world).contains("InputReleased=False"));
+}
+
+#[test]
+fn unreadable_or_stale_worker_evidence_fails_without_a_clear() {
+    for script in [
+        Script {
+            unreadable_evidence: true,
+            ..crash()
+        },
+        // Dated before its worker started: an earlier worker's record.
+        Script {
+            evidence_offset_ms: -1,
+            ..crash()
+        },
+    ] {
+        let world = World::new([Launch::Runs(script)]);
+        assert_eq!(run(&world, false), 1);
+        let world = world.borrow();
+        assert!(!world.events.iter().any(|event| event == "clear"));
+        assert_eq!(world.owned(), [A, D]);
+        assert!(world.journal().unwrap().latched);
+        let (_, failure) = world.terminal().unwrap();
+        let failure = failure.as_ref().unwrap();
+        assert_eq!(
+            (failure.reason.as_ref(), failure.stage.as_ref()),
+            ("UnexpectedFailure", "Reconciliation")
+        );
+    }
+}
+
+fn paused() -> Option<(State, Failure)> {
+    Some((
+        State::Paused,
+        Failure::new(WORKER, "Run", "InputLoop", "InputDesktopUnavailable", false),
+    ))
+}
+
+#[test]
+fn a_clean_pause_after_a_stall_is_uncertain() {
+    // The worker stalls, and exits with the clean-pause code and status
+    // only when asked to stop.
+    let stalled = Script {
+        status: paused(),
+        ..Script::new(End::Hang {
+            on_stop: Some(8),
+            on_kill: None,
+        })
+    };
+    let world = World::new([Launch::Runs(stalled), Launch::Runs(stopping())]);
+    stop_after(&world, 60_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    assert!(
+        world
+            .events
+            .iter()
+            .any(|event| event == "journal latched=true")
+    );
+    assert!(world.launch_times()[1] - world.exits[0] >= 5_000);
+}
+
+#[test]
+fn a_clean_pause_during_a_stop_closes() {
+    let pausing = Script {
+        status: paused(),
+        stop_agent: true,
+        ..Script::new(End::Exit(8))
+    };
+    let world = World::new([Launch::Runs(pausing)]);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    assert_eq!(world.launch_times().len(), 1);
+    assert!(world.records().is_empty(), "{:?}", world.records());
+}
+
+#[test]
+fn stale_own_evidence_is_deleted_before_the_journal_is_created() {
+    let world = World::new([Launch::Runs(stopping())]);
+    world.borrow_mut().store.files.insert(
+        evidence::name(SUPERVISOR),
+        evidence::encode(4, STARTED, &[]),
+    );
+    stop_after(&world, 3_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    let deleted = world
+        .position(&format!("delete {}", evidence::name(SUPERVISOR)))
+        .unwrap();
+    let created = world.position(&format!("create {JOURNAL}")).unwrap();
+    assert!(deleted < created, "{:?}", world.events);
 }

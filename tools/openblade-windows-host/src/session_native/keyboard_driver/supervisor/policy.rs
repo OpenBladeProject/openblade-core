@@ -428,7 +428,9 @@ pub(crate) fn recovery_required(
 }
 
 /// Managed `WorkerSummary`: the worker's reason ahead of its own context. A
-/// native failure has no exception types.
+/// native failure has no exception types. It needs no `LimitDetails`:
+/// `Status::decode` reads names of at most 96 characters and a context of
+/// at most 8192, managed's own limits, so the summary stays bounded.
 pub(crate) fn worker_summary(reported: Option<&Failure>) -> String {
     let text = |value: Option<&str>| value.unwrap_or("None").to_owned();
     let native = first_native_error(reported)
