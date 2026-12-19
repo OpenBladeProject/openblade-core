@@ -216,33 +216,46 @@ internal sealed class WindowsReactiveKeyboardSource : IReactiveKeyboardSource
     // Status polling only reports whether an observation is available.
     // Each intercepted stroke still verifies the session and collection.
     internal bool IsDriverFunctionKeyKnown(RazerBladeInputDeviceKind expectedDevice) =>
-        CanReadDriverFunctionKeyState(expectedDevice)
-        && (expectedDevice == RazerBladeInputDeviceKind.Rz09_0484
-            ? isBlade18FnInputAdmitted() && blade18Fn.Read().HasValue
-            : functionKeyObservation.Known);
+        IsDriverFunctionKeyKnown(CanReadDriverFunctionKeyState(expectedDevice), expectedDevice,
+            isBlade18FnInputAdmitted, () => blade18Fn.Read().HasValue, () => functionKeyObservation.Known);
 
-    internal bool? ReadDriverFunctionKeyState(RazerBladeInputDeviceKind expectedDevice)
+    // The driver reads below are static so the native port's vectors record them from this class.
+    internal static bool IsDriverFunctionKeyKnown(bool canRead, RazerBladeInputDeviceKind expectedDevice,
+        Func<bool> blade18Admitted, Func<bool> blade18Known, Func<bool> functionKeyKnown) =>
+        canRead
+        && (expectedDevice == RazerBladeInputDeviceKind.Rz09_0484
+            ? blade18Admitted() && blade18Known()
+            : functionKeyKnown());
+
+    internal bool? ReadDriverFunctionKeyState(RazerBladeInputDeviceKind expectedDevice) =>
+        ReadDriverFunctionKeyState(CanReadDriverFunctionKeyState(expectedDevice), expectedDevice,
+            functionKeyObservation.Read,
+            // The driver subscription identifies the keyboard. Revalidate the
+            // separate Fn collection and local session before using its snapshot.
+            () => blade18Fn.ReadAdmitted(collection =>
+                isBlade18FnInputAdmitted() && IsLocalInputSession()
+                && TryResolveInputDevice(collection) == expectedDevice));
+
+    internal static bool? ReadDriverFunctionKeyState(bool canRead, RazerBladeInputDeviceKind expectedDevice,
+        Func<bool?> functionKey, Func<bool?> blade18FunctionKey)
     {
-        if (!CanReadDriverFunctionKeyState(expectedDevice))
+        if (!canRead)
         {
             return null;
         }
-        if (expectedDevice != RazerBladeInputDeviceKind.Rz09_0484)
-        {
-            return functionKeyObservation.Read();
-        }
-        // The driver subscription identifies the keyboard. Revalidate the
-        // separate Fn collection and local session before using its snapshot.
-        return blade18Fn.ReadAdmitted(collection =>
-            isBlade18FnInputAdmitted() && IsLocalInputSession()
-            && TryResolveInputDevice(collection) == expectedDevice);
+        return expectedDevice != RazerBladeInputDeviceKind.Rz09_0484 ? functionKey() : blade18FunctionKey();
     }
 
     private bool CanReadDriverFunctionKeyState(RazerBladeInputDeviceKind expectedDevice) =>
-        Volatile.Read(ref disposed) == 0 && !completion.Task.IsCompleted
-        && (expectedDevice != RazerBladeInputDeviceKind.Rz09_0484
-            || Volatile.Read(ref blade18ResetRequested) == 0)
-        && readVerifiedInputDeviceKind() == expectedDevice;
+        CanReadDriverFunctionKeyState(Volatile.Read(ref disposed) != 0, completion.Task.IsCompleted,
+            expectedDevice, () => Volatile.Read(ref blade18ResetRequested) != 0, readVerifiedInputDeviceKind);
+
+    internal static bool CanReadDriverFunctionKeyState(bool disposed, bool completed,
+        RazerBladeInputDeviceKind expectedDevice, Func<bool> blade18ResetRequested,
+        Func<RazerBladeInputDeviceKind> verifiedDevice) =>
+        !disposed && !completed
+        && (expectedDevice != RazerBladeInputDeviceKind.Rz09_0484 || !blade18ResetRequested())
+        && verifiedDevice() == expectedDevice;
 
     public void ResetFunctionPInput()
     {
