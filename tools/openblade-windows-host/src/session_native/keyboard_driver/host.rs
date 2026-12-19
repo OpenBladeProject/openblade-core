@@ -13,6 +13,7 @@ use std::{
     ffi::OsString,
     io,
     path::{Path, PathBuf},
+    rc::Rc,
     time::{Duration, Instant},
 };
 
@@ -172,7 +173,7 @@ fn run_worker(
     if let Some(code) = rejection(preferences, arguments.features)? {
         return Ok(code);
     }
-    let link = WindowsLink {
+    let link = WindowsLink(Rc::new(LinkParts {
         heartbeat: Event::open(&heartbeat_name(arguments.parent))?,
         admission: Event::open(&admission_name(arguments.parent))?,
         // A missing record only loses diagnostics.
@@ -184,7 +185,7 @@ fn run_worker(
         store: RefCell::new(Directory::new(directory.to_path_buf())),
         evidence: evidence::name(arguments.parent),
         signals,
-    };
+    }));
     let mut status = DriverPublish::start(directory, session)?;
     let code = worker::run(
         &mut WorkerMachine,
@@ -266,6 +267,7 @@ fn run_supervisor(
 }
 
 /// The worker's monotonic clock in 100 ns ticks.
+#[derive(Clone, Copy)]
 struct Monotonic(Instant);
 
 impl Clock for Monotonic {
@@ -274,8 +276,12 @@ impl Clock for Monotonic {
     }
 }
 
-/// The worker's side of its supervisor's signals.
-struct WindowsLink {
+/// The worker's side of its supervisor's signals, shared with the device
+/// file's admission bracket.
+#[derive(Clone)]
+struct WindowsLink(Rc<LinkParts>);
+
+struct LinkParts {
     signals: Signals,
     heartbeat: Event,
     admission: Event,
@@ -286,46 +292,47 @@ struct WindowsLink {
 
 impl Link for WindowsLink {
     fn should_stop(&self) -> bool {
-        self.signals.should_stop() || !active_console()
+        self.0.signals.should_stop() || !active_console()
     }
 
     fn heartbeat(&self) {
-        self.heartbeat.set();
+        self.0.heartbeat.set();
     }
 
     fn admitting(&self, open: bool) {
         if open {
-            self.admission.set();
+            self.0.admission.set();
         } else {
-            self.admission.reset();
+            self.0.admission.reset();
         }
     }
 
     fn record_owned(&self, owned: &[HookRecord]) -> Result<(), RecordFailed> {
         let process = i32::try_from(std::process::id()).map_err(|_| RecordFailed)?;
-        self.store
+        self.0
+            .store
             .borrow_mut()
             .replace(
-                &self.evidence,
+                &self.0.evidence,
                 &evidence::encode(process, time::now(), owned),
             )
             .map_err(|_| RecordFailed)
     }
 
     fn enter(&self, stage: &str, now_ms: i64) {
-        if let Some(progress) = self.progress.borrow_mut().as_mut() {
+        if let Some(progress) = self.0.progress.borrow_mut().as_mut() {
             progress.enter(stage, now_ms);
         }
     }
 
     fn hooks_set(&self, count: usize) {
-        if let Some(progress) = self.progress.borrow_mut().as_mut() {
+        if let Some(progress) = self.0.progress.borrow_mut().as_mut() {
             progress.hooks_set(i32::try_from(count).unwrap_or(i32::MAX));
         }
     }
 
     fn admission(&self, elapsed_ms: i64) {
-        if let Some(progress) = self.progress.borrow_mut().as_mut() {
+        if let Some(progress) = self.0.progress.borrow_mut().as_mut() {
             progress.admission(elapsed_ms);
         }
     }

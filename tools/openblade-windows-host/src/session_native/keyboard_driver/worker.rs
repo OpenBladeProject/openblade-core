@@ -102,8 +102,9 @@ pub(crate) trait Machine {
     /// Fn observer and action pump.
     fn function_row(&mut self, device: Device) -> Result<Self::Row, Unavailable>;
     /// The device file between two fresh admissions of `endpoint`; its
-    /// mutations repeat that admission (see `admit_with_progress`).
-    fn open(&mut self, endpoint: &Endpoint) -> Result<Self::Io, Unavailable>;
+    /// mutations repeat that admission. Every one of them runs inside
+    /// `bracket` (see `bracket`).
+    fn open(&mut self, endpoint: &Endpoint, bracket: Bracket) -> Result<Self::Io, Unavailable>;
     /// `SPI_GETKEYBOARDSPEED`.
     fn keyboard_speed(&mut self) -> Option<u32>;
     /// The delivery monitor: over the row's feed when there is a row.
@@ -227,6 +228,23 @@ pub(crate) fn admit_with_progress(
     link.heartbeat();
     link.admitting(false);
     admitted
+}
+
+/// Runs one admission of the device file: the closure it gets is that
+/// admission, and it returns the admission's result.
+pub(crate) type Bracket = Box<dyn FnMut(&mut dyn FnMut() -> bool) -> bool>;
+
+/// The bracket a run binds to its device file (managed binds
+/// `AdmitWithProgress(() => TimedAdmission(...), heartbeat.Set, admitting)`
+/// to its transport): the supervisor's admission window is open, and the
+/// admission's time recorded, around every admission of the file.
+pub(crate) fn bracket<L, C>(link: &L, clock: &C) -> Bracket
+where
+    L: Link + Clone + 'static,
+    C: Clock + Clone + 'static,
+{
+    let (link, clock) = (link.clone(), clock.clone());
+    Box::new(move |admit| admit_with_progress(admit, &link, &clock))
 }
 
 /// Managed `AdmitFeatures`: the function row only on its three models.
@@ -830,10 +848,10 @@ struct Parts<M: Machine> {
 }
 
 /// Runs one worker and returns its managed exit code.
-pub(crate) fn run<M: Machine>(
+pub(crate) fn run<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
     machine: &mut M,
-    link: &impl Link,
-    clock: &impl Clock,
+    link: &L,
+    clock: &C,
     status: &mut impl Publish,
     features: Features,
 ) -> i32 {
@@ -904,11 +922,11 @@ fn fail_unexpected<M: Machine>(
     FAILED
 }
 
-fn body<M: Machine>(
+fn body<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
     parts: &mut Parts<M>,
     machine: &mut M,
-    link: &impl Link,
-    clock: &impl Clock,
+    link: &L,
+    clock: &C,
     status: &mut impl Publish,
     features: Features,
 ) -> Result<i32, Unexpected> {
@@ -942,7 +960,7 @@ fn body<M: Machine>(
     }
     parts.stage = "TransportOpen";
     parts.transport = Some(Transport::new(
-        machine.open(&endpoint)?,
+        machine.open(&endpoint, bracket(link, clock))?,
         purpose,
         Checks::default(),
     ));

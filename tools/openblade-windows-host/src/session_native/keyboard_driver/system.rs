@@ -54,7 +54,7 @@ use super::{
     device, process,
     supervisor::run,
     supplier::WindowsSupplier,
-    worker::{self, Desktop, FunctionRow, Rejected, Unavailable},
+    worker::{self, Bracket, Desktop, FunctionRow, Rejected, Unavailable},
 };
 use crate::session_native::{
     snap_tap::system::active_console,
@@ -236,8 +236,8 @@ impl worker::Machine for WorkerMachine {
         Err(Unavailable { native_error: None })
     }
 
-    fn open(&mut self, endpoint: &Endpoint) -> Result<NativeIo, Unavailable> {
-        device::open(WindowsSupplier, endpoint, NativeIo::open)
+    fn open(&mut self, endpoint: &Endpoint, bracket: Bracket) -> Result<NativeIo, Unavailable> {
+        device::open(WindowsSupplier, endpoint, bracket, NativeIo::open)
     }
 
     fn keyboard_speed(&mut self) -> Option<u32> {

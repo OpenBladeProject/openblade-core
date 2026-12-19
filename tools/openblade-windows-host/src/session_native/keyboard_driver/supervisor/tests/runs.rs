@@ -16,6 +16,7 @@ use super::{
         evidence,
         files::Store,
         journal,
+        policy::{ADMISSION_HEARTBEAT_MS, INPUT_HEARTBEAT_MS},
         run::{Host, Machine, RECOVERY, Supervisor, Worker, Workers},
     },
     BOOT, Memory, STARTED, foreign, hook,
@@ -81,6 +82,9 @@ struct Script {
     /// Its evidence: dated this long after its launch, or unreadable.
     evidence_offset_ms: i64,
     unreadable_evidence: bool,
+    /// Once its heartbeats are spent it hangs inside a device admission,
+    /// with the admission window open.
+    stalls_admitting: bool,
 }
 
 impl Script {
@@ -95,6 +99,7 @@ impl Script {
             stop_agent: false,
             evidence_offset_ms: 0,
             unreadable_evidence: false,
+            stalls_admitting: false,
         }
     }
 }
@@ -142,6 +147,10 @@ struct World {
     events: Vec<String>,
     /// When each worker exited.
     exits: Vec<i64>,
+    /// The last heartbeat the supervisor consumed, and how long before its
+    /// first stop request that was.
+    last_beat_ms: i64,
+    silent_before_stop_ms: Option<i64>,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -170,6 +179,8 @@ impl World {
             published: Vec::new(),
             events: Vec::new(),
             exits: Vec::new(),
+            last_beat_ms: 0,
+            silent_before_stop_ms: None,
         }))
     }
 
@@ -418,13 +429,18 @@ impl Workers for SimWorkers {
     fn request_stop(&mut self) {
         let mut world = self.0.borrow_mut();
         world.event("request-stop");
+        if world.silent_before_stop_ms.is_none() {
+            world.silent_before_stop_ms = Some(world.now_ms - world.last_beat_ms);
+        }
         if let Some(running) = world.current.as_mut() {
             running.stop_requested = true;
         }
     }
 
     fn admitting(&mut self) -> bool {
-        false
+        self.0.borrow().current.as_ref().is_some_and(|running| {
+            running.exit.is_none() && running.beats == 0 && running.script.stalls_admitting
+        })
     }
 
     fn heartbeat(&mut self, wait_ms: u32) -> bool {
@@ -448,6 +464,7 @@ impl Workers for SimWorkers {
         match beat {
             Some(exit) => {
                 world.now_ms += 10;
+                world.last_beat_ms = world.now_ms;
                 if let Some(code) = exit {
                     world.finish(code);
                 }
@@ -766,6 +783,34 @@ fn a_hung_worker_is_stopped_then_killed_before_its_hooks_are_touched() {
     assert!(stop < kill && kill < clear, "{:?}", world.events);
     assert_eq!(world.launch_times().len(), 2);
     assert!(world.table.is_empty());
+}
+
+#[test]
+fn a_stall_inside_a_device_admission_gets_the_admission_budget() {
+    // How long after its last heartbeat a worker that stops beating, with
+    // or without its admission window open, is asked to stop.
+    let stalled = |admitting: bool| {
+        let hung = Script {
+            restores: false,
+            stalls_admitting: admitting,
+            ..Script::new(End::Hang {
+                on_stop: Some(1),
+                on_kill: None,
+            })
+        };
+        let world = World::new([Launch::Runs(hung), Launch::Runs(stopping())]);
+        stop_after(&world, 120_000);
+        assert_eq!(run(&world, false), 0);
+        let silent = world.borrow().silent_before_stop_ms;
+        silent.unwrap()
+    };
+    let admitting = stalled(true);
+    assert!(admitting >= ADMISSION_HEARTBEAT_MS, "{admitting}");
+    let input = stalled(false);
+    assert!(
+        (INPUT_HEARTBEAT_MS..ADMISSION_HEARTBEAT_MS).contains(&input),
+        "{input}"
+    );
 }
 
 #[test]
