@@ -1,11 +1,17 @@
 //! The relay over in-process streams: the frames, the Agent's endpoint with
 //! a scripted Service, the worker's client with a scripted Agent, both real
-//! ends together, the Agent's pipe on a plain thread under a test name, and
-//! the peer checks.
+//! ends together, the Agent's pipe on a plain thread under a test name, the
+//! bound after a stop, and the peer checks.
 use std::{
+    cell::RefCell,
     collections::VecDeque,
     io,
     pin::Pin,
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicBool, Ordering::Acquire},
+        mpsc,
+    },
     task::{Context, Poll},
     time::{Duration, Instant},
 };
@@ -22,6 +28,7 @@ use tokio::{
 use super::{
     client::{self, Client, End as ClientEnd, LEASE, Shared},
     endpoint::{self, APPLIED, BLOCKED, End, Endpoint, Hold, Listener, Notice, Port, Reset},
+    fence::{self, FINISH, Finish},
     peer::{Facts, Own, own_agent, own_worker},
     server,
     wire::{
@@ -487,7 +494,14 @@ async fn serve<F: Future<Output = ()>>(
 ) -> (End, Reset) {
     let (agent, worker) = pair();
     let (served, ()) = tokio::join!(
-        endpoint.serve(agent, NONCE, service, std::future::pending(), super::PERIOD),
+        endpoint.serve(
+            agent,
+            NONCE,
+            service,
+            std::future::pending(),
+            super::PERIOD,
+            |_| {}
+        ),
         script(worker)
     );
     served
@@ -710,7 +724,8 @@ async fn a_release_in_doubt_is_never_sent_again_and_one_unadmitted_waits() {
             NONCE,
             &mut port,
             std::future::pending(),
-            super::PERIOD
+            super::PERIOD,
+            |_| {}
         ),
         async move {
             let nonce = worker.greeted().await;
@@ -827,7 +842,8 @@ async fn a_stop_while_a_press_is_held_settles_it() {
             async move {
                 let _ = stopped.wait_for(|stop| *stop).await;
             },
-            super::PERIOD
+            super::PERIOD,
+            |_| {}
         ),
         async {
             let nonce = worker.greeted().await;
@@ -855,6 +871,7 @@ async fn a_stop_ends_a_connection_whose_worker_stopped_reading() {
             let _ = stopped.wait_for(|stop| *stop).await;
         },
         Duration::from_millis(1),
+        |_| {},
     );
     tokio::pin!(serving);
     // The statuses fill the stream until the Agent's write waits.
@@ -952,7 +969,8 @@ async fn after_an_agent_restart_the_old_nonce_is_stale() {
             OTHER,
             &mut service,
             std::future::pending(),
-            super::PERIOD
+            super::PERIOD,
+            |_| {}
         ),
         async {
             assert_eq!(worker.greeted().await, OTHER);
@@ -975,6 +993,53 @@ async fn the_relay_reports_its_latch_once() {
     let mut service = Service::admitting(&[Outcome::Uncertain]);
     let mut endpoint = Endpoint::default();
     let (stop, stopped) = watch::channel(false);
+    let notices = RefCell::new(Vec::new());
+    let (result, ()) = tokio::join!(
+        endpoint::run(
+            &mut clients,
+            &mut service,
+            &mut endpoint,
+            stopped,
+            super::PERIOD,
+            |notice| notices.borrow_mut().push(notice)
+        ),
+        async {
+            let nonce = first.greeted().await;
+            first.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            assert_eq!(first.reply(1).await, Outcome::Uncertain);
+            // Reported as it is set, while the connection is still open.
+            assert_eq!(*notices.borrow(), [Notice::Latched(Outcome::Uncertain)]);
+            drop(first);
+            let nonce = second.greeted().await;
+            second.send(&nonce, 1, Device::Rz09_0581, STEP).await;
+            assert_eq!(second.reply(1).await, Outcome::Denied);
+            stop.send_replace(true);
+            second.ended().await;
+        }
+    );
+    result.unwrap();
+    assert_eq!(
+        notices.into_inner(),
+        [
+            Notice::Latched(Outcome::Uncertain),
+            Notice::Ended(End::Closed, Reset::Released),
+            Notice::Ended(End::Stopped, Reset::NotOwed),
+        ]
+    );
+    assert_eq!(service.sent, [PRESS, RELEASE]);
+}
+
+#[tokio::test]
+async fn a_stop_between_workers_tries_the_owed_release_once_more() {
+    let (agent, mut worker) = pair();
+    let mut clients = Clients {
+        queue: VecDeque::from([(agent, true)]),
+        nonces: VecDeque::from([NONCE]),
+    };
+    // The press applies; the loss reset is blocked and stays owed.
+    let mut service = Service::admitting(&[Outcome::Answered(APPLIED), Outcome::Answered(BLOCKED)]);
+    let mut endpoint = Endpoint::default();
+    let (stop, stopped) = watch::channel(false);
     let mut notices = Vec::new();
     let (result, ()) = tokio::join!(
         endpoint::run(
@@ -986,27 +1051,324 @@ async fn the_relay_reports_its_latch_once() {
             |notice| notices.push(notice)
         ),
         async {
-            let nonce = first.greeted().await;
-            first.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
-            assert_eq!(first.reply(1).await, Outcome::Uncertain);
-            drop(first);
-            let nonce = second.greeted().await;
-            second.send(&nonce, 1, Device::Rz09_0581, STEP).await;
-            assert_eq!(second.reply(1).await, Outcome::Denied);
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+            drop(worker);
+            // The relay settles the loss, then waits for the next worker.
+            tokio::time::sleep(Duration::from_millis(100)).await;
             stop.send_replace(true);
-            second.ended().await;
         }
     );
     result.unwrap();
     assert_eq!(
         notices,
         [
-            Notice::Latched(Outcome::Uncertain),
-            Notice::Ended(End::Closed, Reset::Released),
-            Notice::Ended(End::Stopped, Reset::NotOwed),
+            Notice::Ended(End::Closed, Reset::Lost(Outcome::Answered(BLOCKED))),
+            Notice::Settled(Reset::Released),
         ]
     );
-    assert_eq!(service.sent, [PRESS, RELEASE]);
+    assert_eq!(service.sent, [PRESS, RELEASE, RELEASE]);
+    assert_eq!(endpoint.hold(), Hold::Clear);
+}
+
+/// Hands out one connection, then fails.
+struct OneThenFails(Option<DuplexStream>);
+
+impl Listener for OneThenFails {
+    type Stream = DuplexStream;
+
+    async fn accept(&mut self) -> io::Result<(DuplexStream, bool)> {
+        self.0
+            .take()
+            .map(|stream| (stream, true))
+            .ok_or_else(|| io::ErrorKind::BrokenPipe.into())
+    }
+
+    fn nonce(&mut self) -> io::Result<Nonce> {
+        Ok(NONCE)
+    }
+}
+
+#[tokio::test]
+async fn a_failed_accept_tries_the_owed_release_once_more() {
+    let (agent, mut worker) = pair();
+    let mut listener = OneThenFails(Some(agent));
+    let mut service = Service::admitting(&[Outcome::Answered(APPLIED), Outcome::NotSent]);
+    let mut endpoint = Endpoint::default();
+    let (_stop, stopped) = watch::channel(false);
+    let mut notices = Vec::new();
+    let (result, ()) = bounded(async {
+        tokio::join!(
+            endpoint::run(
+                &mut listener,
+                &mut service,
+                &mut endpoint,
+                stopped,
+                super::PERIOD,
+                |notice| notices.push(notice)
+            ),
+            async {
+                let nonce = worker.greeted().await;
+                worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+                worker.reply(1).await;
+                drop(worker);
+            }
+        )
+    })
+    .await;
+    assert_eq!(result.unwrap_err().kind(), io::ErrorKind::BrokenPipe);
+    assert_eq!(
+        notices,
+        [
+            Notice::Ended(End::Closed, Reset::Lost(Outcome::NotSent)),
+            Notice::Settled(Reset::Released),
+        ]
+    );
+    assert_eq!(service.sent, [PRESS, RELEASE, RELEASE]);
+}
+
+#[tokio::test]
+async fn a_stop_with_nothing_owed_settles_nothing() {
+    let (agent, mut worker) = pair();
+    let mut clients = Clients {
+        queue: VecDeque::from([(agent, true)]),
+        nonces: VecDeque::from([NONCE]),
+    };
+    let mut service = Service::admitting(&[]);
+    let mut endpoint = Endpoint::default();
+    let (stop, stopped) = watch::channel(false);
+    let mut notices = Vec::new();
+    let (result, ()) = tokio::join!(
+        endpoint::run(
+            &mut clients,
+            &mut service,
+            &mut endpoint,
+            stopped,
+            super::PERIOD,
+            |notice| notices.push(notice)
+        ),
+        async {
+            worker.greeted().await;
+            drop(worker);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stop.send_replace(true);
+        }
+    );
+    result.unwrap();
+    assert_eq!(notices, [Notice::Ended(End::Closed, Reset::NotOwed)]);
+    assert!(service.sent.is_empty());
+}
+
+// ---- The bound after a stop ----
+
+/// A Service whose exchanges each take `delay`, and which records whether
+/// the relay's cancel flag was up as each began and as it ended.
+struct Slow {
+    service: Service,
+    delay: Duration,
+    canceled: Arc<AtomicBool>,
+    seen: Vec<(bool, bool)>,
+    started: Option<mpsc::Sender<()>>,
+}
+
+impl Slow {
+    fn new(outcomes: &[Outcome], delay: Duration) -> (Self, Arc<AtomicBool>) {
+        let canceled = Arc::new(AtomicBool::new(false));
+        let slow = Self {
+            service: Service::admitting(outcomes),
+            delay,
+            canceled: Arc::clone(&canceled),
+            seen: Vec::new(),
+            started: None,
+        };
+        (slow, canceled)
+    }
+}
+
+impl Port for Slow {
+    fn status(&self) -> Option<RowStatus> {
+        self.service.status()
+    }
+
+    async fn send(&mut self, operation: Operation) -> Outcome {
+        let began = self.canceled.load(Acquire);
+        if let Some(started) = self.started.take() {
+            let _ = started.send(());
+        }
+        tokio::time::sleep(self.delay).await;
+        self.seen.push((began, self.canceled.load(Acquire)));
+        self.service.send(operation).await
+    }
+}
+
+/// The finished port's record: what it sent and the cancel flag each time.
+type Record = Arc<Mutex<(Vec<Operation>, Vec<(bool, bool)>)>>;
+
+#[test]
+fn a_stop_cancels_the_exchange_in_flight_and_lets_no_other_follow() {
+    let (handle, fence) = fence::fence();
+    let (started, began) = mpsc::channel();
+    let record: Record = Arc::default();
+    let kept = Arc::clone(&record);
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let (mut slow, canceled) = Slow::new(&[], Duration::from_millis(200));
+            slow.started = Some(started);
+            let mut port = fence.port(slow, canceled);
+            let outcomes = [port.send(RELEASE).await, port.send(RELEASE).await];
+            assert_eq!(outcomes, [Outcome::Answered(APPLIED), Outcome::NotSent]);
+            let slow = port.into_inner();
+            *kept.lock().unwrap() = (slow.service.sent.clone(), slow.seen.clone());
+        });
+    });
+    began.recv().unwrap();
+    assert_eq!(handle.stop(Duration::from_secs(5)), Finish::Finished);
+    thread.join().unwrap();
+    // The release went out once: not canceled as it began, and canceled by
+    // the stop before it ended.
+    assert_eq!(
+        *record.lock().unwrap(),
+        (vec![RELEASE], vec![(false, true)])
+    );
+}
+
+#[tokio::test]
+async fn a_port_stopped_before_it_sends_runs_one_canceled_exchange() {
+    let (handle, fence) = fence::fence();
+    let (slow, canceled) = Slow::new(&[], Duration::ZERO);
+    let mut port = fence.port(slow, canceled);
+    drop(handle);
+    assert_eq!(port.send(PRESS).await, Outcome::Answered(APPLIED));
+    assert_eq!(port.send(RELEASE).await, Outcome::NotSent);
+    let slow = port.into_inner();
+    assert_eq!(
+        (slow.service.sent, slow.seen),
+        (vec![PRESS], vec![(true, true)])
+    );
+}
+
+#[tokio::test]
+async fn an_unstopped_port_sends_each_request_uncanceled() {
+    let (_handle, fence) = fence::fence();
+    let (slow, canceled) = Slow::new(&[], Duration::ZERO);
+    let mut port = fence.port(slow, canceled);
+    for operation in [PRESS, RELEASE, STEP] {
+        assert_eq!(port.send(operation).await, Outcome::Answered(APPLIED));
+    }
+    let slow = port.into_inner();
+    assert_eq!(slow.service.sent, [PRESS, RELEASE, STEP]);
+    assert_eq!(slow.seen, [(false, false); 3]);
+}
+
+#[test]
+fn a_relay_thread_that_outlives_the_wait_is_retired() {
+    let (handle, fence) = fence::fence();
+    let (resume, resumed) = mpsc::channel::<()>();
+    let thread = std::thread::spawn(move || {
+        let (slow, canceled) = Slow::new(&[], Duration::ZERO);
+        let mut port = fence.port(slow, canceled);
+        // Held past the handle's wait.
+        resumed.recv().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        let outcome = runtime.block_on(port.send(RELEASE));
+        (outcome, port.into_inner().service.sent)
+    });
+    assert_eq!(handle.stop(Duration::from_millis(50)), Finish::Retired);
+    resume.send(()).unwrap();
+    assert_eq!(thread.join().unwrap(), (Outcome::NotSent, Vec::new()));
+}
+
+#[test]
+fn stopping_a_relay_waits_for_its_thread() {
+    let (handle, fence) = fence::fence();
+    let done = Arc::new(AtomicBool::new(false));
+    let marked = Arc::clone(&done);
+    let thread = std::thread::spawn(move || {
+        let _fence = fence;
+        std::thread::sleep(Duration::from_millis(100));
+        marked.store(true, std::sync::atomic::Ordering::Release);
+    });
+    assert_eq!(handle.stop(Duration::from_secs(5)), Finish::Finished);
+    assert!(done.load(Acquire), "the thread ended first");
+    thread.join().unwrap();
+}
+
+#[test]
+fn the_wait_covers_one_exchange_under_stop() {
+    use crate::session_native::{
+        function_row::STOP_REPLY_GRACE, service_client::REPORT_CONNECT_BUDGET,
+    };
+    assert!(
+        FINISH > REPORT_CONNECT_BUDGET + STOP_REPLY_GRACE,
+        "{FINISH:?}"
+    );
+}
+
+/// The worker's release and then the settle's own, each as slow as a
+/// connect that runs out its budget: only the first runs after the stop.
+#[tokio::test(start_paused = true)]
+async fn one_stop_is_followed_by_one_exchange() {
+    let (agent, mut worker) = pair();
+    let (handle, fence) = fence::fence();
+    let stop = fence.stopped();
+    let (slow, canceled) = Slow::new(
+        &[
+            Outcome::Answered(APPLIED),
+            Outcome::NotSent,
+            Outcome::NotSent,
+        ],
+        Duration::from_secs(2),
+    );
+    let mut port = fence.port(slow, canceled);
+    let mut endpoint = Endpoint::default();
+    let stopped_at = std::cell::Cell::new(None);
+    let mut handle = Some(handle);
+    let served = {
+        let mut watched = stop.clone();
+        let serving = endpoint.serve(
+            agent,
+            NONCE,
+            &mut port,
+            async move {
+                let _ = watched.wait_for(|stop| *stop).await;
+            },
+            super::PERIOD,
+            |_| {},
+        );
+        let script = async {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+            worker.send(&nonce, 2, Device::Rz09_0581, RELEASE).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            stopped_at.set(Some(tokio::time::Instant::now()));
+            // The Agent's drop of the relay, without its blocking wait.
+            drop(handle.take());
+            std::future::pending::<()>().await;
+        };
+        tokio::pin!(serving, script);
+        tokio::select! {
+            served = &mut serving => served,
+            () = &mut script => unreachable!(),
+        }
+    };
+    let after = tokio::time::Instant::now() - stopped_at.get().unwrap();
+    assert_eq!(
+        served,
+        (End::Stopped, Reset::Lost(Outcome::NotSent)),
+        "{after:?}"
+    );
+    assert!(after < Duration::from_secs(3), "{after:?}");
+    let slow = port.into_inner();
+    assert_eq!(slow.service.sent, [PRESS, RELEASE]);
 }
 
 // ---- The worker's client ----
@@ -1387,6 +1749,7 @@ async fn the_real_ends_keep_the_status_and_relay_each_request() {
             let _ = stopped.wait_for(|stop| *stop).await;
         },
         super::PERIOD,
+        |_| {},
     );
     let script = async {
         // Five leases: the status never lapses while the Agent pushes.
@@ -1479,6 +1842,68 @@ fn a_second_relay_for_the_same_helper_is_refused() {
         .expect("the first relay thread does not panic")
         .unwrap();
     assert!(second.is_err());
+}
+
+/// Each worker connection takes the next instance, as a helper's restarted
+/// workers do.
+#[test]
+fn the_pipe_serves_connections_one_after_another() {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+
+    let path = test_pipe("rounds");
+    let served = std::thread::spawn(move || {
+        server::serve_on_this_thread(path.clone(), async move |mut instances| {
+            for round in 0..3 {
+                let connection = instances.next().await?;
+                let client = ClientOptions::new()
+                    .security_qos_flags(SECURITY_IDENTIFICATION)
+                    .open(&path)?;
+                connection.connect().await?;
+                assert!(instances.authorize(&connection), "round {round}");
+                drop(connection);
+                drop(client);
+            }
+            Ok(())
+        })
+    })
+    .join()
+    .expect("the relay thread does not panic");
+    served.unwrap();
+}
+
+/// A worker that keeps its end open after the Agent closed its own: the
+/// next instance waits for it instead of failing.
+#[test]
+fn the_next_instance_waits_for_a_lingering_client() {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+
+    let path = test_pipe("linger");
+    let served = std::thread::spawn(move || {
+        server::serve_on_this_thread(path.clone(), async move |mut instances| {
+            let connection = instances.next().await?;
+            let client = ClientOptions::new()
+                .security_qos_flags(SECURITY_IDENTIFICATION)
+                .open(&path)?;
+            connection.connect().await?;
+            drop(connection);
+            let linger = tokio::spawn(async move {
+                tokio::time::sleep(Duration::from_millis(500)).await;
+                drop(client);
+            });
+            let started = std::time::Instant::now();
+            let second = instances.next().await?;
+            let waited = started.elapsed();
+            assert!(waited < Duration::from_millis(1900), "{waited:?}");
+            drop(second);
+            bounded(linger).await.unwrap();
+            Ok(())
+        })
+    })
+    .join()
+    .expect("the relay thread does not panic");
+    served.unwrap();
 }
 
 #[test]

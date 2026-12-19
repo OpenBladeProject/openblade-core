@@ -22,8 +22,9 @@
 //!   managed's executor sends, their outcomes, and the Agent's status. There
 //!   is no raw command and no other Service request.
 //! - **Sides.** `endpoint` is the Agent's, with its ambiguity latch and the
-//!   release it owes when a worker is lost, and `server` its pipe on the
-//!   relay's own thread; `client` is the worker's.
+//!   release it owes when a worker is lost, `server` its pipe on the
+//!   relay's own thread and `fence` the bound on that thread after a stop;
+//!   `client` is the worker's.
 use std::time::Duration;
 
 // The worker's end. Its readers, the function row's Windows observer and
@@ -31,6 +32,7 @@ use std::time::Duration;
 // items only they read carry their own dead-code allowance.
 pub(crate) mod client;
 pub(crate) mod endpoint;
+pub(crate) mod fence;
 pub(crate) mod peer;
 pub(crate) mod server;
 #[cfg(not(test))]

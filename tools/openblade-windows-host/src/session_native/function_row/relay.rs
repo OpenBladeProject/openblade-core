@@ -11,33 +11,23 @@
 //! same typed exchange the Windows hook's actions use, once each; a release
 //! the lost worker still owes is sent by the endpoint.
 //!
-//! Dropping the relay stops it and waits until the endpoint has settled,
-//! which an exchange under stop bounds by its connect budget and stop grace
-//! (`FINISH`). Should the thread still run after that, the relay is retired:
-//! no request starts after it, so a late release cannot follow the next
-//! helper generation.
+//! Dropping the relay stops it and waits up to `fence::FINISH` for its
+//! thread, whose port lets one exchange run after the stop. A thread that
+//! outlives that is retired and starts no further exchange (`fence`).
 #![allow(unsafe_code)]
 
 use std::{
     io,
     os::windows::io::AsRawHandle,
-    sync::{
-        Arc,
-        atomic::{
-            AtomicBool,
-            Ordering::{Acquire, Release},
-        },
-        mpsc::{Receiver, sync_channel},
-    },
+    sync::{Arc, atomic::AtomicBool},
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use openblade_platform_windows::agent_diagnostics::{
     DriverRelayNotice, Event, FunctionRowNotice, RelayEnd, RelayOutcome, RelayReset, record,
 };
 use openblade_windows_host::pipe::Connection;
-use tokio::sync::watch;
 use windows_sys::Win32::{
     Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom},
     System::Pipes::GetNamedPipeClientProcessId,
@@ -45,7 +35,7 @@ use windows_sys::Win32::{
 
 use super::{
     Admission,
-    service::{self, Reply, STOP_REPLY_GRACE},
+    service::{self, Reply},
 };
 use crate::{
     loaded_origin::Origin,
@@ -55,6 +45,7 @@ use crate::{
             relay::{
                 PERIOD,
                 endpoint::{self, End, Endpoint, Listener, Notice, Port, Reset, service_request},
+                fence::{self, FINISH, Fence, Finish, Handle},
                 peer::own_worker,
                 pipe_name,
                 server::{self, Instances},
@@ -64,16 +55,9 @@ use crate::{
             role::RelayStart,
         },
         scm_peer::WindowsInstalledServiceAuthority,
-        service_client::{REPORT_CONNECT_BUDGET, ReportChannel, connect_installed, installed_peer},
+        service_client::{ReportChannel, connect_installed, installed_peer},
     },
 };
-
-/// How long dropping a relay waits for its thread to settle the hold: an
-/// owed release under stop is never withdrawn, so its exchange takes up to
-/// the connect budget and, once written, the stop grace; and a second more.
-const FINISH: Duration = Duration::from_millis(
-    REPORT_CONNECT_BUDGET.as_millis() as u64 + STOP_REPLY_GRACE.as_millis() as u64 + 1_000,
-);
 
 /// The driver role's start of a relay per helper it launches with the
 /// function row.
@@ -96,41 +80,25 @@ fn start(origin: &Arc<Origin>, admission: &Arc<Admission>, supervisor: u32) -> i
     // Held for the relay's life, so the helper's id is not reused under it.
     let supervisor = Process::open(supervisor)?;
     let (origin, admission) = (Arc::clone(origin), Arc::clone(admission));
-    let (stop, stopped) = watch::channel(false);
-    let (done, finished) = sync_channel(1);
-    let retired = Arc::new(AtomicBool::new(false));
-    let fence = Arc::clone(&retired);
+    let (handle, fence) = fence::fence();
     thread::Builder::new()
         .name("OpenBlade function-row driver relay".into())
         .spawn(move || {
-            let served =
-                server::unwound(|| serve(&origin, &admission, supervisor, stopped, &fence));
+            let served = server::unwound(|| serve(&origin, &admission, supervisor, fence));
             if let Err(error) = served {
                 notice(DriverRelayNotice::Unavailable(error.kind()));
             }
-            let _ = done.send(());
         })?;
-    Ok(Relay {
-        stop,
-        finished,
-        retired,
-    })
+    Ok(Relay(handle))
 }
 
 /// One helper's relay. Dropping it stops the relay, which settles what a
 /// lost worker owes, and waits up to `FINISH` for that.
-pub(crate) struct Relay {
-    stop: watch::Sender<bool>,
-    finished: Receiver<()>,
-    /// Set when the thread outlives `FINISH`: no request starts after it.
-    retired: Arc<AtomicBool>,
-}
+pub(crate) struct Relay(Handle);
 
 impl Drop for Relay {
     fn drop(&mut self) {
-        self.stop.send_replace(true);
-        if self.finished.recv_timeout(FINISH).is_err() {
-            self.retired.store(true, Release);
+        if self.0.stop(FINISH) == Finish::Retired {
             notice(DriverRelayNotice::Retired);
         }
     }
@@ -162,25 +130,30 @@ fn report(relayed: Notice) {
                 End::StaleNonce => RelayEnd::StaleNonce,
                 End::OutOfSequence => RelayEnd::OutOfSequence,
             },
-            reset: match reset {
-                Reset::NotOwed => None,
-                Reset::Released => Some(RelayReset::Released),
-                Reset::Lost(lost) => Some(RelayReset::Lost(outcome(lost))),
-                Reset::Unconfirmed(unconfirmed) => {
-                    Some(RelayReset::Unconfirmed(outcome(unconfirmed)))
-                }
-                Reset::NotAdmitted => Some(RelayReset::NotAdmitted),
-            },
+            reset: relay_reset(reset),
+        },
+        Notice::Settled(reset) => match relay_reset(reset) {
+            Some(reset) => DriverRelayNotice::Settled(reset),
+            None => return,
         },
     });
+}
+
+fn relay_reset(reset: Reset) -> Option<RelayReset> {
+    match reset {
+        Reset::NotOwed => None,
+        Reset::Released => Some(RelayReset::Released),
+        Reset::Lost(lost) => Some(RelayReset::Lost(outcome(lost))),
+        Reset::Unconfirmed(unconfirmed) => Some(RelayReset::Unconfirmed(outcome(unconfirmed))),
+        Reset::NotAdmitted => Some(RelayReset::NotAdmitted),
+    }
 }
 
 fn serve(
     origin: &Arc<Origin>,
     admission: &Arc<Admission>,
     supervisor: Process,
-    stop: watch::Receiver<bool>,
-    retired: &AtomicBool,
+    fence: Fence,
 ) -> io::Result<()> {
     let authority = WindowsInstalledServiceAuthority::from_agent(Arc::clone(origin))?;
     let path = pipe_name(std::process::id(), supervisor.id());
@@ -194,33 +167,26 @@ fn serve(
             supervisor,
             ownership,
         };
-        let canceled = AtomicBool::new(false);
-        let mut port = AgentPort {
-            channel,
-            admission,
-            canceled: &canceled,
-            retired,
-        };
+        let stop = fence.stopped();
+        let canceled = Arc::new(AtomicBool::new(false));
+        let mut port = fence.port(
+            AgentPort {
+                channel,
+                admission,
+                canceled: Arc::clone(&canceled),
+            },
+            canceled,
+        );
         let mut endpoint = Endpoint::default();
-        let mut watched = stop.clone();
-        // A stop withdraws requests not yet written, except a release.
-        let cancel = async {
-            let _ = watched.wait_for(|stop| *stop).await;
-            canceled.store(true, Release);
-            std::future::pending::<()>().await;
-        };
-        tokio::select! {
-            biased;
-            result = endpoint::run(
-                &mut listener,
-                &mut port,
-                &mut endpoint,
-                stop,
-                PERIOD,
-                report,
-            ) => result,
-            () = cancel => Ok(()),
-        }
+        endpoint::run(
+            &mut listener,
+            &mut port,
+            &mut endpoint,
+            stop,
+            PERIOD,
+            report,
+        )
+        .await
     })
 }
 
@@ -270,12 +236,12 @@ impl Listener for Clients {
     }
 }
 
-/// This Agent's Service and the function row's admission.
+/// This Agent's Service and the function row's admission. Its fence sets
+/// `canceled` at a stop.
 struct AgentPort<'a> {
     channel: ReportChannel<'a>,
     admission: &'a Admission,
-    canceled: &'a AtomicBool,
-    retired: &'a AtomicBool,
+    canceled: Arc<AtomicBool>,
 }
 
 impl Port for AgentPort<'_> {
@@ -284,13 +250,10 @@ impl Port for AgentPort<'_> {
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
-        if self.retired.load(Acquire) {
-            return Outcome::NotSent;
-        }
         match service::exchange(
             &mut self.channel,
             service_request(operation),
-            self.canceled,
+            &self.canceled,
             connect_installed,
             installed_peer,
         )

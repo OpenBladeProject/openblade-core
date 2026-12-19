@@ -15,7 +15,8 @@
 //!   except the one display-brightness release it still owes. Nothing on the
 //!   endpoint clears the latch. Each helper the driver coordinator launches
 //!   gets a new endpoint, under the coordinator's own launch and recovery
-//!   rules; a worker the helper restarts does not.
+//!   rules; a worker the helper restarts does not. The latch is reported
+//!   when it is set.
 //! - **Worker loss.** The Agent keeps what the relayed display-brightness
 //!   requests may have left held (`Hold`), classified as the Windows hook's
 //!   executor classifies the same Service replies
@@ -23,7 +24,10 @@
 //!   a press is owed its release, the Agent sends `Released` itself under its
 //!   current admission. A release that was certainly not submitted stays
 //!   owed and is tried again at the next settle, as managed retries it; one
-//!   that may have been submitted is never sent again.
+//!   that may have been submitted is never sent again. The relay's end
+//!   settles too when no connection is open, as after a stop between
+//!   workers; the relay's port bounds what it sends after a stop
+//!   (`fence`).
 //! - **Status.** The Agent's admission goes to the worker on connecting and
 //!   every `period` after, which the worker's lease relies on. A stop ends
 //!   the connection even while a write waits on a worker that stopped
@@ -204,12 +208,13 @@ impl Endpoint {
     }
 
     /// The outcome that latched this endpoint, if one has.
+    #[cfg(test)]
     pub(crate) fn latched(&self) -> Option<Outcome> {
         self.latched
     }
 
     /// Serves one connection until it ends or `stop` resolves, then settles
-    /// what the worker may have left held.
+    /// what the worker may have left held. A latch is reported as it is set.
     pub(crate) async fn serve<S, P>(
         &mut self,
         stream: S,
@@ -217,13 +222,16 @@ impl Endpoint {
         port: &mut P,
         stop: impl Future<Output = ()>,
         period: Duration,
+        mut report: impl FnMut(Notice),
     ) -> (End, Reset)
     where
         S: AsyncRead + AsyncWrite + Unpin,
         P: Port,
     {
-        let end = self.converse(stream, nonce, port, stop, period).await;
-        (end, self.settle(port).await)
+        let end = self
+            .converse(stream, nonce, port, stop, period, &mut report)
+            .await;
+        (end, self.settle(port, &mut report).await)
     }
 
     async fn converse<S, P>(
@@ -233,6 +241,7 @@ impl Endpoint {
         port: &mut P,
         stop: impl Future<Output = ()>,
         period: Duration,
+        report: &mut impl FnMut(Notice),
     ) -> End
     where
         S: AsyncRead + AsyncWrite + Unpin,
@@ -273,7 +282,7 @@ impl Endpoint {
                         Ok(Ok((request, _))) => request,
                     };
                     expected = expected.wrapping_add(1);
-                    let outcome = self.relay(request, port).await;
+                    let outcome = self.relay(request, port, report).await;
                     ToWorker::Reply { sequence: request.sequence, outcome }
                 }
                 _ = ticks.tick() => {
@@ -293,27 +302,39 @@ impl Endpoint {
     }
 
     /// One admitted request, sent once; its outcome as it came.
-    async fn relay<P: Port>(&mut self, request: Request, port: &mut P) -> Outcome {
+    async fn relay<P: Port>(
+        &mut self,
+        request: Request,
+        port: &mut P,
+        report: &mut impl FnMut(Notice),
+    ) -> Outcome {
         if (self.latched.is_some() && !self.owed_release(request))
             || !admits(port.status(), request.device, request.operation)
         {
             return Outcome::Denied;
         }
         let outcome = port.send(request.operation).await;
-        self.record(request.device, request.operation, outcome);
+        self.record(request.device, request.operation, outcome, report);
         outcome
     }
 
-    fn record(&mut self, device: Device, operation: Operation, outcome: Outcome) {
+    fn record(
+        &mut self,
+        device: Device,
+        operation: Operation,
+        outcome: Outcome,
+        report: &mut impl FnMut(Notice),
+    ) {
         self.hold = self.hold.after(device, operation, outcome);
         if self.latched.is_none() && ambiguous(operation, outcome) {
             self.latched = Some(outcome);
+            report(Notice::Latched(outcome));
         }
     }
 
     /// The worker can no longer release what it pressed: the owed release,
     /// under the Agent's current admission.
-    async fn settle<P: Port>(&mut self, port: &mut P) -> Reset {
+    async fn settle<P: Port>(&mut self, port: &mut P, report: &mut impl FnMut(Notice)) -> Reset {
         let Hold::Owed(device) = self.hold else {
             return Reset::NotOwed;
         };
@@ -322,7 +343,7 @@ impl Endpoint {
             return Reset::NotAdmitted;
         }
         let outcome = port.send(release).await;
-        self.record(device, release, outcome);
+        self.record(device, release, outcome, report);
         match self.hold {
             Hold::Clear => Reset::Released,
             Hold::Owed(_) => Reset::Lost(outcome),
@@ -346,6 +367,9 @@ pub(crate) enum Notice {
     Latched(Outcome),
     /// A connection ended, and what its end left held was settled.
     Ended(End, Reset),
+    /// The relay ended with no connection open and a release still owed,
+    /// which it tried to send.
+    Settled(Reset),
 }
 
 /// The relay's connections, as the Agent's pipe accepts them.
@@ -364,8 +388,9 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 
 /// Serves this helper generation's workers, one connection at a time, until
 /// `stop`. A refused client is dropped unanswered and the next is awaited.
-/// Each connection settles its hold as it ends, so a failed accept or nonce
-/// ends the relay with nothing more to send.
+/// Each connection settles its hold as it ends. A stop between connections,
+/// or a failed accept or nonce, settles what the last one left owed once
+/// more before the relay ends.
 pub(crate) async fn run<L: Listener, P: Port>(
     listener: &mut L,
     port: &mut P,
@@ -374,29 +399,43 @@ pub(crate) async fn run<L: Listener, P: Port>(
     period: Duration,
     mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
-    loop {
+    let ended = loop {
         let accepted = tokio::select! {
             biased;
-            () = stopped(&mut stop) => return Ok(()),
-            accepted = listener.accept() => accepted?,
+            () = stopped(&mut stop) => break Ok(()),
+            accepted = listener.accept() => accepted,
         };
-        let (stream, own) = accepted;
+        let (stream, own) = match accepted {
+            Ok(accepted) => accepted,
+            Err(error) => break Err(error),
+        };
         if !own {
             drop(stream);
             report(Notice::PeerRefused);
             continue;
         }
-        let nonce = listener.nonce()?;
-        let before = endpoint.latched();
+        let nonce = match listener.nonce() {
+            Ok(nonce) => nonce,
+            Err(error) => break Err(error),
+        };
         let (end, reset) = endpoint
-            .serve(stream, nonce, port, stopped(&mut stop.clone()), period)
+            .serve(
+                stream,
+                nonce,
+                port,
+                stopped(&mut stop.clone()),
+                period,
+                &mut report,
+            )
             .await;
-        if let (None, Some(outcome)) = (before, endpoint.latched()) {
-            report(Notice::Latched(outcome));
-        }
         report(Notice::Ended(end, reset));
         if end == End::Stopped {
             return Ok(());
         }
+    };
+    let reset = endpoint.settle(port, &mut report).await;
+    if reset != Reset::NotOwed {
+        report(Notice::Settled(reset));
     }
+    ended
 }

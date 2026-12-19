@@ -340,6 +340,9 @@ pub enum DriverRelayNotice {
         end: RelayEnd,
         reset: Option<RelayReset>,
     },
+    /// The relay ended with no connection open and its last worker's
+    /// display brightness release still owed, which the Agent tried to send.
+    Settled(RelayReset),
     /// The relay's thread had not settled when its helper was dropped; it
     /// starts no further request.
     Retired,

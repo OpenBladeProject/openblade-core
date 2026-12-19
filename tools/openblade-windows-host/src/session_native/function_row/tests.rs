@@ -2001,15 +2001,18 @@ fn the_driver_relay_status_projects_the_admission_exactly() {
     assert_eq!(admission.relay_status(now), None, "nothing known");
     let keyboard = ("capabilities", Some(capabilities(json!(true))));
     let usage = ("displayBrightnessHidAvailability", Some(json!(1)));
-    let status = |model: &str, driver: Value, extra: &[(&str, Option<Value>)]| {
+    let with = |model: &str, driver: Value, primary: Value, extra: &[(&str, Option<Value>)]| {
         let mut members = vec![
             ("deviceVerified", Some(json!(true))),
             ("firmware", Some(firmware(model))),
             ("keyboardDriverModeActive", Some(driver)),
-            ("functionKeyPrimary", Some(json!(1))),
+            ("functionKeyPrimary", Some(primary)),
         ];
         members.extend_from_slice(extra);
         snapshot(&members)
+    };
+    let status = |model: &str, driver: Value, extra: &[(&str, Option<Value>)]| {
+        with(model, driver, json!(1), extra)
     };
     admission.observe(
         &status("RZ09-0581", json!(true), std::slice::from_ref(&keyboard)),
@@ -2054,4 +2057,28 @@ fn the_driver_relay_status_projects_the_admission_exactly() {
     assert!(admission.relay_status(now).is_some());
     admission.invalidate();
     assert_eq!(admission.relay_status(now), None);
+    // Each driver mode and primary mode as the Service reports it; an
+    // inactive driver is never relayed as active or unknown.
+    for (driver, relayed) in [
+        (json!(true), Relayed::Active),
+        (json!(false), Relayed::Inactive),
+        (json!(null), Relayed::Unknown),
+    ] {
+        for (primary, mode) in [
+            (json!(0), Some(PrimaryMode::FunctionKeys)),
+            (json!(1), Some(PrimaryMode::MultimediaKeys)),
+            (json!(2), None),
+        ] {
+            admission.observe(
+                &with("RZ09-0581", driver.clone(), primary.clone(), &[]),
+                now + LEASE,
+            );
+            let relay = admission.relay_status(now).unwrap();
+            assert_eq!(
+                (relay.driver_mode, relay.primary),
+                (relayed, mode),
+                "{driver} {primary}"
+            );
+        }
+    }
 }
