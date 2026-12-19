@@ -3,7 +3,8 @@
 //! `SnapTapProcessCoordinator` as Program wires it for the Razer driver: the
 //! union, its Off generation, the terminal status match, the helper's
 //! arguments, and whole scripted runs, whose published statuses, launches,
-//! stop requests and transfer flags must match managed's in order.
+//! stop requests, ownership changes and transfer flags must match managed's
+//! in order.
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
@@ -400,6 +401,11 @@ impl Surroundings for SimSurroundings {
             && (!features.intersects(Features::SNAP_TAP) || world.snap_gate)
     }
 
+    fn ownership_changed(&mut self, cleanup_confirmed: bool) {
+        let mut world = self.0.borrow_mut();
+        let _ = write!(world.events, "O{},", bit(cleanup_confirmed));
+    }
+
     fn retiring(&self) -> bool {
         self.0.borrow().retiring
     }
@@ -502,7 +508,102 @@ fn scripted_runs_match_the_managed_coordinator() {
         assert_eq!(trace(row[0]), row[1], "{}", row[0]);
         count += 1;
     }
-    assert!(count >= 70, "{count}");
+    assert!(count >= 83, "{count}");
+}
+
+/// While the gate is asked the launch has claimed its keys, and a refusal
+/// withdraws the claim: a function-row hook run that registers before it
+/// reads the flags sees one side or the other.
+#[test]
+fn a_launch_claims_its_keys_before_it_asks_the_gate() {
+    struct Claim {
+        owner: Option<std::sync::Arc<InputOwner>>,
+        seen: Vec<(bool, bool)>,
+        open: bool,
+    }
+    struct Gate(Rc<RefCell<Claim>>);
+    impl Surroundings for Gate {
+        fn now(&self) -> Ticks {
+            Ticks(1)
+        }
+        fn publish(&mut self, _status: &Status, _features: Features) -> bool {
+            true
+        }
+        fn read_status(&mut self) -> Option<Status> {
+            None
+        }
+        fn can_start(&mut self, _features: Features) -> bool {
+            let mut claim = self.0.borrow_mut();
+            let owner = claim.owner.clone().unwrap();
+            claim.seen.push((
+                owner.has_child(),
+                owner.can_transfer_function_row_ownership(),
+            ));
+            claim.open
+        }
+        fn ownership_changed(&mut self, _cleanup_confirmed: bool) {}
+        fn retiring(&self) -> bool {
+            false
+        }
+    }
+    let world: Shared = Rc::new(RefCell::new(World {
+        stop_terminal: "-".to_owned(),
+        ..World::default()
+    }));
+    let claim = Rc::new(RefCell::new(Claim {
+        owner: None,
+        seen: Vec::new(),
+        open: false,
+    }));
+    let mut coordinator = Coordinator::new(
+        Script::helpers(&world),
+        Gate(Rc::clone(&claim)),
+        SELF,
+        STOP_TIMEOUT,
+        of(2),
+    );
+    let owner = coordinator.owner.clone();
+    claim.borrow_mut().owner = Some(std::sync::Arc::clone(&owner));
+    assert!(coordinator.step());
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_function_row_ownership());
+    claim.borrow_mut().open = true;
+    assert!(!coordinator.step());
+    assert!(!owner.can_transfer_function_row_ownership());
+    assert_eq!(claim.borrow().seen, [(true, false), (true, false)]);
+}
+
+/// Program's driver `canStartChild`: each key waits for its own other owner.
+#[test]
+fn the_transfer_gate_waits_for_each_key_s_other_owner() {
+    use crate::session_native::input_owner::RowHooks;
+    let hook = InputOwner::default();
+    let rows = RowHooks::new();
+    for features in [Features::SNAP_TAP, Features::FUNCTION_ROW, Features::BOTH] {
+        assert!(transfer_gate(features, &hook, &rows, true), "{features:?}");
+    }
+    // A Windows function-row run that may own the row holds only the row.
+    let run = rows.begin();
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
+    run.confirm_active();
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    run.complete(false, false);
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    let rows = RowHooks::new();
+    let run = rows.begin();
+    run.complete(true, false);
+    assert!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    // Without a worker context the row is never taken.
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, false));
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, false));
+    // The Windows-hook SnapTap holds only A/D.
+    hook.launching(true, false);
+    hook.started();
+    assert!(!transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
+    assert!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
 }
 
 #[test]
@@ -530,8 +631,8 @@ fn a_supervision_failure_is_the_cause_of_a_failed_stop() {
     flags(&coordinator, &mut trace);
     assert_eq!(
         trace,
-        "P1/self/3/-,L3/0,P5/0/3/SnapTapCoordinator.Run.Supervision.SupervisionFailed.0.~,S,\
-         P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,F0001"
+        "P1/self/3/-,L3/0,O0,P5/0/3/SnapTapCoordinator.Run.Supervision.SupervisionFailed.0.~,S,\
+         P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,O0,F0001"
     );
 }
 

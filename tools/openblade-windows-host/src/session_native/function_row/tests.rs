@@ -32,11 +32,13 @@ use crate::{
     service_status::Snapshot,
     session_native::{
         function_key::{FunctionKey, Reader},
+        input_owner::RowHooks,
         service_client::{StatusUpdate, SubscriptionInitial},
     },
 };
 
 mod effect_tests;
+mod handoff;
 mod vectors;
 
 const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
@@ -574,6 +576,7 @@ struct Rig {
     preference: Scripted<Option<Backend>>,
     journal: Scripted<Ownership>,
     admission: Arc<Admission>,
+    rows: &'static RowHooks,
 }
 
 type FakeSupervisor =
@@ -586,6 +589,7 @@ impl Rig {
             preference: Scripted(Arc::new(Mutex::new(Some(Backend::WindowsHook)))),
             journal: Scripted(Arc::new(Mutex::new(Ownership::Clear))),
             admission: Arc::new(Admission::default()),
+            rows: Box::leak(Box::default()),
         }
     }
     fn supervisor(&self, local: fn() -> bool, record: fn(Event)) -> FakeSupervisor {
@@ -596,6 +600,7 @@ impl Rig {
             local,
             Arc::clone(&self.admission),
             record,
+            self.rows,
         )
     }
     fn status(&self, model: &str, now: Instant) {

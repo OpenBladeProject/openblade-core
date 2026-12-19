@@ -26,7 +26,14 @@
 //!   published as this owner's `InputOwner` flags, which the function row's
 //!   journal guard and the Windows-hook SnapTap coordinator read. A launch
 //!   waits, publishing `WaitingForRelease`, while the other owner of a key
-//!   it would take cannot transfer it (managed `canStartChild`).
+//!   it would take cannot transfer it (managed `canStartChild`,
+//!   `transfer_gate`). The launch claims its keys before it asks, and
+//!   withdraws the claim when refused, so an owner that registers before it
+//!   reads these flags (the function row's `RowHooks`) never takes a key
+//!   this launch was admitted for.
+//! - **Ownership changes.** A started helper (`false`) and an observed exit,
+//!   with whether its cleanup was confirmed, are announced as managed
+//!   `OwnershipChanged` once the flags are published.
 //! - **Status.** Every status carries the RazerDriver backend and the
 //!   features it describes, and is written only when it or its features
 //!   differ from the last write but for its time; a failed write latches.
@@ -35,7 +42,7 @@ use std::{sync::Arc, time::Duration};
 use super::preference::Selection;
 use crate::session_native::{
     driver_journal::Features,
-    input_owner::InputOwner,
+    input_owner::{InputOwner, RowHooks},
     snap_tap::status::{Driver, Failure, State, Status},
     time::Ticks,
 };
@@ -79,8 +86,26 @@ pub(crate) trait Surroundings {
     /// Managed `canStartChild`: the other owner of every key in `features`
     /// can transfer it.
     fn can_start(&mut self, features: Features) -> bool;
+    /// Managed `OwnershipChanged`: a helper started (`false`) or ended,
+    /// with its cleanup confirmed or not.
+    fn ownership_changed(&mut self, cleanup_confirmed: bool);
     /// The Agent is stopping, so `shutdown` follows this pass.
     fn retiring(&self) -> bool;
+}
+
+/// Program's `canStartChild` for the driver: the Windows-hook SnapTap
+/// releases A/D (`hook`), and the function row's Windows hook has no run
+/// that may own the row (`rows`). `row_context` is whether this image's
+/// worker builds a function-row context; without one a function-row launch
+/// waits.
+pub(crate) fn transfer_gate(
+    features: Features,
+    hook: &InputOwner,
+    rows: &RowHooks,
+    row_context: bool,
+) -> bool {
+    (!features.intersects(Features::FUNCTION_ROW) || row_context && rows.none_outstanding())
+        && (!features.intersects(Features::SNAP_TAP) || hook.can_transfer_ownership())
 }
 
 /// Managed `MatchingTerminalStatus`: the helper's own terminal failure.
@@ -326,7 +351,8 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
         } else {
             self.latched |= !self.publish(State::Off, 0, None);
         }
-        if successful && self.stopping && !submitted && self.child_retry {
+        let cleanup_confirmed = successful && self.stopping && !submitted;
+        if cleanup_confirmed && self.child_retry {
             // A retried owner started only after its checks released the
             // earlier journal, and has now proved its own cleanup.
             self.owner.clear_recovery();
@@ -336,6 +362,7 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
         // Only after the exit's status, so no other owner takes the keys
         // first.
         self.owner.retired();
+        self.surroundings.ownership_changed(cleanup_confirmed);
     }
 
     /// Managed `prepareChild` and the launch; true when it waits for a gate.
@@ -344,21 +371,26 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
         // and the arguments; the helper itself refuses a stale one.
         self.launch = self.requested;
         self.publication = self.launch;
+        // The claim comes first: the keys are recorded before the gate is
+        // asked, and stay claimed until the helper retires.
+        self.owner.launching(
+            self.launch.intersects(Features::SNAP_TAP),
+            self.launch.intersects(Features::FUNCTION_ROW),
+        );
+        self.owner.started();
         if !self.surroundings.can_start(self.launch) {
+            self.owner.retired();
             self.latched |= !self.publish(State::WaitingForRelease, 0, None);
             return true;
         }
         // The helper publishes its own states once it runs.
         if !self.publish(State::Starting, self.process_id, None) {
+            self.owner.retired();
             self.latched = true;
             return false;
         }
         let started_at = self.surroundings.now();
         self.admission_only = false;
-        self.owner.launching(
-            self.launch.intersects(Features::SNAP_TAP),
-            self.launch.intersects(Features::FUNCTION_ROW),
-        );
         self.child_retry = self.retry_authorized;
         self.retry_authorized = false;
         match self.helpers.start(self.launch, self.child_retry) {
@@ -367,9 +399,10 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
                     running,
                     started_at,
                 });
-                self.owner.started();
+                self.surroundings.ownership_changed(false);
             }
             Err(_) => {
+                self.owner.retired();
                 self.latched = true;
                 self.publish(
                     State::Failed,
@@ -447,6 +480,7 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
         };
         let success = code == 0;
         let no_write = no_write_admission(code, terminal.as_ref());
+        let cleanup_confirmed = success && !may_have_submitted(terminal.as_ref());
         if success {
             match failure {
                 None => self.publish(State::Off, 0, None),
@@ -482,6 +516,7 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
             self.owner.latch_recovery();
         }
         self.owner.retired();
+        self.surroundings.ownership_changed(cleanup_confirmed);
         true
     }
 

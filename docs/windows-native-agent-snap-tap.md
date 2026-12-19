@@ -15,9 +15,10 @@ The Razer-driver backend builds with `agent-snap-tap-driver-v1`, which
 implies the Windows-hook feature and records the marker
 `session-snap-tap-driver-v1`; both package readers refuse it by name too.
 It adds the Agent's driver coordinator and the helper and worker modes of
-the Agent image. Until the function row's driver selection is ported, a
-driver function-row selection waits as `WaitingForRelease`, so a native
-Agent runs only SnapTap on the driver.
+the Agent image. The function row hands its keys to that coordinator, but
+the worker builds no function-row context over Windows parts yet
+(`system::ROW_CONTEXT`), so a driver function-row selection still waits as
+`WaitingForRelease` and a native Agent runs only SnapTap on the driver.
 
 The Windows-hook role touches no hardware, sends no Service request and
 installs no driver. It owns only its own A/D low-level hook. The driver
@@ -223,10 +224,25 @@ The driver supervisor (`keyboard_driver::supervisor`) differs in:
 
 The Agent's driver coordinator and the helper and worker modes differ in:
 
-- A function-row launch waits as `WaitingForRelease` until the function
-  row can hand its keys over, which slice 7 ports, so the worker builds no
-  function-row context and the coordinator raises no `OwnershipChanged`
-  for the function row to refresh its guard.
+- A function-row launch waits as `WaitingForRelease` while this image's
+  worker builds no function-row context (`system::ROW_CONTEXT`), so no
+  helper with the function row starts and its exit never holds the row in
+  recovery.
+- A launch records its keys in its `InputOwner` flags before it asks the
+  gate, and withdraws them when refused; managed asks `canStartChild` first.
+  The function row's Windows hook registers each run in `RowHooks` before
+  it reads those flags, so one of the two always sees the other.
+- The function row's keys transfer only once no Windows-hook run may own
+  them: a registered run counts until it retired cleanly with no key held.
+  Managed also transfers from an active, idle source, whose one hook then
+  stops intercepting per key; the native run keeps its row policy for its
+  lifetime and retires when the preference leaves the hook.
+- `OwnershipChanged` reaches the function row as `InputOwner` change
+  counts. The native guard reads the journals fresh for every install, so a
+  confirmed cleanup refreshes it by ending the backoff of an ownership
+  refusal, and any change notes the next refusal again, which stands in
+  for managed's function-row status republication (the native role
+  publishes no Tray function-row status).
 - At the Agent's stop the helper gets four seconds to end, not the ten-second
   stop timeout, so the role retires before the installed relaunch gives up
   on the Agent. A helper still running then ends on the Agent's exit, which
@@ -285,6 +301,17 @@ platform crate replays, and the pause, release, failure and stop decisions,
 which the Agent replays before running the worker over a scripted driver,
 desktop and supervisor. No test opens the RzCommon device, enumerates
 devices or creates the mutation gate.
+
+`function-row-driver-context-vectors.txt`, recorded by
+`FunctionRowDriverContextNativeVectorTests` from the managed
+`FunctionRowDriverContext`, its action guard and stop outcome, the driver
+Fn reads of `WindowsReactiveKeyboardSource` and
+`WindowsFunctionRowOwnershipTracker`, holds the context's readiness,
+failure, Fn-read, stop and description rows and the tracker's registrations.
+The Agent replays them (`context` and `input_owner` filters) and runs the
+worker over the real context with simulated parts.
+`snap-tap-driver-coordinator-vectors.txt` also records the coordinator's
+`OwnershipChanged` events and the function row's union changes.
 
 `snap-tap-driver-supervisor-vectors.txt`, recorded by
 `SnapTapDriverSupervisorNativeVectorTests` from the managed supervisor and
@@ -375,8 +402,28 @@ Ported:
 
 Remaining:
 
-7. The function row's driver selection through it: its key transfer to the
-   driver coordinator (`can_start` for `FUNCTION_ROW`), its
-   `FunctionRowDriverContext` in the worker (`Machine::function_row`), the
-   `OwnershipChanged` refresh of its guard and backend status, and the
-   product switch.
+7. The function row's driver selection through it. Done: the context's
+   decisions (`keyboard_driver::context`) over injected parts, which the
+   worker tests run; the key transfer (`coordinator::transfer_gate` over
+   `RowHooks`, with the launch's claim before the gate); and the
+   `OwnershipChanged` refresh of the function row's guard and notices.
+
+   Remaining, in order, before the product switch:
+
+   - The context's Windows parts (`Observer`, `Pump`) for
+     `WorkerMachine::function_row`. The status and action clients need a
+     Service authority a helper or worker process can hold: the only one,
+     `WindowsInstalledServiceAuthority::from_agent`, needs the Agent's
+     `Origin`, which a process started with arguments cannot acquire.
+     That authority needs its own review under architecture rule 6.
+   - The Fn observers in the worker: the shared report-4 observation
+     (`function_key`) on the RZ09-0581 and RZ09-0528, and the RZ09-0484's
+     `default_fn_layer::fn_source` with its collection and local-session
+     admission.
+   - A caught-up mark on the shared Raw Input hub, so the observer's
+     packets can feed the delivery check (`delivery::feed`) on the one
+     registration a process may hold.
+   - The pump: the media actions, the RZ09-0581's display brightness keys
+     and its final native-brightness reset, through the action guard.
+   - Then `ROW_CONTEXT` turns true, and the function row is admitted in
+     both package readers with the rest of `agent-snap-tap-driver-v1`.

@@ -8,11 +8,13 @@
 //! - Then the journals (`AllowsWindowsBackend(FunctionRow)`, read fresh for
 //!   every install): one that may own the row, or that cannot be read,
 //!   refuses it.
+//! - The driver coordinator's ownership changes (managed `OwnershipChanged`)
+//!   tell the supervisor when to look again.
 use std::{path::PathBuf, sync::Arc};
 
 use crate::session_native::{
     driver_journal::{self, Feature, Journal},
-    input_owner::InputOwner,
+    input_owner::{Changes, InputOwner},
     time,
 };
 
@@ -34,17 +36,32 @@ pub(crate) enum Ownership {
 
 pub(crate) trait Guard {
     fn inspect(&mut self) -> Ownership;
+    /// Whether the driver coordinator announced an ownership change since the
+    /// last call, and if so whether any of them confirmed its cleanup.
+    fn ownership_changed(&mut self) -> Option<bool> {
+        None
+    }
 }
 
 pub(crate) struct JournalGuard {
     directory: PathBuf,
     /// The Razer-driver coordinator's flags; none while this Agent runs none.
     driver: Option<Arc<InputOwner>>,
+    /// The coordinator's ownership changes last seen.
+    seen: Changes,
 }
 
 impl JournalGuard {
     pub(crate) fn new(directory: PathBuf, driver: Option<Arc<InputOwner>>) -> Self {
-        Self { directory, driver }
+        let seen = driver
+            .as_ref()
+            .map(|driver| driver.changes())
+            .unwrap_or_default();
+        Self {
+            directory,
+            driver,
+            seen,
+        }
     }
 }
 
@@ -69,5 +86,15 @@ impl Guard for JournalGuard {
             Journal::Owned => Ownership::JournalOwned,
             Journal::Unobservable => Ownership::Unobservable,
         }
+    }
+
+    fn ownership_changed(&mut self) -> Option<bool> {
+        let changes = self.driver.as_ref()?.changes();
+        if changes.any == self.seen.any {
+            return None;
+        }
+        let confirmed = changes.confirmed != self.seen.confirmed;
+        self.seen = changes;
+        Some(confirmed)
     }
 }
