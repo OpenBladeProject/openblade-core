@@ -1,9 +1,9 @@
 //! The worker parts against the managed vectors recorded by
 //! `SnapTapDriverWorkerNativeVectorTests`, and the guardian's restoration.
-use std::collections::VecDeque;
+use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
 use super::{
-    delivery::{Lost, Tracker, feed},
+    delivery::{FEED_CAPACITY, Integrity, Lost, Message, Monitor, Sink, Tracker, feed},
     output::{Decision, DriverOutput, FunctionRowFault, Submit, Submitted},
     priority::{Batch, Output, OutputFailure, Processor, Route, Sent, Uncertain},
     progress::{Progress, SIZE},
@@ -411,6 +411,13 @@ fn hook(scan: u16, purpose: Purpose) -> HookRecord {
     protocol::encode_hook(scan, purpose).unwrap()
 }
 
+/// A SnapTap A hook with a foreign tag: purpose-shaped, never canonical.
+fn lookalike() -> HookRecord {
+    let mut record = hook(0x1E, Purpose::SnapTap);
+    record[40] = 7;
+    record
+}
+
 /// An unrelated mouse hook another program owns.
 fn foreign(tag: u8) -> HookRecord {
     let mut record = [0; protocol::HOOK_RECORD_LENGTH];
@@ -492,6 +499,13 @@ fn restoration_refuses_a_table_this_worker_cannot_have_left() {
     for (hooks, baseline, confirmed) in [
         // The baseline already held a purpose hook.
         (vec![owned], vec![owned], None),
+        // The baseline already held a record shaped like a purpose hook,
+        // which no comparison of unowned records would catch.
+        (
+            vec![lookalike(), hook(0x20, Purpose::SnapTap)],
+            vec![lookalike()],
+            None,
+        ),
         // An unrelated record vanished.
         (vec![owned], vec![foreign(1)], None),
         // A duplicate owned record.
@@ -540,6 +554,15 @@ fn an_unconfirmed_clear_stops_before_the_next_one() {
         restored.result,
         Err(Unrestored::Refused(Refusal::HookCleanupUnconfirmed))
     );
+
+    // Nor is a purpose-shaped record that appears during a clear.
+    let mut table = Table::new(vec![hook(0x20, Purpose::SnapTap)]);
+    table.on_clear = vec![lookalike()];
+    let restored = restore(&mut table, &[], Purpose::SnapTap, None);
+    assert_eq!(
+        restored.result,
+        Err(Unrestored::Refused(Refusal::HookCleanupUnconfirmed))
+    );
 }
 
 #[test]
@@ -570,4 +593,175 @@ fn a_gate_that_cannot_be_entered_reads_nothing() {
     );
     assert_eq!(result, Err(Unrestored::Gate));
     assert!(table.calls.is_empty());
+}
+
+/// A guardian that logs into one sequence shared with the gate, evidence
+/// and pending callbacks.
+struct Logged<'a> {
+    table: &'a mut Table,
+    log: Rc<RefCell<Vec<String>>>,
+}
+
+impl Guardian for Logged<'_> {
+    fn read_hooks(&mut self) -> Result<Vec<HookRecord>, Error> {
+        self.log.borrow_mut().push("read".to_owned());
+        self.table.read_hooks()
+    }
+
+    fn clear_hook(&mut self, record: &[u8; protocol::CLEAR_HOOK_LENGTH]) -> Result<(), Error> {
+        let scan = u16::from_le_bytes([record[10], record[11]]);
+        self.log.borrow_mut().push(format!("clear {scan:02X}"));
+        self.table.clear_hook(record)
+    }
+}
+
+/// Leaves the gate when dropped.
+struct Gate(Rc<RefCell<Vec<String>>>);
+
+impl Drop for Gate {
+    fn drop(&mut self) {
+        self.0.borrow_mut().push("gate out".to_owned());
+    }
+}
+
+/// One restoration of `hooks` as a single ordered log.
+fn logged_restore(hooks: Vec<HookRecord>) -> Vec<String> {
+    let log = Rc::new(RefCell::new(Vec::new()));
+    let mut table = Table::new(hooks);
+    let mut guardian = Logged {
+        table: &mut table,
+        log: log.clone(),
+    };
+    let result = reconcile_hooks(
+        &mut guardian,
+        &[] as &[HookRecord],
+        Purpose::SnapTap,
+        None,
+        || {
+            log.borrow_mut().push("gate in".to_owned());
+            Ok::<_, ()>(Gate(log.clone()))
+        },
+        |records| log.borrow_mut().push(format!("record {}", records.len())),
+        |value| log.borrow_mut().push(format!("pending {value}")),
+    );
+    assert_eq!(result, Ok(()));
+    log.take()
+}
+
+#[test]
+fn each_clear_is_bracketed_by_its_evidence_its_pending_mark_and_the_gate() {
+    assert_eq!(
+        logged_restore(vec![
+            hook(0x1E, Purpose::SnapTap),
+            hook(0x20, Purpose::SnapTap),
+        ]),
+        [
+            "gate in",
+            "read",
+            "record 1",
+            "pending true",
+            "clear 1E",
+            "read",
+            "pending false",
+            "record 0",
+            "pending true",
+            "clear 20",
+            "read",
+            "pending false",
+            "gate out",
+        ]
+    );
+    // Only a hook still present is cleared.
+    assert_eq!(
+        logged_restore(vec![hook(0x20, Purpose::SnapTap)]),
+        [
+            "gate in",
+            "read",
+            "record 0",
+            "pending true",
+            "clear 20",
+            "read",
+            "pending false",
+            "gate out",
+        ]
+    );
+}
+
+#[test]
+fn an_owned_hook_that_reappears_behind_a_clear_needs_recovery() {
+    let mut table = Table::new(vec![hook(0x20, Purpose::SnapTap)]);
+    table.on_clear = vec![hook(0x1E, Purpose::SnapTap)];
+    let restored = restore(&mut table, &[], Purpose::SnapTap, None);
+    assert_eq!(
+        restored.result,
+        Err(Unrestored::Refused(Refusal::RecoveryRequired))
+    );
+    assert_eq!(table.calls, ["read", "clear 20", "read"]);
+}
+
+fn expect_a(tracker: &mut Tracker) {
+    tracker.expect(
+        Stroke {
+            scan: 0x1E,
+            down: true,
+        },
+        0,
+    );
+}
+
+#[test]
+fn a_feed_overflow_drops_the_pending_keys_instead_of_judging_them() {
+    let (sender, mut feed) = feed();
+    let mut tracker = Tracker::default();
+    expect_a(&mut tracker);
+    for _ in 0..=FEED_CAPACITY {
+        sender.post(0x01, 0);
+    }
+    feed.drain(&mut tracker);
+    assert_eq!(tracker.pending(), 0);
+
+    // Without an overflow an unrelated packet confirms nothing.
+    let (sender, mut feed) = super::delivery::feed();
+    let mut tracker = Tracker::default();
+    expect_a(&mut tracker);
+    sender.post(0x01, 0);
+    feed.drain(&mut tracker);
+    assert_eq!(tracker.pending(), 1);
+}
+
+#[test]
+fn the_monitor_counts_device_keys_and_never_observes_a_higher_integrity_target() {
+    struct Queue(VecDeque<Message>);
+    impl Sink for Queue {
+        fn next(&mut self) -> Option<Message> {
+            self.0.pop_front()
+        }
+    }
+    struct Level(Option<u32>);
+    impl Integrity for Level {
+        fn of_window(&mut self, _window: usize) -> Option<u32> {
+            self.0
+        }
+    }
+    let a_down = |device| {
+        Queue(VecDeque::from([Message::Keyboard {
+            make_code: 0x1E,
+            flags: 0,
+            device,
+        }]))
+    };
+    let mut tracker = Tracker::default();
+    expect_a(&mut tracker);
+    // Injected input, OpenBlade's own media keys included, confirms nothing.
+    Monitor::own(Level(Some(1)), 1, a_down(false)).pump(&mut tracker);
+    assert_eq!(tracker.pending(), 1);
+    Monitor::own(Level(Some(1)), 1, a_down(true)).pump(&mut tracker);
+    assert_eq!(tracker.pending(), 0);
+
+    let observable = |level| Monitor::own(Level(level), 1, a_down(true)).can_observe(0x100);
+    assert!(!observable(Some(2)));
+    assert!(observable(Some(1)));
+    assert!(observable(Some(0)));
+    assert!(!observable(None));
+    assert!(!Monitor::own(Level(Some(1)), 1, a_down(true)).can_observe(0));
 }
