@@ -13,6 +13,7 @@
 #![allow(unsafe_code)]
 
 use std::{
+    marker::PhantomData,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::{null, null_mut},
 };
@@ -224,8 +225,12 @@ pub enum GateFault {
     Win32(u32),
 }
 
-/// Serializes global hook-table mutations across feature workers.
-pub struct MutationGate(OwnedHandle);
+/// Serializes global hook-table mutations across feature workers. Not
+/// `Send`: a mutex is released only by the thread that entered it.
+pub struct MutationGate {
+    mutex: OwnedHandle,
+    _thread_affine: PhantomData<*const ()>,
+}
 
 impl MutationGate {
     pub fn enter() -> Result<Self, GateFault> {
@@ -239,7 +244,10 @@ impl MutationGate {
         let mutex = unsafe { OwnedHandle::from_raw_handle(raw) };
         // SAFETY: Waits on the handle just opened.
         match unsafe { WaitForSingleObject(mutex.as_raw_handle(), GATE_WAIT_MS) } {
-            WAIT_OBJECT_0 => Ok(Self(mutex)),
+            WAIT_OBJECT_0 => Ok(Self {
+                mutex,
+                _thread_affine: PhantomData,
+            }),
             WAIT_ABANDONED => {
                 // SAFETY: This thread owns the abandoned mutex now.
                 unsafe { ReleaseMutex(mutex.as_raw_handle()) };
@@ -254,6 +262,6 @@ impl MutationGate {
 impl Drop for MutationGate {
     fn drop(&mut self) {
         // SAFETY: This thread owns the mutex it entered.
-        unsafe { ReleaseMutex(self.0.as_raw_handle()) };
+        unsafe { ReleaseMutex(self.mutex.as_raw_handle()) };
     }
 }
