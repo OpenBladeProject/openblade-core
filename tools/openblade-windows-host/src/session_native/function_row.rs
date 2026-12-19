@@ -110,6 +110,7 @@ pub(super) async fn run(
     stop: watch::Receiver<bool>,
     admission: Arc<Admission>,
     performance: Option<PerformancePort>,
+    driver: Option<Arc<super::input_owner::InputOwner>>,
     #[cfg(openblade_function_row_brightness)] brightness: Arc<super::display_query::BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
@@ -135,8 +136,8 @@ pub(super) async fn run(
             display,
         ),
         FilePreference::new(directory.join(PREFERENCES), record),
-        // No Razer-driver coordinator runs in this Agent yet.
-        JournalGuard::new(directory, None),
+        // The Razer-driver coordinator's flags, when this build runs it.
+        JournalGuard::new(directory, driver),
         move || super::user_environment::active_console(session),
         Arc::clone(&admission),
         record,

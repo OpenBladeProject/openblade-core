@@ -8,8 +8,19 @@
 pub(crate) mod admission;
 pub(crate) mod arguments;
 pub(crate) mod coordinator;
+pub(crate) mod device;
+#[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+pub(crate) mod host;
 pub(crate) mod preference;
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(crate) mod process;
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(crate) mod publish;
+#[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+pub(crate) mod role;
 pub(crate) mod supervisor;
 #[cfg(not(test))]
 pub(crate) mod supplier;
+#[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+pub(crate) mod system;
 pub(crate) mod worker;

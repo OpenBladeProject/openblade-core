@@ -967,3 +967,68 @@ fn a_per_mutation_admission_is_bracketed_by_progress() {
 }
 
 mod runs;
+
+/// The supervisor's rearm reads (`desktop_released`): this desktop before
+/// and after the key scan, every key up, and A/D under the focused window's
+/// layout or else this thread's.
+struct ScriptedDesktop {
+    desktop: std::cell::RefCell<std::collections::VecDeque<bool>>,
+    window_layout: usize,
+    thread_layout: usize,
+    down: Option<i32>,
+}
+
+impl Desktop for ScriptedDesktop {
+    fn foreground(&self) -> usize {
+        0x10
+    }
+    fn window_layout(&self, window: usize) -> usize {
+        assert_eq!(window, 0x10);
+        self.window_layout
+    }
+    fn thread_layout(&self) -> usize {
+        self.thread_layout
+    }
+    fn map_scan(&self, scan: u32, layout: usize) -> u32 {
+        assert_ne!(layout, 0);
+        match scan {
+            0x1E => 0x41,
+            0x20 => 0x44,
+            _ => 0,
+        }
+    }
+    fn key_state(&self, key: i32) -> i16 {
+        if self.down == Some(key) { i16::MIN } else { 0 }
+    }
+    fn receives_input(&self) -> bool {
+        self.desktop.borrow_mut().pop_front().unwrap_or(false)
+    }
+}
+
+#[test]
+fn the_rearm_reads_the_desktop_around_the_key_scan() {
+    let desktop = |reads: &[bool], window_layout, thread_layout, down| ScriptedDesktop {
+        desktop: std::cell::RefCell::new(reads.iter().copied().collect()),
+        window_layout,
+        thread_layout,
+        down,
+    };
+    assert!(desktop_released(&desktop(&[true, true], 0x409, 0, None)));
+    assert!(desktop_released(&desktop(&[true, true], 0, 0x409, None)));
+    // Another desktop reports every key up: read it again after the scan.
+    assert!(!desktop_released(&desktop(&[true, false], 0x409, 0, None)));
+    assert!(!desktop_released(&desktop(&[false, true], 0x409, 0, None)));
+    assert!(!desktop_released(&desktop(&[true, true], 0, 0, None)));
+    assert!(!desktop_released(&desktop(
+        &[true, true],
+        0x409,
+        0,
+        Some(0x44)
+    )));
+    assert!(!desktop_released(&desktop(
+        &[true, true],
+        0x409,
+        0,
+        Some(0x10)
+    )));
+}

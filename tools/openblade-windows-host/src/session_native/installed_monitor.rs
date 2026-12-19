@@ -18,14 +18,20 @@ use windows_sys::Win32::{
     System::Threading::{CreateEventW, WaitForSingleObject},
 };
 
+/// Managed `SessionAgentShutdownEndpoint.ForExecutablePath`: the session
+/// event the Agent of this image owns, which its helpers also stop on.
+pub(super) fn shutdown_event_name(image: &std::path::Path) -> String {
+    let digest = Sha256::digest(image.to_string_lossy().to_uppercase().as_bytes());
+    let hash: String = digest[..16].iter().map(|b| format!("{b:02X}")).collect();
+    format!("Local\\OpenBlade.SessionAgent.Shutdown.{hash}")
+}
+
 pub(super) fn run(
     origin: Arc<Origin>,
     mut restart: super::restart::Registration<super::restart::Windows>,
 ) -> Result<(), Failure> {
     super::verify_origin(&origin).map_err(Denied)?;
-    let digest = Sha256::digest(origin.image.to_string_lossy().to_uppercase().as_bytes());
-    let hash: String = digest[..16].iter().map(|b| format!("{b:02X}")).collect();
-    let name: Vec<u16> = format!("Local\\OpenBlade.SessionAgent.Shutdown.{hash}")
+    let name: Vec<u16> = shutdown_event_name(&origin.image)
         .encode_utf16()
         .chain([0])
         .collect();
@@ -74,6 +80,19 @@ pub(super) fn run(
         let function_key = Arc::new(super::function_key::FunctionKey::default());
         #[cfg(feature = "agent-function-row-v1")]
         let function_row = super::function_row::Admission::observing(function_key.clone());
+        // The Razer-driver coordinator's transfer flags, which the function
+        // row's journal guard and the Windows-hook SnapTap read.
+        #[cfg(any(
+            feature = "agent-function-row-v1",
+            feature = "agent-snap-tap-windows-v1"
+        ))]
+        let driver_owner: Option<Arc<super::input_owner::InputOwner>> = {
+            #[cfg(feature = "agent-snap-tap-driver-v1")]
+            let owner = Some(Arc::default());
+            #[cfg(not(feature = "agent-snap-tap-driver-v1"))]
+            let owner = None;
+            owner
+        };
         // The function row's display brightness keys step the panel through
         // the Display endpoint's manual write, which publishes it here only
         // while it holds the Display pipe.
@@ -350,6 +369,7 @@ pub(super) fn run(
                     feature_stop,
                     function_row.clone(),
                     function_row_performance.clone(),
+                    driver_owner.clone(),
                     #[cfg(openblade_function_row_brightness)]
                     brightness.clone(),
                 )
@@ -400,7 +420,7 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-snap-tap-windows-v1")]
             features.push(feature(|feature_stop| {
-                super::snap_tap::run(origin.clone(), feature_stop)
+                super::snap_tap::run(origin.clone(), feature_stop, driver_owner.clone())
             }));
             #[cfg(feature = "agent-special-keys-v1")]
             features.push(feature(|feature_stop| {

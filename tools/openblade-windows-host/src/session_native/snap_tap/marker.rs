@@ -145,7 +145,7 @@ pub(super) struct Helper {
 }
 
 /// The marker file in the per-user OpenBlade directory.
-pub(super) struct MarkerFile {
+pub(in crate::session_native) struct MarkerFile {
     path: PathBuf,
 }
 
@@ -157,7 +157,7 @@ pub(super) struct Lease {
 }
 
 impl MarkerFile {
-    pub(super) fn new(directory: &Path) -> Self {
+    pub(in crate::session_native) fn new(directory: &Path) -> Self {
         Self {
             path: directory.join(FILE),
         }
@@ -199,6 +199,20 @@ impl MarkerFile {
             path: self.path.clone(),
             marker,
         })
+    }
+
+    /// Managed `SnapTapWindowsOwnershipJournal.ReconcilePrior` as the
+    /// Razer-driver helper runs it before it may own A/D. `boot` is read
+    /// at most once.
+    #[allow(clippy::result_large_err)] // A cold, terminal refusal: boxing only moves it.
+    #[cfg_attr(not(feature = "agent-snap-tap-driver-v1"), allow(dead_code))]
+    pub(in crate::session_native) fn reconcile(
+        &self,
+        boot: impl FnOnce() -> Option<String>,
+        now: Ticks,
+    ) -> Result<(), Failure> {
+        let mut boot = Some(boot);
+        self.reconcile_prior(&mut || boot.take().and_then(|read| read()), now)
     }
 
     /// Managed `ReconcilePrior`: no marker, or one `can_discard` deletes.

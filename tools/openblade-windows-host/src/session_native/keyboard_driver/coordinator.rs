@@ -128,6 +128,7 @@ pub(crate) struct Coordinator<H: Helpers, S> {
     surroundings: S,
     process_id: u32,
     stop_timeout: Duration,
+    retire_timeout: Duration,
     /// The selection last observed and the union it requests.
     selection: Selection,
     requested: Features,
@@ -161,6 +162,7 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
             surroundings,
             process_id,
             stop_timeout,
+            retire_timeout: stop_timeout,
             selection,
             requested,
             off_generation: 0,
@@ -176,6 +178,22 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
             owner: Arc::default(),
             last: None,
         }
+    }
+
+    /// Publishes this coordinator's flags through `owner`, which the
+    /// function row and the Windows-hook SnapTap already hold.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(crate) fn owned_by(mut self, owner: Arc<InputOwner>) -> Self {
+        self.owner = owner;
+        self
+    }
+
+    /// `shutdown` waits `timeout` for the helper instead of the stop
+    /// timeout.
+    #[cfg_attr(test, allow(dead_code))]
+    pub(crate) fn retiring_within(mut self, timeout: Duration) -> Self {
+        self.retire_timeout = timeout;
+        self
     }
 
     /// The flags the function row and the Windows-hook SnapTap read.
@@ -353,13 +371,13 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
 
     /// Managed `finally`: stop the helper and publish how it ended.
     /// `failure` is a supervision failure already published. False when the
-    /// helper did not end within the stop timeout.
+    /// helper did not end within the retire timeout.
     pub(crate) fn shutdown(&mut self, failure: Option<Failure>) -> bool {
         let Some(mut child) = self.child.take() else {
             return true;
         };
         child.running.request_stop();
-        let exit = child.running.wait(self.stop_timeout);
+        let exit = child.running.wait(self.retire_timeout);
         let terminal = matching_terminal_status(
             self.surroundings.read_status(),
             child.running.id(),

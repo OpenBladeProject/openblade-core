@@ -25,10 +25,12 @@
 //!   it only when its own helper process ends abruptly; here any Agent crash,
 //!   forced end or sign-out while armed does, and the Agent has no orderly
 //!   session-end path to release it.
-//! - No Razer-driver coordinator runs in this Agent yet, so nothing gates a
-//!   launch on its transfer flags (managed `canStartChild`, `input_owner`);
-//!   the worker's driver journal guard (`driver_journal`) still refuses while
-//!   a journal of this boot may own A/D.
+//! - With `agent-snap-tap-driver-v1` the Razer-driver coordinator
+//!   (`keyboard_driver::role`) runs beside this one: each gates its launch
+//!   on the other's transfer flags (managed `canStartChild`,
+//!   `input_owner`). Without it nothing gates a launch on them, and the
+//!   worker's driver journal guard (`driver_journal`) still refuses while a
+//!   journal of this boot may own A/D.
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
@@ -55,9 +57,9 @@ use status::{Status, StatusFile};
 use worker::{HookLoop, Machine, PANICKED, Stop};
 
 mod coordinator;
-mod marker;
+pub(super) mod marker;
 mod preference;
-mod publisher;
+pub(super) mod publisher;
 pub(super) mod status;
 pub(super) mod system;
 mod worker;
@@ -77,6 +79,7 @@ const RETIRE: Duration = Duration::from_secs(6);
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
+    driver: Option<Arc<super::input_owner::InputOwner>>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
@@ -95,7 +98,31 @@ pub(super) async fn run(
         STOP_TIMEOUT,
     );
     let preference = preference::polled(directory.join(PREFERENCES));
-    serve(coordinator, preference, stop, TICK, RETIRE).await
+    let Some(driver) = driver else {
+        return serve(coordinator, preference, stop, TICK, RETIRE).await;
+    };
+    let hook = coordinator.owner();
+    let coordinator = coordinator.gated_by(Arc::clone(&driver));
+    #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+    {
+        let (windows_hook, razer_driver) = tokio::join!(
+            serve(coordinator, preference, stop.clone(), TICK, RETIRE),
+            super::keyboard_driver::role::run(
+                directory,
+                origin.session,
+                origin.image.clone(),
+                hook,
+                driver,
+                stop,
+            ),
+        );
+        windows_hook.and(razer_driver)
+    }
+    #[cfg(not(all(feature = "agent-snap-tap-driver-v1", not(test))))]
+    {
+        let _ = hook;
+        serve(coordinator, preference, stop, TICK, RETIRE).await
+    }
 }
 
 /// Stop and wake for the supervisor thread.
