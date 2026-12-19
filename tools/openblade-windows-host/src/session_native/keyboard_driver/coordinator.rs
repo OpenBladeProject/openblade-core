@@ -422,6 +422,9 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
             child.started_at,
         );
         let Some(code) = exit else {
+            // Managed's barrier, practically redundant here: the owner still
+            // has this child, which already blocks a transfer, and
+            // `shutdown` is the coordinator's last act.
             self.owner.latch_recovery();
             let timed_out = Failure::coordinator("StopChild", "WaitForExit", "StopTimedOut");
             match (failure, terminal) {

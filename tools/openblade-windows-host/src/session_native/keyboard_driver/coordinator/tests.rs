@@ -234,6 +234,8 @@ struct World {
     retiring: bool,
     /// Exit waits so far.
     waits: usize,
+    /// The running helper exits cleanly, with no status, at this exit wait.
+    exit_at_wait: Option<usize>,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -329,7 +331,11 @@ impl Running for SimRunning {
     }
 
     fn wait(&mut self, _timeout: Duration) -> Option<i32> {
-        self.world.borrow_mut().waits += 1;
+        let mut world = self.world.borrow_mut();
+        world.waits += 1;
+        if world.exit_at_wait == Some(world.waits) {
+            exit_with(&mut world, 0, "-");
+        }
         self.exit.get()
     }
 }
@@ -616,6 +622,25 @@ fn the_agent_stop_cuts_a_union_change_stop_wait_short() {
     exit_with(&mut world.borrow_mut(), 0, "-");
     assert!(coordinator.shutdown(None));
     assert!(!world.borrow().events.contains("L3/"));
+}
+
+/// A helper that ends after the cut wait, in the same pass, ended at its
+/// requested stop: its clean exit publishes Off and the next union starts.
+#[test]
+fn a_helper_ending_after_the_cut_wait_ended_at_its_stop() {
+    let (world, mut coordinator) = hung_helper();
+    {
+        let mut world = world.borrow_mut();
+        world.retiring = true;
+        world.exit_at_wait = Some(world.waits + 2);
+    }
+    coordinator.observe(of(3));
+    coordinator.step();
+    let events = world.borrow().events.clone();
+    assert!(!coordinator.latched, "{events}");
+    assert!(!events.contains("TerminalStatusUnavailable"), "{events}");
+    assert!(events.contains("P0/"), "{events}");
+    assert!(events.contains("L3/"), "{events}");
 }
 
 /// Without the Agent's stop the wait runs the whole stop timeout, and a
