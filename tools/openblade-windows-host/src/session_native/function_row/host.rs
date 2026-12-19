@@ -397,7 +397,9 @@ where
                     };
                     let retirement = hook.join();
                     if let Some(row) = row {
-                        // The retirement drained the held keys and reset.
+                        // A clean retirement holds no key: no held key, lost
+                        // release, uncertain output or unconfirmed unhook
+                        // retires a hook cleanly (`HookControl::retired_cleanly`).
                         row.complete(retirement.clean, false);
                     }
                     self.retire(retirement, now);

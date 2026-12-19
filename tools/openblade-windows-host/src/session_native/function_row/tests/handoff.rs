@@ -145,6 +145,97 @@ fn a_confirmed_ownership_change_refreshes_the_guard() {
     }
 }
 
+/// A confirmed change ends only the backoff of a refused handoff: a retired
+/// run's backoff still runs its course.
+#[test]
+fn a_confirmed_ownership_change_keeps_any_other_backoff() {
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    let (guard, mut supervisor) = announced(&rig, Ownership::Clear);
+    supervisor.step(now, false).unwrap();
+    rig.finish(Retirement {
+        clean: true,
+        error: None,
+    });
+    supervisor.step(now, false).unwrap();
+    set(&guard, Ownership::Clear, Some(true));
+    let soon = now + Duration::from_millis(10);
+    supervisor.step(soon, false).unwrap();
+    assert_eq!(rig.starts(), 1);
+    supervisor.step(now + RETRY, false).unwrap();
+    assert_eq!(rig.starts(), 2);
+}
+
+/// The Razer-driver coordinator launches between this run's guard read and
+/// its start, the worst moment for the order: the run registered before it
+/// read, so the coordinator's gate sees it and refuses, and the row never
+/// has two owners. The coordinator's side, claim before gate, is
+/// `a_launch_claims_its_keys_before_it_asks_the_gate`.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn a_driver_launch_inside_the_guard_read_never_shares_the_row() {
+    use crate::session_native::{
+        driver_journal::Features, input_owner::InputOwner,
+        keyboard_driver::coordinator::transfer_gate,
+    };
+
+    /// Reads the coordinator's claim as the journal guard does, then runs
+    /// the coordinator's launch handshake before the read returns.
+    struct Racing {
+        driver: Arc<InputOwner>,
+        rows: &'static RowHooks,
+        admitted: Arc<Mutex<Option<bool>>>,
+    }
+
+    impl Guard for Racing {
+        fn inspect(&mut self) -> Ownership {
+            let seen = if self.driver.can_transfer_function_row_ownership() {
+                Ownership::Clear
+            } else {
+                Ownership::DriverHolds
+            };
+            self.driver.launching(false, true);
+            self.driver.started();
+            let admitted = transfer_gate(
+                Features::FUNCTION_ROW,
+                &InputOwner::default(),
+                self.rows,
+                true,
+            );
+            if !admitted {
+                self.driver.retired();
+            }
+            *self.admitted.lock().unwrap() = Some(admitted);
+            seen
+        }
+    }
+
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    let admitted = Arc::new(Mutex::new(None));
+    let mut supervisor = Supervisor::new(
+        rig.hooks.clone(),
+        rig.preference.clone(),
+        Racing {
+            driver: Arc::default(),
+            rows: rig.rows,
+            admitted: Arc::clone(&admitted),
+        },
+        local as fn() -> bool,
+        Arc::clone(&rig.admission),
+        record,
+        rig.rows,
+    );
+    supervisor.step(now, false).unwrap();
+    assert_eq!(
+        rig.hooks.0.lock().unwrap().starts[0].requested_backend,
+        Some(Backend::WindowsHook)
+    );
+    assert_eq!(*admitted.lock().unwrap(), Some(false));
+}
+
 /// Every ownership change, confirmed or not, notes the next refusal again
 /// (managed `InvalidateFunctionRowBackendStatus` republishes the status).
 #[test]
