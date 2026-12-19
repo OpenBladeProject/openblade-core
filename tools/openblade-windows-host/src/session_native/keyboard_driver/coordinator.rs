@@ -445,6 +445,10 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
     /// helper did not end within the retire timeout.
     pub(crate) fn shutdown(&mut self, failure: Option<Failure>) -> bool {
         let Some(mut child) = self.child.take() else {
+            // A launch that failed between its claim and its child, such as
+            // a panic in the gate, the publication or the start, withdraws
+            // the claim here.
+            self.owner.retired();
             return true;
         };
         child.running.request_stop();
