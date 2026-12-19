@@ -206,9 +206,9 @@ public sealed class FunctionRowDriverContextNativeVectorTests
                 'F' => FunctionKeyPrimaryMode.FunctionKeys,
                 _ => FunctionKeyPrimaryMode.MultimediaKeys,
             };
-            bool ready = FunctionRowDriverContext.IsReady(On(code[1]), () => On(code[2]), Device(code[0]),
-                () => On(code[3]), () => new KeyboardDriverModeObservation(mode, 0), () => primary,
-                () => Device(code[6]));
+            bool ready = FunctionRowDriverContext.IsReady(On(code[1]), code, static c => On(c[2]), Device(code[0]),
+                static c => On(c[3]), _ => new KeyboardDriverModeObservation(mode, 0), _ => primary,
+                static c => Device(c[6]));
             text.Append(CultureInfo.InvariantCulture, $"ready {code} {Bit(ready)}\n");
         }
     }
@@ -222,19 +222,19 @@ public sealed class FunctionRowDriverContextNativeVectorTests
         foreach (string code in Product("abc", "01", "01", "01", "abcu"))
         {
             bool canRead = WindowsReactiveKeyboardSource.CanReadDriverFunctionKeyState(On(code[1]), On(code[2]),
-                Device(code[0]), () => On(code[3]), () => Device(code[4]));
+                Device(code[0]), code, static c => On(c[3]), static c => Device(c[4]));
             text.Append(CultureInfo.InvariantCulture, $"canread {code} {Bit(canRead)}\n");
         }
         foreach (string code in Product("abc", "01", "01", "01", "01"))
         {
-            bool known = WindowsReactiveKeyboardSource.IsDriverFunctionKeyKnown(On(code[1]), Device(code[0]),
-                () => On(code[2]), () => On(code[3]), () => On(code[4]));
+            bool known = WindowsReactiveKeyboardSource.IsDriverFunctionKeyKnown(On(code[1]), Device(code[0]), code,
+                static c => On(c[2]), static c => On(c[3]), static c => On(c[4]));
             text.Append(CultureInfo.InvariantCulture, $"known {code} {Bit(known)}\n");
         }
         foreach (string code in Product("abc", "01", "-01", "-01"))
         {
-            bool? state = WindowsReactiveKeyboardSource.ReadDriverFunctionKeyState(On(code[1]), Device(code[0]),
-                () => Tristate(code[2]), () => Tristate(code[3]));
+            bool? state = WindowsReactiveKeyboardSource.ReadDriverFunctionKeyState(On(code[1]), Device(code[0]), code,
+                static c => Tristate(c[2]), static c => Tristate(c[3]));
             text.Append(CultureInfo.InvariantCulture, $"fnstate {code} {Tristate(state)}\n");
         }
     }

@@ -97,17 +97,19 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
         Volatile.Read(ref options)?.ReadDriverModeObservation() ?? KeyboardDriverModeObservation.Unknown;
     internal RazerBladeInputDeviceKind DeviceKind =>
         Volatile.Read(ref options)?.ReadVerifiedInputDeviceKind() ?? default;
-    internal bool Ready => IsReady(Volatile.Read(ref source) is not null, () => Failed, expectedDevice,
-        () => Volatile.Read(ref options)?.IsBlade18DriverFunctionRowAdmitted() == true,
-        () => DriverMode, () => PrimaryMode, () => DeviceKind);
+    // Read on every stroke: static lambdas over this context allocate nothing.
+    internal bool Ready => IsReady(Volatile.Read(ref source) is not null, this, static context => context.Failed,
+        expectedDevice, static context => Volatile.Read(ref context.options)?.IsBlade18DriverFunctionRowAdmitted() == true,
+        static context => context.DriverMode, static context => context.PrimaryMode, static context => context.DeviceKind);
 
-    internal static bool IsReady(bool hasSource, Func<bool> failed, RazerBladeInputDeviceKind expectedDevice,
-        Func<bool> blade18Admitted, Func<KeyboardDriverModeObservation> driverMode,
-        Func<FunctionKeyPrimaryMode?> primaryMode, Func<RazerBladeInputDeviceKind> deviceKind) =>
-        hasSource && !failed() && (expectedDevice == RazerBladeInputDeviceKind.Rz09_0484
-            ? blade18Admitted()
-            : driverMode().AllowsFunctionRowInterception)
-        && primaryMode() is not null && deviceKind() == expectedDevice;
+    internal static bool IsReady<TState>(bool hasSource, TState state, Func<TState, bool> failed,
+        RazerBladeInputDeviceKind expectedDevice, Func<TState, bool> blade18Admitted,
+        Func<TState, KeyboardDriverModeObservation> driverMode, Func<TState, FunctionKeyPrimaryMode?> primaryMode,
+        Func<TState, RazerBladeInputDeviceKind> deviceKind) =>
+        hasSource && !failed(state) && (expectedDevice == RazerBladeInputDeviceKind.Rz09_0484
+            ? blade18Admitted(state)
+            : driverMode(state).AllowsFunctionRowInterception)
+        && primaryMode(state) is not null && deviceKind(state) == expectedDevice;
 
     public IReactiveKeyboardSource Create(ReactiveKeyboardSourceOptions value)
     {
