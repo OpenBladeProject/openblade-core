@@ -53,7 +53,7 @@ pub(crate) const BLOCKED: u8 = 2;
 /// Service answers in milliseconds; one that is hung or reconciling would hold
 /// the stop for the whole reply budget. The wait then ends as uncertain, and
 /// the request is never sent again.
-pub(super) const STOP_REPLY_GRACE: Duration = Duration::from_millis(250);
+pub(crate) const STOP_REPLY_GRACE: Duration = Duration::from_millis(250);
 /// How often a waiting exchange looks for the stop.
 const STOP_POLL: Duration = Duration::from_millis(25);
 

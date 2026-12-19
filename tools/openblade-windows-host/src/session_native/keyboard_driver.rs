@@ -19,6 +19,12 @@ pub(crate) mod preference;
 pub(crate) mod process;
 #[cfg(feature = "agent-snap-tap-driver-v1")]
 pub(crate) mod publish;
+// The function row's Service relay between the worker and the Agent.
+#[cfg(all(
+    feature = "agent-snap-tap-driver-v1",
+    feature = "agent-function-row-v1"
+))]
+pub(crate) mod relay;
 #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
 pub(crate) mod role;
 pub(crate) mod supervisor;

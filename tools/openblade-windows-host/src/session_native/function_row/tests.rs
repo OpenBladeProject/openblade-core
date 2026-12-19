@@ -1989,3 +1989,96 @@ fn the_layer_shortcuts_follow_what_this_build_performs() {
         );
     }
 }
+
+/// What the Razer-driver worker's relay forwards: the fresh status of an
+/// admitted model, with its own device, mode and offered operations.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn the_driver_relay_status_projects_the_admission_exactly() {
+    use crate::session_native::keyboard_driver::relay::wire::{DriverMode as Relayed, RowStatus};
+    let now = Instant::now();
+    let admission = Admission::default();
+    assert_eq!(admission.relay_status(now), None, "nothing known");
+    let keyboard = ("capabilities", Some(capabilities(json!(true))));
+    let usage = ("displayBrightnessHidAvailability", Some(json!(1)));
+    let with = |model: &str, driver: Value, primary: Value, extra: &[(&str, Option<Value>)]| {
+        let mut members = vec![
+            ("deviceVerified", Some(json!(true))),
+            ("firmware", Some(firmware(model))),
+            ("keyboardDriverModeActive", Some(driver)),
+            ("functionKeyPrimary", Some(primary)),
+        ];
+        members.extend_from_slice(extra);
+        snapshot(&members)
+    };
+    let status = |model: &str, driver: Value, extra: &[(&str, Option<Value>)]| {
+        with(model, driver, json!(1), extra)
+    };
+    admission.observe(
+        &status("RZ09-0581", json!(true), std::slice::from_ref(&keyboard)),
+        now + LEASE,
+    );
+    assert_eq!(
+        admission.relay_status(now),
+        Some(RowStatus {
+            device: Device::Rz09_0581,
+            primary: Some(PrimaryMode::MultimediaKeys),
+            driver_mode: Relayed::Active,
+            keyboard_brightness: true,
+            display_usage: false,
+        })
+    );
+    admission.observe(
+        &status("RZ09-0528", json!(null), std::slice::from_ref(&usage)),
+        now + LEASE,
+    );
+    let offered = admission.relay_status(now).unwrap();
+    assert_eq!(
+        (
+            offered.device,
+            offered.driver_mode,
+            offered.keyboard_brightness,
+            offered.display_usage
+        ),
+        (Device::Rz09_0528, Relayed::Unknown, false, true)
+    );
+    assert_eq!(admission.relay_status(now + LEASE), None);
+    assert!(
+        admission
+            .relay_status(now + LEASE - Duration::from_millis(1))
+            .is_some()
+    );
+    admission.observe(
+        &status("RZ09-0484", json!(true), &[keyboard, usage]),
+        now + LEASE,
+    );
+    assert_eq!(admission.relay_status(now), None);
+    admission.observe(&status("RZ09-0581", json!(true), &[]), now + LEASE);
+    assert!(admission.relay_status(now).is_some());
+    admission.invalidate();
+    assert_eq!(admission.relay_status(now), None);
+    // Each driver mode and primary mode as the Service reports it; an
+    // inactive driver is never relayed as active or unknown.
+    for (driver, relayed) in [
+        (json!(true), Relayed::Active),
+        (json!(false), Relayed::Inactive),
+        (json!(null), Relayed::Unknown),
+    ] {
+        for (primary, mode) in [
+            (json!(0), Some(PrimaryMode::FunctionKeys)),
+            (json!(1), Some(PrimaryMode::MultimediaKeys)),
+            (json!(2), None),
+        ] {
+            admission.observe(
+                &with("RZ09-0581", driver.clone(), primary.clone(), &[]),
+                now + LEASE,
+            );
+            let relay = admission.relay_status(now).unwrap();
+            assert_eq!(
+                (relay.driver_mode, relay.primary),
+                (relayed, mode),
+                "{driver} {primary}"
+            );
+        }
+    }
+}

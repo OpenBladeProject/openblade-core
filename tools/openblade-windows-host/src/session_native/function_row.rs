@@ -57,10 +57,16 @@ mod host;
 mod media;
 mod ownership;
 mod preference;
+// The Razer-driver worker's relay, which only the driver role starts.
+#[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+pub(crate) mod relay;
 mod service;
 
 #[cfg_attr(test, allow(unused_imports))]
 pub(crate) use admission::{Admission, publish_status};
+// The Service exchange and reply classification the driver relay shares.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(crate) use service::{Reply, Request, STOP_REPLY_GRACE, display_usage};
 
 /// Fn+P's destination: the performance shortcut role's queue (managed
 /// `publishPerformanceShortcut(FunctionP)`), from a build with both roles.

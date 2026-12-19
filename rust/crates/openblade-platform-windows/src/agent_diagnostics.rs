@@ -317,6 +317,70 @@ pub enum FunctionRowNotice {
         action: openblade_domain::function_row::Action,
         reason: NotApplied,
     },
+    /// The Razer-driver worker's relay to the Agent.
+    DriverRelay(DriverRelayNotice),
+}
+
+/// What the Agent's end of the Razer-driver worker's function-row relay
+/// reports. None carries a key, a request or a path.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum DriverRelayNotice {
+    /// The relay could not serve the helper, with the error kind; a panic
+    /// of its thread is `Other`.
+    Unavailable(io::ErrorKind),
+    /// A client that is not the helper's own worker was turned away.
+    PeerRefused,
+    /// This outcome left a Service submission in doubt: the relay denies
+    /// every later request of this helper generation except the display
+    /// brightness release it still owes.
+    Latched(RelayOutcome),
+    /// A connection ended. With `reset`, its worker still owed a display
+    /// brightness release, which the Agent tried to send.
+    Ended {
+        end: RelayEnd,
+        reset: Option<RelayReset>,
+    },
+    /// The relay ended with no connection open and its last worker's
+    /// display brightness release still owed, which the Agent tried to send.
+    Settled(RelayReset),
+    /// The relay's thread had not settled when its helper was dropped; it
+    /// starts no further request.
+    Retired,
+}
+
+/// Why a relay connection ended.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RelayEnd {
+    Stopped,
+    Closed,
+    Malformed,
+    StaleNonce,
+    OutOfSequence,
+}
+
+/// What one relayed Service request came to.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RelayOutcome {
+    /// The Service's `ControlOperationStatus`.
+    Answered(u8),
+    Refused,
+    NotSent,
+    Uncertain,
+    /// The relay did not send it.
+    Denied,
+}
+
+/// What came of the release the Agent owed for a lost worker.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RelayReset {
+    Released,
+    /// Certainly not submitted: still owed, and tried again at the next
+    /// settle (managed's lost release).
+    Lost(RelayOutcome),
+    /// Possibly submitted unconfirmed: never sent again.
+    Unconfirmed(RelayOutcome),
+    /// The Agent's admission did not take it: still owed.
+    NotAdmitted,
 }
 
 /// Why a function-row action did not take effect.

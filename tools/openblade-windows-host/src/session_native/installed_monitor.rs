@@ -420,7 +420,16 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-snap-tap-windows-v1")]
             features.push(feature(|feature_stop| {
-                super::snap_tap::run(origin.clone(), feature_stop, driver_owner.clone())
+                super::snap_tap::run(
+                    origin.clone(),
+                    feature_stop,
+                    driver_owner.clone(),
+                    #[cfg(all(
+                        feature = "agent-snap-tap-driver-v1",
+                        feature = "agent-function-row-v1"
+                    ))]
+                    function_row.clone(),
+                )
             }));
             #[cfg(feature = "agent-special-keys-v1")]
             features.push(feature(|feature_stop| {

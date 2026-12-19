@@ -168,9 +168,11 @@ impl run::Machine for SupervisorMachine {
 }
 
 /// Whether this worker builds a function-row context (`context::Context`
-/// over Windows parts). It does not yet: the parts need a Service authority
-/// a helper process can hold, the Fn observers and the delivery feed's
-/// caught-up mark (`docs/windows-native-agent-snap-tap.md`, driver slice 7).
+/// over Windows parts). It does not yet. Its Service requests and status go
+/// through the Agent's relay (`relay`), whose worker end has no caller yet:
+/// the context's Windows observer and pump over it, the Fn observers and the
+/// delivery feed's caught-up mark remain (`docs/windows-native-agent-snap-tap.md`,
+/// driver slice 7).
 /// Until then the Agent's coordinator launches no helper with the function
 /// row (`coordinator::transfer_gate`), so its uncertain exit never holds the
 /// row in recovery.
