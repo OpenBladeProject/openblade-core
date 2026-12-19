@@ -165,6 +165,7 @@ impl MarkerFile {
 
     /// Managed `TryAcquire`: reconcile a prior marker, then create this one.
     /// `boot` is read at most once.
+    #[allow(clippy::result_large_err)] // A cold, terminal refusal: boxing only moves it.
     pub(super) fn acquire(
         &self,
         boot: impl FnOnce() -> Option<String>,
@@ -201,6 +202,7 @@ impl MarkerFile {
     }
 
     /// Managed `ReconcilePrior`: no marker, or one `can_discard` deletes.
+    #[allow(clippy::result_large_err)] // A cold, terminal refusal: boxing only moves it.
     fn reconcile_prior(
         &self,
         boot: &mut impl FnMut() -> Option<String>,
@@ -231,6 +233,7 @@ impl MarkerFile {
 
 impl Lease {
     /// Managed `CompleteCleanly`: delete the marker only if it is unchanged.
+    #[allow(clippy::result_large_err)] // A cold, terminal refusal: boxing only moves it.
     pub(super) fn complete_cleanly(self) -> Result<(), Failure> {
         match read(&self.path) {
             Ok(Some(marker)) if marker == self.marker => fs::remove_file(&self.path)

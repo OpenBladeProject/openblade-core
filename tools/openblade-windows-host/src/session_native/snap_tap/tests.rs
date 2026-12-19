@@ -8,6 +8,8 @@ use std::{
     time::Duration,
 };
 
+use openblade_platform_windows::snap_tap::profile::PROFILES;
+
 use super::{
     marker::{FILE, Helper, Marker, MarkerFile, Unbound, can_discard},
     preference::{self, Selection},
@@ -128,9 +130,87 @@ fn every_recorded_status_is_written_byte_for_byte() {
             driver: None,
         };
         assert_eq!(status.encode(), row[4], "{row:?}");
+        // The supervisor and the coordinator read back what was written.
+        assert_eq!(Status::decode(row[4].as_bytes()), Some(status), "{row:?}");
         count += 1;
     }
     assert_eq!(count, 12);
+}
+
+#[test]
+fn only_a_status_of_this_binarys_shape_reads_back() {
+    let written = Status {
+        state: State::Failed,
+        updated_at: now(),
+        process_id: 41,
+        failure: Some(Failure::new(
+            "SnapTapWorker",
+            "Run",
+            "InputLoop",
+            "SendTimedOut",
+            true,
+        )),
+        driver: Some(Driver {
+            model: Some(PROFILES[0].product_name),
+            experimental: false,
+        }),
+    };
+    let text = written.encode();
+    assert_eq!(Status::decode(text.as_bytes()), Some(written.clone()));
+    for (from, to) in [
+        (
+            "\"exceptionType\":null",
+            "\"exceptionType\":\"IOException\"",
+        ),
+        ("\"detailsTruncated\":false", "\"detailsTruncated\":true"),
+        ("\"version\":1", "\"version\":2"),
+        ("\"backend\":\"RazerDriver\"", "\"backend\":\"Other\""),
+        (PROFILES[0].product_name, "Blade 99"),
+        ("\"processId\":41", "\"processId\":-1"),
+    ] {
+        assert!(text.contains(from), "{from}");
+        assert_eq!(
+            Status::decode(text.replace(from, to).as_bytes()),
+            None,
+            "{to}"
+        );
+    }
+    assert_eq!(Status::decode(b"null"), None);
+    assert_eq!(Status::decode(b"{}"), None);
+    assert!(text.contains("\"related\":null"));
+    assert_eq!(
+        Status::decode(
+            text.replace("\"related\":null", "\"related\":[]")
+                .as_bytes()
+        ),
+        None
+    );
+
+    // Managed's own limits: sixteen failures deep, 96-character names and
+    // an 8192-character context.
+    let chain = |depth: usize, reason: &str, context: &str| {
+        let mut failure: Option<Failure> = None;
+        for _ in 0..depth {
+            let mut next = Failure::new("SnapTapWorker", "Run", "InputLoop", "Failed", false)
+                .with_context(context.to_owned());
+            next.reason = reason.to_owned().into();
+            next.cause = failure.map(Box::new);
+            failure = Some(next);
+        }
+        Status {
+            failure,
+            ..written.clone()
+        }
+    };
+    let fits = chain(16, &"R".repeat(96), &"c".repeat(8192));
+    assert_eq!(Status::decode(fits.encode().as_bytes()), Some(fits));
+    for over in [
+        chain(17, "R", "c"),
+        chain(1, &"R".repeat(97), "c"),
+        chain(1, "R", &"c".repeat(8193)),
+    ] {
+        assert_eq!(Status::decode(over.encode().as_bytes()), None);
+    }
 }
 
 #[test]
@@ -176,6 +256,7 @@ fn every_recorded_driver_status_is_written_to_its_files_byte_for_byte() {
             [row[8], row[9], row[10]],
             "{row:?}"
         );
+        assert_eq!(Status::decode(row[8].as_bytes()), Some(status), "{row:?}");
         count += 1;
     }
     assert_eq!(count, 88);

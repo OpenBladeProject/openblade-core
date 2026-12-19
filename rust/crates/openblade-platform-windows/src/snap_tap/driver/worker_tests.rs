@@ -9,6 +9,7 @@ use super::{
     progress::{Progress, SIZE},
     protocol::{self, HookRecord, Purpose, Stroke},
     restore::{Guardian, Refusal, Unrestored, reconcile_hooks},
+    session::RecordFailed,
     transport::{Error, Fault},
 };
 use crate::snap_tap::repeat_cadence;
@@ -446,7 +447,10 @@ fn restore(
         purpose,
         confirmed,
         || Ok(()),
-        |records| remaining.push(records.len()),
+        |records| {
+            remaining.push(records.len());
+            Ok(())
+        },
         |value| pending.push(value),
     );
     Restored {
@@ -580,6 +584,34 @@ fn a_failed_read_after_a_clear_is_never_retried() {
 }
 
 #[test]
+fn a_failed_evidence_record_stops_before_its_clear() {
+    let mut table = Table::new(vec![
+        hook(0x1E, Purpose::SnapTap),
+        hook(0x20, Purpose::SnapTap),
+    ]);
+    let mut records = 0;
+    let result = reconcile_hooks(
+        &mut table,
+        &[] as &[HookRecord],
+        Purpose::SnapTap,
+        None,
+        || Ok::<(), ()>(()),
+        |_| {
+            records += 1;
+            if records == 2 {
+                Err(RecordFailed)
+            } else {
+                Ok(())
+            }
+        },
+        |_| {},
+    );
+    assert_eq!(result, Err(Unrestored::Record));
+    // The first clear ran; the second, whose record failed, did not.
+    assert_eq!(table.hooks, vec![hook(0x20, Purpose::SnapTap)]);
+}
+
+#[test]
 fn a_gate_that_cannot_be_entered_reads_nothing() {
     let mut table = Table::new(vec![hook(0x1E, Purpose::SnapTap)]);
     let result = reconcile_hooks(
@@ -588,7 +620,7 @@ fn a_gate_that_cannot_be_entered_reads_nothing() {
         Purpose::SnapTap,
         None,
         || Err::<(), ()>(()),
-        |_| {},
+        |_| Ok(()),
         |_| {},
     );
     assert_eq!(result, Err(Unrestored::Gate));
@@ -641,7 +673,10 @@ fn logged_restore(hooks: Vec<HookRecord>) -> Vec<String> {
             log.borrow_mut().push("gate in".to_owned());
             Ok::<_, ()>(Gate(log.clone()))
         },
-        |records| log.borrow_mut().push(format!("record {}", records.len())),
+        |records| {
+            log.borrow_mut().push(format!("record {}", records.len()));
+            Ok(())
+        },
         |value| log.borrow_mut().push(format!("pending {value}")),
     );
     assert_eq!(result, Ok(()));

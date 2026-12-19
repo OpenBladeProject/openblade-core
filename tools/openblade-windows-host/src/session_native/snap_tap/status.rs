@@ -14,14 +14,18 @@
 //! only the Razer-driver worker sets a context, of counts and condition
 //! names. The managed vectors' `status` rows pin the exact bytes.
 use std::{
+    borrow::Cow,
     fmt::Write as _,
     fs, io,
     path::{Path, PathBuf},
 };
 
-use openblade_platform_windows::snap_tap::{Failure as PolicyFailure, Reason, Status as Policy};
+use openblade_platform_windows::snap_tap::{
+    Failure as PolicyFailure, Reason, Status as Policy, profile::PROFILES,
+};
+use serde_json::Value;
 
-use super::time::Ticks;
+use super::time::{self, Ticks};
 use crate::session_native::driver_journal::Features;
 
 /// Managed `SnapTapRuntimeState`, numbered as it serializes.
@@ -47,7 +51,7 @@ pub(in crate::session_native) enum State {
 
 impl State {
     /// Managed `SnapTapStatusStore.IsTerminalState`.
-    pub(super) fn terminal(self) -> bool {
+    pub(in crate::session_native) fn terminal(self) -> bool {
         matches!(
             self,
             Self::Failed
@@ -75,14 +79,14 @@ impl State {
 pub(in crate::session_native) const WORKER: &str = "SnapTapWorker";
 pub(super) const COORDINATOR: &str = "SnapTapCoordinator";
 
-/// A `DiagnosticFailure`. Every text member is one of this backend's fixed
-/// names.
+/// A `DiagnosticFailure`. Every name is one of this binary's fixed names; a
+/// failure read back from a status file (`decode`) owns its copies.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::session_native) struct Failure {
-    pub(in crate::session_native) component: &'static str,
-    pub(in crate::session_native) operation: &'static str,
-    pub(in crate::session_native) stage: &'static str,
-    pub(in crate::session_native) reason: &'static str,
+    pub(in crate::session_native) component: Cow<'static, str>,
+    pub(in crate::session_native) operation: Cow<'static, str>,
+    pub(in crate::session_native) stage: Cow<'static, str>,
+    pub(in crate::session_native) reason: Cow<'static, str>,
     pub(in crate::session_native) may_have_submitted: bool,
     pub(in crate::session_native) native_error_code: Option<u32>,
     pub(in crate::session_native) cause: Option<Box<Failure>>,
@@ -100,10 +104,10 @@ impl Failure {
         may_have_submitted: bool,
     ) -> Self {
         Self {
-            component,
-            operation,
-            stage,
-            reason,
+            component: Cow::Borrowed(component),
+            operation: Cow::Borrowed(operation),
+            stage: Cow::Borrowed(stage),
+            reason: Cow::Borrowed(reason),
             may_have_submitted,
             native_error_code: None,
             cause: None,
@@ -181,27 +185,27 @@ pub(super) fn reason(reason: Reason) -> &'static str {
 
 /// A `SnapTapRuntimeStatus`.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Status {
-    pub(super) state: State,
-    pub(super) updated_at: Ticks,
-    pub(super) process_id: u32,
-    pub(super) failure: Option<Failure>,
+pub(in crate::session_native) struct Status {
+    pub(in crate::session_native) state: State,
+    pub(in crate::session_native) updated_at: Ticks,
+    pub(in crate::session_native) process_id: u32,
+    pub(in crate::session_native) failure: Option<Failure>,
     /// The `RazerDriver` backend's members; none is the `WindowsHook` backend.
-    pub(super) driver: Option<Driver>,
+    pub(in crate::session_native) driver: Option<Driver>,
 }
 
 /// A Razer-driver status's own members.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(super) struct Driver {
+pub(in crate::session_native) struct Driver {
     /// The admitted profile's product name, once admission named one.
-    pub(super) model: Option<&'static str>,
+    pub(in crate::session_native) model: Option<&'static str>,
     /// The model's driver backend is not physically validated.
-    pub(super) experimental: bool,
+    pub(in crate::session_native) experimental: bool,
 }
 
 impl Status {
     /// Equal but for the update time (managed `status with { UpdatedAt }`).
-    pub(super) fn same(&self, other: &Self) -> bool {
+    pub(in crate::session_native) fn same(&self, other: &Self) -> bool {
         self.state == other.state
             && self.process_id == other.process_id
             && self.failure == other.failure
@@ -209,7 +213,7 @@ impl Status {
     }
 
     /// The envelope managed `SnapTapStatusStore.Write` serializes.
-    pub(super) fn encode(&self) -> String {
+    pub(in crate::session_native) fn encode(&self) -> String {
         let mut text = String::with_capacity(256);
         let (model, experimental) = self
             .driver
@@ -262,10 +266,10 @@ fn encode_failure(text: &mut String, failure: Option<&Failure>) {
     let _ = write!(
         text,
         r#"{{"component":{},"operation":{},"stage":{},"reason":{},"mayHaveSubmitted":{},"exceptionType":null,"hResult":null,"nativeErrorCode":{},"cause":"#,
-        string(failure.component),
-        string(failure.operation),
-        string(failure.stage),
-        string(failure.reason),
+        string(&failure.component),
+        string(&failure.operation),
+        string(&failure.stage),
+        string(&failure.reason),
         failure.may_have_submitted,
         // Managed `int?`: a Win32 error code above `int.MaxValue` wraps.
         number(
@@ -286,9 +290,135 @@ fn encode_failure(text: &mut String, failure: Option<&Failure>) {
     );
 }
 
-/// A JSON string. The names are fixed ASCII identifiers; the escape only
-/// keeps a future name from breaking the document.
-fn string(value: &str) -> String {
+impl State {
+    /// The state a status file numbers, if it is one.
+    pub(in crate::session_native) fn number(value: i64) -> Option<Self> {
+        Some(match value {
+            0 => Self::Off,
+            1 => Self::Starting,
+            2 => Self::WaitingForRelease,
+            3 => Self::Active,
+            4 => Self::Paused,
+            5 => Self::Failed,
+            6 => Self::Armed,
+            7 => Self::Unavailable,
+            8 => Self::RecoveryRequired,
+            9 => Self::DriverMissing,
+            10 => Self::UnsupportedModel,
+            11 => Self::ManualDriverSetupRequired,
+            12 => Self::WaitingForFunctionKey,
+            _ => return None,
+        })
+    }
+}
+
+impl Status {
+    /// Reads back a status this binary wrote (managed
+    /// `KeyboardDriverStatusStore.Read` of its own worker's file). Only
+    /// `encode`'s shape reads: a member this binary always writes as null,
+    /// such as an exception type, a driver model outside the exact profiles,
+    /// or any other document reads as no status, which the readers treat as
+    /// a lost one.
+    pub(in crate::session_native) fn decode(bytes: &[u8]) -> Option<Self> {
+        let root: Value = serde_json::from_slice(bytes).ok()?;
+        let root = root.as_object()?;
+        if root.get("version")?.as_i64()? != 1 {
+            return None;
+        }
+        let status = root.get("status")?.as_object()?;
+        let driver = match status.get("backend")?.as_str()? {
+            "WindowsHook" => None,
+            "RazerDriver" => Some(Driver {
+                model: match status.get("driverModel")? {
+                    Value::Null => None,
+                    Value::String(name) => Some(
+                        PROFILES
+                            .iter()
+                            .find(|profile| profile.product_name == name)?
+                            .product_name,
+                    ),
+                    _ => return None,
+                },
+                experimental: status.get("experimentalDriver")?.as_bool()?,
+            }),
+            _ => return None,
+        };
+        Some(Self {
+            state: State::number(status.get("state")?.as_i64()?)?,
+            updated_at: time::parse_offset(status.get("updatedAt")?.as_str()?)?,
+            process_id: u32::try_from(status.get("processId")?.as_i64()?).ok()?,
+            failure: decode_failure(status.get("failure")?, 0)?,
+            driver,
+        })
+    }
+}
+
+/// Managed `DiagnosticFailure.MaximumDepth`.
+const MAXIMUM_DEPTH: usize = 16;
+/// Managed `DiagnosticFailure.MaximumTokenLength`, the longest name.
+const MAXIMUM_TOKEN_LENGTH: usize = 96;
+/// Managed `LimitDetails`' context budget (`MaximumMessageCharacters`).
+/// This binary writes fixed names and counts, far below it; a longer one is
+/// not its document.
+const MAXIMUM_CONTEXT_CHARACTERS: usize = 8192;
+
+/// One failure of `encode_failure`'s shape: `None` refuses the document,
+/// `Some(None)` is JSON null.
+fn decode_failure(value: &Value, depth: usize) -> Option<Option<Failure>> {
+    let failure = match value {
+        Value::Null => return Some(None),
+        Value::Object(failure) if depth < MAXIMUM_DEPTH => failure,
+        _ => return None,
+    };
+    let name = |member: &str| -> Option<Cow<'static, str>> {
+        let name = failure.get(member)?.as_str()?;
+        (name.len() <= MAXIMUM_TOKEN_LENGTH).then(|| Cow::Owned(name.to_owned()))
+    };
+    let null = |member: &str| failure.get(member).is_some_and(Value::is_null);
+    let integer = |member: &str| -> Option<Option<i32>> {
+        match failure.get(member)? {
+            Value::Null => Some(None),
+            value => i32::try_from(value.as_i64()?).ok().map(Some),
+        }
+    };
+    if ![
+        "exceptionType",
+        "hResult",
+        "message",
+        "stackTrace",
+        "related",
+    ]
+    .into_iter()
+    .all(null)
+        || failure.get("detailsTruncated")?.as_bool()?
+    {
+        return None;
+    }
+    Some(Some(Failure {
+        component: name("component")?,
+        operation: name("operation")?,
+        stage: name("stage")?,
+        reason: name("reason")?,
+        may_have_submitted: failure.get("mayHaveSubmitted")?.as_bool()?,
+        // The writer's `int?` of a Win32 code.
+        native_error_code: integer("nativeErrorCode")?.map(|code| code as u32),
+        cause: decode_failure(failure.get("cause")?, depth + 1)?.map(Box::new),
+        process_exit_code: integer("processExitCode")?,
+        context: match failure.get("context")? {
+            Value::Null => None,
+            Value::String(context) if context.chars().count() <= MAXIMUM_CONTEXT_CHARACTERS => {
+                Some(context.clone())
+            }
+            _ => return None,
+        },
+    }))
+}
+
+/// A JSON string as STJ writes this binary's text: fixed ASCII names and the
+/// round-trip boot identity, none of which holds a character STJ's default
+/// encoder escapes beyond these. The escape only keeps a future text from
+/// breaking the document.
+pub(in crate::session_native) fn string(value: &str) -> String {
     let mut text = String::with_capacity(value.len() + 2);
     text.push('"');
     for character in value.chars() {

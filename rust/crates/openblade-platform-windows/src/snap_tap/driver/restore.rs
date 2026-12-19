@@ -5,6 +5,7 @@
 //! release or resets the driver.
 use super::{
     protocol::{self, CLEAR_HOOK_LENGTH, HookRecord, Purpose},
+    session::RecordFailed,
     transport::{Error, Io, Transport},
 };
 
@@ -52,6 +53,10 @@ pub enum Unrestored {
     /// The mutation gate could not be entered; nothing was read.
     Gate,
     Refused(Refusal),
+    /// The evidence of the hooks still to clear could neither be written
+    /// nor removed (managed `Recorder` throws): the clear it preceded was
+    /// never submitted.
+    Record,
     /// A request failed (managed throws); a clear may have run.
     Transport(Error),
 }
@@ -69,15 +74,15 @@ impl From<Error> for Unrestored {
 /// when the journal has it, bounds which purpose records may be present.
 /// Before each clear, `record_remaining` gets the owned records still to
 /// clear without this one, so a process ended mid-cleanup stays
-/// recoverable and an in-flight clear is never replayed; `set_pending`
-/// brackets each submission.
+/// recoverable and an in-flight clear is never replayed. A recorder that
+/// fails stops before that clear. `set_pending` brackets each submission.
 pub fn reconcile_hooks<G: Guardian, Gate>(
     guardian: &mut G,
     baseline: &[impl AsRef<[u8]>],
     purpose: Purpose,
     confirmed_owned: Option<&[HookRecord]>,
     enter: impl FnOnce() -> Result<Gate, ()>,
-    mut record_remaining: impl FnMut(&[HookRecord]),
+    mut record_remaining: impl FnMut(&[HookRecord]) -> Result<(), RecordFailed>,
     mut set_pending: impl FnMut(bool),
 ) -> Result<(), Unrestored> {
     let _gate = enter().map_err(|()| Unrestored::Gate)?;
@@ -117,7 +122,7 @@ pub fn reconcile_hooks<G: Guardian, Gate>(
             continue;
         }
         remaining.retain(|record| *record != owned);
-        record_remaining(&remaining);
+        record_remaining(&remaining).map_err(|RecordFailed| Unrestored::Record)?;
         let Some(clear) = protocol::encode_clear_hook(scan, purpose) else {
             unreachable!("every purpose scan code encodes");
         };

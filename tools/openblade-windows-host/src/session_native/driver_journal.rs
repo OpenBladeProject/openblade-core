@@ -33,10 +33,10 @@ use super::{
 pub(super) const SNAP_TAP: &str = "snaptap-driver-ownership.json";
 /// The function row's own journal.
 pub(super) const FUNCTION_ROW: &str = "function-row-driver-ownership.json";
-/// Managed `MaximumLength`.
-const MAXIMUM_LENGTH: u64 = 131_072;
+/// Managed `MaximumLength`, which the owned-hook evidence shares.
+pub(super) const MAXIMUM_LENGTH: u64 = 131_072;
 /// `JsonReaderOptions.MaxDepth`'s default; the root is depth one.
-const MAXIMUM_DEPTH: usize = 64;
+pub(super) const MAXIMUM_DEPTH: usize = 64;
 /// Managed `RazerSnapTapDriverProtocol.HookRecordLength`.
 const HOOK_RECORD_LENGTH: usize = 0x124;
 /// Managed `RazerSnapTapDriverProtocol.MaximumHookEnumerationCount`.
@@ -155,14 +155,14 @@ pub(super) fn bind(name: &str, bytes: &[u8], now: Ticks) -> Result<OwnershipJour
 }
 
 /// The journal object's members in document order, duplicates kept.
-struct Members(Vec<(String, Value)>);
+pub(super) struct Members(Vec<(String, Value)>);
 
 impl Members {
     /// The member `name`. STJ converts every occurrence of a repeated member
     /// and keeps the last, so an invalid earlier one throws; refusing any
     /// repeated journal member refuses at least that much. Repeats of a
     /// member STJ skips stay admitted, as there.
-    fn get(&self, name: &str) -> Result<Option<&Value>, Unreadable> {
+    pub(super) fn get(&self, name: &str) -> Result<Option<&Value>, Unreadable> {
         let mut found = self.0.iter().filter(|(key, _)| key == name);
         match (found.next(), found.next()) {
             (_, Some(_)) => Err(Unreadable),
@@ -212,7 +212,11 @@ fn text(members: &Members, name: &str) -> Result<Option<String>, Unreadable> {
 }
 
 /// A 32-bit integer member; JSON null binds only when `nullable`.
-fn integer(members: &Members, name: &str, nullable: bool) -> Result<Option<i32>, Unreadable> {
+pub(super) fn integer(
+    members: &Members,
+    name: &str,
+    nullable: bool,
+) -> Result<Option<i32>, Unreadable> {
     match members.get(name)? {
         None => Ok(None),
         Some(Value::Null) if nullable => Ok(None),
@@ -243,10 +247,31 @@ fn hooks(members: &Members) -> Result<Option<Vec<Vec<u8>>>, Unreadable> {
     }
 }
 
+/// A byte array as STJ writes it: standard base64 with padding. Only the
+/// driver supervisor writes journals and evidence.
+#[cfg(feature = "agent-snap-tap-windows-v1")]
+pub(super) fn encode_base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let value = chunk.iter().enumerate().fold(0u32, |value, (index, byte)| {
+            value | u32::from(*byte) << (16 - 8 * index)
+        });
+        for index in 0..4 {
+            text.push(if index <= chunk.len() {
+                char::from(ALPHABET[(value >> (18 - 6 * index) & 0x3F) as usize])
+            } else {
+                '='
+            });
+        }
+    }
+    text
+}
+
 /// `System.Buffers.Text.Base64` as STJ decodes a byte array: the standard
 /// alphabet with padding, ignoring space, tab, carriage return and line feed.
 /// Unused bits must be zero.
-fn base64(text: &str) -> Option<Vec<u8>> {
+pub(super) fn base64(text: &str) -> Option<Vec<u8>> {
     let symbols: Vec<u8> = text
         .bytes()
         .filter(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
@@ -288,7 +313,7 @@ fn sextet(symbol: u8) -> Option<u8> {
 }
 
 /// The deepest nesting of objects and arrays outside strings.
-fn depth(bytes: &[u8]) -> usize {
+pub(super) fn depth(bytes: &[u8]) -> usize {
     let (mut depth, mut deepest) = (0usize, 0usize);
     let (mut string, mut escaped) = (false, false);
     for &byte in bytes {
