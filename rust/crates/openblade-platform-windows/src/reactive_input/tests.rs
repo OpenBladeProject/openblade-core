@@ -12,8 +12,8 @@ use std::{
 
 use super::{
     ABORTED, BUSY, Code, Device, Dispatcher, Environment, Event, Hid, Hub, Input, Interest, Key,
-    Listener, Names, Owner, Post, Poster, Registrar, Report, Reset, Shared, Typed, Watch, Win32,
-    Window,
+    Listener, Names, Owner, Post, Poster, Registrar, Report, Reset, Shared, Subscriber, Typed,
+    Watch, Win32, Window,
 };
 
 /// A registration owner of this test alone, as the process has one.
@@ -419,6 +419,7 @@ impl Routed {
             interest,
             classify: Box::new(classify),
             publish: Box::new(move |event| events.lock().unwrap().push(event)),
+            caught_up: None,
             known: std::collections::HashMap::new(),
         };
         let mut names = std::collections::HashMap::new();
@@ -472,6 +473,101 @@ fn a_key_of_a_named_device_is_published_with_its_scan_code_flags_and_timestamp()
             observed: 42,
         })]
     );
+}
+
+/// What one subscriber heard, the caught-up marks among its events.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Heard {
+    Key,
+    CaughtUp,
+}
+
+fn marking(heard: &Arc<Mutex<Vec<Heard>>>, caught_up: bool) -> Typed<u8> {
+    let (keys, marks) = (Arc::clone(heard), Arc::clone(heard));
+    Typed {
+        interest: Interest::KEYS,
+        classify: Box::new(classify),
+        publish: Box::new(move |_| keys.lock().unwrap().push(Heard::Key)),
+        caught_up: caught_up.then(|| {
+            Box::new(move || marks.lock().unwrap().push(Heard::CaughtUp)) as Box<dyn Fn() + Send>
+        }),
+        known: std::collections::HashMap::new(),
+    }
+}
+
+#[test]
+fn a_caught_up_mark_follows_the_packets_before_it_and_reaches_only_who_asked() {
+    let inputs = [
+        key(KEYBOARD),
+        Input::CaughtUp,
+        key(OTHER),
+        key(KEYBOARD),
+        Input::CaughtUp,
+    ];
+    for asked in [true, false] {
+        let heard = Arc::new(Mutex::new(Vec::new()));
+        let mut typed = marking(&heard, asked);
+        let mut names = std::collections::HashMap::new();
+        let mut resolve = resolve;
+        for input in inputs {
+            typed.input(
+                input,
+                &mut Names {
+                    resolve: &mut resolve,
+                    known: &mut names,
+                },
+                clock,
+            );
+        }
+        let expected: &[Heard] = if asked {
+            &[Heard::Key, Heard::CaughtUp, Heard::Key, Heard::CaughtUp]
+        } else {
+            &[Heard::Key, Heard::Key]
+        };
+        assert_eq!(*heard.lock().unwrap(), expected, "asked: {asked}");
+    }
+}
+
+#[test]
+fn the_hub_hands_its_loop_s_caught_up_mark_to_the_subscriber_that_asked() {
+    let log = Arc::new(Log::default());
+    let hub = Hub::new();
+    let heard = Arc::new(Mutex::new(Vec::new()));
+    let (keys, marks) = (Arc::clone(&heard), Arc::clone(&heard));
+    let fake = Fake {
+        inputs: vec![key(KEYBOARD), Input::CaughtUp],
+        ..Fake::new(&log)
+    };
+    let (opened_tx, opened) = channel();
+    let watch = hub
+        .subscribe(
+            Environment {
+                owner: owner(),
+                clock,
+                stop_wait: WAIT,
+            },
+            move |_| fake,
+            resolve,
+            Subscriber {
+                interest: Interest::KEYS,
+                classify: Box::new(classify),
+                publish: Box::new(move |_| keys.lock().unwrap().push(Heard::Key)),
+                caught_up: Some(Box::new(move || {
+                    marks.lock().unwrap().push(Heard::CaughtUp);
+                })),
+            },
+            move |result| {
+                let _ = opened_tx.send(result);
+            },
+        )
+        .unwrap();
+    assert_eq!(opened.recv_timeout(WAIT), Ok(Ok(())));
+    let deadline = Instant::now() + WAIT;
+    while heard.lock().unwrap().len() < 2 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(1));
+    }
+    drop(watch);
+    assert_eq!(*heard.lock().unwrap(), [Heard::Key, Heard::CaughtUp]);
 }
 
 #[test]
@@ -620,11 +716,14 @@ fn start_in(
             },
             move |_| fake,
             resolve,
-            interest,
-            classify,
-            move |event| {
-                on_event(&event);
-                let _ = events_tx.send(event);
+            Subscriber {
+                interest,
+                classify: Box::new(classify),
+                publish: Box::new(move |event| {
+                    on_event(&event);
+                    let _ = events_tx.send(event);
+                }),
+                caught_up: None,
             },
             move |result| {
                 let _ = opened_tx.send(result);
@@ -1399,6 +1498,7 @@ fn the_names_are_resolved_once_for_all_subscribers() {
             interest: Interest::KEYS,
             classify: Box::new(classify),
             publish: Box::new(move |event| sink.lock().unwrap().push(event)),
+            caught_up: None,
             known: std::collections::HashMap::new(),
         };
         assert!(
@@ -1446,6 +1546,7 @@ fn a_closing_sink_hands_a_joining_listener_back() {
         interest: Interest::KEYS,
         classify: Box::new(classify),
         publish: Box::new(|_: Event<u8>| ()),
+        caught_up: None,
         known: std::collections::HashMap::new(),
     };
     assert!(
@@ -1464,6 +1565,7 @@ fn a_device_that_changes_is_named_again_by_every_subscriber() {
         interest: Interest::KEYS,
         classify: Box::new(classify),
         publish: Box::new(move |event| sink.lock().unwrap().push(event)),
+        caught_up: None,
         known: std::collections::HashMap::new(),
     };
     assert!(
