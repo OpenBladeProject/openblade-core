@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.87.0] - 2026-12-19
+
+Stable release of 0.87.0-nightly.124. It includes every change in the nightly sections from 0.78.1-nightly.119 through 0.87.0-nightly.124 below.
+
 ## [0.87.0-nightly.124] - 2026-12-18
 
 ### Added
@@ -1406,7 +1410,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...HEAD
+[0.87.0]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...v0.87.0
 [0.87.0-nightly.124]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...v0.87.0-nightly.124
 [0.85.0-nightly.123]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...v0.85.0-nightly.123
 [0.84.2-nightly.122]: https://github.com/OpenBladeProject/openblade-core/compare/v0.83.0-nightly.121...v0.84.2-nightly.122
