@@ -417,14 +417,61 @@ Remaining:
    `RowHooks`, with the launch's claim before the gate); and the
    `OwnershipChanged` refresh of the function row's guard and notices.
 
+   Also done: the worker's Service relay (`keyboard_driver::relay`). The
+   worker talks to no Service. It sends typed function-row requests to the
+   Agent, which makes the Service calls through its own `Origin`-backed
+   authority and returns typed results, so no argument-scoped origin role
+   exists and `arguments_admitted` is unchanged:
+
+   - Topology: the worker connects to the Agent directly. The helper
+     between them holds no relay, so each end of the one channel has one
+     owner. The Agent starts a relay for each helper it launches with the
+     function row, right after the launch, and drops it with the helper.
+   - Pipe: `\\.\pipe\OpenBlade.FunctionRow.DriverRelay.v1.<agent>.<helper>`,
+     created by the Agent as its first instance under the one-SID DACL,
+     one instance at a time. The helper argument grammar is pinned by the
+     managed vectors, so no nonce rides it: the pipe name binds the helper
+     generation, and a fresh random nonce per connection rides the Agent's
+     hello and every later frame.
+   - Peers: the Agent accepts only its helper's own worker (Toolhelp
+     parent equal to the helper, started no earlier than it, same session,
+     image and user as the Agent, and the client token's session, user and
+     logon) before it writes a byte. The worker, opening at identification
+     level, accepts only the server whose process is its helper's parent,
+     started no later than the helper, with the same session, image and
+     user. Both sides hold the peer's process open for the connection.
+   - Messages, closed and at most 32 bytes: the Agent's hello, status
+     (sequenced, pushed every 500 ms, leased for 1 s by the worker) and
+     reply (`Answered(status)`, `Refused`, `NotSent`, `Uncertain`,
+     `Denied`); the worker's request names the exact device and one of
+     keyboard brightness down/up or display usage released/held down/up.
+     A request for another device or an operation the Agent's current
+     status does not offer is `Denied` unsent.
+   - Bounds: the worker's queue holds one request; a full queue answers
+     `NotSent` with nothing written. The Agent serves one request at a
+     time, and a duplicated or replayed sequence, a stale nonce or a
+     malformed frame ends the connection unanswered.
+   - Loss: a request whose reply does not arrive is `Uncertain` on the
+     worker and is never replayed; the connection is gone, so later
+     requests answer `NotSent`; the pump (below) is to latch its action
+     guard on either. On the Agent, a display brightness press
+     that may have been applied and was not released is owed: when the
+     connection ends for any reason, or the relay stops, the Agent sends
+     `Released` once under its current admission for that device. Only an
+     applied answer clears it; an unconfirmed or unadmitted reset, and a
+     worker release that was itself uncertain, stay unresolved and are
+     never sent again.
+
    Remaining, in order, before the product switch:
 
    - The context's Windows parts (`Observer`, `Pump`) for
-     `WorkerMachine::function_row`. The status and action clients need a
-     Service authority a helper or worker process can hold: the only one,
-     `WindowsInstalledServiceAuthority::from_agent`, needs the Agent's
-     `Origin`, which a process started with arguments cannot acquire.
-     That authority needs its own review under architecture rule 6.
+     `WorkerMachine::function_row`, over the relay's worker client
+     (`relay::windows::connect`, not yet called): the status observer
+     from the relay's leased status, and the action client as a port of
+     managed `FunctionRowActionExecutor` and `FunctionRowInputPump` with
+     recorded vectors. The RZ09-0484's driver-row admission also needs the
+     Service's host-managed controls, which the relay's status does not
+     carry yet.
    - The Fn observers in the worker: the shared report-4 observation
      (`function_key`) on the RZ09-0581 and RZ09-0528, and the RZ09-0484's
      `default_fn_layer::fn_source` with its collection and local-session
@@ -433,7 +480,8 @@ Remaining:
      packets can feed the delivery check (`delivery::feed`) on the one
      registration a process may hold.
    - The pump: the media actions, the RZ09-0581's display brightness keys
-     and its final native-brightness reset, through the action guard.
+     and its final native-brightness reset, through the action guard and
+     the relay.
    - Settle the row after an unclean hook run. A run that owned the row
      and retired uncleanly counts in `RowHooks` for the Agent's lifetime,
      as in managed's tracker, so a later driver selection of the row waits
