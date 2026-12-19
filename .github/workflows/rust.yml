@@ -720,6 +720,13 @@ jobs:
           # only inert copies of the test binary; nothing opens a device or
           # driver, installs a hook, registers Raw Input or starts a helper.
           $agentSnapTapDriver = @('openblade-windows-agent-candidate', 'agent-snap-tap-driver-v1')
+          # The function row beside the Razer-driver backend, which the
+          # function row's driver relay and hand-off build only with: the
+          # relay's frames, Agent endpoint and worker client over in-process
+          # streams, its pipe on a test-named instance, and the hand-off's
+          # journal and transfer tests. Nothing opens a device, driver or
+          # product pipe, or starts a helper.
+          $functionRowDriver = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-snap-tap-driver-v1')
           # The THX audio endpoint, reads, explicit writes and automatic
           # application profiles: the Audio.v2 codec, dispatcher and server,
           # admission over a scripted host, the driver API binding, the helper
@@ -1044,6 +1051,9 @@ jobs:
               ($agentSnapTapDriver + 'session_native::keyboard_driver'),
               ($agentSnapTapDriver + 'session_native::snap_tap'),
               ($agentSnapTapDriver + 'native_package'),
+              ($functionRowDriver + 'session_native::keyboard_driver'),
+              ($functionRowDriver + 'session_native::function_row'),
+              ($functionRowDriver + 'session_native::snap_tap'),
               # The THX audio endpoint's own tests, and the shared pieces it
               # rides on: the driver API trust it binds packages with, both
               # package readers and the feature lifetime.
@@ -1601,6 +1611,7 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-snap-tap-windows-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-snap-tap-windows-v1'),
               @('openblade-windows-agent-candidate', 'agent-snap-tap-driver-v1'),
+              @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-snap-tap-driver-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1,agent-snap-tap-driver-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'),
