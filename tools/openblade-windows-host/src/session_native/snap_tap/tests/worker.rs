@@ -212,11 +212,14 @@ fn ends_clean(marker: PathBuf) -> Script {
     Script::new(marker, |_, _| Ok(Some(clean())))
 }
 
-fn last(outcome: &Outcome) -> (State, Option<&'static str>, bool) {
+fn last(outcome: &Outcome) -> (State, Option<&str>, bool) {
     let status = outcome.written.last().expect("a status");
     (
         status.state,
-        status.failure.as_ref().map(|failure| failure.reason),
+        status
+            .failure
+            .as_ref()
+            .map(|failure| failure.reason.as_ref()),
         status
             .failure
             .as_ref()
@@ -545,8 +548,8 @@ fn the_lifetime_returns_its_terminal_failure_for_the_coordinator() {
     assert_eq!(
         exit.terminal
             .and_then(|status| status.failure)
-            .map(|failure| failure.reason),
-        Some("UnsupportedModel")
+            .map(|failure| failure.reason.into_owned()),
+        Some("UnsupportedModel".to_owned())
     );
 
     let exit = hook_lifetime(

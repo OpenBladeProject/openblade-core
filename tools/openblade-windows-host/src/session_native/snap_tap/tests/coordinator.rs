@@ -225,7 +225,11 @@ fn an_exit_without_a_terminal_status_reports_its_code() {
         assert_eq!(last.state, state, "{code}");
         let failure = last.failure.unwrap();
         assert_eq!(
-            (failure.component, failure.reason, failure.process_exit_code),
+            (
+                failure.component.as_ref(),
+                failure.reason.as_ref(),
+                failure.process_exit_code
+            ),
             (
                 "SnapTapCoordinator",
                 "TerminalStatusUnavailable",
@@ -519,7 +523,7 @@ fn shutdown_stops_the_worker_and_reports_how_it_ended() {
     assert!(harness.coordinator.shutdown(None));
     let failure = harness.last().failure.unwrap();
     assert_eq!(
-        (failure.reason, failure.process_exit_code),
+        (failure.reason.as_ref(), failure.process_exit_code),
         ("StopFailed", Some(FAILED))
     );
     // A failed stop retires the worker but leaves A/D in recovery.

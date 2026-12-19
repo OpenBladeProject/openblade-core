@@ -6,7 +6,7 @@ use super::*;
 /// The window another program brings to the front.
 const OTHER_WINDOW: usize = 0x200;
 
-fn reason(sim: &Sim) -> &'static str {
+fn reason(sim: &Sim) -> std::borrow::Cow<'static, str> {
     sim.failure().reason
 }
 
