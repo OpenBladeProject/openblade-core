@@ -45,7 +45,10 @@ Native paths:
   model's RzCommon endpoint admission over an injected device and package
   snapshot, the driver worker (`worker`, managed `SnapTapDriverLoop` with its
   input processor, delivery monitor and function-row context) over an
-  injected machine, clock and supervisor link, and the production snapshot
+  injected machine, clock and supervisor link, the supervisor
+  (`supervisor`, managed `SnapTapDriverSupervisor` with
+  `RazerKeyboardOwnedHookEvidence`) over an injected machine, worker
+  launcher, store, clock and status publisher, and the production snapshot
   supplier (`supplier`), which reads SetupAPI, the registry and the process
   list and binds each package through `driver_trust::package`.
 - `tools/openblade-windows-host/src/session_native/ui_preferences/input.rs`:
@@ -102,12 +105,12 @@ Native paths:
 
 ## Not part of this stage
 
-- The Razer driver backend's live parts: the supervisor and the worker
-  process that hosts the worker, journal writing and reconciliation, the
-  rule-6 rearm budget, and the function row's driver selection through the
-  one driver helper. The codec, session ordering, driver status files,
-  endpoint admission, worker and snapshot supplier are ported and tested
-  offline, but nothing calls them yet; the exact-model profiles, journal
+- The Razer driver backend's live parts: the Agent's driver coordinator,
+  the helper and worker processes and their job, signals and entry points,
+  and the function row's driver selection through the one driver helper.
+  The codec, session ordering, driver status files, endpoint admission,
+  worker, supervisor and snapshot supplier are ported and tested offline,
+  but nothing calls them yet; the exact-model profiles, journal
   reader and owner flags already serve the Windows-hook roles. See the slices
   below.
 - Physical validation of the native hook: callback and SendInput order,
@@ -182,6 +185,28 @@ The driver worker differs from managed `SnapTapDriverLoop` here:
 - Its priority processor ports managed `SnapTapPriorityCore` on its own
   instead of sharing the Windows-hook policy, whose native shape differs.
 
+The driver supervisor (`keyboard_driver::supervisor`) differs in:
+
+- It reports no `DriverMissing` (exit 5): the native admission has no
+  installer-setup inspection, so that failure is `DriverSetupRequired`'s
+  `Unavailable` (exit 3), as the worker already reports it.
+- It drops managed's stall trace (`TraceStall`, the worker-progress
+  context of a heartbeat timeout): the native Agent has no trace log, and
+  managed never decides recovery from it.
+- Its failures skip `DiagnosticFailure.LimitDetails`: every native text
+  is a fixed name or count, with nothing to redact or truncate.
+- It reads its worker's final status only in the shape this binary writes
+  (`Status::decode`); any other document is a lost status, which the
+  supervisor already handles as no status. A latch rewrite writes the
+  journal's `CreatedAt` in UTC, where managed keeps its original offset;
+  only the instant is compared.
+- Owned-hook evidence binds strictly: a record missing a member is invalid,
+  where managed binds it and then fails its validation, with the same
+  outcome.
+- A failed evidence rewrite before a clear stops reconciliation as
+  `Unrestored::Record` (managed's recorder throws), so the clear is never
+  submitted.
+
 ## Tests
 
 Run the role's tests from `tools/openblade-windows-host`:
@@ -213,6 +238,19 @@ which the Agent replays before running the worker over a scripted driver,
 desktop and supervisor. No test opens the RzCommon device, enumerates
 devices or creates the mutation gate.
 
+`snap-tap-driver-supervisor-vectors.txt`, recorded by
+`SnapTapDriverSupervisorNativeVectorTests` from the managed supervisor and
+owned-hook evidence, holds the supervisor's rows: heartbeat budgets, the
+rearm budget, backoff and wait, clean pauses and matching failures, the stop
+outcome, journal discard, retry and start rules, published failures,
+admission exit codes, journal and evidence bytes and latch, evidence
+validation and the terminated-owner read. The Agent replays them
+(`supervisor` filter), then runs whole supervisor runs over a simulated
+machine, hook table, store, clock and worker processes: crashes, aborts,
+hangs past the stop wait, unrequested exits, failed launches, a supervisor
+terminated mid-cleanup, journal write failures, changed hook ownership, an
+exhausted budget, clean pauses, explicit retry and admission failures.
+
 ## Driver slices
 
 Ported:
@@ -230,16 +268,42 @@ Ported:
    Windows device file, mutation gate and snapshot supplier, which nothing
    calls yet.
 
+4. Driver supervisor core: one run over an injected machine, worker
+   launcher, store, clock and status publisher, with the journals and owner
+   evidence in managed bytes, terminated-owner recovery, explicit retry,
+   reconciliation only after a proven worker exit, the latch before an
+   uncertain exit's cleanup, and the rule-6 rearm budget, backoff and
+   release gates, which failed launches share. An exit it did not request
+   is a failure even with code 0, and an abort is an `UnexpectedExit`
+   whose output stays uncertain until reconciled. Nothing builds it yet.
+
+   It keeps managed's topology: the Agent's coordinator starts one helper
+   process, the supervisor, which runs one worker process at a time in a
+   kill-on-close job. Rule 6 binds recovery to an identified supervisor
+   and its own worker, and the journal identifies the helper process by id
+   and creation time, so a worker thread inside the helper or the Agent
+   would lose the proof of exit that reconciliation waits for; no managed
+   or rule-6 reason calls for another shape.
+
 Remaining:
 
-4. Driver supervisor: the worker process and job, journals with owner
-   evidence, the rule-6 rearm, terminated-owner recovery and explicit retry,
-   as the single owner of the A/D and F1-F12 set.
-   It must treat two worker exits as failures. One is an exit it did not
-   request, even with code 0: with priority off, a held key and a lost
-   input desktop publish `Failed` and exit 0, as managed
-   `SnapTapDriverLoop` does, and managed `SnapTapDriverSupervisor` handles
-   any unrequested exit 0 as a failure. The other is an abort: the worker
-   aborts when a timed-out device request cannot be cancelled, so its
-   output is uncertain.
-5. The function row's driver selection through it, and the product switch.
+5. The supervisor's Windows parts: the kill-on-close job, the worker
+   launch with only its inherited signals, the heartbeat, admission, start
+   and stop events and the progress record, the parent and same-user
+   validation and the backend and pair mutexes, the real `Machine` (fresh
+   admission, an unsubscribed guardian per purpose, the mutation gate,
+   boot identity, `IsLiveSince`, released input and the console session),
+   the worker's real `Machine`, `Link` and `Publish` (its function-row
+   context and Raw Input delivery monitor included), and the helper and
+   worker entry points behind a feature both package readers refuse.
+6. The Agent's driver coordinator (managed `SnapTapProcessCoordinator` for
+   `RazerDriver` with `RazerKeyboardDriverPreferenceSource`): the
+   SnapTap and function-row union as one helper, an Off generation on any
+   union change, the admission-only latch for exits 3, 5, 6 and 7 without a
+   submission, the `retry` argument after an Off generation, the
+   ten-second stop, the helper's terminal status matched by id and start
+   time, and its `InputOwner` flags (`launching`, `started`, `retired`,
+   `latch_recovery`, `clear_recovery`), which the function-row
+   `JournalGuard` and the Windows-hook coordinator's `gated_by` already
+   read.
+7. The function row's driver selection through it, and the product switch.
