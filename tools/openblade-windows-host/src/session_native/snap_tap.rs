@@ -76,10 +76,17 @@ const RETIRE: Duration = Duration::from_secs(6);
 
 /// The installed role. The supervisor runs on its own thread and each hook
 /// lifetime on another; both end before this returns, within `RETIRE`.
+/// With the function row in the same Agent, `function_row` is its
+/// admission, which the Razer-driver helpers' relays serve from.
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
     driver: Option<Arc<super::input_owner::InputOwner>>,
+    #[cfg(all(
+        feature = "agent-snap-tap-driver-v1",
+        feature = "agent-function-row-v1"
+    ))]
+    function_row: Arc<super::function_row::Admission>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
@@ -105,6 +112,13 @@ pub(super) async fn run(
     let coordinator = coordinator.gated_by(Arc::clone(&driver));
     #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
     {
+        #[cfg(feature = "agent-function-row-v1")]
+        let relay = Some(super::function_row::relay::starter(
+            Arc::clone(&origin),
+            function_row,
+        ));
+        #[cfg(not(feature = "agent-function-row-v1"))]
+        let relay = None;
         let (windows_hook, razer_driver) = tokio::join!(
             serve(coordinator, preference, stop.clone(), TICK, RETIRE),
             super::keyboard_driver::role::run(
@@ -114,6 +128,7 @@ pub(super) async fn run(
                 hook,
                 driver,
                 stop,
+                relay,
             ),
         );
         windows_hook.and(razer_driver)
@@ -121,6 +136,11 @@ pub(super) async fn run(
     #[cfg(not(all(feature = "agent-snap-tap-driver-v1", not(test))))]
     {
         let _ = hook;
+        #[cfg(all(
+            feature = "agent-snap-tap-driver-v1",
+            feature = "agent-function-row-v1"
+        ))]
+        let _ = function_row;
         serve(coordinator, preference, stop, TICK, RETIRE).await
     }
 }

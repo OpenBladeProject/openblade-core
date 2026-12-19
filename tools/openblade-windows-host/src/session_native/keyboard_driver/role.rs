@@ -20,6 +20,10 @@
 //!   on the Agent; a helper still running then ends on the Agent's exit. A
 //!   union change's stop wait ends at the Agent's stop too
 //!   (`Surroundings::retiring`), leaving the helper to that retirement.
+//! - A helper launched with the function row gets the Agent's end of its
+//!   worker's relay (`relay`), started right after the launch and stopped
+//!   when the helper is dropped, which settles a release its lost worker
+//!   owed.
 use std::{
     io::{self, Read as _},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -58,6 +62,12 @@ const TICK: Duration = Duration::from_millis(100);
 const RETIRE_WAIT: Duration = Duration::from_secs(4);
 const RETIRE: Duration = Duration::from_secs(6);
 
+/// Starts the Agent's end of the function-row relay for the helper with
+/// this process id (`function_row::relay`), in an Agent that runs the
+/// function row. The relay serves until the returned value is dropped; a
+/// relay that could not start is recorded there and is none here.
+pub(crate) type RelayStart = Arc<dyn Fn(u32) -> Option<Box<dyn Send>> + Send + Sync>;
+
 /// The installed role: supervises the helper until `stop`.
 pub(crate) async fn run(
     directory: PathBuf,
@@ -66,12 +76,14 @@ pub(crate) async fn run(
     hook: Arc<InputOwner>,
     owner: Arc<InputOwner>,
     mut stop: watch::Receiver<bool>,
+    relay: Option<RelayStart>,
 ) -> io::Result<()> {
     let agent = std::process::id();
     let helpers = WindowsHelpers {
         image,
         agent,
         stop: Arc::new(Event::create(&stop_name(agent), true)?),
+        relay,
     };
     let retiring = Arc::new(AtomicBool::new(false));
     let surroundings = WindowsSurroundings {
@@ -164,6 +176,7 @@ struct WindowsHelpers {
     image: PathBuf,
     agent: u32,
     stop: Arc<Event>,
+    relay: Option<RelayStart>,
 }
 
 impl Helpers for WindowsHelpers {
@@ -175,9 +188,15 @@ impl Helpers for WindowsHelpers {
         let arguments = arguments::helper(self.agent, features, retry)
             .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no helper features"))?;
         let child = process::hidden(&self.image, &arguments).spawn()?;
+        let relay = self
+            .relay
+            .as_ref()
+            .filter(|_| features.intersects(Features::FUNCTION_ROW))
+            .and_then(|start| start(child.id()));
         Ok(Helper {
             child,
             stop: Arc::clone(&self.stop),
+            _relay: relay,
         })
     }
 }
@@ -185,6 +204,8 @@ impl Helpers for WindowsHelpers {
 struct Helper {
     child: Child,
     stop: Arc<Event>,
+    /// Dropped after the helper's exit was observed, or at the Agent's stop.
+    _relay: Option<Box<dyn Send>>,
 }
 
 impl Running for Helper {

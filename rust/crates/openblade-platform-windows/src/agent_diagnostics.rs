@@ -317,6 +317,44 @@ pub enum FunctionRowNotice {
         action: openblade_domain::function_row::Action,
         reason: NotApplied,
     },
+    /// The Razer-driver worker's relay to the Agent.
+    DriverRelay(DriverRelayNotice),
+}
+
+/// What the Agent's end of the Razer-driver worker's function-row relay
+/// reports. None carries a key, a request or a path.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum DriverRelayNotice {
+    /// The relay could not serve the helper, with the error kind.
+    Unavailable(io::ErrorKind),
+    /// A client that is not the helper's own worker was turned away.
+    PeerRefused,
+    /// A connection ended, and with , the Agent sent the display
+    /// brightness release its worker still owed.
+    Ended {
+        end: RelayEnd,
+        reset: Option<RelayReset>,
+    },
+}
+
+/// Why a relay connection ended.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RelayEnd {
+    Stopped,
+    Closed,
+    Malformed,
+    StaleNonce,
+    OutOfSequence,
+}
+
+/// What came of the release the Agent sent for a lost worker. Only
+/// `Released` resolves it; the others stay unresolved and are never sent
+/// again.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RelayReset {
+    Released,
+    Unconfirmed,
+    NotAdmitted,
 }
 
 /// Why a function-row action did not take effect.

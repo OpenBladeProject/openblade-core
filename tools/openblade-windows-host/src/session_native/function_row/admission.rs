@@ -361,6 +361,33 @@ impl Admission {
             && state.valid_until.is_some_and(|until| now < until)
     }
 
+    /// The latest status, while it is still admitted, as the Razer-driver
+    /// worker's relay forwards it: only for a model this role admits.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    pub(crate) fn relay_status(
+        &self,
+        now: Instant,
+    ) -> Option<crate::session_native::keyboard_driver::relay::wire::RowStatus> {
+        use crate::session_native::keyboard_driver::relay::wire::{
+            DriverMode as Relayed, RowStatus,
+        };
+        let state = self.state();
+        let status = state
+            .status
+            .filter(|_| state.valid_until.is_some_and(|until| now < until))?;
+        Some(RowStatus {
+            device: status.device?,
+            primary: status.primary,
+            driver_mode: match status.driver_mode {
+                DriverMode::Unknown => Relayed::Unknown,
+                DriverMode::Inactive => Relayed::Inactive,
+                DriverMode::Active => Relayed::Active,
+            },
+            keyboard_brightness: status.service.keyboard_brightness,
+            display_usage: status.service.display_usage,
+        })
+    }
+
     /// Whether the latest status offers the display-brightness usage, as the
     /// effects read it.
     pub(crate) fn display_usage(&self) -> Arc<AtomicBool> {

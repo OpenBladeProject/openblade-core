@@ -57,6 +57,9 @@ mod host;
 mod media;
 mod ownership;
 mod preference;
+// The Razer-driver worker's relay, which only the driver role starts.
+#[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+pub(crate) mod relay;
 mod service;
 
 #[cfg_attr(test, allow(unused_imports))]

@@ -453,6 +453,40 @@ impl Process {
         // SAFETY: an owned process handle.
         unsafe { WaitForSingleObject(self.handle.as_raw_handle(), 0) != WAIT_TIMEOUT }
     }
+
+    // This, `created` and `parent_of` serve the function row's relay.
+    #[cfg_attr(any(test, not(feature = "agent-function-row-v1")), allow(dead_code))]
+    pub(crate) fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// Its creation time as a FILETIME. The open handle keeps the id from
+    /// being reused, so this names the process for as long as it is held.
+    #[cfg_attr(any(test, not(feature = "agent-function-row-v1")), allow(dead_code))]
+    pub(crate) fn created(&self) -> Option<u64> {
+        let mut times = [FILETIME::default(); 4];
+        let [created, exited, kernel, user] = &mut times;
+        // SAFETY: an owned handle with query access and four writable
+        // FILETIMEs.
+        (unsafe { GetProcessTimes(self.handle.as_raw_handle(), created, exited, kernel, user) }
+            != 0)
+            .then(|| (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime))
+    }
+}
+
+/// A process's Toolhelp parent (managed `ReadCurrentParentId`). The id
+/// alone can name a reused process; pair it with start times.
+#[cfg_attr(any(test, not(feature = "agent-function-row-v1")), allow(dead_code))]
+pub(crate) fn parent_of(id: u32) -> Option<u32> {
+    let mut parent = None;
+    openblade_platform_windows::process_snapshot::visit_processes(|entry| {
+        if entry.th32ProcessID != id {
+            return true;
+        }
+        parent = Some(entry.th32ParentProcessID).filter(|parent| *parent != 0);
+        false
+    });
+    parent
 }
 
 /// This process's session.
