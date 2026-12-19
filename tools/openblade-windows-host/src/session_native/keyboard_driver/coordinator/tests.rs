@@ -1,0 +1,568 @@
+//! Replays `snap-tap-driver-coordinator-vectors.txt`, recorded by
+//! `SnapTapDriverCoordinatorNativeVectorTests` from the managed
+//! `SnapTapProcessCoordinator` as Program wires it for the Razer driver: the
+//! union, its Off generation, the terminal status match, the helper's
+//! arguments, and whole scripted runs, whose published statuses, launches,
+//! stop requests and transfer flags must match managed's in order.
+use std::{
+    cell::{Cell, RefCell},
+    ffi::OsString,
+    fmt::Write as _,
+    rc::Rc,
+    time::Duration,
+};
+
+use super::*;
+use crate::session_native::{
+    keyboard_driver::{arguments, preference::select},
+    ui_preferences::KeyboardBackend,
+};
+
+const VECTORS: &str =
+    include_str!("../../../../tests/data/snap-tap-driver-coordinator-vectors.txt");
+const CHILD: u32 = 123;
+const SELF: u32 = 4242;
+
+fn rows(kind: &str) -> impl Iterator<Item = Vec<&'static str>> + '_ {
+    VECTORS
+        .lines()
+        .filter(move |line| line.split(' ').next() == Some(kind))
+        .map(|line| line.split(' ').skip(1).collect())
+}
+
+fn backend(code: &str) -> Option<KeyboardBackend> {
+    match code {
+        "W" => Some(KeyboardBackend::WindowsHook),
+        "R" => Some(KeyboardBackend::RazerDriver),
+        "U" => None,
+        _ => panic!("backend {code}"),
+    }
+}
+
+fn selection(enabled: &str, snap: &str, row: &str) -> Selection {
+    Selection {
+        snap_tap_enabled: enabled == "1",
+        snap_tap_backend: backend(snap),
+        function_row_backend: backend(row),
+    }
+}
+
+fn bit(value: bool) -> char {
+    if value { '1' } else { '0' }
+}
+
+#[test]
+fn the_union_selects_as_managed() {
+    let mut count = 0;
+    for row in rows("select") {
+        let expected: i32 = row[3].parse().unwrap();
+        assert_eq!(
+            select(row[0] == "1", backend(row[1]), backend(row[2])),
+            Features(expected),
+            "{row:?}"
+        );
+        assert_eq!(
+            selection(row[0], row[1], row[2]).features(),
+            Features(expected)
+        );
+        count += 1;
+    }
+    assert_eq!(count, 18);
+}
+
+/// A selection whose union is `features`.
+fn of(features: i32) -> Selection {
+    Selection {
+        snap_tap_enabled: features & 1 != 0,
+        snap_tap_backend: Some(KeyboardBackend::RazerDriver),
+        function_row_backend: Some(if features & 2 != 0 {
+            KeyboardBackend::RazerDriver
+        } else {
+            KeyboardBackend::WindowsHook
+        }),
+    }
+}
+
+#[test]
+fn every_union_change_is_one_off_generation() {
+    let mut count = 0;
+    for row in rows("generation") {
+        let (from, to): (i32, i32) = (row[0].parse().unwrap(), row[1].parse().unwrap());
+        let mut coordinator = Coordinator::new(
+            Script::helpers(&Shared::default()),
+            Script::surroundings(&Shared::default()),
+            SELF,
+            Duration::ZERO,
+            of(from),
+        );
+        let before = coordinator.off_generation;
+        coordinator.observe(of(to));
+        let off = coordinator.off_generation - before;
+        // Managed raises false for any change, then true when the new union
+        // is not empty; the coordinator counts every false as a generation.
+        let events = match (off, coordinator.requested != Features(0)) {
+            (0, _) => "-",
+            (1, true) => "F,T",
+            (1, false) => "F",
+            _ => panic!("{row:?}"),
+        };
+        assert_eq!(events, row[2], "{row:?}");
+        assert_eq!(
+            bit(coordinator.requested != Features(0)).to_string(),
+            row[3]
+        );
+        count += 1;
+    }
+    assert_eq!(count, 16);
+}
+
+fn failure(reason: &'static str, submitted: bool) -> Failure {
+    Failure::new("SnapTapSupervisor", "Run", "Stage", reason, submitted)
+}
+
+#[test]
+fn a_terminal_status_matches_only_its_own_helper_since_its_launch() {
+    let started = Ticks(1_000_000);
+    let mut count = 0;
+    for row in rows("match") {
+        let matched = if row[0] == "-" {
+            matching_terminal_status(None, CHILD, started)
+        } else {
+            let status = Status {
+                state: State::number(row[0].parse().unwrap()).unwrap(),
+                updated_at: started.plus(row[2].parse().unwrap()),
+                process_id: if row[1] == "1" { CHILD } else { CHILD + 1 },
+                failure: (row[3] == "1").then(|| failure("R", false)),
+                driver: None,
+            };
+            matching_terminal_status(Some(status), CHILD, started)
+        };
+        assert_eq!(bit(matched.is_some()).to_string(), row[4], "{row:?}");
+        count += 1;
+    }
+    assert_eq!(count, 1 + 13 * 2 * 3 * 2);
+}
+
+#[test]
+fn the_helper_arguments_parse_as_managed() {
+    let mut count = 0;
+    for row in rows("args") {
+        let arguments: Vec<OsString> = row[0].split('^').map(OsString::from).collect();
+        let outcome = arguments::parse(&arguments).map_or_else(
+            || "-".to_owned(),
+            |parsed| {
+                format!(
+                    "{}:{}:{}:{}:{}",
+                    match parsed.mode {
+                        arguments::Mode::Input => "input",
+                        arguments::Mode::Worker => "worker",
+                    },
+                    parsed.parent,
+                    match parsed.backend {
+                        arguments::Backend::WindowsHook => "windows-hook",
+                        arguments::Backend::RazerDriver => "razer-driver",
+                    },
+                    parsed.features.0,
+                    bit(parsed.retry),
+                )
+            },
+        );
+        assert_eq!(outcome, row[1], "{}", row[0]);
+        count += 1;
+    }
+    assert_eq!(count, 31);
+}
+
+#[test]
+fn launch_arguments_round_trip_through_the_parser() {
+    for features in [Features::SNAP_TAP, Features::FUNCTION_ROW, Features::BOTH] {
+        for retry in [false, true] {
+            let helper: Vec<OsString> = arguments::helper(77, features, retry)
+                .unwrap()
+                .into_iter()
+                .map(OsString::from)
+                .collect();
+            let parsed = arguments::parse(&helper).unwrap();
+            assert_eq!(
+                (
+                    parsed.mode,
+                    parsed.parent,
+                    parsed.backend,
+                    parsed.features,
+                    parsed.retry
+                ),
+                (
+                    arguments::Mode::Input,
+                    77,
+                    arguments::Backend::RazerDriver,
+                    features,
+                    retry
+                )
+            );
+        }
+        let worker: Vec<OsString> = arguments::worker(78, features)
+            .unwrap()
+            .into_iter()
+            .map(OsString::from)
+            .collect();
+        let parsed = arguments::parse(&worker).unwrap();
+        assert_eq!(
+            (parsed.mode, parsed.parent, parsed.features),
+            (arguments::Mode::Worker, 78, features)
+        );
+    }
+    assert!(arguments::helper(77, Features(0), false).is_none());
+    assert!(arguments::worker(77, Features(4)).is_none());
+}
+
+/// The scripted world one trace runs in.
+#[derive(Default)]
+struct World {
+    events: String,
+    clock: i64,
+    row_gate: bool,
+    snap_gate: bool,
+    start_fails: bool,
+    publish_fails: bool,
+    stop_code: i32,
+    stop_terminal: String,
+    stop_hangs: bool,
+    file: Option<Status>,
+    /// The running helper's exit, shared with its handle.
+    current: Option<Rc<Cell<Option<i32>>>>,
+}
+
+type Shared = Rc<RefCell<World>>;
+
+struct Script;
+
+impl Script {
+    fn helpers(world: &Shared) -> SimHelpers {
+        SimHelpers(Rc::clone(world))
+    }
+
+    fn surroundings(world: &Shared) -> SimSurroundings {
+        SimSurroundings(Rc::clone(world))
+    }
+}
+
+struct SimHelpers(Shared);
+
+struct SimRunning {
+    world: Shared,
+    exit: Rc<Cell<Option<i32>>>,
+}
+
+fn terminal_state(code: i32) -> State {
+    match code {
+        3 => State::Unavailable,
+        4 => State::RecoveryRequired,
+        5 => State::DriverMissing,
+        6 => State::UnsupportedModel,
+        7 => State::ManualDriverSetupRequired,
+        _ => State::Failed,
+    }
+}
+
+/// Managed's scripted `Child.ExitWith`: the helper's last status, then its
+/// exit.
+fn exit_with(world: &mut World, code: i32, terminal: &str) {
+    let Some(exit) = world.current.clone() else {
+        return;
+    };
+    if exit.get().is_some() {
+        return;
+    }
+    world.clock += 1;
+    world.file = (terminal != "-").then(|| Status {
+        state: terminal_state(code),
+        updated_at: if terminal == "s" {
+            Ticks(0)
+        } else {
+            Ticks(world.clock)
+        },
+        process_id: if terminal == "p" { CHILD + 1 } else { CHILD },
+        failure: Some(failure(
+            Box::leak(format!("Exit{code}").into_boxed_str()),
+            terminal == "y",
+        )),
+        driver: Some(Driver::default()),
+    });
+    exit.set(Some(code));
+}
+
+impl Helpers for SimHelpers {
+    type Running = SimRunning;
+
+    fn start(&mut self, features: Features, retry: bool) -> std::io::Result<SimRunning> {
+        let mut world = self.0.borrow_mut();
+        let _ = write!(world.events, "L{}/{},", features.0, bit(retry));
+        if world.start_fails {
+            world.start_fails = false;
+            return Err(std::io::Error::other("scripted start failure"));
+        }
+        let exit = Rc::new(Cell::new(None));
+        world.current = Some(Rc::clone(&exit));
+        Ok(SimRunning {
+            world: Rc::clone(&self.0),
+            exit,
+        })
+    }
+}
+
+impl Running for SimRunning {
+    fn id(&self) -> u32 {
+        CHILD
+    }
+
+    fn request_stop(&mut self) {
+        let mut world = self.world.borrow_mut();
+        world.events.push_str("S,");
+        if !world.stop_hangs && Rc::ptr_eq(world.current.as_ref().unwrap(), &self.exit) {
+            let (code, terminal) = (world.stop_code, world.stop_terminal.clone());
+            exit_with(&mut world, code, &terminal);
+        }
+    }
+
+    fn wait(&mut self, _timeout: Duration) -> Option<i32> {
+        self.exit.get()
+    }
+}
+
+struct SimSurroundings(Shared);
+
+fn describe(failure: Option<&Failure>) -> String {
+    failure.map_or_else(
+        || "-".to_owned(),
+        |failure| {
+            format!(
+                "{}.{}.{}.{}.{}.{}",
+                failure.component,
+                failure.operation,
+                failure.stage,
+                failure.reason,
+                bit(failure.may_have_submitted),
+                failure
+                    .process_exit_code
+                    .map_or_else(|| "~".to_owned(), |code| code.to_string())
+            )
+        },
+    )
+}
+
+impl Surroundings for SimSurroundings {
+    fn now(&self) -> Ticks {
+        let mut world = self.0.borrow_mut();
+        world.clock += 1;
+        Ticks(world.clock)
+    }
+
+    fn publish(&mut self, status: &Status, features: Features) -> bool {
+        let mut world = self.0.borrow_mut();
+        if world.publish_fails {
+            return false;
+        }
+        // Every coordinator status carries the RazerDriver backend.
+        assert!(status.driver.is_some());
+        let process = if status.process_id == SELF {
+            "self".to_owned()
+        } else {
+            status.process_id.to_string()
+        };
+        let _ = write!(
+            world.events,
+            "P{}/{process}/{}/{},",
+            status.state as i32,
+            features.0,
+            describe(status.failure.as_ref())
+        );
+        true
+    }
+
+    fn read_status(&mut self) -> Option<Status> {
+        self.0.borrow().file.clone()
+    }
+
+    fn can_start(&mut self, features: Features) -> bool {
+        let world = self.0.borrow();
+        (!features.intersects(Features::FUNCTION_ROW) || world.row_gate)
+            && (!features.intersects(Features::SNAP_TAP) || world.snap_gate)
+    }
+}
+
+type Sim = Coordinator<SimHelpers, SimSurroundings>;
+
+fn flags(coordinator: &Sim, trace: &mut String) {
+    let owner = coordinator.owner();
+    let _ = write!(
+        trace,
+        "F{}{}{}{}",
+        bit(owner.has_child()),
+        bit(owner.can_transfer_ownership()),
+        bit(owner.can_transfer_function_row_ownership()),
+        bit(owner.function_row_recovery_required())
+    );
+}
+
+/// Runs the coordinator until it settles: a pass that changed nothing, as
+/// managed's loop then waits for the next event.
+fn settle(coordinator: &mut Sim, world: &Shared) {
+    for _ in 0..8 {
+        let before = world.borrow().events.len();
+        coordinator.step();
+        if world.borrow().events.len() == before {
+            return;
+        }
+    }
+    panic!("the coordinator did not settle");
+}
+
+fn drain(world: &Shared, trace: &mut String) {
+    trace.push_str(&std::mem::take(&mut world.borrow_mut().events));
+}
+
+fn trace(script: &str) -> String {
+    let mut actions = script.split(';');
+    let init: Vec<&str> = actions.next().unwrap().split(':').collect();
+    assert_eq!(init[0], "init");
+    let world: Shared = Rc::new(RefCell::new(World {
+        row_gate: init[4] == "1",
+        snap_gate: init[5] == "1",
+        stop_terminal: "-".to_owned(),
+        ..World::default()
+    }));
+    let mut coordinator = Coordinator::new(
+        Script::helpers(&world),
+        Script::surroundings(&world),
+        SELF,
+        STOP_TIMEOUT,
+        selection(init[1], init[2], init[3]),
+    );
+    let mut trace = String::new();
+    settle(&mut coordinator, &world);
+    drain(&world, &mut trace);
+    flags(&coordinator, &mut trace);
+    for action in actions {
+        let parts: Vec<&str> = action.split(':').collect();
+        trace.push('|');
+        match parts[0] {
+            "pref" => coordinator.observe(selection(parts[1], parts[2], parts[3])),
+            "gate" => {
+                let mut world = world.borrow_mut();
+                world.row_gate = parts[1] == "1";
+                world.snap_gate = parts[2] == "1";
+            }
+            "exit" => exit_with(&mut world.borrow_mut(), parts[1].parse().unwrap(), parts[2]),
+            "stop" => {
+                let mut world = world.borrow_mut();
+                world.stop_hangs = parts[1] == "hang";
+                if !world.stop_hangs {
+                    world.stop_code = parts[1].parse().unwrap();
+                    world.stop_terminal = parts[2].to_owned();
+                }
+            }
+            "release" => exit_with(&mut world.borrow_mut(), 0, "-"),
+            "startfail" => world.borrow_mut().start_fails = true,
+            "publishfail" => world.borrow_mut().publish_fails = true,
+            "publishok" => world.borrow_mut().publish_fails = false,
+            "cancel" => {
+                coordinator.shutdown(None);
+                drain(&world, &mut trace);
+                flags(&coordinator, &mut trace);
+                continue;
+            }
+            other => panic!("action {other}"),
+        }
+        settle(&mut coordinator, &world);
+        drain(&world, &mut trace);
+        flags(&coordinator, &mut trace);
+    }
+    trace
+}
+
+#[test]
+fn scripted_runs_match_the_managed_coordinator() {
+    let mut count = 0;
+    for row in rows("trace") {
+        assert_eq!(trace(row[0]), row[1], "{}", row[0]);
+        count += 1;
+    }
+    assert!(count >= 70, "{count}");
+}
+
+#[test]
+fn a_supervision_failure_is_the_cause_of_a_failed_stop() {
+    let world: Shared = Rc::new(RefCell::new(World {
+        row_gate: true,
+        snap_gate: true,
+        stop_code: 1,
+        stop_terminal: "-".to_owned(),
+        ..World::default()
+    }));
+    let mut coordinator = Coordinator::new(
+        Script::helpers(&world),
+        Script::surroundings(&world),
+        SELF,
+        STOP_TIMEOUT,
+        of(3),
+    );
+    coordinator.step();
+    let failure = coordinator.supervision_failed();
+    assert_eq!(failure.reason, "SupervisionFailed");
+    assert!(coordinator.shutdown(Some(failure)));
+    let mut trace = String::new();
+    drain(&world, &mut trace);
+    flags(&coordinator, &mut trace);
+    assert_eq!(
+        trace,
+        "P1/self/3/-,L3/0,P5/0/3/SnapTapCoordinator.Run.Supervision.SupervisionFailed.0.~,S,\
+         P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,F0001"
+    );
+}
+
+fn backend_number(backend: Option<KeyboardBackend>) -> i64 {
+    match backend {
+        None => 0,
+        Some(KeyboardBackend::WindowsHook) => 1,
+        Some(KeyboardBackend::RazerDriver) => 2,
+    }
+}
+
+/// The union reads the three members where managed `SpecialKeyBindingSource`
+/// does (`ui-preference-vectors.json`), and a failed read is an error the
+/// polled file keeps the last selection over.
+#[test]
+fn the_union_reads_its_preferences_where_managed_does() {
+    let mut differences = Vec::new();
+    let mut read = 0;
+    for (row, content) in crate::session_native::ui_preferences::tests::rows() {
+        let expected = (row["source"] == "read").then(|| {
+            (
+                row["snapTapEnabled"].as_bool().unwrap(),
+                row["snapTapBackend"].as_i64().unwrap(),
+                row["functionRowBackend"].as_i64().unwrap(),
+            )
+        });
+        let actual = super::super::preference::parse(content.as_deref())
+            .ok()
+            .map(|selection| {
+                (
+                    selection.snap_tap_enabled,
+                    backend_number(selection.snap_tap_backend),
+                    backend_number(selection.function_row_backend),
+                )
+            });
+        read += usize::from(expected.is_some());
+        if actual != expected {
+            differences.push(format!("{}: {expected:?}, read {actual:?}", row["case"]));
+        }
+    }
+    assert!(differences.is_empty(), "{}", differences.join("\n"));
+    assert!(read > 20, "{read}");
+    assert_eq!(
+        super::super::preference::parse(None),
+        Ok(Selection::default())
+    );
+    assert_eq!(Selection::default().features(), Features(0));
+    assert_eq!(Selection::default().idle_features(), Features::SNAP_TAP);
+}

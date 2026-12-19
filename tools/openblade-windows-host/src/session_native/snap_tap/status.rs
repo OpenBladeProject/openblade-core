@@ -121,7 +121,7 @@ impl Failure {
         Self::new(WORKER, "WindowsHook", stage, reason, submitted)
     }
 
-    pub(super) fn coordinator(
+    pub(in crate::session_native) fn coordinator(
         operation: &'static str,
         stage: &'static str,
         reason: &'static str,
@@ -148,7 +148,7 @@ impl Failure {
         self
     }
 
-    pub(super) fn with_exit_code(mut self, code: i32) -> Self {
+    pub(in crate::session_native) fn with_exit_code(mut self, code: i32) -> Self {
         self.process_exit_code = Some(code);
         self
     }
