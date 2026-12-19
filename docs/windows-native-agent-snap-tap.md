@@ -274,8 +274,13 @@ Ported:
    reconciliation only after a proven worker exit, the latch before an
    uncertain exit's cleanup, and the rule-6 rearm budget, backoff and
    release gates, which failed launches share. An exit it did not request
-   is a failure even with code 0, and an abort is an `UnexpectedExit`
-   whose output stays uncertain until reconciled. Nothing builds it yet.
+   is a failure even with code 0. An abort leaves no status, so it reads
+   as an `UnexpectedExit` that claims no submission and takes the ordinary
+   backoff rather than the five quiet seconds after a reported or observed
+   possible submission, as managed does after `RazerSnapTapNativeIo`'s
+   `FailFast`. It is still an uncertain exit: the journal latches before
+   its cleanup, and the rearm budget and the released-input and console
+   gates apply. Nothing builds it yet.
 
    It keeps managed's topology: the Agent's coordinator starts one helper
    process, the supervisor, which runs one worker process at a time in a
@@ -295,15 +300,26 @@ Remaining:
    boot identity, `IsLiveSince`, released input and the console session),
    the worker's real `Machine`, `Link` and `Publish` (its function-row
    context and Raw Input delivery monitor included), and the helper and
-   worker entry points behind a feature both package readers refuse.
+   worker entry points behind a feature both package readers refuse. They
+   owe the core these obligations:
+   - one supervisor per session and user at a time, under the backend and
+     pair mutexes, before it reads any journal;
+   - a guardian whose transport re-checks the endpoint's admission before
+     every write, as managed binds `admission.IsCurrent(endpoint)`;
+   - `Machine::all_released` as `worker::all_released`, the input-desktop
+     test read before and after the key scan included;
+   - `Workers::launch` passing the worker the features the Agent
+     requested before admission, as managed does, so the worker's own
+     preference check can refuse a changed selection.
 6. The Agent's driver coordinator (managed `SnapTapProcessCoordinator` for
    `RazerDriver` with `RazerKeyboardDriverPreferenceSource`): the
    SnapTap and function-row union as one helper, an Off generation on any
    union change, the admission-only latch for exits 3, 5, 6 and 7 without a
    submission, the `retry` argument after an Off generation, the
    ten-second stop, the helper's terminal status matched by id and start
-   time, and its `InputOwner` flags (`launching`, `started`, `retired`,
-   `latch_recovery`, `clear_recovery`), which the function-row
-   `JournalGuard` and the Windows-hook coordinator's `gated_by` already
-   read.
+   time (it keys every decision on that published terminal status, never
+   on the exit code alone), and its `InputOwner` flags (`launching`,
+   `started`, `retired`, `latch_recovery`, `clear_recovery`), which the
+   function-row `JournalGuard` and the Windows-hook coordinator's
+   `gated_by` already read.
 7. The function row's driver selection through it, and the product switch.
