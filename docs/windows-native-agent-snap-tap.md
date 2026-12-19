@@ -457,8 +457,8 @@ Remaining:
      malformed frame ends the connection unanswered.
    - Loss: a request whose write fails or whose reply does not arrive is
      `Uncertain` on the worker and is never replayed; the connection is
-     gone, so later requests answer `NotSent`; the pump (below) is to latch
-     its action guard on either. On the Agent, a display brightness press
+     gone, so later requests answer `NotSent`; the pump (below) latches its
+     action guard on either. On the Agent, a display brightness press
      that may have been applied and was not released is owed: when the
      connection ends for any reason, the Agent sends `Released` under its
      current admission for that device, and once more if it is still owed
@@ -489,32 +489,88 @@ Remaining:
      outlives that is retired and starts no further exchange; one already
      running still ends within its own budgets.
 
+   The worker's function row (`keyboard_driver::row`), which
+   `WorkerMachine::function_row` now builds in a build with the function
+   row, composes managed `FunctionRowDriverContext`'s parts for
+   `context::Context`:
+
+   - Pump: managed `FunctionRowInputPump` (`row::queue`: sixteen edges, a
+     repeat dropped when full, a press refused, a release making room or
+     collapsing the queue into a reset, a reset preferred over any edge,
+     and a close whose final reset replaces whatever was queued) on its
+     own thread (`row::pump`), so the input loop never waits on the relay
+     or `SendInput`. Each edge and reset runs through the action guard. Its
+     stop closes the queue and waits `STOP_STEP_BOUND`; a thread still
+     running keeps its relay handle for the final release.
+   - Actions: managed `FunctionRowActionExecutor` (`row::actions`) over the
+     platform crate's `Executor`, the one port of its decisions the
+     Windows hook's worker runs too, with the hook's reply classification
+     (`service::keyboard_brightness`, `service::display_usage`,
+     `media::outcome`) and the relay outcome mapping the Agent's endpoint
+     shares (`relay::reply`). The media keys, Project and Print Screen are
+     injected here; the keyboard brightness steps and the RZ09-0581's
+     display-brightness usage go through the relay. Any effect that does
+     not count as done fails the edge after the executor's own recovery,
+     so the guard latches on `Uncertain`, `Denied`, `NotSent`, `Refused`, a
+     Service answer the edge does not accept and refused input. Nothing is
+     replayed: a release the relay may have written is never sent again,
+     and one it did not send stays owed. What the run leaves, the hook's
+     `Recovery::ReleaseLost` (a native usage whose release was not applied)
+     and `Recovery::OutputUncertain` (a press, release or key sequence that
+     may have been submitted unconfirmed) after the final reset keeps the
+     context's stop from completing and is appended to its stop failure
+     (`; ReleaseLost`, `; OutputUncertain`).
+   - Observer (`row::observer`): the relay's leased status, read only
+     while its lease holds and only when it names the context's own
+     device; the verified device itself is read unfiltered so the worker
+     sees a change. A relay that ended other than by the context's own
+     stop faults the observation. The pump performs the injected keys and
+     what that status serves (`effects::performable`, `effects::served`).
+     On the RZ09-0581 and RZ09-0528 Fn is the shared report-4 observation
+     (`function_key`, decoded by `special_keys::fn_report`) from one
+     subscription of the process's Raw Input sink that names only that
+     device's internal keyboard; it starts released. A second subscription
+     of the same sink feeds the delivery check every real keyboard's
+     packets with the sink's caught-up mark after them
+     (`reactive_input::watch_keyboards_caught_up`, managed
+     `ObserveKeyboardInputCaughtUp`: after each dispatched message with no
+     Raw Input left queued), so the worker keeps the process's one
+     registration. Either subscription ending or failing to open ends the
+     Fn source. The observer's stop leaves the sink on its own thread
+     within the step's bound.
+
+   Deviations from managed in the worker's function row:
+
+   - The worker has no WMI route: a display brightness press the Service
+     blocks does nothing, as a WMI controller that changes nothing would,
+     and the run goes on. Managed steps the panel through WMI with the
+     Tray OSD.
+   - The executor never resends a release that may have been submitted,
+     and neutralizes a refresh of a held press that may have been applied,
+     as the Windows hook's does; managed retries neither way.
+   - The keyboard and display brightness keys are performable only while
+     the leased status says the Service takes them; managed sends every
+     request and lets the Service refuse it.
+   - Failures carry the relay's outcome as the inner type
+     (`RelayUncertain`, `RelayDenied`, `RelayNotSent`, `RelayRefused`,
+     `NotApplied`, `InputRefused`, `InputPartial`) under managed's
+     `InvalidOperationException`, not a .NET exception type.
+   - Fn is reset only by the sink's own resets (a failed packet, a device
+     change, a session change); the relay's status does not reset it.
+   - A keyboard packet whose device name cannot be read is not fed to the
+     delivery check; managed counts any packet with a device handle.
+
    Remaining, in order, before the product switch:
 
-   - The context's Windows parts (`Observer`, `Pump`) for
-     `WorkerMachine::function_row`, over the relay's worker client
-     (`relay::windows::connect`, not yet called): the status observer
-     from the relay's leased status, and the action client as a port of
-     managed `FunctionRowActionExecutor` and `FunctionRowInputPump` with
-     recorded vectors. Its executor carries the hook's
-     `Recovery::ReleaseLost` for a release the relay did not apply; the
-     Agent's settle notices record only the Agent's own retries. The RZ09-0484's driver-row admission also needs the
-     Service's host-managed controls, which the relay's status does not
-     carry yet.
-   - The Fn observers in the worker: the shared report-4 observation
-     (`function_key`) on the RZ09-0581 and RZ09-0528, and the RZ09-0484's
-     `default_fn_layer::fn_source` with its collection and local-session
-     admission.
-   - A caught-up mark on the shared Raw Input hub, so the observer's
-     packets can feed the delivery check (`delivery::feed`) on the one
-     registration a process may hold.
-   - The pump: the media actions, the RZ09-0581's display brightness keys
-     and its final native-brightness reset, through the action guard and
-     the relay.
-   - Settle the row after an unclean hook run. A run that owned the row
-     and retired uncleanly counts in `RowHooks` for the Agent's lifetime,
-     as in managed's tracker, so a later driver selection of the row waits
-     until the Agent restarts. Release it on reviewed evidence or record it
-     as a known limit.
+   - The RZ09-0484's driver row: its admission needs `FunctionKeyPrimary`
+     among the Service's host-managed controls, which the relay's status
+     does not carry, and its Fn needs `default_fn_layer::fn_source` with
+     its collection and local-session admission. Until both are ported its
+     context reads no Fn and is never ready.
+   - Settling the row after an unclean hook run stays a known limit: a run
+     that owned the row and retired uncleanly counts in `RowHooks` for the
+     Agent's lifetime, as in managed's tracker, so a later driver
+     selection of the row waits until the Agent restarts. No reviewed
+     evidence shows that run's outstanding release was resolved.
    - Then `ROW_CONTEXT` turns true, and the function row is admitted in
      both package readers with the rest of `agent-snap-tap-driver-v1`.
