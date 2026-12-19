@@ -69,6 +69,11 @@ pub(crate) fn requested(arguments: &[OsString]) -> bool {
 
 /// Runs the selected mode to its exit code.
 pub(crate) fn entry(arguments: &[OsString]) -> i32 {
+    // As the THX helper: no DLL this process loads comes from its
+    // directory or the current one.
+    if !process::restrict_dll_search() {
+        return FAILED;
+    }
     let Some(parsed) = arguments::parse(arguments.get(1..).unwrap_or_default()) else {
         return REFUSED;
     };
@@ -84,13 +89,22 @@ pub(crate) fn entry(arguments: &[OsString]) -> i32 {
 /// the owner's exit.
 struct Signals {
     stop: Event,
-    shutdown: Event,
+    /// The Agent's own event, opened and never created: the native Agent
+    /// takes an existing one for another Agent of the session, so a helper
+    /// that created it would keep the next Agent from starting. Without it
+    /// the owner's exit still stops this process.
+    shutdown: Option<Event>,
     parent: Process,
 }
 
 impl Signals {
     fn should_stop(&self) -> bool {
-        self.stop.wait(0) || self.shutdown.wait(0) || self.parent.exited()
+        self.stop.wait(0)
+            || self
+                .shutdown
+                .as_ref()
+                .is_some_and(|shutdown| shutdown.wait(0))
+            || self.parent.exited()
     }
 }
 
@@ -114,10 +128,10 @@ fn run(arguments: Arguments) -> io::Result<i32> {
     let image = std::env::current_exe()?;
     let signals = Signals {
         stop: Event::open(&stop_name(arguments.parent))?,
-        shutdown: Event::create(
+        shutdown: Event::open(
             &crate::session_native::installed_monitor::shutdown_event_name(&image),
-            true,
-        )?,
+        )
+        .ok(),
         parent,
     };
     let session = process::own_session().ok_or_else(|| io::Error::other("no session"))?;
@@ -245,6 +259,7 @@ fn run_supervisor(
         image,
         arguments: worker_arguments,
         signals: None,
+        escaped: false,
     };
     let mut store = Directory::new(directory.to_path_buf());
     let mut host = WindowsHost {
@@ -377,6 +392,11 @@ struct WindowsWorkers {
     image: PathBuf,
     arguments: Vec<String>,
     signals: Option<WorkerSignals>,
+    /// A child started outside the job was not seen to end. It would pass
+    /// the next worker's start gate, so every later launch fails, as a
+    /// launch the core cannot complete; the child still stops on this
+    /// supervisor's stop or exit.
+    escaped: bool,
 }
 
 fn unavailable(error: &io::Error) -> Unavailable {
@@ -418,14 +438,21 @@ impl run::Workers for WindowsWorkers {
     }
 
     fn launch(&mut self) -> Result<WindowsWorker, Unavailable> {
+        if self.escaped {
+            return Err(Unavailable { native_error: None });
+        }
         let signals = self.signals().ok_or(Unavailable { native_error: None })?;
-        process::launch_contained(
+        match process::launch_contained(
             process::hidden(&self.image, &self.arguments),
             &signals.job,
             Job::assign,
-        )
-        .map(|child| WindowsWorker { child })
-        .map_err(|error| unavailable(&error))
+        ) {
+            Ok(child) => Ok(WindowsWorker { child }),
+            Err(failed) => {
+                self.escaped |= failed.escaped;
+                Err(unavailable(&failed.error))
+            }
+        }
     }
 
     fn reset(&mut self) {

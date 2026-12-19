@@ -130,7 +130,9 @@ fn a_child_that_could_not_be_contained_is_ended() {
         Err(io::Error::from_raw_os_error(5))
     })
     .unwrap_err();
-    assert_eq!(error.raw_os_error(), Some(5));
+    assert_eq!(error.error.raw_os_error(), Some(5));
+    // Seen to end, so later launches stay allowed.
+    assert!(!error.escaped);
     let process = started.unwrap();
     assert!(process.exited(), "an uncontained child kept running");
 }
@@ -153,7 +155,11 @@ fn events_signal_across_processes_and_heartbeats_are_consumed() {
     heartbeat.set();
     assert!(heartbeat.wait(0));
     assert!(!heartbeat.wait(0), "an auto-reset heartbeat is consumed");
-    assert!(Event::open(&unique("Missing")).is_err());
+    // Opening never creates: the helper opens the Agent's shutdown event,
+    // whose existence the native Agent reads as another Agent.
+    let missing = unique("Missing");
+    assert!(Event::open(&missing).is_err());
+    assert!(Event::open(&missing).is_err());
 }
 
 #[test]
@@ -291,6 +297,22 @@ fn a_live_owner_is_one_running_since_before_its_record() {
     let _ = child.wait();
     // Its handle keeps the exited process readable: it is not live.
     assert!(!is_live_since(id, crate::session_native::time::now()));
+}
+
+#[test]
+fn a_process_that_cannot_be_ruled_out_reads_as_live() {
+    let not_after = Ticks(638_000_000_000_000_000);
+    let created = u64::try_from(not_after.0 - 504_911_232_000_000_000).unwrap();
+    // Lacking access to it proves nothing (managed reads access denied as
+    // live); any other open failure means no such process.
+    assert!(live_since(Observed::Unopened(Some(5)), not_after));
+    assert!(!live_since(Observed::Unopened(Some(87)), not_after));
+    assert!(!live_since(Observed::Unopened(None), not_after));
+    assert!(live_since(Observed::Unreadable, not_after));
+    assert!(!live_since(Observed::Exited, not_after));
+    assert!(!live_since(Observed::InvalidId, not_after));
+    assert!(live_since(Observed::Running(created), not_after));
+    assert!(!live_since(Observed::Running(created + 1), not_after));
 }
 
 #[test]

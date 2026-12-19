@@ -43,6 +43,7 @@ use windows_sys::Win32::{
             JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
             SetInformationJobObject,
         },
+        LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories},
         Memory::{
             CreateFileMappingW, FILE_MAP_READ, FILE_MAP_WRITE, MEMORY_MAPPED_VIEW_ADDRESS,
             MapViewOfFile, OpenFileMappingW, PAGE_READWRITE, UnmapViewOfFile,
@@ -213,6 +214,22 @@ pub(crate) fn hidden(image: &Path, arguments: &[String]) -> Command {
     command
 }
 
+/// Restricts this process's DLL search to System32, as the THX helper does.
+pub(crate) fn restrict_dll_search() -> bool {
+    // SAFETY: a process-wide loader setting with a defined flag.
+    unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != 0 }
+}
+
+/// A launch that failed.
+#[derive(Debug)]
+pub(crate) struct LaunchFailed {
+    pub(crate) error: io::Error,
+    /// The child started outside the job and was not seen to end. It waits
+    /// on the same start gate as the next worker, so no later worker of
+    /// this job may be started.
+    pub(crate) escaped: bool,
+}
+
 /// One launch in `job` (managed `StartWorker`'s attempt): a child that
 /// `assign` could not put in the job is killed and waited for before the
 /// error returns.
@@ -220,12 +237,16 @@ pub(crate) fn launch_contained(
     mut command: Command,
     job: &Job,
     assign: impl FnOnce(&Job, &Child) -> io::Result<()>,
-) -> io::Result<Child> {
-    let mut child = command.spawn()?;
+) -> Result<Child, LaunchFailed> {
+    let mut child = command.spawn().map_err(|error| LaunchFailed {
+        error,
+        escaped: false,
+    })?;
     if let Err(error) = assign(job, &child) {
+        // Its exit is the proof: a failed kill of an exited child is fine.
         let _ = child.kill();
-        let _ = wait_child(&mut child, UNCONTAINED_WAIT);
-        return Err(error);
+        let escaped = wait_child(&mut child, UNCONTAINED_WAIT).is_none();
+        return Err(LaunchFailed { error, escaped });
     }
     Ok(child)
 }
@@ -470,31 +491,62 @@ impl Parent for Process {
 /// later than `not_after`. A process that cannot be opened for lack of
 /// access, or whose times cannot be read, cannot be ruled out.
 pub(crate) fn is_live_since(id: i32, not_after: Ticks) -> bool {
+    live_since(observe(id), not_after)
+}
+
+/// What `is_live_since` could read of a process.
+#[derive(Clone, Copy, Debug)]
+pub(crate) enum Observed {
+    /// No process can have this id.
+    InvalidId,
+    /// It could not be opened, with this Win32 error.
+    Unopened(Option<i32>),
+    /// Its exit code or times could not be read.
+    Unreadable,
+    Exited,
+    /// Running, created at this FILETIME.
+    Running(u64),
+}
+
+/// Managed `IsLiveSince`'s decision.
+pub(crate) fn live_since(observed: Observed, not_after: Ticks) -> bool {
+    match observed {
+        Observed::InvalidId | Observed::Exited => false,
+        Observed::Unopened(error) => error == Some(ERROR_ACCESS_DENIED as i32),
+        Observed::Unreadable => true,
+        Observed::Running(created) => {
+            Ticks::from_filetime(created).is_none_or(|created| created <= not_after)
+        }
+    }
+}
+
+fn observe(id: i32) -> Observed {
     let Ok(id) = u32::try_from(id) else {
-        return false;
+        return Observed::InvalidId;
     };
     // SAFETY: no handle inheritance; query access only.
     let raw = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id) };
     let process = match owned(raw) {
         Ok(process) => process,
-        Err(error) => return error.raw_os_error() == Some(ERROR_ACCESS_DENIED as i32),
+        Err(error) => return Observed::Unopened(error.raw_os_error()),
     };
     let mut code = 0u32;
     // SAFETY: an owned handle and a writable slot.
     if unsafe { GetExitCodeProcess(process.as_raw_handle(), &mut code) } == 0 {
-        return true;
+        return Observed::Unreadable;
     }
     if code != STILL_ACTIVE {
-        return false;
+        return Observed::Exited;
     }
     let mut times = [FILETIME::default(); 4];
     let [created, exited, kernel, user] = &mut times;
     // SAFETY: an owned handle and four writable FILETIMEs.
     if unsafe { GetProcessTimes(process.as_raw_handle(), created, exited, kernel, user) } == 0 {
-        return true;
+        return Observed::Unreadable;
     }
-    let created = (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime);
-    Ticks::from_filetime(created).is_none_or(|created| created <= not_after)
+    Observed::Running(
+        (u64::from(times[0].dwHighDateTime) << 32) | u64::from(times[0].dwLowDateTime),
+    )
 }
 
 /// A named mutex this thread owns; released and closed on drop.
