@@ -429,7 +429,9 @@ Remaining:
      function row, right after the launch, and drops it with the helper.
    - Pipe: `\\.\pipe\OpenBlade.FunctionRow.DriverRelay.v1.<agent>.<helper>`,
      created by the Agent as its first instance under the one-SID DACL,
-     one instance at a time. The helper argument grammar is pinned by the
+     one instance at a time, inside the relay thread's own runtime. A
+     relay that cannot start, or whose thread panics, records
+     `Unavailable`. The helper argument grammar is pinned by the
      managed vectors, so no nonce rides it: the pipe name binds the helper
      generation, and a fresh random nonce per connection rides the Agent's
      hello and every later frame.
@@ -439,7 +441,9 @@ Remaining:
      logon) before it writes a byte. The worker, opening at identification
      level, accepts only the server whose process is its helper's parent,
      started no later than the helper, with the same session, image and
-     user. Both sides hold the peer's process open for the connection.
+     user. The Agent holds its helper's process open for the relay's life,
+     and the worker its Agent's for the connection's; the worker is
+     checked against the helper by start time instead.
    - Messages, closed and at most 32 bytes: the Agent's hello, status
      (sequenced, pushed every 500 ms, leased for 1 s by the worker) and
      reply (`Answered(status)`, `Refused`, `NotSent`, `Uncertain`,
@@ -451,16 +455,33 @@ Remaining:
      `NotSent` with nothing written. The Agent serves one request at a
      time, and a duplicated or replayed sequence, a stale nonce or a
      malformed frame ends the connection unanswered.
-   - Loss: a request whose reply does not arrive is `Uncertain` on the
-     worker and is never replayed; the connection is gone, so later
-     requests answer `NotSent`; the pump (below) is to latch its action
-     guard on either. On the Agent, a display brightness press
+   - Loss: a request whose write fails or whose reply does not arrive is
+     `Uncertain` on the worker and is never replayed; the connection is
+     gone, so later requests answer `NotSent`; the pump (below) is to latch
+     its action guard on either. On the Agent, a display brightness press
      that may have been applied and was not released is owed: when the
      connection ends for any reason, or the relay stops, the Agent sends
-     `Released` once under its current admission for that device. Only an
-     applied answer clears it; an unconfirmed or unadmitted reset, and a
-     worker release that was itself uncertain, stay unresolved and are
-     never sent again.
+     `Released` under its current admission for that device. The release
+     classification is the Windows hook's (`service::display_usage`), as
+     managed's executor: an applied release clears the debt; one the
+     Service blocked, one never sent, and one the admission does not take
+     stay owed and are tried again at the next settle; one that may have
+     been submitted is never sent again. A stop ends a connection even
+     while a write waits on a worker that stopped reading.
+   - Ambiguity latch: an outcome that leaves a submission in doubt (no
+     verified reply, a refusal, or a display brightness answer the hook
+     counts as possibly submitted) latches the Agent's endpoint and is
+     recorded. From then on it denies every request, on this and every
+     later connection of the helper generation, except the release it
+     still owes, which is managed's neutralization after a press in doubt.
+     Nothing clears it within the helper generation, including a worker
+     the helper restarts; only the next helper, which the coordinator
+     launches under its own launch and recovery rules, gets a new
+     endpoint.
+   - Retirement: dropping the helper's relay waits until its endpoint has
+     settled, bounded by one exchange's connect budget and stop grace
+     (3.25 s). A relay thread that outlives that is retired and starts no
+     further request, so a late release cannot follow the next helper.
 
    Remaining, in order, before the product switch:
 
