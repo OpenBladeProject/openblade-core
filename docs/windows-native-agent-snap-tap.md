@@ -460,8 +460,10 @@ Remaining:
      gone, so later requests answer `NotSent`; the pump (below) is to latch
      its action guard on either. On the Agent, a display brightness press
      that may have been applied and was not released is owed: when the
-     connection ends for any reason, or the relay stops, the Agent sends
-     `Released` under its current admission for that device. The release
+     connection ends for any reason, the Agent sends `Released` under its
+     current admission for that device, and once more if it is still owed
+     when the relay ends with no connection open, as at a stop between
+     workers or a failed accept. The release
      classification is the Windows hook's (`service::display_usage`), as
      managed's executor: an applied release clears the debt; one the
      Service blocked, one never sent, and one the admission does not take
@@ -477,11 +479,15 @@ Remaining:
      Nothing clears it within the helper generation, including a worker
      the helper restarts; only the next helper, which the coordinator
      launches under its own launch and recovery rules, gets a new
-     endpoint.
-   - Retirement: dropping the helper's relay waits until its endpoint has
-     settled, bounded by one exchange's connect budget and stop grace
-     (3.25 s). A relay thread that outlives that is retired and starts no
-     further request, so a late release cannot follow the next helper.
+     endpoint. The latch is recorded when it is set.
+   - Stop and retirement: after a stop, the relay's port withdraws every
+     request not yet written except a release, and lets one exchange run:
+     the one in flight, or else the settle's release. A later send is
+     `NotSent`, so the debt stays owed and is recorded. Dropping the
+     helper's relay waits for its thread up to one such exchange's connect
+     budget and stop grace and a second more (3.25 s). A thread that
+     outlives that is retired and starts no further exchange; one already
+     running still ends within its own budgets.
 
    Remaining, in order, before the product switch:
 
@@ -490,7 +496,9 @@ Remaining:
      (`relay::windows::connect`, not yet called): the status observer
      from the relay's leased status, and the action client as a port of
      managed `FunctionRowActionExecutor` and `FunctionRowInputPump` with
-     recorded vectors. The RZ09-0484's driver-row admission also needs the
+     recorded vectors. Its executor carries the hook's
+     `Recovery::ReleaseLost` for a release the relay did not apply; the
+     Agent's settle notices record only the Agent's own retries. The RZ09-0484's driver-row admission also needs the
      Service's host-managed controls, which the relay's status does not
      carry yet.
    - The Fn observers in the worker: the shared report-4 observation
