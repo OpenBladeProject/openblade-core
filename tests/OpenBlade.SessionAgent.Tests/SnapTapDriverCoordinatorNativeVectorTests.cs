@@ -242,11 +242,21 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
         yield return "init:1:R:W:1:1;publishfail;exit:1:n;publishok;pref:0:R:W";
         yield return "init:1:R:R:1:1;cancel";
         yield return "init:1:R:R:1:1;stop:1:y;cancel";
+        // A clean exit whose status may have submitted does not confirm the cleanup.
+        yield return "init:1:R:R:1:1;stop:0:y;cancel";
         yield return "init:1:R:R:1:1;stop:3:n;cancel";
         yield return "init:1:R:R:1:1;stop:1:-;cancel";
         yield return "init:1:R:W:1:1;stop:hang;cancel";
         yield return "init:1:R:W:1:1;stop:hang;pref:0:R:W;cancel";
         yield return "init:0:R:W:1:1;cancel";
+        // The function row's union changes: each stops the running helper and
+        // announces its exit before the next union starts.
+        yield return "init:0:W:R:1:1;pref:1:R:R;pref:1:R:W;pref:0:W:W;pref:0:W:R";
+        yield return "init:0:W:R:0:1;pref:1:R:R;gate:1:1;pref:0:W:R";
+        yield return "init:1:R:R:1:1;stop:0:y;pref:1:R:W;stop:0:-;pref:0:W:R";
+        yield return "init:1:R:R:1:1;stop:hang;pref:0:W:R;release;pref:1:R:R";
+        yield return "init:0:W:R:1:1;stop:1:n;pref:1:R:R;pref:0:W:R;pref:0:W:W";
+        yield return "init:0:W:R:1:1;exit:0:-;pref:0:W:W;pref:0:W:R;cancel";
     }
 
     private sealed class Run
@@ -319,6 +329,8 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
                     snapBackend, rowBackend);
                 return driverPublicationFeatures != KeyboardDriverFeatures.None;
             });
+        // Program's OwnershipChanged subscribers refresh the function-row guard and status.
+        keyboardDriver.OwnershipChanged += cleanupConfirmed => run.Events.Enqueue(cleanupConfirmed ? "O1" : "O0");
         using var cancel = new CancellationTokenSource();
         Task running = keyboardDriver.RunAsync(cancel.Token);
         var trace = new StringBuilder();

@@ -3,7 +3,8 @@
 //! `SnapTapProcessCoordinator` as Program wires it for the Razer driver: the
 //! union, its Off generation, the terminal status match, the helper's
 //! arguments, and whole scripted runs, whose published statuses, launches,
-//! stop requests and transfer flags must match managed's in order.
+//! stop requests, ownership changes and transfer flags must match managed's
+//! in order.
 use std::{
     cell::{Cell, RefCell},
     ffi::OsString,
@@ -236,6 +237,9 @@ struct World {
     waits: usize,
     /// The running helper exits cleanly, with no status, at this exit wait.
     exit_at_wait: Option<usize>,
+    /// The coordinator's flags, which each announced change must already
+    /// show.
+    owner: Option<Arc<InputOwner>>,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -400,12 +404,41 @@ impl Surroundings for SimSurroundings {
             && (!features.intersects(Features::SNAP_TAP) || world.snap_gate)
     }
 
+    fn ownership_changed(&mut self, cleanup_confirmed: bool) {
+        let mut world = self.0.borrow_mut();
+        if let Some(owner) = &world.owner {
+            // A change is announced once the flags show it, so the guard the
+            // function row refreshes reads a started helper's keys as held
+            // and an exited one's as released.
+            let running = world
+                .current
+                .as_ref()
+                .is_some_and(|exit| exit.get().is_none());
+            assert_eq!(owner.has_child(), running, "announced before the flags");
+        }
+        let _ = write!(world.events, "O{},", bit(cleanup_confirmed));
+    }
+
     fn retiring(&self) -> bool {
         self.0.borrow().retiring
     }
 }
 
 type Sim = Coordinator<SimHelpers, SimSurroundings>;
+
+/// A coordinator in `world`, whose announcements are checked against its
+/// flags.
+fn sim(world: &Shared, selection: Selection) -> Sim {
+    let coordinator = Coordinator::new(
+        Script::helpers(world),
+        Script::surroundings(world),
+        SELF,
+        STOP_TIMEOUT,
+        selection,
+    );
+    world.borrow_mut().owner = Some(coordinator.owner());
+    coordinator
+}
 
 fn flags(coordinator: &Sim, trace: &mut String) {
     let owner = coordinator.owner();
@@ -446,13 +479,7 @@ fn trace(script: &str) -> String {
         stop_terminal: "-".to_owned(),
         ..World::default()
     }));
-    let mut coordinator = Coordinator::new(
-        Script::helpers(&world),
-        Script::surroundings(&world),
-        SELF,
-        STOP_TIMEOUT,
-        selection(init[1], init[2], init[3]),
-    );
+    let mut coordinator = sim(&world, selection(init[1], init[2], init[3]));
     let mut trace = String::new();
     settle(&mut coordinator, &world);
     drain(&world, &mut trace);
@@ -502,7 +529,142 @@ fn scripted_runs_match_the_managed_coordinator() {
         assert_eq!(trace(row[0]), row[1], "{}", row[0]);
         count += 1;
     }
-    assert!(count >= 70, "{count}");
+    assert!(count >= 84, "{count}");
+}
+
+/// While the gate is asked the launch has claimed its keys, and a refusal
+/// withdraws the claim: a function-row hook run that registers before it
+/// reads the flags sees one side or the other.
+#[test]
+fn a_launch_claims_its_keys_before_it_asks_the_gate() {
+    struct Claim {
+        owner: Option<std::sync::Arc<InputOwner>>,
+        seen: Vec<(bool, bool)>,
+        open: bool,
+    }
+    struct Gate(Rc<RefCell<Claim>>);
+    impl Surroundings for Gate {
+        fn now(&self) -> Ticks {
+            Ticks(1)
+        }
+        fn publish(&mut self, _status: &Status, _features: Features) -> bool {
+            true
+        }
+        fn read_status(&mut self) -> Option<Status> {
+            None
+        }
+        fn can_start(&mut self, _features: Features) -> bool {
+            let mut claim = self.0.borrow_mut();
+            let owner = claim.owner.clone().unwrap();
+            claim.seen.push((
+                owner.has_child(),
+                owner.can_transfer_function_row_ownership(),
+            ));
+            claim.open
+        }
+        fn ownership_changed(&mut self, _cleanup_confirmed: bool) {}
+        fn retiring(&self) -> bool {
+            false
+        }
+    }
+    let world: Shared = Rc::new(RefCell::new(World {
+        stop_terminal: "-".to_owned(),
+        ..World::default()
+    }));
+    let claim = Rc::new(RefCell::new(Claim {
+        owner: None,
+        seen: Vec::new(),
+        open: false,
+    }));
+    let mut coordinator = Coordinator::new(
+        Script::helpers(&world),
+        Gate(Rc::clone(&claim)),
+        SELF,
+        STOP_TIMEOUT,
+        of(2),
+    );
+    let owner = coordinator.owner.clone();
+    claim.borrow_mut().owner = Some(std::sync::Arc::clone(&owner));
+    assert!(coordinator.step());
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_function_row_ownership());
+    claim.borrow_mut().open = true;
+    assert!(!coordinator.step());
+    assert!(!owner.can_transfer_function_row_ownership());
+    assert_eq!(claim.borrow().seen, [(true, false), (true, false)]);
+}
+
+/// A panic between the launch's claim and its child, here in the gate, fails
+/// the supervision: the shutdown that follows withdraws the claim, so no key
+/// stays held for a helper that never started.
+#[test]
+fn a_failed_supervision_before_the_start_withdraws_the_claim() {
+    struct Panics;
+    impl Surroundings for Panics {
+        fn now(&self) -> Ticks {
+            Ticks(1)
+        }
+        fn publish(&mut self, _status: &Status, _features: Features) -> bool {
+            true
+        }
+        fn read_status(&mut self) -> Option<Status> {
+            None
+        }
+        fn can_start(&mut self, _features: Features) -> bool {
+            panic!("scripted gate failure")
+        }
+        fn ownership_changed(&mut self, _cleanup_confirmed: bool) {}
+        fn retiring(&self) -> bool {
+            false
+        }
+    }
+    let world = Shared::default();
+    let mut coordinator =
+        Coordinator::new(Script::helpers(&world), Panics, SELF, STOP_TIMEOUT, of(3));
+    let owner = coordinator.owner();
+    let pass = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| coordinator.step()));
+    assert!(pass.is_err());
+    // The launch had claimed its keys.
+    assert!(owner.has_child());
+    let failure = coordinator.supervision_failed();
+    assert!(coordinator.shutdown(Some(failure)));
+    assert!(!owner.has_child());
+    assert!(owner.can_transfer_ownership());
+    assert!(owner.can_transfer_function_row_ownership());
+    assert!(!world.borrow().events.contains('L'));
+}
+
+/// Program's driver `canStartChild`: each key waits for its own other owner.
+#[test]
+fn the_transfer_gate_waits_for_each_key_s_other_owner() {
+    use crate::session_native::input_owner::RowHooks;
+    let hook = InputOwner::default();
+    let rows = RowHooks::new();
+    for features in [Features::SNAP_TAP, Features::FUNCTION_ROW, Features::BOTH] {
+        assert!(transfer_gate(features, &hook, &rows, true), "{features:?}");
+    }
+    // A Windows function-row run that may own the row holds only the row.
+    let run = rows.begin();
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
+    run.confirm_active();
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    run.complete(false, false);
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    let rows = RowHooks::new();
+    let run = rows.begin();
+    run.complete(true, false);
+    assert!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    // Without a worker context the row is never taken.
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, false));
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, false));
+    // The Windows-hook SnapTap holds only A/D.
+    hook.launching(true, false);
+    hook.started();
+    assert!(!transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
+    assert!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
 }
 
 #[test]
@@ -514,13 +676,7 @@ fn a_supervision_failure_is_the_cause_of_a_failed_stop() {
         stop_terminal: "-".to_owned(),
         ..World::default()
     }));
-    let mut coordinator = Coordinator::new(
-        Script::helpers(&world),
-        Script::surroundings(&world),
-        SELF,
-        STOP_TIMEOUT,
-        of(3),
-    );
+    let mut coordinator = sim(&world, of(3));
     coordinator.step();
     let failure = coordinator.supervision_failed();
     assert_eq!(failure.reason, "SupervisionFailed");
@@ -530,8 +686,8 @@ fn a_supervision_failure_is_the_cause_of_a_failed_stop() {
     flags(&coordinator, &mut trace);
     assert_eq!(
         trace,
-        "P1/self/3/-,L3/0,P5/0/3/SnapTapCoordinator.Run.Supervision.SupervisionFailed.0.~,S,\
-         P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,F0001"
+        "P1/self/3/-,L3/0,O0,P5/0/3/SnapTapCoordinator.Run.Supervision.SupervisionFailed.0.~,S,\
+         P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,O0,F0001"
     );
 }
 
@@ -591,13 +747,7 @@ fn hung_helper() -> (Shared, Sim) {
         stop_terminal: "-".to_owned(),
         ..World::default()
     }));
-    let mut coordinator = Coordinator::new(
-        Script::helpers(&world),
-        Script::surroundings(&world),
-        SELF,
-        STOP_TIMEOUT,
-        of(1),
-    );
+    let mut coordinator = sim(&world, of(1));
     coordinator.step();
     assert!(world.borrow().events.contains("L1/0,"));
     (world, coordinator)

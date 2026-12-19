@@ -898,3 +898,25 @@ fn scheduled_reinstalls_wait_for_room_in_the_window() {
         assert_eq!(reinstalls.schedule(at(4 * minute)), at(4 * minute));
     }
 }
+
+/// The function row's handoff to the Razer driver frees the row on a clean
+/// retirement and assumes no key is still held, so every recovery that may
+/// leave a key held or its output uncertain keeps the run from retiring
+/// cleanly.
+#[test]
+fn a_recovery_that_may_leave_a_key_held_blocks_a_clean_retirement() {
+    let clean = Shared::default();
+    clean.finish();
+    assert!(clean.handoff_ready.load(SeqCst));
+    for reason in [
+        Recovery::KeysHeld,
+        Recovery::ReleaseLost,
+        Recovery::OutputUncertain,
+        Recovery::UnhookUnconfirmed,
+    ] {
+        let shared = Shared::default();
+        shared.flag(reason);
+        shared.finish();
+        assert!(!shared.handoff_ready.load(SeqCst), "{reason:?}");
+    }
+}

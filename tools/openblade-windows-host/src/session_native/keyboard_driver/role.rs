@@ -7,11 +7,14 @@
 //! - The helper is started hidden with the exact helper arguments and stops
 //!   on the stop event this Agent sets for it, or on this Agent's exit.
 //! - A launch waits for the Windows-hook SnapTap to transfer A/D
-//!   (`hook.can_transfer_ownership`). A function-row launch waits until the
-//!   function row can hand its keys over: that transfer is the function
-//!   row's driver selection, driver slice 7 in
-//!   `docs/windows-native-agent-snap-tap.md`, so a driver function-row
-//!   selection publishes `WaitingForRelease` meanwhile.
+//!   (`hook.can_transfer_ownership`) and for the function row's Windows
+//!   hook to retire every run that may own the row (`WINDOWS_ROW_HOOKS`).
+//!   The worker of this image builds no function-row context yet
+//!   (`system::ROW_CONTEXT`), so a function-row launch still publishes
+//!   `WaitingForRelease`; the rest of driver slice 7 in
+//!   `docs/windows-native-agent-snap-tap.md` lifts that.
+//! - Every ownership change of the helper is announced through the owner's
+//!   flags, which the function row reads to refresh its guard.
 //! - At the Agent's stop the helper gets `RETIRE_WAIT` to end, not the full
 //!   stop timeout, so the role retires before the installed relaunch gives up
 //!   on the Agent; a helper still running then ends on the Agent's exit. A
@@ -35,14 +38,15 @@ use tokio::sync::{oneshot, watch};
 
 use super::{
     arguments,
-    coordinator::{Coordinator, Helpers, Running, STOP_TIMEOUT, Surroundings},
+    coordinator::{Coordinator, Helpers, Running, STOP_TIMEOUT, Surroundings, transfer_gate},
     preference::{self, Selection},
     process::{self, Event, stop_name},
+    system::ROW_CONTEXT,
 };
 use crate::session_native::{
     driver_journal::Features,
     feature_lifetime::stopped,
-    input_owner::InputOwner,
+    input_owner::{InputOwner, WINDOWS_ROW_HOOKS},
     snap_tap::status::{DriverStatusFiles, Status},
     time::{self, Ticks},
     ui_preferences::{MAXIMUM_BYTES, PolledPreference},
@@ -73,6 +77,7 @@ pub(crate) async fn run(
     let surroundings = WindowsSurroundings {
         files: DriverStatusFiles::new(&directory, session),
         hook,
+        owner: Arc::clone(&owner),
         retiring: Arc::clone(&retiring),
     };
     let mut preference = preference::polled(directory.join(PREFERENCES));
@@ -198,7 +203,10 @@ impl Running for Helper {
 
 struct WindowsSurroundings {
     files: DriverStatusFiles,
+    /// The Windows-hook SnapTap's flags.
     hook: Arc<InputOwner>,
+    /// This coordinator's own flags, which announce its ownership changes.
+    owner: Arc<InputOwner>,
     retiring: Arc<AtomicBool>,
 }
 
@@ -231,8 +239,11 @@ impl Surroundings for WindowsSurroundings {
     }
 
     fn can_start(&mut self, features: Features) -> bool {
-        // Driver slice 7 hands the function row's keys over to the driver.
-        !features.intersects(Features::FUNCTION_ROW) && self.hook.can_transfer_ownership()
+        transfer_gate(features, &self.hook, &WINDOWS_ROW_HOOKS, ROW_CONTEXT)
+    }
+
+    fn ownership_changed(&mut self, cleanup_confirmed: bool) {
+        self.owner.ownership_changed(cleanup_confirmed);
     }
 
     fn retiring(&self) -> bool {

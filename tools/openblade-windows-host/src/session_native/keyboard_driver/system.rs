@@ -167,9 +167,16 @@ impl run::Machine for SupervisorMachine {
     }
 }
 
-/// No function-row context runs in this worker yet: the Agent launches no
-/// helper with the function row until driver slice 7 hands it the row's
-/// keys (`docs/windows-native-agent-snap-tap.md`).
+/// Whether this worker builds a function-row context (`context::Context`
+/// over Windows parts). It does not yet: the parts need a Service authority
+/// a helper process can hold, the Fn observers and the delivery feed's
+/// caught-up mark (`docs/windows-native-agent-snap-tap.md`, driver slice 7).
+/// Until then the Agent's coordinator launches no helper with the function
+/// row (`coordinator::transfer_gate`), so its uncertain exit never holds the
+/// row in recovery.
+pub(crate) const ROW_CONTEXT: bool = false;
+
+/// No function-row context runs in this worker yet (`ROW_CONTEXT`).
 pub(crate) enum NoRow {}
 
 impl FunctionRow for NoRow {

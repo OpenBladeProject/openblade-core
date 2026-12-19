@@ -351,8 +351,14 @@ managed:
 The native guard (`function_row/ownership.rs`) follows managed
 `WindowsFunctionRowOwnershipGuard`. A Razer-driver coordinator's flags come
 first: while its worker holds the row, or its uncertain exit left the row in
-recovery, the hook waits (managed `CanTransferFunctionRowOwnership`). No
-driver coordinator is built yet. Then the shared reader reads
+recovery, the hook waits (managed `CanTransferFunctionRowOwnership`); the
+coordinator is built with `agent-snap-tap-driver-v1`. A run that may own
+the row registers in `RowHooks` before it reads those flags, and counts
+until it retired cleanly, so the coordinator never takes a row the hook
+holds; the coordinator's ownership changes end the backoff of an ownership
+refusal and note the next refusal again
+([SnapTap](windows-native-agent-snap-tap.md#deviations-from-managed)).
+Then the shared reader reads
 `function-row-driver-ownership.json` and `snaptap-driver-ownership.json`,
 which can hold a combined or legacy session, as managed
 `AllowsWindowsBackend` does: a journal that excludes the function row or comes
@@ -699,11 +705,14 @@ data directory and run the managed test.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior. The recorded default profile does not exercise it.
 - The function-row status the managed loop publishes to the Tray.
-- The Razer-driver backend and its handoff.
+- The Razer-driver backend's function-row context in its worker
+  ([SnapTap](windows-native-agent-snap-tap.md), driver slice 7).
 - Live Windows validation of the installed hook.
 
 ## Known limits
 
+- A run that owned the row and retired uncleanly keeps it from the Razer
+  driver until the Agent restarts (`RowHooks`).
 - No permanent retirement latch. A run that retires uncleanly blocks further
   installs only for that supervisor. A stop withdraws every request not yet
   written except a release, and waits at most a quarter of a second for the

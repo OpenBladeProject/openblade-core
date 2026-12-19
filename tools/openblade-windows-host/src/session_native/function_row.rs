@@ -141,6 +141,7 @@ pub(super) async fn run(
         move || super::user_environment::active_console(session),
         Arc::clone(&admission),
         record,
+        &super::input_owner::WINDOWS_ROW_HOOKS,
     );
     serve(
         supervisor,

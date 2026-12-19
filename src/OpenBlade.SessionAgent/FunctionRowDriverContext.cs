@@ -52,8 +52,12 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
         observation = Task.Run(() => observer.RunAsync(lifetime.Token));
     }
 
-    internal bool Failed => Volatile.Read(ref failed) != 0 || actions.Failed
-        || observation.IsFaulted || Volatile.Read(ref source)?.Completion.IsCompleted == true;
+    internal bool Failed => IsFailed(Volatile.Read(ref failed) != 0, actions.Failed,
+        observation.IsFaulted, Volatile.Read(ref source)?.Completion.IsCompleted == true);
+
+    // The decisions below are static so the native port's vectors record them from this class.
+    internal static bool IsFailed(bool queueRejected, bool actionsFailed, bool observationFaulted,
+        bool sourceCompleted) => queueRejected || actionsFailed || observationFaulted || sourceCompleted;
 
     /// <summary>
     /// True after <see cref="Stop"/> completed the pump's final native-brightness reset and no
@@ -68,13 +72,17 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
     /// The worker has no log, so this is the only record of the cause. Read it before
     /// <see cref="Stop"/>, which completes the Fn source.
     /// </summary>
-    internal string? DescribeFailure()
+    internal string? DescribeFailure() => DescribeFailure(Volatile.Read(ref failed) != 0, actions,
+        observation, Volatile.Read(ref source)?.Completion);
+
+    internal static string? DescribeFailure(bool queueRejected, FunctionRowDriverActionGuard actions,
+        Task observation, Task? sourceCompletion)
     {
-        if (Volatile.Read(ref failed) != 0) { return "Condition=QueueRejected"; }
+        if (queueRejected) { return "Condition=QueueRejected"; }
         if (actions.ResetUncertain) { return "Condition=ResetFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
         if (actions.Failed) { return "Condition=ActionFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
         if (observation.IsFaulted) { return "Condition=ObservationFaulted; " + FunctionRowDriverActionGuard.Describe(observation.Exception?.InnerException); }
-        if (Volatile.Read(ref source)?.Completion is { IsCompleted: true } completion)
+        if (sourceCompletion is { IsCompleted: true } completion)
         {
             return "Condition=SourceCompleted; " + FunctionRowDriverActionGuard.Describe(completion.Exception?.InnerException);
         }
@@ -89,10 +97,19 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
         Volatile.Read(ref options)?.ReadDriverModeObservation() ?? KeyboardDriverModeObservation.Unknown;
     internal RazerBladeInputDeviceKind DeviceKind =>
         Volatile.Read(ref options)?.ReadVerifiedInputDeviceKind() ?? default;
-    internal bool Ready => Volatile.Read(ref source) is not null && !Failed && (expectedDevice == RazerBladeInputDeviceKind.Rz09_0484
-            ? Volatile.Read(ref options)?.IsBlade18DriverFunctionRowAdmitted() == true
-            : DriverMode.AllowsFunctionRowInterception)
-        && PrimaryMode is not null && DeviceKind == expectedDevice;
+    // Read on every stroke: static lambdas over this context allocate nothing.
+    internal bool Ready => IsReady(Volatile.Read(ref source) is not null, this, static context => context.Failed,
+        expectedDevice, static context => Volatile.Read(ref context.options)?.IsBlade18DriverFunctionRowAdmitted() == true,
+        static context => context.DriverMode, static context => context.PrimaryMode, static context => context.DeviceKind);
+
+    internal static bool IsReady<TState>(bool hasSource, TState state, Func<TState, bool> failed,
+        RazerBladeInputDeviceKind expectedDevice, Func<TState, bool> blade18Admitted,
+        Func<TState, KeyboardDriverModeObservation> driverMode, Func<TState, FunctionKeyPrimaryMode?> primaryMode,
+        Func<TState, RazerBladeInputDeviceKind> deviceKind) =>
+        hasSource && !failed(state) && (expectedDevice == RazerBladeInputDeviceKind.Rz09_0484
+            ? blade18Admitted(state)
+            : driverMode(state).AllowsFunctionRowInterception)
+        && primaryMode(state) is not null && deviceKind(state) == expectedDevice;
 
     public IReactiveKeyboardSource Create(ReactiveKeyboardSourceOptions value)
     {
@@ -141,44 +158,67 @@ internal sealed class FunctionRowDriverContext : IDisposable, IReactiveKeyboardS
         // transition, cannot delay or skip its final native-brightness reset. The
         // observer only reads status; its source's reset edge is release-only and the
         // stopped pump ignores it.
-        var outcome = new FunctionRowDriverStopOutcome(StopStepBound);
-        // Dispose waits for the pump's final typed native-brightness reset.
-        // Errors latch recovery instead of treating queue closure as restoration.
-        outcome.Run("Pump", output: true, () => pump.DisposeAsync().AsTask());
-        bool pumpStopped = outcome.OutputCertain;
-        outcome.Run("Observation", output: false, () => observation,
-            canceled: () => lifetime.IsCancellationRequested);
-        outcome.Run("Observer", output: false, () => observer.DisposeAsync().AsTask());
-        if (pumpStopped)
-        {
-            // A pump still running may yet send its final Released request; keep its client.
-            outcome.Run("ActionClient", output: false, () => actionClient.DisposeAsync().AsTask());
-        }
-        outcome.Run("StatusClient", output: false, () => statusClient.DisposeAsync().AsTask());
+        FunctionRowDriverStopOutcome outcome = RunStop(StopStepBound,
+            () => pump.DisposeAsync().AsTask(),
+            () => observation,
+            () => lifetime.IsCancellationRequested,
+            () => observer.DisposeAsync().AsTask(),
+            () => actionClient.DisposeAsync().AsTask(),
+            () => statusClient.DisposeAsync().AsTask());
         if (outcome.Exception is { } exception) { Log(exception); }
         stopOutcome = outcome;
-        StopCompleted = outcome.OutputCertain && !actions.ResetUncertain;
+        StopCompleted = IsStopCompleted(outcome, actions.ResetUncertain);
         osd.Dispose();
         lifetime.Dispose();
         return Stopped;
     }
 
+    /// <summary>Every step of <see cref="Stop"/> after the lifetime's cancellation, in its order.</summary>
+    internal static FunctionRowDriverStopOutcome RunStop(TimeSpan bound, Func<Task> pump, Func<Task> observation,
+        Func<bool> canceled, Func<Task> observer, Func<Task> actionClient, Func<Task> statusClient)
+    {
+        var outcome = new FunctionRowDriverStopOutcome(bound);
+        // Dispose waits for the pump's final typed native-brightness reset.
+        // Errors latch recovery instead of treating queue closure as restoration.
+        outcome.Run("Pump", output: true, pump);
+        bool pumpStopped = outcome.OutputCertain;
+        outcome.Run("Observation", output: false, observation, canceled);
+        outcome.Run("Observer", output: false, observer);
+        if (pumpStopped)
+        {
+            // A pump still running may yet send its final Released request; keep its client.
+            outcome.Run("ActionClient", output: false, actionClient);
+        }
+        outcome.Run("StatusClient", output: false, statusClient);
+        return outcome;
+    }
+
+    internal static bool IsStopCompleted(FunctionRowDriverStopOutcome outcome, bool resetUncertain) =>
+        outcome.OutputCertain && !resetUncertain;
+
     private static readonly TimeSpan StopStepBound = TimeSpan.FromSeconds(1);
     private FunctionRowDriverStopOutcome? stopOutcome;
 
-    private bool Stopped => Volatile.Read(ref failed) == 0 && !actions.Failed && stopOutcome?.Failed != true;
+    private bool Stopped => IsStopped(Volatile.Read(ref failed) != 0, actions.Failed, stopOutcome);
+
+    internal static bool IsStopped(bool queueRejected, bool actionsFailed, FunctionRowDriverStopOutcome? outcome) =>
+        !queueRejected && !actionsFailed && outcome?.Failed != true;
 
     /// <summary>
     /// Why <see cref="Stop"/> returned false, with exception type names only. A step that
     /// only outlived its bound is reported as TimedOut; it leaves <see cref="StopCompleted"/>
     /// set unless it was the pump, whose final reset may still be in flight.
     /// </summary>
-    internal string DescribeStopFailure()
+    internal string DescribeStopFailure() =>
+        DescribeStopFailure(stopOutcome, actions, Volatile.Read(ref failed) != 0);
+
+    internal static string DescribeStopFailure(FunctionRowDriverStopOutcome? outcome,
+        FunctionRowDriverActionGuard actions, bool queueRejected)
     {
-        if (stopOutcome?.Describe() is { } step) { return step; }
+        if (outcome?.Describe() is { } step) { return step; }
         if (actions.ResetUncertain) { return "Condition=ResetFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
         if (actions.Failed) { return "Condition=ActionFailed; " + FunctionRowDriverActionGuard.Describe(actions.FailureException); }
-        return Volatile.Read(ref failed) != 0 ? "Condition=QueueRejected" : "Condition=Unknown";
+        return queueRejected ? "Condition=QueueRejected" : "Condition=Unknown";
     }
 
     public void Dispose() => Stop();

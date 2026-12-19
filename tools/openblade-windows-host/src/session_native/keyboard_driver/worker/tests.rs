@@ -25,7 +25,10 @@ use openblade_platform_windows::snap_tap::{
 use super::*;
 use crate::session_native::{
     driver_journal::Features,
-    keyboard_driver::admission::{Endpoint, Failure as AdmissionFailure},
+    keyboard_driver::{
+        admission::{Endpoint, Failure as AdmissionFailure},
+        context::{ActionGuard, Cause, Context, Observer, Outcome, Pump},
+    },
     snap_tap::status::{Failure, State},
 };
 
@@ -571,57 +574,88 @@ impl Delivery for SimDelivery {
     }
 }
 
-struct SimRow {
+/// The worker's function row is the real context over the simulated world:
+/// `row_failed` faults its status observation, `row_not_ready` leaves Driver
+/// mode inactive, `row_device` replaces its verified device and `fn_held`
+/// is its Fn observation.
+type SimRow = Context<RowObserver, RowPump>;
+
+struct RowObserver {
     sim: Rc<Sim>,
     device: Device,
-    stopped: bool,
 }
 
-impl FunctionRow for SimRow {
-    fn failed(&self) -> bool {
-        self.sim.row_failed.get()
-    }
-    fn ready(&self) -> bool {
-        !self.sim.row_not_ready.get()
-    }
-    fn function_key(&self) -> Option<bool> {
-        Some(self.sim.fn_held.get())
-    }
-    fn function_key_known(&self) -> bool {
-        true
-    }
-    fn device(&self) -> Option<Device> {
+impl Observer for RowObserver {
+    fn verified_device(&self) -> Option<Device> {
         Some(self.sim.row_device.get().unwrap_or(self.device))
     }
     fn primary_mode(&self) -> Option<PrimaryMode> {
         Some(PrimaryMode::MultimediaKeys)
     }
     fn driver_mode_allows(&self) -> bool {
-        true
+        !self.sim.row_not_ready.get()
     }
-    fn performable(&self) -> Actions {
-        Actions::ALL
+    fn blade18_admitted(&self) -> bool {
+        !self.sim.row_not_ready.get()
+    }
+    fn observation_fault(&self) -> Option<Cause> {
+        self.sim
+            .row_failed
+            .get()
+            .then_some(Cause::new("IOException", None))
+    }
+    fn source_end(&self) -> Option<Option<Cause>> {
+        None
+    }
+    fn blade18_reset_requested(&self) -> bool {
+        false
+    }
+    fn function_key(&self) -> Option<bool> {
+        Some(self.sim.fn_held.get())
+    }
+    fn blade18_function_key(&self) -> Option<bool> {
+        Some(self.sim.fn_held.get())
+    }
+    fn blade18_known(&self) -> bool {
+        true
     }
     fn take_delivery_feed(&mut self) -> Option<Feed> {
         None
     }
-    fn publish(&mut self, event: Event) -> Result<(), Rejected> {
-        self.sim.row_events.borrow_mut().push(event);
-        Ok(())
+    fn cancel(&mut self) {}
+    fn stop_observation(&mut self) -> Outcome {
+        Outcome::Canceled
     }
-    fn reset(&mut self) {}
-    fn stop(&mut self) -> bool {
-        self.stopped = true;
+    fn stop_observer(&mut self) -> Outcome {
+        Outcome::Completed
+    }
+    fn stop_status_client(&mut self) -> Outcome {
+        Outcome::Completed
+    }
+}
+
+struct RowPump {
+    sim: Rc<Sim>,
+    guard: ActionGuard,
+}
+
+impl Pump for RowPump {
+    fn try_enqueue(&mut self, event: Event) -> bool {
+        self.sim.row_events.borrow_mut().push(event);
         true
     }
-    fn stop_completed(&self) -> bool {
-        self.stopped
+    fn reset(&mut self) {}
+    fn performable(&self) -> Actions {
+        Actions::ALL
     }
-    fn describe_failure(&self) -> Option<String> {
-        None
+    fn guard(&self) -> &ActionGuard {
+        &self.guard
     }
-    fn describe_stop_failure(&self) -> String {
-        "Condition=Stop".to_owned()
+    fn stop(&mut self) -> Outcome {
+        Outcome::Completed
+    }
+    fn stop_action_client(&mut self) -> Outcome {
+        Outcome::Completed
     }
 }
 
@@ -644,11 +678,17 @@ impl Machine for SimMachine {
         })
     }
     fn function_row(&mut self, device: Device) -> Result<SimRow, Unavailable> {
-        Ok(SimRow {
-            sim: self.sim.clone(),
+        Ok(Context::new(
             device,
-            stopped: false,
-        })
+            RowObserver {
+                sim: self.sim.clone(),
+                device,
+            },
+            RowPump {
+                sim: self.sim.clone(),
+                guard: ActionGuard::default(),
+            },
+        ))
     }
     fn open(&mut self, _endpoint: &Endpoint, bracket: Bracket) -> Result<SimIo, Unavailable> {
         let mut io = SimIo(self.sim.clone(), bracket);
