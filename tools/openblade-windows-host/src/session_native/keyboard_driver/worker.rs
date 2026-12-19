@@ -243,7 +243,8 @@ fn has(features: Features, feature: Features) -> bool {
     features.0 & feature.0 != 0
 }
 
-fn purpose(features: Features) -> Option<Purpose> {
+/// Managed `RazerKeyboardHookScope.Purpose`.
+pub(crate) fn purpose(features: Features) -> Option<Purpose> {
     match features {
         Features::SNAP_TAP => Some(Purpose::SnapTap),
         Features::FUNCTION_ROW => Some(Purpose::FunctionRow),

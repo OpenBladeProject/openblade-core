@@ -4,6 +4,7 @@
 //! Windows supplier and the worker that owns one subscription are ported; no
 //! role builds them yet.
 pub(crate) mod admission;
+pub(crate) mod supervisor;
 #[cfg(not(test))]
 pub(crate) mod supplier;
 pub(crate) mod worker;
