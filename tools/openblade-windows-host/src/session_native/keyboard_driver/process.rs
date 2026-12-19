@@ -215,6 +215,8 @@ pub(crate) fn hidden(image: &Path, arguments: &[String]) -> Command {
 }
 
 /// Restricts this process's DLL search to System32, as the THX helper does.
+// Only the helper and worker entry calls it, which tests do not build.
+#[cfg_attr(test, allow(dead_code))]
 pub(crate) fn restrict_dll_search() -> bool {
     // SAFETY: a process-wide loader setting with a defined flag.
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != 0 }
