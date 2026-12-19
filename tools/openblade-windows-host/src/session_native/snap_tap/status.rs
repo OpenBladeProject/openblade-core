@@ -355,6 +355,12 @@ impl Status {
 
 /// Managed `DiagnosticFailure.MaximumDepth`.
 const MAXIMUM_DEPTH: usize = 16;
+/// Managed `DiagnosticFailure.MaximumTokenLength`, the longest name.
+const MAXIMUM_TOKEN_LENGTH: usize = 96;
+/// Managed `LimitDetails`' context budget (`MaximumMessageCharacters`).
+/// This binary writes fixed names and counts, far below it; a longer one is
+/// not its document.
+const MAXIMUM_CONTEXT_CHARACTERS: usize = 8192;
 
 /// One failure of `encode_failure`'s shape: `None` refuses the document,
 /// `Some(None)` is JSON null.
@@ -365,7 +371,8 @@ fn decode_failure(value: &Value, depth: usize) -> Option<Option<Failure>> {
         _ => return None,
     };
     let name = |member: &str| -> Option<Cow<'static, str>> {
-        Some(Cow::Owned(failure.get(member)?.as_str()?.to_owned()))
+        let name = failure.get(member)?.as_str()?;
+        (name.len() <= MAXIMUM_TOKEN_LENGTH).then(|| Cow::Owned(name.to_owned()))
     };
     let null = |member: &str| failure.get(member).is_some_and(Value::is_null);
     let integer = |member: &str| -> Option<Option<i32>> {
@@ -399,15 +406,19 @@ fn decode_failure(value: &Value, depth: usize) -> Option<Option<Failure>> {
         process_exit_code: integer("processExitCode")?,
         context: match failure.get("context")? {
             Value::Null => None,
-            Value::String(context) => Some(context.clone()),
+            Value::String(context) if context.chars().count() <= MAXIMUM_CONTEXT_CHARACTERS => {
+                Some(context.clone())
+            }
             _ => return None,
         },
     }))
 }
 
-/// A JSON string. The names are fixed ASCII identifiers; the escape only
-/// keeps a future name from breaking the document.
-fn string(value: &str) -> String {
+/// A JSON string as STJ writes this binary's text: fixed ASCII names and the
+/// round-trip boot identity, none of which holds a character STJ's default
+/// encoder escapes beyond these. The escape only keeps a future text from
+/// breaking the document.
+pub(in crate::session_native) fn string(value: &str) -> String {
     let mut text = String::with_capacity(value.len() + 2);
     text.push('"');
     for character in value.chars() {

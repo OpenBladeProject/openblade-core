@@ -156,7 +156,7 @@ fn only_a_status_of_this_binarys_shape_reads_back() {
         }),
     };
     let text = written.encode();
-    assert_eq!(Status::decode(text.as_bytes()), Some(written));
+    assert_eq!(Status::decode(text.as_bytes()), Some(written.clone()));
     for (from, to) in [
         (
             "\"exceptionType\":null",
@@ -177,6 +177,40 @@ fn only_a_status_of_this_binarys_shape_reads_back() {
     }
     assert_eq!(Status::decode(b"null"), None);
     assert_eq!(Status::decode(b"{}"), None);
+    assert!(text.contains("\"related\":null"));
+    assert_eq!(
+        Status::decode(
+            text.replace("\"related\":null", "\"related\":[]")
+                .as_bytes()
+        ),
+        None
+    );
+
+    // Managed's own limits: sixteen failures deep, 96-character names and
+    // an 8192-character context.
+    let chain = |depth: usize, reason: &str, context: &str| {
+        let mut failure: Option<Failure> = None;
+        for _ in 0..depth {
+            let mut next = Failure::new("SnapTapWorker", "Run", "InputLoop", "Failed", false)
+                .with_context(context.to_owned());
+            next.reason = reason.to_owned().into();
+            next.cause = failure.map(Box::new);
+            failure = Some(next);
+        }
+        Status {
+            failure,
+            ..written.clone()
+        }
+    };
+    let fits = chain(16, &"R".repeat(96), &"c".repeat(8192));
+    assert_eq!(Status::decode(fits.encode().as_bytes()), Some(fits));
+    for over in [
+        chain(17, "R", "c"),
+        chain(1, &"R".repeat(97), "c"),
+        chain(1, "R", &"c".repeat(8193)),
+    ] {
+        assert_eq!(Status::decode(over.encode().as_bytes()), None);
+    }
 }
 
 #[test]
