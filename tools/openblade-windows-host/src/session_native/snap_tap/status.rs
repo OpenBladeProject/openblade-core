@@ -10,8 +10,9 @@
 //!   `function-row-status-{session}.json` files for the features it holds,
 //!   the latter projected for the row (`DriverStatusFiles`).
 //!
-//! A failure's exception, message, context and related members are always
-//! null. The managed vectors' `status` rows pin the exact bytes.
+//! A failure's exception, message and related members are always null;
+//! only the Razer-driver worker sets a context, of counts and condition
+//! names. The managed vectors' `status` rows pin the exact bytes.
 use std::{
     fmt::Write as _,
     fs, io,
@@ -25,7 +26,7 @@ use crate::session_native::driver_journal::Features;
 
 /// Managed `SnapTapRuntimeState`, numbered as it serializes.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum State {
+pub(in crate::session_native) enum State {
     Off = 0,
     Starting = 1,
     WaitingForRelease = 2,
@@ -71,25 +72,27 @@ impl State {
 }
 
 /// Managed `SnapTapDiagnosticFailure.Worker` and `.Coordinator`.
-pub(super) const WORKER: &str = "SnapTapWorker";
+pub(in crate::session_native) const WORKER: &str = "SnapTapWorker";
 pub(super) const COORDINATOR: &str = "SnapTapCoordinator";
 
 /// A `DiagnosticFailure`. Every text member is one of this backend's fixed
 /// names.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub(super) struct Failure {
-    pub(super) component: &'static str,
-    pub(super) operation: &'static str,
-    pub(super) stage: &'static str,
-    pub(super) reason: &'static str,
-    pub(super) may_have_submitted: bool,
-    pub(super) native_error_code: Option<u32>,
-    pub(super) cause: Option<Box<Failure>>,
-    pub(super) process_exit_code: Option<i32>,
+pub(in crate::session_native) struct Failure {
+    pub(in crate::session_native) component: &'static str,
+    pub(in crate::session_native) operation: &'static str,
+    pub(in crate::session_native) stage: &'static str,
+    pub(in crate::session_native) reason: &'static str,
+    pub(in crate::session_native) may_have_submitted: bool,
+    pub(in crate::session_native) native_error_code: Option<u32>,
+    pub(in crate::session_native) cause: Option<Box<Failure>>,
+    pub(in crate::session_native) process_exit_code: Option<i32>,
+    /// Managed `Context`: counts and condition names only, never a key.
+    pub(in crate::session_native) context: Option<String>,
 }
 
 impl Failure {
-    pub(super) fn new(
+    pub(in crate::session_native) fn new(
         component: &'static str,
         operation: &'static str,
         stage: &'static str,
@@ -105,6 +108,7 @@ impl Failure {
             native_error_code: None,
             cause: None,
             process_exit_code: None,
+            context: None,
         }
     }
 
@@ -130,18 +134,23 @@ impl Failure {
         Self::worker(stage, reason(failure.reason), failure.output_uncertain)
     }
 
-    pub(super) fn with_cause(mut self, cause: Failure) -> Self {
+    pub(in crate::session_native) fn with_cause(mut self, cause: Failure) -> Self {
         self.cause = Some(Box::new(cause));
         self
     }
 
-    pub(super) fn with_native_error(mut self, code: u32) -> Self {
+    pub(in crate::session_native) fn with_native_error(mut self, code: u32) -> Self {
         self.native_error_code = Some(code);
         self
     }
 
     pub(super) fn with_exit_code(mut self, code: i32) -> Self {
         self.process_exit_code = Some(code);
+        self
+    }
+
+    pub(in crate::session_native) fn with_context(mut self, context: String) -> Self {
+        self.context = Some(context);
         self
     }
 }
@@ -268,8 +277,12 @@ fn encode_failure(text: &mut String, failure: Option<&Failure>) {
     encode_failure(text, failure.cause.as_deref());
     let _ = write!(
         text,
-        r#","processExitCode":{},"message":null,"stackTrace":null,"context":null,"related":null,"detailsTruncated":false}}"#,
+        r#","processExitCode":{},"message":null,"stackTrace":null,"context":{},"related":null,"detailsTruncated":false}}"#,
         number(failure.process_exit_code.map(|code| code.to_string())),
+        failure
+            .context
+            .as_deref()
+            .map_or_else(|| "null".to_owned(), string),
     );
 }
 

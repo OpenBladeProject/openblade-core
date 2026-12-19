@@ -402,8 +402,21 @@ impl RazerDriver {
         }
     }
 
+    pub fn faulted(&self) -> bool {
+        self.faulted
+    }
+
     pub fn has_tracked_keys(&self) -> bool {
         self.keys.iter().any(|press| *press != Press::Idle)
+    }
+
+    /// True when every key still physically held satisfies `allowed`
+    /// (managed `FunctionRowDriverInputProcessor.TracksOnly`).
+    pub fn tracks_only(&self, allowed: impl Fn(u16) -> bool) -> bool {
+        self.keys
+            .iter()
+            .zip(ROW)
+            .all(|(press, (scan_code, _))| *press == Press::Idle || allowed(scan_code))
     }
 
     pub fn output_uncertain(&self) -> bool {

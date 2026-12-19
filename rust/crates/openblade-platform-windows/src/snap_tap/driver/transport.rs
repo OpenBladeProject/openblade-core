@@ -134,16 +134,23 @@ impl<I: Io> Transport<I> {
     /// Managed `SetHook`: only the purpose's own record. A stop refuses the
     /// next hook before submission, after its admission check.
     pub fn set_hook(&mut self, record: &HookRecord) -> Result<(), Error> {
-        let owned = protocol::decode_hook(record).is_some_and(|hook| hook.is_owned(self.purpose));
-        if !owned {
-            return Err(Error::NotAdmitted);
-        }
         let check = self
             .checks
             .set_hook
             .as_deref_mut()
             .map(|check| check as Check<'_>);
-        mutate(&mut self.io, protocol::SET_INPUT_HOOK, record, check)
+        set_hook(&mut self.io, self.purpose, record, check)
+    }
+
+    /// `set_hook` with this request's own check in place of the stored one,
+    /// for a caller whose check reads state it cannot share with the
+    /// transport.
+    pub fn set_hook_checked(
+        &mut self,
+        record: &HookRecord,
+        check: Option<Check<'_>>,
+    ) -> Result<(), Error> {
+        set_hook(&mut self.io, self.purpose, record, check)
     }
 
     /// Managed `ClearHook`: only a fixed clear record of the purpose.
@@ -165,12 +172,12 @@ impl<I: Io> Transport<I> {
             Some(check) => check,
             None => &mut never,
         };
-        mutate(
-            &mut self.io,
-            protocol::ENABLE_INPUT_HOOK,
-            &protocol::encode_hook_enabled(),
-            Some(check),
-        )
+        enable(&mut self.io, check)
+    }
+
+    /// `enable` with this request's own check in place of the stored one.
+    pub fn enable_checked(&mut self, check: Check<'_>) -> Result<(), Error> {
+        enable(&mut self.io, check)
     }
 
     /// Managed `CloseSubscription`.
@@ -212,6 +219,28 @@ impl<I: Io> Transport<I> {
         };
         mutate(&mut self.io, protocol::SEND_INPUT, &record, Some(check))
     }
+}
+
+/// Managed `SetHook`'s record check: only the purpose's own record.
+fn set_hook<I: Io>(
+    io: &mut I,
+    purpose: Purpose,
+    record: &HookRecord,
+    check: Option<Check<'_>>,
+) -> Result<(), Error> {
+    if !protocol::decode_hook(record).is_some_and(|hook| hook.is_owned(purpose)) {
+        return Err(Error::NotAdmitted);
+    }
+    mutate(io, protocol::SET_INPUT_HOOK, record, check)
+}
+
+fn enable<I: Io>(io: &mut I, check: Check<'_>) -> Result<(), Error> {
+    mutate(
+        io,
+        protocol::ENABLE_INPUT_HOOK,
+        &protocol::encode_hook_enabled(),
+        Some(check),
+    )
 }
 
 fn mutate<I: Io>(

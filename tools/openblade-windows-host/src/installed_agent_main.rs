@@ -12,7 +12,9 @@ pub(crate) mod origin_lifetime;
 
 include!(concat!(env!("OUT_DIR"), "/agent_identity.rs"));
 
-#[cfg(all(windows, feature = "agent-thx-audio-v1"))]
+// THX audio binds its packages through it, and so does the Razer-driver
+// SnapTap supplier, which has no caller yet.
+#[cfg(all(windows, feature = "driver-api-trust"))]
 #[allow(dead_code)] // Shared with the Service's driver API backends.
 mod driver_trust;
 #[cfg(windows)]
