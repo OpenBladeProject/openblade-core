@@ -157,11 +157,16 @@ pub(crate) trait Publish {
 /// action pump inside the sole driver worker.
 pub(crate) trait FunctionRow {
     fn failed(&self) -> bool;
+    /// The context is ready for its own device. The worker consults it only
+    /// through `row_ready`, which also requires `device` to be the admitted
+    /// one, so a changed or lost device reads as not ready.
     fn ready(&self) -> bool;
     /// Known and pressed as one observation.
     fn function_key(&self) -> Option<bool>;
     fn function_key_known(&self) -> bool;
-    /// The verified input device, which must stay the admitted one.
+    /// The verified input device. The worker compares it with the admitted
+    /// device wherever it asks for readiness, and the stop drain ends when it
+    /// changes.
     fn device(&self) -> Option<Device>;
     fn primary_mode(&self) -> Option<PrimaryMode>;
     fn driver_mode_allows(&self) -> bool;
@@ -339,6 +344,14 @@ pub(crate) fn all_released(
     ad_released: impl FnOnce() -> bool,
 ) -> bool {
     input_desktop() && virtual_keys_released(key_state) && input_desktop() && ad_released()
+}
+
+/// Managed `FunctionRowDriverContext.Ready`, whose last clause requires the
+/// admitted device: the worker enforces that clause itself, so a changed or
+/// lost device reads as not ready whatever the context reports. Without a
+/// row there is nothing to wait for.
+fn row_ready<R: FunctionRow>(row: Option<&R>, device: Option<Device>) -> bool {
+    row.is_none_or(|row| device.is_some() && row.device() == device && row.ready())
 }
 
 fn machine_released(machine: &impl Machine) -> bool {
@@ -707,6 +720,7 @@ struct Table<'a, M: Machine, L> {
     machine: &'a M,
     link: &'a L,
     row: Option<&'a M::Row>,
+    device: Option<Device>,
 }
 
 impl<M: Machine, L: Link> HookTable for Table<'_, M, L> {
@@ -722,9 +736,9 @@ impl<M: Machine, L: Link> HookTable for Table<'_, M, L> {
     }
 
     fn enable(&mut self) -> Result<(), Error> {
-        let (machine, link, row) = (self.machine, self.link, self.row);
+        let (machine, link, row, device) = (self.machine, self.link, self.row, self.device);
         self.transport.enable_checked(&mut || {
-            !link.should_stop() && machine_released(machine) && row.is_none_or(|row| row.ready())
+            !link.should_stop() && machine_released(machine) && row_ready(row, device)
         })
     }
 
@@ -925,12 +939,18 @@ fn body<M: Machine>(
     let mut session = HookSession::new(purpose);
     let gate = machine.enter_gate();
     let started = {
-        let Parts { transport, row, .. } = parts;
+        let Parts {
+            transport,
+            row,
+            device,
+            ..
+        } = parts;
         let mut table = Table::<M, _> {
             transport: transport.as_mut().ok_or_else(Unexpected::default)?,
             machine,
             link,
             row: row.as_ref(),
+            device: *device,
         };
         session.start(&mut table, || gate, &mut Setup { link, clock })
     };
@@ -975,7 +995,7 @@ fn wait_for_release<M: Machine>(
         if row.is_some_and(FunctionRow::failed) {
             return Err(Unexpected::default());
         }
-        if machine_released(machine) && row.is_none_or(FunctionRow::ready) {
+        if machine_released(machine) && row_ready(row, parts.device) {
             return Ok(true);
         }
         status.publish(
@@ -1124,7 +1144,7 @@ fn input_loop<M: Machine>(
                     device,
                     row,
                     Some(function_key == Some(true)),
-                    row.ready() && function_key.is_some(),
+                    row_ready(Some(&*row), Some(device)) && function_key.is_some(),
                     Lifecycle::Active,
                 );
                 let result = row_processor.handle(
@@ -1412,6 +1432,7 @@ fn cleanup<M: Machine>(
     link.enter("Cleanup", clock.now_ms());
     let Parts {
         stage,
+        device,
         row,
         row_processor,
         row_failure,
@@ -1481,6 +1502,7 @@ fn cleanup<M: Machine>(
             machine,
             link,
             row: row.as_ref(),
+            device: *device,
         };
         session.stop(&mut table)
     };
