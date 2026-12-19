@@ -231,7 +231,16 @@ The Agent's driver coordinator and the helper and worker modes differ in:
 - A launch records its keys in its `InputOwner` flags before it asks the
   gate, and withdraws them when refused; managed asks `canStartChild` first.
   The function row's Windows hook registers each run in `RowHooks` before
-  it reads those flags, so one of the two always sees the other.
+  it reads those flags, so one of the two always sees the other. A
+  supervision failure between the claim and the helper's start withdraws
+  the claim at shutdown.
+- A waiting launch claims and withdraws its keys on every pass. Another
+  owner that reads the flags in between sees the driver holding the keys: a
+  function-row hook run notes it and retries a second later, and the
+  Windows-hook SnapTap waits for its next pass. Only an owner that wants the
+  same keys while a driver launch for them waits, as during a preference
+  change, can see this, and its next read heals it. Asking the gate before
+  the claim, as managed does, would avoid it but break the handshake above.
 - The function row's keys transfer only once no Windows-hook run may own
   them: a registered run counts until it retired cleanly with no key held.
   Managed also transfers from an active, idle source, whose one hook then
@@ -425,5 +434,10 @@ Remaining:
      registration a process may hold.
    - The pump: the media actions, the RZ09-0581's display brightness keys
      and its final native-brightness reset, through the action guard.
+   - Settle the row after an unclean hook run. A run that owned the row
+     and retired uncleanly counts in `RowHooks` for the Agent's lifetime,
+     as in managed's tracker, so a later driver selection of the row waits
+     until the Agent restarts. Release it on reviewed evidence or record it
+     as a known limit.
    - Then `ROW_CONTEXT` turns true, and the function row is admitted in
      both package readers with the rest of `agent-snap-tap-driver-v1`.

@@ -711,6 +711,8 @@ data directory and run the managed test.
 
 ## Known limits
 
+- A run that owned the row and retired uncleanly keeps it from the Razer
+  driver until the Agent restarts (`RowHooks`).
 - No permanent retirement latch. A run that retires uncleanly blocks further
   installs only for that supervisor. A stop withdraws every request not yet
   written except a release, and waits at most a quarter of a second for the
