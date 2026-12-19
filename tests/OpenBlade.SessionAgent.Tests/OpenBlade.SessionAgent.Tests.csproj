@@ -57,6 +57,7 @@
     <None Include="..\..\tools\openblade-windows-host\tests\data\snap-tap-driver-vectors.txt" Link="snap-tap-driver-vectors.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\snap-tap-driver-worker-vectors.txt" Link="snap-tap-driver-worker-vectors.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\snap-tap-driver-supervisor-vectors.txt" Link="snap-tap-driver-supervisor-vectors.txt" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\snap-tap-driver-coordinator-vectors.txt" Link="snap-tap-driver-coordinator-vectors.txt" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\src\session_battery\datetime-cases.tsv" Link="Fixtures\datetime-cases.tsv" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\src\session_battery\equal-start.xml" Link="Fixtures\equal-start.xml" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\OpenBlade.Tray.Tests\Fixtures\ThxRznb11StackCatalog.json" Link="Fixtures\ThxRznb11StackCatalog.json" CopyToOutputDirectory="PreserveNewest" />

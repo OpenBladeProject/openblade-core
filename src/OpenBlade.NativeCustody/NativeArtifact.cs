@@ -274,6 +274,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // refused by name (docs/windows-native-agent-snap-tap.md).
         if (features.Contains("agent-snap-tap-windows-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-snap-tap-windows-v1" or "session-snap-tap-windows-v1"))
         { throw new InvalidDataException("SnapTap is not admitted for packaging."); }
+        // SnapTap's Razer-driver backend runs a helper and a worker process of the Agent image that subscribe the
+        // installed keyboard driver. It is unfinished, so the feature and its capability marker are refused by name
+        // (docs/windows-native-agent-snap-tap.md).
+        if (features.Contains("agent-snap-tap-driver-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-snap-tap-driver-v1" or "session-snap-tap-driver-v1"))
+        { throw new InvalidDataException("SnapTap's Razer-driver backend is not admitted for packaging."); }
         // The THX audio endpoint loads a vendor client in a helper process of the Agent image. Its stages are unfinished,
         // so the feature and its capability marker are refused by name (docs/windows-native-agent-thx-audio.md).
         if (features.Contains("agent-thx-audio-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-thx-audio-v1" or "session-thx-audio-v1"))

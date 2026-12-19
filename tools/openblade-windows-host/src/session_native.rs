@@ -54,9 +54,14 @@ mod input_owner;
 #[cfg(not(test))]
 mod installed_monitor;
 #[cfg(feature = "agent-snap-tap-windows-v1")]
-#[cfg_attr(not(test), allow(dead_code))]
-// The Razer-driver backend has no role caller yet.
+#[cfg_attr(not(any(test, feature = "agent-snap-tap-driver-v1")), allow(dead_code))]
+// Without its own feature the Razer-driver backend has no role caller. Tests
+// build none of its roles, so an item only the roles use allows itself.
 mod keyboard_driver;
+// The helper and worker modes this image runs as, selected before the Agent
+// origin is acquired.
+#[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
+pub(crate) use keyboard_driver::host as keyboard_driver_host;
 #[cfg(openblade_agent_lighting)]
 #[cfg_attr(test, allow(dead_code))]
 // The production sources are built only by the non-test installed monitor.

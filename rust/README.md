@@ -275,8 +275,12 @@ The `agent-snap-tap-windows-v1` build (marker `session-snap-tap-windows-v1`)
 runs SnapTap on the Windows-hook backend as managed `SnapTapProcessCoordinator`,
 `SnapTapInputHost` and `SnapTapWindowsHookLoop` do: its own A/D low-level hook
 on the exact SnapTap profiles, with the managed ownership marker, status file,
-mutexes and latch rules. The Razer driver backend is not ported, so both
-package readers refuse the feature and the marker. See
+mutexes and latch rules. The `agent-snap-tap-driver-v1` build (marker
+`session-snap-tap-driver-v1`) adds the Razer-driver backend: the Agent's
+driver coordinator and the helper and worker modes of the Agent image, with
+the managed job, signals, mutexes and journals; the function row's driver
+selection is not ported yet. Both package readers refuse both features and
+their markers. See
 [Native Agent SnapTap](../docs/windows-native-agent-snap-tap.md).
 
 The `agent-thx-audio-v1` build (marker `session-thx-audio-v1`) serves THX

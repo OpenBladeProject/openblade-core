@@ -59,6 +59,17 @@ fn main() -> std::process::ExitCode {
             );
         }
     }
+    // A Razer-driver helper or worker of this image serves its owner and
+    // never acquires the Agent origin: only the exact mode arguments select
+    // it.
+    #[cfg(all(windows, feature = "agent-snap-tap-driver-v1"))]
+    {
+        let arguments: Vec<std::ffi::OsString> = std::env::args_os().collect();
+        if session_native::keyboard_driver_host::requested(&arguments) {
+            let code = session_native::keyboard_driver_host::entry(&arguments);
+            return std::process::ExitCode::from(u8::try_from(code).unwrap_or(1));
+        }
+    }
     #[cfg(all(windows, openblade_agent_endpoint))]
     let _diagnostics = openblade_platform_windows::agent_diagnostics::register();
     #[cfg(windows)]

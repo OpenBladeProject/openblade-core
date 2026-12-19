@@ -9,12 +9,21 @@ default. Its build records the marker `session-snap-tap-windows-v1`, and both
 package readers (`native_package::capabilities` and `NativeArtifact.Inspect`)
 refuse an image that carries the feature or the marker by name (the
 `WindowsNativeEpochTests` row covers the managed reader). No stage selects it
-yet: a user whose saved backend is the Razer driver, the default, would get no
-SnapTap from a native Agent until the driver backend is ported.
+yet.
 
-The role touches no hardware, sends no Service request and installs no driver.
-It owns only its own A/D low-level hook, under AGENTS.md architecture rule 6
-("SnapTap and function row").
+The Razer-driver backend builds with `agent-snap-tap-driver-v1`, which
+implies the Windows-hook feature and records the marker
+`session-snap-tap-driver-v1`; both package readers refuse it by name too.
+It adds the Agent's driver coordinator and the helper and worker modes of
+the Agent image. Until the function row's driver selection is ported, a
+driver function-row selection waits as `WaitingForRelease`, so a native
+Agent runs only SnapTap on the driver.
+
+The Windows-hook role touches no hardware, sends no Service request and
+installs no driver. It owns only its own A/D low-level hook. The driver
+backend subscribes only the exact model's owned A/D set on the already
+installed, admitted RzCommon driver, and clears only its own evidenced hooks.
+Both are under AGENTS.md architecture rule 6 ("SnapTap and function row").
 
 Native paths:
 
@@ -50,7 +59,16 @@ Native paths:
   `RazerKeyboardOwnedHookEvidence`) over an injected machine, worker
   launcher, store, clock and status publisher, and the production snapshot
   supplier (`supplier`), which reads SetupAPI, the registry and the process
-  list and binds each package through `driver_trust::package`.
+  list and binds each package through `driver_trust::package`. The Agent's
+  coordinator (`coordinator`, managed `SnapTapProcessCoordinator` for
+  `RazerDriver`) decides over injected helpers and surroundings, with the
+  helper arguments (`arguments`) and the preference union (`preference`).
+  With `agent-snap-tap-driver-v1`: the named events, kill-on-close job,
+  contained launch, shared progress record, parent check and mutexes
+  (`process`), the device file bound to fresh admissions (`device`), the
+  status writer (`publish`), and, outside tests, the Windows machines and
+  Raw Input sink (`system`), the helper and worker entry (`host`) and the
+  Agent role (`role`).
 - `tools/openblade-windows-host/src/session_native/ui_preferences/input.rs`:
   the keyboard backend reader and the polled preference the function row and
   SnapTap share.
@@ -105,16 +123,12 @@ Native paths:
 
 ## Not part of this stage
 
-- The Razer driver backend's live parts: the Agent's driver coordinator,
-  the helper and worker processes and their job, signals and entry points,
-  and the function row's driver selection through the one driver helper.
-  The codec, session ordering, driver status files, endpoint admission,
-  worker, supervisor and snapshot supplier are ported and tested offline,
-  but nothing calls them yet; the exact-model profiles, journal
-  reader and owner flags already serve the Windows-hook roles. See the slices
-  below.
-- Physical validation of the native hook: callback and SendInput order,
-  typematic takeover, session and desktop transitions.
+- The function row's driver selection through the one driver helper: its
+  key transfer, its context in the worker and the product switch. See the
+  slices below.
+- Physical validation of the native hook and of the driver backend: callback
+  and SendInput order, typematic takeover, session and desktop transitions,
+  the driver subscription, its cleanup and the helper and worker lifetimes.
 
 ## Deviations from managed
 
@@ -146,9 +160,9 @@ Native paths:
 - The driver-journal guard reads `snaptap-driver-ownership.json` as managed
   `AllowsWindowsBackend` does: a journal that excludes SnapTap or comes from
   a strictly earlier boot admits the hook, and one of this boot, or one it
-  cannot read, refuses it. Without the driver backend there is no driver
-  coordinator to wait for (managed `canStartChild`); once there is, the role
-  also waits while it holds A/D or left them in recovery.
+  cannot read, refuses it. With `agent-snap-tap-driver-v1` the role also
+  waits while the driver coordinator holds A/D or left them in recovery
+  (managed `canStartChild`); without it there is no coordinator to wait for.
 - The journal reader refuses some journals managed binds, none of which the
   managed writer produces: a repeated member, of which managed keeps the
   last; a `CreatedAt` without an offset, which managed reads as local time,
@@ -207,6 +221,40 @@ The driver supervisor (`keyboard_driver::supervisor`) differs in:
   `Unrestored::Record` (managed's recorder throws), so the clear is never
   submitted.
 
+The Agent's driver coordinator and the helper and worker modes differ in:
+
+- A function-row launch waits as `WaitingForRelease` until the function
+  row can hand its keys over, which slice 7 ports, so the worker builds no
+  function-row context and the coordinator raises no `OwnershipChanged`
+  for the function row to refresh its guard.
+- At the Agent's stop the helper gets four seconds to end, not the ten-second
+  stop timeout, so the role retires before the installed relaunch gives up
+  on the Agent. A helper still running then ends on the Agent's exit, which
+  its parent check observes. A union change's stop wait ends at the Agent's
+  stop as well and leaves the helper to that retirement.
+- The helper and worker do not watch the Agent's shutdown event, which
+  managed opens and holds: the native Agent reads an existing event as
+  another Agent of the session, so a handle held while an old helper cleans
+  up would make a relaunched Agent exit. The Agent's stop reaches the helper
+  as its stop event, and the helper's stop reaches the worker the same way;
+  each also stops when its parent exits.
+- A worker that started outside its job and was not seen to end fails every
+  later launch of that supervisor with the first launch's error, where
+  managed retries: it would pass the next worker's start gate. The refusal
+  lasts for the rest of that supervisor's life, so its launch retries and
+  rearm backoff run out and it reports `Failed` about 45 seconds later.
+  The escaped worker still stops on the supervisor's stop or exit.
+- The helper and worker restrict their DLL search to System32 first, as the
+  THX helper does.
+- A failed exit wait reads as a helper still running, so the coordinator has
+  no `ExitObservationFailed` path: a helper that does not end within the
+  stop timeout is `StopTimedOut`.
+- The selection is the polled preference the Windows-hook role reads.
+- The helper's `UnsupportedModel` write for the function row marks its
+  status writer failed when it fails, where managed's exception ends the run.
+- The supervisor does not read its worker's progress record; it creates the
+  record for the worker's diagnostics only.
+
 ## Tests
 
 Run the role's tests from `tools/openblade-windows-host`:
@@ -251,22 +299,37 @@ hangs past the stop wait, unrequested exits, failed launches, a supervisor
 terminated mid-cleanup, journal write failures, changed hook ownership, an
 exhausted budget, clean pauses, explicit retry and admission failures.
 
+`snap-tap-driver-coordinator-vectors.txt`, recorded by
+`SnapTapDriverCoordinatorNativeVectorTests` from the managed coordinator
+with the Agent's driver wiring, holds the coordinator's rows: the preference
+union, Off generations, the terminal-status match by id and start time, the
+helper arguments and whole traces over scripted helpers, gates and failed
+writes. The Agent replays them (`keyboard_driver::coordinator`).
+
+With `agent-snap-tap-driver-v1` the `keyboard_driver::process` tests
+exercise the job, events, progress record, parent check and mutexes with
+private names, and start only inert copies of the test binary; nothing
+starts the helper or worker modes, opens a device, installs a hook or
+registers Raw Input:
+
+```powershell
+cargo test --locked --bin openblade-windows-agent-candidate --features agent-snap-tap-driver-v1 keyboard_driver
+```
+
 ## Driver slices
 
 Ported:
 
 1. Shared driver-journal reader and ownership coordination between the
    SnapTap and function-row roles, which their guards and coordinators use,
-   and the keyboard-driver status files, which no role writes yet.
+   and the keyboard-driver status files.
 2. Driver protocol and admission: the exact-model profiles, which the
    Windows-hook admission uses, and the RzCommon hook codec, hook-session
-   ordering and endpoint admission over package trust evidence, which no
-   role builds yet.
+   ordering and endpoint admission over package trust evidence.
 3. Driver worker: the priority core over driver packets, delivery tracking,
    the function-row context, desktop and focus pauses, the progress record,
    stop and cleanup, the supervisor's owned-hook reconciliation, and the
-   Windows device file, mutation gate and snapshot supplier, which nothing
-   calls yet.
+   Windows device file, mutation gate and snapshot supplier.
 
 4. Driver supervisor core: one run over an injected machine, worker
    launcher, store, clock and status publisher, with the journals and owner
@@ -280,7 +343,7 @@ Ported:
    possible submission, as managed does after `RazerSnapTapNativeIo`'s
    `FailFast`. It is still an uncertain exit: the journal latches before
    its cleanup, and the rearm budget and the released-input and console
-   gates apply. Nothing builds it yet.
+   gates apply.
 
    It keeps managed's topology: the Agent's coordinator starts one helper
    process, the supervisor, which runs one worker process at a time in a
@@ -290,36 +353,30 @@ Ported:
    would lose the proof of exit that reconciliation waits for; no managed
    or rule-6 reason calls for another shape.
 
+5. The supervisor's Windows parts and the entry points
+   (`agent-snap-tap-driver-v1`): the kill-on-close job and a launch that
+   ends a child it could not contain, the heartbeat, admission, start and
+   stop events and the progress record, the parent and same-user check, the
+   backend and pair mutexes before any journal read, the real machines with
+   an unsubscribed guardian per purpose whose device file re-admits the
+   endpoint before every write, released input read as
+   `worker::all_released` with the input desktop before and after the key
+   scan, the worker's link, status writer and Raw Input delivery monitor,
+   and the helper and worker modes, which run before the Agent's origin is
+   acquired. The worker is passed the features the Agent requested before
+   admission.
+6. The Agent's driver coordinator: the SnapTap and function-row union as one
+   helper, an Off generation on any union change, the admission-only latch
+   for exits 3, 5, 6 and 7 without a submission, the `retry` argument after
+   an Off generation, the ten-second stop, the helper's terminal status
+   matched by id and start time, and its `InputOwner` flags, which the
+   function-row `JournalGuard` and the Windows-hook coordinator's
+   `gated_by` read.
+
 Remaining:
 
-5. The supervisor's Windows parts: the kill-on-close job, the worker
-   launch with only its inherited signals, the heartbeat, admission, start
-   and stop events and the progress record, the parent and same-user
-   validation and the backend and pair mutexes, the real `Machine` (fresh
-   admission, an unsubscribed guardian per purpose, the mutation gate,
-   boot identity, `IsLiveSince`, released input and the console session),
-   the worker's real `Machine`, `Link` and `Publish` (its function-row
-   context and Raw Input delivery monitor included), and the helper and
-   worker entry points behind a feature both package readers refuse. They
-   owe the core these obligations:
-   - one supervisor per session and user at a time, under the backend and
-     pair mutexes, before it reads any journal;
-   - a guardian whose transport re-checks the endpoint's admission before
-     every write, as managed binds `admission.IsCurrent(endpoint)`;
-   - `Machine::all_released` as `worker::all_released`, the input-desktop
-     test read before and after the key scan included;
-   - `Workers::launch` passing the worker the features the Agent
-     requested before admission, as managed does, so the worker's own
-     preference check can refuse a changed selection.
-6. The Agent's driver coordinator (managed `SnapTapProcessCoordinator` for
-   `RazerDriver` with `RazerKeyboardDriverPreferenceSource`): the
-   SnapTap and function-row union as one helper, an Off generation on any
-   union change, the admission-only latch for exits 3, 5, 6 and 7 without a
-   submission, the `retry` argument after an Off generation, the
-   ten-second stop, the helper's terminal status matched by id and start
-   time (it keys every decision on that published terminal status, never
-   on the exit code alone), and its `InputOwner` flags (`launching`,
-   `started`, `retired`, `latch_recovery`, `clear_recovery`), which the
-   function-row `JournalGuard` and the Windows-hook coordinator's
-   `gated_by` already read.
-7. The function row's driver selection through it, and the product switch.
+7. The function row's driver selection through it: its key transfer to the
+   driver coordinator (`can_start` for `FUNCTION_ROW`), its
+   `FunctionRowDriverContext` in the worker (`Machine::function_row`), the
+   `OwnershipChanged` refresh of its guard and backend status, and the
+   product switch.

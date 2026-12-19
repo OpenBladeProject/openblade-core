@@ -121,7 +121,7 @@ impl Failure {
         Self::new(WORKER, "WindowsHook", stage, reason, submitted)
     }
 
-    pub(super) fn coordinator(
+    pub(in crate::session_native) fn coordinator(
         operation: &'static str,
         stage: &'static str,
         reason: &'static str,
@@ -148,7 +148,7 @@ impl Failure {
         self
     }
 
-    pub(super) fn with_exit_code(mut self, code: i32) -> Self {
+    pub(in crate::session_native) fn with_exit_code(mut self, code: i32) -> Self {
         self.process_exit_code = Some(code);
         self
     }
@@ -480,8 +480,7 @@ impl StatusFile {
 /// SnapTap file and the projected function-row file for the features its
 /// one subscription holds. The first failed write ends the update, as the
 /// managed exception does.
-#[cfg_attr(not(test), allow(dead_code))]
-pub(super) struct DriverStatusFiles {
+pub(in crate::session_native) struct DriverStatusFiles {
     joint: StatusFile,
     snap_tap: StatusFile,
     function_row: StatusFile,
@@ -489,9 +488,9 @@ pub(super) struct DriverStatusFiles {
 
 #[cfg_attr(not(test), allow(dead_code))]
 impl DriverStatusFiles {
-    pub(super) fn new(directory: &Path, session: u32) -> Self {
+    pub(in crate::session_native) fn new(directory: &Path, session: u32) -> Self {
         Self {
-            joint: StatusFile::named(directory, "keyboard-driver-status", session),
+            joint: StatusFile::named(directory, JOINT, session),
             snap_tap: StatusFile::new(directory, session),
             function_row: StatusFile::named(directory, "function-row-status", session),
         }
@@ -500,7 +499,7 @@ impl DriverStatusFiles {
     /// Managed forces the `RazerDriver` backend: a status without the
     /// driver's members is written with none. Features beyond SnapTap and the
     /// function row write nothing (managed `Validate`).
-    pub(super) fn write(
+    pub(in crate::session_native) fn write(
         &self,
         status: &Status,
         features: Features,
@@ -527,6 +526,29 @@ impl DriverStatusFiles {
         Ok(())
     }
 }
+
+// The Razer-driver helper and the Agent coordinator write these.
+#[cfg_attr(not(feature = "agent-snap-tap-driver-v1"), allow(dead_code))]
+impl DriverStatusFiles {
+    /// Managed `FunctionRowBackendStatusStore.Write` alone, as
+    /// `AdmitFeatures` writes the row's `UnsupportedModel`.
+    pub(in crate::session_native) fn write_function_row(&self, status: &Status) -> io::Result<()> {
+        self.function_row.write(status)
+    }
+
+    /// The joint file (managed `KeyboardDriverStatusStore.GetDefaultPath`).
+    pub(in crate::session_native) fn joint_path(&self) -> &Path {
+        &self.joint.path
+    }
+}
+
+/// The joint status file's name in the OpenBlade directory.
+#[cfg_attr(not(feature = "agent-snap-tap-driver-v1"), allow(dead_code))]
+pub(in crate::session_native) fn joint_name(session: u32) -> String {
+    format!("{JOINT}-{session}.json")
+}
+
+const JOINT: &str = "keyboard-driver-status";
 
 /// `FileMode.CreateNew`, `FileShare.None` and write-through, flushed to disk.
 fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {

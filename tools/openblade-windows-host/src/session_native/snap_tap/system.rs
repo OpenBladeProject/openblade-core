@@ -255,13 +255,25 @@ impl Windows {
         if unsafe { ProcessIdToSessionId(std::process::id(), &mut session) } == 0 {
             return None;
         }
-        let hash = Sha256::digest(sid.as_bytes());
-        let user: String = hash[..8].iter().map(|byte| format!("{byte:02X}")).collect();
-        Some([
-            format!(r"Local\OpenBlade.SnapTap.windows-hook.{session}.{user}"),
-            format!(r"Local\OpenBlade.SnapTapPair.{session}.{user}"),
-        ])
+        Some(exclusion_names("windows-hook", session, &sid))
     }
+}
+
+/// Managed `SnapTapInputHost`'s per-session, per-user exclusion for
+/// `backend` (its argument name): the backend's own mutex, and the pair
+/// mutex SnapTap's two backends share. `user_sid` is the current user's
+/// SID string; the key is the first eight bytes of its SHA-256.
+pub(in crate::session_native) fn exclusion_names(
+    backend: &str,
+    session: u32,
+    user_sid: &str,
+) -> [String; 2] {
+    let hash = Sha256::digest(user_sid.as_bytes());
+    let user: String = hash[..8].iter().map(|byte| format!("{byte:02X}")).collect();
+    [
+        format!(r"Local\OpenBlade.SnapTap.{backend}.{session}.{user}"),
+        format!(r"Local\OpenBlade.SnapTapPair.{session}.{user}"),
+    ]
 }
 
 impl Machine for Windows {

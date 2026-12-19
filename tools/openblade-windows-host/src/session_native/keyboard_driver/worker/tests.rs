@@ -364,6 +364,14 @@ struct Sim {
     row_device: Cell<Option<Device>>,
     /// The row context reads Fn as held.
     fn_held: Cell<bool>,
+    /// Admissions of the device file, which runs each inside its bracket as
+    /// `NativeIo` does: the open's two, then one per mutation.
+    admissions: Cell<usize>,
+    /// What the link saw of those brackets: closed windows and recorded
+    /// admission times.
+    windows_closed: Cell<usize>,
+    admission_times: Cell<usize>,
+    window_open: Cell<bool>,
 }
 
 fn strokes(text: &str) -> Vec<Stroke> {
@@ -430,7 +438,18 @@ fn notification(stroke: Stroke) -> Vec<u8> {
     packet
 }
 
-struct SimIo(Rc<Sim>);
+struct SimIo(Rc<Sim>, Bracket);
+
+impl SimIo {
+    fn admit(&mut self) -> bool {
+        let sim = Rc::clone(&self.0);
+        (self.1)(&mut || {
+            assert!(sim.window_open.get(), "an admission outside its window");
+            sim.admissions.set(sim.admissions.get() + 1);
+            true
+        })
+    }
+}
 
 impl Io for SimIo {
     fn request(
@@ -439,9 +458,12 @@ impl Io for SimIo {
         input: &[u8],
         _output: usize,
         _timeout_ms: u32,
-        _read_only: bool,
+        read_only: bool,
         can_submit: Option<Check<'_>>,
     ) -> Result<Option<Vec<u8>>, Fault> {
+        if !read_only && !self.admit() {
+            return Err(Fault::AdmissionChanged);
+        }
         let sim = &self.0;
         if let Some((kind, index, change)) = sim.before_request.get()
             && kind == code
@@ -628,8 +650,10 @@ impl Machine for SimMachine {
             stopped: false,
         })
     }
-    fn open(&mut self, _endpoint: &Endpoint) -> Result<SimIo, Unavailable> {
-        Ok(SimIo(self.sim.clone()))
+    fn open(&mut self, _endpoint: &Endpoint, bracket: Bracket) -> Result<SimIo, Unavailable> {
+        let mut io = SimIo(self.sim.clone(), bracket);
+        assert!(io.admit() && io.admit());
+        Ok(io)
     }
     fn keyboard_speed(&mut self) -> Option<u32> {
         Some(31)
@@ -673,6 +697,7 @@ impl Machine for SimMachine {
     }
 }
 
+#[derive(Clone)]
 struct SimLink(Rc<Sim>);
 
 impl Link for SimLink {
@@ -703,14 +728,23 @@ impl Link for SimLink {
         sim.stop.get()
     }
     fn heartbeat(&self) {}
-    fn admitting(&self, _open: bool) {}
+    fn admitting(&self, open: bool) {
+        let sim = &self.0;
+        sim.window_open.set(open);
+        if !open {
+            sim.windows_closed.set(sim.windows_closed.get() + 1);
+        }
+    }
     fn record_owned(&self, owned: &[HookRecord]) -> Result<(), RecordFailed> {
         self.0.owned_records.borrow_mut().push(owned.len());
         Ok(())
     }
     fn enter(&self, _stage: &str, _now_ms: i64) {}
     fn hooks_set(&self, _count: usize) {}
-    fn admission(&self, _elapsed_ms: i64) {}
+    fn admission(&self, _elapsed_ms: i64) {
+        let sim = &self.0;
+        sim.admission_times.set(sim.admission_times.get() + 1);
+    }
 }
 
 impl Clock for Rc<Sim> {
@@ -765,6 +799,18 @@ fn run_with(
 
 fn run_on(sim: &Rc<Sim>, product_id: &str, features: Features) -> i32 {
     run_with(sim, Ok(profile(product_id)), features)
+}
+
+#[test]
+fn every_device_admission_of_a_run_opens_the_supervisor_window() {
+    let sim = Sim::new("1E+ 20+ 20- 1E-");
+    assert_eq!(run_on(&sim, "02C6", Features::SNAP_TAP), CLEAN);
+    // The open's two admissions, then the hook sets, sends and clears.
+    let admissions = sim.admissions.get();
+    assert!(admissions > 2, "{admissions}");
+    assert_eq!(sim.windows_closed.get(), admissions);
+    assert_eq!(sim.admission_times.get(), admissions);
+    assert!(!sim.window_open.get());
 }
 
 #[test]
@@ -967,3 +1013,68 @@ fn a_per_mutation_admission_is_bracketed_by_progress() {
 }
 
 mod runs;
+
+/// The supervisor's rearm reads (`desktop_released`): this desktop before
+/// and after the key scan, every key up, and A/D under the focused window's
+/// layout or else this thread's.
+struct ScriptedDesktop {
+    desktop: std::cell::RefCell<std::collections::VecDeque<bool>>,
+    window_layout: usize,
+    thread_layout: usize,
+    down: Option<i32>,
+}
+
+impl Desktop for ScriptedDesktop {
+    fn foreground(&self) -> usize {
+        0x10
+    }
+    fn window_layout(&self, window: usize) -> usize {
+        assert_eq!(window, 0x10);
+        self.window_layout
+    }
+    fn thread_layout(&self) -> usize {
+        self.thread_layout
+    }
+    fn map_scan(&self, scan: u32, layout: usize) -> u32 {
+        assert_ne!(layout, 0);
+        match scan {
+            0x1E => 0x41,
+            0x20 => 0x44,
+            _ => 0,
+        }
+    }
+    fn key_state(&self, key: i32) -> i16 {
+        if self.down == Some(key) { i16::MIN } else { 0 }
+    }
+    fn receives_input(&self) -> bool {
+        self.desktop.borrow_mut().pop_front().unwrap_or(false)
+    }
+}
+
+#[test]
+fn the_rearm_reads_the_desktop_around_the_key_scan() {
+    let desktop = |reads: &[bool], window_layout, thread_layout, down| ScriptedDesktop {
+        desktop: std::cell::RefCell::new(reads.iter().copied().collect()),
+        window_layout,
+        thread_layout,
+        down,
+    };
+    assert!(desktop_released(&desktop(&[true, true], 0x409, 0, None)));
+    assert!(desktop_released(&desktop(&[true, true], 0, 0x409, None)));
+    // Another desktop reports every key up: read it again after the scan.
+    assert!(!desktop_released(&desktop(&[true, false], 0x409, 0, None)));
+    assert!(!desktop_released(&desktop(&[false, true], 0x409, 0, None)));
+    assert!(!desktop_released(&desktop(&[true, true], 0, 0, None)));
+    assert!(!desktop_released(&desktop(
+        &[true, true],
+        0x409,
+        0,
+        Some(0x44)
+    )));
+    assert!(!desktop_released(&desktop(
+        &[true, true],
+        0x409,
+        0,
+        Some(0x10)
+    )));
+}

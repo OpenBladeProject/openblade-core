@@ -102,8 +102,9 @@ pub(crate) trait Machine {
     /// Fn observer and action pump.
     fn function_row(&mut self, device: Device) -> Result<Self::Row, Unavailable>;
     /// The device file between two fresh admissions of `endpoint`; its
-    /// mutations repeat that admission (see `admit_with_progress`).
-    fn open(&mut self, endpoint: &Endpoint) -> Result<Self::Io, Unavailable>;
+    /// mutations repeat that admission. Every one of them runs inside
+    /// `bracket` (see `bracket`).
+    fn open(&mut self, endpoint: &Endpoint, bracket: Bracket) -> Result<Self::Io, Unavailable>;
     /// `SPI_GETKEYBOARDSPEED`.
     fn keyboard_speed(&mut self) -> Option<u32>;
     /// The delivery monitor: over the row's feed when there is a row.
@@ -227,6 +228,23 @@ pub(crate) fn admit_with_progress(
     link.heartbeat();
     link.admitting(false);
     admitted
+}
+
+/// Runs one admission of the device file: the closure it gets is that
+/// admission, and it returns the admission's result.
+pub(crate) type Bracket = Box<dyn FnMut(&mut dyn FnMut() -> bool) -> bool>;
+
+/// The bracket a run binds to its device file (managed binds
+/// `AdmitWithProgress(() => TimedAdmission(...), heartbeat.Set, admitting)`
+/// to its transport): the supervisor's admission window is open, and the
+/// admission's time recorded, around every admission of the file.
+pub(crate) fn bracket<L, C>(link: &L, clock: &C) -> Bracket
+where
+    L: Link + Clone + 'static,
+    C: Clock + Clone + 'static,
+{
+    let (link, clock) = (link.clone(), clock.clone());
+    Box::new(move |admit| admit_with_progress(admit, &link, &clock))
 }
 
 /// Managed `AdmitFeatures`: the function row only on its three models.
@@ -366,15 +384,54 @@ fn machine_released(machine: &impl Machine) -> bool {
 /// Managed `Released`: without a focused window, A/D map through this
 /// thread's own layout.
 fn ad_released(machine: &impl Machine) -> bool {
-    let mut layout = machine.window_layout(machine.foreground());
-    if layout == 0 {
-        layout = machine.thread_layout();
-    }
-    layout != 0
-        && pair_released(
-            |scan| machine.map_scan(scan, layout),
-            |key| machine.key_state(key),
-        )
+    layout_released(
+        machine.window_layout(machine.foreground()),
+        || machine.thread_layout(),
+        |scan, layout| machine.map_scan(scan, layout),
+        |key| machine.key_state(key),
+    )
+}
+
+/// A/D are up under the focused window's layout, or this thread's.
+fn layout_released(
+    window_layout: usize,
+    thread_layout: impl FnOnce() -> usize,
+    map_scan: impl Fn(u32, usize) -> u32,
+    key_state: impl Fn(i32) -> i16,
+) -> bool {
+    let layout = if window_layout == 0 {
+        thread_layout()
+    } else {
+        window_layout
+    };
+    layout != 0 && pair_released(|scan| map_scan(scan, layout), key_state)
+}
+
+/// The desktop reads `all_released` needs outside a worker run.
+pub(crate) trait Desktop {
+    fn foreground(&self) -> usize;
+    fn window_layout(&self, window: usize) -> usize;
+    fn thread_layout(&self) -> usize;
+    fn map_scan(&self, scan: u32, layout: usize) -> u32;
+    fn key_state(&self, key: i32) -> i16;
+    fn receives_input(&self) -> bool;
+}
+
+/// Managed `SnapTapDriverLoop.AllReleased` as the supervisor's rearm
+/// reads it: the same reads a worker makes, this desktop before and after.
+pub(crate) fn desktop_released(desktop: &impl Desktop) -> bool {
+    all_released(
+        |key| desktop.key_state(key),
+        || desktop.receives_input(),
+        || {
+            layout_released(
+                desktop.window_layout(desktop.foreground()),
+                || desktop.thread_layout(),
+                |scan, layout| desktop.map_scan(scan, layout),
+                |key| desktop.key_state(key),
+            )
+        },
+    )
 }
 
 /// Which failure the input loop ended on (managed compares references).
@@ -791,10 +848,10 @@ struct Parts<M: Machine> {
 }
 
 /// Runs one worker and returns its managed exit code.
-pub(crate) fn run<M: Machine>(
+pub(crate) fn run<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
     machine: &mut M,
-    link: &impl Link,
-    clock: &impl Clock,
+    link: &L,
+    clock: &C,
     status: &mut impl Publish,
     features: Features,
 ) -> i32 {
@@ -865,11 +922,11 @@ fn fail_unexpected<M: Machine>(
     FAILED
 }
 
-fn body<M: Machine>(
+fn body<M: Machine, L: Link + Clone + 'static, C: Clock + Clone + 'static>(
     parts: &mut Parts<M>,
     machine: &mut M,
-    link: &impl Link,
-    clock: &impl Clock,
+    link: &L,
+    clock: &C,
     status: &mut impl Publish,
     features: Features,
 ) -> Result<i32, Unexpected> {
@@ -903,7 +960,7 @@ fn body<M: Machine>(
     }
     parts.stage = "TransportOpen";
     parts.transport = Some(Transport::new(
-        machine.open(&endpoint)?,
+        machine.open(&endpoint, bracket(link, clock))?,
         purpose,
         Checks::default(),
     ));

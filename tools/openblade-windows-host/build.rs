@@ -119,6 +119,7 @@ fn main() {
         ("agent-microphone-mute-v1", "session-microphone-mute-v1"),
         ("agent-special-keys-v1", "session-special-keys-v1"),
         ("agent-snap-tap-windows-v1", "session-snap-tap-windows-v1"),
+        ("agent-snap-tap-driver-v1", "session-snap-tap-driver-v1"),
         (
             "agent-performance-shortcut-v1",
             "session-performance-shortcut-v1",

@@ -1,0 +1,300 @@
+# Recorded by SnapTapDriverCoordinatorNativeVectorTests; regenerate with OPENBLADE_REGENERATE_NATIVE_SNAP_TAP_DRIVER_COORDINATOR_VECTORS set to this directory.
+select 0 W W 0
+select 0 W R 2
+select 0 W U 0
+select 0 R W 0
+select 0 R R 2
+select 0 R U 0
+select 0 U W 0
+select 0 U R 2
+select 0 U U 0
+select 1 W W 0
+select 1 W R 2
+select 1 W U 0
+select 1 R W 1
+select 1 R R 3
+select 1 R U 1
+select 1 U W 0
+select 1 U R 2
+select 1 U U 0
+generation 0 0 - 0
+generation 0 1 F,T 1
+generation 0 2 F,T 1
+generation 0 3 F,T 1
+generation 1 0 F 0
+generation 1 1 - 1
+generation 1 2 F,T 1
+generation 1 3 F,T 1
+generation 2 0 F 0
+generation 2 1 F,T 1
+generation 2 2 - 1
+generation 2 3 F,T 1
+generation 3 0 F 0
+generation 3 1 F,T 1
+generation 3 2 F,T 1
+generation 3 3 - 1
+match - - - - 0
+match 0 1 -1 0 0
+match 0 1 -1 1 0
+match 0 1 0 0 0
+match 0 1 0 1 0
+match 0 1 1 0 0
+match 0 1 1 1 0
+match 0 0 -1 0 0
+match 0 0 -1 1 0
+match 0 0 0 0 0
+match 0 0 0 1 0
+match 0 0 1 0 0
+match 0 0 1 1 0
+match 1 1 -1 0 0
+match 1 1 -1 1 0
+match 1 1 0 0 0
+match 1 1 0 1 0
+match 1 1 1 0 0
+match 1 1 1 1 0
+match 1 0 -1 0 0
+match 1 0 -1 1 0
+match 1 0 0 0 0
+match 1 0 0 1 0
+match 1 0 1 0 0
+match 1 0 1 1 0
+match 2 1 -1 0 0
+match 2 1 -1 1 0
+match 2 1 0 0 0
+match 2 1 0 1 0
+match 2 1 1 0 0
+match 2 1 1 1 0
+match 2 0 -1 0 0
+match 2 0 -1 1 0
+match 2 0 0 0 0
+match 2 0 0 1 0
+match 2 0 1 0 0
+match 2 0 1 1 0
+match 3 1 -1 0 0
+match 3 1 -1 1 0
+match 3 1 0 0 0
+match 3 1 0 1 0
+match 3 1 1 0 0
+match 3 1 1 1 0
+match 3 0 -1 0 0
+match 3 0 -1 1 0
+match 3 0 0 0 0
+match 3 0 0 1 0
+match 3 0 1 0 0
+match 3 0 1 1 0
+match 4 1 -1 0 0
+match 4 1 -1 1 0
+match 4 1 0 0 0
+match 4 1 0 1 0
+match 4 1 1 0 0
+match 4 1 1 1 0
+match 4 0 -1 0 0
+match 4 0 -1 1 0
+match 4 0 0 0 0
+match 4 0 0 1 0
+match 4 0 1 0 0
+match 4 0 1 1 0
+match 5 1 -1 0 0
+match 5 1 -1 1 0
+match 5 1 0 0 0
+match 5 1 0 1 1
+match 5 1 1 0 0
+match 5 1 1 1 1
+match 5 0 -1 0 0
+match 5 0 -1 1 0
+match 5 0 0 0 0
+match 5 0 0 1 0
+match 5 0 1 0 0
+match 5 0 1 1 0
+match 6 1 -1 0 0
+match 6 1 -1 1 0
+match 6 1 0 0 0
+match 6 1 0 1 0
+match 6 1 1 0 0
+match 6 1 1 1 0
+match 6 0 -1 0 0
+match 6 0 -1 1 0
+match 6 0 0 0 0
+match 6 0 0 1 0
+match 6 0 1 0 0
+match 6 0 1 1 0
+match 7 1 -1 0 0
+match 7 1 -1 1 0
+match 7 1 0 0 0
+match 7 1 0 1 1
+match 7 1 1 0 0
+match 7 1 1 1 1
+match 7 0 -1 0 0
+match 7 0 -1 1 0
+match 7 0 0 0 0
+match 7 0 0 1 0
+match 7 0 1 0 0
+match 7 0 1 1 0
+match 8 1 -1 0 0
+match 8 1 -1 1 0
+match 8 1 0 0 0
+match 8 1 0 1 1
+match 8 1 1 0 0
+match 8 1 1 1 1
+match 8 0 -1 0 0
+match 8 0 -1 1 0
+match 8 0 0 0 0
+match 8 0 0 1 0
+match 8 0 1 0 0
+match 8 0 1 1 0
+match 9 1 -1 0 0
+match 9 1 -1 1 0
+match 9 1 0 0 0
+match 9 1 0 1 1
+match 9 1 1 0 0
+match 9 1 1 1 1
+match 9 0 -1 0 0
+match 9 0 -1 1 0
+match 9 0 0 0 0
+match 9 0 0 1 0
+match 9 0 1 0 0
+match 9 0 1 1 0
+match 10 1 -1 0 0
+match 10 1 -1 1 0
+match 10 1 0 0 0
+match 10 1 0 1 1
+match 10 1 1 0 0
+match 10 1 1 1 1
+match 10 0 -1 0 0
+match 10 0 -1 1 0
+match 10 0 0 0 0
+match 10 0 0 1 0
+match 10 0 1 0 0
+match 10 0 1 1 0
+match 11 1 -1 0 0
+match 11 1 -1 1 0
+match 11 1 0 0 0
+match 11 1 0 1 1
+match 11 1 1 0 0
+match 11 1 1 1 1
+match 11 0 -1 0 0
+match 11 0 -1 1 0
+match 11 0 0 0 0
+match 11 0 0 1 0
+match 11 0 1 0 0
+match 11 0 1 1 0
+match 12 1 -1 0 0
+match 12 1 -1 1 0
+match 12 1 0 0 0
+match 12 1 0 1 0
+match 12 1 1 0 0
+match 12 1 1 1 0
+match 12 0 -1 0 0
+match 12 0 -1 1 0
+match 12 0 0 0 0
+match 12 0 0 1 0
+match 12 0 1 0 0
+match 12 0 1 1 0
+args --snap-tap-input^42 input:42:razer-driver:1:0
+args --snap-tap-input^42^razer-driver input:42:razer-driver:1:0
+args --snap-tap-input^42^windows-hook input:42:windows-hook:1:0
+args --snap-tap-input^42^razer-driver^snap-tap input:42:razer-driver:1:0
+args --snap-tap-input^42^razer-driver^function-row input:42:razer-driver:2:0
+args --snap-tap-input^42^razer-driver^snap-tap-and-function-row input:42:razer-driver:3:0
+args --snap-tap-input^42^razer-driver^snap-tap-and-function-row^explicit-retry input:42:razer-driver:3:1
+args --snap-tap-input^42^razer-driver^snap-tap^explicit-retry input:42:razer-driver:1:1
+args --snap-tap-input^42^razer-driver^snap-tap^retry -
+args --snap-tap-input^42^razer-driver^none -
+args --snap-tap-input^42^razer-driver^Snap-Tap -
+args --snap-tap-input^42^windows-hook^snap-tap -
+args --snap-tap-input^42^Razer-Driver -
+args --snap-tap-input^42^razer-driver^snap-tap^explicit-retry^x -
+args --snap-tap-input -
+args --snap-tap-input^0 -
+args --snap-tap-input^-1 -
+args --snap-tap-input^+42 -
+args --snap-tap-input^042 input:42:razer-driver:1:0
+args --snap-tap-input^4x -
+args --snap-tap-input^2147483647 input:2147483647:razer-driver:1:0
+args --snap-tap-input^2147483648 -
+args --snap-tap-driver-worker^42 worker:42:razer-driver:1:0
+args --snap-tap-driver-worker^42^snap-tap worker:42:razer-driver:1:0
+args --snap-tap-driver-worker^42^function-row worker:42:razer-driver:2:0
+args --snap-tap-driver-worker^42^snap-tap-and-function-row worker:42:razer-driver:3:0
+args --snap-tap-driver-worker^42^razer-driver -
+args --snap-tap-driver-worker^42^snap-tap^explicit-retry -
+args --snap-tap-worker^42 -
+args --SNAP-TAP-INPUT^42 -
+args --thx-helper^42 -
+trace init:0:W:W:1:1 F0110
+trace init:0:R:W:1:1 P0/0/1/-,F0110
+trace init:0:W:R:1:1 P1/self/2/-,L2/0,F1100
+trace init:1:U:U:1:1 F0110
+trace init:1:R:W:1:1;pref:0:R:W P1/self/1/-,L1/0,F1010|S,P0/0/1/-,F0110
+trace init:0:W:R:1:1;pref:0:W:W P1/self/2/-,L2/0,F1100|S,P0/0/2/-,F0110
+trace init:1:R:R:1:1;pref:0:W:W;pref:1:R:R P1/self/3/-,L3/0,F1000|S,P0/0/3/-,F0110|P1/self/3/-,L3/0,F1000
+trace init:1:R:W:1:1;pref:1:R:R P1/self/1/-,L1/0,F1010|S,P0/0/1/-,P1/self/3/-,L3/0,F1000
+trace init:1:R:R:1:1;pref:0:R:R P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:W:1:1;pref:1:W:W P1/self/1/-,L1/0,F1010|S,P0/0/1/-,F0110
+trace init:1:R:W:1:1;pref:1:R:W;pref:1:U:W P1/self/1/-,L1/0,F1010|F1010|S,P0/0/1/-,F0110
+trace init:1:R:R:1:1;exit:0:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.0,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:0:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit0.0.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:0:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit0.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:1:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.1,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:1:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit1.0.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:1:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit1.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:3:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P7/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.3,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:3:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P7/123/3/SnapTapSupervisor.Run.Stage.Exit3.0.~,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:3:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P7/123/3/SnapTapSupervisor.Run.Stage.Exit3.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:4:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P8/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.4,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:4:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P8/123/3/SnapTapSupervisor.Run.Stage.Exit4.0.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:4:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P8/123/3/SnapTapSupervisor.Run.Stage.Exit4.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:5:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P9/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.5,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:5:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P9/123/3/SnapTapSupervisor.Run.Stage.Exit5.0.~,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:5:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P9/123/3/SnapTapSupervisor.Run.Stage.Exit5.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:6:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P10/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.6,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:6:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P10/123/3/SnapTapSupervisor.Run.Stage.Exit6.0.~,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:6:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P10/123/3/SnapTapSupervisor.Run.Stage.Exit6.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:7:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P11/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.7,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:7:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P11/123/3/SnapTapSupervisor.Run.Stage.Exit7.0.~,F0110|F0110|P1/self/2/-,L2/1,F1100|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1100
+trace init:1:R:R:1:1;exit:7:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P11/123/3/SnapTapSupervisor.Run.Stage.Exit7.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:8:-;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/0/3/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.8,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:8:n;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit8.0.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:R:1:1;exit:8:y;pref:1:R:R;pref:0:R:R;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit8.1.~,F0001|F0001|P1/self/2/-,L2/1,F1001|S,P0/0/2/-,P1/self/3/-,L3/0,F1000|S,P0/0/3/-,P1/self/2/-,L2/0,F1000
+trace init:1:R:W:1:1;exit:1:s;pref:0:R:W P1/self/1/-,L1/0,F1010|P5/0/1/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.1,F0010|P0/0/1/-,F0010
+trace init:1:R:W:1:1;exit:1:p;pref:0:R:W P1/self/1/-,L1/0,F1010|P5/0/1/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.1,F0010|P0/0/1/-,F0010
+trace init:1:R:W:1:1;exit:3:s;pref:0:R:W P1/self/1/-,L1/0,F1010|P7/0/1/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.3,F0110|P0/0/1/-,F0110
+trace init:1:R:W:1:1;exit:3:p;pref:0:R:W P1/self/1/-,L1/0,F1010|P7/0/1/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.3,F0110|P0/0/1/-,F0110
+trace init:1:R:W:1:1;exit:3:n;pref:1:R:R P1/self/1/-,L1/0,F1010|P7/123/1/SnapTapSupervisor.Run.Stage.Exit3.0.~,F0110|P1/self/3/-,L3/1,F1000
+trace init:0:W:R:1:1;exit:6:n;pref:1:R:R P1/self/2/-,L2/0,F1100|P10/123/2/SnapTapSupervisor.Run.Stage.Exit6.0.~,F0110|P1/self/3/-,L3/1,F1000
+trace init:0:W:R:1:1;stop:0:-;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P0/0/2/-,F0110
+trace init:0:W:R:1:1;stop:0:n;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P0/0/2/-,F0110
+trace init:0:W:R:1:1;stop:0:y;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P0/0/2/-,F0101
+trace init:0:W:R:1:1;stop:1:-;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P5/0/2/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.1,F0101
+trace init:0:W:R:1:1;stop:1:n;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P5/123/2/SnapTapSupervisor.Run.Stage.Exit1.0.~,F0101
+trace init:0:W:R:1:1;stop:1:y;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P5/123/2/SnapTapSupervisor.Run.Stage.Exit1.1.~,F0101
+trace init:0:W:R:1:1;stop:3:-;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P7/0/2/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.3,F0110
+trace init:0:W:R:1:1;stop:3:n;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P7/123/2/SnapTapSupervisor.Run.Stage.Exit3.0.~,F0110
+trace init:0:W:R:1:1;stop:3:y;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P7/123/2/SnapTapSupervisor.Run.Stage.Exit3.1.~,F0101
+trace init:0:W:R:1:1;stop:4:-;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P8/0/2/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.4,F0101
+trace init:0:W:R:1:1;stop:4:n;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P8/123/2/SnapTapSupervisor.Run.Stage.Exit4.0.~,F0101
+trace init:0:W:R:1:1;stop:4:y;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P8/123/2/SnapTapSupervisor.Run.Stage.Exit4.1.~,F0101
+trace init:0:W:R:1:1;stop:5:-;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P9/0/2/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.5,F0110
+trace init:0:W:R:1:1;stop:5:n;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P9/123/2/SnapTapSupervisor.Run.Stage.Exit5.0.~,F0110
+trace init:0:W:R:1:1;stop:5:y;pref:0:W:W P1/self/2/-,L2/0,F1100|F1100|S,P9/123/2/SnapTapSupervisor.Run.Stage.Exit5.1.~,F0101
+trace init:1:R:W:1:1;stop:0:-;exit:4:y;pref:0:R:W;pref:1:R:W;pref:0:R:W P1/self/1/-,L1/0,F1010|F1010|P8/123/1/SnapTapSupervisor.Run.Stage.Exit4.1.~,F0010|P0/0/1/-,F0010|P1/self/1/-,L1/1,F1010|S,P0/0/1/-,F0110
+trace init:1:R:R:1:1;exit:1:y;pref:0:R:R;stop:1:-;pref:1:R:R;pref:0:R:R P1/self/3/-,L3/0,F1000|P5/123/3/SnapTapSupervisor.Run.Stage.Exit1.1.~,F0001|P1/self/2/-,L2/1,F1001|F1001|S,P5/0/2/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.1,F0001|P1/self/2/-,L2/1,F1001
+trace init:1:R:W:1:1;stop:0:-;exit:4:y;pref:0:R:W;pref:1:R:W;exit:0:- P1/self/1/-,L1/0,F1010|F1010|P8/123/1/SnapTapSupervisor.Run.Stage.Exit4.1.~,F0010|P0/0/1/-,F0010|P1/self/1/-,L1/1,F1010|P5/0/1/SnapTapCoordinator.ObserveChild.ProcessExit.TerminalStatusUnavailable.0.0,F0010
+trace init:1:R:W:1:1;exit:4:y;pref:0:R:W;pref:1:R:W;stop:0:y;pref:0:R:W P1/self/1/-,L1/0,F1010|P8/123/1/SnapTapSupervisor.Run.Stage.Exit4.1.~,F0010|P0/0/1/-,F0010|P1/self/1/-,L1/1,F1010|F1010|S,P0/0/1/-,F0010
+trace init:1:R:W:1:1;exit:4:y;pref:0:R:W;pref:1:R:W;stop:0:-;pref:0:R:W P1/self/1/-,L1/0,F1010|P8/123/1/SnapTapSupervisor.Run.Stage.Exit4.1.~,F0010|P0/0/1/-,F0010|P1/self/1/-,L1/1,F1010|F1010|S,P0/0/1/-,F0110
+trace init:1:R:W:1:1;stop:hang;pref:0:R:W;release;pref:1:R:W P1/self/1/-,L1/0,F1010|F1010|S,P5/0/1/SnapTapCoordinator.StopChild.WaitForExit.StopTimedOut.0.~,F1010|P0/0/1/-,F0110|P1/self/1/-,L1/0,F1010
+trace init:1:R:W:1:1;stop:hang;pref:1:R:R;release P1/self/1/-,L1/0,F1010|F1010|S,P5/0/1/SnapTapCoordinator.StopChild.WaitForExit.StopTimedOut.0.~,F1010|P0/0/1/-,P1/self/3/-,L3/0,F1000
+trace init:1:R:W:1:0;gate:0:1 P2/0/1/-,F0110|P1/self/1/-,L1/0,F1010
+trace init:1:R:R:0:1;gate:1:0;gate:1:1 P2/0/3/-,F0110|F0110|P1/self/3/-,L3/0,F1000
+trace init:0:W:R:0:0;gate:1:1 P2/0/2/-,F0110|P1/self/2/-,L2/0,F1100
+trace init:1:R:W:1:0;pref:0:R:W P2/0/1/-,F0110|P0/0/1/-,F0110
+trace init:0:R:W:1:1;startfail;pref:1:R:W;pref:0:R:W;pref:1:R:W P0/0/1/-,F0110|F0110|P1/self/1/-,L1/0,P5/0/1/SnapTapCoordinator.StartChild.ProcessStart.HelperStartFailed.0.~,F0110|P0/0/1/-,F0110|P1/self/1/-,L1/1,F1010
+trace init:0:R:W:1:1;publishfail;pref:1:R:W;publishok;pref:1:R:R;pref:0:R:W;pref:1:R:W P0/0/1/-,F0110|F0110|F0110|F0110|P1/self/3/-,L3/1,F1000|S,P0/0/3/-,P0/0/1/-,F0110|P1/self/1/-,L1/0,F1010
+trace init:1:R:W:1:1;publishfail;exit:1:n;publishok;pref:0:R:W P1/self/1/-,L1/0,F1010|F1010|F0010|F0010|P0/0/1/-,F0010
+trace init:1:R:R:1:1;cancel P1/self/3/-,L3/0,F1000|S,P0/0/3/-,F0110
+trace init:1:R:R:1:1;stop:1:y;cancel P1/self/3/-,L3/0,F1000|F1000|S,P5/123/3/SnapTapSupervisor.Run.Stage.Exit1.1.~,F0001
+trace init:1:R:R:1:1;stop:3:n;cancel P1/self/3/-,L3/0,F1000|F1000|S,P7/123/3/SnapTapSupervisor.Run.Stage.Exit3.0.~,F0110
+trace init:1:R:R:1:1;stop:1:-;cancel P1/self/3/-,L3/0,F1000|F1000|S,P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,F0001
+trace init:1:R:W:1:1;stop:hang;cancel P1/self/1/-,L1/0,F1010|F1010|S,P5/0/1/SnapTapCoordinator.StopChild.WaitForExit.StopTimedOut.0.~,F1010
+trace init:1:R:W:1:1;stop:hang;pref:0:R:W;cancel P1/self/1/-,L1/0,F1010|F1010|S,P5/0/1/SnapTapCoordinator.StopChild.WaitForExit.StopTimedOut.0.~,F1010|S,F1010
+trace init:0:R:W:1:1;cancel P0/0/1/-,F0110|F0110

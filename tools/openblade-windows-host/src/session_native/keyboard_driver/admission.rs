@@ -334,4 +334,4 @@ fn upper_invariant(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod tests;
+pub(super) mod tests;

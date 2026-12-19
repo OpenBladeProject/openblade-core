@@ -128,7 +128,7 @@ pub(crate) trait Host {
     fn now_ms(&self) -> i64;
     fn now(&self) -> Ticks;
     fn sleep(&mut self, milliseconds: u32);
-    /// The stop event, the Agent's shutdown, or the parent's exit.
+    /// The stop event or the parent's exit.
     fn should_stop(&self) -> bool;
 }
 

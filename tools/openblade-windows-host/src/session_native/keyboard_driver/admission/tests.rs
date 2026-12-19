@@ -10,7 +10,8 @@ use super::*;
 
 const VECTORS: &str = include_str!("../../../../tests/data/snap-tap-driver-vectors.txt");
 
-fn rows() -> impl Iterator<Item = Vec<&'static str>> {
+pub(in crate::session_native::keyboard_driver) fn rows() -> impl Iterator<Item = Vec<&'static str>>
+{
     VECTORS
         .lines()
         .filter(|line| line.starts_with("admission|"))
@@ -43,7 +44,7 @@ fn evidence(value: &Value) -> Evidence {
 }
 
 /// The recorder's snapshot, serialized by System.Text.Json.
-fn snapshot(json: &str) -> Snapshot {
+pub(in crate::session_native::keyboard_driver) fn snapshot(json: &str) -> Snapshot {
     let value: Value = serde_json::from_str(json).unwrap();
     Snapshot {
         bios_manufacturer: text(&value["BiosManufacturer"]),
@@ -108,7 +109,9 @@ fn each_model_admits_only_its_own_profile() {
     }
 }
 
-struct Captures(VecDeque<Result<Snapshot, Undiscovered>>);
+pub(in crate::session_native::keyboard_driver) struct Captures(
+    pub(in crate::session_native::keyboard_driver) VecDeque<Result<Snapshot, Undiscovered>>,
+);
 
 impl Supplier for Captures {
     fn capture(&mut self) -> Result<Snapshot, Undiscovered> {

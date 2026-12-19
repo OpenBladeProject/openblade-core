@@ -1147,6 +1147,19 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // SnapTap's Razer-driver backend runs a helper and a worker process of
+    // the Agent image that subscribe the installed keyboard driver. It is
+    // unfinished, so it is refused by feature and marker
+    // (docs/windows-native-agent-snap-tap.md).
+    const AGENT_SNAP_TAP_DRIVER: &str = "agent-snap-tap-driver-v1";
+    const AGENT_SNAP_TAP_DRIVER_MARKER: &str = "session-snap-tap-driver-v1";
+    if has(AGENT_SNAP_TAP_DRIVER)
+        || value.split(',').any(|capability| {
+            capability == AGENT_SNAP_TAP_DRIVER || capability == AGENT_SNAP_TAP_DRIVER_MARKER
+        })
+    {
+        return Err(deny());
+    }
     // The THX audio endpoint (stage 1: reads only) loads a vendor client in
     // a helper process of the Agent image. Its stages are unfinished, so it
     // is refused by feature and marker (docs/windows-native-agent-thx-audio.md).

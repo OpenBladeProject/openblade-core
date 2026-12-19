@@ -159,6 +159,19 @@ agent-snap-tap-windows-v1 = [
     "openblade-platform-windows/snap-tap-hook",
     "windows-sys/Wdk_System_SystemInformation",
 ]
+# The Razer-driver SnapTap and function-row backend's process roles: the
+# helper (managed SnapTapInputHost with SnapTapDriverSupervisor) and its
+# worker (SnapTapDriverLoop) as modes of the Agent image, and the Agent's
+# owner of the one helper (SnapTapProcessCoordinator with
+# RazerKeyboardDriverPreferenceSource). The worker subscribes to the
+# admitted model's own RzCommon driver for the owned A/D and F1-F12 hooks; it
+# installs no driver. Packaging refuses an image that carries it.
+agent-snap-tap-driver-v1 = [
+    "agent-snap-tap-windows-v1",
+    "windows-sys/Win32_System_Memory",
+    "windows-sys/Win32_System_StationsAndDesktops",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
+]
 # Current-user physical performance shortcuts (managed
 # ServiceReactiveLightingLoop and WindowsReactiveKeyboardSource): the RZ09-0581
 # performance button, observed through the shared keyboard Raw Input sink,
