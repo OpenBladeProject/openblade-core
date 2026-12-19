@@ -21,16 +21,18 @@
 //! - **Messages.** A closed typed set (`wire`): the two Service operations
 //!   managed's executor sends, their outcomes, and the Agent's status. There
 //!   is no raw command and no other Service request.
-//! - **Sides.** `endpoint` is the Agent's, with the release it owes when a
-//!   worker is lost; `client` is the worker's.
+//! - **Sides.** `endpoint` is the Agent's, with its ambiguity latch and the
+//!   release it owes when a worker is lost, and `server` its pipe on the
+//!   relay's own thread; `client` is the worker's.
 use std::time::Duration;
 
-// The worker's end. Its callers, the function row's Windows observer and
-// pump in the worker, are the next part of driver slice 7.
-#[cfg_attr(not(test), allow(dead_code))]
+// The worker's end. Its readers, the function row's Windows observer and
+// pump in the worker, are the next part of driver slice 7; until then the
+// items only they read carry their own dead-code allowance.
 pub(crate) mod client;
 pub(crate) mod endpoint;
 pub(crate) mod peer;
+pub(crate) mod server;
 #[cfg(not(test))]
 pub(crate) mod windows;
 pub(crate) mod wire;

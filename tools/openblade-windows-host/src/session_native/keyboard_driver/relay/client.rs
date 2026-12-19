@@ -61,8 +61,12 @@ pub(crate) enum End {
 }
 
 const PRESENT: u64 = 1 << 8;
+/// The status's bits; the lease's end is above them.
+const STATUS_BITS: u32 = 16;
+/// The latest lease end the word holds, in milliseconds: about 8,900 years.
+const LEASE_MAX: u64 = u64::MAX >> STATUS_BITS;
 
-fn pack(status: RowStatus) -> u64 {
+pub(super) fn pack(status: RowStatus) -> u64 {
     let device = match status.device {
         Device::Rz09_0581 => 1,
         Device::Rz09_0528 => 2,
@@ -86,7 +90,9 @@ fn pack(status: RowStatus) -> u64 {
         | u64::from(status.display_usage) << 7
 }
 
-fn unpack(word: u64) -> Option<RowStatus> {
+// The observer that reads it is the next part of driver slice 7.
+#[cfg_attr(not(test), allow(dead_code))]
+pub(super) fn unpack(word: u64) -> Option<RowStatus> {
     if word & PRESENT == 0 {
         return None;
     }
@@ -94,7 +100,8 @@ fn unpack(word: u64) -> Option<RowStatus> {
         device: match word & 3 {
             1 => Device::Rz09_0581,
             2 => Device::Rz09_0528,
-            _ => Device::Rz09_0484,
+            3 => Device::Rz09_0484,
+            _ => return None,
         },
         primary: match word >> 2 & 3 {
             1 => Some(PrimaryMode::FunctionKeys),
@@ -116,8 +123,8 @@ fn unpack(word: u64) -> Option<RowStatus> {
 #[derive(Debug)]
 pub(crate) struct Shared {
     epoch: Instant,
-    /// The status in the low half, the lease's end in milliseconds after
-    /// `epoch` in the high half.
+    /// The status in the low `STATUS_BITS`, the lease's end in milliseconds
+    /// after `epoch` above them.
     status: AtomicU64,
     end: OnceLock<End>,
 }
@@ -134,23 +141,25 @@ impl Shared {
     fn millis(&self, at: Instant) -> u64 {
         u64::try_from(at.saturating_duration_since(self.epoch).as_millis())
             .unwrap_or(u64::MAX)
-            .min(u64::from(u32::MAX))
+            .min(LEASE_MAX)
     }
 
     /// The last status while its lease holds at `now`.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn status(&self, now: Instant) -> Option<RowStatus> {
         let word = self.status.load(SeqCst);
-        (self.millis(now) < word >> 32)
+        (self.millis(now) < word >> STATUS_BITS)
             .then(|| unpack(word))
             .flatten()
     }
 
     fn publish(&self, status: Option<RowStatus>, until: Instant) {
-        let word = status.map_or(0, pack) | self.millis(until) << 32;
+        let word = status.map_or(0, pack) | self.millis(until) << STATUS_BITS;
         self.status.store(word, SeqCst);
     }
 
     /// How the connection ended, once it has.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn end(&self) -> Option<End> {
         self.end.get().copied()
     }
@@ -170,6 +179,7 @@ pub(crate) struct Pending {
 /// The action pump's handle. The connection lives while any handle does.
 #[derive(Clone)]
 pub(crate) struct Client {
+    #[cfg_attr(not(test), allow(dead_code))]
     requests: mpsc::Sender<Pending>,
 }
 
@@ -182,6 +192,7 @@ impl Client {
 
     /// One operation, blocking until its outcome. Call it off the
     /// connection's runtime.
+    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn request(&self, operation: Operation) -> Outcome {
         let (reply, outcome) = oneshot::channel();
         if self

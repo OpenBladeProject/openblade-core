@@ -1,14 +1,21 @@
 //! The relay over in-process streams: the frames, the Agent's endpoint with
-//! a scripted Service, the worker's client with a scripted Agent, and the
-//! peer checks.
+//! a scripted Service, the worker's client with a scripted Agent, both real
+//! ends together, the Agent's pipe on a plain thread under a test name, and
+//! the peer checks.
 use std::{
     collections::VecDeque,
+    io,
+    pin::Pin,
+    task::{Context, Poll},
     time::{Duration, Instant},
 };
 
 use openblade_domain::function_row::{Device, PrimaryMode};
+use openblade_platform_windows::function_row_hook::executor::{
+    Direction as ServiceDirection, DisplayBrightnessUsage,
+};
 use tokio::{
-    io::{AsyncWriteExt as _, DuplexStream, duplex},
+    io::{AsyncRead, AsyncWrite, AsyncWriteExt as _, DuplexStream, ReadBuf, duplex},
     sync::watch,
 };
 
@@ -16,6 +23,7 @@ use super::{
     client::{self, Client, End as ClientEnd, LEASE, Shared},
     endpoint::{self, APPLIED, BLOCKED, End, Endpoint, Hold, Listener, Notice, Port, Reset},
     peer::{Facts, Own, own_agent, own_worker},
+    server,
     wire::{
         Direction, DriverMode, FRAME_MAX, Frame, Malformed, Nonce, Operation, Outcome, Reader,
         Request, RowStatus, ToWorker, Usage,
@@ -61,9 +69,9 @@ fn outcomes() -> Vec<Outcome> {
 }
 
 /// `future`, which a broken relay could leave waiting forever: a scripted
-/// peer fails instead of hanging.
+/// peer fails instead of hanging. The bound is past every relay timeout.
 async fn bounded<T>(future: impl Future<Output = T>) -> T {
-    tokio::time::timeout(Duration::from_secs(5), future)
+    tokio::time::timeout(Duration::from_secs(30), future)
         .await
         .expect("the other end did not answer in time")
 }
@@ -231,12 +239,22 @@ async fn the_reader_reassembles_split_and_joined_frames() {
     let mut reader = Reader::default();
     assert_eq!(reader.frame(&mut near).await.unwrap(), first);
     assert_eq!(reader.frame(&mut near).await.unwrap(), second);
-    writer.await.unwrap();
+    bounded(writer).await.unwrap();
     let end = reader.frame(&mut near).await.unwrap_err();
     assert_eq!(end.kind(), std::io::ErrorKind::UnexpectedEof);
 }
 
 // ---- The Agent's endpoint ----
+
+/// The Windows hook's classification of a display-brightness reply, spelled
+/// out: the Service's Blocked and anything never sent are certainly not
+/// submitted, Applied is confirmed, and anything else may have been.
+fn certainly_unsent(outcome: Outcome) -> bool {
+    matches!(
+        outcome,
+        Outcome::Answered(BLOCKED) | Outcome::NotSent | Outcome::Denied
+    )
+}
 
 #[test]
 fn the_hold_follows_what_the_service_may_have_kept() {
@@ -244,13 +262,12 @@ fn the_hold_follows_what_the_service_may_have_kept() {
     let owed = Hold::Owed(device);
     for hold in [Hold::Clear, owed, Hold::Doubtful] {
         for outcome in outcomes() {
-            let untouched = matches!(outcome, Outcome::NotSent | Outcome::Denied);
             for operation in ALL_OPERATIONS {
                 let after = hold.after(device, operation, outcome);
                 let expected = match operation {
                     Operation::KeyboardBrightness(_) => hold,
                     Operation::DisplayUsage(Usage::Held(_)) => {
-                        if untouched || outcome == Outcome::Answered(BLOCKED) {
+                        if certainly_unsent(outcome) {
                             hold
                         } else {
                             owed
@@ -259,7 +276,7 @@ fn the_hold_follows_what_the_service_may_have_kept() {
                     Operation::DisplayUsage(Usage::Released) => {
                         if outcome == Outcome::Answered(APPLIED) {
                             Hold::Clear
-                        } else if untouched || hold == Hold::Clear {
+                        } else if certainly_unsent(outcome) || hold == Hold::Clear {
                             hold
                         } else {
                             Hold::Doubtful
@@ -270,7 +287,7 @@ fn the_hold_follows_what_the_service_may_have_kept() {
             }
         }
     }
-    // The two edges that matter most, spelled out.
+    // The edges that matter most, spelled out.
     assert_eq!(
         Hold::Clear.after(device, PRESS, Outcome::Uncertain),
         owed,
@@ -281,6 +298,63 @@ fn the_hold_follows_what_the_service_may_have_kept() {
         Hold::Doubtful,
         "an uncertain release is never repeated"
     );
+    for unsent in [Outcome::Answered(BLOCKED), Outcome::NotSent] {
+        assert_eq!(
+            owed.after(device, RELEASE, unsent),
+            owed,
+            "a release certainly not submitted stays owed"
+        );
+    }
+}
+
+#[test]
+fn an_outcome_in_doubt_is_ambiguous() {
+    for outcome in outcomes() {
+        for operation in ALL_OPERATIONS {
+            let expected = match operation {
+                Operation::KeyboardBrightness(_) => {
+                    matches!(outcome, Outcome::Uncertain | Outcome::Refused)
+                }
+                Operation::DisplayUsage(_) => {
+                    outcome != Outcome::Answered(APPLIED) && !certainly_unsent(outcome)
+                }
+            };
+            assert_eq!(
+                endpoint::ambiguous(operation, outcome),
+                expected,
+                "{operation:?} {outcome:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn each_operation_becomes_the_hooks_own_typed_request() {
+    use crate::session_native::function_row::Request as ServiceRequest;
+    for (operation, request) in [
+        (
+            Operation::KeyboardBrightness(Direction::Decrease),
+            ServiceRequest::KeyboardBrightness(ServiceDirection::Decrease),
+        ),
+        (
+            Operation::KeyboardBrightness(Direction::Increase),
+            ServiceRequest::KeyboardBrightness(ServiceDirection::Increase),
+        ),
+        (
+            Operation::DisplayUsage(Usage::Released),
+            ServiceRequest::DisplayUsage(DisplayBrightnessUsage::Released),
+        ),
+        (
+            Operation::DisplayUsage(Usage::Held(Direction::Decrease)),
+            ServiceRequest::DisplayUsage(DisplayBrightnessUsage::Held(ServiceDirection::Decrease)),
+        ),
+        (
+            Operation::DisplayUsage(Usage::Held(Direction::Increase)),
+            ServiceRequest::DisplayUsage(DisplayBrightnessUsage::Held(ServiceDirection::Increase)),
+        ),
+    ] {
+        assert_eq!(endpoint::service_request(operation), request);
+    }
 }
 
 #[test]
@@ -539,6 +613,7 @@ async fn a_lost_channel_mid_request_leaves_the_agent_one_release() {
 
 #[tokio::test]
 async fn an_uncertain_press_then_worker_death_resets_exactly_once() {
+    // An applied or possibly submitted reset is the only one.
     for (reset, expected, hold) in [
         (Outcome::Answered(APPLIED), Reset::Released, Hold::Clear),
         (
@@ -547,8 +622,8 @@ async fn an_uncertain_press_then_worker_death_resets_exactly_once() {
             Hold::Doubtful,
         ),
         (
-            Outcome::NotSent,
-            Reset::Unconfirmed(Outcome::NotSent),
+            Outcome::Refused,
+            Reset::Unconfirmed(Outcome::Refused),
             Hold::Doubtful,
         ),
         (
@@ -576,7 +651,34 @@ async fn an_uncertain_press_then_worker_death_resets_exactly_once() {
 }
 
 #[tokio::test]
-async fn a_release_in_doubt_or_unadmitted_is_never_sent_again() {
+async fn a_reset_certainly_not_submitted_stays_owed_and_is_tried_again() {
+    for unsent in [Outcome::NotSent, Outcome::Answered(BLOCKED)] {
+        let mut endpoint = Endpoint::default();
+        let mut service = Service::admitting(&[
+            Outcome::Answered(APPLIED),
+            unsent,
+            Outcome::Answered(APPLIED),
+        ]);
+        let served = serve(&mut endpoint, &mut service, async |mut worker| {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+        })
+        .await;
+        assert_eq!(served, (End::Closed, Reset::Lost(unsent)), "{unsent:?}");
+        assert_eq!(endpoint.hold(), Hold::Owed(Device::Rz09_0581));
+        // The next connection's end tries it again, and only until applied.
+        let served = serve(&mut endpoint, &mut service, async |worker| drop(worker)).await;
+        assert_eq!(served.1, Reset::Released, "{unsent:?}");
+        let served = serve(&mut endpoint, &mut service, async |worker| drop(worker)).await;
+        assert_eq!(served.1, Reset::NotOwed, "{unsent:?}");
+        assert_eq!(service.sent, [PRESS, RELEASE, RELEASE], "{unsent:?}");
+        assert_eq!(endpoint.latched(), None, "{unsent:?}");
+    }
+}
+
+#[tokio::test]
+async fn a_release_in_doubt_is_never_sent_again_and_one_unadmitted_waits() {
     // The worker's own release was uncertain: the Agent does not repeat it.
     let mut endpoint = Endpoint::default();
     let mut service = Service::admitting(&[Outcome::Answered(APPLIED), Outcome::Uncertain]);
@@ -586,13 +688,18 @@ async fn a_release_in_doubt_or_unadmitted_is_never_sent_again() {
         worker.reply(1).await;
         worker.send(&nonce, 2, Device::Rz09_0581, RELEASE).await;
         worker.reply(2).await;
+        // Nor does the latched endpoint take the worker's second try.
+        worker.send(&nonce, 3, Device::Rz09_0581, RELEASE).await;
+        assert_eq!(worker.reply(3).await, Outcome::Denied);
     })
     .await;
     assert_eq!(served, (End::Closed, Reset::NotOwed));
     assert_eq!(service.sent, [PRESS, RELEASE]);
     assert_eq!(endpoint.hold(), Hold::Doubtful);
+    assert_eq!(endpoint.latched(), Some(Outcome::Uncertain));
 
-    // The admission withdrew the usage before the loss: nothing is sent.
+    // The admission withdrew the usage before the loss: nothing is sent,
+    // and the release waits for an admission that takes it.
     let mut endpoint = Endpoint::default();
     let mut service = Service::admitting(&[Outcome::Answered(APPLIED)]);
     let (agent, mut worker) = pair();
@@ -613,7 +720,83 @@ async fn a_release_in_doubt_or_unadmitted_is_never_sent_again() {
     );
     assert_eq!(served, (End::Closed, Reset::NotAdmitted));
     assert_eq!(service.sent, [PRESS]);
-    assert_eq!(endpoint.hold(), Hold::Doubtful);
+    assert_eq!(endpoint.hold(), Hold::Owed(Device::Rz09_0581));
+    let served = serve(&mut endpoint, &mut service, async |worker| drop(worker)).await;
+    assert_eq!(served.1, Reset::Released);
+    assert_eq!(service.sent, [PRESS, RELEASE]);
+}
+
+#[tokio::test]
+async fn an_ambiguous_outcome_latches_the_endpoint_for_every_connection() {
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[Outcome::Uncertain, Outcome::Answered(APPLIED)]);
+    serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+        assert_eq!(worker.reply(1).await, Outcome::Uncertain);
+        // Nothing but the owed release.
+        worker.send(&nonce, 2, Device::Rz09_0581, STEP).await;
+        assert_eq!(worker.reply(2).await, Outcome::Denied);
+        worker.send(&nonce, 3, Device::Rz09_0581, PRESS).await;
+        assert_eq!(worker.reply(3).await, Outcome::Denied);
+        worker.send(&nonce, 4, Device::Rz09_0528, RELEASE).await;
+        assert_eq!(worker.reply(4).await, Outcome::Denied);
+        worker.send(&nonce, 5, Device::Rz09_0581, RELEASE).await;
+        assert_eq!(worker.reply(5).await, Outcome::Answered(APPLIED));
+        // Released, it is owed nothing more.
+        worker.send(&nonce, 6, Device::Rz09_0581, RELEASE).await;
+        assert_eq!(worker.reply(6).await, Outcome::Denied);
+    })
+    .await;
+    // A worker the helper restarts finds the endpoint still latched.
+    let served = serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, STEP).await;
+        assert_eq!(worker.reply(1).await, Outcome::Denied);
+        worker.send(&nonce, 2, Device::Rz09_0581, PRESS).await;
+        assert_eq!(worker.reply(2).await, Outcome::Denied);
+    })
+    .await;
+    assert_eq!(served, (End::Closed, Reset::NotOwed));
+    assert_eq!(service.sent, [PRESS, RELEASE]);
+    assert_eq!(endpoint.latched(), Some(Outcome::Uncertain));
+}
+
+#[tokio::test]
+async fn a_keyboard_step_in_doubt_latches_and_a_certain_answer_does_not() {
+    for (first, latched) in [
+        (Outcome::Uncertain, true),
+        (Outcome::Refused, true),
+        (Outcome::Answered(FAILED), false),
+        (Outcome::Answered(BLOCKED), false),
+        (Outcome::NotSent, false),
+    ] {
+        let mut endpoint = Endpoint::default();
+        let mut service = Service::admitting(&[first]);
+        serve(&mut endpoint, &mut service, async |mut worker| {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, STEP).await;
+            assert_eq!(worker.reply(1).await, first);
+            worker.send(&nonce, 2, Device::Rz09_0581, STEP).await;
+            let second = worker.reply(2).await;
+            assert_eq!(second == Outcome::Denied, latched, "{first:?}");
+        })
+        .await;
+        assert_eq!(endpoint.latched(), latched.then_some(first), "{first:?}");
+        assert_eq!(service.sent.len(), if latched { 1 } else { 2 }, "{first:?}");
+    }
+    // A press the Service blocked submitted nothing either.
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[Outcome::Answered(BLOCKED)]);
+    serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+        worker.reply(1).await;
+        worker.send(&nonce, 2, Device::Rz09_0581, STEP).await;
+        assert_eq!(worker.reply(2).await, Outcome::Answered(APPLIED));
+    })
+    .await;
+    assert_eq!(endpoint.latched(), None);
 }
 
 /// A Service whose admission is withdrawn after the first send.
@@ -655,6 +838,33 @@ async fn a_stop_while_a_press_is_held_settles_it() {
     );
     assert_eq!(served, (End::Stopped, Reset::Released));
     assert_eq!(service.sent, [PRESS, RELEASE]);
+}
+
+#[tokio::test]
+async fn a_stop_ends_a_connection_whose_worker_stopped_reading() {
+    // Room for the hello and one status: the next write waits.
+    let (agent, _worker) = duplex(64);
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[]);
+    let (stop, mut stopped) = watch::channel(false);
+    let serving = endpoint.serve(
+        agent,
+        NONCE,
+        &mut service,
+        async move {
+            let _ = stopped.wait_for(|stop| *stop).await;
+        },
+        Duration::from_millis(1),
+    );
+    tokio::pin!(serving);
+    // The statuses fill the stream until the Agent's write waits.
+    assert!(
+        tokio::time::timeout(Duration::from_millis(200), &mut serving)
+            .await
+            .is_err()
+    );
+    stop.send_replace(true);
+    assert_eq!(bounded(serving).await, (End::Stopped, Reset::NotOwed));
 }
 
 /// Connections handed out in order, each marked own or refused.
@@ -704,7 +914,7 @@ async fn a_refused_peer_is_dropped_and_the_own_worker_served() {
             let mut stranger = stranger;
             let mut byte = [0u8; 1];
             use tokio::io::AsyncReadExt as _;
-            assert_eq!(stranger.read(&mut byte).await.unwrap(), 0);
+            assert_eq!(bounded(stranger.read(&mut byte)).await.unwrap(), 0);
             let mut own = own;
             let nonce = own.greeted().await;
             own.send(&nonce, 1, Device::Rz09_0581, STEP).await;
@@ -752,6 +962,51 @@ async fn after_an_agent_restart_the_old_nonce_is_stale() {
     );
     assert_eq!(served, (End::StaleNonce, Reset::NotOwed));
     assert!(service.sent.is_empty());
+}
+
+#[tokio::test]
+async fn the_relay_reports_its_latch_once() {
+    let (first_agent, mut first) = pair();
+    let (second_agent, mut second) = pair();
+    let mut clients = Clients {
+        queue: VecDeque::from([(first_agent, true), (second_agent, true)]),
+        nonces: VecDeque::from([NONCE, NONCE]),
+    };
+    let mut service = Service::admitting(&[Outcome::Uncertain]);
+    let mut endpoint = Endpoint::default();
+    let (stop, stopped) = watch::channel(false);
+    let mut notices = Vec::new();
+    let (result, ()) = tokio::join!(
+        endpoint::run(
+            &mut clients,
+            &mut service,
+            &mut endpoint,
+            stopped,
+            super::PERIOD,
+            |notice| notices.push(notice)
+        ),
+        async {
+            let nonce = first.greeted().await;
+            first.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            assert_eq!(first.reply(1).await, Outcome::Uncertain);
+            drop(first);
+            let nonce = second.greeted().await;
+            second.send(&nonce, 1, Device::Rz09_0581, STEP).await;
+            assert_eq!(second.reply(1).await, Outcome::Denied);
+            stop.send_replace(true);
+            second.ended().await;
+        }
+    );
+    result.unwrap();
+    assert_eq!(
+        notices,
+        [
+            Notice::Latched(Outcome::Uncertain),
+            Notice::Ended(End::Closed, Reset::Released),
+            Notice::Ended(End::Stopped, Reset::NotOwed),
+        ]
+    );
+    assert_eq!(service.sent, [PRESS, RELEASE]);
 }
 
 // ---- The worker's client ----
@@ -839,7 +1094,7 @@ async fn a_request_gets_its_own_reply() {
             outcome: Outcome::Answered(BLOCKED),
         })
         .await;
-    assert_eq!(pending.await.unwrap(), Outcome::Answered(BLOCKED));
+    assert_eq!(bounded(pending).await.unwrap(), Outcome::Answered(BLOCKED));
     assert_eq!(
         shared.status(Instant::now()),
         Some(admitted(Device::Rz09_0581))
@@ -852,9 +1107,9 @@ async fn a_request_gets_its_own_reply() {
             outcome: Outcome::Answered(APPLIED),
         })
         .await;
-    assert_eq!(pending.await.unwrap(), Outcome::Answered(APPLIED));
+    assert_eq!(bounded(pending).await.unwrap(), Outcome::Answered(APPLIED));
     drop(client);
-    assert_eq!(task.await.unwrap(), ClientEnd::Stopped);
+    assert_eq!(bounded(task).await.unwrap(), ClientEnd::Stopped);
     assert_eq!(shared.end(), Some(ClientEnd::Stopped));
 }
 
@@ -870,11 +1125,14 @@ async fn a_lost_channel_mid_request_is_uncertain_and_never_replayed() {
     let pending = request(&client, PRESS);
     agent.request().await;
     drop(agent);
-    assert_eq!(pending.await.unwrap(), Outcome::Uncertain);
-    assert_eq!(task.await.unwrap(), ClientEnd::Closed);
+    assert_eq!(bounded(pending).await.unwrap(), Outcome::Uncertain);
+    assert_eq!(bounded(task).await.unwrap(), ClientEnd::Closed);
     // The connection is gone: nothing more is written, and the status is
     // unknown at once.
-    assert_eq!(request(&client, RELEASE).await.unwrap(), Outcome::NotSent);
+    assert_eq!(
+        bounded(request(&client, RELEASE)).await.unwrap(),
+        Outcome::NotSent
+    );
     assert_eq!(shared.status(Instant::now()), None);
     assert_eq!(shared.end(), Some(ClientEnd::Closed));
 }
@@ -894,7 +1152,7 @@ async fn a_full_queue_refuses_unsent() {
     assert_eq!(refused.unwrap(), Outcome::NotSent);
     drop(requests);
     // The queued request was never written either.
-    assert_eq!(waiting.await.unwrap(), Outcome::NotSent);
+    assert_eq!(bounded(waiting).await.unwrap(), Outcome::NotSent);
 }
 
 #[tokio::test]
@@ -916,9 +1174,16 @@ async fn a_reply_with_a_stale_nonce_or_another_number_is_uncertain() {
                 nonce,
             )
             .await;
-        assert_eq!(pending.await.unwrap(), Outcome::Uncertain, "{end:?}");
-        assert_eq!(task.await.unwrap(), end);
-        assert_eq!(request(&client, RELEASE).await.unwrap(), Outcome::NotSent);
+        assert_eq!(
+            bounded(pending).await.unwrap(),
+            Outcome::Uncertain,
+            "{end:?}"
+        );
+        assert_eq!(bounded(task).await.unwrap(), end);
+        assert_eq!(
+            bounded(request(&client, RELEASE)).await.unwrap(),
+            Outcome::NotSent
+        );
     }
 }
 
@@ -949,7 +1214,7 @@ async fn an_unsolicited_or_replayed_frame_ends_the_connection() {
         for (frame, nonce) in frames {
             agent.push_as(frame, nonce).await;
         }
-        assert_eq!(task.await.unwrap(), end);
+        assert_eq!(bounded(task).await.unwrap(), end);
         assert_eq!(shared.end(), Some(end));
         drop(client);
     }
@@ -985,14 +1250,20 @@ async fn a_missing_hello_or_reply_times_out() {
     let (worker_side, _agent_side) = duplex(BUFFER);
     let (_client, requests) = Client::channel();
     let shared = Shared::new(Instant::now());
-    let end = client::run(worker_side, requests, &shared, Device::Rz09_0581).await;
+    let end = bounded(client::run(
+        worker_side,
+        requests,
+        &shared,
+        Device::Rz09_0581,
+    ))
+    .await;
     assert_eq!(end, ClientEnd::TimedOut);
 
     let (client, shared, task, mut agent) = connected().await;
     let (outcome, sent) = tokio::join!(client.request_async(PRESS), agent.request());
     assert_eq!(sent.operation, PRESS);
     assert_eq!(outcome, Outcome::Uncertain);
-    assert_eq!(task.await.unwrap(), ClientEnd::TimedOut);
+    assert_eq!(bounded(task).await.unwrap(), ClientEnd::TimedOut);
     assert_eq!(shared.end(), Some(ClientEnd::TimedOut));
 }
 
@@ -1001,8 +1272,220 @@ async fn a_second_hello_from_a_restarted_agent_ends_the_connection() {
     let (client, _shared, task, mut agent) = connected().await;
     agent.nonce = OTHER;
     agent.push(ToWorker::Hello).await;
-    assert_eq!(task.await.unwrap(), ClientEnd::Malformed);
-    assert_eq!(request(&client, PRESS).await.unwrap(), Outcome::NotSent);
+    assert_eq!(bounded(task).await.unwrap(), ClientEnd::Malformed);
+    assert_eq!(
+        bounded(request(&client, PRESS)).await.unwrap(),
+        Outcome::NotSent
+    );
+}
+
+/// Reads from the Agent and fails every write.
+struct Unwritable(DuplexStream);
+
+impl AsyncRead for Unwritable {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.get_mut().0).poll_read(context, buffer)
+    }
+}
+
+impl AsyncWrite for Unwritable {
+    fn poll_write(self: Pin<&mut Self>, _: &mut Context<'_>, _: &[u8]) -> Poll<io::Result<usize>> {
+        Poll::Ready(Err(io::ErrorKind::BrokenPipe.into()))
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+}
+
+#[tokio::test]
+async fn a_failed_write_is_uncertain_and_ends_the_connection() {
+    let (worker_side, agent_side) = duplex(BUFFER);
+    let (client, requests) = Client::channel();
+    let shared = Shared::new(Instant::now());
+    let mut agent = Agent {
+        stream: agent_side,
+        frames: Reader::default(),
+        nonce: NONCE,
+    };
+    agent.push(ToWorker::Hello).await;
+    let (outcome, end) = bounded(async {
+        tokio::join!(
+            client.request_async(PRESS),
+            client::run(
+                Unwritable(worker_side),
+                requests,
+                &shared,
+                Device::Rz09_0581
+            )
+        )
+    })
+    .await;
+    assert_eq!((outcome, end), (Outcome::Uncertain, ClientEnd::Closed));
+    assert_eq!(client.request_async(RELEASE).await, Outcome::NotSent);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_status_holds_its_lease_on_a_connection_months_old() {
+    let (_client, shared, _task, mut agent) = connected().await;
+    for (sequence, days) in [(1, 49), (2, 1), (3, 10)] {
+        tokio::time::advance(Duration::from_secs(days * 24 * 3600)).await;
+        agent
+            .push(ToWorker::Status {
+                sequence,
+                status: Some(admitted(Device::Rz09_0581)),
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        let now = tokio::time::Instant::now().into_std();
+        assert_eq!(
+            shared.status(now),
+            Some(admitted(Device::Rz09_0581)),
+            "{sequence}"
+        );
+        assert_eq!(shared.status(now + LEASE), None, "{sequence}");
+    }
+}
+
+#[test]
+fn a_status_word_round_trips_and_names_no_device_without_one() {
+    for status in statuses().into_iter().flatten() {
+        assert_eq!(client::unpack(client::pack(status)), Some(status));
+    }
+    let word = client::pack(admitted(Device::Rz09_0581));
+    assert_eq!(client::unpack(word & !3), None);
+    assert_eq!(client::unpack(0), None);
+}
+
+/// The real client against the real endpoint at the production cadence, on
+/// the paused clock.
+#[tokio::test(start_paused = true)]
+async fn the_real_ends_keep_the_status_and_relay_each_request() {
+    let (agent_side, worker_side) = duplex(BUFFER);
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[]);
+    let (client, requests) = Client::channel();
+    let shared = std::sync::Arc::new(Shared::new(tokio::time::Instant::now().into_std()));
+    let task_shared = std::sync::Arc::clone(&shared);
+    let worker = tokio::spawn(async move {
+        client::run(worker_side, requests, &task_shared, Device::Rz09_0581).await
+    });
+    let (stop, mut stopped) = watch::channel(false);
+    let agent = endpoint.serve(
+        agent_side,
+        NONCE,
+        &mut service,
+        async move {
+            let _ = stopped.wait_for(|stop| *stop).await;
+        },
+        super::PERIOD,
+    );
+    let script = async {
+        // Five leases: the status never lapses while the Agent pushes.
+        for sample in 0..100 {
+            tokio::time::sleep(Duration::from_millis(50)).await;
+            let now = tokio::time::Instant::now().into_std();
+            assert_eq!(
+                shared.status(now),
+                Some(admitted(Device::Rz09_0581)),
+                "{sample}"
+            );
+            assert_eq!(shared.end(), None, "{sample}");
+        }
+        for operation in [STEP, PRESS, RELEASE] {
+            assert_eq!(
+                client.request_async(operation).await,
+                Outcome::Answered(APPLIED)
+            );
+        }
+        stop.send_replace(true);
+    };
+    let (served, ()) = tokio::join!(agent, script);
+    assert_eq!(served, (End::Stopped, Reset::NotOwed));
+    assert_eq!(service.sent, [STEP, PRESS, RELEASE]);
+    drop(client);
+    assert_eq!(bounded(worker).await.unwrap(), ClientEnd::Closed);
+}
+
+// ---- The Agent's pipe ----
+
+/// A pipe name of this test run's own.
+fn test_pipe(tag: &str) -> String {
+    let nanos = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |since| since.as_nanos());
+    format!(
+        r"\\.\pipe\OpenBlade.Test.FunctionRowRelay.{}.{tag}.{nanos:x}",
+        std::process::id()
+    )
+}
+
+#[test]
+fn the_pipe_is_created_inside_the_relay_threads_own_runtime() {
+    use tokio::net::windows::named_pipe::ClientOptions;
+    use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
+
+    let path = test_pipe("serve");
+    // A plain thread, as the Agent's relay runs on.
+    let served = std::thread::spawn(move || {
+        server::serve_on_this_thread(path.clone(), async move |mut instances| {
+            let client = ClientOptions::new()
+                .security_qos_flags(SECURITY_IDENTIFICATION)
+                .open(&path)?;
+            let connection = instances.next().await?;
+            connection.connect().await?;
+            assert!(
+                instances.authorize(&connection),
+                "the client is this process"
+            );
+            drop(client);
+            Ok(())
+        })
+    })
+    .join()
+    .expect("the relay thread does not panic");
+    served.unwrap();
+}
+
+#[test]
+fn a_second_relay_for_the_same_helper_is_refused() {
+    let path = test_pipe("held");
+    let first_path = path.clone();
+    let (created, ready) = std::sync::mpsc::channel();
+    let (finished, done) = std::sync::mpsc::channel::<()>();
+    let first = std::thread::spawn(move || {
+        server::serve_on_this_thread(first_path, async move |_instances| {
+            created.send(()).unwrap();
+            let _ = done.recv();
+            Ok(())
+        })
+    });
+    ready.recv().unwrap();
+    let second =
+        std::thread::spawn(move || server::serve_on_this_thread(path, async |_instances| Ok(())))
+            .join()
+            .expect("the second relay thread does not panic");
+    finished.send(()).unwrap();
+    first
+        .join()
+        .expect("the first relay thread does not panic")
+        .unwrap();
+    assert!(second.is_err());
+}
+
+#[test]
+fn a_panicking_relay_thread_becomes_an_error() {
+    let error = server::unwound(|| panic!("a scripted panic")).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::Other);
+    assert!(server::unwound(|| Ok(())).is_ok());
 }
 
 // ---- Peers ----

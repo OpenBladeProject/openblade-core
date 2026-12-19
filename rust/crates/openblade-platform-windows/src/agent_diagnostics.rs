@@ -325,16 +325,24 @@ pub enum FunctionRowNotice {
 /// reports. None carries a key, a request or a path.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum DriverRelayNotice {
-    /// The relay could not serve the helper, with the error kind.
+    /// The relay could not serve the helper, with the error kind; a panic
+    /// of its thread is `Other`.
     Unavailable(io::ErrorKind),
     /// A client that is not the helper's own worker was turned away.
     PeerRefused,
-    /// A connection ended, and with , the Agent sent the display
-    /// brightness release its worker still owed.
+    /// This outcome left a Service submission in doubt: the relay denies
+    /// every later request of this helper generation except the display
+    /// brightness release it still owes.
+    Latched(RelayOutcome),
+    /// A connection ended. With `reset`, its worker still owed a display
+    /// brightness release, which the Agent tried to send.
     Ended {
         end: RelayEnd,
         reset: Option<RelayReset>,
     },
+    /// The relay's thread had not settled when its helper was dropped; it
+    /// starts no further request.
+    Retired,
 }
 
 /// Why a relay connection ended.
@@ -347,13 +355,28 @@ pub enum RelayEnd {
     OutOfSequence,
 }
 
-/// What came of the release the Agent sent for a lost worker. Only
-/// `Released` resolves it; the others stay unresolved and are never sent
-/// again.
+/// What one relayed Service request came to.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RelayOutcome {
+    /// The Service's `ControlOperationStatus`.
+    Answered(u8),
+    Refused,
+    NotSent,
+    Uncertain,
+    /// The relay did not send it.
+    Denied,
+}
+
+/// What came of the release the Agent owed for a lost worker.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum RelayReset {
     Released,
-    Unconfirmed,
+    /// Certainly not submitted: still owed, and tried again at the next
+    /// settle (managed's lost release).
+    Lost(RelayOutcome),
+    /// Possibly submitted unconfirmed: never sent again.
+    Unconfirmed(RelayOutcome),
+    /// The Agent's admission did not take it: still owed.
     NotAdmitted,
 }
 

@@ -9,27 +9,98 @@
 //!   and a malformed frame end the connection; none is answered.
 //! - **No replay.** Each admitted request goes to the Service once and its
 //!   outcome goes back as it came. The Agent never sends a request again.
+//! - **Ambiguity latch.** An outcome that leaves a submission in doubt
+//!   (`ambiguous`) latches the endpoint: from then on it denies every
+//!   request, on this and every later connection of the helper generation,
+//!   except the one display-brightness release it still owes. Nothing on the
+//!   endpoint clears the latch. Each helper the driver coordinator launches
+//!   gets a new endpoint, under the coordinator's own launch and recovery
+//!   rules; a worker the helper restarts does not.
 //! - **Worker loss.** The Agent keeps what the relayed display-brightness
-//!   requests may have left held (`Hold`). When a connection ends while a
-//!   press is owed its release, the Agent sends `Released` itself, once,
-//!   under the same admission; whatever comes of it, it is never sent again.
-//!   A release whose outcome is unknown is never repeated either.
+//!   requests may have left held (`Hold`), classified as the Windows hook's
+//!   executor classifies the same Service replies
+//!   (`function_row::service::display_usage`). When a connection ends while
+//!   a press is owed its release, the Agent sends `Released` itself under its
+//!   current admission. A release that was certainly not submitted stays
+//!   owed and is tried again at the next settle, as managed retries it; one
+//!   that may have been submitted is never sent again.
 //! - **Status.** The Agent's admission goes to the worker on connecting and
-//!   every `period` after, which the worker's lease relies on.
+//!   every `period` after, which the worker's lease relies on. A stop ends
+//!   the connection even while a write waits on a worker that stopped
+//!   reading.
 use std::{future::Future, io, time::Duration};
 
 use openblade_domain::function_row::Device;
+use openblade_platform_windows::function_row_hook::executor::{
+    Direction as ServiceDirection, DisplayBrightnessUsage, EffectOutcome,
+};
 use tokio::{
     io::{AsyncRead, AsyncWrite, AsyncWriteExt as _},
     sync::watch,
     time::{MissedTickBehavior, interval},
 };
 
-use super::wire::{Frame, Nonce, Operation, Outcome, Reader, Request, RowStatus, ToWorker, Usage};
+use super::wire::{
+    Direction, Frame, Nonce, Operation, Outcome, Reader, Request, RowStatus, ToWorker, Usage,
+};
+use crate::session_native::function_row::{Reply, Request as ServiceRequest, display_usage};
 
-/// Managed `ControlOperationStatus.Applied` and `Blocked`.
+/// Managed `ControlOperationStatus.Applied` and `Blocked`, which the tests
+/// answer with.
+#[cfg(test)]
 pub(crate) const APPLIED: u8 = 1;
+#[cfg(test)]
 pub(crate) const BLOCKED: u8 = 2;
+
+/// The Agent's typed Service request for a relayed operation.
+pub(crate) fn service_request(operation: Operation) -> ServiceRequest {
+    match operation {
+        Operation::KeyboardBrightness(way) => ServiceRequest::KeyboardBrightness(direction(way)),
+        Operation::DisplayUsage(usage) => ServiceRequest::DisplayUsage(display(usage)),
+    }
+}
+
+fn direction(direction: Direction) -> ServiceDirection {
+    match direction {
+        Direction::Decrease => ServiceDirection::Decrease,
+        Direction::Increase => ServiceDirection::Increase,
+    }
+}
+
+fn display(usage: Usage) -> DisplayBrightnessUsage {
+    match usage {
+        Usage::Released => DisplayBrightnessUsage::Released,
+        Usage::Held(way) => DisplayBrightnessUsage::Held(direction(way)),
+    }
+}
+
+/// What a relayed display-brightness outcome says about its submission, by
+/// the Windows hook's classification of the same reply. A request the relay
+/// denied never reached the Service.
+fn submission(usage: Usage, outcome: Outcome) -> EffectOutcome<()> {
+    let reply = match outcome {
+        Outcome::Answered(status) => Reply::Answered(status),
+        Outcome::Refused => Reply::Refused,
+        Outcome::NotSent | Outcome::Denied => Reply::NotSent(io::ErrorKind::Other),
+        Outcome::Uncertain => Reply::Uncertain(io::ErrorKind::Other),
+    };
+    display_usage(display(usage), reply).0
+}
+
+/// Whether `outcome` leaves a Service submission in doubt: no verified reply
+/// after the write, a refusal (which managed also answers for an exception
+/// inside the runtime), or a display-brightness answer the hook's executor
+/// counts as possibly submitted.
+pub(crate) fn ambiguous(operation: Operation, outcome: Outcome) -> bool {
+    match operation {
+        Operation::KeyboardBrightness(_) => {
+            matches!(outcome, Outcome::Uncertain | Outcome::Refused)
+        }
+        Operation::DisplayUsage(usage) => {
+            submission(usage, outcome) == EffectOutcome::PossiblySubmitted
+        }
+    }
+}
 
 /// What the relayed display-brightness requests may have left held.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
@@ -39,30 +110,28 @@ pub(crate) enum Hold {
     /// A press of this device may hold the usage, and no release of it is
     /// in doubt: the Agent owes it one release if the worker is lost.
     Owed(Device),
-    /// A release's outcome is unknown: it is never sent again.
+    /// A release may have been submitted unconfirmed: it is never sent again.
     Doubtful,
 }
 
 impl Hold {
-    /// The hold after one relayed request. Only an Applied release clears a
-    /// press; a press the Service blocked, or that never reached it, changes
-    /// nothing; any other press may hold the usage.
+    /// The hold after one relayed request. Only an applied release clears a
+    /// press. A press or release that was certainly not submitted changes
+    /// nothing, so an owed release stays owed. Any other press may hold the
+    /// usage, and any other release of a held usage leaves it in doubt.
     pub(crate) fn after(self, device: Device, operation: Operation, outcome: Outcome) -> Self {
-        let untouched = matches!(outcome, Outcome::NotSent | Outcome::Denied);
-        match operation {
-            Operation::KeyboardBrightness(_) => self,
-            Operation::DisplayUsage(Usage::Held(_)) => {
-                if untouched || outcome == Outcome::Answered(BLOCKED) {
-                    self
-                } else {
-                    Self::Owed(device)
-                }
+        let Operation::DisplayUsage(usage) = operation else {
+            return self;
+        };
+        match (usage, submission(usage, outcome)) {
+            (Usage::Held(_), EffectOutcome::Confirmed(()) | EffectOutcome::PossiblySubmitted) => {
+                Self::Owed(device)
             }
-            Operation::DisplayUsage(Usage::Released) => match outcome {
-                Outcome::Answered(APPLIED) => Self::Clear,
-                _ if untouched || self == Self::Clear => self,
-                _ => Self::Doubtful,
-            },
+            (Usage::Released, EffectOutcome::Confirmed(())) => Self::Clear,
+            (Usage::Released, EffectOutcome::PossiblySubmitted) if self != Self::Clear => {
+                Self::Doubtful
+            }
+            _ => self,
         }
     }
 }
@@ -108,13 +177,15 @@ pub(crate) enum End {
 pub(crate) enum Reset {
     /// No release was owed.
     NotOwed,
-    /// The owed release was Applied.
+    /// The owed release was applied.
     Released,
-    /// The owed release was sent and came to this instead; it stays
-    /// unresolved and is never sent again.
+    /// The owed release was certainly not submitted (managed's lost
+    /// release): it stays owed and is tried again at the next settle.
+    Lost(Outcome),
+    /// The owed release may have been submitted unconfirmed: it is never
+    /// sent again.
     Unconfirmed(Outcome),
-    /// The Agent's admission no longer takes the release: it stays
-    /// unresolved and is never sent.
+    /// The Agent's admission does not take the release now: it stays owed.
     NotAdmitted,
 }
 
@@ -122,12 +193,19 @@ pub(crate) enum Reset {
 #[derive(Debug, Default)]
 pub(crate) struct Endpoint {
     hold: Hold,
+    /// The outcome that latched the endpoint (`ambiguous`).
+    latched: Option<Outcome>,
 }
 
 impl Endpoint {
     #[cfg(test)]
     pub(crate) fn hold(&self) -> Hold {
         self.hold
+    }
+
+    /// The outcome that latched this endpoint, if one has.
+    pub(crate) fn latched(&self) -> Option<Outcome> {
+        self.latched
     }
 
     /// Serves one connection until it ends or `stop` resolves, then settles
@@ -161,20 +239,24 @@ impl Endpoint {
         P: Port,
     {
         let (mut input, mut output) = tokio::io::split(stream);
-        if write(&mut output, ToWorker::Hello.encode(&nonce))
-            .await
-            .is_err()
-        {
-            return End::Closed;
-        }
+        tokio::pin!(stop);
+        let mut message = ToWorker::Hello;
         let mut frames = Reader::default();
         let mut expected = 1u32;
         let mut published = 0u32;
         let mut ticks = interval(period);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        tokio::pin!(stop);
         loop {
-            let message = tokio::select! {
+            // A worker that stops reading must not hold the stop up.
+            let written = tokio::select! {
+                biased;
+                () = &mut stop => return End::Stopped,
+                written = write(&mut output, message.encode(&nonce)) => written,
+            };
+            if written.is_err() {
+                return End::Closed;
+            }
+            message = tokio::select! {
                 biased;
                 () = &mut stop => return End::Stopped,
                 frame = frames.frame(&mut input) => {
@@ -199,42 +281,52 @@ impl Endpoint {
                     ToWorker::Status { sequence: published, status: port.status() }
                 }
             };
-            if write(&mut output, message.encode(&nonce)).await.is_err() {
-                return End::Closed;
-            }
         }
+    }
+
+    /// Whether a latched endpoint still takes `request`: only the release
+    /// it owes, which is the neutralization managed sends after a press in
+    /// doubt, never a repeat of the request in doubt.
+    fn owed_release(&self, request: Request) -> bool {
+        request.operation == Operation::DisplayUsage(Usage::Released)
+            && self.hold == Hold::Owed(request.device)
     }
 
     /// One admitted request, sent once; its outcome as it came.
     async fn relay<P: Port>(&mut self, request: Request, port: &mut P) -> Outcome {
-        if !admits(port.status(), request.device, request.operation) {
+        if (self.latched.is_some() && !self.owed_release(request))
+            || !admits(port.status(), request.device, request.operation)
+        {
             return Outcome::Denied;
         }
         let outcome = port.send(request.operation).await;
-        self.hold = self.hold.after(request.device, request.operation, outcome);
+        self.record(request.device, request.operation, outcome);
         outcome
     }
 
+    fn record(&mut self, device: Device, operation: Operation, outcome: Outcome) {
+        self.hold = self.hold.after(device, operation, outcome);
+        if self.latched.is_none() && ambiguous(operation, outcome) {
+            self.latched = Some(outcome);
+        }
+    }
+
     /// The worker can no longer release what it pressed: the owed release,
-    /// once.
+    /// under the Agent's current admission.
     async fn settle<P: Port>(&mut self, port: &mut P) -> Reset {
         let Hold::Owed(device) = self.hold else {
             return Reset::NotOwed;
         };
         let release = Operation::DisplayUsage(Usage::Released);
         if !admits(port.status(), device, release) {
-            self.hold = Hold::Doubtful;
             return Reset::NotAdmitted;
         }
-        match port.send(release).await {
-            Outcome::Answered(APPLIED) => {
-                self.hold = Hold::Clear;
-                Reset::Released
-            }
-            outcome => {
-                self.hold = Hold::Doubtful;
-                Reset::Unconfirmed(outcome)
-            }
+        let outcome = port.send(release).await;
+        self.record(device, release, outcome);
+        match self.hold {
+            Hold::Clear => Reset::Released,
+            Hold::Owed(_) => Reset::Lost(outcome),
+            Hold::Doubtful => Reset::Unconfirmed(outcome),
         }
     }
 }
@@ -249,6 +341,9 @@ async fn write<W: AsyncWrite + Unpin>(output: &mut W, frame: Frame) -> io::Resul
 pub(crate) enum Notice {
     /// A client that is not this helper's own worker was turned away.
     PeerRefused,
+    /// This outcome latched the endpoint: every later request but the owed
+    /// release is denied.
+    Latched(Outcome),
     /// A connection ended, and what its end left held was settled.
     Ended(End, Reset),
 }
@@ -270,7 +365,7 @@ async fn stopped(stop: &mut watch::Receiver<bool>) {
 /// Serves this helper generation's workers, one connection at a time, until
 /// `stop`. A refused client is dropped unanswered and the next is awaited.
 /// Each connection settles its hold as it ends, so a failed accept or nonce
-/// ends the relay with nothing owed.
+/// ends the relay with nothing more to send.
 pub(crate) async fn run<L: Listener, P: Port>(
     listener: &mut L,
     port: &mut P,
@@ -292,9 +387,13 @@ pub(crate) async fn run<L: Listener, P: Port>(
             continue;
         }
         let nonce = listener.nonce()?;
+        let before = endpoint.latched();
         let (end, reset) = endpoint
             .serve(stream, nonce, port, stopped(&mut stop.clone()), period)
             .await;
+        if let (None, Some(outcome)) = (before, endpoint.latched()) {
+            report(Notice::Latched(outcome));
+        }
         report(Notice::Ended(end, reset));
         if end == End::Stopped {
             return Ok(());
