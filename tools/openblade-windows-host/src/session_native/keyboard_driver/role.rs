@@ -5,7 +5,7 @@
 //! Windows-hook SnapTap.
 //!
 //! - The helper is started hidden with the exact helper arguments and stops
-//!   on this Agent's stop event, its shutdown event, or this Agent's exit.
+//!   on the stop event this Agent sets for it, or on this Agent's exit.
 //! - A launch waits for the Windows-hook SnapTap to transfer A/D
 //!   (`hook.can_transfer_ownership`). A function-row launch waits until the
 //!   function row can hand its keys over: that transfer is the function

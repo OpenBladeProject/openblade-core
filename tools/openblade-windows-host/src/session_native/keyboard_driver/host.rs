@@ -1,8 +1,8 @@
 //! The helper and worker modes of the Agent image (managed
 //! `SnapTapInputHost.Run` for the RazerDriver backend): the argument check,
-//! the preference rejection, the parent, the stop and shutdown signals, then
-//! either the supervisor under its exclusion mutexes, or one worker behind
-//! its start gate.
+//! the preference rejection, the parent, the stop signals, then either the
+//! supervisor under its exclusion mutexes, or one worker behind its start
+//! gate.
 //!
 //! Exit codes are managed's: 2 for arguments or a parent it refuses, 3 for
 //! a preference that no longer selects these features, 4 for a Windows-hook
@@ -85,26 +85,21 @@ pub(crate) fn entry(arguments: &[OsString]) -> i32 {
     run(parsed).unwrap_or(FAILED)
 }
 
-/// The stop of this process: its owner's stop, the Agent's shutdown, or
-/// the owner's exit.
+/// The stop of this process: its owner's stop or exit.
+///
+/// Managed also watches the Agent's shutdown event. This process holds no
+/// handle to it: the native Agent reads an existing event as another Agent
+/// of the session, so a handle kept here while the helper cleans up would
+/// make a relaunched Agent exit. The Agent's stop reaches the helper as its
+/// stop event, and the helper's reaches the worker the same way.
 struct Signals {
     stop: Event,
-    /// The Agent's own event, opened and never created: the native Agent
-    /// takes an existing one for another Agent of the session, so a helper
-    /// that created it would keep the next Agent from starting. Without it
-    /// the owner's exit still stops this process.
-    shutdown: Option<Event>,
     parent: Process,
 }
 
 impl Signals {
     fn should_stop(&self) -> bool {
-        self.stop.wait(0)
-            || self
-                .shutdown
-                .as_ref()
-                .is_some_and(|shutdown| shutdown.wait(0))
-            || self.parent.exited()
+        self.stop.wait(0) || self.parent.exited()
     }
 }
 
@@ -125,13 +120,8 @@ fn run(arguments: Arguments) -> io::Result<i32> {
     ) {
         return Ok(REFUSED);
     }
-    let image = std::env::current_exe()?;
     let signals = Signals {
         stop: Event::open(&stop_name(arguments.parent))?,
-        shutdown: Event::open(
-            &crate::session_native::installed_monitor::shutdown_event_name(&image),
-        )
-        .ok(),
         parent,
     };
     let session = process::own_session().ok_or_else(|| io::Error::other("no session"))?;
@@ -143,7 +133,7 @@ fn run(arguments: Arguments) -> io::Result<i32> {
             &preferences,
             signals,
             session,
-            image,
+            std::env::current_exe()?,
         ),
     }
 }

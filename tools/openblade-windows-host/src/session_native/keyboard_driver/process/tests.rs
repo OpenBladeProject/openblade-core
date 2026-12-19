@@ -155,8 +155,8 @@ fn events_signal_across_processes_and_heartbeats_are_consumed() {
     heartbeat.set();
     assert!(heartbeat.wait(0));
     assert!(!heartbeat.wait(0), "an auto-reset heartbeat is consumed");
-    // Opening never creates: the helper opens the Agent's shutdown event,
-    // whose existence the native Agent reads as another Agent.
+    // Opening never creates: a helper or worker whose owner's event is
+    // gone fails instead of making one.
     let missing = unique("Missing");
     assert!(Event::open(&missing).is_err());
     assert!(Event::open(&missing).is_err());

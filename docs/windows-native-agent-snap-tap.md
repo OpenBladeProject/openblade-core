@@ -232,10 +232,12 @@ The Agent's driver coordinator and the helper and worker modes differ in:
   on the Agent. A helper still running then ends on the Agent's exit, which
   its parent check observes. A union change's stop wait ends at the Agent's
   stop as well and leaves the helper to that retirement.
-- The helper and worker open the Agent's shutdown event and never create
-  it: the native Agent reads an existing event as another Agent of the
-  session, so creating it would keep a new Agent from starting while an old
-  helper cleans up. Without the event the parent check still stops them.
+- The helper and worker do not watch the Agent's shutdown event, which
+  managed opens and holds: the native Agent reads an existing event as
+  another Agent of the session, so a handle held while an old helper cleans
+  up would make a relaunched Agent exit. The Agent's stop reaches the helper
+  as its stop event, and the helper's stop reaches the worker the same way;
+  each also stops when its parent exits.
 - A worker that started outside its job and was not seen to end fails every
   later launch of that supervisor, where managed retries: it would pass the
   next worker's start gate. It still stops on the supervisor's stop or exit.
