@@ -235,4 +235,11 @@ Remaining:
 4. Driver supervisor: the worker process and job, journals with owner
    evidence, the rule-6 rearm, terminated-owner recovery and explicit retry,
    as the single owner of the A/D and F1-F12 set.
+   It must treat two worker exits as failures. One is an exit it did not
+   request, even with code 0: with priority off, a held key and a lost
+   input desktop publish `Failed` and exit 0, as managed
+   `SnapTapDriverLoop` does, and managed `SnapTapDriverSupervisor` handles
+   any unrequested exit 0 as a failure. The other is an abort: the worker
+   aborts when a timed-out device request cannot be cancelled, so its
+   output is uncertain.
 5. The function row's driver selection through it, and the product switch.
