@@ -62,6 +62,8 @@ builder.Services.AddServiceControlRuntime(machineDataDirectory);
 builder.Services.AddSingleton<IServiceShutdownSignal, HostServiceShutdownSignal>();
 builder.Services.AddSingleton<ControlRequestHandler>();
 builder.Services.AddSingleton(startupTiming);
+// Registered first: the host constructs it before Worker and so before the production factories.
+builder.Services.AddHostedService<ServiceMailboxCustodyStartup>();
 builder.Services.AddHostedService<Worker>();
 
 startupTiming.HostBuildStartQpc = Stopwatch.GetTimestamp();
@@ -73,8 +75,10 @@ Trace.Listeners.Add(diagnosticTraceListener);
 try
 {
     startupTiming.HostRunStartQpc = Stopwatch.GetTimestamp();
-    host.Run();
-    startupTiming.HostTerminal = "host-exited";
+    bool started = ServiceHostRun.Run(host, fence =>
+        host.Services.GetRequiredService<ILoggerFactory>().CreateLogger("OpenBlade.NativeCustody")
+            .LogCritical("{NativeCustodyFence}", fence.Message));
+    startupTiming.HostTerminal = started ? "host-exited" : "custody-fenced";
 }
 catch (NativeComponentException exception)
 {

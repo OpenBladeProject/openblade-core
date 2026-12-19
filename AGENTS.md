@@ -380,6 +380,22 @@ remaining uncertainty.
      failed, incomplete, or stale readings stay unavailable and must not delay
      Stop's Auto restoration. This admits CPU reads only, not laptop control
      commands, live development installs, or hardware validation.
+   - **Fan Stop InpOut.** Fan Stop may use the reviewed InpOut driver
+     (`\\.\inpoutx64`) only when it is already installed; OpenBlade never
+     installs, bundles, updates, or removes it. This covers the managed and
+     native Rust guardians alike. Admit the driver as raw hardware access, not
+     as a compatible API: pin the file the SCM service's `ImagePath` loads by
+     exact size and SHA-256, refuse reparse points, and treat a driver that the
+     Windows vulnerable-driver blocklist refuses as unavailable. Expose only the
+     typed Stop, Auto, and read-duty operations of each exact model's reviewed
+     EC mailbox contract, with no generic port API, even inside the guardian.
+     The guardian is a separate LocalSystem process that holds InpOut and the
+     duty session under a hardware lease the service delegates while it owns
+     duty. Under that lease it may open the laptop control HID only for the
+     exact model's reviewed 07/8C adapter-power query and sends no other HID
+     command. It hands back Auto when its caller is lost, and keeps durable
+     intent before each submission, readback, and stop-on-ambiguity. This
+     admits no other port, command, or model.
    - **Native brightness.** Optionally use each admitted model's own exact,
      signed Razer driver stack (`02E0` for RZ09-0581, `02C6` for RZ09-0528)
      when it is already installed or separately provisioned. Keep the WMI

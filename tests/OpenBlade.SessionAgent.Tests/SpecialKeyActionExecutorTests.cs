@@ -3,7 +3,7 @@ using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent.Tests;
 
-public sealed class SpecialKeyActionExecutorTests
+public sealed partial class SpecialKeyActionExecutorTests
 {
     [Fact]
     public void ParseShortcut_ParsesModifiersFunctionAndNavigationKeys()

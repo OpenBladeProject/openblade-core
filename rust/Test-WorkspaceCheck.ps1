@@ -50,12 +50,32 @@ try {
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = '[dev-dependencies]'; After = '[build-dependencies]'; Error = 'Unreviewed dependency kind*' },
         @{ Path = 'crates/openblade-domain/src/lib.rs'; Before = '#![no_std]'; After = ''; Error = 'The portable crate must retain no_std*' },
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = 'name = "openblade-domain"'; After = "name = 'openblade-domain'`nautotests = false"; Error = 'Reviewed integration tests are missing*' },
-        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = '=1.0.149'; After = '^1.0.149'; Error = 'Unreviewed dependency kind*' },
-        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = "features = ['derive']"; After = "features = ['derive', 'rc']"; Error = 'Unreviewed fixture-reader features*' },
+        # Target the dev roots; the optional thermal-history roots have their own cases below.
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = "serde_json = '=1.0.149'"; After = "serde_json = '^1.0.149'"; Error = 'Unreviewed dependency kind*' },
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = "features = ['derive'] }"; After = "features = ['derive', 'rc'] }"; Error = 'Unreviewed fixture-reader features*' },
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = "sha2 = { version = '=0.10.9'"; After = "sha2 = { version = '^0.10.9'"; Error = 'Conditional, optional or renamed*' },
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = "features = ['arbitrary_precision']"; After = "features = ['arbitrary_precision', 'raw_value']"; Error = 'Conditional, optional or renamed*' },
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = '[features]'; After = "[features]`ndefault = ['thermal-history']"; Error = 'Unreviewed openblade-domain features*' },
+        @{ Path = 'crates/openblade-ffi/Cargo.toml'; Before = 'openblade-domain.workspace = true'; After = "openblade-domain = { workspace = true, features = ['thermal-history'] }"; Error = 'The thermal-history feature is not admitted*' },
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = "serde_json = '=1.0.149'"; After = ''; Error = 'Fixture-reader dev dependencies changed*' },
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = '[dev-dependencies]'; After = "[[test]]`nname = 'unexpected'`npath = 'src/lib.rs'`n`n[dev-dependencies]"; Error = 'Unreviewed target*' },
         @{ Path = 'crates/openblade-types/Cargo.toml'; Before = '[lints]'; After = "[dependencies]`nserde_json = '=1.0.149'`n`n[lints]"; Error = 'Unreviewed dependency kind*' }
     )
+    $windowsManifest = 'crates/openblade-platform-windows/Cargo.toml'
+    $cases += @(
+        @{ Path = $windowsManifest; Before = "target.'cfg(windows)'.dependencies"; After = 'dependencies'; Error = 'Conditional, optional or renamed dependencies*' },
+        @{ Path = $windowsManifest; Before = 'Win32_Graphics_Gdi'; After = 'Win32_Graphics_Gdi", "Win32_System_Pipes'; Error = 'Conditional, optional or renamed dependencies*' },
+        # Without the domain edge, fan-stop-admission's domain features must go too, or the
+        # manifest no longer parses.
+        @{ Path = $windowsManifest; Before = 'openblade-domain.workspace = true'; After = ''; AlsoBefore = "`"openblade-domain/fan-stop`",`n    `"openblade-domain/profile-set`","; AlsoAfter = ''; Error = 'The Windows adapter requires its reviewed Windows-only domain policy dependency*' },
+        @{ Path = $windowsManifest; Before = 'Win32_System_Threading'; After = 'Win32_System_Pipes'; Error = 'Conditional, optional or renamed dependencies*' },
+        @{ Path = $windowsManifest; Before = 'unsafe_code = "deny"'; After = 'unsafe_code = "allow"'; Error = 'Required lints.rust policy*' },
+        @{ Path = $windowsManifest; Before = '"openblade-domain/fan-stop",'; After = '"openblade-domain/fan-stop", "openblade-domain/thermal-history",'; Error = 'Unreviewed openblade-platform-windows features*' },
+        @{ Path = $windowsManifest; Before = 'scripted-display = []'; After = "scripted-display = []`nhistory = ['openblade-domain/thermal-history']"; Error = 'Unreviewed openblade-platform-windows features*' },
+        @{ Path = $windowsManifest; Before = 'fan-stop-port = ["fan-stop-admission"]'; After = 'fan-stop-port = ["fan-stop-admission", "windows-sys/Win32_System_Pipes"]'; Error = 'Unreviewed openblade-platform-windows features*' },
+        @{ Path = $windowsManifest; Before = 'control-hid-feature-report = ['; After = "control-hid-feature-report = [`n    `"windows-sys/Win32_System_Pipes`","; Error = 'Unreviewed openblade-platform-windows features*' }
+    )
+
     # The std CLI is a leaf: only its exact reviewed binary and registry roots.
     $cliManifest = 'crates/openblade-status-cli/Cargo.toml'
     $cases += @(
@@ -94,7 +114,12 @@ try {
         $path = Join-Path $probe $case.Path
         $saved = [IO.File]::ReadAllText($path)
         if (-not $saved.Contains($case.Before)) { throw "Negative test input not found: $($case.Path)" }
-        [IO.File]::WriteAllText($path, $saved.Replace($case.Before, $case.After), [Text.UTF8Encoding]::new($false))
+        $mutated = $saved.Replace($case.Before, $case.After)
+        if ($case.ContainsKey('AlsoBefore')) {
+            if (-not $mutated.Contains($case.AlsoBefore)) { throw "Negative test input not found: $($case.Path)" }
+            $mutated = $mutated.Replace($case.AlsoBefore, $case.AlsoAfter)
+        }
+        [IO.File]::WriteAllText($path, $mutated, [Text.UTF8Encoding]::new($false))
         $savedLock = [IO.File]::ReadAllText((Join-Path $probe 'Cargo.lock'))
         Push-Location $probe
         try {
@@ -176,7 +201,7 @@ try {
         & (Join-Path $probe 'Check-Workspace.ps1')
     }
     finally { Pop-Location }
-    Write-Output 'Workspace guard tests passed: caller location, compiler policies, MSRV, production/dev features and roots, CLI isolation and targets, external package admission, test targets and equivalent TOML.'
+    Write-Output 'Workspace guard tests passed: caller location, compiler policies, MSRV, production/dev and thermal-history features and roots, Windows adapter features, CLI isolation and targets, external package admission, test targets and equivalent TOML.'
 }
 finally {
     # Only remove the unique directory this invocation created under temporary storage.
