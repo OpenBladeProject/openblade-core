@@ -265,7 +265,9 @@ impl World {
     }
 }
 
-struct SimGuardian(Shared);
+/// A device file of one purpose: it refuses, before submission, a clear
+/// outside that purpose's fixed set, as the transport does.
+struct SimGuardian(Shared, Purpose);
 
 impl Guardian for SimGuardian {
     fn read_hooks(&mut self) -> Result<Vec<HookRecord>, Error> {
@@ -279,10 +281,18 @@ impl Guardian for SimGuardian {
     }
 
     fn clear_hook(&mut self, record: &[u8; CLEAR_HOOK_LENGTH]) -> Result<(), Error> {
+        let purpose = self.1;
+        if !purpose
+            .scan_codes()
+            .iter()
+            .any(|&scan| protocol::encode_clear_hook(scan, purpose).as_ref() == Some(record))
+        {
+            return Err(Error::NotAdmitted);
+        }
         let mut world = self.0.borrow_mut();
         let index = world.table.iter().position(|(scan, _)| {
             scan.is_some_and(|scan| {
-                protocol::encode_clear_hook(scan, Purpose::SnapTap).as_ref() == Some(record)
+                protocol::encode_clear_hook(scan, purpose).as_ref() == Some(record)
             })
         });
         world.event("clear");
@@ -312,9 +322,9 @@ impl Machine for SimMachine {
         })
     }
 
-    fn guardian(&mut self, _: &Endpoint, _: Purpose) -> Result<SimGuardian, Unavailable> {
+    fn guardian(&mut self, _: &Endpoint, purpose: Purpose) -> Result<SimGuardian, Unavailable> {
         self.0.borrow_mut().guardians += 1;
-        Ok(SimGuardian(self.0.clone()))
+        Ok(SimGuardian(self.0.clone(), purpose))
     }
 
     fn enter_gate(&mut self) -> Result<(), ()> {
@@ -1454,4 +1464,38 @@ fn stale_own_evidence_is_deleted_before_the_journal_is_created() {
         .unwrap();
     let created = world.position(&format!("create {JOURNAL}")).unwrap();
     assert!(deleted < created, "{:?}", world.events);
+}
+
+#[test]
+fn a_terminated_owner_of_another_purpose_is_cleaned_through_its_own_guardian() {
+    const F1: u16 = 0x3B;
+    let world = World::new([Launch::Runs(stopping())]);
+    {
+        let mut world = world.borrow_mut();
+        let journal = OwnershipJournal {
+            boot_identity: BOOT.to_owned(),
+            baseline_hooks: Vec::new(),
+            features: Features::FUNCTION_ROW,
+            supervisor_process_id: Some(50),
+            created_at: Some(STARTED.plus(-10_000_000)),
+            latched: false,
+        };
+        world.store.files.insert(
+            driver_journal::FUNCTION_ROW.to_owned(),
+            journal::encode(&journal),
+        );
+        let record = hook(F1, Purpose::FunctionRow);
+        world.store.files.insert(
+            evidence::name(50),
+            evidence::encode(77, STARTED.plus(-5_000_000), &[record]),
+        );
+        world.table.push((Some(F1), record));
+    }
+    stop_after(&world, 10_000);
+    assert_eq!(run(&world, false), 0);
+    let world = world.borrow();
+    // The SnapTap guardian would refuse an F1 clear.
+    assert_eq!(world.guardians, 2);
+    assert!(world.table.is_empty());
+    assert!(world.records().is_empty(), "{:?}", world.records());
 }
