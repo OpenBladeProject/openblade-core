@@ -249,7 +249,7 @@ fn run_supervisor(
         image,
         arguments: worker_arguments,
         signals: None,
-        escaped: false,
+        launcher: process::Launcher::new(),
     };
     let mut store = Directory::new(directory.to_path_buf());
     let mut host = WindowsHost {
@@ -382,11 +382,7 @@ struct WindowsWorkers {
     image: PathBuf,
     arguments: Vec<String>,
     signals: Option<WorkerSignals>,
-    /// A child started outside the job was not seen to end. It would pass
-    /// the next worker's start gate, so every later launch fails, as a
-    /// launch the core cannot complete; the child still stops on this
-    /// supervisor's stop or exit.
-    escaped: bool,
+    launcher: process::Launcher,
 }
 
 fn unavailable(error: &io::Error) -> Unavailable {
@@ -428,21 +424,18 @@ impl run::Workers for WindowsWorkers {
     }
 
     fn launch(&mut self) -> Result<WindowsWorker, Unavailable> {
-        if self.escaped {
-            return Err(Unavailable { native_error: None });
-        }
-        let signals = self.signals().ok_or(Unavailable { native_error: None })?;
-        match process::launch_contained(
-            process::hidden(&self.image, &self.arguments),
-            &signals.job,
-            Job::assign,
-        ) {
-            Ok(child) => Ok(WindowsWorker { child }),
-            Err(failed) => {
-                self.escaped |= failed.escaped;
-                Err(unavailable(&failed.error))
-            }
-        }
+        let signals = self
+            .signals
+            .as_ref()
+            .ok_or(Unavailable { native_error: None })?;
+        self.launcher
+            .launch(
+                process::hidden(&self.image, &self.arguments),
+                &signals.job,
+                Job::assign,
+            )
+            .map(|child| WindowsWorker { child })
+            .map_err(|error| unavailable(&error))
     }
 
     fn reset(&mut self) {

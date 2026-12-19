@@ -62,7 +62,7 @@ use super::arguments::RAZER_DRIVER;
 use crate::session_native::time::Ticks;
 
 /// Managed `StartWorker`'s wait for a child it could not contain.
-pub(crate) const UNCONTAINED_WAIT: Duration = Duration::from_millis(1_500);
+const UNCONTAINED_WAIT: Duration = Duration::from_millis(1_500);
 /// `GetExitCodeProcess`'s running value.
 const STILL_ACTIVE: u32 = 259;
 
@@ -220,35 +220,60 @@ pub(crate) fn restrict_dll_search() -> bool {
     unsafe { SetDefaultDllDirectories(LOAD_LIBRARY_SEARCH_SYSTEM32) != 0 }
 }
 
-/// A launch that failed.
-#[derive(Debug)]
-pub(crate) struct LaunchFailed {
-    pub(crate) error: io::Error,
-    /// The child started outside the job and was not seen to end. It waits
-    /// on the same start gate as the next worker, so no later worker of
-    /// this job may be started.
-    pub(crate) escaped: bool,
+/// One supervisor's worker launches (managed `StartWorker`'s attempts).
+///
+/// A child that `assign` could not put in its job is killed and waited for
+/// before the error returns. One not seen to end waits on the same start
+/// gate as the next worker, so where managed retries, every later launch
+/// fails with that first error and starts nothing. The child still stops on
+/// the supervisor's stop or exit.
+pub(crate) struct Launcher {
+    /// The wait for an uncontained child's exit after its kill.
+    settle: fn(&mut Child) -> Option<i32>,
+    /// The error of the launch whose child escaped.
+    escaped: Option<io::Error>,
 }
 
-/// One launch in `job` (managed `StartWorker`'s attempt): a child that
-/// `assign` could not put in the job is killed and waited for before the
-/// error returns.
-pub(crate) fn launch_contained(
-    mut command: Command,
-    job: &Job,
-    assign: impl FnOnce(&Job, &Child) -> io::Result<()>,
-) -> Result<Child, LaunchFailed> {
-    let mut child = command.spawn().map_err(|error| LaunchFailed {
-        error,
-        escaped: false,
-    })?;
-    if let Err(error) = assign(job, &child) {
-        // Its exit is the proof: a failed kill of an exited child is fine.
-        let _ = child.kill();
-        let escaped = wait_child(&mut child, UNCONTAINED_WAIT).is_none();
-        return Err(LaunchFailed { error, escaped });
+impl Launcher {
+    pub(crate) fn new() -> Self {
+        Self::settling(|child| wait_child(child, UNCONTAINED_WAIT))
     }
-    Ok(child)
+
+    fn settling(settle: fn(&mut Child) -> Option<i32>) -> Self {
+        Self {
+            settle,
+            escaped: None,
+        }
+    }
+
+    pub(crate) fn launch(
+        &mut self,
+        mut command: Command,
+        job: &Job,
+        assign: impl FnOnce(&Job, &Child) -> io::Result<()>,
+    ) -> io::Result<Child> {
+        if let Some(escaped) = &self.escaped {
+            return Err(again(escaped));
+        }
+        let mut child = command.spawn()?;
+        if let Err(error) = assign(job, &child) {
+            // Its exit is the proof: a failed kill of an exited child is fine.
+            let _ = child.kill();
+            if (self.settle)(&mut child).is_none() {
+                self.escaped = Some(again(&error));
+            }
+            return Err(error);
+        }
+        Ok(child)
+    }
+}
+
+/// The same error again, with its native code when it has one.
+fn again(error: &io::Error) -> io::Error {
+    error.raw_os_error().map_or_else(
+        || io::Error::new(error.kind(), error.to_string()),
+        io::Error::from_raw_os_error,
+    )
 }
 
 /// The child's exit code once it exits within `timeout`.

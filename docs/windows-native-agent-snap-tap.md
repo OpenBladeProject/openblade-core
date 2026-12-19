@@ -239,8 +239,11 @@ The Agent's driver coordinator and the helper and worker modes differ in:
   as its stop event, and the helper's stop reaches the worker the same way;
   each also stops when its parent exits.
 - A worker that started outside its job and was not seen to end fails every
-  later launch of that supervisor, where managed retries: it would pass the
-  next worker's start gate. It still stops on the supervisor's stop or exit.
+  later launch of that supervisor with the first launch's error, where
+  managed retries: it would pass the next worker's start gate. The refusal
+  lasts for the rest of that supervisor's life, so its launch retries and
+  rearm backoff run out and it reports `Failed` about 45 seconds later.
+  The escaped worker still stops on the supervisor's stop or exit.
 - The helper and worker restrict their DLL search to System32 first, as the
   THX helper does.
 - A failed exit wait reads as a helper still running, so the coordinator has

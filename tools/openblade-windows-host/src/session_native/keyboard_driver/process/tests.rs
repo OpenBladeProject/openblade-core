@@ -109,7 +109,9 @@ fn the_job_kills_only_on_close() {
 #[test]
 fn closing_the_job_ends_its_worker() {
     let job = Job::new().unwrap();
-    let mut child = launch_contained(inert("wait", None), &job, Job::assign).unwrap();
+    let mut child = Launcher::new()
+        .launch(inert("wait", None), &job, Job::assign)
+        .unwrap();
     let process = Process::open(child.id()).unwrap();
     assert!(!process.exited());
     drop(job);
@@ -121,20 +123,63 @@ fn closing_the_job_ends_its_worker() {
     let _ = child.wait();
 }
 
+/// A start of an image that does not exist: it fails before any process.
+fn missing() -> Command {
+    let image = env::current_exe()
+        .unwrap()
+        .with_file_name("openblade-missing-worker.exe");
+    hidden(&image, &[])
+}
+
+/// An inert child that cannot be put in its job: the launch fails with
+/// `ACCESS_DENIED`, and `started` receives the child.
+fn uncontained(launcher: &mut Launcher, job: &Job) -> (io::Error, Process) {
+    let mut started = None;
+    let error = launcher
+        .launch(inert("wait", None), job, |_, child| {
+            started = Some(Process::open(child.id()).unwrap());
+            Err(io::Error::from_raw_os_error(5))
+        })
+        .unwrap_err();
+    (error, started.unwrap())
+}
+
 #[test]
 fn a_child_that_could_not_be_contained_is_ended() {
     let job = Job::new().unwrap();
-    let mut started = None;
-    let error = launch_contained(inert("wait", None), &job, |_, child| {
-        started = Some(Process::open(child.id()).unwrap());
-        Err(io::Error::from_raw_os_error(5))
-    })
-    .unwrap_err();
-    assert_eq!(error.error.raw_os_error(), Some(5));
-    // Seen to end, so later launches stay allowed.
-    assert!(!error.escaped);
-    let process = started.unwrap();
+    // A longer wait than the supervisor's, for a loaded runner.
+    let mut launcher = Launcher::settling(|child| wait_child(child, Duration::from_secs(30)));
+    let (error, process) = uncontained(&mut launcher, &job);
+    assert_eq!(error.raw_os_error(), Some(5));
     assert!(process.exited(), "an uncontained child kept running");
+    // Seen to end, so the next launch is attempted.
+    let next = launcher.launch(missing(), &job, Job::assign).unwrap_err();
+    assert_eq!(next.kind(), io::ErrorKind::NotFound);
+}
+
+#[test]
+fn an_escaped_child_fails_every_later_launch_with_its_error() {
+    let job = Job::new().unwrap();
+    let mut launcher = Launcher::settling(|_| None);
+    let (error, process) = uncontained(&mut launcher, &job);
+    assert_eq!(error.raw_os_error(), Some(5));
+    // Nothing is started again: an attempt would fail as not found.
+    for _ in 0..2 {
+        let refused = launcher.launch(missing(), &job, Job::assign).unwrap_err();
+        assert_eq!(refused.raw_os_error(), Some(5));
+    }
+    assert!(exits_within(&process, Duration::from_secs(10)));
+}
+
+#[test]
+fn a_launch_that_started_nothing_leaves_the_next_one_alone() {
+    let job = Job::new().unwrap();
+    let mut launcher = Launcher::settling(|child| wait_child(child, Duration::from_secs(30)));
+    let error = launcher.launch(missing(), &job, Job::assign).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::NotFound);
+    let (next, process) = uncontained(&mut launcher, &job);
+    assert_eq!(next.raw_os_error(), Some(5));
+    assert!(process.exited());
 }
 
 #[test]
@@ -142,7 +187,9 @@ fn events_signal_across_processes_and_heartbeats_are_consumed() {
     let name = unique("Event");
     let event = Event::create(&name, true).unwrap();
     let job = Job::new().unwrap();
-    let mut child = launch_contained(inert("signal", Some(&name)), &job, Job::assign).unwrap();
+    let mut child = Launcher::new()
+        .launch(inert("signal", Some(&name)), &job, Job::assign)
+        .unwrap();
     assert!(event.wait(20_000), "the child never set the event");
     // Manual reset: it stays set until reset.
     assert!(event.wait(0));
@@ -261,7 +308,9 @@ fn only_a_running_parent_of_this_session_image_and_user_is_trusted() {
 #[test]
 fn a_child_of_this_image_and_user_reads_as_a_trusted_parent() {
     let job = Job::new().unwrap();
-    let mut child = launch_contained(inert("wait", None), &job, Job::assign).unwrap();
+    let mut child = Launcher::new()
+        .launch(inert("wait", None), &job, Job::assign)
+        .unwrap();
     let process = Process::open(child.id()).unwrap();
     let (session, image, user) = (own_session(), own_image(), own_user());
     assert!(session.is_some() && image.is_some() && user.is_some());
@@ -291,7 +340,9 @@ fn a_live_owner_is_one_running_since_before_its_record() {
     assert!(!is_live_since(me, Ticks(0)));
     assert!(!is_live_since(-1, now));
     let job = Job::new().unwrap();
-    let mut child = launch_contained(inert("wait", None), &job, Job::assign).unwrap();
+    let mut child = Launcher::new()
+        .launch(inert("wait", None), &job, Job::assign)
+        .unwrap();
     let id = child.id() as i32;
     drop(job);
     let _ = child.wait();
