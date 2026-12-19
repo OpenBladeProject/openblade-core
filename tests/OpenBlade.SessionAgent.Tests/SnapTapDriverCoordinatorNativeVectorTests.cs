@@ -226,6 +226,11 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
         }
         yield return "init:1:R:W:1:1;stop:0:-;exit:4:y;pref:0:R:W;pref:1:R:W;pref:0:R:W";
         yield return "init:1:R:R:1:1;exit:1:y;pref:0:R:R;stop:1:-;pref:1:R:R;pref:0:R:R";
+        // A helper launched by an explicit retry clears the recovery barrier only
+        // when it stops on request, cleanly and without a possible submission.
+        yield return "init:1:R:W:1:1;stop:0:-;exit:4:y;pref:0:R:W;pref:1:R:W;exit:0:-";
+        yield return "init:1:R:W:1:1;exit:4:y;pref:0:R:W;pref:1:R:W;stop:0:y;pref:0:R:W";
+        yield return "init:1:R:W:1:1;exit:4:y;pref:0:R:W;pref:1:R:W;stop:0:-;pref:0:R:W";
         yield return "init:1:R:W:1:1;stop:hang;pref:0:R:W;release;pref:1:R:W";
         yield return "init:1:R:W:1:1;stop:hang;pref:1:R:R;release";
         yield return "init:1:R:W:1:0;gate:0:1";

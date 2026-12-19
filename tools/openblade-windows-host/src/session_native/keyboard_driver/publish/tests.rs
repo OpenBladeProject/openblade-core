@@ -99,3 +99,15 @@ fn an_unsupported_row_is_written_to_its_own_file_at_once() {
     assert_eq!(read(&directory, "keyboard-driver-status-9.json"), None);
     let _ = fs::remove_dir_all(&directory);
 }
+
+#[test]
+fn an_unwritten_unsupported_row_fails_the_writer() {
+    let directory = scratch("unwritable");
+    // A directory where the row's file goes refuses the replace.
+    fs::create_dir_all(directory.join("function-row-status-10.json")).unwrap();
+    let mut publish = DriverPublish::with_clock(&directory, 10, clock).unwrap();
+    publish.function_row_unsupported(profile("029F"));
+    assert!(publish.failed());
+    assert!(!publish.finish());
+    let _ = fs::remove_dir_all(&directory);
+}

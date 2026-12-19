@@ -560,6 +560,30 @@ fn the_publisher_drops_repeats_and_returns_a_terminal_failure() {
     assert!(publisher.finish(Duration::from_secs(5)).terminal.is_none());
 }
 
+/// The Razer-driver projection depends on the function key's knowledge, so
+/// a repeated state is written again once that knowledge changes, and only
+/// then.
+#[test]
+fn a_change_of_function_key_knowledge_is_published_again() {
+    let (mut publisher, written) = publisher(false);
+    let wait_for = |count: usize| {
+        let deadline = std::time::Instant::now() + Duration::from_secs(5);
+        while written.lock().unwrap().len() < count && std::time::Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(1));
+        }
+        assert_eq!(written.lock().unwrap().len(), count);
+    };
+    publisher.publish(State::Armed, None);
+    wait_for(1);
+    publisher.publish(State::Armed, None);
+    publisher.set_function_key_known(true);
+    publisher.publish(State::Armed, None);
+    wait_for(2);
+    publisher.publish(State::Armed, None);
+    assert!(!publisher.finish(Duration::from_secs(5)).failed);
+    assert_eq!(written.lock().unwrap().len(), 2);
+}
+
 #[test]
 fn a_failed_write_marks_the_publisher_failed() {
     let (mut publisher, _) = publisher(true);
