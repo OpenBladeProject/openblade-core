@@ -242,6 +242,8 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
         yield return "init:1:R:W:1:1;publishfail;exit:1:n;publishok;pref:0:R:W";
         yield return "init:1:R:R:1:1;cancel";
         yield return "init:1:R:R:1:1;stop:1:y;cancel";
+        // A clean exit whose status may have submitted does not confirm the cleanup.
+        yield return "init:1:R:R:1:1;stop:0:y;cancel";
         yield return "init:1:R:R:1:1;stop:3:n;cancel";
         yield return "init:1:R:R:1:1;stop:1:-;cancel";
         yield return "init:1:R:W:1:1;stop:hang;cancel";

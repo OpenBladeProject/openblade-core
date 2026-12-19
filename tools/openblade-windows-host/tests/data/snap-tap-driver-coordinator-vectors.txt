@@ -293,6 +293,7 @@ trace init:0:R:W:1:1;publishfail;pref:1:R:W;publishok;pref:1:R:R;pref:0:R:W;pref
 trace init:1:R:W:1:1;publishfail;exit:1:n;publishok;pref:0:R:W P1/self/1/-,L1/0,O0,F1010|F1010|O0,F0010|F0010|P0/0/1/-,F0010
 trace init:1:R:R:1:1;cancel P1/self/3/-,L3/0,O0,F1000|S,P0/0/3/-,O1,F0110
 trace init:1:R:R:1:1;stop:1:y;cancel P1/self/3/-,L3/0,O0,F1000|F1000|S,P5/123/3/SnapTapSupervisor.Run.Stage.Exit1.1.~,O0,F0001
+trace init:1:R:R:1:1;stop:0:y;cancel P1/self/3/-,L3/0,O0,F1000|F1000|S,P0/0/3/-,O0,F0110
 trace init:1:R:R:1:1;stop:3:n;cancel P1/self/3/-,L3/0,O0,F1000|F1000|S,P7/123/3/SnapTapSupervisor.Run.Stage.Exit3.0.~,O0,F0110
 trace init:1:R:R:1:1;stop:1:-;cancel P1/self/3/-,L3/0,O0,F1000|F1000|S,P5/0/3/SnapTapCoordinator.StopChild.ProcessExit.StopFailed.0.1,O0,F0001
 trace init:1:R:W:1:1;stop:hang;cancel P1/self/1/-,L1/0,O0,F1010|F1010|S,P5/0/1/SnapTapCoordinator.StopChild.WaitForExit.StopTimedOut.0.~,F1010
