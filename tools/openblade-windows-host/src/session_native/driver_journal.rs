@@ -247,7 +247,9 @@ fn hooks(members: &Members) -> Result<Option<Vec<Vec<u8>>>, Unreadable> {
     }
 }
 
-/// A byte array as STJ writes it: standard base64 with padding.
+/// A byte array as STJ writes it: standard base64 with padding. Only the
+/// driver supervisor writes journals and evidence.
+#[cfg(feature = "agent-snap-tap-windows-v1")]
 pub(super) fn encode_base64(bytes: &[u8]) -> String {
     const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
