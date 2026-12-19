@@ -27,6 +27,12 @@ pub(crate) mod publish;
 pub(crate) mod relay;
 #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
 pub(crate) mod role;
+// The worker's function-row pump and observer over the relay.
+#[cfg(all(
+    feature = "agent-snap-tap-driver-v1",
+    feature = "agent-function-row-v1"
+))]
+pub(crate) mod row;
 pub(crate) mod supervisor;
 #[cfg(not(test))]
 pub(crate) mod supplier;

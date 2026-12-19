@@ -11,7 +11,7 @@ use std::{
     ptr::{null, null_mut},
 };
 
-use openblade_domain::function_row::{Actions, Device, Event, PrimaryMode};
+use openblade_domain::function_row::Device;
 use openblade_platform_windows::snap_tap::driver::{
     delivery::{Feed, Integrity, Message, Monitor, Sink},
     native::{MutationGate, NativeIo},
@@ -54,7 +54,7 @@ use super::{
     device, process,
     supervisor::run,
     supplier::WindowsSupplier,
-    worker::{self, Bracket, Desktop, FunctionRow, Rejected, Unavailable},
+    worker::{self, Bracket, Desktop, Unavailable},
 };
 use crate::session_native::{
     snap_tap::system::active_console,
@@ -167,83 +167,117 @@ impl run::Machine for SupervisorMachine {
     }
 }
 
-/// Whether this worker builds a function-row context (`context::Context`
-/// over Windows parts). It does not yet. Its Service requests and status go
-/// through the Agent's relay (`relay`), whose worker end has no caller yet:
-/// the context's Windows observer and pump over it, the Fn observers and the
-/// delivery feed's caught-up mark remain (`docs/windows-native-agent-snap-tap.md`,
-/// driver slice 7).
-/// Until then the Agent's coordinator launches no helper with the function
-/// row (`coordinator::transfer_gate`), so its uncertain exit never holds the
-/// row in recovery.
+/// Whether the Agent's coordinator launches this worker with the function
+/// row (`coordinator::transfer_gate`). Not yet: the worker builds its
+/// context (`row`) over the Agent's relay, but the RZ09-0484's admission
+/// and Fn source are not ported and the product switch is not made
+/// (`docs/windows-native-agent-snap-tap.md`, driver slice 7). Until then a
+/// function-row launch waits, so the row's uncertain exit never holds it in
+/// recovery.
 pub(crate) const ROW_CONTEXT: bool = false;
 
-/// No function-row context runs in this worker yet (`ROW_CONTEXT`).
-pub(crate) enum NoRow {}
+#[cfg(not(feature = "agent-function-row-v1"))]
+mod no_row {
+    use openblade_domain::function_row::{Actions, Device, Event, PrimaryMode};
+    use openblade_platform_windows::snap_tap::driver::delivery::Feed;
 
-impl FunctionRow for NoRow {
-    fn failed(&self) -> bool {
-        match *self {}
-    }
-    fn ready(&self) -> bool {
-        match *self {}
-    }
-    fn function_key(&self) -> Option<bool> {
-        match *self {}
-    }
-    fn function_key_known(&self) -> bool {
-        match *self {}
-    }
-    fn device(&self) -> Option<Device> {
-        match *self {}
-    }
-    fn primary_mode(&self) -> Option<PrimaryMode> {
-        match *self {}
-    }
-    fn driver_mode_allows(&self) -> bool {
-        match *self {}
-    }
-    fn performable(&self) -> Actions {
-        match *self {}
-    }
-    fn take_delivery_feed(&mut self) -> Option<Feed> {
-        match *self {}
-    }
-    fn publish(&mut self, _event: Event) -> Result<(), Rejected> {
-        match *self {}
-    }
-    fn reset(&mut self) {
-        match *self {}
-    }
-    fn stop(&mut self) -> bool {
-        match *self {}
-    }
-    fn stop_completed(&self) -> bool {
-        match *self {}
-    }
-    fn describe_failure(&self) -> Option<String> {
-        match *self {}
-    }
-    fn describe_stop_failure(&self) -> String {
-        match *self {}
+    use super::super::worker::{FunctionRow, Rejected};
+
+    /// A build without the function row runs no context.
+    pub(crate) enum NoRow {}
+
+    impl FunctionRow for NoRow {
+        fn failed(&self) -> bool {
+            match *self {}
+        }
+        fn ready(&self) -> bool {
+            match *self {}
+        }
+        fn function_key(&self) -> Option<bool> {
+            match *self {}
+        }
+        fn function_key_known(&self) -> bool {
+            match *self {}
+        }
+        fn device(&self) -> Option<Device> {
+            match *self {}
+        }
+        fn primary_mode(&self) -> Option<PrimaryMode> {
+            match *self {}
+        }
+        fn driver_mode_allows(&self) -> bool {
+            match *self {}
+        }
+        fn performable(&self) -> Actions {
+            match *self {}
+        }
+        fn take_delivery_feed(&mut self) -> Option<Feed> {
+            match *self {}
+        }
+        fn publish(&mut self, _event: Event) -> Result<(), Rejected> {
+            match *self {}
+        }
+        fn reset(&mut self) {
+            match *self {}
+        }
+        fn stop(&mut self) -> bool {
+            match *self {}
+        }
+        fn stop_completed(&self) -> bool {
+            match *self {}
+        }
+        fn describe_failure(&self) -> Option<String> {
+            match *self {}
+        }
+        fn describe_stop_failure(&self) -> String {
+            match *self {}
+        }
     }
 }
+#[cfg(not(feature = "agent-function-row-v1"))]
+use no_row::NoRow;
 
 /// The worker's machine.
-pub(crate) struct WorkerMachine;
+pub(crate) struct WorkerMachine {
+    /// The supervisor whose Agent the function row's relay connects to.
+    #[cfg(feature = "agent-function-row-v1")]
+    supervisor: process::Process,
+}
+
+impl WorkerMachine {
+    /// The machine of the worker of `supervisor`.
+    pub(crate) fn new(supervisor: u32) -> std::io::Result<Self> {
+        #[cfg(not(feature = "agent-function-row-v1"))]
+        let _ = supervisor;
+        Ok(Self {
+            #[cfg(feature = "agent-function-row-v1")]
+            supervisor: process::Process::open(supervisor)?,
+        })
+    }
+}
 
 impl worker::Machine for WorkerMachine {
     type Io = NativeIo;
     type Gate = MutationGate;
+    #[cfg(not(feature = "agent-function-row-v1"))]
     type Row = NoRow;
+    #[cfg(feature = "agent-function-row-v1")]
+    type Row = super::row::windows::WindowsRow;
     type Delivery = Monitor<WindowsIntegrity, RawInputSink>;
 
     fn endpoint(&mut self) -> Result<Endpoint, AdmissionFailure> {
         endpoint()
     }
 
+    #[cfg(not(feature = "agent-function-row-v1"))]
     fn function_row(&mut self, _device: Device) -> Result<NoRow, Unavailable> {
         Err(Unavailable { native_error: None })
+    }
+
+    /// Managed `new FunctionRowDriverContext(profile)`.
+    #[cfg(feature = "agent-function-row-v1")]
+    fn function_row(&mut self, device: Device) -> Result<Self::Row, Unavailable> {
+        super::row::windows::context(&self.supervisor, device)
     }
 
     fn open(&mut self, endpoint: &Endpoint, bracket: Bracket) -> Result<NativeIo, Unavailable> {

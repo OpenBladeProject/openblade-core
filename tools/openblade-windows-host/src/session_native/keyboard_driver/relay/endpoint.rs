@@ -47,7 +47,7 @@ use tokio::{
 use super::wire::{
     Direction, Frame, Nonce, Operation, Outcome, Reader, Request, RowStatus, ToWorker, Usage,
 };
-use crate::session_native::function_row::{Reply, Request as ServiceRequest, display_usage};
+use crate::session_native::function_row::{Request as ServiceRequest, display_usage};
 
 /// Managed `ControlOperationStatus.Applied` and `Blocked`, which the tests
 /// answer with.
@@ -82,13 +82,7 @@ fn display(usage: Usage) -> DisplayBrightnessUsage {
 /// the Windows hook's classification of the same reply. A request the relay
 /// denied never reached the Service.
 fn submission(usage: Usage, outcome: Outcome) -> EffectOutcome<()> {
-    let reply = match outcome {
-        Outcome::Answered(status) => Reply::Answered(status),
-        Outcome::Refused => Reply::Refused,
-        Outcome::NotSent | Outcome::Denied => Reply::NotSent(io::ErrorKind::Other),
-        Outcome::Uncertain => Reply::Uncertain(io::ErrorKind::Other),
-    };
-    display_usage(display(usage), reply).0
+    display_usage(display(usage), super::reply(outcome)).0
 }
 
 /// Whether `outcome` leaves a Service submission in doubt: no verified reply

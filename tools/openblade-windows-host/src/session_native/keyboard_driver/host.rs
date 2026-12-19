@@ -192,7 +192,7 @@ fn run_worker(
     }));
     let mut status = DriverPublish::start(directory, session)?;
     let code = worker::run(
-        &mut WorkerMachine,
+        &mut WorkerMachine::new(arguments.parent)?,
         &link,
         &Monotonic(Instant::now()),
         &mut status,

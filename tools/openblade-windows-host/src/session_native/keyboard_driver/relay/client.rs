@@ -90,8 +90,6 @@ pub(super) fn pack(status: RowStatus) -> u64 {
         | u64::from(status.display_usage) << 7
 }
 
-// The observer that reads it is the next part of driver slice 7.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn unpack(word: u64) -> Option<RowStatus> {
     if word & PRESENT == 0 {
         return None;
@@ -145,7 +143,6 @@ impl Shared {
     }
 
     /// The last status while its lease holds at `now`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn status(&self, now: Instant) -> Option<RowStatus> {
         let word = self.status.load(SeqCst);
         (self.millis(now) < word >> STATUS_BITS)
@@ -159,7 +156,6 @@ impl Shared {
     }
 
     /// How the connection ended, once it has.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn end(&self) -> Option<End> {
         self.end.get().copied()
     }
@@ -167,6 +163,18 @@ impl Shared {
     fn finish(&self, end: End) {
         self.status.store(0, SeqCst);
         let _ = self.end.set(end);
+    }
+
+    /// A pushed `status` leased until `until`, for the function row's tests.
+    #[cfg(test)]
+    pub(crate) fn lease(&self, status: Option<RowStatus>, until: Instant) {
+        self.publish(status, until);
+    }
+
+    /// The connection ended with `end`, for the function row's tests.
+    #[cfg(test)]
+    pub(crate) fn close(&self, end: End) {
+        self.finish(end);
     }
 }
 
@@ -179,7 +187,6 @@ pub(crate) struct Pending {
 /// The action pump's handle. The connection lives while any handle does.
 #[derive(Clone)]
 pub(crate) struct Client {
-    #[cfg_attr(not(test), allow(dead_code))]
     requests: mpsc::Sender<Pending>,
 }
 
@@ -192,7 +199,6 @@ impl Client {
 
     /// One operation, blocking until its outcome. Call it off the
     /// connection's runtime.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn request(&self, operation: Operation) -> Outcome {
         let (reply, outcome) = oneshot::channel();
         if self

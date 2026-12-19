@@ -667,6 +667,32 @@ fn the_transfer_gate_waits_for_each_key_s_other_owner() {
     assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
 }
 
+/// The known limit kept for an unclean hook run (managed's tracker): a
+/// Windows function-row run that retired without confirmed cleanup keeps
+/// the row from the driver for the Agent's life, whatever later runs do.
+#[test]
+fn an_unclean_hook_run_keeps_the_row_from_the_driver_until_the_agent_restarts() {
+    use crate::session_native::input_owner::RowHooks;
+    let hook = InputOwner::default();
+    let rows = RowHooks::new();
+    let unclean = rows.begin();
+    unclean.confirm_active();
+    // Cleanup confirmed but a key still held is unclean too.
+    unclean.complete(true, true);
+    for _ in 0..3 {
+        let clean = rows.begin();
+        clean.confirm_active();
+        clean.complete(true, false);
+    }
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
+    // A/D alone are not the row's.
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
+    // A later completion of the same run cannot settle it.
+    unclean.complete(true, false);
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+}
+
 #[test]
 fn a_supervision_failure_is_the_cause_of_a_failed_stop() {
     let world: Shared = Rc::new(RefCell::new(World {

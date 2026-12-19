@@ -31,7 +31,9 @@ use std::{
 };
 
 use openblade_domain::function_row::{Actions, Device, Event, Phase, PrimaryMode};
-use openblade_platform_windows::snap_tap::driver::delivery::Feed;
+use openblade_platform_windows::{
+    function_row_hook::executor::Leftover, snap_tap::driver::delivery::Feed,
+};
 
 use super::worker::{FunctionRow, Rejected};
 
@@ -371,6 +373,18 @@ pub(crate) fn describe_stop_failure(
     }
 }
 
+/// The hook's `Recovery::ReleaseLost` and `Recovery::OutputUncertain`,
+/// after the condition they explain. Managed has neither: its executor
+/// tracks no hold it could not release.
+pub(crate) fn describe_leftover(described: &mut String, leftover: Leftover) {
+    if leftover.release_lost {
+        described.push_str("; ReleaseLost");
+    }
+    if leftover.output_uncertain {
+        described.push_str("; OutputUncertain");
+    }
+}
+
 /// Managed `Stopped`.
 pub(crate) fn stopped(
     queue_rejected: bool,
@@ -416,6 +430,10 @@ pub(crate) trait Pump {
     fn reset(&mut self);
     fn performable(&self) -> Actions;
     fn guard(&self) -> &ActionGuard;
+    /// What the actions left to recovery once the pump ran its final
+    /// reset: a native usage whose release was not applied, or output that
+    /// may have been submitted unconfirmed. Nothing before.
+    fn leftover(&self) -> Leftover;
     /// Ends the queue after its final native-brightness reset.
     fn stop(&mut self) -> Outcome;
     fn stop_action_client(&mut self) -> Outcome;
@@ -543,7 +561,8 @@ impl<O: Observer, P: Pump> FunctionRow for Context<O, P> {
         }
         self.observer.cancel();
         let outcome = run_stop(&mut Parts(&mut self.observer, &mut self.pump));
-        self.stop_completed = stop_completed(&outcome, self.pump.guard().reset_uncertain());
+        self.stop_completed = stop_completed(&outcome, self.pump.guard().reset_uncertain())
+            && self.pump.leftover() == Leftover::default();
         self.stop = Some(outcome);
         self.stopped()
     }
@@ -562,7 +581,10 @@ impl<O: Observer, P: Pump> FunctionRow for Context<O, P> {
     }
 
     fn describe_stop_failure(&self) -> String {
-        describe_stop_failure(self.stop.as_ref(), self.pump.guard(), self.queue_rejected)
+        let mut described =
+            describe_stop_failure(self.stop.as_ref(), self.pump.guard(), self.queue_rejected);
+        describe_leftover(&mut described, self.pump.leftover());
+        described
     }
 }
 
