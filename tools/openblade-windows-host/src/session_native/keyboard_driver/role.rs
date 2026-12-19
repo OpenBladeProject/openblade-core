@@ -8,11 +8,15 @@
 //!   on this Agent's stop event, its shutdown event, or this Agent's exit.
 //! - A launch waits for the Windows-hook SnapTap to transfer A/D
 //!   (`hook.can_transfer_ownership`). A function-row launch waits until the
-//!   function row can hand its keys over: that transfer is slice 6's, so a
-//!   driver function-row selection publishes `WaitingForRelease` meanwhile.
+//!   function row can hand its keys over: that transfer is the function
+//!   row's driver selection, driver slice 7 in
+//!   `docs/windows-native-agent-snap-tap.md`, so a driver function-row
+//!   selection publishes `WaitingForRelease` meanwhile.
 //! - At the Agent's stop the helper gets `RETIRE_WAIT` to end, not the full
 //!   stop timeout, so the role retires before the installed relaunch gives up
-//!   on the Agent; a helper still running then ends on the Agent's exit.
+//!   on the Agent; a helper still running then ends on the Agent's exit. A
+//!   union change's stop wait ends at the Agent's stop too
+//!   (`Surroundings::retiring`), leaving the helper to that retirement.
 use std::{
     io::{self, Read as _},
     panic::{AssertUnwindSafe, catch_unwind},
@@ -65,9 +69,11 @@ pub(crate) async fn run(
         agent,
         stop: Arc::new(Event::create(&stop_name(agent), true)?),
     };
+    let retiring = Arc::new(AtomicBool::new(false));
     let surroundings = WindowsSurroundings {
         files: DriverStatusFiles::new(&directory, session),
         hook,
+        retiring: Arc::clone(&retiring),
     };
     let mut preference = preference::polled(directory.join(PREFERENCES));
     let coordinator = Coordinator::new(
@@ -80,7 +86,6 @@ pub(crate) async fn run(
     .owned_by(owner)
     .retiring_within(RETIRE_WAIT);
 
-    let retiring = Arc::new(AtomicBool::new(false));
     let (wake, wakes) = sync_channel(1);
     let (exit_tx, exit) = oneshot::channel();
     let thread_retiring = Arc::clone(&retiring);
@@ -194,6 +199,7 @@ impl Running for Helper {
 struct WindowsSurroundings {
     files: DriverStatusFiles,
     hook: Arc<InputOwner>,
+    retiring: Arc<AtomicBool>,
 }
 
 /// The helper's joint status file, bounded as the Tray reads it.
@@ -225,7 +231,11 @@ impl Surroundings for WindowsSurroundings {
     }
 
     fn can_start(&mut self, features: Features) -> bool {
-        // Slice 6 hands the function row's keys over to the driver.
+        // Driver slice 7 hands the function row's keys over to the driver.
         !features.intersects(Features::FUNCTION_ROW) && self.hook.can_transfer_ownership()
+    }
+
+    fn retiring(&self) -> bool {
+        self.retiring.load(SeqCst)
     }
 }

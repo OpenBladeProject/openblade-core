@@ -168,7 +168,8 @@ impl run::Machine for SupervisorMachine {
 }
 
 /// No function-row context runs in this worker yet: the Agent launches no
-/// helper with the function row until slice 6 hands it the row's keys.
+/// helper with the function row until driver slice 7 hands it the row's
+/// keys (`docs/windows-native-agent-snap-tap.md`).
 pub(crate) enum NoRow {}
 
 impl FunctionRow for NoRow {

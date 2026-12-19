@@ -230,6 +230,10 @@ struct World {
     file: Option<Status>,
     /// The running helper's exit, shared with its handle.
     current: Option<Rc<Cell<Option<i32>>>>,
+    /// The Agent is stopping.
+    retiring: bool,
+    /// Exit waits so far.
+    waits: usize,
 }
 
 type Shared = Rc<RefCell<World>>;
@@ -325,6 +329,7 @@ impl Running for SimRunning {
     }
 
     fn wait(&mut self, _timeout: Duration) -> Option<i32> {
+        self.world.borrow_mut().waits += 1;
         self.exit.get()
     }
 }
@@ -387,6 +392,10 @@ impl Surroundings for SimSurroundings {
         let world = self.0.borrow();
         (!features.intersects(Features::FUNCTION_ROW) || world.row_gate)
             && (!features.intersects(Features::SNAP_TAP) || world.snap_gate)
+    }
+
+    fn retiring(&self) -> bool {
+        self.0.borrow().retiring
     }
 }
 
@@ -565,4 +574,64 @@ fn the_union_reads_its_preferences_where_managed_does() {
     );
     assert_eq!(Selection::default().features(), Features(0));
     assert_eq!(Selection::default().idle_features(), Features::SNAP_TAP);
+}
+
+/// A world whose helper ignores its stop, with a running SnapTap helper.
+fn hung_helper() -> (Shared, Sim) {
+    let world: Shared = Rc::new(RefCell::new(World {
+        row_gate: true,
+        snap_gate: true,
+        stop_hangs: true,
+        stop_terminal: "-".to_owned(),
+        ..World::default()
+    }));
+    let mut coordinator = Coordinator::new(
+        Script::helpers(&world),
+        Script::surroundings(&world),
+        SELF,
+        STOP_TIMEOUT,
+        of(1),
+    );
+    coordinator.step();
+    assert!(world.borrow().events.contains("L1/0,"));
+    (world, coordinator)
+}
+
+/// The Agent's stop ends a union change's stop wait at the next slice,
+/// without a timeout of its own: `shutdown` waits and reports instead.
+#[test]
+fn the_agent_stop_cuts_a_union_change_stop_wait_short() {
+    let (world, mut coordinator) = hung_helper();
+    world.borrow_mut().retiring = true;
+    coordinator.observe(of(3));
+    coordinator.step();
+    let (waits, events) = {
+        let world = world.borrow();
+        (world.waits, world.events.clone())
+    };
+    // One slice, then the pass's own exit check.
+    assert_eq!(waits, 2, "{events}");
+    assert!(!events.contains("StopTimedOut"), "{events}");
+    assert!(!coordinator.latched);
+    exit_with(&mut world.borrow_mut(), 0, "-");
+    assert!(coordinator.shutdown(None));
+    assert!(!world.borrow().events.contains("L3/"));
+}
+
+/// Without the Agent's stop the wait runs the whole stop timeout, and a
+/// timeout whose status cannot be written latches the restart: the next
+/// union is not launched once the helper ends.
+#[test]
+fn an_unwritten_stop_timeout_latches_the_restart() {
+    let (world, mut coordinator) = hung_helper();
+    world.borrow_mut().publish_fails = true;
+    coordinator.observe(of(3));
+    coordinator.step();
+    assert!(world.borrow().waits > 2);
+    world.borrow_mut().publish_fails = false;
+    exit_with(&mut world.borrow_mut(), 0, "-");
+    coordinator.step();
+    let events = world.borrow().events.clone();
+    assert!(!events.contains("L3/"), "{events}");
+    assert!(coordinator.latched);
 }

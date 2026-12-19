@@ -42,6 +42,9 @@ use crate::session_native::{
 
 /// Program's `stopTimeout` for the driver owner.
 pub(crate) const STOP_TIMEOUT: Duration = Duration::from_secs(10);
+/// The stop wait's slice: the Agent's own stop ends the wait at the next
+/// one, and the helper's stop is left to `shutdown`.
+const STOP_SLICE: Duration = Duration::from_millis(100);
 
 /// Managed helper exit codes the coordinator distinguishes.
 const ADMISSION: i32 = 3;
@@ -76,6 +79,8 @@ pub(crate) trait Surroundings {
     /// Managed `canStartChild`: the other owner of every key in `features`
     /// can transfer it.
     fn can_start(&mut self, features: Features) -> bool;
+    /// The Agent is stopping, so `shutdown` follows this pass.
+    fn retiring(&self) -> bool;
 }
 
 /// Managed `MatchingTerminalStatus`: the helper's own terminal failure.
@@ -116,6 +121,12 @@ fn exit_state(code: i32) -> State {
         ADMISSION => State::Unavailable,
         _ => State::Failed,
     }
+}
+
+enum StopWait {
+    Exited(i32),
+    TimedOut,
+    Retiring,
 }
 
 struct Child<R> {
@@ -196,7 +207,9 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
         self
     }
 
-    /// The flags the function row and the Windows-hook SnapTap read.
+    /// The flags the function row and the Windows-hook SnapTap read; the
+    /// role hands them out through `owned_by`.
+    #[cfg(test)]
     pub(crate) fn owner(&self) -> Arc<InputOwner> {
         Arc::clone(&self.owner)
     }
@@ -230,19 +243,22 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
         {
             self.stopping = true;
             child.running.request_stop();
-            if let Some(code) = child.running.wait(self.stop_timeout) {
-                self.observe_exit(code);
-            } else {
-                let published = self.publish(
-                    State::Failed,
-                    0,
-                    Some(Failure::coordinator(
-                        "StopChild",
-                        "WaitForExit",
-                        "StopTimedOut",
-                    )),
-                );
-                self.latched |= !published;
+            match self.await_requested_stop() {
+                StopWait::Exited(code) => self.observe_exit(code),
+                // `shutdown` waits for it and publishes how it ended.
+                StopWait::Retiring => {}
+                StopWait::TimedOut => {
+                    let published = self.publish(
+                        State::Failed,
+                        0,
+                        Some(Failure::coordinator(
+                            "StopChild",
+                            "WaitForExit",
+                            "StopTimedOut",
+                        )),
+                    );
+                    self.latched |= !published;
+                }
             }
         }
         if let Some(child) = self.child.as_mut()
@@ -367,6 +383,28 @@ impl<H: Helpers, S: Surroundings> Coordinator<H, S> {
             }
         }
         false
+    }
+
+    /// The requested stop's wait, up to the stop timeout, in slices that end
+    /// at the Agent's own stop.
+    fn await_requested_stop(&mut self) -> StopWait {
+        let Some(child) = self.child.as_mut() else {
+            return StopWait::TimedOut;
+        };
+        let mut waited = Duration::ZERO;
+        loop {
+            let slice = STOP_SLICE.min(self.stop_timeout - waited);
+            if let Some(code) = child.running.wait(slice) {
+                return StopWait::Exited(code);
+            }
+            waited += slice;
+            if waited >= self.stop_timeout {
+                return StopWait::TimedOut;
+            }
+            if self.surroundings.retiring() {
+                return StopWait::Retiring;
+            }
+        }
     }
 
     /// Managed `finally`: stop the helper and publish how it ended.

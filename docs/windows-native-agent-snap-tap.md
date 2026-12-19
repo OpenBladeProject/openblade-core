@@ -230,7 +230,17 @@ The Agent's driver coordinator and the helper and worker modes differ in:
 - At the Agent's stop the helper gets four seconds to end, not the ten-second
   stop timeout, so the role retires before the installed relaunch gives up
   on the Agent. A helper still running then ends on the Agent's exit, which
-  its parent check observes.
+  its parent check observes. A union change's stop wait ends at the Agent's
+  stop as well and leaves the helper to that retirement.
+- The helper and worker open the Agent's shutdown event and never create
+  it: the native Agent reads an existing event as another Agent of the
+  session, so creating it would keep a new Agent from starting while an old
+  helper cleans up. Without the event the parent check still stops them.
+- A worker that started outside its job and was not seen to end fails every
+  later launch of that supervisor, where managed retries: it would pass the
+  next worker's start gate. It still stops on the supervisor's stop or exit.
+- The helper and worker restrict their DLL search to System32 first, as the
+  THX helper does.
 - A failed exit wait reads as a helper still running, so the coordinator has
   no `ExitObservationFailed` path: a helper that does not end within the
   stop timeout is `StopTimedOut`.
