@@ -307,6 +307,9 @@ const TICKS_PER_MS: u64 = 10_000;
 const WINDOW: usize = 0x100;
 const LAYOUT: usize = 0x409;
 
+/// A change to the simulated machine at a chosen moment of a run.
+type Change = fn(&Sim);
+
 /// The simulated driver, desktop and supervisor of one run.
 #[derive(Default)]
 struct Sim {
@@ -330,10 +333,23 @@ struct Sim {
     at_stop: RefCell<Vec<Stroke>>,
     /// The send, by index, that times out after it may have run.
     fail_send: Cell<Option<usize>>,
+    /// A change that lands as the request with this code and index among
+    /// its kind (sends or hook sets) arrives, before the transport's final
+    /// check: a stop or focus change racing a submission.
+    before_request: Cell<Option<(u32, usize, Change)>>,
+    /// A change that lands at this input read, counted from 1.
+    at_read: Cell<Option<(usize, Change)>>,
+    /// A change that lands with the first stop the supervisor reports.
+    on_stop: Cell<Option<Change>>,
+    /// Stop once the worker polled the supervisor this often.
+    stop_after_polls: Cell<Option<usize>>,
+    polls: Cell<usize>,
     /// Input reads so far, and how many had run when the failing send did.
     reads: Cell<usize>,
     reads_at_failure: Cell<Option<usize>>,
     lose_delivery: Cell<bool>,
+    /// Raw Input cannot observe the target, as for an elevated window.
+    unobservable: Cell<bool>,
     /// A virtual key that goes down once the first hook is set.
     press_after_set: Cell<Option<i32>>,
     keys_down: RefCell<Vec<i32>>,
@@ -342,6 +358,12 @@ struct Sim {
     statuses: RefCell<Vec<(State, Option<Failure>)>>,
     owned_records: RefCell<Vec<usize>>,
     row_events: RefCell<Vec<Event>>,
+    row_not_ready: Cell<bool>,
+    row_failed: Cell<bool>,
+    /// The device the row context reports instead of the admitted one.
+    row_device: Cell<Option<Device>>,
+    /// The row context reads Fn as held.
+    fn_held: Cell<bool>,
 }
 
 fn strokes(text: &str) -> Vec<Stroke> {
@@ -372,6 +394,20 @@ impl Sim {
 
     fn failure(&self) -> Failure {
         self.last().1.unwrap()
+    }
+
+    /// How many sends or hook sets ran before this one.
+    fn earlier_requests(&self, code: u32) -> usize {
+        match code {
+            SEND_INPUT => self.sent.borrow().len(),
+            SET_INPUT_HOOK => self
+                .requests
+                .borrow()
+                .iter()
+                .filter(|request| **request == "set")
+                .count(),
+            _ => usize::MAX,
+        }
     }
 
     fn owned_hooks(&self, purpose: Purpose) -> usize {
@@ -407,6 +443,13 @@ impl Io for SimIo {
         can_submit: Option<Check<'_>>,
     ) -> Result<Option<Vec<u8>>, Fault> {
         let sim = &self.0;
+        if let Some((kind, index, change)) = sim.before_request.get()
+            && kind == code
+            && index == sim.earlier_requests(code)
+        {
+            sim.before_request.set(None);
+            change(sim);
+        }
         if let Some(check) = can_submit
             && !check()
         {
@@ -438,10 +481,17 @@ impl Io for SimIo {
             NOTIFICATION => {
                 sim.now.set(sim.now.get() + 10 * TICKS_PER_MS);
                 sim.reads.set(sim.reads.get() + 1);
-                // A backstop for a loop that never ends by itself.
+                if let Some((read, change)) = sim.at_read.get()
+                    && read == sim.reads.get()
+                {
+                    change(sim);
+                }
+                // Backstops: a run that waits for a stop gets one, and one that
+                // ignores it fails instead of hanging.
                 if sim.reads.get() > 1_000 {
                     sim.stop.set(true);
                 }
+                assert!(sim.reads.get() < 100_000, "the worker never ended");
                 let next = sim.packets.borrow_mut().pop_front();
                 if sim.packets.borrow().is_empty() {
                     if sim.stop_when_drained.get() && next.is_none() {
@@ -488,7 +538,7 @@ struct SimDelivery(Rc<Sim>);
 
 impl Delivery for SimDelivery {
     fn can_observe(&mut self, _target: usize) -> bool {
-        true
+        !self.0.unobservable.get()
     }
 
     fn pump(&mut self, tracker: &mut Tracker) {
@@ -507,19 +557,19 @@ struct SimRow {
 
 impl FunctionRow for SimRow {
     fn failed(&self) -> bool {
-        false
+        self.sim.row_failed.get()
     }
     fn ready(&self) -> bool {
-        true
+        !self.sim.row_not_ready.get()
     }
     fn function_key(&self) -> Option<bool> {
-        Some(false)
+        Some(self.sim.fn_held.get())
     }
     fn function_key_known(&self) -> bool {
         true
     }
     fn device(&self) -> Option<Device> {
-        Some(self.device)
+        Some(self.sim.row_device.get().unwrap_or(self.device))
     }
     fn primary_mode(&self) -> Option<PrimaryMode> {
         Some(PrimaryMode::MultimediaKeys)
@@ -628,6 +678,14 @@ struct SimLink(Rc<Sim>);
 impl Link for SimLink {
     fn should_stop(&self) -> bool {
         let sim = &self.0;
+        sim.polls.set(sim.polls.get() + 1);
+        if sim
+            .stop_after_polls
+            .get()
+            .is_some_and(|polls| sim.polls.get() >= polls)
+        {
+            sim.stop.set(true);
+        }
         if sim
             .stop_after_sent
             .get()
@@ -638,6 +696,9 @@ impl Link for SimLink {
         if sim.stop.get() {
             let drained: Vec<Stroke> = sim.at_stop.borrow_mut().drain(..).collect();
             sim.packets.borrow_mut().extend(drained);
+            if let Some(change) = sim.on_stop.take() {
+                change(sim);
+            }
         }
         sim.stop.get()
     }
@@ -904,3 +965,5 @@ fn a_per_mutation_admission_is_bracketed_by_progress() {
         ]
     );
 }
+
+mod runs;
