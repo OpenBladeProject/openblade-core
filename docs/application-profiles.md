@@ -1,52 +1,56 @@
 # Application profiles
 
-Use **Add application** to open the profile editor as a full page. Review the
-exact executable path, choose an activation rule and configure overrides for
-each power source, then select **Save profile**. Back and Cancel leave the editor
-without saving its draft. Validation errors remain beside the editor and keep
-the draft available for correction.
+[OpenBlade user guide](README.md) · [简体中文](zh-CN/README.md#games) · [Русский](ru-RU/README.md#games)
 
-**Discover installed games** opens a searchable list grouped by installed game.
-Each executable shows its filename, full path and a locally extracted icon when
-available. Duplicate paths and redundant helper entries are filtered, while
-meaningful executable variants stay selectable within their game group. Choosing
-an entry fills the editor; discovery never starts the executable.
+Want HDR to turn on when you start a game, but keep your usual fan and
+lighting settings? Create a profile for that game and change just HDR.
 
-Open **Profiles > Application profiles** to assign settings to a game or app.
-Choose **Add application** and browse to its `.exe`, or choose **Discover installed games**
-to review suggestions from Steam, Epic Games, Xbox and Battle.net. Discovery reads
-local installation metadata. Review the executable path before saving; a launcher
-and the game it starts are different processes.
+## Set up a game or app
 
-Enter a name and choose an activation mode:
+1. Open **Profiles → Application profiles**. Choose **Discover installed games**
+   to search Steam, Epic Games, Xbox and Battle.net, or **Add application** to
+   browse for an `.exe` file.
+2. Check the path. Choose the game itself, not its launcher. Give the profile a name.
+3. Choose when the profile should run:
 
-- **While in foreground** applies the rule while that exact executable owns the
-  foreground window.
-- **Until the activated process exits** keeps it active after switching windows.
-  If several such processes remain open, the most recently activated one wins.
-  A matching foreground rule takes priority.
+   | Choose | What happens when you switch windows |
+   | --- | --- |
+   | **While in foreground** | The profile stops applying until you switch back. |
+   | **Until the activated process exits** | The profile stays active until you quit the app. |
 
-Choose **Plugged in**, **Battery**, or **USB-C** to edit that source's overrides.
-Unset fields inherit the corresponding power-source profile. You can override
-performance, fans, lighting, display settings and Gaming mode. Use **Copy saved
-controls from this power profile** to reuse its custom CPU/GPU settings, fan
-curve and complete lighting effect, then change or unset individual controls.
+4. Choose **Plugged in**, **Battery** or **USB-C**. Change the settings you
+   want for that power source. Leave the rest unset to use your usual settings.
+5. Choose **Save profile**. If a setting needs attention, the editor keeps
+   your changes while you correct it. **Back** and **Cancel** discard the draft.
 
-Display overrides include refresh rate, HDR, color profile and brightness. An
-HDR-only rule leaves the other fields inherited. Brightness uses the internal
-display's reported levels and selects the closest available level, choosing the
-lower one when two levels are equally close.
+## What can I change?
 
-Manual controls keep priority over application profiles. Application automation
-runs in the Session Agent, so closing the visible Tray window does not stop it.
-Display automation saves the state it takes ownership of and restores it when
-the rule ends. A possibly submitted but unconfirmed display change pauses
-automation until the state can be reconciled.
+Choose performance, fans, lighting, display settings and Gaming mode.
+**Copy saved controls from this power profile** starts with the power profile’s
+custom CPU and GPU levels, fan curve and complete lighting effect. You can
+then change or clear individual settings. To design a new effect, use
+**Lighting** and save it to a power profile first.
 
-Disabling or deleting the active rule returns control to the remaining profile.
-If a game moves to another folder, update its exact executable path. Profile
-import and export include application rules and per-source brightness. Installing
-this feature requires matching Service, Session Agent and Tray versions.
+For the display, you can change refresh rate, HDR, color profile and brightness
+independently. OpenBlade picks the closest brightness level the internal
+display supports. If two levels are equally close, it picks the lower one.
+
+## If the wrong settings appear
+
+- **A game moved.** Update its path in the profile. Discovery reads local
+  installation information and groups the files it finds by game. Selecting
+  a file opens the editor without launching it.
+- **Two profiles match.** Manual controls take priority. A matching foreground
+  rule wins over a rule that runs until exit. Of several games running until
+  exit, the most recently activated one wins.
+- **The window is closed.** Profiles still switch in the background. To stop
+  a rule, disable or delete it. The remaining profile takes over.
+- **Display settings stopped switching.** OpenBlade restores the previous
+  display settings when the rule ends. If it can’t confirm a display change,
+  it pauses automation until it can check the display state.
+
+Profile import and export include application rules and brightness for each
+power source. The service, Session Agent and tray app must be the same version.
 
 ## Implementation
 
