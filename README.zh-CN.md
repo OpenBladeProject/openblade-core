@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/images/openblade-showcase.webp" width="100%" alt="OpenBlade 仪表盘和灯光设置">
+  <a href="https://openblade.sh/zh-CN/#features"><img src="docs/images/openblade-showcase.webp" width="100%" alt="查看 OpenBlade 截图：仪表板、遥测和灯光"></a>
   <h1>无需 Synapse，轻松管理 Razer Blade</h1>
   <p>在 Windows 系统托盘中就能调节风扇转速、充电上限和键盘灯光。<br>
   OpenBlade 免费开源，无需注册账户。</p>

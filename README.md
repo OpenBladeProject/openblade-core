@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/images/openblade-showcase.webp" width="100%" alt="OpenBlade — Dashboard and Lighting">
+  <a href="https://openblade.sh/#features"><img src="docs/images/openblade-showcase.webp" width="100%" alt="Explore the OpenBlade gallery: Dashboard, Telemetry and Lighting"></a>
   <h1>Control your Razer Blade without Synapse</h1>
   <p>Set your fan speed, charging limit and keyboard lighting from the Windows tray.<br>
   OpenBlade is free and open source. No account needed.</p>

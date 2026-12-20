@@ -1,5 +1,5 @@
 <div align="center">
-  <img src="docs/images/openblade-showcase.webp" width="100%" alt="OpenBlade — панель управления и настройки подсветки">
+  <a href="https://openblade.sh/ru-RU/#features"><img src="docs/images/openblade-showcase.webp" width="100%" alt="Открыть галерею OpenBlade: «Обзор», «Телеметрия» и «Подсветка»"></a>
   <h1>Управляйте Razer Blade без Synapse</h1>
   <p>Настраивайте скорость вентиляторов, предел заряда и подсветку клавиатуры из трея Windows.<br>
   OpenBlade — бесплатное приложение с открытым исходным кодом. Регистрация не нужна.</p>
