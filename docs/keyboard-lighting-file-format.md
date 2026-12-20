@@ -2,13 +2,17 @@
 
 English | [简体中文](zh-CN/keyboard-lighting-file-format.md) | [Русский](ru-RU/keyboard-lighting-file-format.md)
 
+[User guide](README.md#lighting)
+
+## Import a preset
+
+Open **Lighting → Keyboard → Import preset**. Review the effect, apply it and save it to your active power profile. You can also reach this page from **Labs → Import a lighting preset**.
+
+## File format
+
 OpenBlade keyboard lighting files are UTF-8 JSON documents with the `.oblight`
 extension. Version 1 stores one portable keyboard effect preset for effects
 supported by the connected Blade and its firmware.
-
-In the sidebar, open **Labs** and select **Import a lighting preset** to jump
-to **Lighting → Keyboard**. Use **Import preset** to review and apply the file,
-then save the effect to your active power profile from the Lighting page.
 
 The media type is `application/vnd.openblade.keyboard-lighting+json`.
 

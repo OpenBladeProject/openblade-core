@@ -4,6 +4,8 @@
 
 [English](../experimental-blade-support.md) | 简体中文 | [Русский](../ru-RU/experimental-blade-support.md)
 
+[使用指南](README.md) · [查找机型](../../README.zh-CN.md#supported-laptops) · [可用功能](#available-controls) · [控制功能暂停时](#if-controls-pause)
+
 以下二十三个笔记本系列基于已审核的对应型号 Synapse 和上游来源获得正式支持。
 OpenBlade 的稳定版和预发布版都会自动识别这些型号。实机验证按型号和功能
 单独跟踪；基于来源的支持不代表已完成全部实机测试。RZ09-0581 和 RZ09-0528

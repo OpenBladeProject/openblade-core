@@ -4,7 +4,7 @@
   <p>Настраивайте скорость вентиляторов, предел заряда и подсветку клавиатуры из трея Windows.<br>
   OpenBlade — бесплатное приложение с открытым исходным кодом. Регистрация не нужна.</p>
   <p><a href="https://github.com/OpenBladeProject/openblade-core/releases/latest/download/OpenBlade-Setup.exe"><img src="docs/images/download.ru-RU.svg" alt="Скачать для Windows" width="240"></a></p>
-  <p><a href="#supported-laptops">Найти свою модель</a> &nbsp; · &nbsp; <a href="https://openblade.sh/ru-RU/">Руководство</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Что нового</a></p>
+  <p><a href="#supported-laptops">Найти свою модель</a> &nbsp; · &nbsp; <a href="docs/ru-RU/README.md">Руководство</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">Что нового</a></p>
   <p><a href="README.md">English</a> &nbsp; · &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; Русский</p>
 </div>
 

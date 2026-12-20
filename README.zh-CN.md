@@ -4,7 +4,7 @@
   <p>在 Windows 系统托盘中就能调节风扇转速、充电上限和键盘灯光。<br>
   OpenBlade 免费开源，无需注册账户。</p>
   <p><a href="https://github.com/OpenBladeProject/openblade-core/releases/latest/download/OpenBlade-Setup.exe"><img src="docs/images/download.zh-CN.svg" alt="下载 Windows 版" width="212"></a></p>
-  <p><a href="#supported-laptops">查看支持的型号</a> &nbsp; · &nbsp; <a href="https://openblade.sh/zh-CN/">使用指南</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">更新内容</a></p>
+  <p><a href="#supported-laptops">查看支持的型号</a> &nbsp; · &nbsp; <a href="docs/zh-CN/README.md">使用指南</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">更新内容</a></p>
   <p><a href="README.md">English</a> &nbsp; · &nbsp; 简体中文 &nbsp; · &nbsp; <a href="README.ru-RU.md">Русский</a></p>
 </div>
 

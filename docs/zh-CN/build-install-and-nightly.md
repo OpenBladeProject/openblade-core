@@ -4,6 +4,8 @@
 
 [English](../build-install-and-nightly.md) | 简体中文 | [Русский](../ru-RU/build-install-and-nightly.md)
 
+**想在笔记本电脑上安装 OpenBlade？** 请按[这三个步骤](README.md)操作。下文介绍如何构建和发布 OpenBlade。
+
 本文说明正式发布包的构建、安装与恢复方法，以及 Nightly 发布流程。
 普通源码构建请使用[开发者指南](../developer-guide.md#build-and-test)中的命令。
 
