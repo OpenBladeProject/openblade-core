@@ -224,7 +224,7 @@ pauses writes before the next zone. Actual RPM is never substituted for targets.
 
 The recording establishes one value for both fans in Balanced, in 100 RPM steps.
 Later [exact-model source recovery](blade18-source-feature-recovery.md#fan-controls)
-also admits linked fixed fans in Silent at 3700–5300 RPM and the existing host
+also admits linked fixed fans in Silent at 2200–5300 RPM and the existing host
 curve backend in Balanced. Curves need a usable Windows CPU-temperature reading;
 otherwise both fans hold 3800 RPM. Independent target-register requests now use
 the admitted per-zone setters and readback; physical fan RPM independence is

@@ -141,7 +141,9 @@ processing, independent setting readback or restoration.
 ## Fan controls
 
 Product 672 main module 26061 declares Balanced 2200–3800 RPM and Silent
-3700–5300 RPM. Shared module 85225 applies the single manualFanSpeed scalar
+3700–5300 RPM. These are placeholders: the EC limits both presets to
+2200–3800 RPM ([factory fan limits](source-reviewed-thermal-967.md#factory-fan-limits)),
+so OpenBlade admits Silent from 2200 RPM. Shared module 85225 applies the single manualFanSpeed scalar
 to both zones after selecting the preset's raw mode (Balanced 0, Silent 5).
 Both use class-1 target registers and the existing typed readback path. Silent
 fixed fans are admitted experimentally with their own range. Independent
