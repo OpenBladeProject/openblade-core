@@ -261,6 +261,14 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
 
     private sealed class Run
     {
+        // Held while a script changes the preferences. The change raises Off and
+        // then On, and the coordinator may wake between them: it would publish an
+        // Off that the On overtakes, or not, by thread timing. The calls it makes
+        // after an Off wait for the whole change, so each script has one trace.
+        private readonly Lock preferenceChange = new();
+        internal void ChangePreferences(Action change) { lock (preferenceChange) { change(); } }
+        internal void AwaitPreferences() { lock (preferenceChange) { } }
+
         internal readonly ConcurrentQueue<string> Events = new();
         internal volatile bool RowGate;
         internal volatile bool SnapGate;
@@ -325,6 +333,8 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
             publicationFeatures: () => driverPublicationFeatures,
             canPublishIdleStatus: () =>
             {
+                run.AwaitPreferences();
+                if (driverDemand.SnapTapEnabled) { return false; }
                 driverPublicationFeatures = RazerKeyboardDriverPreferenceSource.SelectFeatures(true,
                     snapBackend, rowBackend);
                 return driverPublicationFeatures != KeyboardDriverFeatures.None;
@@ -356,8 +366,8 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
                         snapEnabled = parts[1] == "1";
                         snapBackend = Backend(parts[2]);
                         rowBackend = Backend(parts[3]);
-                        driverDemand.SetFeatures(
-                            RazerKeyboardDriverPreferenceSource.SelectFeatures(snapEnabled, snapBackend, rowBackend));
+                        run.ChangePreferences(() => driverDemand.SetFeatures(
+                            RazerKeyboardDriverPreferenceSource.SelectFeatures(snapEnabled, snapBackend, rowBackend)));
                         break;
                     case "gate":
                         run.RowGate = parts[1] == "1";
@@ -454,6 +464,7 @@ public sealed class SnapTapDriverCoordinatorNativeVectorTests
 
         public void RequestStop()
         {
+            run.AwaitPreferences();
             run.Events.Enqueue("S");
             if (!run.StopHangs) { ExitWith(run.StopCode, run.StopTerminal); }
         }
