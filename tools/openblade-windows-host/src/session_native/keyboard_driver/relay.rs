@@ -46,12 +46,14 @@ pub(crate) const PERIOD: Duration = Duration::from_millis(500);
 /// The Service reply a relayed outcome stands for, so that both ends
 /// classify it as the Windows hook's executor classifies the same reply
 /// (`function_row::service`). A request the Agent denied never reached the
-/// Service.
+/// Service. A panel answer never answers a Service request (the worker's
+/// client ends the connection on one), so it counts as a refusal, which
+/// leaves the submission in doubt.
 pub(crate) fn reply(outcome: wire::Outcome) -> Reply {
     use wire::Outcome;
     match outcome {
         Outcome::Answered(status) => Reply::Answered(status),
-        Outcome::Refused => Reply::Refused,
+        Outcome::Refused | Outcome::Panel(_) => Reply::Refused,
         Outcome::NotSent | Outcome::Denied => Reply::NotSent(io::ErrorKind::Other),
         Outcome::Uncertain => Reply::Uncertain(io::ErrorKind::Other),
     }

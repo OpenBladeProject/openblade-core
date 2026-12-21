@@ -20,7 +20,7 @@ use std::{
 /// admitted write's three two-second WMI calls and its reply read, with room
 /// for the gate. A step still running after it meets a draining owner, which
 /// makes it `Uncertain` through the checkpoint like any other lost worker.
-const STEP_LIMIT: Duration = Duration::from_secs(8);
+pub(in crate::session_native) const STEP_LIMIT: Duration = Duration::from_secs(8);
 
 /// Shared by the installed monitor between the two roles. Tests publish
 /// another route type to check the endpoint's publication order.

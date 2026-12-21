@@ -6,7 +6,8 @@
 //!   queue of one; a second while it is taken is `NotSent`, as is any
 //!   request after the connection ended. Nothing is sent twice.
 //! - **Outcomes.** A request that was written and got no matching reply
-//!   within `REPLY_WAIT` is `Uncertain`, and so is one whose connection
+//!   within `REPLY_WAIT` is `Uncertain` (a reply of the other kind, a
+//!   Service answer to a panel step or the reverse, does not match), and so is one whose connection
 //!   failed after the write: the action guard latches on it, as managed's
 //!   does on a thrown request, and the connection ends.
 //! - **Status.** Each `Status` the Agent pushes is admitted for `LEASE` from
@@ -40,8 +41,13 @@ pub(crate) const LEASE: Duration = Duration::from_secs(1);
 pub(crate) const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// How long a written request waits for its reply: the Agent's connect and
 /// reply budgets for one Service request (two and thirteen seconds), and a
-/// second more.
+/// second more. A panel step takes at most the brightness route's step
+/// limit (`display_query`'s `STEP_LIMIT`, eight seconds), within it.
 pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(16);
+// A relayed panel step ends before the worker gives up on its reply.
+#[cfg(openblade_function_row_brightness)]
+const _: () =
+    assert!(crate::session_native::display_query::STEP_LIMIT.as_millis() < REPLY_WAIT.as_millis());
 
 /// Why the connection ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,6 +94,7 @@ pub(super) fn pack(status: RowStatus) -> u64 {
         | driver << 4
         | u64::from(status.keyboard_brightness) << 6
         | u64::from(status.display_usage) << 7
+        | u64::from(status.panel_step) << 9
 }
 
 pub(super) fn unpack(word: u64) -> Option<RowStatus> {
@@ -113,6 +120,7 @@ pub(super) fn unpack(word: u64) -> Option<RowStatus> {
         },
         keyboard_brightness: word >> 6 & 1 != 0,
         display_usage: word >> 7 & 1 != 0,
+        panel_step: word >> 9 & 1 != 0,
     })
 }
 
@@ -148,6 +156,12 @@ impl Shared {
         (self.millis(now) < word >> STATUS_BITS)
             .then(|| unpack(word))
             .flatten()
+    }
+
+    /// The last status pushed, whether or not its lease still holds: none
+    /// before the first, after a push of none, and once the connection ended.
+    pub(crate) fn latest(&self) -> Option<RowStatus> {
+        unpack(self.status.load(SeqCst))
     }
 
     fn publish(&self, status: Option<RowStatus>, until: Instant) {
@@ -353,6 +367,9 @@ impl Connection<'_> {
                             Err(End::StaleNonce)
                         } else if sequence != request.sequence {
                             Err(End::OutOfSequence)
+                        } else if !outcome.answers(request.operation) {
+                            // A Service answer to a panel step, or the reverse.
+                            Err(End::Malformed)
                         } else {
                             Ok(outcome)
                         };

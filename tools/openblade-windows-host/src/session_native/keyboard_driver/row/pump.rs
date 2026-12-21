@@ -25,7 +25,7 @@ use super::{
     queue::{CAPACITY, Queue, Work},
 };
 use crate::session_native::{
-    function_row::{Served, performable, served},
+    function_row::{DISPLAY_KEYS, Served, performable, served},
     keyboard_driver::context::{ActionGuard, Cause, Outcome, Pump, STOP_STEP_BOUND},
 };
 
@@ -158,16 +158,25 @@ impl<R: Relay, I: Inject> Pump for ThreadPump<R, I> {
         });
     }
 
-    /// The injected keys always, and what the leased status says the
-    /// Service takes for this device.
+    /// The injected keys always, what the leased status says the Service
+    /// takes for this device, and the display keys while the Agent steps the
+    /// panel (the hook's `performable` with its route published). Without a
+    /// status for this device nothing else is performable, so those keys
+    /// pass through.
     fn performable(&self) -> ActionSet {
-        let served = self.lease.current().map_or(ActionSet::NONE, |status| {
-            served(Served {
+        let offered = self.lease.current().map_or(ActionSet::NONE, |status| {
+            let served = served(Served {
                 keyboard_brightness: status.keyboard_brightness,
                 display_usage: status.display_usage,
-            })
+            });
+            let stepped = if status.panel_step {
+                DISPLAY_KEYS
+            } else {
+                ActionSet::NONE
+            };
+            ActionSet::from_bits(served.bits() | stepped.bits())
         });
-        ActionSet::from_bits(performable(false).bits() | served.bits())
+        ActionSet::from_bits(performable(false).bits() | offered.bits())
     }
 
     fn guard(&self) -> &ActionGuard {

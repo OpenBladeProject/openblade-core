@@ -48,6 +48,11 @@ mod refresh_write;
 mod write;
 #[cfg(feature = "agent-display-automation-v1")]
 pub(super) use automation::Automation;
+#[cfg(all(
+    openblade_function_row_brightness,
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(super) use brightness_port::STEP_LIMIT;
 #[cfg(openblade_function_row_brightness)]
 pub(super) use brightness_port::{BrightnessPort, StepOutcome};
 #[cfg(feature = "agent-display-brightness-write-v1")]

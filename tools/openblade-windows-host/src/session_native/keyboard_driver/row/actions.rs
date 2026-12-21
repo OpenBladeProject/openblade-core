@@ -7,6 +7,12 @@
 //! - The keyboard brightness steps and the RZ09-0581 display-brightness
 //!   usage go to the Service through the Agent's relay; the hook's reply
 //!   classification decides what each outcome means.
+//! - A display brightness press the Service blocks, or that the leased
+//!   status does not offer the usage for, steps the panel instead, as
+//!   managed's WMI fallback and the hook's route do: one relayed panel step
+//!   per press and per repeat, which the Agent runs through its own
+//!   brightness route and OSD (`relay::endpoint`). Without a panel step in
+//!   the status the press has no route and does nothing, as in the hook.
 //! - Managed throws whenever an effect does not do what the edge needs, and
 //!   its `FunctionRowDriverActionGuard` latches on the throw. So does this:
 //!   any effect with a reason not to count as done fails the edge, after the
@@ -15,9 +21,12 @@
 //!   send, one with no verified reply and a lost relay all fail the edge.
 //!   Nothing is replayed: the executor never sends a possibly submitted
 //!   release again, and a release the relay did not apply stays owed.
-//! - Managed steps the panel through WMI when the Service blocks a press.
-//!   The worker has no WMI route: such a press does nothing, as a WMI
-//!   controller that changes nothing would, and the run goes on.
+//! - A panel step the Agent answered is the hook's route outcome: a step
+//!   that was refused, failed or left in doubt ends that press's repeats on
+//!   the Agent and the run goes on, as in the hook, whose Display endpoint
+//!   holds the doubt. Managed throws there and latches. A panel step the
+//!   relay itself lost, denied or did not send fails the edge as any request
+//!   does, and is never sent again.
 use openblade_domain::function_row::Event;
 use openblade_platform_windows::{
     agent_diagnostics::NotApplied,
@@ -31,26 +40,47 @@ use openblade_platform_windows::{
     key_input::{Inject, Sent},
 };
 
-use super::super::{
-    context::Cause,
-    relay::{
-        self,
-        client::Client,
-        wire::{self, Operation, Outcome},
+use super::{
+    super::{
+        context::Cause,
+        relay::{
+            self,
+            client::Client,
+            wire::{self, Operation, Outcome, Panel, RowStatus},
+        },
     },
+    observer::Lease,
 };
 use crate::session_native::function_row::{
     display_usage, keyboard_brightness, media_outcome, media_sequence,
 };
 
-/// The pump's Service port: one typed request, blocking until its outcome.
+/// The pump's port to the Agent: one typed request, blocking until its
+/// outcome, and the leased status of the context's own device.
 pub(crate) trait Relay: Send {
     fn request(&self, operation: Operation) -> Outcome;
+    fn status(&self) -> Option<RowStatus>;
 }
 
-impl Relay for Client {
+/// The worker's relay client with its device's lease.
+pub(crate) struct Leased {
+    client: Client,
+    lease: Lease,
+}
+
+impl Leased {
+    pub(crate) fn new(client: Client, lease: Lease) -> Self {
+        Self { client, lease }
+    }
+}
+
+impl Relay for Leased {
     fn request(&self, operation: Operation) -> Outcome {
-        Client::request(self, operation)
+        self.client.request(operation)
+    }
+
+    fn status(&self) -> Option<RowStatus> {
+        self.lease.current()
     }
 }
 
@@ -67,6 +97,8 @@ const fn relay_cause(outcome: Outcome) -> Cause {
             Outcome::NotSent => "RelayNotSent",
             Outcome::Uncertain => "RelayUncertain",
             Outcome::Denied => "RelayDenied",
+            // A panel answer is never a failure (`Effects::adjust_wmi_brightness`).
+            Outcome::Panel(_) => "NotApplied",
         }),
     )
 }
@@ -104,12 +136,32 @@ const fn direction(direction: Direction) -> wire::Direction {
 struct Effects<'a, R, I> {
     relay: &'a R,
     input: &'a mut I,
+    /// The display usage this run sent and has not released. Its repeats and
+    /// its release go to the Agent whatever the status says now, as the
+    /// hook's do.
+    holding: &'a mut Option<Direction>,
+    /// The press this edge routed to the panel, whose first step starts the
+    /// route's repeats afresh.
+    pressed: Option<Direction>,
     failure: Option<Cause>,
 }
 
 impl<R: Relay, I: Inject> Effects<'_, R, I> {
     fn fail(&mut self, cause: Cause) {
         self.failure.get_or_insert(cause);
+    }
+
+    /// A press the Service does not take steps the panel instead, when the
+    /// Agent offers the step; otherwise it has no route, never
+    /// `NotSubmitted`, so the executor selects none (the hook's
+    /// `without_usage`).
+    fn without_usage(&mut self, step: Direction, status: Option<RowStatus>) -> EffectOutcome<()> {
+        if status.is_some_and(|status| status.panel_step) {
+            self.pressed = Some(step);
+            EffectOutcome::NotSubmitted
+        } else {
+            EffectOutcome::Unsupported
+        }
     }
 
     fn request(
@@ -149,19 +201,57 @@ impl<R: Relay, I: Inject> ActionEffects for Effects<'_, R, I> {
     }
 
     fn display_brightness_usage(&mut self, usage: DisplayBrightnessUsage) -> EffectOutcome<()> {
+        let idle = self.holding.is_none();
+        let status = self.relay.status();
         let wire_usage = match usage {
+            DisplayBrightnessUsage::Held(held) => {
+                // A status that does not offer the usage is the Service's
+                // refusal already, so nothing is sent (the hook's rule).
+                if idle && !status.is_some_and(|status| status.display_usage) {
+                    return self.without_usage(held, status);
+                }
+                wire::Usage::Held(direction(held))
+            }
             DisplayBrightnessUsage::Released => wire::Usage::Released,
-            DisplayBrightnessUsage::Held(held) => wire::Usage::Held(direction(held)),
         };
-        self.request(Operation::DisplayUsage(wire_usage), |reply| {
+        let outcome = self.request(Operation::DisplayUsage(wire_usage), |reply| {
             display_usage(usage, reply)
-        })
+        });
+        match (usage, outcome) {
+            (
+                DisplayBrightnessUsage::Held(held),
+                EffectOutcome::Confirmed(()) | EffectOutcome::PossiblySubmitted,
+            ) => *self.holding = Some(held),
+            (DisplayBrightnessUsage::Released, EffectOutcome::Confirmed(())) => {
+                *self.holding = None;
+            }
+            // The Service blocked a new press: managed's WMI fallback.
+            (DisplayBrightnessUsage::Held(held), EffectOutcome::NotSubmitted) if idle => {
+                return self.without_usage(held, status);
+            }
+            _ => {}
+        }
+        outcome
     }
 
-    fn adjust_wmi_brightness(&mut self, _direction: Direction) -> EffectOutcome<u8> {
-        EffectOutcome::NoOp
+    fn adjust_wmi_brightness(&mut self, step: Direction) -> EffectOutcome<u8> {
+        let press = self.pressed.take() == Some(step);
+        let outcome = self.relay.request(Operation::PanelStep {
+            direction: direction(step),
+            press,
+        });
+        match outcome {
+            Outcome::Panel(Panel::Changed(level)) => EffectOutcome::Confirmed(level),
+            Outcome::Panel(Panel::Unchanged) => EffectOutcome::NoOp,
+            Outcome::Panel(Panel::NotApplied) => EffectOutcome::Unsupported,
+            lost => {
+                self.fail(relay_cause(lost));
+                EffectOutcome::Unsupported
+            }
+        }
     }
 
+    /// The Agent showed the OSD with the change it confirmed.
     fn show_brightness_osd(&mut self, _confirmed_level: u8) {}
 }
 
@@ -170,6 +260,8 @@ pub(crate) struct Actions<R, I> {
     relay: R,
     input: I,
     executor: Executor,
+    /// The display usage the run may hold (`Effects::holding`).
+    holding: Option<Direction>,
     /// An edge may have left output this run cannot resolve.
     output_uncertain: bool,
 }
@@ -180,6 +272,7 @@ impl<R: Relay, I: Inject> Actions<R, I> {
             relay,
             input,
             executor: Executor::default(),
+            holding: None,
             output_uncertain: false,
         }
     }
@@ -201,6 +294,8 @@ impl<R: Relay, I: Inject> Actions<R, I> {
         let mut effects = Effects {
             relay: &self.relay,
             input: &mut self.input,
+            holding: &mut self.holding,
+            pressed: None,
             failure: None,
         };
         let result = step(&mut self.executor, &mut effects);

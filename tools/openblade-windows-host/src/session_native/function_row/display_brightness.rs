@@ -186,6 +186,21 @@ impl KeyEffects {
     pub(crate) fn show(&self, level: u8) {
         self.shared.osd.show(level);
     }
+
+    /// One step the Razer-driver worker relays (`keyboard_driver::relay`):
+    /// the executor's WMI step for that press or repeat, with the OSD after
+    /// a confirmed change, as this route runs it for the Windows hook.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    pub(crate) fn relayed(&mut self, direction: Direction, press: bool) -> EffectOutcome<u8> {
+        if press {
+            self.press(direction);
+        }
+        let outcome = self.adjust(direction);
+        if let EffectOutcome::Confirmed(level) = outcome {
+            self.show(level);
+        }
+        outcome
+    }
 }
 
 #[cfg(test)]

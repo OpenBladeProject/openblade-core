@@ -2026,7 +2026,20 @@ fn the_driver_relay_status_projects_the_admission_exactly() {
             driver_mode: Relayed::Active,
             keyboard_brightness: true,
             display_usage: false,
+            panel_step: false,
         })
+    );
+    // The panel step follows what the hook performs itself: the display
+    // keys only with its route published (`effects::performable`).
+    admission.set_performable(super::effects::performable(true));
+    assert_eq!(
+        admission.relay_status(now).map(|status| status.panel_step),
+        Some(cfg!(openblade_function_row_brightness))
+    );
+    admission.set_performable(super::effects::performable(false));
+    assert_eq!(
+        admission.relay_status(now).map(|status| status.panel_step),
+        Some(false)
     );
     admission.observe(
         &status("RZ09-0528", json!(null), std::slice::from_ref(&usage)),

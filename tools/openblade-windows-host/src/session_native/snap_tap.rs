@@ -77,7 +77,8 @@ const RETIRE: Duration = Duration::from_secs(6);
 /// The installed role. The supervisor runs on its own thread and each hook
 /// lifetime on another; both end before this returns, within `RETIRE`.
 /// With the function row in the same Agent, `function_row` is its
-/// admission, which the Razer-driver helpers' relays serve from.
+/// admission, which the Razer-driver helpers' relays serve from, and with
+/// the brightness write `brightness` is the panel route their steps take.
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
@@ -87,6 +88,11 @@ pub(super) async fn run(
         feature = "agent-function-row-v1"
     ))]
     function_row: Arc<super::function_row::Admission>,
+    #[cfg(all(
+        feature = "agent-snap-tap-driver-v1",
+        openblade_function_row_brightness
+    ))]
+    brightness: Arc<super::display_query::BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
@@ -116,6 +122,8 @@ pub(super) async fn run(
         let relay = Some(super::function_row::relay::starter(
             Arc::clone(&origin),
             function_row,
+            #[cfg(openblade_function_row_brightness)]
+            brightness,
         ));
         #[cfg(not(feature = "agent-function-row-v1"))]
         let relay = None;
@@ -141,6 +149,11 @@ pub(super) async fn run(
             feature = "agent-function-row-v1"
         ))]
         let _ = function_row;
+        #[cfg(all(
+            feature = "agent-snap-tap-driver-v1",
+            openblade_function_row_brightness
+        ))]
+        let _ = brightness;
         serve(coordinator, preference, stop, TICK, RETIRE).await
     }
 }

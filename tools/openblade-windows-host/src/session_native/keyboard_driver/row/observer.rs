@@ -67,6 +67,14 @@ impl Lease {
         self.shared.status((self.clock)())
     }
 
+    /// The device the Agent last verified, kept after its lease lapsed as
+    /// managed keeps `verifiedInputDeviceKind` across a failed status read
+    /// (`ServiceReactiveLightingLoop`); a status of none, the Agent's `not
+    /// verified`, and the relay's end clear it.
+    fn verified(&self) -> Option<Device> {
+        self.shared.latest().map(|status| status.device)
+    }
+
     /// The leased status, when it names this context's device.
     pub(crate) fn current(&self) -> Option<RowStatus> {
         self.any().filter(|status| status.device == self.expected)
@@ -177,8 +185,11 @@ impl RowObserver {
 }
 
 impl Observer for RowObserver {
+    /// Lease-free, so a held key still drains after a lapse; every
+    /// admission reads the leased status (`primary_mode`,
+    /// `driver_mode_allows`), so a lapse still admits no new press.
     fn verified_device(&self) -> Option<Device> {
-        self.lease.any().map(|status| status.device)
+        self.lease.verified()
     }
 
     fn primary_mode(&self) -> Option<PrimaryMode> {

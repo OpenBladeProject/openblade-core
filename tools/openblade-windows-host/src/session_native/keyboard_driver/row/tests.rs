@@ -23,7 +23,7 @@ use openblade_platform_windows::{
 };
 
 use super::{
-    actions::{Actions, Relay},
+    actions::{Actions, Leased, Relay},
     observer::{
         Clock, Lease, RowObserver, SourceEnd, feed_input, fn_input, opened, reads_report_fn,
     },
@@ -36,8 +36,8 @@ use crate::session_native::{
     keyboard_driver::{
         context::{ActionGuard, Context, Observer, Outcome, Pump, STOP_STEP_BOUND},
         relay::{
-            client::{End, Shared},
-            wire::{self, DriverMode, Operation, Outcome as Answer, RowStatus},
+            client::{Client, End, Shared},
+            wire::{self, DriverMode, Operation, Outcome as Answer, Panel, RowStatus},
         },
         worker::FunctionRow,
     },
@@ -176,16 +176,39 @@ fn take(calls: &Calls) -> Vec<String> {
     std::mem::take(&mut *calls.lock().unwrap_or_else(PoisonError::into_inner))
 }
 
-#[derive(Default)]
 struct RelayState {
     answers: Mutex<VecDeque<Answer>>,
     /// Every request after the relay was lost is not sent.
     lost: Mutex<bool>,
     /// The next request waits for this before it answers.
     gate: Mutex<Option<Receiver<()>>>,
+    /// The leased status the actions read.
+    status: Mutex<Option<RowStatus>>,
+    /// Each panel step's press flag, in order.
+    presses: Mutex<Vec<bool>>,
+    /// The next panel step waits for this before it answers.
+    step_gate: Mutex<Option<Receiver<()>>>,
+    /// The next request panics.
+    panic: Mutex<bool>,
 }
 
-/// The relay, answering Applied unless scripted.
+impl Default for RelayState {
+    fn default() -> Self {
+        Self {
+            answers: Mutex::default(),
+            lost: Mutex::default(),
+            gate: Mutex::default(),
+            status: Mutex::new(Some(status(Device::Rz09_0581, DriverMode::Active))),
+            presses: Mutex::default(),
+            step_gate: Mutex::default(),
+            panic: Mutex::default(),
+        }
+    }
+}
+
+/// The relay standing for the Agent: Applied for a Service request and a
+/// change to 60 for a panel step unless scripted. A changed panel shows
+/// the Agent's OSD, which it records as managed's `o<level>`.
 #[derive(Clone)]
 struct ScriptRelay {
     calls: Calls,
@@ -198,6 +221,14 @@ impl ScriptRelay {
             calls: Arc::clone(calls),
             state: Arc::default(),
         }
+    }
+
+    fn offer(&self, status: Option<RowStatus>) {
+        *self.state.status.lock().unwrap() = status;
+    }
+
+    fn presses(&self) -> Vec<bool> {
+        std::mem::take(&mut *self.state.presses.lock().unwrap())
     }
 
     fn answer(&self, answer: Answer) {
@@ -217,29 +248,64 @@ fn wire_name(operation: Operation) -> &'static str {
         Operation::DisplayUsage(Held(Decrease)) => "u-",
         Operation::DisplayUsage(Held(Increase)) => "u+",
         Operation::DisplayUsage(Released) => "u0",
+        Operation::PanelStep {
+            direction: Decrease,
+            ..
+        } => "w-",
+        Operation::PanelStep {
+            direction: Increase,
+            ..
+        } => "w+",
     }
 }
 
 impl Relay for ScriptRelay {
     fn request(&self, operation: Operation) -> Answer {
-        let gate = self.state.gate.lock().unwrap().take();
-        if let Some(gate) = gate {
-            let _ = gate.recv_timeout(WAIT);
+        if std::mem::take(&mut *self.state.panic.lock().unwrap()) {
+            panic!("a scripted panic in the relay");
         }
         if *self.state.lost.lock().unwrap() {
             // A request the relay could not even queue: never shown to the Agent.
             return Answer::NotSent;
         }
+        // Seen as it is written; its answer may wait.
         self.calls
             .lock()
             .unwrap()
             .push(wire_name(operation).to_owned());
-        self.state
+        let gate = if matches!(operation, Operation::PanelStep { .. }) {
+            self.state.step_gate.lock().unwrap().take()
+        } else {
+            self.state.gate.lock().unwrap().take()
+        };
+        if let Some(gate) = gate {
+            let _ = gate.recv_timeout(WAIT);
+        }
+        let panel = if let Operation::PanelStep { press, .. } = operation {
+            self.state.presses.lock().unwrap().push(press);
+            true
+        } else {
+            false
+        };
+        let answer = self
+            .state
             .answers
             .lock()
             .unwrap()
             .pop_front()
-            .unwrap_or(Answer::Answered(APPLIED))
+            .unwrap_or(if panel {
+                Answer::Panel(Panel::Changed(60))
+            } else {
+                Answer::Answered(APPLIED)
+            });
+        if let Answer::Panel(Panel::Changed(level)) = answer {
+            self.calls.lock().unwrap().push(format!("o{level}"));
+        }
+        answer
+    }
+
+    fn status(&self) -> Option<RowStatus> {
+        *self.state.status.lock().unwrap()
     }
 }
 
@@ -344,6 +410,7 @@ fn each_edge_does_what_managed_function_row_action_executor_does() {
 }
 
 fn exec_event(op: u8) -> Event {
+    // Display presses: the leased status offers both the usage and the step.
     let (scan_code, action, phase) = match op {
         b'D' => (0x41, Action::DisplayBrightnessUp, Phase::Down),
         b'R' => (0x41, Action::DisplayBrightnessUp, Phase::Repeat),
@@ -607,18 +674,166 @@ fn a_partly_sent_media_key_leaves_output_uncertain() {
     );
 }
 
+fn offered(display_usage: bool, panel_step: bool) -> Option<RowStatus> {
+    Some(RowStatus {
+        display_usage,
+        panel_step,
+        ..status(Device::Rz09_0581, DriverMode::Active)
+    })
+}
+
+fn actions_with(calls: &Calls) -> (ScriptRelay, Actions<ScriptRelay, ScriptInput>) {
+    let relay = ScriptRelay::new(calls);
+    let (input, _) = ScriptInput::new(calls);
+    let actions = Actions::new(relay.clone(), input);
+    (relay, actions)
+}
+
 #[test]
-fn a_press_the_service_blocks_takes_no_route_in_the_worker() {
+fn a_press_the_service_blocks_steps_the_panel_once_per_press_and_repeat() {
     let calls = Calls::default();
-    let relay = ScriptRelay::new(&calls);
-    let (input, _) = ScriptInput::new(&calls);
-    let mut actions = Actions::new(relay.clone(), input);
+    let (relay, mut actions) = actions_with(&calls);
     relay.answer(Answer::Answered(BLOCKED));
-    // Managed would step the panel through WMI; the worker has no such route.
+    assert_eq!(actions.execute(display(Phase::Down)), Ok(()));
+    assert_eq!(take(&calls), ["u+", "w+", "o60"]);
+    relay.answer(Answer::Panel(Panel::Changed(70)));
+    assert_eq!(actions.execute(display(Phase::Repeat)), Ok(()));
+    assert_eq!(take(&calls), ["w+", "o70"]);
+    // At the end of the range: no change, no OSD.
+    relay.answer(Answer::Panel(Panel::Unchanged));
+    assert_eq!(actions.execute(display(Phase::Repeat)), Ok(()));
+    assert_eq!(take(&calls), ["w+"]);
+    // The release ends the route; nothing is held, nothing is sent.
+    assert_eq!(actions.execute(display(Phase::Up)), Ok(()));
+    assert_eq!(actions.execute(display(Phase::Repeat)), Ok(()));
+    assert!(take(&calls).is_empty());
+    // Only the press's first step starts the Agent's route afresh.
+    assert_eq!(relay.presses(), [true, false, false]);
+    assert_eq!(actions.leftover(), Leftover::default());
+}
+
+#[test]
+fn a_press_without_the_usage_steps_the_panel_without_asking_the_service() {
+    let calls = Calls::default();
+    let (relay, mut actions) = actions_with(&calls);
+    relay.offer(offered(false, true));
     assert_eq!(actions.execute(display(Phase::Down)), Ok(()));
     assert_eq!(actions.execute(display(Phase::Repeat)), Ok(()));
     assert_eq!(actions.execute(display(Phase::Up)), Ok(()));
+    assert_eq!(take(&calls), ["w+", "o60", "w+", "o60"]);
+    assert_eq!(relay.presses(), [true, false]);
+}
+
+#[test]
+fn without_the_agent_s_panel_step_a_blocked_or_unoffered_press_does_nothing() {
+    let calls = Calls::default();
+    // Blocked by the Service: no route, the run goes on.
+    let (relay, mut actions) = actions_with(&calls);
+    relay.offer(offered(true, false));
+    relay.answer(Answer::Answered(BLOCKED));
+    let guard = ActionGuard::default();
+    for phase in [Phase::Down, Phase::Repeat, Phase::Up] {
+        assert_eq!(
+            guard.execute(phase, || actions.execute(display(phase))),
+            Ok(())
+        );
+    }
     assert_eq!(take(&calls), ["u+"]);
+    // Neither the usage nor the step offered (a status lapsed, or another
+    // device's): nothing is sent at all.
+    for status in [offered(false, false), None] {
+        let (relay, mut actions) = actions_with(&calls);
+        relay.offer(status);
+        for phase in [Phase::Down, Phase::Repeat, Phase::Up] {
+            assert_eq!(actions.execute(display(phase)), Ok(()), "{status:?}");
+        }
+        assert!(take(&calls).is_empty(), "{status:?}");
+    }
+    assert!(!guard.failed());
+}
+
+#[test]
+fn a_refused_or_doubtful_step_ends_nothing_but_the_agent_s_repeats() {
+    let calls = Calls::default();
+    let (relay, mut actions) = actions_with(&calls);
+    let guard = ActionGuard::default();
+    relay.answer(Answer::Answered(BLOCKED));
+    relay.answer(Answer::Panel(Panel::NotApplied));
+    assert_eq!(
+        guard.execute(Phase::Down, || actions.execute(display(Phase::Down))),
+        Ok(())
+    );
+    // The repeat goes to the Agent, whose route halted this press's repeats.
+    relay.answer(Answer::Panel(Panel::NotApplied));
+    assert_eq!(
+        guard.execute(Phase::Repeat, || actions.execute(display(Phase::Repeat))),
+        Ok(())
+    );
+    assert_eq!(take(&calls), ["u+", "w+", "w+"]);
+    assert!(!guard.failed());
+    // The next press starts afresh.
+    assert_eq!(
+        guard.execute(Phase::Up, || actions.execute(display(Phase::Up))),
+        Ok(())
+    );
+    relay.answer(Answer::Answered(BLOCKED));
+    assert_eq!(
+        guard.execute(Phase::Down, || actions.execute(display(Phase::Down))),
+        Ok(())
+    );
+    assert_eq!(take(&calls), ["u+", "w+", "o60"]);
+    assert_eq!(relay.presses(), [true, false, true]);
+}
+
+#[test]
+fn a_step_the_relay_lost_latches_and_is_never_sent_again() {
+    for (answer, inner) in [
+        (Answer::Uncertain, "RelayUncertain"),
+        (Answer::NotSent, "RelayNotSent"),
+        (Answer::Denied, "RelayDenied"),
+    ] {
+        let calls = Calls::default();
+        let (relay, mut actions) = actions_with(&calls);
+        let guard = ActionGuard::default();
+        relay.answer(Answer::Answered(BLOCKED));
+        relay.answer(answer);
+        let pressed = guard.execute(Phase::Down, || actions.execute(display(Phase::Down)));
+        assert_eq!(pressed.map_err(|cause| cause.inner), Err(Some(inner)));
+        assert!(guard.failed(), "{answer:?}");
+        // The latched guard runs no repeat, and the release holds nothing.
+        assert_eq!(
+            guard.execute(Phase::Repeat, || actions.execute(display(Phase::Repeat))),
+            Ok(())
+        );
+        assert_eq!(
+            guard.execute(Phase::Up, || actions.execute(display(Phase::Up))),
+            Ok(())
+        );
+        assert_eq!(guard.reset(|| actions.reset()), Ok(()));
+        assert_eq!(take(&calls), ["u+", "w+"], "{answer:?}");
+        assert_eq!(actions.leftover(), Leftover::default(), "{answer:?}");
+    }
+}
+
+#[test]
+fn a_stop_during_a_step_waits_its_bound_and_sends_no_other() {
+    let relayed = Relayed::new(Device::Rz09_0581);
+    let calls = Calls::default();
+    let relay = ScriptRelay::new(&calls);
+    let mut pump = pump(&calls, &relay, &relayed.lease);
+    relay.answer(Answer::Answered(BLOCKED));
+    let (release, gate) = channel();
+    *relay.state.step_gate.lock().unwrap() = Some(gate);
+    assert!(pump.try_enqueue(display(Phase::Down)));
+    calls_reach(&calls, 2);
+    assert!(pump.try_enqueue(display(Phase::Repeat)));
+    // The press's step waits on the Agent; the stop drops the queued repeat.
+    assert_eq!(pump.stop(), Outcome::TimedOut);
+    release.send(()).unwrap();
+    assert_eq!(pump.stop(), Outcome::Completed);
+    // The final reset holds nothing native, so it sends nothing.
+    assert_eq!(take(&calls), ["u+", "w+", "o60"]);
+    assert!(!pump.guard().failed());
 }
 
 // The pump's thread.
@@ -635,6 +850,7 @@ fn status(device: Device, driver_mode: DriverMode) -> RowStatus {
         driver_mode,
         keyboard_brightness: true,
         display_usage: true,
+        panel_step: true,
     }
 }
 
@@ -739,6 +955,26 @@ fn the_pump_performs_what_the_leased_status_of_its_own_device_serves() {
     relayed.push(Some(status(Device::Rz09_0581, DriverMode::Active)));
     relayed.advance(Duration::from_secs(1));
     assert_eq!(pump.performable(), media);
+    // The panel step alone makes the display keys performable, the usage
+    // alone too; neither leaves them to pass through.
+    for (display_usage, panel_step) in [(false, true), (true, false), (false, false)] {
+        relayed.push(Some(RowStatus {
+            display_usage,
+            panel_step,
+            ..status(Device::Rz09_0581, DriverMode::Active)
+        }));
+        let performable = pump.performable();
+        assert_eq!(
+            performable.contains(Action::DisplayBrightnessDown),
+            display_usage || panel_step,
+            "{display_usage} {panel_step}"
+        );
+        assert_eq!(
+            performable.contains(Action::DisplayBrightnessUp),
+            display_usage || panel_step
+        );
+        assert!(performable.contains(Action::KeyboardBrightnessUp));
+    }
     assert_eq!(pump.stop(), Outcome::Completed);
 }
 
@@ -824,8 +1060,12 @@ fn the_status_counts_only_for_the_exact_device_while_its_lease_holds() {
     assert!(observer.driver_mode_allows());
     row.relayed.advance(Duration::from_millis(1));
     assert!(!observer.driver_mode_allows());
-    assert_eq!(observer.verified_device(), None);
     assert_eq!(observer.primary_mode(), None);
+    // The verified device outlives the lease, as managed keeps it across a
+    // failed status read; the Agent's status of none clears it.
+    assert_eq!(observer.verified_device(), Some(Device::Rz09_0581));
+    row.relayed.push(None);
+    assert_eq!(observer.verified_device(), None);
 }
 
 #[test]
@@ -1017,11 +1257,15 @@ fn a_lapsed_lease_mid_hold_unreadies_the_row_and_its_release_still_runs() {
     assert!(row.publish(display(Phase::Down)).is_ok());
     calls_reach(&calls, 1);
     parts.relayed.advance(Duration::from_secs(1));
-    // Unknown status: not ready, no Fn, only the injected keys performable.
+    // Unknown status: not ready, only the injected keys performable.
     assert!(!row.ready());
-    assert_eq!(row.function_key(), None);
     assert!(!row.performable().contains(Action::DisplayBrightnessUp));
     assert!(!row.failed());
+    // The verified device stays, as managed keeps it across a failed status
+    // read: Fn stays readable and the stop's drain still waits on the held
+    // key. A status of none, or another device's, ends it.
+    assert_eq!(row.device(), Some(Device::Rz09_0581));
+    assert_eq!(row.function_key(), Some(false));
     // The held key's release still goes out.
     assert!(row.publish(display(Phase::Up)).is_ok());
     calls_reach(&calls, 2);
@@ -1109,4 +1353,74 @@ fn a_full_queue_refuses_a_press_and_the_row_fails() {
     parts.relayed.shared.close(End::Stopped);
     assert!(!row.stop());
     assert_eq!(row.describe_stop_failure(), "Condition=QueueRejected");
+}
+
+#[test]
+fn a_full_queue_collapses_into_a_reset_for_an_in_flight_press_s_release() {
+    let mut queue = Queue::new(2);
+    let edge = |scan_code, phase| Event {
+        scan_code,
+        action: Action::VolumeUp,
+        phase,
+    };
+    assert!(queue.try_enqueue(edge(0x41, Phase::Down)));
+    assert_eq!(queue.next(), Some(Work::Execute(edge(0x41, Phase::Down))));
+    // The queue fills with another key's edges, none a repeat.
+    assert!(queue.try_enqueue(edge(0x42, Phase::Down)));
+    assert!(queue.try_enqueue(edge(0x42, Phase::Up)));
+    assert!(!queue.try_enqueue(edge(0x43, Phase::Down)));
+    // The in-flight press's release: no repeat to drop, no pending press to
+    // cancel, so the queue becomes one reset, which runs next.
+    assert!(queue.try_enqueue(edge(0x41, Phase::Up)));
+    assert_eq!(queue.next(), Some(Work::Reset));
+    assert_eq!(queue.next(), None);
+    assert!(queue.try_enqueue(edge(0x41, Phase::Down)));
+}
+
+#[test]
+fn an_action_that_panics_fails_its_edge_and_the_pump_still_resets() {
+    let relayed = Relayed::new(Device::Rz09_0581);
+    let calls = Calls::default();
+    let relay = ScriptRelay::new(&calls);
+    let mut pump = pump(&calls, &relay, &relayed.lease);
+    assert!(pump.try_enqueue(display(Phase::Down)));
+    calls_reach(&calls, 1);
+    *relay.state.panic.lock().unwrap() = true;
+    assert!(pump.try_enqueue(keyboard()));
+    let deadline = Instant::now() + WAIT;
+    while !pump.guard().failed() {
+        assert!(Instant::now() < deadline, "the panic never failed the edge");
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(
+        pump.guard().failure().map(|cause| cause.inner),
+        Some(Some("Panic"))
+    );
+    // The thread lives on: the stop's final reset releases the held usage.
+    assert_eq!(pump.stop(), Outcome::Completed);
+    assert_eq!(take(&calls), ["u+", "u0"]);
+    assert_eq!(pump.leftover(), Leftover::default());
+}
+
+#[test]
+fn the_leased_relay_reads_its_device_s_lease_and_sends_through_its_client() {
+    let relayed = Relayed::new(Device::Rz09_0581);
+    let (client, requests) = Client::channel();
+    let leased = Leased::new(client, relayed.lease.clone());
+    assert_eq!(leased.status(), None);
+    relayed.push(Some(status(Device::Rz09_0581, DriverMode::Active)));
+    assert_eq!(
+        leased.status(),
+        Some(status(Device::Rz09_0581, DriverMode::Active))
+    );
+    relayed.advance(Duration::from_secs(1));
+    assert_eq!(leased.status(), None);
+    relayed.push(Some(status(Device::Rz09_0528, DriverMode::Active)));
+    assert_eq!(leased.status(), None);
+    // With the connection gone, nothing was written.
+    drop(requests);
+    assert_eq!(
+        leased.request(Operation::DisplayUsage(wire::Usage::Released)),
+        Answer::NotSent
+    );
 }

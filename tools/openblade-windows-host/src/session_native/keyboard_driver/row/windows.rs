@@ -11,22 +11,19 @@ use openblade_platform_windows::{
 };
 
 use super::{
-    actions::Actions,
+    actions::{Actions, Leased},
     observer::{Lease, RowObserver, SourceEnd, feed_input, fn_input, opened, reads_report_fn},
     pump::ThreadPump,
 };
 use crate::session_native::{
     function_key::{FunctionKey, classify},
     keyboard_driver::{
-        context::Context,
-        process::Process,
-        relay::{client::Client, windows::connect},
-        worker::Unavailable,
+        context::Context, process::Process, relay::windows::connect, worker::Unavailable,
     },
 };
 
 /// The context the worker runs.
-pub(crate) type WindowsRow = Context<RowObserver, ThreadPump<Client, SendInputInjector>>;
+pub(crate) type WindowsRow = Context<RowObserver, ThreadPump<Leased, SendInputInjector>>;
 
 fn unavailable(error: &io::Error) -> Unavailable {
     Unavailable {
@@ -70,7 +67,10 @@ pub(crate) fn context(supervisor: &Process, device: Device) -> Result<WindowsRow
         native_error: Some(code),
     })?;
     let pump = ThreadPump::start(
-        Actions::new(connection.client, SendInputInjector),
+        Actions::new(
+            Leased::new(connection.client, lease.clone()),
+            SendInputInjector,
+        ),
         lease.clone(),
     )
     .map_err(|error| unavailable(&error))?;

@@ -4,9 +4,11 @@
 //! for its thread. The thread's port (`Fenced`) keeps the stop's promise:
 //!
 //! - A stop withdraws every request not yet written, except a release
-//!   (`service::exchange` reads the cancel flag this sets).
-//! - At most one exchange runs after the stop: the one in flight, or else
-//!   the settle's owed release. A later send answers `NotSent` unsent, so
+//!   (`service::exchange` reads the cancel flag this sets), and refuses a
+//!   panel step before it submits anything (the brightness write reads the
+//!   same flag).
+//! - At most one exchange runs after the stop: the one in flight (a Service
+//!   request or a panel step), or else the settle's owed release. A later send answers `NotSent` unsent, so
 //!   the debt stays owed and is reported. One exchange under stop takes at
 //!   most the connect budget and, once written, the stop grace, which
 //!   `FINISH` covers.
@@ -29,7 +31,7 @@ use tokio::sync::watch;
 
 use super::{
     endpoint::Port,
-    wire::{Operation, Outcome, RowStatus},
+    wire::{Direction, Operation, Outcome, Panel, RowStatus},
 };
 use crate::session_native::{
     function_row::STOP_REPLY_GRACE, service_client::REPORT_CONNECT_BUDGET,
@@ -145,11 +147,8 @@ impl<P: Port> Port for Fenced<P> {
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
-        if self.spent || self.fence.retired.load(Acquire) {
+        if !self.admit() {
             return Outcome::NotSent;
-        }
-        if self.stopping() {
-            self.canceled.store(true, Release);
         }
         let outcome = {
             let Self {
@@ -170,9 +169,55 @@ impl<P: Port> Port for Fenced<P> {
                 }
             }
         };
+        self.spend();
+        outcome
+    }
+
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel {
+        if !self.admit() {
+            return Panel::NotApplied;
+        }
+        let outcome = {
+            let Self {
+                port,
+                canceled,
+                fence,
+                ..
+            } = &mut *self;
+            let step = port.step(direction, press);
+            tokio::pin!(step);
+            // A stop during the step refuses it if it has not submitted yet.
+            tokio::select! {
+                biased;
+                outcome = &mut step => outcome,
+                _ = fence.stop.wait_for(|stop| *stop) => {
+                    canceled.store(true, Release);
+                    step.await
+                }
+            }
+        };
+        self.spend();
+        outcome
+    }
+}
+
+impl<P> Fenced<P> {
+    /// Whether one more exchange may start: none once spent or retired. A
+    /// stop already set cancels it before it starts.
+    fn admit(&self) -> bool {
+        if self.spent || self.fence.retired.load(Acquire) {
+            return false;
+        }
+        if self.stopping() {
+            self.canceled.store(true, Release);
+        }
+        true
+    }
+
+    /// The exchange that ran after a stop is the last.
+    fn spend(&mut self) {
         if self.stopping() {
             self.spent = true;
         }
-        outcome
     }
 }
