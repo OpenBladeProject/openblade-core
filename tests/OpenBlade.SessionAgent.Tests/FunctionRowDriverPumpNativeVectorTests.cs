@@ -248,7 +248,7 @@ public sealed class FunctionRowDriverPumpNativeVectorTests
     // Service applies every request and whose input takes every key. Calls: m<kind> a media
     // key, s<shortcut> a keyboard shortcut, k- and k+ a keyboard brightness step, u+, u- and
     // u0 the display-brightness usage Increment, Decrement and Released, w- and w+ a WMI
-    // step; - for none.
+    // step, o<level> the OSD showing it; - for none.
     private static async Task RecordMapAsync(StringBuilder text)
     {
         FunctionRowAction[] actions =
@@ -281,11 +281,13 @@ public sealed class FunctionRowDriverPumpNativeVectorTests
     // request: a Applied, s Stored, f Failed, b Blocked, x a thrown request; every other
     // request is applied. Mx is a media key whose input throws. Only answers the native
     // executor classifies as managed does are recorded: display presses are applied,
-    // failed or thrown, display repeats and releases applied, and no press repeats a held
-    // key. Each op traces its calls, then whether it threw, Failed and ResetUncertain.
+    // failed, blocked or thrown, display repeats and releases applied, and no press repeats
+    // a held key. A blocked display press steps the panel through WMI, which changes it to
+    // 60, and so does each of its repeats. Each op traces its calls, then whether it threw,
+    // Failed and ResetUncertain.
     private static async Task RecordExecAsync(StringBuilder text)
     {
-        string[] tokens = ["Da", "Df", "Dx", "R", "U", "Ka", "Ks", "Kf", "Kb", "Kx", "Ma", "Mx", "s"];
+        string[] tokens = ["Da", "Df", "Db", "Dx", "R", "U", "Ka", "Ks", "Kf", "Kb", "Kx", "Ma", "Mx", "s"];
         IEnumerable<string[]> scripts = tokens.Select(token => new[] { token });
         IEnumerable<string[]> current = scripts;
         for (int length = 2; length <= 3; length++)
@@ -375,7 +377,7 @@ public sealed class FunctionRowDriverPumpNativeVectorTests
             new ScriptedService(calls, results),
             new ScriptedInput(calls, inputFails),
             new ScriptedDisplay(calls),
-            new NoOsd());
+            new RecordingOsd(calls));
 
     private sealed class ScriptedService(List<string> calls, Queue<char> results)
         : OpenBlade.Testing.UnavailableServiceClient
@@ -445,11 +447,10 @@ public sealed class FunctionRowDriverPumpNativeVectorTests
         }
     }
 
-    private sealed class NoOsd : IDisplayBrightnessOsd
+    private sealed class RecordingOsd(List<string> calls) : IDisplayBrightnessOsd
     {
-        public void Show(byte brightness)
-        {
-        }
+        public void Show(byte brightness) =>
+            calls.Add("o" + brightness.ToString(CultureInfo.InvariantCulture));
 
         public void Dispose()
         {

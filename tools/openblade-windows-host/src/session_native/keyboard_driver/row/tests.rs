@@ -480,7 +480,7 @@ fn the_guard_latches_and_releases_as_managed_function_row_driver_action_guard() 
         assert_eq!(trace, row[1..], "{}", row[0]);
         count += 1;
     }
-    assert_eq!(count, 2091);
+    assert_eq!(count, 2426);
 }
 
 // What managed has no counterpart for: the relay's own outcomes.
