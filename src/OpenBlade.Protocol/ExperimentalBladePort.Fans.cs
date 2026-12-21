@@ -14,11 +14,12 @@ internal sealed partial class ExperimentalBladePort
     // them with the 0D/83 limits it reads at startup. Where the exact EC image is
     // reviewed, the envelope also covers that preset's factory limits, so a
     // placeholder cannot raise the minimum the laptop reports. Table offsets
-    // differ by EC family: extension +0x21/+0x26 on NDS32, +4/+9 on RISC-V
-    // (0427, 0530). Envelopes stay inside the shared 2,000-5,500 RPM bounds, and no existing maximum is lowered because saved settings use it.
-    // Fresh current-preset metadata still bounds every dynamic-range operation;
-    // 02A0 has no metadata read and its EC clamps the stored target itself.
-    // See docs/source-reviewed-thermal-967.md. Custom is admitted only for 709/711.
+    // differ by EC family: extension +0x21/+0x26 on NDS32, +4/+9 on RISC-V (0427,
+    // 0530). Envelopes stay inside the shared 2,000-5,500 RPM bounds, and no
+    // existing maximum is lowered because saved settings use it. Fresh
+    // current-preset metadata still bounds every dynamic-range operation; 02A0
+    // has no metadata read and its EC clamps the stored target itself. See
+    // docs/source-reviewed-thermal-967.md. Custom is admitted only for 709/711.
     internal static FanSpeedRange? GetExperimentalFanRange(ExperimentalBladeModel model) =>
         GetExperimentalFanRangesByPerformancePreset(model).GetValueOrDefault(PerformancePreset.Balanced)
         ?? (model.ProductId switch

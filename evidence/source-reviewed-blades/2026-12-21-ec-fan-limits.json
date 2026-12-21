@@ -91,7 +91,7 @@
     "No reviewed EC image: RZ09-0287, 0314, 0313, 0301, 0300, 0351, 0369, 0370, 0409, 0406, 0328 and 0508. Their Synapse bounds are unchanged.",
     "The MCU path from bank 0 DC/DE/DF to the 0D/83 reply was not disassembled.",
     "Active persistent tables can replace factory tables.",
-    "Loader instructions were read in every image. The manual clamp was read in KI8110, KI890 and PI4110; the other images rely on the same registers."
+    "Loader instructions were read in every image. The manual clamp was not reviewed in CH580, DI780 and CH551, which load the same registers."
   ],
   "models": [
     {
