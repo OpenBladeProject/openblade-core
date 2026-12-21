@@ -136,11 +136,12 @@ public sealed partial class ServiceControlRuntimeTests
     }
 
     // J1: a choice made before startup reconciliation survives the first
-    // comparison after it.
+    // comparison after it. The held 2,000 RPM is outside this model's Silent
+    // range, so startup cannot apply the pair and the choice stays deferred.
     [Fact]
     public async Task DeferredChoiceSurvivesFirstComparisonAfterStartup()
     {
-        (TestContext context, List<string> writes) = await EnterExactFanModeAsync(0x02A0);
+        (TestContext context, List<string> writes) = await EnterExactFanModeAsync(0x02B6);
         Assert.Equal(ControlOperationStatus.Stored, (await ChooseAsync(context, PerformancePreset.Silent)).Status);
         await context.Runtime.ReconcileStartupProfileAsync(default);
         await context.Runtime.ObserveAsync(default);
@@ -151,6 +152,27 @@ public sealed partial class ServiceControlRuntimeTests
 
         Assert.True(automatic.Status == ControlOperationStatus.Applied, $"{automatic.Status}: {automatic.Message}");
         Assert.Equal(["Fans:Automatic", "Performance:Silent"], writes);
+    }
+
+    // Startup applies the choice when the held speed is inside the chosen
+    // preset's own range; nothing is left for the fan exit to restore.
+    [Theory]
+    [InlineData(0x02A0)]
+    [InlineData(0x028B)]
+    public async Task StartupAppliesChoiceWhoseRangeHoldsTheFixedSpeed(int productId)
+    {
+        (TestContext context, List<string> writes) = await EnterExactFanModeAsync(productId);
+        Assert.Equal(ControlOperationStatus.Stored, (await ChooseAsync(context, PerformancePreset.Silent)).Status);
+        await context.Runtime.ReconcileStartupProfileAsync(default);
+        await context.Runtime.ObserveAsync(default);
+        Assert.Equal(PerformancePreset.Silent, context.Device.ConfirmedState.Performance);
+        Assert.Equal(FanMode.Fixed, context.Device.ConfirmedState.Fans);
+        writes.Clear();
+
+        ControlOperationResult automatic = await ReturnFansToAutomaticAsync(context);
+
+        Assert.True(automatic.Status == ControlOperationStatus.Applied, $"{automatic.Status}: {automatic.Message}");
+        Assert.Equal(["Fans:Automatic"], writes);
     }
 
     // J1: an observed hardware change after startup reconciliation still

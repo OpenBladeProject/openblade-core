@@ -8,14 +8,14 @@ public sealed partial class SourceReviewedBladeModelTests
     {
         { 0x029F, 0, 2000, 5000 },
         { 0x029D, 0, 2200, 5000 },
-        { 0x02A0, 5, 3700, 5300 },
+        { 0x02A0, 5, 2200, 5300 },
         { 0x0245, 0, 3700, 5300 },
         { 0x024B, 0, 3700, 5300 },
         { 0x0268, 1, 3600, 5200 },
         { 0x026F, 1, 4200, 5400 },
         { 0x0279, 0, 2300, 4300 },
-        { 0x02C5, 4, 4000, 5300 },
-        { 0x02C7, 0, 3400, 5200 },
+        { 0x02C5, 4, 3500, 5300 },
+        { 0x02C7, 0, 2000, 5200 },
     };
 
     private static Session RawFanSession(byte mode, int minimum, int maximum) => new()
@@ -131,7 +131,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [Fact]
     public async Task RawExternalPower_StaticSilentCurveUsesFreshFullAdapterAndCurrentPreset()
     {
-        var session = RawFanSession(5, 3700, 5300);
+        var session = RawFanSession(5, 2200, 5300);
         await using var port = Create(0x02A0, session, power: () => PowerSource.ExternalUnknown);
         await port.SetFanModeAsync(FanMode.ManualCurve, default);
         Assert.Equal((byte)5, session.Mode);

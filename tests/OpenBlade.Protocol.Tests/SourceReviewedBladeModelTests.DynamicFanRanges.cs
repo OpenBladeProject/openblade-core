@@ -25,35 +25,35 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x0270, PerformancePreset.Balanced, 3300, 5400 },
         { 0x0276, PerformancePreset.Balanced, 3400, 5200 },
         { 0x0279, PerformancePreset.Balanced, 2300, 4300 },
-        { 0x028C, PerformancePreset.Balanced, 3300, 5400 },
-        { 0x028C, PerformancePreset.Silent, 3300, 5400 },
+        { 0x028C, PerformancePreset.Balanced, 3000, 5400 },
+        { 0x028C, PerformancePreset.Silent, 3000, 5400 },
         { 0x028A, PerformancePreset.Balanced, 3400, 5200 },
-        { 0x028A, PerformancePreset.Silent, 3400, 5200 },
+        { 0x028A, PerformancePreset.Silent, 2400, 5200 },
         { 0x028B, PerformancePreset.Balanced, 2200, 3800 },
         { 0x028B, PerformancePreset.Silent, 2200, 3800 },
         { 0x02B6, PerformancePreset.Balanced, 2000, 5400 },
         { 0x02B6, PerformancePreset.Silent, 2200, 3800 },
         { 0x02B6, PerformancePreset.Turbo, 2000, 5400 },
-        { 0x02B7, PerformancePreset.Balanced, 3400, 5200 },
-        { 0x02B7, PerformancePreset.Silent, 3400, 3800 },
-        { 0x02B7, PerformancePreset.Turbo, 3300, 5400 },
-        { 0x02B8, PerformancePreset.Balanced, 3700, 5300 },
-        { 0x02B8, PerformancePreset.Silent, 3700, 5300 },
-        { 0x02B8, PerformancePreset.Turbo, 3300, 5400 },
-        { 0x02C7, PerformancePreset.Balanced, 3400, 5200 },
-        { 0x02C7, PerformancePreset.Silent, 3400, 3800 },
-        { 0x02C7, PerformancePreset.Turbo, 3300, 5400 },
-        { 0x02C7, PerformancePreset.MaximumPower, 3300, 5400 },
-        { 0x02C7, PerformancePreset.Custom, 4000, 5300 },
-        { 0x02C7, PerformancePreset.BatteryBalanced, 3400, 5200 },
+        { 0x02B7, PerformancePreset.Balanced, 2000, 5200 },
+        { 0x02B7, PerformancePreset.Silent, 2000, 4800 },
+        { 0x02B7, PerformancePreset.Turbo, 2000, 5400 },
+        { 0x02B8, PerformancePreset.Balanced, 2200, 5300 },
+        { 0x02B8, PerformancePreset.Silent, 2200, 5300 },
+        { 0x02B8, PerformancePreset.Turbo, 2900, 5400 },
+        { 0x02C7, PerformancePreset.Balanced, 2000, 5200 },
+        { 0x02C7, PerformancePreset.Silent, 2000, 4600 },
+        { 0x02C7, PerformancePreset.Turbo, 2000, 5400 },
+        { 0x02C7, PerformancePreset.MaximumPower, 2000, 5400 },
+        { 0x02C7, PerformancePreset.Custom, 2000, 5300 },
+        { 0x02C7, PerformancePreset.BatteryBalanced, 2000, 5200 },
         { 0x0255, PerformancePreset.Balanced, 4300, 5500 },
         { 0x0255, PerformancePreset.Performance, 4900, 5500 },
         { 0x0255, PerformancePreset.Creator, 4900, 5500 },
-        { 0x02C5, PerformancePreset.Balanced, 3400, 5200 },
-        { 0x02C5, PerformancePreset.Silent, 3400, 3800 },
-        { 0x02C5, PerformancePreset.MaximumPower, 3300, 5400 },
-        { 0x02C5, PerformancePreset.Custom, 4000, 5300 },
-        { 0x02C5, PerformancePreset.BatteryBalanced, 3400, 5200 },
+        { 0x02C5, PerformancePreset.Balanced, 3000, 5400 },
+        { 0x02C5, PerformancePreset.Silent, 3000, 5400 },
+        { 0x02C5, PerformancePreset.MaximumPower, 3000, 5400 },
+        { 0x02C5, PerformancePreset.Custom, 3500, 5300 },
+        { 0x02C5, PerformancePreset.BatteryBalanced, 3000, 5400 },
     };
 
     private static byte FanPresetWireMode(PerformancePreset preset) => preset switch
@@ -107,6 +107,62 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((byte)0, session.Manual);
         Assert.Equal(FanPresetWireMode(preset), session.Mode);
         Assert.DoesNotContain(session.Commands, command => command.CommandId is 0x81 or 0x83 or 0x01);
+    }
+
+    // Factory limits from each exact model's reviewed EC image. A Synapse
+    // placeholder must not raise the minimum the firmware reports; 2,000 RPM is
+    // OpenBlade's own floor, which the Blade 18 (2025) firmware goes below.
+    [Theory]
+    [InlineData(0x02C7, PerformancePreset.Balanced, 1600, 4600, 2000)]
+    [InlineData(0x02C7, PerformancePreset.Silent, 1600, 4600, 2000)]
+    [InlineData(0x02C7, PerformancePreset.Turbo, 1600, 4600, 2000)]
+    [InlineData(0x02C7, PerformancePreset.MaximumPower, 1600, 4600, 2000)]
+    [InlineData(0x02C7, PerformancePreset.Custom, 1600, 4600, 2000)]
+    [InlineData(0x02C7, PerformancePreset.BatteryBalanced, 1600, 4600, 2000)]
+    [InlineData(0x02B7, PerformancePreset.Balanced, 2000, 4800, 2000)]
+    [InlineData(0x02B7, PerformancePreset.Silent, 2000, 4800, 2000)]
+    [InlineData(0x02B7, PerformancePreset.Turbo, 2000, 4800, 2000)]
+    [InlineData(0x02B8, PerformancePreset.Balanced, 2200, 3800, 2200)]
+    [InlineData(0x02B8, PerformancePreset.Silent, 2200, 3800, 2200)]
+    [InlineData(0x02B8, PerformancePreset.Turbo, 2900, 4500, 2900)]
+    [InlineData(0x02C5, PerformancePreset.Balanced, 3000, 5400, 3000)]
+    [InlineData(0x02C5, PerformancePreset.Silent, 3000, 5400, 3000)]
+    [InlineData(0x02C5, PerformancePreset.MaximumPower, 3000, 5400, 3000)]
+    [InlineData(0x02C5, PerformancePreset.Custom, 3500, 5000, 3500)]
+    [InlineData(0x02C5, PerformancePreset.BatteryBalanced, 3000, 5400, 3000)]
+    [InlineData(0x028C, PerformancePreset.Balanced, 3000, 5400, 3000)]
+    [InlineData(0x028C, PerformancePreset.Silent, 3000, 5400, 3000)]
+    [InlineData(0x028A, PerformancePreset.Balanced, 3400, 5200, 3400)]
+    [InlineData(0x028A, PerformancePreset.Silent, 2400, 5000, 2400)]
+    [InlineData(0x028B, PerformancePreset.Balanced, 2200, 3800, 2200)]
+    [InlineData(0x028B, PerformancePreset.Silent, 2200, 3800, 2200)]
+    public async Task DynamicFanPresets_ReachTheFirmwareMinimum(
+        int product, PerformancePreset preset, int firmwareMinimum, int firmwareMaximum, int admittedMinimum)
+    {
+        bool battery = preset == PerformancePreset.BatteryBalanced;
+        var session = new Session
+        {
+            Mode = FanPresetWireMode(preset),
+            Manual = 1,
+            Fan1 = checked((byte)(firmwareMaximum / 100)),
+            Fan2 = checked((byte)(firmwareMaximum / 100)),
+            DynamicFanRange = FanMetadata(firmwareMinimum, firmwareMaximum),
+            Adapter = battery ? [0, 0x11] : [0x11, 0x11],
+        };
+        await using var port = Create(product, session, power: () => battery ? PowerSource.Battery : PowerSource.ExternalUnknown);
+
+        await port.SetFanTargetsAsync(admittedMinimum, admittedMinimum, default);
+
+        Assert.Equal((admittedMinimum / 100, admittedMinimum / 100), ((int)session.Fan1, (int)session.Fan2));
+        Assert.Equal(new FanSpeedRange(admittedMinimum, firmwareMaximum, 100), port.Capabilities.GetFanSpeedRange(preset));
+        session.Commands.Clear();
+        // A speed below every preset is refused before any read; one below only
+        // this preset is refused after the preset is read. Neither writes.
+        Exception? refused = await Record.ExceptionAsync(
+            () => port.SetFanTargetsAsync(admittedMinimum - 100, admittedMinimum - 100, default));
+        Assert.True(refused is CapabilityUnavailableException
+            or BladeWriteException { SubmissionState: WriteSubmissionState.KnownNotApplied }, refused?.ToString());
+        Assert.DoesNotContain(session.Commands, command => command.CommandId is 0x01 or 0x02);
     }
 
     // Issue #1032: from Automatic, the stored 0D/81 registers are not a
