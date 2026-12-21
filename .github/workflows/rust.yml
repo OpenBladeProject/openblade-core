@@ -139,14 +139,27 @@ jobs:
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: decoders
-            slice: 0/2
+            slice: 0/4
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: decoders
-            slice: 1/2
+            slice: 1/4
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: decoders
+            slice: 2/4
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: decoders
+            slice: 3/4
           - os: windows-2025
             target: x86_64-pc-windows-msvc
             part: lint
+            slice: 0/2
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: lint
+            slice: 1/2
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: macos-15-intel
@@ -1473,11 +1486,23 @@ jobs:
           }
 
       # The default Clippy steps skip the code each candidate feature lane adds.
+      # Each lint entry takes every nth lane, so every lane is linted once. The
+      # script stays expression-free, as the decoders script does.
       - name: Lint the candidate feature lanes
         if: matrix.part == 'lint'
+        env:
+          CANDIDATE_TARGET: ${{ matrix.target }}
+          CANDIDATE_SLICE: ${{ matrix.slice }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:CANDIDATE_SLICE -notmatch '^(\d+)/([1-9]\d*)$' -or [int]$Matches[1] -ge [int]$Matches[2]) {
+            throw "Invalid candidate slice '$env:CANDIDATE_SLICE'."
+          }
+          $slice = [int]$Matches[1]
+          $slices = [int]$Matches[2]
+          $lanes = 0
+          $ran = 0
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           foreach ($lane in @(
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1'),
@@ -1620,8 +1645,12 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-thx-audio-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1'))) {
-            cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --bin $lane[0] --features $lane[1] --all-targets -- -D warnings
+            if ($lanes++ % $slices -ne $slice) { continue }
+            $ran++
+            cargo clippy --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $lane[0] --features $lane[1] --all-targets -- -D warnings
           }
+          if ($ran -eq 0) { throw "Lint slice $env:CANDIDATE_SLICE ran no lanes." }
+          "Lint slice $env:CANDIDATE_SLICE ran $ran of $lanes lanes."
 
       - name: Verify the Windows configuration writer against the managed store
         if: runner.os == 'Windows' && !matrix.part
