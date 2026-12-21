@@ -21,8 +21,37 @@
     "recordBytes": 512,
     "recordsPerBase": 8,
     "extensionPointer": "little-endian 16-bit at record +3, 0x01A8 in every record",
-    "minimum": "extension +0x21",
-    "maximum": "extension +0x26",
+    "offsets": {
+      "nds32": {
+        "images": [
+          "KI8110",
+          "SO6100",
+          "KI8100",
+          "KI890",
+          "CH580",
+          "DI780",
+          "CH551"
+        ],
+        "minimum": "extension +0x21",
+        "maximum": "extension +0x26"
+      },
+      "riscv": {
+        "images": [
+          "PI4110 1.03",
+          "PI480 1.03",
+          "PI480 1.06"
+        ],
+        "minimum": "extension +4",
+        "default": "extension +6",
+        "maximum": "extension +9",
+        "loaderStores": {
+          "PI4110 1.03": "minimum 0x90A4, default 0x908E, maximum 0x90D0",
+          "PI480 1.03": "minimum 0x120C4, default 0x120AE, maximum 0x120F0",
+          "PI480 1.06": "minimum 0x121E0, default 0x121CA, maximum 0x1220C"
+        },
+        "manualClamp": "PI4110 1.03 at 0x8DFC and 0x8E60 bounds each fan target with the same two registers"
+      }
+    },
     "unit": "100 RPM",
     "agreement": "All four board groups agree for every selector listed."
   },
@@ -62,7 +91,7 @@
     "No reviewed EC image: RZ09-0287, 0314, 0313, 0301, 0300, 0351, 0369, 0370, 0409, 0406, 0328 and 0508. Their Synapse bounds are unchanged.",
     "The MCU path from bank 0 DC/DE/DF to the 0D/83 reply was not disassembled.",
     "Active persistent tables can replace factory tables.",
-    "Loader and clamp instructions were read for KI8110, SO6100, KI8100 and KI890; the other images rely on the shared table layout and register map."
+    "Loader instructions were read in every image. The manual clamp was read in KI8110, KI890 and PI4110; the other images rely on the same registers."
   ],
   "models": [
     {
@@ -147,14 +176,14 @@
       "ec": "PI4110 EC 1.03",
       "ecSha256": "AECACCA42102C17F4B2731A2AB28EBD92E154D0D997A708E41E7E36D56FC2224",
       "factoryRpmBySelector": {
-        "0": "3000-5400",
-        "1": "3000-5400",
-        "2": "3000-5400",
-        "3": "3000-5400",
-        "4": "3500-5000",
-        "5": "3000-5400",
-        "6": "3000-5400",
-        "7": "3000-5400"
+        "0": "2300-5700",
+        "1": "2300-5700",
+        "2": "2300-5700",
+        "3": "2300-5700",
+        "4": "2300-5700",
+        "5": "2300-5700",
+        "6": "2300-5700",
+        "7": "2300-5700"
       }
     },
     {
@@ -163,11 +192,11 @@
       "ec": "PI480 EC 1.03",
       "ecSha256": "312343A3CEBD56FCB97CEFCFC103B17BD481098E4122F2B6680AB46E93FC0B9F",
       "factoryRpmBySelector": {
-        "0": "3000-5400",
-        "1": "3000-5400",
-        "2": "3000-5400",
-        "3": "2500-5400",
-        "4": "3500-5000",
+        "0": "3300-5400",
+        "1": "3300-5400",
+        "2": "3300-5400",
+        "3": "3300-5400",
+        "4": "3500-5400",
         "5": "3000-5400",
         "6": "3000-5400",
         "7": "3000-5400"
@@ -179,11 +208,11 @@
       "ec": "PI480 EC 1.06",
       "ecSha256": "2482E6DED196B6378E92AD857CC07B2F9DB0B9AA392996172D09548F6CF6EF86",
       "factoryRpmBySelector": {
-        "0": "3000-5400",
-        "1": "3000-5400",
-        "2": "3000-5400",
-        "3": "2500-5400",
-        "4": "3500-5000",
+        "0": "3300-5400",
+        "1": "3300-5400",
+        "2": "3300-5400",
+        "3": "3300-5400",
+        "4": "3500-5400",
         "5": "3000-5400",
         "6": "3000-5400",
         "7": "3000-5400"

@@ -25,7 +25,7 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x0270, PerformancePreset.Balanced, 3300, 5400 },
         { 0x0276, PerformancePreset.Balanced, 3400, 5200 },
         { 0x0279, PerformancePreset.Balanced, 2300, 4300 },
-        { 0x028C, PerformancePreset.Balanced, 3000, 5400 },
+        { 0x028C, PerformancePreset.Balanced, 3300, 5400 },
         { 0x028C, PerformancePreset.Silent, 3000, 5400 },
         { 0x028A, PerformancePreset.Balanced, 3400, 5200 },
         { 0x028A, PerformancePreset.Silent, 2400, 5200 },
@@ -49,11 +49,11 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x0255, PerformancePreset.Balanced, 4300, 5500 },
         { 0x0255, PerformancePreset.Performance, 4900, 5500 },
         { 0x0255, PerformancePreset.Creator, 4900, 5500 },
-        { 0x02C5, PerformancePreset.Balanced, 3000, 5400 },
-        { 0x02C5, PerformancePreset.Silent, 3000, 5400 },
-        { 0x02C5, PerformancePreset.MaximumPower, 3000, 5400 },
-        { 0x02C5, PerformancePreset.Custom, 3500, 5300 },
-        { 0x02C5, PerformancePreset.BatteryBalanced, 3000, 5400 },
+        { 0x02C5, PerformancePreset.Balanced, 2300, 5500 },
+        { 0x02C5, PerformancePreset.Silent, 2300, 5500 },
+        { 0x02C5, PerformancePreset.MaximumPower, 2300, 5500 },
+        { 0x02C5, PerformancePreset.Custom, 2300, 5500 },
+        { 0x02C5, PerformancePreset.BatteryBalanced, 2300, 5500 },
     };
 
     private static byte FanPresetWireMode(PerformancePreset preset) => preset switch
@@ -110,8 +110,9 @@ public sealed partial class SourceReviewedBladeModelTests
     }
 
     // Factory limits from each exact model's reviewed EC image. A Synapse
-    // placeholder must not raise the minimum the firmware reports; 2,000 RPM is
-    // OpenBlade's own floor, which the Blade 18 (2025) firmware goes below.
+    // placeholder must not raise the minimum the firmware reports. OpenBlade's own
+    // bounds are 2,000-5,500 RPM; the Blade 18 (2025) firmware goes below them
+    // and the Blade 14 (2025) firmware above.
     [Theory]
     [InlineData(0x02C7, PerformancePreset.Balanced, 1600, 4600, 2000)]
     [InlineData(0x02C7, PerformancePreset.Silent, 1600, 4600, 2000)]
@@ -125,12 +126,12 @@ public sealed partial class SourceReviewedBladeModelTests
     [InlineData(0x02B8, PerformancePreset.Balanced, 2200, 3800, 2200)]
     [InlineData(0x02B8, PerformancePreset.Silent, 2200, 3800, 2200)]
     [InlineData(0x02B8, PerformancePreset.Turbo, 2900, 4500, 2900)]
-    [InlineData(0x02C5, PerformancePreset.Balanced, 3000, 5400, 3000)]
-    [InlineData(0x02C5, PerformancePreset.Silent, 3000, 5400, 3000)]
-    [InlineData(0x02C5, PerformancePreset.MaximumPower, 3000, 5400, 3000)]
-    [InlineData(0x02C5, PerformancePreset.Custom, 3500, 5000, 3500)]
-    [InlineData(0x02C5, PerformancePreset.BatteryBalanced, 3000, 5400, 3000)]
-    [InlineData(0x028C, PerformancePreset.Balanced, 3000, 5400, 3000)]
+    [InlineData(0x02C5, PerformancePreset.Balanced, 2300, 5700, 2300)]
+    [InlineData(0x02C5, PerformancePreset.Silent, 2300, 5700, 2300)]
+    [InlineData(0x02C5, PerformancePreset.MaximumPower, 2300, 5700, 2300)]
+    [InlineData(0x02C5, PerformancePreset.Custom, 2300, 5700, 2300)]
+    [InlineData(0x02C5, PerformancePreset.BatteryBalanced, 2300, 5700, 2300)]
+    [InlineData(0x028C, PerformancePreset.Balanced, 3300, 5400, 3300)]
     [InlineData(0x028C, PerformancePreset.Silent, 3000, 5400, 3000)]
     [InlineData(0x028A, PerformancePreset.Balanced, 3400, 5200, 3400)]
     [InlineData(0x028A, PerformancePreset.Silent, 2400, 5000, 2400)]
@@ -140,12 +141,13 @@ public sealed partial class SourceReviewedBladeModelTests
         int product, PerformancePreset preset, int firmwareMinimum, int firmwareMaximum, int admittedMinimum)
     {
         bool battery = preset == PerformancePreset.BatteryBalanced;
+        int admittedMaximum = Math.Min(firmwareMaximum, FanControlSettings.MaximumSupportedSpeedRpm);
         var session = new Session
         {
             Mode = FanPresetWireMode(preset),
             Manual = 1,
-            Fan1 = checked((byte)(firmwareMaximum / 100)),
-            Fan2 = checked((byte)(firmwareMaximum / 100)),
+            Fan1 = checked((byte)(admittedMaximum / 100)),
+            Fan2 = checked((byte)(admittedMaximum / 100)),
             DynamicFanRange = FanMetadata(firmwareMinimum, firmwareMaximum),
             Adapter = battery ? [0, 0x11] : [0x11, 0x11],
         };
@@ -154,7 +156,7 @@ public sealed partial class SourceReviewedBladeModelTests
         await port.SetFanTargetsAsync(admittedMinimum, admittedMinimum, default);
 
         Assert.Equal((admittedMinimum / 100, admittedMinimum / 100), ((int)session.Fan1, (int)session.Fan2));
-        Assert.Equal(new FanSpeedRange(admittedMinimum, firmwareMaximum, 100), port.Capabilities.GetFanSpeedRange(preset));
+        Assert.Equal(new FanSpeedRange(admittedMinimum, admittedMaximum, 100), port.Capabilities.GetFanSpeedRange(preset));
         session.Commands.Clear();
         // A speed below every preset is refused before any read; one below only
         // this preset is refused after the preset is read. Neither writes.

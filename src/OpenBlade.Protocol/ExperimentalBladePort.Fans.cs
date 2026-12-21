@@ -12,10 +12,10 @@ internal sealed partial class ExperimentalBladePort
 
     // Synapse's per-preset numbers are placeholders: every pinned build replaces
     // them with the 0D/83 limits it reads at startup. Where the exact EC image is
-    // reviewed, the envelope also covers that preset's factory limits (table
-    // extension +0x21 minimum, +0x26 maximum), so a placeholder cannot raise the
-    // minimum the laptop reports. No envelope goes below the shared 2,000 RPM
-    // floor, and no existing maximum is lowered because saved settings use it.
+    // reviewed, the envelope also covers that preset's factory limits, so a
+    // placeholder cannot raise the minimum the laptop reports. Table offsets
+    // differ by EC family: extension +0x21/+0x26 on NDS32, +4/+9 on RISC-V
+    // (0427, 0530). Envelopes stay inside the shared 2,000-5,500 RPM bounds, and no existing maximum is lowered because saved settings use it.
     // Fresh current-preset metadata still bounds every dynamic-range operation;
     // 02A0 has no metadata read and its EC clamps the stored target itself.
     // See docs/source-reviewed-thermal-967.md. Custom is admitted only for 709/711.
@@ -82,7 +82,7 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.Balanced, 2300, 4300);
                 break;
             case 0x028C:
-                Add(PerformancePreset.Balanced, 3000, 5400);
+                Add(PerformancePreset.Balanced, 3300, 5400);
                 Add(PerformancePreset.Silent, 3000, 5400);
                 break;
             case 0x028A:
@@ -95,11 +95,11 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.Creator, 4900, 5500);
                 break;
             case 0x02C5:
-                Add(PerformancePreset.Balanced, 3000, 5400);
-                Add(PerformancePreset.Silent, 3000, 5400);
-                Add(PerformancePreset.MaximumPower, 3000, 5400);
-                Add(PerformancePreset.Custom, 3500, 5300);
-                Add(PerformancePreset.BatteryBalanced, 3000, 5400);
+                Add(PerformancePreset.Balanced, 2300, 5500);
+                Add(PerformancePreset.Silent, 2300, 5500);
+                Add(PerformancePreset.MaximumPower, 2300, 5500);
+                Add(PerformancePreset.Custom, 2300, 5500);
+                Add(PerformancePreset.BatteryBalanced, 2300, 5500);
                 break;
             case 0x02B6:
                 Add(PerformancePreset.Balanced, 2000, 5400);
@@ -406,9 +406,8 @@ internal sealed partial class ExperimentalBladePort
             // after the flags catches a flag write that replaced them. Synapse
             // writes 0D/01 with the flag at Automatic during cleanup (product 630,
             // 6737.71d0d0b36aad77ffb446.js, bytes ~1,173,202-1,173,855); EC
-            // retention is checked by readback, not assumed. Limiting this order
-            // to values the old order always rejected keeps every previously
-            // working entry unchanged.
+            // retention is checked by readback, not assumed. This order applies
+            // only to stored values outside every admitted range of the model.
             bool targetsFirst = false;
             bool readTargets = targets.HasValue;
             (int First, int Second) saved = default;
