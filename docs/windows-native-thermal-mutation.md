@@ -5624,9 +5624,12 @@ submitted, and the reply is Blocked with "The remaining request time cannot
 cover this recipe at the measured device pace; no thermal setter was
 submitted." (no fan setter, for a fan request). Owned Stop fan cleanup is
 paced once, before its first row (`Pace::covers_before_rows`), against what is
-left of the source drain: with no append timed yet, every row left, its 31
-included, is charged at the second longest exchange, so one stall still counts
-once. When the recipe does not fit it writes no row and sends no setter. The refused recipe's transaction IDs were reserved but never sent, so
+left of the source drain. This recipe has timed no append yet, so every row
+left, its 31 included, is charged at the last row this process journaled
+(`Storage::last_append`), whose reading, checks and flushes are the same. An
+owned fan always has one. Only a cleanup in a process that has journaled nothing
+charges rows at the second longest exchange. When the recipe does not fit it
+writes no row and sends no setter. The refused recipe's transaction IDs were reserved but never sent, so
 retirement returns them to the pool. A fan record pins its IDs only once a
 setter may reach the device, so a refused fan recipe returns them too.
 

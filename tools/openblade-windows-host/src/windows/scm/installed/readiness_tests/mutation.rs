@@ -6112,13 +6112,21 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
 /// fan request's own. On a device that answers at once, 100 ms a row leaves
 /// room in the 2 s of a Stop and 300 ms a row does not: that handback writes
 /// no row and sends no setter, and the fans stay recorded as owned. At the
-/// pace of its exchanges it would have started and ended after its 31.
+/// pace of its exchanges it would have started and ended after its 31. The
+/// owner's own release and, with nobody signed in, the Service's cleanup
+/// admission are both charged so.
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_last_append() {
-    for (append, handed_back) in [(100, true), (300, false)] {
+    for (append, handed_back, signed_in) in [
+        (100, true, true),
+        (300, false, true),
+        (100, true, false),
+        (300, false, false),
+    ] {
         let append = Duration::from_millis(append);
         let r = fan_rig(0, 0);
+        r.custody.scoped_fresh.store(!signed_in, Ordering::Release);
         r.get().await;
         assert_eq!(r.storage.last_append(), None);
         *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
@@ -6128,6 +6136,13 @@ async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_last_append() {
         let measured = r.storage.last_append().unwrap();
         assert!(measured >= append, "{measured:?}");
         let rows = fan_rows(&r).len();
+        if !signed_in {
+            let custody = r.custody.clone();
+            r.runtime.read_cleanup(move |passed, scope| {
+                CleanupFresh::capture(custody.clone(), passed, scope)
+            });
+            r.custody.current_console.store(false, Ordering::Release);
+        }
         r.origin.stop();
         let sent = r.port.state.lock().unwrap().sent.len();
         let deadline = Instant::now() + Duration::from_secs(2);

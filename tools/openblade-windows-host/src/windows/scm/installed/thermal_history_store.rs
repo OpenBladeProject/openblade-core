@@ -11,7 +11,8 @@
 //! sealed file can change or go. One that appears beside them fails the
 //! count of names every read makes (`namespace`), as does a stage or a roll
 //! that did not finish. What this cannot see is a change below the file
-//! system, which the next process's own authentication finds.
+//! system, or of a file's access list or links, which need no data access.
+//! The next process's own authentication finds those.
 //!
 //! Every operation takes the kept head out of the Store before it reads the
 //! journal and puts it back only where it succeeded, so an error, an

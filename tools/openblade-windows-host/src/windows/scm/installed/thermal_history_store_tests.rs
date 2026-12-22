@@ -264,6 +264,12 @@ fn a_row_only_extends_the_rows_on_disk() {
         assert!(store.journal_replace(Some(&tail), &bytes).is_err());
         assert_eq!(active(&root), journal);
     }
+    // Nor is one whose caller read other rows than the ones on disk.
+    let bytes = [&tail[..], &request(3, CONFIRMED)].concat();
+    for expected in [None, Some(&[][..]), Some(&bytes[..])] {
+        assert!(store.journal_replace(expected, &bytes).is_err());
+        assert_eq!(active(&root), journal);
+    }
     let sealed_again = request(1, CONFIRMED);
     let (_root, store) = sealed("history-append-first", 1);
     assert!(store.journal_replace(Some(&[]), &sealed_again).is_err());

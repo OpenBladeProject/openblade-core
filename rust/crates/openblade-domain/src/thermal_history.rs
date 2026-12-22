@@ -1558,4 +1558,60 @@ mod tests {
         broken.pop();
         assert!(hyperboost_owned(&broken).is_err());
     }
+    /// The roll and the active head are derived from whatever checkpoint the
+    /// files hold, so only the checkpoint's own fields can contradict the
+    /// segment it describes.
+    #[test]
+    fn a_consistently_rehashed_checkpoint_must_still_describe_its_segment() {
+        let segment = vector()["segment"].as_str().unwrap().as_bytes().to_vec();
+        let records = segment.iter().filter(|b| **b == b'\n').count() as u64;
+        let genuine = Checkpoint {
+            sequence: 1,
+            previous: "0".repeat(64),
+            segment: digest(&segment),
+            length: segment.len() as u64,
+            records,
+        };
+        type Forge = fn(&mut Checkpoint);
+        let cases: [(&str, Forge); 6] = [
+            ("genuine", |_| ()),
+            ("sequence", |c| c.sequence = 2),
+            ("previous", |c| c.previous = digest(b"other")),
+            ("segment", |c| c.segment = digest(b"other")),
+            ("length", |c| c.length += 1),
+            ("records", |c| c.records += 1),
+        ];
+        for (field, forge) in cases {
+            let mut checkpoint = genuine.clone();
+            forge(&mut checkpoint);
+            let checkpoint = checkpoint.bytes();
+            let head = digest(&checkpoint);
+            let empty = envelope(1, &head, &[]);
+            let roll = lines(
+                "OpenBlade.ThermalRoll.v1",
+                &[
+                    digest(&segment),
+                    digest(&empty),
+                    head.clone(),
+                    CONTRACT.into(),
+                ],
+            );
+            let b = Memory::default();
+            for (name, bytes) in [
+                (name("checkpoint", 1), checkpoint),
+                (name("segment", 1), segment.clone()),
+                (name("roll", 1), roll),
+            ] {
+                b.files.borrow_mut().insert(name, bytes);
+            }
+            // As a new process reads it, published and interrupted.
+            for (physical, sequence) in [(empty, 1), (segment.clone(), 0)] {
+                b.files.borrow_mut().insert(ACTIVE.into(), physical.clone());
+                let view = active(Some(physical)).unwrap();
+                assert_eq!(view.sequence, sequence);
+                let recovered = recover(&b, view, |_, _| Ok(()));
+                assert_eq!(recovered.is_ok(), field == "genuine", "{field} {sequence}");
+            }
+        }
+    }
 }
