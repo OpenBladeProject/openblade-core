@@ -2098,9 +2098,10 @@ Profile schema 28 adds an optional `coolingPad` to each power profile and
 application override. The settings type is `openblade_domain::cooling_pad`;
 `profile_set` refuses an entry that is not a `CoolingPadSettings.IsProfileEntry`,
 refuses any entry below schema 28, omits an absent one and lets an application's
-entry replace the baseline's whole. The native Service controls no pad yet: it
-reads, keeps, publishes and writes back these settings, and nothing applies
-them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
+entry replace the baseline's whole. The native Service reads, keeps, publishes
+and writes back these settings; a build with `service-cooling-pad-v1` also
+applies them ([cooling pad](windows-native-cooling-pad.md)). A status leaves out
+an entry that is refused. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
 without checking its values, as they do for `thxAudio`.
 
 A request is handled in managed's order:

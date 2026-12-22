@@ -572,7 +572,7 @@ fn cooling_pad_curve(json: &Json) -> Decoded<Option<Vec<cooling_pad::CurvePoint>
 
 /// A managed `CoolingPadSettings`: an absent member takes its default.
 /// Callers check `CoolingPad::is_profile_entry`.
-fn cooling_pad(json: &Json) -> Decoded<CoolingPad> {
+pub fn cooling_pad(json: &Json) -> Decoded<CoolingPad> {
     use cooling_pad::{
         AutoProfile, FanMode, LightingMode, Settings, TemperatureSource, WaveDirection,
     };

@@ -105,9 +105,26 @@ The user's status carries what the pad follows: the class and pad settings of
 the effective profile, the "If settings change outside OpenBlade" choice, whose
 upgrade notice must have been seen, and the lighting ownership choice. They are
 read from the user's store with the thermal policy, and never leave the
-Service. A saved profile whose pad settings are not valid counts as one without
-pad settings: the laptop's requests are served, the pad uses the settings of its
-own page, and the diagnostic history, where the build has one, records it once.
+Service.
+
+An entry that managed `CoolingPadSettings.IsProfileEntry` refuses counts as no
+entry, in a power profile and in an application's settings alike. That is one
+that is not well formed, is out of range, manages nothing or lets applications
+ask for cooling. For an application the power profile's entry applies instead,
+and without either the pad uses the settings of its own page. The laptop's
+requests are served, and the diagnostic history, where the build has one,
+records the first such entry.
+
+The status leaves these entries out, and with them an application that sets
+nothing else. The app would otherwise refuse the whole status and show nothing
+of the laptop. It therefore shows the profile without pad settings. Every save
+of a profile or preference is still refused, with managed's message that the
+configuration is preserved and thermal settings are read-only, so no save writes
+the profiles back without the entry. OpenBlade does not repair the files. The
+entry goes away when `profiles.json`, `battery-preferences.json` and
+`battery-configuration.commit.json` are replaced together by an earlier valid set
+while the Service is stopped; the third binds the other two by hash, so an
+edited `profiles.json` alone is refused as well.
 
 Temperatures come from the laptop's CPU and GPU workers, only for the sources
 the curve uses. The pad's thread waits for a reading for at most 2 s, and asks a
@@ -184,7 +201,8 @@ of the pad leaving. A Stop inside the exit at a suspend has the same gap.
 | Hands the pad back after the laptop's cleanup | Hands it back beside that cleanup |
 | Stop cancels the operation in progress | Stop closes the admission of its next write and runs the restoration after it. Operations that still wait are answered as stopped |
 | Disposal starts the pad's drain, waits for nothing and traces a failure | Stop waits for the pad's thread for what is left of the restoration's budget. A thread that does not end fails nothing and is not traced: the Service keeps no log past its end |
-| Refuses a whole profile document for one invalid pad entry | Only the entry is refused. Every writer still validates the whole document |
+| Refuses a whole profile document for one invalid pad entry | Only the entry is refused, and the status leaves it out. Every writer still validates the whole document |
+| Cancels the restoration before another user's activation after 2 s, and does not try it again | Ends only the wait for it. One its queue refused is tried again at the next tick |
 | Accepts a state directory whose rights entry applies only to its children | Refuses it: such an entry gives no right to the directory itself |
 | Records pad queries in the firmware log | No firmware log. The pad's message names a failed command |
 | A failed interface is skipped in some scans | An unreadable interface makes the scan unknown |

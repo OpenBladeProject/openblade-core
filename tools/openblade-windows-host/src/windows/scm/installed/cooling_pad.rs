@@ -239,8 +239,9 @@ fn temperature_source(gate: Arc<Gate>, requests: mpsc::Sender<Reading>) -> Tempe
 
 /// Managed `ActiveCoolingPadProfile` for the class `power` resolves: the
 /// active application's settings, else that class's, and None while the source
-/// is not classified. Settings that are not valid are none, so an accessory's
-/// saved entry never fails a laptop request; `laptop` records them once.
+/// is not classified. An entry that managed would refuse is none, so an
+/// accessory's saved entry never fails a laptop request; `laptop` records the
+/// first.
 pub(super) fn profile(
     layer: &ProfileLayer,
     power: i32,
@@ -249,17 +250,14 @@ pub(super) fn profile(
     let Some(source) = super::thermal_storage::power_source(power) else {
         return Ok(None);
     };
-    let settings = match layer.at(power)? {
-        Some(resolved) => match &resolved.profile.cooling_pad {
-            Some(CoolingPad::Typed(settings)) => Some((**settings).clone()),
-            Some(CoolingPad::NotWellFormed) => {
-                laptop.refuse_pad_profile();
-                None
-            }
-            None => None,
-        },
-        None => None,
-    };
+    let entries = layer.cooling_pad_entries(power)?;
+    let settings = entries.into_iter().flatten().find_map(|entry| match entry {
+        CoolingPad::Typed(settings) if settings.is_profile_entry() => Some((**settings).clone()),
+        _ => {
+            laptop.refuse_pad_profile();
+            None
+        }
+    });
     Ok(Some((source, settings)))
 }
 

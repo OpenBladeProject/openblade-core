@@ -687,6 +687,22 @@ impl ProfileLayer {
         .map(Some)
         .map_err(|invalid| io::Error::new(io::ErrorKind::InvalidData, invalid.0))
     }
+    /// The cooling pad entries for class `power`, as they are stored: the
+    /// active application's, which replaces the other whole, and the class's.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn cooling_pad_entries(
+        &self,
+        power: i32,
+    ) -> io::Result<[Option<&openblade_domain::profile_set::CoolingPad>; 2]> {
+        let (Some(set), Some(source)) = (&self.set, power_source(power)) else {
+            return Ok([None, None]);
+        };
+        let application = application::application_override(&self.context, set, source);
+        Ok([
+            application.and_then(|entry| entry.cooling_pad.as_ref()),
+            set.for_source(source).cooling_pad.as_ref(),
+        ])
+    }
 }
 use crate::thermal_history::Entry;
 struct State {
@@ -1881,8 +1897,15 @@ impl Storage {
         drop(s);
         Ok(profile_layer(profile, power).map_or(FanMode::AUTOMATIC, |r| r.profile.fans))
     }
+    /// The saved profiles as a status carries them.
     pub(super) fn profiles(&self) -> io::Result<Option<Value>> {
-        Ok(aggregate(self.files.as_ref(), self.same_path)?.map(|v| v["profiles"].clone()))
+        Ok(
+            aggregate(self.files.as_ref(), self.same_path)?.map(|mut document| {
+                let mut profiles = document["profiles"].take();
+                omit_refused_pad_entries(&mut profiles);
+                profiles
+            }),
+        )
     }
     /// The request id of the latest journal row.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -2277,6 +2300,73 @@ fn committed_aggregate(
     }))
 }
 
+/// The members of a profile set and of an application's overrides that hold
+/// one power class each.
+const POWER_CLASSES: [&str; 3] = ["pluggedIn", "battery", "usbC"];
+
+/// Leaves out every cooling pad entry that is not managed
+/// `CoolingPadSettings.IsProfileEntry`, and an application override or
+/// application that sets nothing without it. The managed client refuses a
+/// whole status for any of them, and then shows nothing of the laptop. The
+/// files keep all of it, and every save goes on refusing them.
+fn omit_refused_pad_entries(profiles: &mut Value) {
+    for class in POWER_CLASSES {
+        if let Some(profile) = profiles.get_mut(class) {
+            omit_refused_pad_entry(profile);
+        }
+    }
+    let Some(Value::Array(applications)) = profiles.get_mut("applicationProfiles") else {
+        return;
+    };
+    applications.retain_mut(|application| {
+        let Some(Value::Object(overrides)) = application.get_mut("overrides") else {
+            return true;
+        };
+        let mut omitted = false;
+        for class in POWER_CLASSES {
+            if let Some(entry) = overrides.get_mut(class)
+                && omit_refused_pad_entry(entry)
+            {
+                omitted = true;
+                if !configured(entry) {
+                    *entry = Value::Null;
+                }
+            }
+        }
+        !omitted
+            || POWER_CLASSES
+                .iter()
+                .any(|class| overrides.get(*class).is_some_and(|entry| !entry.is_null()))
+    });
+}
+
+/// Whether `profile` carried an entry that was left out.
+fn omit_refused_pad_entry(profile: &mut Value) -> bool {
+    use openblade_domain::profile_set::{decode, json};
+    let refused = profile.get("coolingPad").is_some_and(|entry| {
+        !entry.is_null()
+            && !json::parse(entry.to_string().as_bytes())
+                .and_then(|entry| decode::cooling_pad(&entry))
+                .is_ok_and(|entry| entry.is_profile_entry())
+    });
+    if refused && let Value::Object(members) = profile {
+        members.remove("coolingPad");
+    }
+    refused
+}
+
+/// Managed `IsConfigured` of an application override, and of the display
+/// settings in one: any member of its own is set.
+fn configured(value: &Value) -> bool {
+    value.as_object().is_some_and(|members| {
+        members.iter().any(|(name, member)| match name.as_str() {
+            "isConfigured" => false,
+            "display" => configured(member),
+            _ => !member.is_null(),
+        })
+    })
+}
+
 /// The typed set of an aggregate `committed_aggregate` admitted: the
 /// `profiles` member of its committed bytes as managed `ProfileStore` binds
 /// it, with the schema-26 `PreserveLegacyIndependentProfileIntent` that
@@ -2304,7 +2394,6 @@ fn typed_profiles(committed: &CommittedAggregate) -> io::Result<ProfileSet> {
 /// the document's `profiles` member; power profiles and application overrides
 /// are both covered.
 fn preserve_legacy_independent_intent(profiles: &mut Value) {
-    const POWER: [&str; 3] = ["pluggedIn", "battery", "usbC"];
     fn preserve(profile: Option<&mut Value>) {
         let Some(Value::Object(lighting)) = profile.and_then(|p| p.get_mut("lighting")) else {
             return;
@@ -2318,12 +2407,12 @@ fn preserve_legacy_independent_intent(profiles: &mut Value) {
             lighting.insert("controlsKeyboardEffect".into(), Value::Bool(false));
         }
     }
-    for key in POWER {
+    for key in POWER_CLASSES {
         preserve(profiles.get_mut(key));
     }
     if let Some(Value::Array(apps)) = profiles.get_mut("applicationProfiles") {
         for app in apps {
-            for key in POWER {
+            for key in POWER_CLASSES {
                 preserve(app.get_mut("overrides").and_then(|o| o.get_mut(key)));
             }
         }
