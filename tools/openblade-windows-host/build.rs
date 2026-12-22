@@ -202,9 +202,10 @@ fn main() {
     for (role, name) in [
         ("service", "service_identity.rs"),
         ("agent", "agent_identity.rs"),
+        ("guardian", "guardian_identity.rs"),
     ] {
         // A fresh publisher-supplied nonce is mandatory for each rebuilt output.
-        // Role separates the two artifacts emitted by one build invocation.
+        // Role separates the artifacts emitted by one build invocation.
         let id = if nonce.is_empty() {
             "unbound".into()
         } else {
@@ -241,6 +242,9 @@ fn main() {
             }
         } else if role == "agent" && !agent.is_empty() {
             &agent
+        } else if role == "guardian" && has("service-fan-stop-guardian-host-v1") {
+            // The guardian composition. No package reader admits its role.
+            "service-fan-stop-guardian-host-v1"
         } else {
             "none"
         };
