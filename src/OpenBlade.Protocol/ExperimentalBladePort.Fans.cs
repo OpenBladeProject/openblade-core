@@ -41,6 +41,11 @@ internal sealed partial class ExperimentalBladePort
     internal static IReadOnlyDictionary<PerformancePreset, FanSpeedRange>
         GetExperimentalFanRangesByPerformancePreset(ExperimentalBladeModel model)
     {
+        if (model.ThermalPolicy is { } thermal)
+        {
+            return thermal.Presets.Where(item => item.ManualFans is not null)
+                .ToDictionary(item => item.Preset, item => item.ManualFans!);
+        }
         var ranges = new Dictionary<PerformancePreset, FanSpeedRange>();
         void Add(PerformancePreset preset, int minimum, int maximum) => ranges.Add(preset, new(minimum, maximum, 100));
         switch (model.ProductId)
@@ -48,47 +53,6 @@ internal sealed partial class ExperimentalBladePort
             case 0x02A0:
                 Add(PerformancePreset.Balanced, 2200, 3800);
                 Add(PerformancePreset.Silent, 2200, 5300);
-                break;
-            case 0x0234:
-            case 0x024C:
-                Add(PerformancePreset.Balanced, 3700, 5200);
-                break;
-            case 0x0245:
-            case 0x024B:
-            case 0x0253:
-                Add(PerformancePreset.Balanced, 3700, 5300);
-                break;
-            case 0x0246:
-                Add(PerformancePreset.Balanced, 3500, 5500);
-                Add(PerformancePreset.Gaming, 3900, 5500);
-                Add(PerformancePreset.Creator, 3900, 5500);
-                break;
-            case 0x0268:
-                Add(PerformancePreset.Balanced, 3600, 5200);
-                Add(PerformancePreset.Gaming, 3600, 5200);
-                Add(PerformancePreset.Creator, 3600, 5200);
-                break;
-            case 0x026F:
-                Add(PerformancePreset.Balanced, 4200, 5400);
-                Add(PerformancePreset.Gaming, 4200, 5400);
-                Add(PerformancePreset.Creator, 4200, 5400);
-                break;
-            case 0x0270:
-                Add(PerformancePreset.Balanced, 3300, 5400);
-                break;
-            case 0x0276:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                break;
-            case 0x0279:
-                Add(PerformancePreset.Balanced, 2300, 4300);
-                break;
-            case 0x028C:
-                Add(PerformancePreset.Balanced, 3300, 5400);
-                Add(PerformancePreset.Silent, 3000, 5400);
-                break;
-            case 0x028A:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                Add(PerformancePreset.Silent, 2400, 5200);
                 break;
             case 0x0255:
                 Add(PerformancePreset.Balanced, 4300, 5500);
@@ -101,33 +65,6 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.MaximumPower, 2300, 5500);
                 Add(PerformancePreset.Custom, 2300, 5500);
                 Add(PerformancePreset.BatteryBalanced, 2300, 5500);
-                break;
-            case 0x02B6:
-                Add(PerformancePreset.Balanced, 2000, 5400);
-                Add(PerformancePreset.Turbo, 2000, 5400);
-                Add(PerformancePreset.Silent, 2200, 3800);
-                break;
-            case 0x02B7:
-                Add(PerformancePreset.Balanced, 2000, 5200);
-                Add(PerformancePreset.Silent, 2000, 4800);
-                Add(PerformancePreset.Turbo, 2000, 5400);
-                break;
-            case 0x02B8:
-                Add(PerformancePreset.Balanced, 2200, 5300);
-                Add(PerformancePreset.Silent, 2200, 5300);
-                Add(PerformancePreset.Turbo, 2900, 5400);
-                break;
-            case 0x02C7:
-                Add(PerformancePreset.Balanced, 2000, 5200);
-                Add(PerformancePreset.Silent, 2000, 4600);
-                Add(PerformancePreset.Turbo, 2000, 5400);
-                Add(PerformancePreset.MaximumPower, 2000, 5400);
-                Add(PerformancePreset.Custom, 2000, 5300);
-                Add(PerformancePreset.BatteryBalanced, 2000, 5200);
-                break;
-            case 0x028B:
-                Add(PerformancePreset.Balanced, 2200, 3800);
-                Add(PerformancePreset.Silent, 2200, 3800);
                 break;
         }
         return ranges;

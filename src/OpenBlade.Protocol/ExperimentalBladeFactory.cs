@@ -5,8 +5,17 @@ namespace OpenBlade.Protocol;
 /// <summary>Exact-model, upstream-derived experimental controls.</summary>
 internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
 {
-    private readonly ExperimentalBladeModel model;
-    private readonly ExperimentalFeaturesPolicy policy;
+    // Laptops that report the same Windows product name are told apart by USB
+    // product, which may arrive after the service starts. The model and the state
+    // it owns stay unset until exactly one of them is present; until then nothing
+    // is offered, opened or written. A name that one laptop owns selects at construction.
+    private readonly IReadOnlyList<ExperimentalBladeModel> hostModels;
+    private readonly ExperimentalLightingBaselineJournal? providedLightingJournal;
+    private readonly object modelSelection = new();
+    private volatile bool modelSelected;
+    private ExperimentalBladeModel model = null!;
+    private ExperimentalFeaturesPolicy policy = null!;
+    private ExperimentalLightingOwnershipState lightingOwnership = null!;
     private readonly IHostIdentitySource identity;
     private readonly IHidCandidateNative native;
     private readonly IHardwareAccessGuard guard;
@@ -14,7 +23,6 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
     private readonly Func<PowerSource> capturePowerSource;
     private readonly SemaphoreSlim sharedCommandGate;
     private readonly SemaphoreSlim operationGate = new(1, 1);
-    private readonly ExperimentalLightingOwnershipState lightingOwnership;
     private readonly ExperimentalStartupAnimationState startupAnimationState = new();
     private readonly ExperimentalKeyboardLayoutMetadata keyboardLayoutMetadata = new();
     private readonly ExperimentalVaporChamberAvailability vaporChamberAvailability = new();
@@ -23,9 +31,22 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         IHidCandidateNative native, IHardwareAccessGuard guard, IHidFeatureIo io,
         Func<PowerSource> capturePowerSource, SemaphoreSlim? sharedCommandGate = null,
         ExperimentalLightingBaselineJournal? lightingJournal = null)
+        : this([model], identity, native, guard, io, capturePowerSource, sharedCommandGate, lightingJournal)
     {
-        this.model = model;
-        hyperBoostSkuAdmission = HyperBoostSystemSkuPolicy.Evaluate(model.ProductId, null);
+        if (!modelSelected)
+        {
+            Select(model);
+        }
+    }
+
+    /// <param name="hostModels">Every model with this host's exact Windows product name.</param>
+    internal ExperimentalBladeFactory(IReadOnlyList<ExperimentalBladeModel> hostModels, IHostIdentitySource identity,
+        IHidCandidateNative native, IHardwareAccessGuard guard, IHidFeatureIo io,
+        Func<PowerSource> capturePowerSource, SemaphoreSlim? sharedCommandGate = null,
+        ExperimentalLightingBaselineJournal? lightingJournal = null)
+    {
+        this.hostModels = hostModels;
+        providedLightingJournal = lightingJournal;
         this.identity = identity;
         this.native = native;
         this.guard = guard;
@@ -34,19 +55,58 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         // Battery, lighting, admission, and recovery share this singleton factory.
         // A native operation may outlive the provider's managed operation lock.
         this.sharedCommandGate = sharedCommandGate ?? new(1, 1);
+        if (hostModels.Count == 1 && !ExperimentalBladeModels.NamesSharedByOtherLaptops.Contains(hostModels[0].ProductName))
+        {
+            Select(hostModels[0]);
+        }
+    }
+
+    internal bool IsModelSelected => modelSelected;
+
+    private void Select(ExperimentalBladeModel selected)
+    {
+        model = selected;
+        hyperBoostSkuAdmission = HyperBoostSystemSkuPolicy.Evaluate(model.ProductId, null);
         policy = new(model);
+        lightingOwnership = CreateLightingOwnership();
+        modelSelected = true;
+    }
+
+    // Exactly one of the host's products must be present, and it must remain the
+    // one first selected. No match or several matches admit nothing.
+    private bool SelectPresentModel(IEnumerable<ushort> presentProducts)
+    {
+        if (modelSelected && hostModels.Count == 1)
+        {
+            return true;
+        }
+        if (presentProducts.Distinct().ToArray() is not [ushort present])
+        {
+            return false;
+        }
+        lock (modelSelection)
+        {
+            if (!modelSelected)
+            {
+                Select(hostModels.Single(candidate => candidate.ProductId == present));
+            }
+            return model.ProductId == present;
+        }
+    }
+
+    private ExperimentalLightingOwnershipState CreateLightingOwnership()
+    {
         if (model.ProductId != 0x02C7 && !ExperimentalBladePort.SupportsReviewedMcuKeyboardFrames(model))
         {
             // This journal admits the reviewed MCU active-bank baseline contract:
             // KI8110 and the four 2026-11-19 legacy-setter frame reviews. Older
             // frame backends retain their separately reviewed saved-bank and
             // Spectrum restoration semantics; do not apply this parser to them.
-            lightingOwnership = new();
-            return;
+            return new();
         }
-        lightingJournal ??= new(model);
+        ExperimentalLightingBaselineJournal lightingJournal = providedLightingJournal ?? new(model);
         ExperimentalLightingBaselineJournalLoadResult journal = lightingJournal.Load();
-        lightingOwnership = new()
+        return new()
         {
             Journal = lightingJournal,
             JournalInvalid = journal.Invalid,
@@ -73,7 +133,7 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
     // Write-pause recovery publishes these factory capabilities. The keyboard-layout
     // result belongs to the identity that the latest session, including recovery's
     // own fresh session, admitted; a changed identity clears it before a new read.
-    public DeviceCapabilities Capabilities => ExperimentalBladePort.WithKeyboardLayoutMetadata(
+    public DeviceCapabilities Capabilities => !modelSelected ? DeviceCapabilities.Unavailable() : ExperimentalBladePort.WithKeyboardLayoutMetadata(
         ExperimentalBladePort.WithLocalDimmingAdmission(
             ExperimentalBladePort.WithConfirmedExperimentalFanRange(
                 ExperimentalBladePort.WithStartupReadAdmission(
@@ -84,7 +144,12 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         model.ProductId == 0x02A0 ? keyboardLayoutMetadata.Value : null,
         model.ProductId == 0x02C5 ? keyboardLayoutMetadata.Value : null);
 
-    public DeviceCapabilities PotentialCapabilities => ExperimentalBladePort.CreateCapabilities(model, true);
+    public DeviceCapabilities PotentialCapabilities =>
+        modelSelected ? ExperimentalBladePort.CreateCapabilities(model, true) : DeviceCapabilities.Unavailable();
+
+    /// <summary>What each model that this host may still be could support. Never write admission.</summary>
+    internal IReadOnlyList<DeviceCapabilities> PossibleCapabilities =>
+        [.. (modelSelected ? [model] : hostModels).Select(candidate => ExperimentalBladePort.CreateCapabilities(candidate, true))];
 
     public IProductionLightingPortFactory CreateLightingFactory() => new ExperimentalLightingFactory(this);
 
@@ -97,7 +162,7 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
 
         public async Task<HidSessionResult<IProductionLightingPort>> OpenAsync(Func<bool> writeAllowed, CancellationToken token)
         {
-            if (!ExperimentalBladePort.SupportsExperimentalLighting(owner.model))
+            if (!owner.modelSelected || !ExperimentalBladePort.SupportsExperimentalLighting(owner.model))
             {
                 return new(null, HidSessionFailureKind.IdentityBlocked);
             }
@@ -115,7 +180,7 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         }
     }
 
-    public bool IsWritesPaused => policy.IsPaused;
+    public bool IsWritesPaused => modelSelected && policy.IsPaused;
 
     public async Task<ConfirmedDeviceState> ResumeWritesAsync(
         Func<ConfirmedDeviceState, bool> acceptObservedState,
@@ -125,7 +190,7 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         ArgumentNullException.ThrowIfNull(acceptObservedState);
         ArgumentNullException.ThrowIfNull(stillAuthorized);
         cancellationToken.ThrowIfCancellationRequested();
-        if (!policy.IsPaused || !stillAuthorized())
+        if (!IsWritesPaused || !stillAuthorized())
         {
             throw new CapabilityUnavailableException("Experimental writes are not paused or recovery is no longer authorized.");
         }
@@ -182,20 +247,21 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         }
     }
 
-    public DiagnosticExperimentalSupport GetDiagnostics() => policy.Snapshot();
+    public DiagnosticExperimentalSupport GetDiagnostics() =>
+        modelSelected ? policy.Snapshot() : DiagnosticExperimentalSupport.NotDetected;
 
     public static ExperimentalBladeFactory? CreateForCurrentHost(Func<PowerSource> capturePowerSource)
     {
         ArgumentNullException.ThrowIfNull(capturePowerSource);
-        ExperimentalBladeModel? model = ExperimentalBladeModels.FindCurrentHost();
-        if (model is null)
+        IReadOnlyList<ExperimentalBladeModel> models = ExperimentalBladeModels.FindCurrentHost();
+        if (models.Count == 0)
         {
             return null;
         }
         var registry = new WindowsRegistryValueSource();
         var native = new WindowsHidNative();
-        return new(model,
-            ExperimentalBladeModels.CreateIdentity(model, registry,
+        return new(models,
+            ExperimentalBladeModels.CreateIdentity(models[0], registry,
                 new RuntimeWindowsPlatformEvidenceSource(registry)), native,
             new WindowsHardwareAccessGuard(new RunningProcessSource(), new WindowsServiceSource()),
             new OverlappedFeatureOperation(native), capturePowerSource);
@@ -319,6 +385,10 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
         string? systemSku = hostEvidence.Sku;
 
         List<(OpenedCandidateHandle Handle, HidHandleIdentity Identity)> candidates = FindCandidates();
+        if (!modelSelected)
+        {
+            return new(null, HidSessionFailureKind.IdentityBlocked);
+        }
         ExperimentalBladePort? selected = null;
         HidHandleIdentity selectedIdentity = default;
         bool ambiguous = false;
@@ -471,7 +541,7 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
                 try
                 {
                     HidHandleIdentity descriptor = native.ReadIdentity(candidate);
-                    if (IsCandidateDescriptor(model, descriptor))
+                    if (hostModels.Any(candidateModel => IsCandidateDescriptor(candidateModel, descriptor)))
                     {
                         matches.Add((candidate, descriptor));
                         candidate = null;
@@ -482,15 +552,25 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
                     candidate?.Dispose();
                 }
             }
-            return matches;
+            if (SelectPresentModel(matches.Select(match => match.Identity.ProductId)))
+            {
+                return matches;
+            }
+            DisposeAll(matches);
+            return [];
         }
         catch
         {
-            foreach (var candidate in matches)
+            DisposeAll(matches);
+            throw;
+        }
+
+        static void DisposeAll(List<(OpenedCandidateHandle Handle, HidHandleIdentity Identity)> candidates)
+        {
+            foreach (var candidate in candidates)
             {
                 candidate.Handle.Dispose();
             }
-            throw;
         }
     }
 
