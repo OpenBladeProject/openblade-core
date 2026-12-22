@@ -201,9 +201,12 @@ pub(super) fn resolve_step<F: CheckpointFile>(
     if lock(recovery)?.step_doubt(fields) != Some(taken) {
         return Ok(false);
     }
+    #[cfg(openblade_function_row_brightness)]
     if fields.overlaps(Fields::BRIGHTNESS) {
         reopen_brightness(brightness, recovery, state, taken)?;
     }
+    #[cfg(not(openblade_function_row_brightness))]
+    let _ = brightness;
     Ok(lock(recovery)?.resolve_step(fields, state, taken))
 }
 
