@@ -1310,6 +1310,98 @@ warning, and a Static request in low power. The replays
 `the_managed_standby_request_row_replays`) match every status and text and
 assert the renderer deviation above.
 
+## RZ09-0528 host-rendered effects (slice K8a)
+
+`lighting_effects/rz09_0528.rs` and the files beside it port the keyboard
+effects managed renders for the RZ09-0528 (`1532:02C6`) as pure functions.
+Settings, the random seed, key pulses, session frames and the elapsed time go
+in; the 6x17 canvas and its six 55-byte payload rows come out. The reference is
+`Rz090528SynapseEffects.cs`, `Rz090528MatrixLighting.cs`,
+`Rz090528RegionalFrameProjection.cs` and `CreateEffect` in
+`Rz090528BrightnessLightingFactory.cs`.
+
+No Service or Agent build contains this code. Only a test build with
+`service-lighting-effects-v2` compiles the module, so there is no new feature,
+marker, manifest entry or CI lane, and no dead-code allowance.
+`only_tests_build_the_rz09_0528_renderers` fails when the module leaves its
+test gate or another source names it, and
+`the_host_rendered_effects_build_no_command` covers its files. The slice that
+adds this model's frame writer lifts the gate.
+
+### Requests
+
+`settings::request` refuses what managed refuses: settings that fail
+`is_well_formed`, an effect the model's contract row does not list, a Sequence
+for another keyboard, and Breathing or Reactive without parameters. Those last
+two are well formed, but `CreateEffect` has no case for them on this model; the
+RZ09-0581 accepts them. Off is a request without a renderer.
+
+### What is shared with the RZ09-0581
+
+The two models share what managed defines identically for both: interpolation
+between captured frames, color scaling, the random color pair, the Starlight
+timing, the pulse ages, the Ripple bands and the Sequence timeline. The layout,
+projection and oracle readers are shared too, and take each model's values as
+one argument. The RZ09-0581 vectors are unchanged and still pass.
+
+These belong to the RZ09-0528 and are never read from the other model:
+
+| Item | RZ09-0528 |
+| --- | --- |
+| Rounding | Half to even. The RZ09-0581 rounds half away from zero. |
+| Palette | 24 colors in the model's own order |
+| Spectrum | 34,034 ms, in six sectors |
+| Breathing | 7 s: a 2 s fade in, 1.5 s full, a 2 s fade out, 1.5 s black |
+| Reactive | 0.5, 1.5 or 2 s fade |
+| Tidal | 100 captured frames in 5 s |
+| Wave and Wheel | 25 captured frames in 1 s |
+| Fire | 171 captured frames in 8.55 s, faded in over the first 3.5 s |
+| Frame interval | 33.3333 ms for every animated effect; there is no 60 Hz choice |
+| Layout | `Blade16AmdKeyboardLightingLayout.json`, its six tables and its holes |
+| Right Alt | Canvas slot 91. Slot 94 has no key and takes no pulse. |
+| Frame | Six rows of `FF row 00 10` and 17 RGB colors, instead of one report |
+
+The layout and the three oracle fixtures are embedded byte for byte. Each must
+match its approved SHA-256 and every reviewed member, or its effects are
+unsupported.
+
+### Vectors
+
+`WindowsNativeRz090528LightingVectorTests` records
+`tests/data/rz09-0528-lighting-effect-vectors.json` from the managed classes.
+Set `OPENBLADE_REGENERATE_NATIVE_RZ09_0528_LIGHTING_VECTORS` to 1 to rewrite it.
+The native tests replay:
+
+- 67 requests, of which managed refuses 39;
+- 1,115 single frames with their delays, over every effect, color mode,
+  direction and duration: both sides of each period end and phase change, late
+  frames, uptimes up to the largest `TimeSpan`, two seeds, a pulse offered to
+  every slot, and session frames that light a hole. Each digest covers the
+  canvas and its rows in all six physical layouts;
+- 58 runs of 250 or 750 consecutive frames, one digest each;
+- managed's own fingerprint of all 256 layout bytes.
+
+In a release build the most expensive frame is Ripple with every key pulsed at
+once, at about 29 microseconds with its projection and rows. Every other effect
+takes about 2 microseconds or less. A frame allocates nothing.
+
+### Differences from managed
+
+- The seed is drawn only for random Breathing and random Tidal. Managed draws
+  one for every Breathing and Tidal effect.
+- An effect that holds its frame has no next delay. Managed returns an infinite
+  wait for Static, Ambient Awareness and Audio Meter, and null for a Sequence of
+  one frame or one that ended.
+- A refused pulse, session frame or negative time returns `false` or `None`
+  where managed throws. A pulse for slot 94 is refused, which managed's port
+  ignores before it reaches the effect.
+
+### Still to do
+
+The writer slice needs the row and latch commands, their transaction IDs, the
+frame deadlines, activation, brightness steps, restoration and the served mask,
+each from this model's managed port. Nothing here has run on a laptop.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
