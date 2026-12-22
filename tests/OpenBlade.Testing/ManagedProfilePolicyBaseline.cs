@@ -41,6 +41,7 @@ internal static class ManagedProfilePolicyBaseline
                     ? FanControlSettings.FromLegacy(fans)
                     : baseline.FanControl),
             Lighting = value.Lighting ?? baseline.Lighting,
+            CoolingPad = value.CoolingPad ?? baseline.CoolingPad,
             Display = display,
             LaptopBehavior = behavior,
         };

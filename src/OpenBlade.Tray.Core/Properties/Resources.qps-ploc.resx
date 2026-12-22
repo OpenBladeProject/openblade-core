@@ -2038,4 +2038,25 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="Couldn't download the update. Check your connection and try again." xml:space="preserve">
     <value>[!! Cóúldn't dównlóád thé úpdáté. Chéck ýóúr cónnéctíón ánd trý ágáín. ~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Cooling pad" xml:space="preserve">
+    <value>[!! Cóólíng pád ~~~~ !!]</value>
+  </data>
+  <data name="Fan: {0}{2}Lighting: {1}" xml:space="preserve">
+    <value>[!! Fán: {0}{2}Líghtíng: {1} ~~~~ !!]</value>
+  </data>
+  <data name="The active application profile sets the cooling pad." xml:space="preserve">
+    <value>[!! Thé áctívé ápplícátíón prófílé séts thé cóólíng pád. ~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The settings shown here are saved in this power profile." xml:space="preserve">
+    <value>[!! Thé séttíngs shówn héré áré sávéd ín thís pówér prófílé. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This power profile has its own settings. Changes on this page last until the profile changes." xml:space="preserve">
+    <value>[!! Thís pówér prófílé hás íts ówn séttíngs. Chángés ón thís págé lást úntíl thé prófílé chángés. ~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This power profile has its own settings. They apply while OpenBlade controls the pad." xml:space="preserve">
+    <value>[!! Thís pówér prófílé hás íts ówn séttíngs. Théý ápplý whílé OpenBlade cóntróls thé pád. ~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="This power profile uses the settings saved on this page." xml:space="preserve">
+    <value>[!! Thís pówér prófílé úsés thé séttíngs sávéd ón thís págé. ~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

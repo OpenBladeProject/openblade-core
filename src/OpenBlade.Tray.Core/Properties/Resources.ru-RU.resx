@@ -1928,4 +1928,25 @@
   <data name="Couldn't download the update. Check your connection and try again." xml:space="preserve">
     <value>Не удалось загрузить обновление. Проверьте подключение и повторите попытку.</value>
   </data>
+  <data name="Cooling pad" xml:space="preserve">
+    <value>Охлаждающая подставка</value>
+  </data>
+  <data name="Fan: {0}{2}Lighting: {1}" xml:space="preserve">
+    <value>Вентилятор: {0}{2}Подсветка: {1}</value>
+  </data>
+  <data name="The active application profile sets the cooling pad." xml:space="preserve">
+    <value>Параметры подставки заданы активным профилем приложения.</value>
+  </data>
+  <data name="The settings shown here are saved in this power profile." xml:space="preserve">
+    <value>Показанные здесь настройки сохранены в этом профиле питания.</value>
+  </data>
+  <data name="This power profile has its own settings. Changes on this page last until the profile changes." xml:space="preserve">
+    <value>У этого профиля питания свои настройки. Изменения на этой странице действуют до смены профиля.</value>
+  </data>
+  <data name="This power profile has its own settings. They apply while OpenBlade controls the pad." xml:space="preserve">
+    <value>У этого профиля питания свои настройки. Они действуют, пока OpenBlade управляет подставкой.</value>
+  </data>
+  <data name="This power profile uses the settings saved on this page." xml:space="preserve">
+    <value>Этот профиль питания использует настройки, сохранённые на этой странице.</value>
+  </data>
 </root>

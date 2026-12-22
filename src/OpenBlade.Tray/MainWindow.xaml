@@ -3305,6 +3305,18 @@
                                             </Grid>
                                         </Border>
                                     </Button>
+                                    <Button Style="{StaticResource ProfileNavigationButtonStyle}" Tag="CoolingPad" Visibility="{x:Bind ViewModel.ShowCoolingPadProfile, Mode=OneWay}"
+                                            Click="OnProfileSettingClick" AutomationProperties.Name="{x:Bind ProfileNavigationName(ProfileCoolingPadTitle1.Text, ProfileCoolingPadValue11.Content, ProfileCoolingPadValue12.Content, ProfileCoolingPadValue13.Content), Mode=OneWay}">
+                                        <Border Style="{StaticResource SettingsRowStyle}">
+                                            <Grid ColumnSpacing="16">
+                                                <Grid.ColumnDefinitions><ColumnDefinition Width="150" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /><ColumnDefinition Width="*" /></Grid.ColumnDefinitions>
+                                                <TextBlock x:Name="ProfileCoolingPadTitle1" Text="{CustomResource MainWindow_CoolingPadProfileComparisonTitle.Text}" Style="{StaticResource CardTitleStyle}" />
+                                                <ContentControl x:Name="ProfileCoolingPadValue11" Grid.Column="1" Content="{x:Bind ViewModel.PluggedInProfilePresentation.CoolingPad, Mode=OneWay}" ContentTemplate="{StaticResource ProfileValuePresentationTemplate}" HorizontalContentAlignment="Stretch" />
+                                                <ContentControl x:Name="ProfileCoolingPadValue12" Grid.Column="2" Content="{x:Bind ViewModel.UsbCProfilePresentation.CoolingPad, Mode=OneWay}" ContentTemplate="{StaticResource ProfileValuePresentationTemplate}" HorizontalContentAlignment="Stretch" />
+                                                <ContentControl x:Name="ProfileCoolingPadValue13" Grid.Column="3" Content="{x:Bind ViewModel.BatteryProfilePresentation.CoolingPad, Mode=OneWay}" ContentTemplate="{StaticResource ProfileValuePresentationTemplate}" HorizontalContentAlignment="Stretch" />
+                                            </Grid>
+                                        </Border>
+                                    </Button>
                                     <Button Style="{StaticResource ProfileNavigationButtonStyle}" Tag="Fans"
                                             Click="OnProfileSettingClick" AutomationProperties.Name="{x:Bind ProfileNavigationName(ProfileFansTitle1.Text, ProfileFansValue11.Content, ProfileFansValue12.Content, ProfileFansValue13.Content), Mode=OneWay}">
                                         <Border Style="{StaticResource SettingsLastRowStyle}">
@@ -3590,6 +3602,12 @@
                                             Click="OnProfileSettingClick" AutomationProperties.Name="{x:Bind ProfileNavigationName(ProfileGpuTuningTitle2.Text, ProfileGpuTuningValue21.Content), Mode=OneWay}">
                                         <Border Style="{StaticResource SettingsRowStyle}">
                                             <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock x:Name="ProfileGpuTuningTitle2" Text="{CustomResource MainWindow_TextBlockGPUTuning3.Text}" Style="{StaticResource CardTitleStyle}" /><ContentControl x:Name="ProfileGpuTuningValue21" Grid.Column="1" Content="{x:Bind ViewModel.SelectedProfilePresentation.GpuTuning, Mode=OneWay}" ContentTemplate="{StaticResource CompactProfileValuePresentationTemplate}" HorizontalContentAlignment="Stretch" /></Grid>
+                                        </Border>
+                                    </Button>
+                                    <Button Style="{StaticResource ProfileNavigationButtonStyle}" Tag="CoolingPad" Visibility="{x:Bind ViewModel.ShowCoolingPadProfile, Mode=OneWay}"
+                                            Click="OnProfileSettingClick" AutomationProperties.Name="{x:Bind ProfileNavigationName(ProfileCoolingPadTitle2.Text, ProfileCoolingPadValue21.Content), Mode=OneWay}">
+                                        <Border Style="{StaticResource SettingsRowStyle}">
+                                            <Grid ColumnSpacing="16"><Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions><TextBlock x:Name="ProfileCoolingPadTitle2" Text="{CustomResource MainWindow_CoolingPadProfileCompactTitle.Text}" Style="{StaticResource CardTitleStyle}" /><ContentControl x:Name="ProfileCoolingPadValue21" Grid.Column="1" Content="{x:Bind ViewModel.SelectedProfilePresentation.CoolingPad, Mode=OneWay}" ContentTemplate="{StaticResource CompactProfileValuePresentationTemplate}" HorizontalContentAlignment="Stretch" /></Grid>
                                         </Border>
                                     </Button>
                                     <Button Style="{StaticResource ProfileNavigationButtonStyle}" Tag="Fans"
@@ -4183,6 +4201,25 @@
                                         </Grid>
                                     </Border>
                                 </StackPanel>
+                            </Border>
+
+                            <TextBlock x:Name="CoolingPadProfileSection" Text="{CustomResource MainWindow_CoolingPadProfileSectionText.Text}" Style="{StaticResource SectionHeaderStyle}" />
+                            <Border Style="{StaticResource SettingsGroupStyle}">
+                                <Border x:Name="CoolingPadProfileRow" Style="{StaticResource SettingsLastRowStyle}">
+                                    <Grid ColumnSpacing="20">
+                                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="2" VerticalAlignment="Center">
+                                            <TextBlock x:Name="CoolingPadProfileTitle" Text="{CustomResource MainWindow_CoolingPadProfileTitleText.Text}" Style="{StaticResource CardTitleStyle}" TextWrapping="Wrap" />
+                                            <TextBlock Text="{x:Bind ViewModel.ActiveCoolingPadProfileStatus, Mode=OneWay}" Style="{StaticResource SecondaryTextStyle}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+                                        </StackPanel>
+                                        <StackPanel Grid.Column="1" Spacing="8" MaxWidth="220" VerticalAlignment="Center">
+                                            <Button x:Name="CoolingPadProfileSave" HorizontalAlignment="Stretch" Content="{x:Bind ViewModel.SaveToActiveProfileLabel, Mode=OneWay}" Style="{StaticResource AppCommandButtonStyle}"
+                                                    Command="{x:Bind ViewModel.SaveCoolingPadProfileCommand}" />
+                                            <Button x:Name="CoolingPadProfileClear" HorizontalAlignment="Stretch" Content="{CustomResource MainWindow_CoolingPadProfileClearText.Content}" Style="{StaticResource AppCommandButtonStyle}"
+                                                    Command="{x:Bind ViewModel.ClearCoolingPadProfileCommand}" Visibility="{x:Bind ViewModel.HasActiveCoolingPadProfile, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Border>
                             </Border>
                         </StackPanel>
 

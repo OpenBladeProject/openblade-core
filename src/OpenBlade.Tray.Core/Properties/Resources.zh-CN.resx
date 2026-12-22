@@ -1928,4 +1928,25 @@
   <data name="Couldn't download the update. Check your connection and try again." xml:space="preserve">
     <value>无法下载更新。请检查连接，然后重试。</value>
   </data>
+  <data name="Cooling pad" xml:space="preserve">
+    <value>散热底座</value>
+  </data>
+  <data name="Fan: {0}{2}Lighting: {1}" xml:space="preserve">
+    <value>风扇：{0}{2}灯光：{1}</value>
+  </data>
+  <data name="The active application profile sets the cooling pad." xml:space="preserve">
+    <value>散热底座当前使用应用配置中的设置。</value>
+  </data>
+  <data name="The settings shown here are saved in this power profile." xml:space="preserve">
+    <value>当前显示的设置已保存到此电源配置。</value>
+  </data>
+  <data name="This power profile has its own settings. Changes on this page last until the profile changes." xml:space="preserve">
+    <value>此电源配置有单独的设置。本页所做的更改在切换配置前有效。</value>
+  </data>
+  <data name="This power profile has its own settings. They apply while OpenBlade controls the pad." xml:space="preserve">
+    <value>此电源配置有单独的设置，在 OpenBlade 控制散热底座时生效。</value>
+  </data>
+  <data name="This power profile uses the settings saved on this page." xml:space="preserve">
+    <value>此电源配置使用本页保存的设置。</value>
+  </data>
 </root>

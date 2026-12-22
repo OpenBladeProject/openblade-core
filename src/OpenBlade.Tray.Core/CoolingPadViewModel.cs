@@ -113,6 +113,10 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
     public bool IsBusy => busy;
     /// <summary>A user change or release is in flight; background reads do not show progress.</summary>
     public bool IsApplying => applying;
+    /// <summary>A change on the page has not reached the service yet, or is still being tried.</summary>
+    public bool HasPendingChange => changePending || applying || applyPending || retryPending;
+    /// <summary>The settings OpenBlade runs on the pad, or null while it does not control it.</summary>
+    public CoolingPadSettings? RunningSettings => status.Active ? status.Requested : null;
     public bool ShowRelease => !NeedsCheck;
     /// <summary>A change may have reached the pad unconfirmed; writes wait for a confirmed read.</summary>
     public bool NeedsCheck => uncertainSubmission || status.WritesPaused;
@@ -283,7 +287,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
         else if (editorInitialized && confirmedPresent && !applying && !changePending
             && (showModes != editorShowsModes || snapshot.LightingKept != editorKeepsLighting
                 || recovering != (editorRecoverySaved is not null)
-                || !SameSettings(editorSource, snapshot.Requested)))
+                || editorSource != snapshot.Requested))
         {
             // Another client, a restarted service or an install changed what the service
             // runs. Show that request; a local change still waiting to apply wins.
@@ -328,10 +332,6 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
         finally { suppressApply = false; }
     }
 
-    private static bool SameSettings(CoolingPadSettings? shown, CoolingPadSettings requested) =>
-        shown is not null
-        && shown with { CpuCurve = requested.CpuCurve, GpuCurve = requested.GpuCurve } == requested
-        && shown.CpuCurve.SequenceEqual(requested.CpuCurve) && shown.GpuCurve.SequenceEqual(requested.GpuCurve);
 
     private void ScheduleApply()
     {
@@ -339,6 +339,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
         // A new user change starts its own retry allowance.
         refusedRetries = 0;
         changePending = true;
+        Notify(nameof(HasPendingChange));
         long ticket = ++applyTicket;
         _ = ApplyAfterDelayAsync(ticket, applyDelay, retry: false);
     }
@@ -399,6 +400,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
                 feedback = null;
                 NotifyState();
             }
+            else { Notify(nameof(HasPendingChange)); }
             return;
         }
         if (release)
@@ -416,8 +418,9 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
             feedback = TrayText.Get("Check the cooling-pad settings and try again.");
             NotifyState(); return;
         }
-        if (apply && settings!.FanMode == CoolingPadFanMode.Keep && settings.LightingMode == CoolingPadLightingMode.Keep)
+        if (apply && !settings!.ManagesPad)
         {
+            Notify(nameof(HasPendingChange));
             return;
         }
         busy = true;
@@ -606,7 +609,7 @@ public sealed class CoolingPadViewModel : INotifyPropertyChanged, IAsyncDisposab
     private void Notify([CallerMemberName] string? name = null) => PropertyChanged?.Invoke(this, new PropertyChangedEventArgs(name));
     private void NotifyState()
     {
-        foreach (string name in new[] { nameof(IsVisible), nameof(CanEdit), nameof(CanApply), nameof(CanRelease), nameof(CanRefresh), nameof(IsBusy), nameof(IsApplying), nameof(NeedsCheck), nameof(ShowRelease), nameof(StatusText), nameof(ConfiguredTargetText), nameof(ConfiguredLightingText) })
+        foreach (string name in new[] { nameof(IsVisible), nameof(CanEdit), nameof(CanApply), nameof(CanRelease), nameof(CanRefresh), nameof(IsBusy), nameof(IsApplying), nameof(HasPendingChange), nameof(NeedsCheck), nameof(ShowRelease), nameof(StatusText), nameof(ConfiguredTargetText), nameof(ConfiguredLightingText) })
         {
             Notify(name);
         }
