@@ -101,7 +101,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
     // A service that still names the store has no usable Agent.
     private static void RequireServiceOutside(string root, string? service)
     {
-        if (service?.Contains(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
+        if (WindowsNativeEpochFiles.RunsFromStore(root, service))
         { throw new IOException("The OpenBlade service is configured for a native installation that is not selected."); }
     }
 

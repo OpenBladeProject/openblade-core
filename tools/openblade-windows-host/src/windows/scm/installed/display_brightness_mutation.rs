@@ -29,6 +29,8 @@ use super::*;
 
 #[path = "display_brightness_hid.rs"]
 pub(in super::super) mod hid;
+#[path = "display_brightness_stack.rs"]
+mod stack;
 #[cfg(not(test))]
 #[path = "display_brightness_hid_windows.rs"]
 mod windows;
@@ -42,8 +44,9 @@ use hid::{Held, Lane, Usage};
 pub(in super::super) const SHUTDOWN_BUDGET: std::time::Duration =
     std::time::Duration::from_millis(300);
 
-/// The one model whose stack the lane resolves.
-pub(in super::super) const MODEL: &str = "RZ09-0581";
+/// The driver stack of the one model the Service serves, chosen here only: the
+/// lane's transport and the published availability take it from this.
+const STACK: &stack::Stack = &stack::RZ09_0581;
 
 /// Native only: why a request still waiting when a cleanup boundary started
 /// stopped waiting. A press it may have submitted stays held, and the
@@ -95,7 +98,7 @@ fn production_lane(log: Arc<hid::Log>) -> Option<Arc<Lane>> {
     LANE.get_or_init(|| {
         let device = log.clone();
         Lane::spawn(log, move || {
-            hid::Transport::new(windows::Windows::new(device.clone()))
+            hid::Transport::new(windows::Windows::new(STACK, device.clone()))
         })
         .ok()
         .map(Arc::new)
@@ -128,7 +131,7 @@ pub(in super::super) fn production_log(
 /// other stack), and Unknown while the host is unidentified.
 pub(in super::super) fn availability(model: Option<Option<&str>>, lane: Option<&Lane>) -> u8 {
     match model {
-        Some(Some(model)) if model == MODEL => {
+        Some(Some(model)) if model == STACK.model() => {
             lane.map_or(hid::AVAILABILITY_UNKNOWN, Lane::availability)
         }
         Some(_) => hid::AVAILABILITY_UNAVAILABLE,

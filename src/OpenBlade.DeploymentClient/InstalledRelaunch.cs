@@ -80,10 +80,14 @@ internal sealed class WindowsClientIntegritySource : IClientIntegritySource
         out int returnLength);
 }
 
+// NativeSessionAgentExecutable is the selected native installation's Agent, which
+// the installed Tray starts instead of the one beside it. The client only
+// observes and signals it.
 internal sealed record InstalledPayloadPaths(
     string InstallDirectory,
     string SessionAgentExecutable,
-    string TrayExecutable);
+    string TrayExecutable,
+    string? NativeSessionAgentExecutable = null);
 
 internal static class InstalledPayloadPathPolicy
 {
@@ -325,7 +329,8 @@ internal sealed record InstalledProcessInventory(
     bool IsUnambiguous,
     int SessionAgentCount,
     int TrayCount,
-    int SessionAgentHelperCount = 0)
+    int SessionAgentHelperCount = 0,
+    string? SessionAgentExecutable = null)
 {
     internal bool IsEmpty => IsUnambiguous
         && SessionAgentCount == 0
@@ -409,7 +414,8 @@ internal static class InstalledShutdownEndpointPolicy
 {
     internal static InstalledShutdownEndpoints? Create(
         InstalledPayloadPaths paths,
-        InstalledProcessShape shape)
+        InstalledProcessShape shape,
+        string? runningAgent = null)
     {
         ArgumentNullException.ThrowIfNull(paths);
         InstalledPayloadPaths? expected = InstalledPayloadPathPolicy.GetExpectedPaths();
@@ -418,16 +424,21 @@ internal static class InstalledShutdownEndpointPolicy
             return null;
         }
 
+        string agent = runningAgent ?? expected.SessionAgentExecutable;
+        if (!string.Equals(agent, expected.SessionAgentExecutable, StringComparison.OrdinalIgnoreCase)
+            && !string.Equals(agent, paths.NativeSessionAgentExecutable, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
         return shape switch
         {
             InstalledProcessShape.None => new(null, null),
             InstalledProcessShape.SessionAgentOnly => new(
-                SessionAgentShutdownEndpoint.ForExecutablePath(
-                    expected.SessionAgentExecutable),
+                SessionAgentShutdownEndpoint.ForExecutablePath(agent),
                 null),
             InstalledProcessShape.SessionAgentAndTray => new(
-                SessionAgentShutdownEndpoint.ForExecutablePath(
-                    expected.SessionAgentExecutable),
+                SessionAgentShutdownEndpoint.ForExecutablePath(agent),
                 TrayShutdownEndpoint.ForExecutablePath(expected.TrayExecutable)),
             _ => null,
         };
@@ -480,9 +491,15 @@ internal sealed class WindowsInstalledProcessShutdown(
         InstalledProcessShape shape,
         CancellationToken cancellationToken)
     {
+        // With a native selection the running Agent can be either one, and only
+        // the running one has a shutdown event.
+        string? runningAgent = paths.NativeSessionAgentExecutable is null
+            ? null
+            : inventory.Inspect(paths).SessionAgentExecutable;
         InstalledShutdownEndpoints? endpoints = InstalledShutdownEndpointPolicy.Create(
             paths,
-            shape);
+            shape,
+            runningAgent);
         if (endpoints is null || shape == InstalledProcessShape.None)
         {
             return false;

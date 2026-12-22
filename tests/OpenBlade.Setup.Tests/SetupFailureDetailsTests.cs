@@ -51,14 +51,28 @@ public sealed class SetupFailureDetailsTests
         Assert.DoesNotContain("rollback", failure.Arguments[2], StringComparison.Ordinal);
     }
 
-    [Fact]
-    public void RestoredPreviousVersion_SaysSoOnceWithItsReason()
+    [Theory]
+    [InlineData(true, "")]
+    [InlineData(false, " and left stopped, as it was before")]
+    public void RestoredPreviousVersion_SaysSoOnceWithItsReason(bool running, string state)
     {
         SetupProgressEvent failure = SetupFailureDetails.Create(
             SetupProgressEvent.Create(SetupProgressCode.CopyFile, "payload.dll"),
-            new SetupPreviousVersionRestoredException(new IOException("File locked")));
+            new SetupPreviousVersionRestoredException(new IOException("File locked"), running));
 
-        Assert.Equal("Setup did not finish. The previous version of OpenBlade was restored. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal($"Setup did not finish. The previous version of OpenBlade was restored{state}. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal("", failure.Arguments[3]);
+    }
+
+    [Fact]
+    public void ClosedNativeRecords_KeepTheWholeNextStep()
+    {
+        var closed = new SetupNativeRecordsClosedException();
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.StopServiceForReplacement), closed);
+
+        Assert.Equal(closed.Message, failure.Arguments[2]);
+        Assert.EndsWith("Run the previous version's installer, then run this installer again.", failure.Arguments[2], StringComparison.Ordinal);
         Assert.Equal("", failure.Arguments[3]);
     }
 

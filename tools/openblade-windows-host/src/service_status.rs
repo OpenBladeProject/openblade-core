@@ -79,6 +79,12 @@ pub(crate) use fn_input_reset::driver_row_vectors;
     )
 ))]
 pub(crate) use fn_input_reset::{Step as FnInputResetStep, fn_input_reset_vectors};
+#[cfg(any(
+    feature = "agent-dynamic-lighting-v1",
+    feature = "service-dynamic-lighting-v1"
+))]
+#[path = "service_status/dynamic_lighting.rs"]
+mod dynamic_lighting;
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;
@@ -91,6 +97,8 @@ mod special_keys;
 #[cfg(feature = "agent-thx-audio-v1")]
 #[path = "service_status/thx_audio.rs"]
 mod thx_audio;
+#[cfg(feature = "agent-dynamic-lighting-v1")]
+pub(crate) use dynamic_lighting::DynamicLightingFields;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_ops::AMBIENT_HOLES;
 #[cfg(feature = "agent-lighting-reactive-v1")]
@@ -2565,10 +2573,12 @@ impl Snapshot {
     /// `ServiceReactiveLightingLoop` classifies the input device from this
     /// field, and only while `deviceVerified`; an unverified status has none.
     #[cfg(any(
+        feature = "agent-dynamic-lighting-v1",
         feature = "agent-function-row-v1",
         feature = "agent-lighting-reactive-v1",
         feature = "agent-performance-shortcut-v1",
         feature = "agent-special-keys-v1",
+        feature = "service-dynamic-lighting-v1",
         feature = "service-thermal-convergence-v1"
     ))]
     pub(crate) fn verified_model_number(&self) -> Option<&str> {
