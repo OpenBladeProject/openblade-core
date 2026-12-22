@@ -468,8 +468,8 @@ and the port refuses any query the table doesn't list for the model:
 
 The service reads them at the end of an observation, once per verified device and
 once after resume. An unexpected reply makes that value unknown. After a failed
-or incomplete read, known values stay and only missing ones are filled in while
-the service tries again, up to three attempts in separate observations. If the
+or incomplete read, values it didn't read stay as they were while the service
+tries again, up to three attempts in separate observations. If the
 last attempt is still incomplete, every value it didn't read becomes unknown.
 None of this pauses writes.
 

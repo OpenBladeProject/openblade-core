@@ -208,15 +208,23 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         using WindowsVerifiedBladeDeviceProvider provider = DisplayModeProvider(io, 0x02C7);
         Assert.True(provider.TryGetVerifiedDevice(out IBladeDevice device));
         using var budget = new CancellationTokenSource();
+        var sinceCancel = new System.Diagnostics.Stopwatch();
         bool CancelOnceSilent()
         {
-            if (io.Commands.Contains((0x0D, 0x89))) { budget.CancelAfter(TimeSpan.FromMilliseconds(100)); }
+            if (io.Commands.Contains((0x0D, 0x89)))
+            {
+                budget.CancelAfter(TimeSpan.FromMilliseconds(100));
+                sinceCancel.Start();
+            }
             return true;
         }
 
         (DisplayModeReadout readout, var commands) = await ReadDisplayModesAsync(
             device, io, CancelOnceSilent, budget.Token);
+        TimeSpan waited = sinceCancel.Elapsed;
 
+        // Without the token, the exchange would last its own three seconds.
+        Assert.InRange(waited, TimeSpan.Zero, TimeSpan.FromSeconds(2.5));
         Assert.Equal(new DisplayModeReadout(
             new GpuModeReadout(FirmwareGpuMode.AdvancedOptimus, ChangesInNvidiaControlPanel: false), null, false), readout);
         Assert.Equal((0x0D, 0x8A), commands[^1]);

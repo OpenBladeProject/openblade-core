@@ -68,13 +68,13 @@ public sealed partial class ServiceControlRuntime
         {
             displayModeReadAttempts = MaximumDisplayModeReadAttempts;
         }
-        // While attempts remain, a known value stays and only a missing one is filled in.
+        // A fresh value always wins. While attempts remain, a value this one missed stays.
         bool settled = displayModeReadAttempts >= MaximumDisplayModeReadAttempts;
         ServiceStatusSnapshot latest = GetStatus();
         PublishIfChanged(latest with
         {
-            GpuMode = settled ? readout.GpuMode : latest.GpuMode ?? readout.GpuMode,
-            NativePanelMode = settled ? readout.NativePanelMode : latest.NativePanelMode ?? readout.NativePanelMode,
+            GpuMode = readout.GpuMode ?? (settled ? null : latest.GpuMode),
+            NativePanelMode = readout.NativePanelMode ?? (settled ? null : latest.NativePanelMode),
             // The read itself may have confirmed the panel that admits this row.
             Capabilities = latest.Capabilities is { } capabilities && readout.NativePanelMode is not null
                 ? capabilities with { NativePanelModeAccess = DeviceFeatureAccess.ReadOnly }

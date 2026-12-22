@@ -94,21 +94,21 @@ public sealed partial class ServiceControlRuntimeTests
     }
 
     [Fact]
-    public async Task DisplayModes_FailedReadAfterResumeKeepsTheKnownValuesUntilARetrySucceeds()
+    public async Task DisplayModes_IncompleteReadAfterResumeReplacesOnlyWhatItRead()
     {
         TestContext context = CreateDisplayModeContext();
         using ServiceControlRuntime runtime = context.Runtime;
         await runtime.ObserveAsync(CancellationToken.None);
         await runtime.BeginResumeValidationAsync(CancellationToken.None);
-        // An incomplete read must not replace a known value either.
         var changed = new GpuModeReadout(FirmwareGpuMode.DedicatedGpuOnly, ChangesInNvidiaControlPanel: false);
         context.Device.DisplayModes = new(changed, null, Complete: false);
 
-        while (context.Device.DisplayModeReadCalls < 3)
+        for (int pass = 0; pass < 10 && context.Device.DisplayModeReadCalls < 3; pass++)
         {
             await runtime.ObserveAsync(CancellationToken.None);
         }
-        Assert.Equal(FirstDisplayModes.GpuMode, runtime.GetStatus().GpuMode);
+        Assert.Equal(3, context.Device.DisplayModeReadCalls);
+        Assert.Equal(changed, runtime.GetStatus().GpuMode);
         Assert.Equal(FirstDisplayModes.NativePanelMode, runtime.GetStatus().NativePanelMode);
 
         context.Device.DisplayModes = new(changed, null, Complete: true);
@@ -128,14 +128,41 @@ public sealed partial class ServiceControlRuntimeTests
         await runtime.BeginResumeValidationAsync(CancellationToken.None);
         context.Device.DisplayModeFailure = new IOException("HID timeout");
 
-        while (context.Device.DisplayModeReadCalls < 4)
+        for (int pass = 0; pass < 10 && context.Device.DisplayModeReadCalls < 4; pass++)
         {
             Assert.Equal(FirstDisplayModes.GpuMode, runtime.GetStatus().GpuMode);
             await runtime.ObserveAsync(CancellationToken.None);
         }
 
+        Assert.Equal(4, context.Device.DisplayModeReadCalls);
         Assert.Null(runtime.GetStatus().GpuMode);
         Assert.Null(runtime.GetStatus().NativePanelMode);
+    }
+
+    [Fact]
+    public async Task DisplayModes_AreReadAgainWhenALostDeviceReturns()
+    {
+        TestContext context = CreateDisplayModeContext();
+        using ServiceControlRuntime runtime = context.Runtime;
+        await runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(FirstDisplayModes.GpuMode, runtime.GetStatus().GpuMode);
+
+        context.Provider.Available = false;
+        // One or two misses do not count as a lost device.
+        for (int pass = 0; pass < 3; pass++)
+        {
+            await runtime.ObserveAsync(CancellationToken.None);
+        }
+        Assert.False(runtime.GetStatus().DeviceVerified);
+        Assert.Null(runtime.GetStatus().GpuMode);
+
+        context.Provider.Available = true;
+        for (int pass = 0; pass < 4; pass++)
+        {
+            await runtime.ObserveAsync(CancellationToken.None);
+        }
+        Assert.Equal(2, context.Device.DisplayModeReadCalls);
+        Assert.Equal(FirstDisplayModes.GpuMode, runtime.GetStatus().GpuMode);
     }
 
     [Fact]
