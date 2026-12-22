@@ -20,7 +20,7 @@ Agent's image.
 | Pipe `OpenBlade.Session.Display.v1.<sign-in>.Battery.v1` | Singleton, taken last | In the lease |
 | Event `Local\OpenBlade.SessionAgent.Shutdown.<image>` | Created, or opened when it exists | In the lease, only if it is new |
 | Mutexes `Local\OpenBlade.SnapTap.<backend>.<session>.<user>` and `Local\OpenBlade.SnapTapPair.<session>.<user>` | Taken by the SnapTap helper | Taken by the SnapTap roles |
-| Mutex `Local\OpenBlade.KeyboardDriver.HookMutation` | Held while driver hooks change | The same, by its driver helper |
+| Mutex `Local\OpenBlade.KeyboardDriver.HookMutation` | Held while driver hooks change | Held while driver hooks change |
 | Trace log mutexes, SnapTap and THX helper pipes and events | Named after a file or the parent process, so they exclude nobody | Not taken |
 
 Before this lease a native Agent took the stop event and only the pipes of the
