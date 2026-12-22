@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::prelude::rust_2024::*;
-use std::{collections::HashSet, fmt, format, io, vec};
+use std::{collections::HashSet, fmt, format, io};
 fn invalid(message: &'static str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, message)
 }
@@ -333,13 +333,11 @@ fn rows_from(
             v.validate()?;
         }
         if let Some(battery) = &entry.battery {
-            let raw: Value = serde_json::from_slice(line).map_err(|_| deny())?;
-            crate::fan_history::validate_numbers(&raw["battery"])?;
+            crate::fan_history::validate_numbers(&shape["battery"])?;
             battery.validate()?;
         }
         if let Some(fan) = &entry.fan {
-            let raw: Value = serde_json::from_slice(line).map_err(|_| deny())?;
-            crate::fan_history::validate_raw(&raw["fan"])?;
+            crate::fan_history::validate_raw(&shape["fan"])?;
             fan.validate()?;
         }
         if !is_guid(&entry.request)
@@ -664,105 +662,130 @@ fn exact_once(b: &impl Backend, n: &str, v: &[u8]) -> io::Result<()> {
         None => b.once(n, v),
     }
 }
+/// The sealed segments of a history, every one of them authenticated: the head
+/// an active journal must name and the row its tail must follow. It is a
+/// function of the sealed bytes alone, so it holds exactly as long as they are
+/// known not to have changed. No checkpoint replaces original evidence or
+/// original owner/producer joins: only `authenticate`, and sealing one more
+/// authenticated tail (`recover`, `reserve`), make one.
+pub struct Sealed {
+    sequence: u64,
+    head: String,
+    last: Option<Entry>,
+}
+impl Sealed {
+    /// Reads every segment up to `sequence` with its checkpoint and roll,
+    /// one segment at a time, and joins each of their rows.
+    pub fn authenticate(
+        b: &impl Backend,
+        sequence: u64,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let mut sealed = Self {
+            sequence: 0,
+            head: "0".repeat(64),
+            last: None,
+        };
+        for seq in 1..=sequence {
+            let checkpoint = required(b, &name("checkpoint", seq), 2048)?;
+            let segment = required(b, &name("segment", seq), SEGMENT)?;
+            let next = sealed.then(&checkpoint, &segment, &mut join)?;
+            if required(b, &name("roll", seq), 2048)? != sealed.roll(&next, &segment) {
+                return Err(deny());
+            }
+            sealed = next;
+        }
+        Ok(sealed)
+    }
+    pub fn sequence(&self) -> u64 {
+        self.sequence
+    }
+    /// Refuses a `view` whose envelope does not name exactly these segments.
+    pub fn precedes(&self, view: &View) -> io::Result<()> {
+        if view.sequence != self.sequence || view.head != self.head {
+            return Err(deny());
+        }
+        Ok(())
+    }
+    /// Validates the complete rows of `tail` as the ones after these segments.
+    pub fn continues(
+        &self,
+        tail: &[u8],
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        rows_from(tail, self.last.clone(), join).map(drop)
+    }
+    /// The physical active journal that holds `tail` after these segments.
+    pub fn active(&self, tail: &[u8]) -> Vec<u8> {
+        if self.sequence == 0 {
+            tail.to_vec()
+        } else {
+            envelope(self.sequence, &self.head, tail)
+        }
+    }
+    /// These segments and `segment`, which `checkpoint` must describe. A
+    /// segment ends settled, with no owned fan.
+    fn then(
+        &self,
+        checkpoint: &[u8],
+        segment: &[u8],
+        join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Self> {
+        let cp = Checkpoint::parse(checkpoint)?;
+        let (records, last, owners) = rows_from(segment, self.last.clone(), join)?;
+        if self.sequence.checked_add(1) != Some(cp.sequence)
+            || cp.previous != self.head
+            || cp.segment != digest(segment)
+            || cp.length != segment.len() as u64
+            || cp.records != records
+            || owners.fan.is_some()
+            || last.as_ref().is_none_or(|e| !settled(e.progress))
+        {
+            return Err(deny());
+        }
+        Ok(Self {
+            sequence: cp.sequence,
+            head: digest(checkpoint),
+            last,
+        })
+    }
+    /// The one roll record that takes the active journal from `segment` after
+    /// these segments to an empty tail after `next`.
+    fn roll(&self, next: &Self, segment: &[u8]) -> Vec<u8> {
+        lines(
+            "OpenBlade.ThermalRoll.v1",
+            &[
+                digest(&self.active(segment)),
+                digest(&next.active(&[])),
+                next.head.clone(),
+                CONTRACT.into(),
+            ],
+        )
+    }
+}
 /// A roll record is metadata intent, NEVER a firmware submission pending row.
 /// Recovery only finishes its exact old settled tail; partial bytes remain fenced.
+/// `sealed` precedes `view`; the pair returned describes the history after it.
 pub fn recover(
     b: &impl Backend,
-    mut view: View,
-    mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-) -> io::Result<View> {
-    let next = view.sequence.checked_add(1).ok_or_else(deny)?;
-    if let Some(intent) = b.read(&name("roll", next), 2048)? {
-        let f = parse(&intent, "OpenBlade.ThermalRoll.v1", 4)?;
-        let cp = Checkpoint::parse(&required(b, &name("checkpoint", next), 2048)?)?;
-        let segment = required(b, &name("segment", next), SEGMENT)?;
-        let (n, last) = rows(&segment, &mut join)?;
-        let new = envelope(next, &digest(&cp.bytes()), &[]);
-        let old = if view.sequence == 0 {
-            segment.clone()
-        } else {
-            envelope(view.sequence, &view.head, &segment)
-        };
-        if cp.sequence != next
-            || cp.previous != view.head
-            || cp.segment != digest(&segment)
-            || cp.length != segment.len() as u64
-            || cp.records != n
-            || !handback_complete(&segment)?
-            || last.as_ref().is_none_or(|e| !settled(e.progress))
-            || f != [
-                digest(&old),
-                digest(&new),
-                digest(&cp.bytes()),
-                CONTRACT.into(),
-            ]
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-            || view.physical.as_deref() != Some(&old)
-        {
-            return Err(deny());
-        }
-        b.publish_active(Some(&old), &new)?;
-        view = active(Some(new))?;
-    }
-    Ok(view)
-}
-/// Streaming full-history authentication: one segment + descriptor + last row.
-/// No checkpoint replaces original evidence or original owner/producer joins.
-pub fn inspect(
-    b: &impl Backend,
-    view: &View,
+    view: View,
+    sealed: Sealed,
     join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    inspect_prefix(b, view, join)?;
-    b.namespace(view.sequence)
-}
-pub fn inspect_prefix(
-    b: &impl Backend,
-    view: &View,
-    mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-) -> io::Result<()> {
-    let mut previous = "0".repeat(64);
-    let mut prior = None;
-    for seq in 1..=view.sequence {
-        let bytes = required(b, &name("checkpoint", seq), 2048)?;
-        let cp = Checkpoint::parse(&bytes)?;
-        let segment = required(b, &name("segment", seq), SEGMENT)?;
-        let (n, last, _) = rows_from(&segment, prior.take(), &mut join)?;
-        if cp.sequence != seq
-            || cp.previous != previous
-            || cp.segment != digest(&segment)
-            || cp.length != segment.len() as u64
-            || cp.records != n
-            || !handback_complete(&segment)?
-            || last.as_ref().is_none_or(|e| !settled(e.progress))
-        {
-            return Err(deny());
-        }
-        let intent = required(b, &name("roll", seq), 2048)?;
-        let f = parse(&intent, "OpenBlade.ThermalRoll.v1", 4)?;
-        let old = if seq == 1 {
-            segment.clone()
-        } else {
-            envelope(seq - 1, &previous, &segment)
-        };
-        let new = envelope(seq, &digest(&bytes), &[]);
-        if f != [digest(&old), digest(&new), digest(&bytes), CONTRACT.into()]
-            .iter()
-            .map(String::as_str)
-            .collect::<Vec<_>>()
-        {
-            return Err(deny());
-        }
-        prior = last;
-        previous = digest(&bytes);
-    }
-    if view.head != previous {
+) -> io::Result<(View, Sealed)> {
+    let seq = sealed.sequence.checked_add(1).ok_or_else(deny)?;
+    let Some(roll) = b.read(&name("roll", seq), 2048)? else {
+        return Ok((view, sealed));
+    };
+    let checkpoint = required(b, &name("checkpoint", seq), 2048)?;
+    let segment = required(b, &name("segment", seq), SEGMENT)?;
+    let next = sealed.then(&checkpoint, &segment, join)?;
+    let old = sealed.active(&segment);
+    if roll != sealed.roll(&next, &segment) || view.physical.as_deref() != Some(&old) {
         return Err(deny());
     }
-    rows_from(&view.tail, prior, &mut join)?;
-    Ok(())
+    let new = next.active(&[]);
+    b.publish_active(Some(&old), &new)?;
+    Ok((active(Some(new))?, next))
 }
 pub fn validate_prepared_retirement(expected: &[u8], bytes: &[u8], owner: &str) -> io::Result<()> {
     let (n, last) = rows(expected, |_, _| Ok(()))?;
@@ -834,58 +857,52 @@ pub fn known_capacity_refusal(e: &io::Error) -> bool {
     e.get_ref()
         .is_some_and(|e| e.is::<PrepublicationCapacity>())
 }
+/// Makes room for `needed` more bytes of rows after the tail of `view`, which
+/// `sealed` precedes. `None` when they already fit: nothing was written.
+/// Otherwise the settled tail is sealed as the next segment, and the segments
+/// returned are derived from the exact bytes that were published and read back.
 pub fn reserve(
     b: &impl Backend,
-    expected: Option<&[u8]>,
+    view: &View,
+    sealed: &Sealed,
     needed: usize,
-    mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
-) -> io::Result<Vec<u8>> {
+    join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+) -> io::Result<Option<Sealed>> {
     if needed > SEGMENT {
         return Err(capacity_refusal());
     }
-    let view = active(b.read(ACTIVE, SEGMENT + 2048)?)?;
-    inspect(b, &view, &mut join)?;
-    if view.tail.as_slice() != expected.unwrap_or_default() {
-        return Err(deny());
-    }
     if view.tail.len().checked_add(needed).ok_or_else(deny)? <= SEGMENT {
-        return Ok(view.tail);
+        return Ok(None);
     }
-    let (records, last) = rows(&view.tail, &mut join)?;
-    if !handback_complete(&view.tail)? {
+    let (records, last, owners) = rows_from(&view.tail, sealed.last.clone(), join)?;
+    if owners.fan.is_some() {
         return Err(capacity_refusal());
     }
-    if last.as_ref().is_none_or(|e| !settled(e.progress)) || !handback_complete(&view.tail)? {
+    if last.as_ref().is_none_or(|e| !settled(e.progress)) {
         return Err(deny());
     }
-    let seq = view.sequence.checked_add(1).ok_or_else(deny)?;
-    let cp = Checkpoint {
+    let seq = sealed.sequence.checked_add(1).ok_or_else(deny)?;
+    let checkpoint = Checkpoint {
         sequence: seq,
-        previous: view.head,
+        previous: sealed.head.clone(),
         segment: digest(&view.tail),
         length: view.tail.len() as u64,
         records,
+    }
+    .bytes();
+    let next = Sealed {
+        sequence: seq,
+        head: digest(&checkpoint),
+        last,
     };
-    let next = envelope(seq, &digest(&cp.bytes()), &[]);
-    let intent = lines(
-        "OpenBlade.ThermalRoll.v1",
-        &[
-            digest(view.physical.as_deref().ok_or_else(deny)?),
-            digest(&next),
-            digest(&cp.bytes()),
-            CONTRACT.into(),
-        ],
-    );
     // Immutable evidence is published before the roll intent. A crash here is
     // classified as incomplete metadata and denies; no Prepared has been written.
     exact_once(b, &name("segment", seq), &view.tail)?;
-    exact_once(b, &name("checkpoint", seq), &cp.bytes())?;
-    exact_once(b, &name("roll", seq), &intent)?;
-    if b.read(ACTIVE, SEGMENT + 2048)? != view.physical {
-        return Err(deny());
-    }
-    b.publish_active(view.physical.as_deref(), &next)?;
-    Ok(vec![])
+    exact_once(b, &name("checkpoint", seq), &checkpoint)?;
+    exact_once(b, &name("roll", seq), &sealed.roll(&next, &view.tail))?;
+    // Compares the active journal with `view` before it stages the new one.
+    b.publish_active(view.physical.as_deref(), &next.active(&[]))?;
+    Ok(Some(next))
 }
 
 #[cfg(test)]
@@ -960,6 +977,48 @@ mod tests {
             }
             Ok(())
         }
+    }
+    type Join<'a> = &'a mut dyn FnMut(&Entry, &[u8]) -> io::Result<()>;
+    /// `view` against a full authentication, as a process's first read.
+    fn authenticated(b: &Memory, view: &View, join: Join<'_>) -> io::Result<Sealed> {
+        let sealed = Sealed::authenticate(b, view.sequence, &mut *join)?;
+        sealed.precedes(view)?;
+        sealed.continues(&view.tail, join)?;
+        Ok(sealed)
+    }
+    fn inspect(
+        b: &Memory,
+        view: &View,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<()> {
+        authenticated(b, view, &mut join)?;
+        b.namespace(view.sequence)
+    }
+    fn recover(
+        b: &Memory,
+        view: View,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<View> {
+        let sealed = authenticated(b, &view, &mut join)?;
+        let (view, sealed) = super::recover(b, view, sealed, join)?;
+        sealed.precedes(&view)?;
+        Ok(view)
+    }
+    /// What the tail holds afterwards.
+    fn reserve(
+        b: &Memory,
+        expected: Option<&[u8]>,
+        needed: usize,
+        mut join: impl FnMut(&Entry, &[u8]) -> io::Result<()>,
+    ) -> io::Result<Vec<u8>> {
+        let view = active(b.read(ACTIVE, SEGMENT + 2048)?)?;
+        let sealed = authenticated(b, &view, &mut join)?;
+        b.namespace(view.sequence)?;
+        assert_eq!(view.tail, expected.unwrap_or_default());
+        Ok(match super::reserve(b, &view, &sealed, needed, join)? {
+            Some(_) => vec![],
+            None => view.tail,
+        })
     }
     fn vector() -> serde_json::Value {
         serde_json::from_str(include_str!(

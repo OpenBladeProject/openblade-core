@@ -103,7 +103,7 @@ impl Store {
             return Some(Unclean::ThermalHistory);
         };
         // A roll closes only a settled segment with no owned fan
-        // (`thermal_history::inspect_prefix`), so the tail decides.
+        // (`thermal_history::Sealed`), so the tail decides.
         let Ok((_, last, owners)) =
             crate::thermal_history::rows_with_owners(&tail.unwrap_or_default(), |_, _| Ok(()))
         else {
