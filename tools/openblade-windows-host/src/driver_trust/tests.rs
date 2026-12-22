@@ -1139,6 +1139,46 @@ fn no_trusted_signature_of_the_expected_publisher_is_refused_after_four_queries(
     );
 }
 
+/// Managed `RequireSignatureFrom` itself, recorded by
+/// `LegacyPawnIoNativeVectorsTests`.
+#[test]
+fn embedded_signatures_replay_the_recorded_managed_answers() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/legacy-pawnio-vectors.json")).unwrap();
+    let rows = vectors["signatures"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for row in rows {
+        let publishers: Vec<&str> = row["publishers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|publisher| publisher.as_str().unwrap())
+            .collect();
+        let mut queries = 0;
+        let result = require_signature_from(&publishers, |index| {
+            assert_eq!(index, queries);
+            queries += 1;
+            Ok(match row["signatures"].get(index as usize) {
+                Some(signature) => (
+                    i32::try_from(signature["status"].as_i64().unwrap()).unwrap(),
+                    signature["publisher"].as_str().map(str::to_owned),
+                ),
+                None => (TRUST_E_NOSIGNATURE, None),
+            })
+        });
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            row["error"].as_str(),
+            "{row}"
+        );
+        assert_eq!(
+            u64::from(queries),
+            row["queries"].as_u64().unwrap(),
+            "{row}"
+        );
+    }
+}
+
 /// A verified signature whose signer Windows does not provide ends the
 /// check with that error, as managed's exception does.
 #[test]

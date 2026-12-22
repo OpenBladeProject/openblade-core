@@ -1,6 +1,10 @@
 //! The layout of PawnIO setups before 2.1.0, against managed
 //! `ResolveLegacyDriverPath`, `InspectLegacy` and their tests.
-use super::super::{Configuration, Installation, inspect, legacy::driver_path, verify_available};
+use super::super::{
+    Configuration, Installation, inspect,
+    legacy::{self, driver_path},
+    verify_available,
+};
 use super::{Fake, WINDOWS, refusal};
 use std::{collections::HashMap, io};
 
@@ -30,6 +34,82 @@ fn legacy() -> Fake {
     machine.trusted = false;
     machine.embedded = Some(IDENTITY.into());
     machine
+}
+
+/// The managed members themselves, recorded by
+/// `LegacyPawnIoNativeVectorsTests`: which configuration is the older
+/// layout, and what refuses it for a device or a missing file.
+#[test]
+fn the_older_layout_replays_the_recorded_managed_answers() {
+    let vectors: serde_json::Value = serde_json::from_str(include_str!(
+        "../../../tests/data/legacy-pawnio-vectors.json"
+    ))
+    .unwrap();
+    let rows = |section: &str| {
+        let rows = vectors[section].as_array().unwrap();
+        assert!(!rows.is_empty(), "{section}");
+        rows
+    };
+    let error = |row: &serde_json::Value| row["error"].as_str().map(str::to_owned);
+
+    for row in rows("paths") {
+        let value = |name: &str| u32::try_from(row[name].as_u64().unwrap()).unwrap();
+        let text = |name: &str| row[name].as_str().unwrap();
+        let resolved = driver_path(
+            &configuration(
+                value("service_type"),
+                value("start_type"),
+                text("image_path"),
+            ),
+            text("windows"),
+            text("program_files"),
+        );
+        assert_eq!(
+            resolved.map_err(|error| error.to_string()),
+            match error(row) {
+                Some(message) => Err(message),
+                None => Ok(row["driver"].as_str().map(str::to_owned)),
+            },
+            "{row}"
+        );
+    }
+
+    for row in rows("bindings") {
+        let mut machine = legacy();
+        machine.instances = serde_json::from_value(row["instances"].clone()).unwrap();
+        machine.located = row["located"]
+            .as_object()
+            .unwrap()
+            .iter()
+            .map(|(id, result)| {
+                let result = u32::try_from(result.as_u64().unwrap()).unwrap();
+                (id.clone(), (result, 1))
+            })
+            .collect();
+        assert_eq!(
+            inspect(&machine).err().map(|error| error.to_string()),
+            error(row),
+            "{row}"
+        );
+        let calls = machine.calls.borrow();
+        let queried: Vec<&str> = calls
+            .iter()
+            .filter_map(|call| call.strip_prefix("locate "))
+            .collect();
+        assert_eq!(serde_json::json!(queried), row["queried"], "{row}");
+    }
+
+    for row in rows("missing") {
+        let mut machine = legacy();
+        machine.driver_exists = false;
+        let service = machine.pawnio().clone();
+        let refused = legacy::inspect(&machine, &service, row["driver"].as_str().unwrap());
+        assert_eq!(
+            refused.err().map(|error| error.to_string()),
+            error(row),
+            "{row}"
+        );
+    }
 }
 
 #[test]

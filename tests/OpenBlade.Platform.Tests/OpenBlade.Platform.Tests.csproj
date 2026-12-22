@@ -17,5 +17,6 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../tools/openblade-windows-host/tests/data/driver-path-vectors.json" Link="driver-path-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/legacy-pawnio-vectors.json" Link="legacy-pawnio-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
