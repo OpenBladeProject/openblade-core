@@ -20,7 +20,7 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/Build-NativeRoles.
 The output directory must not exist. The script works in a sibling
 `.work-` directory and moves the finished output into place as its last step, so
 an output directory always holds a complete, checked build. After a failure the
-work directory stays for inspection and can be deleted. Allow about 3 GB while
+work directory stays for inspection and can be deleted. Allow about 1.5 GB while
 it runs.
 
 ## What is built
