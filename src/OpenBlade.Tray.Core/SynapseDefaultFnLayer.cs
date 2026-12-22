@@ -160,20 +160,9 @@ public static class SynapseDefaultFnLayerCatalog
 
     public static IReadOnlyList<SynapseDefaultFnLayerProfile> All { get; } = Array.AsReadOnly(Profiles);
 
-    public static SynapseDefaultFnLayerProfile? Find(string? modelNumber)
-    {
-        if (string.IsNullOrWhiteSpace(modelNumber))
-        {
-            return null;
-        }
-
-        // Use the catalog's own model-number normalization, then bind exactly.
-        string? admitted = RazerBladeModelCatalog.Find(modelNumber)?.ModelNumber;
-        return admitted is null
-            ? null
-            : Profiles.FirstOrDefault(profile => string.Equals(
-                profile.ModelNumber, admitted, StringComparison.OrdinalIgnoreCase));
-    }
+    public static SynapseDefaultFnLayerProfile? Find(string? modelNumber) =>
+        // The catalog resolves the number to one USB product, or to none if several share it.
+        FindByUsbProductId(RazerBladeModelCatalog.Find(modelNumber)?.UsbProductId);
 
     /// <summary>
     /// The profile whose laptop keyboard is this USB product. Its report 4

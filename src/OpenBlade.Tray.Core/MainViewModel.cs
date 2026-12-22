@@ -2303,7 +2303,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     FirmwareCompatibility: FirmwareCompatibilityStatus.ModelScoped,
                     UnsupportedLaptop: false,
                 }
-                && RazerBladeModelCatalog.Find(modelNumber)?.SupportBasis == BladeSupportBasis.SourceReviewed)
+                && RazerBladeModelCatalog.FindSupportBasis(modelNumber) == BladeSupportBasis.SourceReviewed)
             {
                 return new(false, []);
             }
@@ -9650,6 +9650,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(CanRecoverHyperBoostRestore), CanRecoverHyperBoostRestore);
         NotifyComputed(nameof(CanResumeExperimentalWrites), CanResumeExperimentalWrites);
         NotifyLocalDimmingPresentation();
+        NotifyDisplayModePresentation();
         NotifyComputed(nameof(CanCheckCurrentState), CanCheckCurrentState);
         NotifyComputed(nameof(ShowHardwareControlStateCheck), ShowHardwareControlStateCheck);
         NotifyComputed(nameof(ShowReapplyChangedSettings), ShowReapplyChangedSettings);

@@ -11200,6 +11200,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     token: cancellationToken,
                     operationGateAlreadyHeld: true).ConfigureAwait(false);
             }
+
+            await ReadPendingDisplayModesAsync(cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -13477,6 +13479,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             pendingResumePerformanceDrift = null;
             AdvanceFanAuthorityEpoch();
             mcuVersionReadAttempts = 0;
+            displayModeReadAttempts = 0;
             bool gpuClockOffsetConfirmationInvalidated = false;
             if (deviceProvider is IGpuClockOffsetConfirmationInvalidator invalidator)
             {
@@ -19615,6 +19618,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             // A confirmed loss of the verified device ends the current hardware
             // session. A later re-verification receives a fresh bounded budget.
             mcuVersionReadAttempts = 0;
+            displayModeReadAttempts = 0;
             if (wasDeviceVerified)
             {
                 AdvanceFanAuthorityEpoch();
@@ -19661,6 +19665,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             KeyboardDriverModeActive = deviceVerified
                 ? current.KeyboardDriverModeActive
                 : null,
+            GpuMode = deviceVerified ? current.GpuMode : null,
+            NativePanelMode = deviceVerified ? current.NativePanelMode : null,
             IsExperimentalDevice = deviceProvider.IsExperimentalDevice,
             ExperimentalSupportSource = deviceProvider.ExperimentalSupportSource,
             ExperimentalWritesPaused = deviceProvider.IsExperimentalWritesPaused,
@@ -19896,7 +19902,13 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             KeyboardDriverModeActive = deviceVerified
                 ? current.KeyboardDriverModeActive
                 : null,
+            GpuMode = deviceVerified ? current.GpuMode : null,
+            NativePanelMode = deviceVerified ? current.NativePanelMode : null,
         });
+        if (!deviceVerified)
+        {
+            displayModeReadAttempts = 0;
+        }
     }
 
     private bool ResolveFullChargeOverride(ConfirmedDeviceState? confirmed) =>

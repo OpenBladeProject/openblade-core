@@ -19,7 +19,8 @@ public static class OpenBladeIpc
     // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
     // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
     // Protocol 92 adds cooling-pad settings to power and application profiles.
-    public const int ProtocolVersion = 92;
+    // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
+    public const int ProtocolVersion = 93;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -489,6 +490,12 @@ public static class IpcMessageCodec
         if (status.CpuTuning is { IsWellFormed: false })
         {
             throw InvalidStatus("CPU tuning state is invalid");
+        }
+
+        if (status.GpuMode is { IsWellFormed: false }
+            || status.NativePanelMode is { IsWellFormed: false })
+        {
+            throw InvalidStatus("GPU mode or native panel mode is invalid");
         }
 
         if (status.Revision < 0)
@@ -992,6 +999,8 @@ public static class IpcMessageCodec
                 IntelCpuPowerLimit = null,
                 FirmwareGamingGpuOverclockAccess = null,
                 LocalDimming = null,
+                GpuModeAccess = null,
+                NativePanelModeAccess = null,
                 SupportsIndependentLightingControls = false,
                 CustomPerformance = ProjectProtocol51CustomCapabilities(
                     status.Capabilities.CustomPerformance),
@@ -1109,6 +1118,8 @@ public static class IpcMessageCodec
             ObservationReason = DeviceObservationReason.None,
             UnsupportedLaptop = false,
             CpuTuning = null,
+            GpuMode = null,
+            NativePanelMode = null,
         };
 
         static bool IsProtocol51BatteryLimit(int value) =>

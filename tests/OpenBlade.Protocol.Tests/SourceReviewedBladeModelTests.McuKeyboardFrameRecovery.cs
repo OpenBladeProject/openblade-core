@@ -176,7 +176,9 @@ public sealed partial class SourceReviewedBladeModelTests
         await WaitForOwnershipAsync(port, LightingRendererOwnershipState.Faulted);
         Assert.Equal(new[] { "0F/82 region5" }, session.Commands.Skip(beforeLoss).Select(DescribeMcu).ToArray());
         Assert.Equal(original, storage.Journal.Load().Baseline);
-        Assert.Contains(policy.Snapshot().Observations, observation => observation.Outcome == "ExternallyRestoredToBaseline");
+        // The monitor publishes the state just before it records the observation.
+        await WaitUntilAsync(() => policy.Snapshot().Observations.Any(
+            observation => observation.Outcome == "ExternallyRestoredToBaseline"));
 
         // Brightness is a separate field and does not block reconciliation.
         session.Brightness = 140;

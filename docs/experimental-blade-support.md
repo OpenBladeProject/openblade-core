@@ -74,17 +74,17 @@ temperature holds 5000 RPM. Physical curve validation remains pending; see the
 | Laptop | Model number | Controls |
 | --- | --- | --- |
 | Blade 18 (2025) | `RZ09-0529` | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom Low/Medium/High, Automatic, fixed fans and curves, GPU core and memory clock offsets, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
-| Blade 14 (2024) | `RZ09-0508` | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic, fixed fans and curves, Maximum Fans, charge limits 50–80% in 5% steps or protection off |
-| Blade 16 (2024) | `RZ09-0510` | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic, fixed fans and curves, Maximum Fans, HyperBoost with or without the cooling pad, charge limits 50–80% in 5% steps or protection off |
-| Blade 18 (2024) | `RZ09-0509` | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic, fixed fans and curves, Maximum Fans, charge limits 50–80% in 5% steps or protection off |
+| Blade 14 (2024) | `RZ09-0508` | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic, fixed fans and curves, Maximum Fans, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
+| Blade 16 (2024) | `RZ09-0510` | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic, fixed fans and curves, Maximum Fans, HyperBoost with or without the cooling pad, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
+| Blade 18 (2024) | `RZ09-0509` | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic, fixed fans and curves, Maximum Fans, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
 
 All four offer Custom CPU/GPU Low, Medium and High. Only Blade 14 (2024)
 and Blade 16 (2024) additionally offer CPU Boost.
 
 All four offer Balanced on battery. The other listed presets require confirmed
 full-power AC, except Battery Saver on Blade 18 (2025), which is a battery mode.
-Temporary full charge on Blade 18 (2025) works like Blade 18 (2023): it needs an
-active charge limit, and other Power Mode Control options must be off.
+Temporary full charge on all four works as it does on Blade 18 (2023): it needs an active
+charge limit, and other Power Mode Control options, including Maximum Fans, must be off.
 Fixed speeds and curves follow the [per-preset fan review](source-reviewed-thermal-967.md).
 See the [exact-model admission guide](source-reviewed-blade-models.md) for the other controls and evidence.
 
@@ -291,11 +291,13 @@ Battery Saver and Battery Balanced on battery power.
   Blade 18 (2023) remains observed-only: turn HyperBoost off in Synapse before
   changing performance.
 - Charge limits use 1% steps; 100% turns protection off. The Blade 15 does not
-  support charge limits. Blade 18 and Blade 14 (2025) also offer experimental
-  temporary full charge after valid state readback. Enabling it requires an active charge limit; other
+  support charge limits. Blade 18, Blade 14 (2024 and 2025) and Blade 16 (2024) also offer
+  experimental temporary full charge after valid state readback. Enabling it requires an active charge limit; other
   Power Mode Control options must be off. On Blade 18 (2025) and Blade 14 (2025), Synapse can
   turn on local dimming, one of those options, to follow Windows HDR. If Synapse is running,
-  turn off Windows HDR, close Synapse, then retry.
+  turn off Windows HDR, close Synapse, then retry. On Blade 16 (2024) and Blade 18 (2024) with
+  a mini-LED display, [turn off local dimming](#local-dimming-on-blade-16-2024-and-blade-18-2024)
+  on the Display page first. Physical validation on the 2024 models is pending.
 
 Battery changes on these profiles and the seven newer limiter profiles share a
 bounded confirmation window: only GETs returning the exact pre-write raw byte
@@ -305,6 +307,27 @@ The older profiles retain their required echoed SET acknowledgment; the seven
 newer profiles accept an optional returned-state byte. Independent requested-state
 readback remains required. This software tolerance does not establish firmware
 latency on every model.
+
+## GPU mode and panel mode
+
+The Display page shows these settings as the laptop reports them. The value can
+differ from the mode in use, for example before a restart.
+
+| Setting | Laptops | Values |
+| --- | --- | --- |
+| GPU mode | `RZ09-0330`, `RZ09-0421`, `RZ09-0423`, `RZ09-0427`, `RZ09-0484`, `RZ09-0508`, `RZ09-0509`, `RZ09-0510`, `RZ09-0529` | NVIDIA Optimus, Dedicated GPU only or Advanced Optimus |
+| Panel mode | `RZ09-0484` and `RZ09-0510` when the laptop reports a mini-LED display | 3840 × 2400 at 120 Hz or 1920 × 1200 at 240 Hz |
+| Panel mode | `RZ09-0529` | 3840 × 2400 at 240 Hz or 1920 × 1200 at 440 Hz |
+
+OpenBlade reads each value once when it connects to the laptop and again after
+sleep. **Unknown** means the laptop didn't return a value OpenBlade recognizes;
+other controls keep working. The page names NVIDIA Control Panel when Synapse
+sends owners of that laptop there to change the mode.
+
+OpenBlade can't change either setting. Synapse's commands are known, but how to
+recover if the display stays dark after a change is not. See the
+[source review](../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json)
+for the pinned Synapse files and open questions. Physical validation is pending.
 
 ## Synapse features shown without controls
 

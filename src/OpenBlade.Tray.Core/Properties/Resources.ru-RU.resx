@@ -1925,4 +1925,25 @@
   <data name="This power profile uses the settings saved on this page." xml:space="preserve">
     <value>Этот профиль питания использует настройки, сохранённые на этой странице.</value>
   </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>NVIDIA Optimus</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>Только дискретный GPU</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>Advanced Optimus</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>{0} × {1}, {2} Гц</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>Режим, о котором сообщает ноутбук. Он может отличаться от действующего. Изменить его можно в панели управления NVIDIA.</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>Режим, о котором сообщает ноутбук. Он может отличаться от действующего. OpenBlade не может его изменить.</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>У OpenBlade нет данных об этой настройке.</value>
+  </data>
 </root>

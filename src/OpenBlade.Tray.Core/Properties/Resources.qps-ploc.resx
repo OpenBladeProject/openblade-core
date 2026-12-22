@@ -2035,4 +2035,25 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="This power profile uses the settings saved on this page." xml:space="preserve">
     <value>[!! Thís pówér prófílé úsés thé séttíngs sávéd ón thís págé. ~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>[!! NVIDIA Óptímús ~~~ !!]</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>[!! Dédícátéd GPÚ ónlý ~~~~~~ !!]</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>[!! Ádváncéd Óptímús ~~~~~~ !!]</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>[!! {0} × {1}, {2} Hz ~~ !!]</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>[!! Thé módé ýóúr láptóp répórts. Ít cán díffér fróm thé módé ín úsé. Chángé ít ín NVIDIA Cóntról Pánél. ~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>[!! Thé módé ýóúr láptóp répórts. Ít cán díffér fróm thé módé ín úsé. OpenBlade cán’t chángé ít. ~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>[!! OpenBlade dóésn’t hávé á réádíng fór thís séttíng. ~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

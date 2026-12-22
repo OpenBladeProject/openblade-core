@@ -173,9 +173,11 @@ public sealed partial class ExperimentalThermalExpansionTests
         // reached only through a synthetic exact-product policy without it.
         ExperimentalBladeModel synthetic = Model(0x029D) with
         {
-            ThermalPolicy = new SourceReviewedThermalPolicy("synthetic", SupportsMaximumFans: false,
-                SupportsCpuBoost: false, SupportsBatterySaver: false, SupportsMaximumPower: false,
-                EvidenceSources: []),
+            ThermalPolicy = new SourceReviewedThermalPolicy("synthetic", EvidenceSources: [],
+                Presets: [new(PerformancePreset.Balanced, null), new(PerformancePreset.Custom, null)],
+                SupportsMaximumFans: false, SupportsCpuBoost: false, SupportsOrdinaryExternalPower: false,
+                Lighting: SourceReviewedLighting.None, KeyboardEffects: null, SupportsGpuWattageSelector: false,
+                SupportsHostGamingMode: false, ObservedFeatures: []),
         };
         var session = new Session { Mode = 4, Cpu = 1, Gpu = 2, PowerModeControlFlags = 2, HyperBoostFirmware = [1, 1, 1, 3] };
         var policy = new ExperimentalFeaturesPolicy(synthetic);
