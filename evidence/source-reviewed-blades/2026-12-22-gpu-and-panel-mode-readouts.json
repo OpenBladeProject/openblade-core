@@ -9,23 +9,22 @@
       "feature": "GpuModeReadout",
       "access": "ReadOnly",
       "models": [
-        { "model": "RZ09-0330", "usbIdentity": "1532:0253", "synapseProduct": 595, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode", "rzDevice25Offsets": { "0D/89": 66485, "0D/8A": 66724, "0D/8B": 66786, "0D/8F": 67029, "0D/09": 66514 } },
-        { "model": "RZ09-0421", "usbIdentity": "1532:028A", "synapseProduct": 650, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode. Synapse also accepts SKU letter D, which OpenBlade does not read, so such a unit shows no guidance.", "rzDevice25Offsets": { "0D/89": 66485, "0D/8A": 66724, "0D/8B": 66786, "0D/8F": 67029, "0D/09": 66514 } },
-        { "model": "RZ09-0423", "usbIdentity": "1532:028B", "synapseProduct": 651, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode. Synapse also accepts a SKU test (character 11 is D and character 9 is not E), which OpenBlade does not read, so such a unit shows no guidance.", "rzDevice25Offsets": { "0D/89": 276411, "0D/8A": 276650, "0D/8B": 276712, "0D/8F": 276955, "0D/09": 276440 } },
-        { "model": "RZ09-0427", "usbIdentity": "1532:028C", "synapseProduct": 652, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode", "rzDevice25Offsets": { "0D/89": 66483, "0D/8A": 66722, "0D/8B": 66784, "0D/8F": 67027, "0D/09": 66512 } },
-        { "model": "RZ09-0484", "usbIdentity": "1532:02A0", "synapseProduct": 672, "nvidiaControlPanelGuidance": "Always (series 9, Advanced Optimus without a firmware read)", "rzDevice25Offsets": { "0D/89": 71741, "0D/8A": 71980, "0D/8B": 72042, "0D/8F": 72285, "0D/09": 71770 } },
-        { "model": "RZ09-0508", "usbIdentity": "1532:02B6", "synapseProduct": 694, "nvidiaControlPanelGuidance": "Never (specificDDSSetting: not Advanced Optimus)", "rzDevice25Offsets": { "0D/89": 278373, "0D/8A": 278612, "0D/8B": 278674, "0D/8F": 278917, "0D/09": 278402 } },
-        { "model": "RZ09-0510", "usbIdentity": "1532:02B7", "synapseProduct": 695, "nvidiaControlPanelGuidance": "Always (series 10, Advanced Optimus without a firmware read)", "rzDevice25Offsets": { "0D/89": 66527, "0D/8A": 66766, "0D/8B": 66828, "0D/8F": 67071, "0D/09": 66556 } },
-        { "model": "RZ09-0509", "usbIdentity": "1532:02B8", "synapseProduct": 696, "nvidiaControlPanelGuidance": "Always (series 10, Advanced Optimus without a firmware read)", "rzDevice25Offsets": { "0D/89": 66137, "0D/8A": 66376, "0D/8B": 66438, "0D/8F": 66681, "0D/09": 66166 } },
-        { "model": "RZ09-0529", "usbIdentity": "1532:02C7", "synapseProduct": 711, "nvidiaControlPanelGuidance": "0D/8A bit 0x04", "rzDevice25Offsets": { "0D/89": 66874, "0D/8A": 67113, "0D/8B": 67175, "0D/8F": 67418, "0D/09": 66903 } }
+        { "model": "RZ09-0330", "usbIdentity": "1532:0253", "synapseProduct": 595, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode", "rzDevice25Offsets": { "0D/89": 66485, "0D/8A": 66724, "0D/09": 66514 } },
+        { "model": "RZ09-0421", "usbIdentity": "1532:028A", "synapseProduct": 650, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode. Synapse also accepts SKU letter D, which OpenBlade does not read, so such a unit shows no guidance.", "rzDevice25Offsets": { "0D/89": 66485, "0D/8A": 66724, "0D/09": 66514 } },
+        { "model": "RZ09-0423", "usbIdentity": "1532:028B", "synapseProduct": 651, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode. Synapse also accepts a SKU test (character 11 is D and character 9 is not E), which OpenBlade does not read, so such a unit shows no guidance.", "rzDevice25Offsets": { "0D/89": 276411, "0D/8A": 276650, "0D/09": 276440 } },
+        { "model": "RZ09-0427", "usbIdentity": "1532:028C", "synapseProduct": 652, "nvidiaControlPanelGuidance": "0D/8A bit 0x04, except in dedicated mode", "rzDevice25Offsets": { "0D/89": 66483, "0D/8A": 66722, "0D/09": 66512 } },
+        { "model": "RZ09-0484", "usbIdentity": "1532:02A0", "synapseProduct": 672, "nvidiaControlPanelGuidance": "Always (series 9, Advanced Optimus without a firmware read)", "rzDevice25Offsets": { "0D/89": 71741, "0D/09": 71770 } },
+        { "model": "RZ09-0508", "usbIdentity": "1532:02B6", "synapseProduct": 694, "nvidiaControlPanelGuidance": "Never (specificDDSSetting: not Advanced Optimus)", "rzDevice25Offsets": { "0D/89": 278373, "0D/09": 278402 } },
+        { "model": "RZ09-0510", "usbIdentity": "1532:02B7", "synapseProduct": 695, "nvidiaControlPanelGuidance": "Always (series 10, Advanced Optimus without a firmware read)", "rzDevice25Offsets": { "0D/89": 66527, "0D/09": 66556 } },
+        { "model": "RZ09-0509", "usbIdentity": "1532:02B8", "synapseProduct": 696, "nvidiaControlPanelGuidance": "Always (series 10, Advanced Optimus without a firmware read)", "rzDevice25Offsets": { "0D/89": 66137, "0D/09": 66166 } },
+        { "model": "RZ09-0529", "usbIdentity": "1532:02C7", "synapseProduct": 711, "nvidiaControlPanelGuidance": "0D/8A bit 0x04", "rzDevice25Offsets": { "0D/89": 66874, "0D/8A": 67113, "0D/09": 66903 } }
       ],
       "commands": {
         "0D/89": "GET [2,13,137], zero request. Byte 0 is a count named total; byte 1 is the mode: 0 NVIDIA Optimus (MICROSOFT_HYBRID), 1 dedicated GPU only (DISCRETE_MUX_ONLY), 2 Advanced Optimus (DDS_ONLY).",
-        "0D/8A": "GET [2,13,138], zero request. Byte 1 bits: 0x01 Optimus, 0x02 dedicated GPU only, 0x04 dynamic display switch (Advanced Optimus), 0x08 integrated GPU only.",
-        "0D/8B": "GET [2,13,139], zero request. Byte 1 low nibble: 0 switch, 1 no switch."
+        "0D/8A": "GET [2,13,138], zero request. Byte 1 bits: 0x01 Optimus, 0x02 dedicated GPU only, 0x04 dynamic display switch (Advanced Optimus), 0x08 integrated GPU only. Sent only to RZ09-0330, RZ09-0421, RZ09-0423, RZ09-0427 and RZ09-0529."
       },
-      "openBladeRule": "Read 0D/89, 0D/8A and 0D/8B once per device after admission and once after resume. A mode outside 0-2, or an 0D/8A reply with a bit outside 0x0F, is unknown. 0D/8A only decides whether the text names NVIDIA Control Panel. 0D/8B only appears in diagnostics, so user reports show which Synapse gate a real unit takes. Synapse shows mode 0 when 0D/89 fails; OpenBlade shows unknown.",
-      "guidanceSource": "Series 9 and 10 products take fixed values from their own main bundle. The other products read 0D/8B and 0D/8A in their own 6737 bundle. Each product's own UI bundle decides whether the NVIDIA Control Panel link shows in dedicated mode: it does on 672, 694, 695, 696 and 711, and does not on 595, 650, 651 and 652. The 694 link is never reached because of its fixed values.",
+      "openBladeRule": "Read 0D/89 once per device after admission and once after resume, with at most three attempts when a read fails. Send 0D/8A only to the five models whose guidance depends on it; it only decides whether the text names NVIDIA Control Panel. A mode outside 0-2, or an 0D/8A reply with a bit outside 0x0F, is unknown. Synapse shows mode 0 when 0D/89 fails; OpenBlade shows unknown.",
+      "guidanceSource": "Series 9 and 10 products (672, 694, 695 and 696) take fixed values, and that branch of their own 6737 bundle calls neither getter. The other products read 0D/8B (byte 1 low nibble: 0 switch, 1 no switch) and then 0D/8A. OpenBlade does not send 0D/8B, because it only decides whether Synapse offers its own mode switch. Each product's own UI bundle decides whether the NVIDIA Control Panel link shows in dedicated mode: it does on 672, 694, 695, 696 and 711, and does not on 595, 650, 651 and 652. The 694 link is never reached because of its fixed values.",
       "sources": [
         { "url": "https://apps.razer.com/synapse/products/595/mw/main.11dfb9173b8a1c795ffd.js", "bytes": 163132, "sha256": "95A5CB17A346AC87CBF033E734EC18955E8B42BBFD572B666AAED36FBB3342D1" },
         { "url": "https://apps.razer.com/synapse/products/595/mw/6737.6a4f810f43bf4dd7ea5d.js", "bytes": 2353859, "sha256": "AC6F2091BC3ABE952B1AA7D8F156F2C6859E3195112A06D15AA03BB41FA81F6A" },
@@ -70,15 +69,15 @@
       "feature": "NativePanelModeReadout",
       "access": "ReadOnly",
       "models": [
-        { "model": "RZ09-0484", "usbIdentity": "1532:02A0", "synapseProduct": 672, "rule": "Only when 0D/8F reports bit 0x02 (Mini_LED_Supported)", "values": { "0": "3840x2400@120", "1": "1920x1200@240" }, "labelSource": "ui main.0d842862.js @7382062, page gate @7390994", "rzDevice25Offsets": { "0D/8E": 72160, "0D/8F": 72285, "0D/0E": 72189 } },
-        { "model": "RZ09-0510", "usbIdentity": "1532:02B7", "synapseProduct": 695, "rule": "Only when 0D/8F reports bit 0x02 (Mini_LED_Supported)", "values": { "0": "3840x2400@120", "1": "1920x1200@240" }, "labelSource": "ui main.65ed4ee5.js @6050700, page @6067600", "rzDevice25Offsets": { "0D/8E": 66946, "0D/8F": 67071, "0D/0E": 66975 } },
-        { "model": "RZ09-0529", "usbIdentity": "1532:02C7", "synapseProduct": 711, "rule": "Always. alwaysShowNativeDisplayMode in the product main sets the bit in software.", "values": { "0": "3840x2400@240", "1": "1920x1200@440" }, "labelSource": "ui 892.12b29c32.chunk.js @192000", "rzDevice25Offsets": { "0D/8E": 67293, "0D/8F": 67418, "0D/0E": 67322 } }
+        { "model": "RZ09-0484", "usbIdentity": "1532:02A0", "synapseProduct": 672, "rule": "Only when 0D/8F reports bit 0x02 (Mini_LED_Supported)", "values": { "0": "3840x2400@120", "1": "1920x1200@240" }, "labelSource": "ui main.0d842862.js: labels @8182777, page gate @8191720", "rzDevice25Offsets": { "0D/8E": 72160, "0D/8F": 72285, "0D/0E": 72189 } },
+        { "model": "RZ09-0510", "usbIdentity": "1532:02B7", "synapseProduct": 695, "rule": "Only when 0D/8F reports bit 0x02 (Mini_LED_Supported)", "values": { "0": "3840x2400@120", "1": "1920x1200@240" }, "labelSource": "ui main.65ed4ee5.js: labels @6921209, page gate @6936465", "rzDevice25Offsets": { "0D/8E": 66946, "0D/8F": 67071, "0D/0E": 66975 } },
+        { "model": "RZ09-0529", "usbIdentity": "1532:02C7", "synapseProduct": 711, "rule": "Always. alwaysShowNativeDisplayMode in the product main sets the bit in software.", "values": { "0": "3840x2400@240", "1": "1920x1200@440" }, "labelSource": "ui 892.12b29c32.chunk.js: labels on the page @195692", "rzDevice25Offsets": { "0D/8E": 67293, "0D/8F": 67418, "0D/0E": 67322 } }
       ],
       "commands": {
         "0D/8E": "GET [1,13,142], zero request. 0 is UHD, 1 is FHD.",
         "0D/8F": "GET [1,13,143], zero request. Bits: 0x01 Advanced Optimus, 0x02 mini-LED resolution, 0x04 illegal battery."
       },
-      "openBladeRule": "Read 0D/8E once per device after admission and once after resume. Any other value is unknown. The refresh rate labels come from the exact model's own UI bundle.",
+      "openBladeRule": "Read 0D/8E once per device after admission and once after resume, with at most three attempts when a read fails. Any other value is unknown. 0D/8F goes only to RZ09-0484 and RZ09-0510 for this readout. The refresh rate labels come from the exact model's own UI bundle.",
       "sources": [
         { "url": "https://apps.razer.com/synapse/products/672/mw/main.57245df0507455a5119e.js", "bytes": 168852, "sha256": "D523F5080784B07CB1888C39E636004626E073E2967B85999498030102F85FAE" },
         { "url": "https://apps.razer.com/synapse/products/672/mw/6737.e50bb836b878190315d7.js", "bytes": 1957301, "sha256": "651F63DCC0EFC92B0FD7496EE70751707B5F650F20AF5C01C3255B61817C1997" },
@@ -113,12 +112,32 @@
   },
   "reviewGaps": [
     "The BIOS, EC and MCU images of these models were not reviewed for these queries. The readouts rest on the Synapse files, and the text shown to users says the value can differ from the mode in use.",
-    "No reply from a real unit is held, so the 0D/8A and 0D/8B branch a unit takes is unknown."
+    "No reply from a real unit is held, so the 0D/8A value a unit reports is unknown."
   ],
   "notIncluded": [
-    "RZ09-0300 (582) and RZ09-0370 (624) carry the commands, but their Synapse pages have no GPU mode control.",
-    "RZ09-0351 (616) does not enable the feature.",
-    "RZ09-0508 (694) and RZ09-0509 (696) declare a native display mode, but their Synapse pages offer no control for it.",
-    "RZ09-0581, RZ09-0528, RZ09-0482, RZ09-0483 and RZ09-0530 are outside this review."
+    { "model": "RZ09-0581", "synapseProduct": 736, "reason": "Physically validated with its own backend, which stays unchanged. One captured unit answered 0D/89 with mode 2, 0D/8A with 06 and 0D/8B with no switch, but product 736 files were not reviewed for these queries." },
+    { "model": "RZ09-0528", "synapseProduct": 710, "reason": "Physically validated with its own backend, which stays unchanged. Product 710 files were not reviewed for these queries." },
+    { "model": "RZ09-0530", "synapseProduct": 709, "reason": "Product 709 files were not reviewed for these queries, and no copy was held for this review." },
+    { "model": "RZ09-0483", "synapseProduct": 671, "reason": "Product 671 files were reviewed for other features only. Its GPU mode gate and page were not, and no copy was held for this review." },
+    { "model": "RZ09-0482", "synapseProduct": 669, "reason": "Product 669 files were reviewed for other features only. Its GPU mode gate and page were not, and no copy was held for this review." },
+    { "model": "RZ09-0328", "synapseProduct": 597, "reason": "Product 597 files were reviewed for other features only. Its GPU mode gate and page were not, and no copy was held for this review." },
+    { "model": "RZ09-0370", "synapseProduct": 624, "reason": "Reviewed. Synapse asks for the reads, but its page has no GPU mode control and it has no native panel mode." },
+    { "model": "RZ09-0300", "synapseProduct": 582, "reason": "Reviewed. Synapse asks for the reads, but its page has no GPU mode control and it has no native panel mode." },
+    { "model": "RZ09-0351", "synapseProduct": 616, "reason": "Reviewed. The product configuration does not enable GPU mode (no hasGPUmode), and it has no native panel mode." },
+    { "model": "RZ09-0369", "synapseProduct": 623, "reason": "The product configuration does not enable GPU mode (no hasGPUmode, see 2026-11-29-rz09-0369.json)." },
+    { "model": "RZ09-0406", "synapseProduct": 633, "reason": "The product sets hasGPUmode, but its BIOS offers only the muxless mode and has no display switch method (see 2026-12-05-rz09-0406-bios-firmware.json). The Synapse gate and page were not reviewed." },
+    { "model": "RZ09-0313", "synapseProduct": 587, "reason": "The product sets hasGPUmode, but its BIOS has no display switch method and hides its pre-boot GPU MODE option (see 2026-12-17-rz09-0313-bios-firmware.json). The Synapse gate and page were not reviewed." },
+    { "model": "RZ09-0409", "synapseProduct": 630, "reason": "The product sets hasGPUmode, but its GPU mode gate and page were not reviewed, and no copy was held for this review." },
+    { "model": "RZ09-0301", "synapseProduct": 581, "reason": "The product sets hasGPUmode, but its GPU mode gate and page were not reviewed, and no copy was held for this review." },
+    { "model": "RZ09-0287", "synapseProduct": 564, "reason": "The product sets hasGPUmode, but its GPU mode gate and page were not reviewed, and no copy was held for this review." },
+    { "model": "RZ09-0314", "synapseProduct": 588, "reason": "Product 588 files were reviewed for other features only. Its GPU mode gate and page were not, and no copy was held for this review." }
+  ],
+  "panelModeNotIncluded": [
+    { "model": "RZ09-0508", "synapseProduct": 694, "reason": "The product configuration sets the native display mode flag, but its page offers no control for it." },
+    { "model": "RZ09-0509", "synapseProduct": 696, "reason": "The product configuration sets the native display mode flag, but its page never places the control." },
+    { "model": "RZ09-0330", "synapseProduct": 595, "reason": "The product configuration has no native display mode flag." },
+    { "model": "RZ09-0421", "synapseProduct": 650, "reason": "The product configuration has no native display mode flag." },
+    { "model": "RZ09-0423", "synapseProduct": 651, "reason": "The product configuration has no native display mode flag." },
+    { "model": "RZ09-0427", "synapseProduct": 652, "reason": "The product configuration has no native display mode flag." }
   ]
 }
