@@ -89,9 +89,11 @@ public sealed class WindowsNativeEpochTests
         Package(files, Image("service", nonce, marker, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation),
             Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision);
 
-    internal static async Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null)
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null) =>
+        Open(files, WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision), sourceRevision);
+
+    internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null)
     {
-        byte[] bytes = WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision);
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40));
         SeedRoot(files);
         var source = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -689,18 +691,36 @@ public sealed class WindowsNativeEpochTests
     }
 
     [Fact]
-    public void FanStopGuardianImageIsRefusedAsAPackagedRole()
+    public void FanStopGuardianImageFitsItsOwnRoleOnly()
     {
         string source = new('a', 40);
         // What build.rs records for the guardian binary: its own role, and the host build's marker.
         const string features = "driver-api-trust,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1";
-        byte[] guardian = Image("guardian", schema: 2, features: features, capabilities: "service-fan-stop-guardian-host-v1");
-        var unknown = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], "guardian", source));
-        Assert.Equal("Unknown native artifact role.", unknown.Message);
+        const string marker = "service-fan-stop-guardian-host-v1";
+        const string unbound = "Native artifact build identity is unbound or differs from its authenticated role/build.";
+        byte[] guardian = Image("guardian", schema: 2, features: features, capabilities: marker);
+        Assert.Equal(new string('b', 64) + "-guardian", NativeArtifact.Inspect([.. guardian], "guardian", source).Id);
         foreach (string slot in (string[])["service", "agent"])
         {
-            var error = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], slot, source));
-            Assert.Equal("Native artifact build identity is unbound or differs from its authenticated role/build.", error.Message);
+            Assert.Equal(unbound, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], slot, source)).Message);
+            Assert.Equal(unbound, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. Image(slot, schema: 2)], "guardian", source)).Message);
+            // Nor does the guardian's build pass as one of the other roles.
+            Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. Image(slot, schema: 2, features: features, capabilities: marker)], slot, source));
+        }
+        Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], "other", source));
+        // No other feature set or capability is a guardian, however close.
+        foreach (var (other, claimed) in new[]
+        {
+            (features, "none"),
+            (features, "service-fan-stop-guardian-v1"),
+            (features, marker + ",service-fan-stop-guardian-v1"),
+            ("driver-api-trust,service-fan-stop-guardian-host-v1", marker),
+            ("driver-api-trust,service-fan-stop-guardian-v1", marker),
+            ("driver-api-trust,native-agent-entry-compile-check,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1", marker),
+            ("driver-api-trust,service-fan-stop-guardian-client-v1,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1", marker),
+        })
+        {
+            Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. Image("guardian", schema: 2, features: other, capabilities: claimed)], "guardian", source));
         }
     }
 
@@ -1390,7 +1410,7 @@ public sealed class WindowsNativeEpochTests
         return [.. data.RootElement.GetProperty("cases").EnumerateArray().Select(c => c.Clone())];
     }
 
-    private static byte[] Base64(JsonElement item, string name) => Convert.FromBase64String(item.GetProperty(name).GetString()!);
+    internal static byte[] Base64(JsonElement item, string name) => Convert.FromBase64String(item.GetProperty(name).GetString()!);
 
     [Fact]
     public void CompiledIdentityIsAdmittedUpToTheSharedBoundAndNoFurther()
@@ -1443,6 +1463,7 @@ public sealed class WindowsNativeEpochTests
             ("OpenBlade.NativeArtifactRecord.v2", 11, new() { [4] = NativeArtifact.MaximumIdentityBytes, [10] = NativeArtifact.MaximumIdentityBytes }),
             ("OpenBlade.NativeArtifactRecord.v1", 10, new()),
             ("OpenBlade.NativePackage.v2", 12, new() { [8] = NativeArtifact.MaximumRecordBase64, [9] = NativeArtifact.MaximumRecordBase64 }),
+            ("OpenBlade.NativePackage.v3", 13, new() { [8] = NativeArtifact.MaximumRecordBase64, [9] = NativeArtifact.MaximumRecordBase64, [12] = NativeArtifact.MaximumRecordBase64 }),
         })
         {
             for (int index = 0; index < count; index++) { rows.Add(header, count, index, widened.GetValueOrDefault(index, 2048)); }

@@ -6,6 +6,7 @@ using System.Reflection.PortableExecutable;
 using System.Security.Cryptography;
 using System.Xml;
 using System.Xml.Linq;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment;
 
@@ -41,6 +42,8 @@ internal static class WindowsNativeInventoryBurnExtractor
     private const int CertificateHeaderSize = 8;
     private const string SeparateLayoutRule = @"A file in payload\native selects the separate native layout, "
         + "which needs exactly the inventory and both roles in that folder.";
+    private static readonly int TwoRoleInventory = WindowsNativeRoleInventory.ResourceSize(WindowsNativeInventoryVersion.ServiceAndAgent);
+    private static readonly int ThreeRoleInventory = WindowsNativeRoleInventory.ResourceSize(WindowsNativeInventoryVersion.WithFanStopGuardian);
     private static readonly XNamespace Burn = "http://wixtoolset.org/schemas/v4/2008/Burn";
 
     internal static ImmutableArray<WindowsNativeInventoryEntry> Extract(
@@ -52,7 +55,7 @@ internal static class WindowsNativeInventoryBurnExtractor
         string expectedVersion, CancellationToken cancellationToken)
     {
         var result = ExtractCore(snapshot, requireRoles: true, profile, expectedVersion, cancellationToken);
-        return new(result.Inventory.Resource, result.Service!, result.SessionAgent!);
+        return new(result.Inventory.Resource, result.Service!, result.SessionAgent!, result.Guardian);
     }
 
     // Whole-installer authentication belongs to the caller. Reuse the same
@@ -71,7 +74,7 @@ internal static class WindowsNativeInventoryBurnExtractor
         return [.. declarations.OrderBy(p => p.Path, StringComparer.Ordinal)];
     }
 
-    private static (WindowsNativeInventoryEntry Inventory, RoleMember? Service, RoleMember? SessionAgent) ExtractCore(
+    private static (WindowsNativeInventoryEntry Inventory, RoleMember? Service, RoleMember? SessionAgent, RoleMember? Guardian) ExtractCore(
         Stream snapshot, bool requireRoles, WindowsNativeBurnProfile profile, string? expectedVersion,
         CancellationToken cancellationToken, List<ManagedDeclaration>? managed = null)
     {
@@ -120,7 +123,7 @@ internal static class WindowsNativeInventoryBurnExtractor
             }
 
             byte[] manifest = ux.Extract("0", cancellationToken);
-            var (inventory, service, agent) = Select(manifest, layout, ux, attached, attachedHash, requireRoles,
+            var (inventory, service, agent, guardian) = Select(manifest, layout, ux, attached, attachedHash, requireRoles,
                 authored, expectedVersion, cancellationToken, managed);
             byte[] resource = inventory is null ? [] : attached.Extract(inventory.Member, cancellationToken);
             if (inventory is not null && !CryptographicOperations.FixedTimeEquals(SHA512.HashData(resource), inventory.Hash))
@@ -130,6 +133,7 @@ internal static class WindowsNativeInventoryBurnExtractor
 
             RoleMember? serviceMember = requireRoles ? ReadRole(attached, service!, cancellationToken) : null;
             RoleMember? agentMember = requireRoles ? ReadRole(attached, agent!, cancellationToken) : null;
+            RoleMember? guardianMember = requireRoles && guardian is not null ? ReadRole(attached, guardian, cancellationToken) : null;
 
             if (snapshot.Length != length || ReadLayout(snapshot, length, cancellationToken) != layout
                 || !CryptographicOperations.FixedTimeEquals(uxHash,
@@ -142,7 +146,7 @@ internal static class WindowsNativeInventoryBurnExtractor
             }
 
             cancellationToken.ThrowIfCancellationRequested();
-            return (new(inventory?.Path ?? "", Setup, Attached, [.. resource]), serviceMember, agentMember);
+            return (new(inventory?.Path ?? "", Setup, Attached, [.. resource]), serviceMember, agentMember, guardianMember);
         }
         catch (Exception exception) when (exception is EndOfStreamException or BadImageFormatException
             or XmlException or FormatException or AsnContentException)
@@ -306,7 +310,7 @@ internal static class WindowsNativeInventoryBurnExtractor
     private static long AlignCertificate(long offset) =>
         (offset + CertificateAlignment - 1) & -CertificateAlignment;
 
-    private static (Payload? Inventory, Payload? Service, Payload? SessionAgent) Select(
+    private static (Payload? Inventory, Payload? Service, Payload? SessionAgent, Payload? Guardian) Select(
         byte[] manifest, Layout layout, BurnFixtureCabinet ux, BurnFixtureCabinet attached,
         byte[] attachedHash, bool requireRoles, bool authored, string? expectedVersion,
         CancellationToken cancellationToken, List<ManagedDeclaration>? managed = null)
@@ -367,10 +371,14 @@ internal static class WindowsNativeInventoryBurnExtractor
         Payload? inventory = null;
         Payload? service = null;
         Payload? agent = null;
+        Payload? guardian = null;
         var native = WindowsNativePayloadPaths.Select(
             root.Descendants(Burn + "Payload").Select(element => Attr(element, "FilePath")), authored);
         // The separate folder must be complete in every read, even one that needs only the managed files.
         bool selectRoles = requireRoles || native == WindowsNativePayloadPaths.Separate;
+        // Only the separate folder can hold the guardian, and only while a package may carry it.
+        // Until then it is the unexpected file that any other name is there.
+        bool selectGuardian = native == WindowsNativePayloadPaths.Separate && NativePackageRecipe.AdmitsGuardian;
         foreach (XElement element in root.Descendants())
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -409,10 +417,11 @@ internal static class WindowsNativeInventoryBurnExtractor
                         StringComparison.OrdinalIgnoreCase);
                     bool namesService = selectRoles && native.Names(WindowsNativeRole.Service, leaf);
                     bool namesAgent = selectRoles && native.Names(WindowsNativeRole.SessionAgent, leaf);
+                    bool namesGuardian = selectGuardian && native.Names(WindowsNativeRole.FanStopGuardian, leaf);
                     bool inNativeFolder = WindowsNativePayloadPaths.IsInSeparateFolder(path);
                     if (element.Parent == uxElement)
                     {
-                        if (namesInventory || namesService || namesAgent || inNativeFolder
+                        if (namesInventory || namesService || namesAgent || namesGuardian || inNativeFolder
                             || !uxMembers.Add(member) || !ux.Contains(member))
                         {
                             throw InvalidNative(native, "The Burn UX payload mapping is invalid or ambiguous.");
@@ -421,7 +430,7 @@ internal static class WindowsNativeInventoryBurnExtractor
                         break;
                     }
 
-                    if (inNativeFolder && !namesInventory && !namesService && !namesAgent)
+                    if (inNativeFolder && !namesInventory && !namesService && !namesAgent && !namesGuardian)
                     {
                         throw InvalidNative(native, "The native payload folder contains an unexpected file.");
                     }
@@ -463,7 +472,7 @@ internal static class WindowsNativeInventoryBurnExtractor
                             throw InvalidNative(native, "The Burn inventory declaration is not canonical and unique.");
                         }
 
-                        if (size != WindowsNativeRoleInventory.ResourceSize(WindowsNativeRoleInventory.AdmittedVersion))
+                        if (size != TwoRoleInventory && !(selectGuardian && size == ThreeRoleInventory))
                         {
                             throw Invalid("The Burn inventory does not have the size of the admitted version.");
                         }
@@ -493,6 +502,10 @@ internal static class WindowsNativeInventoryBurnExtractor
                     {
                         agent = SelectRole(agent, native, WindowsNativeRole.SessionAgent, path, id, member, size, hash);
                     }
+                    if (namesGuardian)
+                    {
+                        guardian = SelectRole(guardian, native, WindowsNativeRole.FanStopGuardian, path, id, member, size, hash);
+                    }
 
                     break;
             }
@@ -521,7 +534,13 @@ internal static class WindowsNativeInventoryBurnExtractor
             throw InvalidNative(native, "The Setup package must have its own primary executable and both native roles.");
         }
 
-        return (inventory, service, agent);
+        if (selectGuardian && ((guardian is not null) != (inventory!.Length == ThreeRoleInventory)
+            || guardian is not null && !OwnedBy(guardian.Id, Setup)))
+        {
+            throw InvalidNative(native, "The native role images are not the ones the inventory lists.");
+        }
+
+        return (inventory, service, agent, guardian);
     }
 
     private static void ValidateDotNetDeclaration(XElement element, string path)
@@ -655,6 +674,7 @@ internal static class WindowsNativeInventoryBurnExtractor
     private sealed record Payload(string Id, string Member, int Length, byte[] Hash, string Path);
 
     internal sealed record RoleMember(string PayloadId, string PayloadPath, string CabinetMember, int Length, string Sha256, ImmutableArray<byte> Image);
-    internal sealed record RoleExtraction(ImmutableArray<byte> Resource, RoleMember Service, RoleMember SessionAgent);
+    internal sealed record RoleExtraction(ImmutableArray<byte> Resource, RoleMember Service, RoleMember SessionAgent,
+        RoleMember? Guardian);
     internal sealed record ManagedDeclaration(string Path, long Length, string Sha512);
 }

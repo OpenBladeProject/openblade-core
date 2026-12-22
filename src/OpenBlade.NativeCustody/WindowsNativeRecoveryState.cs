@@ -21,10 +21,10 @@ internal static class WindowsNativeRecoveryState
     // Every entry Begin creates in an epoch folder before its frontier write,
     // in the order it creates them. A folder that holds exactly a prefix of
     // this list stopped before its frontier write.
-    private static readonly string[] PreparationOrder =
+    private static string[] PreparationOrder(IEnumerable<string> images) =>
     [
         "app.reserved", "app", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin",
-        @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe", "package.exe", "startup-owner.bin",
+        .. images, "package.exe", "startup-owner.bin",
         "attempts.reserved", "attempts", @"attempts\custody.lock", "startup-policy.bin", "origin.bin", "Provisional.bin",
     ];
 
@@ -96,27 +96,29 @@ internal static class WindowsNativeRecoveryState
         string directory = Path.Combine(files.Root, epoch);
         using var pin = files.RetainDirectory(directory);
         using (var reservation = files.OpenFile(directory + ".reserved")) { if (reservation.Length != 0) { return false; } }
+        var roles = package.Roles();
+        string[] order = PreparationOrder(roles.Select(role => role.Entry));
         var present = new List<string>();
-        foreach (string entry in Directory.EnumerateFileSystemEntries(directory).Take(PreparationOrder.Length + 1))
+        foreach (string entry in Directory.EnumerateFileSystemEntries(directory).Take(order.Length + 1))
         {
             string name = Path.GetFileName(entry);
             present.Add(name);
             if (name is "app" or "attempts")
             {
                 if (!Directory.Exists(entry)) { return false; }
-                present.AddRange(Directory.EnumerateFileSystemEntries(entry).Take(PreparationOrder.Length + 1).Select(child => name + @"\" + Path.GetFileName(child)));
+                present.AddRange(Directory.EnumerateFileSystemEntries(entry).Take(order.Length + 1).Select(child => name + @"\" + Path.GetFileName(child)));
             }
         }
         int count = present.Count;
         // Only a published package.bin names the package. A preparation that
         // stopped before it, including a reserved empty folder, stays history.
-        if (count <= Array.IndexOf(PreparationOrder, "package.bin")) { return false; }
-        if (count > PreparationOrder.Length || !present.Order(StringComparer.Ordinal).SequenceEqual(PreparationOrder.Take(count).Order(StringComparer.Ordinal)))
+        if (count <= Array.IndexOf(order, "package.bin")) { return false; }
+        if (count > order.Length || !present.Order(StringComparer.Ordinal).SequenceEqual(order.Take(count).Order(StringComparer.Ordinal)))
         { return false; }
         using var app = files.RetainDirectory(Path.Combine(directory, "app"));
-        using var attempts = count > 12 ? files.RetainDirectory(Path.Combine(directory, "attempts")) : null;
+        using var attempts = count > Array.IndexOf(order, "attempts") ? files.RetainDirectory(Path.Combine(directory, "attempts")) : null;
         byte[]? startupOwner = null, origin = null;
-        foreach (string name in PreparationOrder.Take(count))
+        foreach (string name in order.Take(count))
         {
             string path = Path.Combine(directory, name);
             if (name is "app" or "attempts") { continue; }
@@ -136,14 +138,12 @@ internal static class WindowsNativeRecoveryState
                 "release.sig" => Exact(file, package.Signature),
                 "package.bin" => Exact(file, package.Record),
                 "roles.bin" => Exact(file, package.Inventory),
-                @"app\OpenBlade.Service.exe" => Image(file, package.Service),
-                @"app\OpenBlade.SessionAgent.exe" => Image(file, package.Agent),
                 "package.exe" => file.Length > 0 && Digest(file) == (packageDigest ??= PackageDigest(package)),
                 "startup-owner.bin" => StartupOwner(file, epoch, out startupOwner),
                 "startup-policy.bin" => StartupPolicy(file, epoch, package),
                 "origin.bin" => Origin(file, epoch, package, startupOwner!, out origin),
                 "Provisional.bin" => Exact(file, origin!),
-                _ => false,
+                _ => roles.FirstOrDefault(role => role.Entry == name) is { } role && Image(file, role.Artifact),
             };
             if (!same) { return false; }
         }
@@ -209,7 +209,7 @@ internal static class WindowsNativeRecoveryState
             if (record.Phase != NativeEpochPhase.Provisional || record.Epoch != epoch || record.Ordinal != 1
                 || record.Predecessor != new string('0', 64) || record.Installation != package.Installation
                 || record.Package != NativeCanonical.Digest(package.Record) || record.Request != owner.Request
-                || record.ServiceId != package.Service.Id || record.AgentId != package.Agent.Id
+                || record.ServiceId != package.Service.Id || record.AgentId != package.Agent.Id || record.GuardianId != package.Guardian?.Id
                 || record.Owner != NativeCanonical.Digest(startupOwner))
             { return false; }
             bytes = read;
