@@ -46,6 +46,13 @@ public sealed class SessionAgentLeaseNativeVectorTests
         "D:\\\u0149 \uFB01 \u0390\\Agent.exe",
         "D:\\\u0131 \u0130 \u017F \u212A \u01C5 \u01C6\\Agent.exe",
         "D:\\\U00010428\\Agent.exe",
+        // Every letter that has both a longer uppercase and a single capital, and
+        // two of those capitals.
+        "D:\\"
+            + "\u1F80\u1F81\u1F82\u1F83\u1F84\u1F85\u1F86\u1F87"
+            + "\u1F90\u1F91\u1F92\u1F93\u1F94\u1F95\u1F96\u1F97"
+            + "\u1FA0\u1FA1\u1FA2\u1FA3\u1FA4\u1FA5\u1FA6\u1FA7"
+            + "\u1FB3\u1FC3\u1FF3 \u1F88\u1FBC\\Agent.exe",
     ];
 
     [Fact]

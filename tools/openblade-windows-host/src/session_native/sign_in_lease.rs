@@ -174,24 +174,34 @@ fn create_stop_event(name: &str) -> Result<OwnedHandle, Failure> {
 }
 
 /// Managed `SessionAgentShutdownEndpoint.ForExecutablePath` for a full path.
-/// `ToUpperInvariant` maps one character to one, so a sharp s stays itself, and
-/// so does a dotless i.
 #[cfg_attr(test, allow(dead_code))]
 fn stop_event_name(image: &Path) -> String {
-    let upper: String = image
-        .to_string_lossy()
-        .chars()
-        .map(|character| {
-            let mut upper = character.to_uppercase();
-            match (upper.next(), upper.next()) {
-                (Some(single), None) if character != 'ı' => single,
-                _ => character,
-            }
-        })
-        .collect();
+    let upper: String = image.to_string_lossy().chars().map(managed_upper).collect();
     let digest = Sha256::digest(upper.as_bytes());
     let hash: String = digest[..16].iter().map(|b| format!("{b:02X}")).collect();
     format!(r"Local\OpenBlade.SessionAgent.Shutdown.{hash}")
+}
+
+/// `ToUpperInvariant` of one character. .NET maps one character to one, so it
+/// leaves a letter alone whose uppercase is longer, such as a sharp s, unless
+/// Unicode also gives it a single capital: those are the Greek letters with a
+/// small iota below. It leaves a dotless i alone too. Rust and the Windows ICU
+/// follow their own Unicode versions, so a letter that only the newer one cases
+/// can still differ.
+fn managed_upper(character: char) -> char {
+    let capital = |offset| char::from_u32(character as u32 + offset).unwrap_or(character);
+    match character {
+        '\u{1F80}'..='\u{1F87}' | '\u{1F90}'..='\u{1F97}' | '\u{1FA0}'..='\u{1FA7}' => capital(8),
+        '\u{1FB3}' | '\u{1FC3}' | '\u{1FF3}' => capital(9),
+        'ı' => character,
+        _ => {
+            let mut upper = character.to_uppercase();
+            match (upper.next(), upper.next()) {
+                (Some(single), None) => single,
+                _ => character,
+            }
+        }
+    }
 }
 
 #[cfg(test)]
