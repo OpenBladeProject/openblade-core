@@ -1,37 +1,33 @@
-using System.Diagnostics;
 using OpenBlade.Contracts;
 
 namespace OpenBlade.Protocol;
 
 internal sealed partial class ExperimentalBladeFactory
 {
-    // A silent controller takes a full exchange timeout per query. No further query
-    // starts after this budget, so a waiting change is held up by about one timeout.
-    internal TimeSpan DisplayModeReadBudget { get; init; } = TimeSpan.FromSeconds(2);
-
     /// <summary>
     /// Reads the model's GPU mode and native panel mode once, with GET commands
     /// only. Each value is optional: a failed or unexpected reply leaves that value
     /// unknown and never pauses or blocks a write. The queries go to the laptop
     /// controller, not to the NVIDIA driver, so they do not wake a sleeping GPU.
+    /// Cancellation ends the read and returns the values it already has.
     /// </summary>
-    internal async Task<DisplayModeReadout> ReadDisplayModesAsync(CancellationToken cancellationToken)
+    internal async Task<DisplayModeReadout> ReadDisplayModesAsync(
+        Func<bool> mayContinue, CancellationToken cancellationToken)
     {
         if (DisplayModeProtocol.Find(model.ProductId) is not { } contract)
         {
             return default;
         }
 
-        var reader = new DisplayModeReader(this, cancellationToken);
+        var reader = new DisplayModeReader(this, mayContinue, cancellationToken);
         await using (reader.ConfigureAwait(false))
         {
             FirmwareGpuMode? mode = await reader.ReadAsync(
                 port => port.QueryGpuModeAsync(cancellationToken)).ConfigureAwait(false);
-            bool? dynamicSwitch = await reader.ReadAsync(
-                port => port.QueryGpuDynamicSwitchAsync(cancellationToken)).ConfigureAwait(false);
-            // 0D/8B only feeds diagnostics: it shows which Synapse gate a real unit takes.
-            _ = await reader.ReadAsync(
-                port => port.QueryGpuSwitchInterfaceAsync(cancellationToken)).ConfigureAwait(false);
+            bool? dynamicSwitch = contract.ReadsDynamicSwitch
+                ? await reader.ReadAsync(
+                    port => port.QueryGpuDynamicSwitchAsync(cancellationToken)).ConfigureAwait(false)
+                : null;
 
             NativePanelModeReadout? panel = null;
             if (contract.HighResolutionMode is not null
@@ -40,33 +36,36 @@ internal sealed partial class ExperimentalBladeFactory
                         port => port.QueryMiniLedPanelAsync(cancellationToken)).ConfigureAwait(false)) == true))
             {
                 panel = await reader.ReadAsync(
-                    port => port.QueryNativePanelModeAsync(contract, cancellationToken)).ConfigureAwait(false);
+                    port => port.QueryNativePanelModeAsync(cancellationToken)).ConfigureAwait(false);
             }
 
             return new(
                 mode is { } confirmed
                     ? new(confirmed, DisplayModeProtocol.ChangesInNvidiaControlPanel(contract, confirmed, dynamicSwitch))
                     : null,
-                panel);
+                panel,
+                reader.Complete);
         }
     }
 
     // A failed GET ends its session, so the next value gets a fresh one. Reading
-    // stops when a session cannot open, its native work has not drained, or the
-    // budget is spent.
+    // stops when the caller ends it, a session cannot open, or its native work has
+    // not drained.
     private sealed class DisplayModeReader(
         ExperimentalBladeFactory owner,
+        Func<bool> mayContinue,
         CancellationToken cancellationToken) : IAsyncDisposable
     {
-        private readonly long startedAt = Stopwatch.GetTimestamp();
         private ExperimentalBladePort? port;
         private bool stopped;
 
+        internal bool Complete { get; private set; } = true;
+
         internal async Task<T?> ReadAsync<T>(Func<ExperimentalBladePort, Task<T?>> read)
         {
-            cancellationToken.ThrowIfCancellationRequested();
-            if (stopped || Stopwatch.GetElapsedTime(startedAt) > owner.DisplayModeReadBudget)
+            if (stopped || cancellationToken.IsCancellationRequested || !mayContinue())
             {
+                Complete = false;
                 return default;
             }
 
@@ -77,7 +76,7 @@ internal sealed partial class ExperimentalBladeFactory
             }
             catch (Exception)
             {
-                cancellationToken.ThrowIfCancellationRequested();
+                Complete = false;
                 await ReleaseFailedPortAsync().ConfigureAwait(false);
                 return default;
             }

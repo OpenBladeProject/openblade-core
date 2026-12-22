@@ -9,39 +9,43 @@ internal sealed partial class ExperimentalBladePort
 
     private delegate bool TryDecodeDisplayMode<T>(ReadOnlySpan<byte> payload, out T value);
 
+    // The exact-model table admits every query below, not only their caller.
+    private DisplayModeContract? DisplayModes => DisplayModeProtocol.Find(model.ProductId);
+
     // A mini-LED-only panel mode stays absent until 0D/8F confirms the panel.
+    private static bool OffersNativePanelMode(ExperimentalBladeModel model, bool? miniLedPanel) =>
+        DisplayModeProtocol.Find(model.ProductId) is { HighResolutionMode: not null } contract
+        && (!contract.RequiresMiniLedPanel || miniLedPanel == true);
+
     internal static DeviceCapabilities WithNativePanelModeAdmission(
         DeviceCapabilities capabilities, ExperimentalBladeModel model, bool? miniLedPanel) =>
-        DisplayModeProtocol.Find(model.ProductId) is { HighResolutionMode: not null } contract
-        && (!contract.RequiresMiniLedPanel || miniLedPanel == true)
+        OffersNativePanelMode(model, miniLedPanel)
             ? capabilities with { NativePanelModeAccess = DeviceFeatureAccess.ReadOnly }
             : capabilities;
 
     internal Task<FirmwareGpuMode?> QueryGpuModeAsync(CancellationToken cancellationToken) =>
-        QueryDisplayModeAsync<FirmwareGpuMode>("GpuMode", DisplayModeProtocol.GpuModeCommandId,
+        QueryDisplayModeAsync<FirmwareGpuMode>(DisplayModes is not null,
+            "GpuMode", DisplayModeProtocol.GpuModeCommandId,
             DisplayModeProtocol.GpuPayloadLength, DisplayModeProtocol.TryDecodeGpuMode, cancellationToken);
 
     internal Task<bool?> QueryGpuDynamicSwitchAsync(CancellationToken cancellationToken) =>
-        QueryDisplayModeAsync<bool>("GpuSwitchSupport", DisplayModeProtocol.GpuSwitchSupportCommandId,
+        QueryDisplayModeAsync<bool>(DisplayModes?.ReadsDynamicSwitch == true,
+            "GpuSwitchSupport", DisplayModeProtocol.GpuSwitchSupportCommandId,
             DisplayModeProtocol.GpuPayloadLength, DisplayModeProtocol.TryDecodeDynamicSwitch, cancellationToken);
 
-    internal Task<byte?> QueryGpuSwitchInterfaceAsync(CancellationToken cancellationToken) =>
-        QueryDisplayModeAsync<byte>("GpuSwitchInterface", DisplayModeProtocol.GpuSwitchInterfaceCommandId,
-            DisplayModeProtocol.GpuPayloadLength, DisplayModeProtocol.TryDecodeSwitchInterface, cancellationToken);
-
-    internal async Task<NativePanelModeReadout?> QueryNativePanelModeAsync(
-        DisplayModeContract contract, CancellationToken cancellationToken)
+    internal async Task<NativePanelModeReadout?> QueryNativePanelModeAsync(CancellationToken cancellationToken)
     {
-        byte? value = await QueryDisplayModeAsync(
+        DisplayModeContract? contract = DisplayModes;
+        byte? value = await QueryDisplayModeAsync(OffersNativePanelMode(model, policy.MiniLedPanel),
             "NativePanelMode", DisplayModeProtocol.NativePanelModeCommandId,
             DisplayModeProtocol.NativePanelModePayloadLength,
             (ReadOnlySpan<byte> payload, out byte raw) =>
             {
                 raw = payload.Length == DisplayModeProtocol.NativePanelModePayloadLength ? payload[0] : default;
-                return DisplayModeProtocol.DecodeNativePanelMode(contract, payload) is not null;
+                return DisplayModeProtocol.DecodeNativePanelMode(contract!, payload) is not null;
             },
             cancellationToken).ConfigureAwait(false);
-        return value is { } mode ? DisplayModeProtocol.DecodeNativePanelMode(contract, [mode]) : null;
+        return value is { } mode ? DisplayModeProtocol.DecodeNativePanelMode(contract!, [mode]) : null;
     }
 
     // The panel byte is shared with local dimming, so one confirmed read serves both.
@@ -50,7 +54,7 @@ internal sealed partial class ExperimentalBladePort
         await operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            RequireDisplayModeHost();
+            RequireDisplayModeAdmission(DisplayModes?.RequiresMiniLedPanel == true);
             bool miniLedPanel = await ReadMiniLedPanelAsync(cancellationToken).ConfigureAwait(false);
             policy.ConfirmMiniLedPanel(miniLedPanel);
             return miniLedPanel;
@@ -63,14 +67,14 @@ internal sealed partial class ExperimentalBladePort
 
     // A reply outside the reviewed contract returns null and keeps the session. A
     // failed exchange throws and ends it. Neither changes write admission.
-    private async Task<T?> QueryDisplayModeAsync<T>(string operation, byte commandId, int payloadLength,
-        TryDecodeDisplayMode<T> tryDecode, CancellationToken cancellationToken)
+    private async Task<T?> QueryDisplayModeAsync<T>(bool reviewed, string operation, byte commandId,
+        int payloadLength, TryDecodeDisplayMode<T> tryDecode, CancellationToken cancellationToken)
         where T : struct
     {
         await operationGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
         {
-            RequireDisplayModeHost();
+            RequireDisplayModeAdmission(reviewed);
             ReadOnlyMemory<byte> payload = await ExchangeAsync(operation, DisplayModeProtocol.CommandClass,
                 commandId, new byte[payloadLength], false, cancellationToken).ConfigureAwait(false);
             string raw = $"Raw=0x{Convert.ToHexString(payload.Span)}";
@@ -90,8 +94,12 @@ internal sealed partial class ExperimentalBladePort
         }
     }
 
-    private void RequireDisplayModeHost()
+    private void RequireDisplayModeAdmission(bool reviewed)
     {
+        if (!reviewed)
+        {
+            throw new CapabilityUnavailableException("This display mode query is not reviewed for this exact model.");
+        }
         if (!exactHostStillPresent())
         {
             throw new CapabilityUnavailableException("The exact laptop is no longer verified.");
@@ -119,7 +127,7 @@ internal sealed partial class ExperimentalBladePort
         }
     }
 
-    // Main (feature flags, enums), 6737 (0D/8A and 0D/8B gate), rzDevice25 (getters)
+    // Main (feature flags, enums), 6737 (0D/8A gate), rzDevice25 (getters)
     // and the UI bundle (guidance, panel labels) of each exact product.
     private static string[] DisplayModeSources(int productId) => productId switch
     {

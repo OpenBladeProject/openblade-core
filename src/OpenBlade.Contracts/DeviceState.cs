@@ -440,11 +440,11 @@ public sealed record DeviceCapabilities(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalDimmingCapabilities? LocalDimming { get; init; }
 
-    /// <summary>Firmware GPU mode readout. OpenBlade has no setter, so ReadWrite is malformed.</summary>
+    /// <summary>Firmware GPU mode readout. OpenBlade has no setter, so only null and ReadOnly are valid.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DeviceFeatureAccess? GpuModeAccess { get; init; }
 
-    /// <summary>Firmware native panel mode readout. OpenBlade has no setter, so ReadWrite is malformed.</summary>
+    /// <summary>Firmware native panel mode readout. OpenBlade has no setter, so only null and ReadOnly are valid.</summary>
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public DeviceFeatureAccess? NativePanelModeAccess { get; init; }
 
@@ -531,8 +531,8 @@ public sealed record DeviceCapabilities(
         && (GpuOverclock is null || GpuOverclock.IsWellFormed)
         && (FirmwareGamingGpuOverclockAccess is null || Enum.IsDefined(FirmwareGamingGpuOverclockAccess.Value))
         && (LocalDimming is null || LocalDimming.IsWellFormed)
-        && GpuModeAccess is null or DeviceFeatureAccess.ObservedOnly or DeviceFeatureAccess.ReadOnly
-        && NativePanelModeAccess is null or DeviceFeatureAccess.ObservedOnly or DeviceFeatureAccess.ReadOnly
+        && GpuModeAccess is null or DeviceFeatureAccess.ReadOnly
+        && NativePanelModeAccess is null or DeviceFeatureAccess.ReadOnly
         && (HyperBoostAccess is null || Enum.IsDefined(HyperBoostAccess.Value))
         && (HyperBoostWithoutCoolingPadAccess is null
             || HyperBoostAccess is not null

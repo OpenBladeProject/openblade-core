@@ -5,44 +5,76 @@ namespace OpenBlade.Service;
 
 public sealed partial class ServiceControlRuntime
 {
-    // Set at startup, on resume and when the verified device is lost, so each
-    // hardware session reads the modes once. Never part of the telemetry loop.
-    private volatile bool displayModeReadPending = true;
+    private const int MaximumDisplayModeReadAttempts = 3;
+
+    // Bounds one whole attempt: the device lock, the session open and every query. A
+    // silent controller is canceled in mid-exchange, which the HID session treats
+    // like its own exchange timeout: it ends the session and releases the shared gate
+    // once the native request has finished.
+    private static readonly TimeSpan DisplayModeReadBudget = TimeSpan.FromSeconds(2);
+
+    // Reset on resume and when the verified device is lost, so each hardware session
+    // reads the modes once and retries a failed read a bounded number of times. Never
+    // part of the telemetry loop.
+    private int displayModeReadAttempts;
+
+    private bool DisplayModeReadAllowed() =>
+        !lowPowerGate.IsActive && !Volatile.Read(ref thermalConvergenceShutdown);
 
     // Runs last in an observation, after it published its state and finished any
-    // profile transition, so these reads never precede a write decision. A failed
-    // read uses the attempt and leaves its field unknown until the next session.
-    // The caller holds operationGate.
+    // profile transition. The caller holds operationGate, so a write requested in the
+    // meantime waits for at most DisplayModeReadBudget, plus the time Windows takes to
+    // finish a canceled request.
     private async Task ReadPendingDisplayModesAsync(CancellationToken cancellationToken)
     {
         ServiceStatusSnapshot current = GetStatus();
-        if (!displayModeReadPending
+        if (displayModeReadAttempts >= MaximumDisplayModeReadAttempts
             || current is not { DeviceVerified: true, Capabilities.GpuModeAccess: DeviceFeatureAccess.ReadOnly }
             || resumeStateValidation.ResumeStarted
-            || lowPowerGate.IsActive
+            || !DisplayModeReadAllowed()
             || fanStopController.BlocksOrdinaryHardware
             || !deviceProvider.TryGetVerifiedDevice(out IBladeDevice device))
         {
             return;
         }
 
+        int attempt = ++displayModeReadAttempts;
         DisplayModeReadout readout = default;
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(DisplayModeReadBudget);
         try
         {
-            readout = await device.ReadDisplayModesAsync(cancellationToken).ConfigureAwait(false);
+            readout = await device.ReadDisplayModesAsync(DisplayModeReadAllowed, budget.Token).ConfigureAwait(false);
         }
         catch (Exception)
         {
-            // A canceled read stays pending. Any other failure is only an unknown value.
-            cancellationToken.ThrowIfCancellationRequested();
+            // An optional read that failed only uses its attempt.
         }
 
-        displayModeReadPending = false;
+        bool interrupted = cancellationToken.IsCancellationRequested || !DisplayModeReadAllowed();
+        if (displayModeReadAttempts != attempt || interrupted)
+        {
+            // A resume or a lost device already started over. An interrupted read does
+            // not count as an attempt.
+            if (displayModeReadAttempts == attempt)
+            {
+                displayModeReadAttempts--;
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return;
+        }
+
+        if (readout.Complete)
+        {
+            displayModeReadAttempts = MaximumDisplayModeReadAttempts;
+        }
+        // While attempts remain, a known value stays and only a missing one is filled in.
+        bool settled = displayModeReadAttempts >= MaximumDisplayModeReadAttempts;
         ServiceStatusSnapshot latest = GetStatus();
         PublishIfChanged(latest with
         {
-            GpuMode = readout.GpuMode,
-            NativePanelMode = readout.NativePanelMode,
+            GpuMode = settled ? readout.GpuMode : latest.GpuMode ?? readout.GpuMode,
+            NativePanelMode = settled ? readout.NativePanelMode : latest.NativePanelMode ?? readout.NativePanelMode,
             // The read itself may have confirmed the panel that admits this row.
             Capabilities = latest.Capabilities is { } capabilities && readout.NativePanelMode is not null
                 ? capabilities with { NativePanelModeAccess = DeviceFeatureAccess.ReadOnly }

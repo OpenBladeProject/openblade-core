@@ -198,8 +198,8 @@ internal sealed class FirmwareQueryDiagnostics
             (0x07, 0x8C) => arguments is [0, 0],
             (0x07, 0x8F) or (0x07, 0x92) or (0x0F, 0x98)
                 or (0x0D, 0x8E) or (0x0D, 0x8F) => arguments is [0],
-            // GPU mode, switch support and switch interface. No model identity or serial.
-            (0x0D, 0x89) or (0x0D, 0x8A) or (0x0D, 0x8B) => arguments is [0, 0],
+            // GPU mode and switch support. No model identity or serial.
+            (0x0D, 0x89) or (0x0D, 0x8A) => arguments is [0, 0],
             (0x0D, 0x83) => arguments.Length == 12 && !arguments.ContainsAnyExcept((byte)0),
             (0x0D, 0x80) => arguments.Length == 80 && !arguments.ContainsAnyExcept((byte)0),
             // Validated models use class 1; the experimental definitions use 0.

@@ -7,9 +7,13 @@ public readonly record struct PowerTransitionDeviceStateReadResult(
     bool LightingOffConfirmationUnavailable);
 
 /// <summary>Optional read-only display modes. Null means unknown, never a default.</summary>
+/// <param name="GpuMode">Firmware GPU mode.</param>
+/// <param name="NativePanelMode">Firmware native panel mode.</param>
+/// <param name="Complete">Every query of this model was answered, so a null value is not a failed read.</param>
 public readonly record struct DisplayModeReadout(
     GpuModeReadout? GpuMode,
-    NativePanelModeReadout? NativePanelMode);
+    NativePanelModeReadout? NativePanelMode,
+    bool Complete);
 
 public interface IBladeDevice
 {
@@ -40,8 +44,12 @@ public interface IBladeDevice
         CancellationToken cancellationToken) =>
         Task.FromResult<Rz090581CapabilityDiagnostics?>(null);
 
-    /// <summary>Reads the firmware GPU mode and native panel mode. There is no setter.</summary>
-    Task<DisplayModeReadout> ReadDisplayModesAsync(CancellationToken cancellationToken) =>
+    /// <summary>
+    /// Reads the firmware GPU mode and native panel mode. There is no setter. No query
+    /// starts once <paramref name="mayContinue"/> is false. A canceled read may return
+    /// the values it already has.
+    /// </summary>
+    Task<DisplayModeReadout> ReadDisplayModesAsync(Func<bool> mayContinue, CancellationToken cancellationToken) =>
         Task.FromResult(default(DisplayModeReadout));
 
     Task<bool?> ReadStartupAnimationAsync(CancellationToken cancellationToken) =>

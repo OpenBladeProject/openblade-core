@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 using OpenBlade.Contracts;
 
@@ -56,30 +55,54 @@ public sealed partial class IpcMessageCodecTests
         Assert.True(ReadFrozenProtocol51Frame(stream).Status!.WritesBlocked);
     }
 
-    // There is no setter, so a peer that claims one is malformed.
-    [Fact]
-    public async Task DisplayModes_WritableAccessIsRejectedOnBothSides()
+    // There is no setter, so a peer that claims one is malformed. Nothing reports the
+    // features as known but unread, so that state is malformed too.
+    [Theory]
+    [InlineData(DeviceFeatureAccess.ReadWrite)]
+    [InlineData(DeviceFeatureAccess.ObservedOnly)]
+    public async Task DisplayModes_AnyOtherAccessIsRejectedOnBothSides(DeviceFeatureAccess access)
     {
         ServiceStatusSnapshot status = CreateDisplayModeStatus();
         await AssertStatusWriteRejectedAsync(status with
         {
-            Capabilities = status.Capabilities! with { GpuModeAccess = DeviceFeatureAccess.ReadWrite },
+            Capabilities = status.Capabilities! with { GpuModeAccess = access },
         });
         await AssertStatusWriteRejectedAsync(status with
         {
-            Capabilities = status.Capabilities! with { NativePanelModeAccess = DeviceFeatureAccess.ReadWrite },
+            Capabilities = status.Capabilities! with { NativePanelModeAccess = access },
         });
 
-        foreach (string name in (string[])[nameof(DeviceCapabilities.GpuModeAccess), nameof(DeviceCapabilities.NativePanelModeAccess)])
+        await AssertChangedCapabilityIsRejectedOnReadAsync(status,
+            capabilities => ReplaceAccess(capabilities, "gpuModeAccess", access));
+        await AssertChangedCapabilityIsRejectedOnReadAsync(status,
+            capabilities => ReplaceAccess(capabilities, "nativePanelModeAccess", access));
+    }
+
+    // GetValue fails unless the codec wrote the property as the number replaced here.
+    private static void ReplaceAccess(JsonObject parent, string name, DeviceFeatureAccess access)
+    {
+        Assert.NotEqual((int)access, parent[name]!.GetValue<int>());
+        parent[name] = (int)access;
+    }
+
+    // The unmodified frame must be accepted, so only the change can cause the rejection.
+    private static async Task AssertChangedCapabilityIsRejectedOnReadAsync(
+        ServiceStatusSnapshot status, Action<JsonObject> change)
+    {
+        using MemoryStream written = new();
+        await IpcMessageCodec.WriteServerFrameAsync(written,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, status), CancellationToken.None);
+        JsonObject root = FramedJsonObject(written);
+        using (MemoryStream unmodified = FrameJson(root.ToJsonString()))
         {
-            ServiceServerFrame frame = new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, status);
-            JsonObject root = Assert.IsType<JsonObject>(JsonNode.Parse(JsonSerializer.Serialize<ServiceServerFrame>(frame)));
-            root[nameof(ServiceStatusEvent.Status)]![nameof(ServiceStatusSnapshot.Capabilities)]![name] =
-                (int)DeviceFeatureAccess.ReadWrite;
-            using MemoryStream stream = FrameJson(root.ToJsonString());
-            await Assert.ThrowsAsync<InvalidDataException>(() =>
-                IpcMessageCodec.ReadServerFrameAsync(stream, CancellationToken.None));
+            Assert.IsType<ServiceStatusEvent>(
+                await IpcMessageCodec.ReadServerFrameAsync(unmodified, CancellationToken.None));
         }
+
+        change(root["status"]!["capabilities"]!.AsObject());
+        using MemoryStream changed = FrameJson(root.ToJsonString());
+        await Assert.ThrowsAsync<InvalidDataException>(() =>
+            IpcMessageCodec.ReadServerFrameAsync(changed, CancellationToken.None));
     }
 
     [Fact]

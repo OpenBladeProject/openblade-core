@@ -13479,7 +13479,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             pendingResumePerformanceDrift = null;
             AdvanceFanAuthorityEpoch();
             mcuVersionReadAttempts = 0;
-            displayModeReadPending = true;
+            displayModeReadAttempts = 0;
             bool gpuClockOffsetConfirmationInvalidated = false;
             if (deviceProvider is IGpuClockOffsetConfirmationInvalidator invalidator)
             {
@@ -19618,7 +19618,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             // A confirmed loss of the verified device ends the current hardware
             // session. A later re-verification receives a fresh bounded budget.
             mcuVersionReadAttempts = 0;
-            displayModeReadPending = true;
+            displayModeReadAttempts = 0;
             if (wasDeviceVerified)
             {
                 AdvanceFanAuthorityEpoch();
@@ -19905,7 +19905,10 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             GpuMode = deviceVerified ? current.GpuMode : null,
             NativePanelMode = deviceVerified ? current.NativePanelMode : null,
         });
-        displayModeReadPending |= !deviceVerified;
+        if (!deviceVerified)
+        {
+            displayModeReadAttempts = 0;
+        }
     }
 
     private bool ResolveFullChargeOverride(ConfirmedDeviceState? confirmed) =>

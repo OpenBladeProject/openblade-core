@@ -71,17 +71,6 @@ public sealed class DisplayModeReadoutTests
         Assert.Equal(expected ?? false, supported);
     }
 
-    [Theory]
-    [InlineData("00F1", (byte)1)]
-    [InlineData("0100", (byte)0)]
-    [InlineData("01", null)]
-    public void SwitchInterface_UsesTheLowNibble(string payload, byte? expected)
-    {
-        Assert.Equal(expected is not null,
-            DisplayModeProtocol.TryDecodeSwitchInterface(Convert.FromHexString(payload), out byte value));
-        Assert.Equal(expected ?? 0, value);
-    }
-
     [Fact]
     public void NativePanelMode_UsesTheModelsOwnLabelsAndRejectsOtherValues()
     {

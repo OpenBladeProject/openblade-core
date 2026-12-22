@@ -1562,13 +1562,14 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             }
         }
 
-        public async Task<DisplayModeReadout> ReadDisplayModesAsync(CancellationToken cancellationToken)
+        public async Task<DisplayModeReadout> ReadDisplayModesAsync(
+            Func<bool> mayContinue, CancellationToken cancellationToken)
         {
             await EnterHardwareOperationAsync(cancellationToken).ConfigureAwait(false);
             try
             {
                 return batteryFactory is ExperimentalBladeFactory experimental
-                    ? await experimental.ReadDisplayModesAsync(cancellationToken).ConfigureAwait(false)
+                    ? await experimental.ReadDisplayModesAsync(mayContinue, cancellationToken).ConfigureAwait(false)
                     : default;
             }
             finally

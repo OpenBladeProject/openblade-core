@@ -25,7 +25,12 @@ internal sealed record DisplayModeContract(
     NvidiaControlPanelGuidance Guidance,
     NativePanelModeReadout? HighResolutionMode = null,
     NativePanelModeReadout? HighRefreshMode = null,
-    bool RequiresMiniLedPanel = false);
+    bool RequiresMiniLedPanel = false)
+{
+    /// <summary>Whether Synapse's own guidance depends on 0D/8A. The other models take fixed values.</summary>
+    internal bool ReadsDynamicSwitch => Guidance is NvidiaControlPanelGuidance.WithDynamicSwitch
+        or NvidiaControlPanelGuidance.WithDynamicSwitchExceptDedicated;
+}
 
 /// <summary>
 /// Read-only GPU mode and native panel mode queries of nine exact models, from
@@ -39,7 +44,6 @@ internal static class DisplayModeProtocol
     internal const byte CommandClass = 0x0D;
     internal const byte GpuModeCommandId = 0x89;
     internal const byte GpuSwitchSupportCommandId = 0x8A;
-    internal const byte GpuSwitchInterfaceCommandId = 0x8B;
     internal const byte NativePanelModeCommandId = 0x8E;
     internal const int GpuPayloadLength = 2;
     internal const int NativePanelModePayloadLength = 1;
@@ -90,12 +94,6 @@ internal static class DisplayModeProtocol
 
         supported = (payload[1] & DynamicDisplaySwitchBit) != 0;
         return true;
-    }
-
-    internal static bool TryDecodeSwitchInterface(ReadOnlySpan<byte> payload, out byte value)
-    {
-        value = payload.Length == GpuPayloadLength ? (byte)(payload[1] & 0x0F) : default;
-        return payload.Length == GpuPayloadLength;
     }
 
     internal static NativePanelModeReadout? DecodeNativePanelMode(
