@@ -955,6 +955,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         cancellationToken.ThrowIfCancellationRequested();
         guardianQuiescenceGuard.EnsureClear();
+        SetupPayloadLeftovers.RemoveAll(paths, payloadFileSystem, guardianQuiescenceGuard.EnsureClear);
+        guardianQuiescenceGuard.EnsureClear();
         DeleteOwnedDirectoryIfPresent(paths.InstallDirectory, paths.ProgramFilesRoot);
 
         return Task.CompletedTask;

@@ -1072,7 +1072,9 @@ public sealed class SetupPayloadTransactionTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => tree.CreatePlatform().StagePayloadAsync(CancellationToken.None));
 
-        Assert.Contains("transaction", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Setup cannot tell whether OpenBlade still needs this folder: '" + ambiguous
+            + "'. Nothing was changed. Move it out of Program Files, then run Setup again. Delete it once OpenBlade works.", failure.Message);
+        Assert.Equal([ambiguous], Directory.EnumerateFileSystemEntries(tree.ProgramFiles));
         Assert.True(File.Exists(Path.Combine(ambiguous, "evidence.txt")));
     }
 
@@ -1206,9 +1208,16 @@ public sealed class SetupPayloadTransactionTests
         public FileAttributes GetAttributes(string path) => inner.GetAttributes(path);
         public IEnumerable<string> EnumerateFiles(string path) => inner.EnumerateFiles(path);
         public IEnumerable<string> EnumerateDirectories(string path) => inner.EnumerateDirectories(path);
-        public void CreateDirectory(string path) => inner.CreateDirectory(path);
+        public void CreateDirectory(string path) { if (!Directory.Exists(path)) { Change("create", path); } inner.CreateDirectory(path); }
         public long GetFileLength(string path) => inner.GetFileLength(path);
         public Stream OpenRead(string path) => inner.OpenRead(path);
+
+        // Asked before each change with its kind ("create", "journal", "move",
+        // "delete" or "delete-journal") and path. A result is thrown instead.
+        public Func<string, string, Exception?>? BeforeChange { get; init; }
+        private void Change(string kind, string path) { if (BeforeChange?.Invoke(kind, path) is { } failure) { throw failure; } }
+        public FileStream OpenJournal(string path, FileMode mode) { Change("journal", path); return inner.OpenJournal(path, mode); }
+        public void DeleteFile(string path) { Change("delete-journal", path); inner.DeleteFile(path); }
 
         public void CopyFile(string source, string destination)
         {
@@ -1230,6 +1239,7 @@ public sealed class SetupPayloadTransactionTests
                 throw failure;
             }
 
+            Change("move", source);
             inner.MoveDirectory(source, destination);
             AfterMove?.Invoke(source, destination);
         }
@@ -1242,6 +1252,7 @@ public sealed class SetupPayloadTransactionTests
                 throw failure;
             }
 
+            Change("delete", path);
             inner.DeleteDirectory(path);
         }
     }

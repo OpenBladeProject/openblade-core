@@ -103,7 +103,7 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(NativeRecoveryReason.PreStartTransitionInterrupted, failure.Reason);
         Assert.True(native.RequiresExplicitNativeRecovery);
         Assert.Equal(0, payload.Rollbacks);
-        Assert.Equal(0, payload.Disposals);
+        Assert.Equal(1, payload.Disposals);
         Assert.DoesNotContain("service-install", platform.Operations);
         var record = NativeEpochRecord.Parse(files.ReadCurrent()!);
         Assert.Equal(NativeEpochPhase.Unresolved, record.Phase);
@@ -729,7 +729,7 @@ public sealed partial class SetupCommandRunnerTests
         await Assert.ThrowsAsync<NativeRecoveryException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
         Assert.True(native.RequiresExplicitNativeRecovery);
         Assert.Equal(0, payload.Rollbacks);
-        Assert.Equal(possibleStartup ? 0 : 1, payload.Disposals);
+        Assert.Equal(1, payload.Disposals);
         Assert.Equal(NativeEpochPhase.Unresolved, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
         if (possibleStartup) { Assert.DoesNotContain("tray-startup-restore:Shortcut", platform.Operations); }
     }

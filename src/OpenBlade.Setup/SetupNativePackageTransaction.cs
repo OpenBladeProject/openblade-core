@@ -173,9 +173,8 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
         List<Exception> failures = [];
         try
         {
-            // Managed cleanup is safe until activation could have submitted work.
-            if (!possibleNativeActivation || epoch?.Record.Phase == NativeEpochPhase.Committed)
-            { await payload.DisposeAsync(); }
+            // Files that were activated and not rolled back stay as they are.
+            await payload.DisposeAsync();
         }
         catch (Exception failure) { failures.Add(failure); }
         foreach (var resource in new IDisposable?[] { retained as IDisposable, epoch, package, managedTransfer, files })
