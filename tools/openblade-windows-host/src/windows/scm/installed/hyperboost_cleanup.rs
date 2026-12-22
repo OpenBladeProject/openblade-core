@@ -73,7 +73,8 @@ pub(in super::super::super) enum CleanupExit {
     /// The time ran out before ownership could be read. Nothing was sent.
     Exhausted,
     /// Native owns HyperBoost and no setter was submitted: the guardian
-    /// startup fence, the cleanup admission, managed's journal, an owned fan change, the GPU fence, the
+    /// startup fence, an unconfirmed one-shot laptop control, the cleanup
+    /// admission, managed's journal, an owned fan change, the GPU fence, the
     /// power class, the journal's capacity or the recipe's pace refused it,
     /// or the entry is another user's. Ownership stays in the journal.
     Refused,
@@ -311,6 +312,14 @@ impl Runtime {
         // (13294) and at a low-power boundary alike. Nothing is read or
         // sent, and the journal keeps the ownership for the next start.
         if reader.fan_stop_fenced() {
+            return Ok(CleanupExit::Refused);
+        }
+        // After the guardian it returns Blocked while a one-shot
+        // laptop-control write is unconfirmed (6932,
+        // `laptopControlExecutor.RequiresReconciliation`), at every boundary:
+        // no other write follows one that may have been submitted until a
+        // read settles it.
+        if reader.laptop_control_pause().is_some() {
             return Ok(CleanupExit::Refused);
         }
         // A reading since the entry showed firmware out of HyperBoost

@@ -399,6 +399,31 @@ async fn a_fenced_startup_exits_nothing_at_a_display_off() {
     assert_left_owned(&rig, before, rows);
 }
 
+/// Managed's exit is Blocked while a one-shot laptop-control write is
+/// unconfirmed (ServiceControlRuntime.cs 6932), as an explicit exit is: the
+/// display-off reads and writes no thermal state. Once the record is read
+/// back, the next display-off exits.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_exits_nothing_at_a_display_off() {
+    use crate::installed::readiness::tests::mutation::one_shot::{pend, reconcile};
+    let rig = owned_with_display().await;
+    pend(&rig).await;
+    let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+    display(&rig, 0);
+    lighting_tick(&rig).await;
+    assert_eq!(thermal_sent(&rig, from), 0);
+    assert_left_owned(&rig, before, rows);
+    reconcile(&rig).await;
+    display(&rig, 1);
+    lighting_tick(&rig).await;
+    display(&rig, 0);
+    lighting_tick(&rig).await;
+    assert_eq!(rows_after(&rig, rows), EXIT_ROWS);
+    assert!(!owns(&rig) && !pending(&rig));
+    rig.stop().await;
+}
+
 /// The recipe is paced to the exit's window before its first row, as at the
 /// other boundaries: at a device pace that cannot finish it, nothing is
 /// written.

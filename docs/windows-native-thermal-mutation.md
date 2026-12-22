@@ -865,11 +865,14 @@ Native differs from managed here in these ways:
     Windows power kind, competing-controller absence and the exact original
     custody. Managed's ownership journal is read before the request and
     before each setter. An outstanding owned fan change, an unsettled journal
-    row and the GPU fence refuse it. Each setter is admitted on a classified
-    class that agrees with Windows (`admits_restore_class`), behind its own
-    durable row, and settles on its exact acknowledgement and the
-    independent readback. The admission names no console user, as the other
-    cleanups do not.
+    row and the GPU fence refuse it. So does an unconfirmed one-shot
+    laptop-control write, before any read, as managed's is Blocked
+    (ServiceControlRuntime.cs 6932): Stop then reports the exit as not made,
+    and the next boundary after the record is read back exits. Each setter is
+    admitted on a classified class that agrees with Windows
+    (`admits_restore_class`), behind its own durable row, and settles on its
+    exact acknowledgement and the independent readback. The admission names no
+    console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
     (`Pace::covers_before_rows`): one that cannot fit writes nothing. Its
     rows must fit the active journal segment as it is. A cleanup never rolls

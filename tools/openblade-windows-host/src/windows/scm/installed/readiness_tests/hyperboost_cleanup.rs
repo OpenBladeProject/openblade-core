@@ -255,6 +255,34 @@ async fn a_fenced_startup_exits_nothing_at_stop() {
     }
 }
 
+/// Managed's exit at Stop is Blocked while a one-shot laptop-control write
+/// is unconfirmed (ServiceControlRuntime.cs 6932), after the guardian's
+/// check: nothing is read or sent, no row is written, the journal keeps the
+/// ownership and the Stop reports it. The exit refuses before it captures
+/// the Service's cleanup admission.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_exits_nothing_at_stop() {
+    use crate::installed::readiness::tests::mutation::one_shot::pend;
+    let rig = owned().await;
+    let (custody, captures) = (rig.custody.clone(), Arc::new(AtomicUsize::new(0)));
+    let counted = captures.clone();
+    rig.runtime.read_cleanup(move |passed, scope| {
+        counted.fetch_add(1, Ordering::AcqRel);
+        CleanupFresh::capture(custody.clone(), passed, scope)
+    });
+    pend(&rig).await;
+    let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+    let error = stop(&rig).await.unwrap_err().to_string();
+    assert!(
+        error.contains(NOT_EXITED) && !error.contains("unresolved"),
+        "{error}"
+    );
+    assert_eq!(sent(&rig), from);
+    assert_eq!(captures.load(Ordering::Acquire), 0);
+    assert_left_owned(&rig, before, rows);
+}
+
 /// A competing controller that appears once the exit's job is running ends
 /// it at its next authorization: every row and exchange is admitted afresh
 /// under the cleanup admission, so nothing follows the lost admission. At
@@ -656,29 +684,23 @@ mod beside_the_keyboard {
 
     /// A pending one-shot record holds the keyboard in Driver mode at Stop,
     /// as managed's release refuses (ServiceControlRuntime.cs 13859), while
-    /// the fan handback and HyperBoost's exit still reach firmware's own
-    /// state: native's declared difference from managed, which pauses both
-    /// (`one_shot_mutation`), since those writes touch none of the one-shot
-    /// controls and the handoff is reached directly.
+    /// the fan handback still reaches firmware's own state: native's
+    /// declared difference from managed, which pauses it
+    /// (`one_shot_mutation`), since its writes touch none of the one-shot
+    /// controls and the handoff is reached directly. The Stop still reports
+    /// the HyperBoost exit, which the record refused before a reading could
+    /// show firmware already out.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     #[tokio::test]
-    async fn a_pending_one_shot_record_holds_the_keyboard_but_not_the_handoff_at_stop() {
+    async fn a_pending_one_shot_record_holds_the_keyboard_but_not_the_fans_at_stop() {
         use crate::installed::readiness::tests::mutation::one_shot::pend;
-        // Owned HyperBoost is exited to Balanced.
-        let rig = owned_with_keyboard().await;
-        pend(&rig).await;
-        stop(&rig).await.unwrap();
-        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
-        assert!(!owns(&rig) && !pending(&rig));
-        assert_eq!(keyboard(&rig), DRIVER);
-        assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
-        // Owned manual fans are handed back to Automatic.
         let rig = owned_with_keyboard().await;
         rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
         let fan = rig.request(fan_request(182, Some(1), 3700)).await;
         assert_eq!(fan["result"]["status"], 1, "{fan}");
         pend(&rig).await;
-        stop(&rig).await.unwrap();
+        let error = stop(&rig).await.unwrap_err().to_string();
+        assert!(error.contains(NOT_EXITED), "{error}");
         assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
         assert!(!rig.storage.outstanding_fan());
         assert_eq!(keyboard(&rig), DRIVER);
@@ -863,6 +885,37 @@ mod beside_the_keyboard {
             (DRIVER, [SELECTOR_HYPERBOOST; 2])
         );
         assert_left_owned(&rig, before, rows);
+    }
+
+    /// A low-power boundary's exit is Blocked while a one-shot
+    /// laptop-control write is unconfirmed (ServiceControlRuntime.cs 6932),
+    /// as the keyboard release is (13859): both are refused before anything
+    /// is sent. Once the record is read back, the next suspend exits.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_exits_nothing_at_a_suspend() {
+        use crate::installed::readiness::tests::mutation::one_shot::{pend, reconcile};
+        let rig = owned_with_keyboard().await;
+        pend(&rig).await;
+        let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+        suspend(&rig);
+        keyboard_tick(&rig).await;
+        assert_eq!(
+            prepared(&rig),
+            (Some(Release::Unsettled), Some(Exit::Refused))
+        );
+        assert_eq!(thermal_sent(&rig, from), 0);
+        assert_eq!(keyboard(&rig), DRIVER);
+        assert_left_owned(&rig, before, rows);
+        resume(&rig);
+        reconcile(&rig).await;
+        suspend(&rig);
+        keyboard_tick(&rig).await;
+        assert_eq!(
+            prepared(&rig),
+            (Some(Release::Restored), Some(Exit::Exited))
+        );
+        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
     }
 
     /// A HyperBoost entered after a reading showed firmware out of the
