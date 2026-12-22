@@ -71,9 +71,15 @@ public sealed partial class ServiceControlRuntime
         // A fresh value always wins. While attempts remain, a value this one missed stays.
         bool settled = displayModeReadAttempts >= MaximumDisplayModeReadAttempts;
         ServiceStatusSnapshot latest = GetStatus();
+        GpuModeReadout? gpuMode = readout.GpuMode ?? (settled ? null : latest.GpuMode);
+        if (!settled && latest.GpuMode is { ChangesInNvidiaControlPanel: true } known && gpuMode?.Mode == known.Mode)
+        {
+            // The mode may have been read without the query behind this hint.
+            gpuMode = known;
+        }
         PublishIfChanged(latest with
         {
-            GpuMode = readout.GpuMode ?? (settled ? null : latest.GpuMode),
+            GpuMode = gpuMode,
             NativePanelMode = readout.NativePanelMode ?? (settled ? null : latest.NativePanelMode),
             // The read itself may have confirmed the panel that admits this row.
             Capabilities = latest.Capabilities is { } capabilities && readout.NativePanelMode is not null

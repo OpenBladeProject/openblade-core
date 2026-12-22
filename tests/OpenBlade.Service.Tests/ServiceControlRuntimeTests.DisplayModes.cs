@@ -119,6 +119,34 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Null(runtime.GetStatus().NativePanelMode);
     }
 
+    [Theory]
+    [InlineData(FirmwareGpuMode.AdvancedOptimus, true)]
+    [InlineData(FirmwareGpuMode.DedicatedGpuOnly, false)]
+    public async Task DisplayModes_UnreadNvidiaHintStaysWhileTheModeIsUnchangedAndAttemptsRemain(
+        FirmwareGpuMode mode, bool hintStays)
+    {
+        TestContext context = CreateDisplayModeContext();
+        using ServiceControlRuntime runtime = context.Runtime;
+        await runtime.ObserveAsync(CancellationToken.None);
+        await runtime.BeginResumeValidationAsync(CancellationToken.None);
+        context.Device.DisplayModes = FirstDisplayModes with
+        {
+            GpuMode = new(mode, ChangesInNvidiaControlPanel: false),
+            Complete = false,
+        };
+
+        for (int pass = 0; pass < 10 && context.Device.DisplayModeReadCalls < 3; pass++)
+        {
+            await runtime.ObserveAsync(CancellationToken.None);
+        }
+        Assert.Equal(3, context.Device.DisplayModeReadCalls);
+        Assert.Equal(new GpuModeReadout(mode, hintStays), runtime.GetStatus().GpuMode);
+
+        await runtime.ObserveAsync(CancellationToken.None);
+        Assert.Equal(4, context.Device.DisplayModeReadCalls);
+        Assert.Equal(new GpuModeReadout(mode, false), runtime.GetStatus().GpuMode);
+    }
+
     [Fact]
     public async Task DisplayModes_KnownValuesBecomeUnknownOnceEveryRetryFailed()
     {
