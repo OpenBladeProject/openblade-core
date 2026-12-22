@@ -139,12 +139,35 @@ impl Transactions {
     /// Two free IDs, held until they are sent or released. `None` when fewer
     /// than two are free.
     pub(super) fn reserve_pair(&self) -> Option<[u8; 2]> {
+        self.reserve_pair_of(LAST, 2)
+    }
+
+    /// Two free IDs of 1..=`last`, the model's own range, for one candidate
+    /// of a functional discovery (`functional`). A candidate that does not
+    /// answer quarantines an ID, so probes draw only while they leave half of
+    /// the range free: however often discovery runs, they cannot take the
+    /// other half from the session that is finally opened.
+    pub(super) fn reserve_probe_pair(&self, last: u8) -> Option<[u8; 2]> {
+        let last = last.min(LAST);
+        self.reserve_pair_of(last, usize::from(last / 2) + 2)
+    }
+
+    /// The next two free IDs of 1..=`last`. `None` unless `needed` of them,
+    /// at least two, are free.
+    fn reserve_pair_of(&self, last: u8, needed: usize) -> Option<[u8; 2]> {
         let mut pool = self.pool()?;
+        let free = (FIRST..=last)
+            .filter(|id| pool.id(*id).state == State::Free)
+            .count();
+        if free < needed {
+            return None;
+        }
         let mut pair = [0; 2];
         let mut found = 0;
-        let mut id = pool.last;
-        for _ in FIRST..=LAST {
-            id = if id >= LAST { FIRST } else { id + 1 };
+        // The last issued ID can lie beyond a shorter range.
+        let mut id = pool.last % last;
+        for _ in FIRST..=last {
+            id = if id >= last { FIRST } else { id + 1 };
             if pool.id(id).state == State::Free {
                 pair[found] = id;
                 found += 1;

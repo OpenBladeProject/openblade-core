@@ -79,6 +79,9 @@ mod fan_stop_supply;
 pub(crate) use fan_stop_supply::{SupplyQuery, SupplyRead, SupplySends};
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 mod fan_rpm;
+mod functional;
+#[cfg(test)]
+mod functional_tests;
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 pub(crate) use fan_rpm::{FanPairSends, FanRpmRead};
 #[cfg(test)]
@@ -150,20 +153,10 @@ type Frame = [u8; FRAME_LENGTH];
 ))]
 const QUERY_RESERVE: Duration = Duration::from_millis(500);
 /// The time one SET or one GET is allowed when deciding whether to send.
-#[cfg(any(
-    test,
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
 const TRANSFER: Duration = Duration::from_millis(50);
 /// What one query exchange needs to complete: its SET, the settle and its
 /// GET. A SET sent without it is likely to time out, which quarantines its
 /// ID for the rest of the process, so no query SET is sent with less.
-#[cfg(any(
-    test,
-    feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
-))]
 const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
 pub(crate) use openblade_domain::thermal_observation::ObservedPerformance;
