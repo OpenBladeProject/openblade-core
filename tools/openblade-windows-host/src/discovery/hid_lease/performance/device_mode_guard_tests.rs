@@ -49,6 +49,8 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     // The definition of `encode_report`.
     ("rust/crates/openblade-protocol/src/lib.rs", 1),
     ("rust/crates/openblade-protocol/src/thermal_preset.rs", 1),
+    // The 0D/82 selector getter of functional discovery alone.
+    ("rust/crates/openblade-protocol/src/thermal_selector.rs", 1),
     ("tools/openblade-windows-host/src/battery_runtime.rs", 1),
     (
         "tools/openblade-windows-host/src/battery_runtime/lighting.rs",

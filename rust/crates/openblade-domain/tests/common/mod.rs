@@ -65,9 +65,12 @@ fn edit_path(edit: &Json) -> Option<&Json> {
 }
 
 pub fn validator() -> Validator {
-    let capabilities = Capabilities::rz09_0581();
+    validator_for(&Capabilities::rz09_0581())
+}
+
+pub fn validator_for(capabilities: &Capabilities) -> Validator {
     Validator::new(
-        ValidationPolicy::for_capabilities(&capabilities, &capabilities),
+        ValidationPolicy::for_capabilities(capabilities, capabilities),
         same_ordinal_ignoring_case,
     )
 }

@@ -1454,6 +1454,8 @@ unapplied intent:
 | Fan clear on unclassified external power whose owned handback is not confirmed | Blocked, `Fan control could not be handed back to firmware. <cause>` |
 | GPU clock tuning, Battery Saver or Battery Balanced requested on unclassified external power | Failed, `The requested intent was rejected: This request needs classified power or includes native overclocking; ordinary external presence does not admit it.` |
 | Unclassified 07/8C reading without fresh Windows AC presence, or with confirmed HyperBoost; or a battery reading under Windows AC or unknown power | Blocked, `Hardware application was not confirmed. The external power adapter could not be classified; overrides and control writes are blocked.` |
+| Temporary full charge change while local dimming, CPU boost or maximum fan speed is on in the Power Mode Control byte | Failed, `Temporary full charge write was not applied: OpenBlade won't change temporary full charge because it would also change other laptop settings that are on (<settings>).` A cancel starts `Temporary full charge cancellation write` |
+| Temporary full charge requested with battery protection off, or while the laptop reports battery power | Failed, `The requested intent was rejected: Temporary full charge requires battery protection to be enabled.` or `... can only be enabled while plugged in.` These are checked before the settings above |
 | Fan mode the power source does not admit, or a saved override and fan mode managed's combination check rejects | Failed, `The requested intent was rejected: <managed text>` |
 
 The Stored text is managed's `DeferredPerformanceIntentMessage`. Native
@@ -1463,6 +1465,28 @@ writes every native destination, as managed's fan return does. A build
 without `service-fan-mutation-v2` has no native fan request, so it keeps the
 older instruction to submit a new performance request after selecting
 Automatic fans.
+
+The temporary full charge refusal comes from the protocol crate's `battery`
+module, which defines the Power Mode Control bits for the code that decodes or
+sends the byte, guards the full-charge write and names the settings that block
+it. The journal record keeps its own literal byte values.
+`temporary-full-charge-refusal-vectors.json` pins the text and the reply to
+managed for every byte that blocks. Either read of the operation can refuse, and
+neither submits anything. The automatic cancel on battery power publishes the
+same text in the status message, as managed does. If its first read shows that
+the charge is already off, nothing is left to cancel: with another setting on it
+writes no row and reports no refusal. Three differences remain:
+
+- Managed reports a requested change that is already in effect as unchanged,
+  whatever else is on. Native's journal admits only a baseline of `00` or `04`,
+  so it refuses that request too, with the same text.
+- After a refused automatic cancel managed tries again at the next power change.
+  Native ends the charge's ownership, as after any other refused cancel, so
+  the user cancels the charge once the other setting is off.
+- Once Windows reports battery power, native refuses a request to start a full
+  charge because its admission is lost, before it can check the request. It
+  replies Blocked, `Battery result lost original caller/owner admission; durable
+  evidence remains retained.` Managed replies Failed with the plugged-in text.
 
 ### Apply on fan handback
 
@@ -2138,7 +2162,9 @@ Managed is the reference, and five shared vector files under
 `ServiceControlRuntimeTests.NativeProfile*` record every expectation from the
 IPC codec, the production validator, `UpdateProfilesAsync` and
 `BatteryConfigurationStore.LoadAsync`, and verify the same files the Rust
-tests read. To regenerate after a managed change, set
+tests read. RZ09-0528 has its own `profile-capabilities-rz09-0528.json`; see
+[Native exact-model contracts](windows-native-model-contracts.md#rz09-0528-capabilities-and-profile-rules).
+To regenerate after a managed change, set
 `OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS` to that data directory and run
 those tests.
 

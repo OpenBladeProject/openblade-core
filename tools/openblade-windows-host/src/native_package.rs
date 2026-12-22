@@ -2376,6 +2376,9 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
 }
 
 #[cfg(test)]
+#[path = "native_package/role_feature_tests.rs"]
+mod role_feature_tests;
+#[cfg(test)]
 #[path = "native_package/tests.rs"]
 mod tests;
 

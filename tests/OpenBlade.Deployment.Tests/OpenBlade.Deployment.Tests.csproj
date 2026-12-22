@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
+    <Compile Include="../../build/tools/OpenBlade.NativeInventory.Tool/*.cs" Exclude="../../build/tools/OpenBlade.NativeInventory.Tool/Program.cs" LinkBase="NativeInventoryTool" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v2.json" Link="managed-mailbox-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
@@ -35,6 +36,7 @@
   <ItemGroup>
     <ProjectReference Include="../OpenBlade.Deployment.AlgorithmTests/OpenBlade.Deployment.AlgorithmTests.csproj" Condition="'$(OpenBladeNativePackageTests)' != 'true'" />
     <ProjectReference Include="../../src/OpenBlade.Deployment/OpenBlade.Deployment.csproj" Condition="'$(OpenBladeNativePackageTests)' == 'true'" />
+    <None Include="../../build/NativeRoleFeatures.json" Link="NativeRoleFeatures.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-capabilities-v2.json" Link="native-capabilities-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-api-set-imports-v1.json" Link="native-api-set-imports-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-recovery-lifetime-v1.json" Link="native-recovery-lifetime-v1.json" CopyToOutputDirectory="PreserveNewest" />

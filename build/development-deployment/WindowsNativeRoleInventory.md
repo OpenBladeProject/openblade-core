@@ -45,7 +45,8 @@ from `NativePackageRecipe`. Its closed constant makes the bundle reader refuse a
 ## Payload layouts
 
 `WindowsNativePayloadPaths` holds the paths. New bundles use the separate
-layout:
+layout, which `build/Publish-NativePackage.ps1` writes; see
+[building a native package](../../docs/windows-native-package-build.md):
 
 | File | Path in the bundle |
 | --- | --- |
@@ -70,6 +71,12 @@ The reader then refuses:
 - any other file in the folder, a nested folder, or different letter case;
 - a path that is absolute, uses `/`, or contains `..`.
 
+WiX stores equal payload files once, and two managed runtime configurations are
+equal. In a bundle from the product authoring, the reader therefore accepts a cabinet
+member that names exactly the range of an earlier member, and more than one
+cabinet folder. Ranges may not overlap in another way, each name still has its own
+hash in the manifest, and shared bytes count toward the expanded limit each time.
+
 Reading the managed files of such a bundle checks the same declarations and
 leaves the native files out of the result. It does not decode the inventory or
 extract the role images.
@@ -77,8 +84,27 @@ extract the role images.
 The Rust candidate-receipt reader (`candidate_receipt.rs`) takes the two role
 paths of this layout or of the shared one, never one of each. A reader from before
 this layout refuses the bundle, because the inventory is not at the path it
-knows. Setup still copies the whole payload, including this folder, so
-packaging must not use the layout until Setup excludes the folder.
+knows.
+
+## What Setup does with the native folder
+
+Setup copies the payload folder to Program Files without `payload\native`, in any
+letter case. It does not read, record or verify what is in it, so a link or an
+undeclared file inside is not followed. The package reader takes the native
+images from the authenticated bundle, not from this folder. The folder name is
+`NativePayloadFolder.Name`.
+
+- Only the top-level folder is left out. A `native` folder deeper in the payload
+  is copied like any other.
+- A `native` folder that is itself a link is still refused, like any other link
+  in the payload.
+- A staged tree is verified whole: a `native` folder that appears there fails the
+  copy.
+- A `Program Files\OpenBlade\native` folder left by an earlier Setup is part of
+  the previous installation. An upgrade or repair removes it when it commits, a
+  rollback puts it back with the other files, and uninstall removes it.
+- The offline candidate receipt expects both native roles beside the managed
+  files, so it refuses a package that keeps them in this folder.
 
 ## Phase 9l offline package reader
 
@@ -109,7 +135,7 @@ its path-based `burn extract` command to expand the bootstrapper and payload
 containers, then checks the expanded files and manifest against the published
 build. A product adapter still needs evidence that it reads the verified
 snapshot, preserves physical member multiplicity, and bounds extraction
-before materializing data. The pinned product authoring has no inventory entry.
+before materializing data. `Publish.ps1` bundles have no inventory entry.
 Phase 9l exercises the reader in the offline deployment test project with an
 inert byte fixture and an injected adapter.
 

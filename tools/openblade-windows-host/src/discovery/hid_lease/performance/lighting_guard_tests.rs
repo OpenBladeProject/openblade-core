@@ -409,9 +409,11 @@ fn the_host_rendered_effects_build_no_command() {
 }
 
 /// No running host contains the RZ09-0528 renderers (slice K8a): only a test
-/// build compiles their module, no other non-test source names it, and it
-/// keeps no public item. The slice that adds that model's frame writer lifts
-/// this together with the writer's own admission.
+/// build compiles their module, no other source of this crate names it, and it
+/// keeps no public item. It is private to `lighting_effects`, so no other crate
+/// can reach it; the domain's `model::rz09_0528` is that model's capability
+/// record. The slice that adds that model's frame writer lifts this together
+/// with the writer's own admission.
 #[test]
 fn only_tests_build_the_rz09_0528_renderers() {
     const MODULE: &str = "rz09_0528";
@@ -424,7 +426,6 @@ fn only_tests_build_the_rz09_0528_renderers() {
     assert_eq!(parent.matches(declaration).count(), 1);
     let mut files = Vec::new();
     sources(&root.join("tools/openblade-windows-host/src"), &mut files);
-    sources(&root.join("rust/crates"), &mut files);
     let mut own = 0;
     for file in files {
         let text = fs::read_to_string(&file).unwrap();

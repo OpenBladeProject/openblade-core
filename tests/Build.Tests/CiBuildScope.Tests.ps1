@@ -380,6 +380,12 @@ $custodyConsumer = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
 Assert-Equal 'affected' $custodyConsumer.Mode 'A NativeCustody source change must use affected validation.'
 Assert-Contains $custodyConsumer.QualityProjects 'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj' `
     'A NativeCustody source change must still reach Setup consumers.'
+Assert-Contains $custodyConsumer.TestProjects 'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj' `
+    'A NativeCustody source change must rehearse the native Setup lifecycle.'
+$setupLifecycle = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('build/Test-NativeSetupLifecycle.ps1')
+Assert-Equal 'affected' $setupLifecycle.Mode 'The native Setup lifecycle script has one affected owner.'
+Assert-Contains $setupLifecycle.TestProjects 'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj' `
+    'The native Setup lifecycle script must run its own tests.'
 Assert-NotContains $custodyConsumer.QualityProjects $scratchReceiver `
     'The fixture-only scratch receiver has no standalone default-configuration build.'
 $scratchSource = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
@@ -627,6 +633,10 @@ foreach ($required in @(
         '--no-build --no-restore',
         'if ($LASTEXITCODE -ne 0)')) {
     if (-not $fullTest.Contains($required)) { throw "Full quality fixture scope is missing '$required'." }
+}
+$lifecycleStep = [Regex]::Match($quality, '(?ms)^      - name: Test the native Setup lifecycle\r?\n.*?(?=^      - name:)').Value
+foreach ($required in @("if: matrix.shard == 'solution'", 'shell: pwsh', 'run: ./build/Test-NativeSetupLifecycle.ps1')) {
+    if (-not $lifecycleStep.Contains($required)) { throw "Full quality must rehearse the native Setup lifecycle: '$required' is missing." }
 }
 $affectedStep = [Regex]::Match($quality, '(?ms)^      - name: Run affected quality and tests\r?\n.*?(?=^      - name:)').Value
 if (-not $affectedStep.Contains('shell: pwsh')) {

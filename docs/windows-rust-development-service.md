@@ -57,7 +57,9 @@ with no arguments and requires independent evidence for the installed image,
 authorized interactive logon, and managed endpoint ownership. Those bindings
 are absent, so startup fails closed. The development
 `openblade-rust-session-agent` binary still requires an explicit fixture
-command when the candidate feature is enabled.
+command when the candidate feature is enabled. It builds only with the
+`session-test-support` feature, which also selects the platform crate's
+synthetic display, GPU and foreground suppliers.
 
 The two installed-role candidates are compile-only. Their binary entry points
 have separate module trees from the fixture roles. Neither is a Setup payload.
@@ -156,7 +158,9 @@ High level. Boost is rejected. Automatic High/High rejects the observation;
 Manual High/High confirms Custom/Maximum with unknown levels, preserving the
 managed Automatic handback interpretation. It never publishes High/High levels
 or carries earlier levels into that confirmed unknown result. RPM, targets,
-GPU offsets and live sensors remain unobserved.
+GPU offsets and live sensors remain unobserved. The same feature compiles the
+[functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
+of the source-reviewed models, which nothing calls yet.
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
@@ -1361,7 +1365,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `configuration.json` | The status members managed prints. The three `hyperBoostBase` modes come from the status `hyperBoostBaseModes`. The `capability.rz09-0581.*` keys are `Unavailable`: no native status carries them. The fan speed ranges by preset print managed's `Preset:minimum-maximum/step` entries in preset order (`Balanced:2000-5400/100, Performance:2000-5400/100` with fans), and `Unavailable` for an empty map. |
 | `command-results.json`, `service-history.json` | The bounded history below. |
 | `device-verification.json` | Managed's `NotObserved` record: native has no device verification cache. |
-| `firmware-queries.json` | `[]`: native keeps no firmware query cache. |
+| `firmware-queries.json` | The bounded record of the firmware getters this Service sent (below). |
 | `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
 | `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
@@ -1372,6 +1376,62 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 summary prints (`cpuPowerLimit`, `intelCpuPowerLimit`, `cpuVoltageOptimizer`
 or a non-empty `observedPowerSourceBehaviors`) fails the export instead of
 omitting it. No native composition publishes one today.
+
+`firmware-queries.json` is managed `FirmwareQueryDiagnostics`, one record for
+the Service's lifetime (`performance::firmware_queries`). The Reader's shared
+transfer reports each step of a getter it was already sending, so recording
+adds no query and changes no order, timing, transaction ID, retry, seal or
+result. An observation is lost, never waited for, while an export copies the
+record. It has one slot for each getter native sends on RZ09-0581 that managed
+`CanRecord` accepts: `00/84`, `00/87`, `00/88`, `02/86`, `03/80`, `03/82`,
+`03/83`, `07/8C`, `07/8F`, `07/92`, both selectors of `0D/82`, `0D/87` and
+`0D/88`, and `0F/98`. The `00/86` layout query and every setter are refused, as
+managed refuses them, and native sends no serial number query. A composition
+records only the getters its features send, and another model needs its own
+catalog and rejection rules. Each slot keeps the counts, the latest observation,
+the first and last failure and the last failure with a reply, with managed's
+outcomes, phases and faults.
+
+The rejections of a valid reply are managed's too: an unrecognized adapter
+power, `0D/82` channels that disagree, High CPU with High GPU levels and a logo
+state and effect that name no mode. Managed's model rejection of a classified
+adapter power has no case, because RZ09-0581 admits every one. As in managed the
+reply payload, at most four bytes here, is kept only once the envelope,
+correlation, status and length passed, and the entry bypasses substring
+redaction.
+
+`NativeFirmwareQueryVectorTests` records the entry's text from managed's
+session, recorder and exporter for failures before the SET and at the SET
+completion, GET completion and protocol validation phases, and the Rust tests
+replay the same exchanges and compare it byte for byte. Managed writes the
+`SetSubmit` and `GetSubmit` phases only for an exception with its `HRESULT`,
+which native has no equal of, so native tests alone cover those two.
+
+Deviations from managed:
+
+- A getter refused before its SET has no observation: the job was canceled or
+  expired, the admission or device identity check failed, or too few transaction
+  IDs were free. Managed records each as a failure, because its callers hand the
+  command to the session, which then refuses it. Native's Reader refuses before
+  the getter's frame exists, in the checkpoint every step shares and in the ID
+  pool, which do not know which getter would follow. The entry then keeps its
+  last observation, which may be a success, so read its `timestamp` too.
+  A limit that ends between the checkpoint and the submission is recorded, which
+  is what the failures before the SET in the vectors replay.
+- Native checks its admission again between a getter's SET and its GET, which
+  managed does not. A refusal there is recorded as `Canceled` at
+  `SetCompletion`, or as `Timeout` once the deadline has passed.
+- A canceled or expired operation is recorded when the exchange is given up,
+  before the driver confirms the cancellation. It has no Win32 error or byte
+  count. Managed waits for the driver after an accepted cancellation, so it
+  normally records 995 and 0 bytes, and has neither value only when Windows
+  refuses the cancellation.
+- A failed completion's byte count is 0: native's completion path reports the
+  Win32 error alone. An error without a Win32 code has neither value, where
+  managed prints a negative `HRESULT`.
+- Native reads `0D/82` channel 2 and the `03/82` logo effect after a first
+  reply whose value is not recognized, so the second getter also has an
+  observation. Managed stops at the first.
 
 `hid-descriptors.json` is the managed report (`HidDescriptorDiagnostics`) and
 is built on the same blocking thread, after the host metadata. Only a catalog
@@ -1542,7 +1602,7 @@ needs a fresh Write capture at managed's device check, which re-checks exact
 device, session, power and competing-controller admission. That capture is
 asked again just before the IOCTL. A release needs no device admission, as in
 managed. A fatal capture is retained and fails the Service closed. Before every
-write the transport re-resolves the exact stack:
+write the transport re-resolves the exact stack of the served model:
 
 - the RzCommon control interface on `RAZER\DeviceContol`, and the
   `RzDev_02e0` virtual consumer collection
@@ -1552,6 +1612,18 @@ write the transport re-resolves the exact stack:
   managed `WindowsRazerDriverApiDiscovery.Capture`);
 - WinVerifyTrust of the package catalog and its members under the Microsoft
   Windows Hardware Compatibility Publisher.
+
+`display_brightness_stack.rs` holds managed's two driver stacks, RZ09-0581
+(`02E0`, `RzDev_02e0`) and RZ09-0528 (`02C6`, `RzDev_02c6`), one row per exact
+model. A row's identities all come from its product ID and consumer service,
+and the device search asks one row whether a device is admitted, so a control
+interface of one model never pairs with the other's consumer. The Service
+chooses its row once (`STACK` in `display_brightness_mutation.rs`), and its
+transport and published availability use that choice. The RZ09-0528 row is
+compiled into test builds only: a product build that names it does not compile.
+The stage that serves the model removes that gate and chooses the row from the
+admitted model; until then a test fails if the chosen row is not of a model in
+`served::NATIVE_SERVED`.
 
 The path rules (`driver_trust::paths`) are shared by every driver trust, NVML,
 PawnIO and THX admission and are compared with .NET's own `Path`:
@@ -1600,7 +1672,8 @@ records a failed release in the diagnostic history.
 
 Native differs from managed in these ways, each failing safe:
 
-- Only the RZ09-0581 stack is resolved. RZ09-0528 publishes Unavailable.
+- Only the RZ09-0581 stack is resolved, where managed tries each of its two.
+  RZ09-0528 publishes Unavailable.
 - The suspend release and the maintenance neutralization belong to the
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
@@ -1623,9 +1696,10 @@ Native differs from managed in these ways, each failing safe:
 Both package readers refuse the feature and the marker by name ("Native
 display-brightness input is not admitted for packaging."), so no packaged image
 carries it. `tests/data/display-brightness-hid-vectors.json` holds managed's
-replies and transport usages. `ServiceControlRuntimeTests.NativeDisplayBrightnessHidVectors`
-records them, and the Rust state machine replays them. The feature is
-source-reviewed and has not been run on a laptop.
+replies, transport usages and driver stacks.
+`ServiceControlRuntimeTests.NativeDisplayBrightnessHidVectors` records them,
+and the Rust tests replay them. The feature is source-reviewed and has not been
+run on a laptop.
 #### Keyboard lighting
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
@@ -2039,7 +2113,14 @@ come only from FirmwareSmoke.
 | `resumeExperimentalWrites` | Needs the experimental backend; the production factory builds this model, so it is always Blocked |
 | `observeCpuTuning`, `setCpuTuning`, `restoreCpuTuning` | The model has no CPU capability, so each is Blocked at admission (the AMD tuning journals belong to other models) |
 | `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the managed assembly markers default to false and only developer builds set them (`build/Publish.ps1` for LocalDev, `build/Build-PadlessHyperBoostLifecycleValidation.ps1`) |
-| `clearLocalDimming` | `localDimming.supportsClear` is false, so it is Blocked; no Clear command is admitted for this model |
+| `clearLocalDimming` | Managed offers the Clear only on RZ09-0510 (`02B7`) and RZ09-0509 (`02B8`), and there only with a mini-LED panel. Here local dimming is observed only and `localDimming.supportsClear` is false, so it is Blocked |
+
+The stage that serves RZ09-0510 or RZ09-0509 must port the whole Clear: the
+`0D/8F` panel query, the `07/8F` read before the write, the `07/0F` write, its
+durable journal and its independent readback. Only managed's rules are native
+today (`openblade_protocol::local_dimming`: the two models, the panel decoder
+and the plan for one Power Mode Control byte), and nothing calls them.
+`local-dimming-vectors.json` pins them to managed.
 
 Differences from managed that stay, because the refusal is not observable to a
 shipped client:
@@ -2906,9 +2987,9 @@ no backend for it:
 - `coolingPad` is absent. The native Service has no cooling-pad backend, so it
   publishes neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
-- `clearLocalDimming` gets managed's unsupported reply in every composition, and
-  `reportWindowsDynamicLightingAdvisory` does without
-  `service-lighting-policy-v1`.
+- `reportWindowsDynamicLightingAdvisory` gets managed's unsupported reply
+  without `service-lighting-policy-v1`, and `clearLocalDimming` in every
+  composition ([Retired managed operations](#retired-managed-operations)).
 
 Managed changes from main a8aea95f that the refresh did not port. Their
 rerecorded vectors are unchanged, so no native replay fails, but no vector
@@ -2971,8 +3052,8 @@ pins them. No export case is allowlisted:
 | a4bc0874790d6d7b18e9e72d95524e75158bdc1f | `capability.hyperBoostBase.Turbo` | `Unavailable`, as the other base modes. |
 
 The export gaps listed under [Diagnostic export](#diagnostic-export-read-only)
-are unchanged: no reconciliation summaries, logs, device verification,
-firmware query or HyperBoost ownership sources.
+are unchanged: no reconciliation summaries, logs, device verification
+or HyperBoost ownership sources.
 
 ## Native SCM gate
 
@@ -2984,7 +3065,7 @@ The foreground interoperability suite still owns admitted-client and in-flight c
 
 ## Exercise the private Session Battery report
 
-Build `openblade-rust-session-agent` from `tools/openblade-windows-host/Cargo.toml` with the pinned toolchain. Set `OPENBLADE_RUST_SESSION_AGENT_EXE` to that binary and run `OpenBlade.Tray.Tests` with `--filter FullyQualifiedName~TrayBatteryClient`. These tests use the existing managed `SessionBatteryReportAdapter` with a fresh private pipe name.
+Build `openblade-rust-session-agent` from `tools/openblade-windows-host/Cargo.toml` with the pinned toolchain and `--bin openblade-rust-session-agent --features session-test-support`. Set `OPENBLADE_RUST_SESSION_AGENT_EXE` to that binary and run `OpenBlade.Tray.Tests` with `--filter FullyQualifiedName~TrayBatteryClient`. These tests use the existing managed `SessionBatteryReportAdapter` with a fresh private pipe name.
 
 Run `openblade-rust-session-agent battery-foreground <id> <scenario>` for a manual fixture. The ID is 32 lowercase hex digits. The scenario is `available`, `missing`, `malformed`, `oversized`, `failed`, or `stalled`. The host prints `READY` after reserving its first instance of `OpenBlade.Rust.Session.Battery.Dev.<id>`. Send a newline or close stdin to stop. The fixture reuses the private pipe owner and per-request peer admission. Its only inputs are the fixed scenario names. Append `battery-available` to the existing `integrated` command to serve the fixed available report alongside Display and GPU. All three listeners must claim the same fixture owner before readiness. Without this option, the integrated fixture leaves Battery off.
 

@@ -3,10 +3,11 @@ using OpenBlade.NativeCustody;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
+using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupCommandRunnerTests
+public sealed class SetupNativePackageTransactionTests
 {
     [Theory]
     [InlineData(true)]
@@ -289,6 +290,7 @@ public sealed partial class SetupCommandRunnerTests
     [InlineData("payload-reports-nothing")]
     [InlineData("submission-on-disk")]
     [InlineData("launch-on-disk")]
+    [InlineData("custody-held")]
     [InlineData("retired-not-published")]
     [InlineData("unresolved-not-published")]
     public async Task UncertainRollbackKeepsTheFenceAndAsksForRepair(string failure)
@@ -297,6 +299,7 @@ public sealed partial class SetupCommandRunnerTests
         using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
         var transactionFiles = files.RetainFixtureView();
         string? directory = null;
+        FileStream? custody = null;
         var payload = new NativePayload
         {
             FailActivation = true,
@@ -312,6 +315,7 @@ public sealed partial class SetupCommandRunnerTests
             directory = Path.Combine(files.Root, record.Epoch);
             if (failure == "submission-on-disk") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
             if (failure == "launch-on-disk") { NativeRecoveryTests.AddAttempt(files, record, 17, 1, false); }
+            if (failure == "custody-held") { custody = files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock")); }
         };
         transactionFiles.PublishedForTests = path =>
         {
@@ -325,14 +329,20 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(unknownPayload, native.IsActivated);
         Assert.True(native.FencesManagedService);
         Assert.Contains(unknownPayload ? "Setup could not restore the previous payload during rollback" : RepairNeeded, reported.Message, StringComparison.Ordinal);
-        // The graphical installer shows it whole, although it cuts long text.
+        // The graphical installer cuts each message at 240 characters and all of
+        // them together at 512. The next step comes first and survives both.
         if (!unknownPayload)
-        { Assert.Contains(RepairNeeded, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ActivateFiles), reported).Arguments[3], StringComparison.Ordinal); }
+        {
+            string shown = SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ActivateFiles), reported).Arguments[3];
+            Assert.StartsWith(RepairNeeded, shown, StringComparison.Ordinal);
+            if (failure == "custody-held") { Assert.Equal(SetupFailureDetails.MaximumArgumentLength, shown.Length); }
+        }
         Assert.DoesNotContain("service-restore", platform.Operations);
         Assert.DoesNotContain(platform.Operations, operation => operation.Contains("startup-restore", StringComparison.Ordinal));
         Assert.Equal(failure == "unresolved-not-published" ? 0 : 1, payload.Rollbacks);
         await native.DisposeAsync();
         RequireFenced(files);
+        custody?.Dispose();
 
         // The next Setup run settles what it can prove, and nothing else.
         transactionFiles.PublishedForTests = null;
@@ -443,15 +453,17 @@ public sealed partial class SetupCommandRunnerTests
 
     // Setup Program's composition of a later run of the same mailbox package:
     // the prior selection, the actual platform's stop and handoff, the runner.
+    // A store no run used yet has no selection, as on a first run. A null
+    // service is not registered.
     private static async Task<(Exception? Reported, SetupServiceTransition Transition, List<string> Operations)> RunMailboxInstallerAgain(
-        WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles handoff, WindowsNativePackage package, SetupServiceState service = SetupServiceState.Stopped)
+        WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles handoff, WindowsNativePackage package, SetupServiceState? service = SetupServiceState.Stopped)
     {
         using var tree = new SetupPayloadTransactionTests.TestTree();
         tree.CreateCompletePayload();
         tree.WriteInstall("old.bin", [1]);
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         var incoming = await OpenPackage(package, source);
-        var scm = new InertNativeScm { Exists = true, State = service };
+        var scm = new InertNativeScm { Exists = service is not null, State = service ?? default };
         var actual = WindowsSetupPlatformTestFactory.Create(serviceControl: scm, paths: tree.Paths, payloadDirectory: tree.Payload,
             nativePackage: incoming, nativeRequest: Guid.NewGuid());
         actual.OpenNativeProductStore = epochs.RetainFixtureView;
@@ -462,9 +474,9 @@ public sealed partial class SetupCommandRunnerTests
         var platform = new RecordingSetupPlatform
         {
             PayloadOverride = await actual.StagePayloadAsync(CancellationToken.None),
-            ServiceExists = true,
+            ServiceExists = service is not null,
             ServiceWasRunning = false,
-            PredecessorKind = SetupServicePredecessorKind.Native,
+            PredecessorKind = prior is null ? null : SetupServicePredecessorKind.Native,
             Transaction = new RecordingPayloadTransaction(true),
             PrepareService = actual.PrepareServiceForInstallAsync,
         };
@@ -574,6 +586,38 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Null(refusal.InnerException);
         Assert.Equal(before.Keys.Order(), Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).Order());
         foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+    }
+
+    // The previous version's uninstaller removes the Service and leaves the
+    // epoch, which still closes.
+    [Fact]
+    public async Task ALaterMailboxInstallClosesTheEpochWithoutARegisteredService()
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        using (var transfer = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, MailboxRun('1', "17:100"), '6'))
+        using (var epoch = WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: Storage(handoff)))
+        { epoch.MarkUnresolved(); }
+        Assert.IsType<SetupNativeRecordsClosedException>((await RunMailboxInstallerAgain(epochs, handoff, packages.Native, service: null)).Reported);
+        AdmitManagedService(epochs);
+    }
+
+    // Without an earlier native run there is nothing to close, only the
+    // missing predecessor to name.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFirstMailboxInstallNeedsARunningManagedService(bool registered)
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        var (reported, transition, _) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native, registered ? SetupServiceState.Stopped : null);
+        var refusal = Assert.IsType<IOException>(registered ? Assert.IsType<SetupPreviousVersionRestoredException>(reported).InnerException : reported);
+        Assert.Equal("Native mailbox observation requires a running handoff-capable managed upgrade first.", refusal.Message);
+        Assert.Equal(SetupServiceTransition.Unchanged, transition);
+        Assert.Null(epochs.ReadCurrent());
     }
 
     // A package without a mailbox handoff needs no running predecessor, so its

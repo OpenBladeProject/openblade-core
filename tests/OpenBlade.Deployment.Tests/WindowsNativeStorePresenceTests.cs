@@ -45,7 +45,6 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     [InlineData("junction-to-trusted-folder", "Foreign")]
     [InlineData("dangling-junction", "Foreign")]
     [InlineData("unreadable-folder", "Unreadable")]
-    [InlineData("shared-with-administrators-only", "Unreadable")]
     [InlineData("delete-pending-folder", "Unreadable")]
     [InlineData("delete-pending-file", "Unreadable")]
     [InlineData("windows-folder", "Present")]
@@ -54,6 +53,17 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     {
         using var entry = Create(kind);
         Assert.Equal(expected, WindowsNativeEpochFiles.ObserveStore(entry.Path).ToString());
+    }
+
+    // An elevated process, such as Setup or a hosted CI runner, reads the owner
+    // that the same folder hides from a standard user.
+    [Fact]
+    public void AFolderSharedWithAdministratorsOnlyNamesItsOwnerOnlyToThem()
+    {
+        using var entry = Create("shared-with-administrators-only");
+        using var identity = WindowsIdentity.GetCurrent();
+        var expected = new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator) ? NativeStorePresence.Foreign : NativeStorePresence.Unreadable;
+        Assert.Equal(expected, WindowsNativeEpochFiles.ObserveStore(entry.Path));
     }
 
     // The managed Service has no native history to fence, exactly as when the
@@ -78,7 +88,6 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
 
     [Theory]
     [InlineData("unreadable-folder")]
-    [InlineData("shared-with-administrators-only")]
     [InlineData("delete-pending-folder")]
     [InlineData("delete-pending-file")]
     [InlineData("windows-folder")]
