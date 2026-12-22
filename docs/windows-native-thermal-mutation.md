@@ -3770,11 +3770,12 @@ and status keep the one-shot pause alone. The readiness tests pin the replies
 through the recorded Fan Stop vectors (`startup` rows) and one test per
 writer (`a_fenced_startup_*`).
 
+Nothing reconciles the store in this composition, so the fence lasts for the
+process, as managed's does: its guardian client inspects the store once, when
+it is created, and nothing clears a disposition that was not Clear.
+
 ### Deviations from managed
 
-- Nothing reconciles the store in this composition, so the fence lasts for
-  the process; managed clears it only through the guardian, which is not run
-  here.
 - The store directory must pass the plain directory policy; managed accepts
   any directory whose owner and mutation rights are trusted. An inherit-only
   grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
@@ -4965,13 +4966,17 @@ Deviations from managed:
 - A system shutdown allows the Service about 5 s. A Stop still held then is
   handed back by the owner on its own, and the next start finds its
   reservation unresolved.
+- At a suspend, managed tries the keyboard release first and, if the guardian
+  blocked it, retries it once after the owner's release
+  (`ServiceControlRuntime.cs`, after `ReleaseFanStopForLifecycleAsync`).
+  Native returns the Stop to Auto first, in what the window holds beyond the
+  keyboard's 0.9 s share, and does not retry: an owner that has not released
+  by then leaves the keyboard release refused for that suspend
+  (`low_power_cleanup.rs`). At a Service stop native also returns the Stop to
+  Auto first, under its 60 s budget.
 
 Left for later: the guardian's NVML refusal diagnostics. Automatic Stop
-entry is [Automatic Stop](#automatic-stop-slice-7e). The fixture replay
-`fan_stop_guardian.rs` still coexists with
-this backend, driven only by the development host's Fan Stop scenario; its
-retirement is a later item: until then the two models of the policy must be
-kept in step.
+entry is [Automatic Stop](#automatic-stop-slice-7e).
 
 ### Fan Stop temperatures in the Service (slice 7d)
 
