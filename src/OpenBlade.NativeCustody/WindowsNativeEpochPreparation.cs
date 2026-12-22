@@ -56,7 +56,12 @@ internal sealed class WindowsNativeEpochPreparation(WindowsNativeEpochFiles file
             NativeCanonical.Digest(package.Record), request.ToString("N"), package.Service.Id, package.Agent.Id,
             new string('0', 64), NativeCanonical.Digest(startupOwner));
         byte[] selection = record.Encode();
-        Folder(Path.Combine(directory, "attempts"));
+        // Whoever can list a folder can open each entry of it for its
+        // attributes, and an oplock taken that way holds up the Service that
+        // publishes a record there or takes the custody. So this folder is
+        // private. Every reader also accepts the listable one that earlier
+        // builds made, and nothing changes it.
+        Folder(Path.Combine(directory, "attempts"), isPrivate: true);
         Publish(@"attempts\custody.lock", NativeCanonical.Lines("OpenBlade.NativeServiceCustody.v1", epoch), privateCustody: true);
         Publish("startup-policy.bin", NativeCanonical.Lines("OpenBlade.NativeStartupPolicy.v1",
             epoch, NativeCanonical.Digest(selection), package.Service.Id, package.Service.StartupPolicy));
@@ -82,7 +87,7 @@ internal sealed class WindowsNativeEpochPreparation(WindowsNativeEpochFiles file
     }
 
     private bool Kept(string name) => resume && WindowsNativeEpochFiles.Present(Path.Combine(directory, name));
-    private void Folder(string path) { if (resume) { files.CompleteDirectoryOnce(path); } else { files.CreateDirectoryOnce(path); } }
+    private void Folder(string path, bool isPrivate = false) { if (resume) { files.CompleteDirectoryOnce(path, isPrivate); } else { files.CreateDirectoryOnce(path, isPrivate); } }
     private void Evidence(string name, byte[] bytes) => Hold(name, output => output.Write(bytes),
         kept => { WindowsNativeEpochFiles.RequireExact(kept, bytes); return true; });
     private void Image(string name, NativeArtifact artifact, ImmutableArray<byte> image) => Hold(name, output => output.Write(image.AsSpan()),

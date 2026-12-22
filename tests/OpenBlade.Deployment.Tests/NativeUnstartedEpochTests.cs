@@ -74,9 +74,12 @@ public sealed class NativeUnstartedEpochTests
     }
 
     // Begin can stop after any single entry, including a reserved name without
-    // its folder. The first count entries are what is left.
-    [Fact]
-    public async Task EveryPrefixOfAPreparationIsFinishedByteForByte()
+    // its folder. The first count entries are what is left. An attempts folder
+    // that an earlier build left listable is kept; a missing one is made private.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task EveryPrefixOfAPreparationIsFinishedByteForByte(bool listable)
     {
         for (int count = -1; count <= Entries.Length; count++)
         {
@@ -92,10 +95,14 @@ public sealed class NativeUnstartedEpochTests
                 if (Directory.Exists(path)) { Directory.Delete(path); } else { File.Delete(path); }
             }
             if (count < 0) { Directory.Delete(directory); }
+            string attempts = Path.Combine(directory, "attempts");
+            bool kept = Directory.Exists(attempts);
+            if (listable && kept) { ManagedMailboxCorrectionTests.MakeListable(attempts); }
 
             await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
             Assert.Equal((reservation.Epoch, NativeEpochPhase.Retired), (Current(files).Epoch, Current(files).Phase));
             foreach (var (path, bytes) in complete) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+            Assert.Equal(!(listable && kept), ManagedMailboxCorrectionTests.IsPrivate(attempts));
             Admit(files);
         }
     }

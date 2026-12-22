@@ -71,7 +71,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
         byte[] launch = File.ReadAllBytes(Path.Combine(files.Root, record.Epoch, "attempts", "launch-17-1.bin"));
         files.Publish(Path.Combine(files.Root, record.Epoch, "attempts", "drain-17-1.bin"), NativeCanonical.Lines("OpenBlade.NativeTransportDrain.v1", record.Epoch, NativeCanonical.Digest(launch), "17", "1"));
     }
-    private static void Roll(WindowsNativeEpochFiles files, byte[] segment, byte[] tail)
+    internal static void Roll(WindowsNativeEpochFiles files, byte[] segment, byte[] tail)
     {
         string directory = Path.Combine(files.Root, "owner", "thermal-history");
         // Controlled private fixture construction; production uses original native

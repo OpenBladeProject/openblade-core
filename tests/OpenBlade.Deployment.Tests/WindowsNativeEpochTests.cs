@@ -1582,7 +1582,10 @@ public sealed class WindowsNativeEpochTests
     [InlineData("startup-policy.bin")]
     [InlineData("origin.bin")]
     [InlineData("Provisional.bin")]
-    public async Task FirstInstallSupersedesSamePackagePreparationAbandonedAtAPublishedRecord(string record)
+    // As an earlier build left it.
+    [InlineData("custody.lock", true)]
+    [InlineData("Provisional.bin", true)]
+    public async Task FirstInstallSupersedesSamePackagePreparationAbandonedAtAPublishedRecord(string record, bool listable = false)
     {
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await Package(files);
@@ -1593,6 +1596,7 @@ public sealed class WindowsNativeEpochTests
         files.PublishedForTests = null;
         Assert.Null(files.ReadCurrent());
         var before = AbandonedPreparation(files, out string abandoned);
+        if (listable) { ManagedMailboxCorrectionTests.MakeListable(Path.Combine(files.Root, abandoned, "attempts")); }
         Assert.Null(await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files.RetainFixtureView(), CancellationToken.None, incoming: package));
         using (var retry = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()))
         {

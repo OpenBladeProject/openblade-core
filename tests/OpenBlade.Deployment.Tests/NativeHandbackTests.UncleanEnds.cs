@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Security.AccessControl;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
@@ -112,6 +113,28 @@ public sealed partial class NativeHandbackTests
     public async Task SetupRetiresOrRefusesEachEnd(string name)
     {
         using var ended = await Generation(name);
+        await AssertEnd(ended);
+    }
+
+    // Earlier builds made the attempts folder with the access of the native
+    // root. Every reader takes such a generation as it is, and it stays so.
+    [Theory]
+    [InlineData("two runs that retired and drained")]
+    [InlineData("a crashed writer and a reader that did not drain")]
+    [InlineData("a start is cut inside its launch record after a crashed writer")]
+    [InlineData("a start is cut before the first byte of the file that seals older launches")]
+    [InlineData("a run drained but is still active")]
+    public async Task AGenerationWithAListableAttemptsFolderEndsTheSame(string name)
+    {
+        using var ended = await Generation(name);
+        ManagedMailboxCorrectionTests.MakeListable(ended.Attempts);
+        var before = DescriptorOf(ended.Attempts).GetSddlForm(AccessControlSections.All);
+        await AssertEnd(ended);
+        Assert.Equal(before, DescriptorOf(ended.Attempts).GetSddlForm(AccessControlSections.All));
+    }
+
+    private static async Task AssertEnd(Ended ended)
+    {
         string[] attempts = Snapshot(ended.Attempts), owner = Snapshot(ended.Owner), generation = Snapshot(ended.Generation);
         string setup = ended.End.GetProperty("setup").GetString()!;
         using (var selection = await ended.Open())
@@ -188,6 +211,53 @@ public sealed partial class NativeHandbackTests
         Assert.True(published.IndexOf("Retired.bin") > published.FindLastIndex(path => path.StartsWith("attempts", StringComparison.Ordinal)));
         using var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, ended.Epochs.RetainFixtureView());
         ManagedMailboxRecovery.Resolve(ended.Managed, native, _ => { });
+    }
+
+    // An exit says that Setup closed this generation, and no native start is
+    // possible after it. So a handback that cannot be written leaves none, of
+    // the writer as of any reader.
+    [Fact]
+    public async Task AHandbackThatCannotBeWrittenLeavesNoExit()
+    {
+        using var ended = await Generation("a crashed writer and a reader that did not drain");
+        string resolution = WindowsNativeHandbackStorage.ResolutionPath(ended.Epochs, ended.Record.Epoch);
+        File.WriteAllText(resolution, "of another record");
+        string[] attempts = Snapshot(ended.Attempts), generation = Snapshot(ended.Generation);
+        using (var selection = await ended.Open())
+        {
+            foreach (var handback in new[] { null, new WindowsNativeHandbackWriter(null) })
+            {
+                Assert.Equal(handback is null ? NativeRecoveryReason.FirmwareOwnerUnresolved : NativeRecoveryReason.RetirementPublicationFailed,
+                    Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, handback)).Reason);
+                Assert.Equal(attempts, Snapshot(ended.Attempts));
+                Assert.Equal(generation, Snapshot(ended.Generation));
+                Assert.Empty(ended.Proofs);
+            }
+        }
+        // The same generation can still be closed.
+        File.Delete(resolution);
+        await AssertEnd(ended);
+    }
+
+    // The Service seals a settled journal only. A sealed segment with a row in
+    // doubt was not made by it, and the proven end of the writer explains the
+    // rows after the last roll, not this one.
+    [Theory]
+    [InlineData("a run ends active with everything settled", true)]
+    [InlineData("a run ends active over an unsettled row", false)]
+    [InlineData("a run ends active over a row it never submitted", false)]
+    public async Task ASealedSegmentInDoubtIsRefusedWhateverEnded(string name, bool settled)
+    {
+        using var ended = await Generation(name);
+        NativeThermalHistoryTests.Roll(ended.Epochs, File.ReadAllBytes(Path.Combine(ended.Owner, "thermal-mutation.journal")), []);
+        string[] attempts = Snapshot(ended.Attempts), generation = Snapshot(ended.Generation);
+        if (settled) { await AssertEnd(ended); return; }
+        using var selection = await ended.Open();
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved,
+            Assert.Throws<NativeRecoveryException>(() => selection.RetireRecoverableSelection(17, 1, new WindowsNativeHandbackWriter(null))).Reason);
+        Assert.Equal(attempts, Snapshot(ended.Attempts));
+        Assert.Equal(generation, Snapshot(ended.Generation));
+        Assert.Empty(ended.Proofs);
     }
 
     // Held custody is the only proof that a process ended. While a process of

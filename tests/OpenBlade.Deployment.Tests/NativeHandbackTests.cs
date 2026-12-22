@@ -337,6 +337,9 @@ public sealed partial class NativeHandbackTests : IDisposable
     // unprivileged write right.
     [Theory]
     [InlineData("O:BAG:BAD:P(A;;FA;;;SY)(A;;FA;;;BA)", null)]
+    // The private recipe of a generation's attempts folder, and a record in it.
+    [InlineData("O:BAG:BAD:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)", null)]
+    [InlineData("O:BAG:BAD:AI(A;ID;FA;;;SY)(A;ID;FA;;;BA)", null)]
     [InlineData("O:BAG:BAD:(A;ID;FA;;;SY)(A;ID;FA;;;BA)(A;ID;0x1200a9;;;BU)", null)]
     [InlineData("O:S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464G:BAD:P(A;;FA;;;SY)(A;;0x1200a9;;;BU)", null)]
     [InlineData("O:BAG:BAD:P(D;;FA;;;BU)(A;;FA;;;SY)", null)]
