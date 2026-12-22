@@ -22,7 +22,7 @@ use std::{
 };
 
 use openblade_domain::{
-    default_fn_layer::catalog::{self, Profile},
+    default_fn_layer::catalog::{self, Profile, Shortcuts},
     fn_input_reset::Resets,
     function_row::{Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status},
 };
@@ -69,6 +69,19 @@ pub(crate) enum DriverMode {
     Unknown,
     Inactive,
     Active,
+}
+
+/// What a Windows-hook run that owns the row does with it under the latest
+/// status, as managed `PublishWindowsFunctionRowStatus` tells them apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum RowInput {
+    /// Every key passes: no status admits the row.
+    #[default]
+    Paused,
+    /// The default Fn layer serves Fn+F1-F12.
+    Layer,
+    /// The row's own policy serves F1-F12.
+    Row,
 }
 
 /// What one verified status says about the function row.
@@ -142,6 +155,25 @@ impl Projection {
         }
     }
 
+    /// What an owning hook run does with the row. `admitted` is the layer's
+    /// input admission.
+    fn row_input(self, admitted: bool) -> RowInput {
+        if admitted
+            && self
+                .layer
+                .is_some_and(|profile| profile.allows(Shortcuts::FUNCTION_ROW))
+        {
+            RowInput::Layer
+        } else if self.device.is_some()
+            && self.driver_mode == DriverMode::Active
+            && self.primary.is_some()
+        {
+            RowInput::Row
+        } else {
+            RowInput::Paused
+        }
+    }
+
     /// The hook's observation: `performable` is what the Agent performs
     /// itself, beside what this status says the Service takes.
     pub(crate) fn observation(
@@ -210,6 +242,10 @@ struct State {
     resets: Resets,
     /// The layer shortcuts the Agent performs now; none until the role says.
     layer_shortcuts: LayerShortcuts,
+    /// The row's input under the latest status, and how many statuses there
+    /// were. The published status reads both; no expiry applies to them.
+    row_input: RowInput,
+    statuses: u32,
     sink: Option<Box<dyn Sink>>,
 }
 
@@ -334,6 +370,8 @@ impl Admission {
             if reset {
                 self.count_reset();
             }
+            state.row_input = Projection::of(snapshot).row_input(state.resets.admitted());
+            state.statuses = state.statuses.wrapping_add(1);
             state.push(&self.usage);
             reset
         };
@@ -357,6 +395,7 @@ impl Admission {
         {
             let mut state = self.state();
             state.resets.interrupt();
+            state.row_input = RowInput::Paused;
             self.count_reset();
         }
         self.release_fn();
@@ -436,6 +475,12 @@ impl Admission {
         let state = self.state();
         state.status.is_some_and(|status| status.layer.is_some())
             && state.valid_until.is_some_and(|until| now < until)
+    }
+
+    /// The row's input under the latest status, and the count of statuses.
+    pub(super) fn row_input(&self) -> (RowInput, u32) {
+        let state = self.state();
+        (state.row_input, state.statuses)
     }
 
     /// What the Razer-driver worker's relay forwards now: the Fn resets, and

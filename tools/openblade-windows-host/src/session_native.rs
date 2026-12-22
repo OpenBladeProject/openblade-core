@@ -58,6 +58,13 @@ mod installed_monitor;
 // Without its own feature the Razer-driver backend has no role caller. Tests
 // build none of its roles, so an item only the roles use allows itself.
 mod keyboard_driver;
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-windows-v1"
+))]
+#[cfg_attr(not(feature = "agent-snap-tap-windows-v1"), allow(dead_code))]
+// The status files the function row and SnapTap leave for the Tray.
+mod keyboard_status;
 // The helper and worker modes this image runs as, selected before the Agent
 // origin is acquired.
 #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]

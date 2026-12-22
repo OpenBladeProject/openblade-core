@@ -333,6 +333,9 @@ pub enum FunctionRowNotice {
     /// The default Fn layer's Raw Input feed could not start, with the Win32
     /// error: Fn stays unknown, so the layer passes every key for that run.
     LayerInputUnavailable(u32),
+    /// The function-row status file the Tray reads could not be written. It is
+    /// written again until it succeeds; recorded once per run of failures.
+    StatusNotWritten,
     /// The Tray brightness message could not be registered, with the Win32
     /// error; no brightness change is shown.
     BrightnessOsdUnavailable(u32),

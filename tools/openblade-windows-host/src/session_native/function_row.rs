@@ -27,6 +27,7 @@
 //!   The layer's navigation keys and touchpad toggle inject keys, and Fn+P
 //!   goes to the performance shortcut role when it is built (`effects`).
 //! - `host` owns the hook and worker threads and their retirement.
+//! - `status` writes the function-row status the Tray reads.
 //!
 //! The renewal tick runs on the Agent's shared runtime, beside the status
 //! subscription whose idle checks it stands in for. The supervisor runs on its
@@ -57,6 +58,7 @@ mod host;
 mod media;
 mod ownership;
 mod preference;
+mod status;
 // The Razer-driver worker's relay, which only the driver role starts.
 #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
 pub(crate) mod relay;
@@ -82,6 +84,12 @@ pub(crate) type PerformancePort = Arc<dyn Fn() + Send + Sync>;
 use host::{Hooks, Supervisor, WindowsHooks};
 use ownership::{Guard, JournalGuard};
 use preference::{FilePreference, Preference};
+use status::Publisher;
+
+use super::{
+    keyboard_status::{self, StatusFile},
+    time,
+};
 
 /// Managed `UiPreferenceStore.DefaultPath` and the driver journal directory.
 const DIRECTORY: &str = "OpenBlade";
@@ -141,6 +149,7 @@ pub(super) async fn run(
         brightness,
         Arc::new(display_brightness::Osd::current_user(record)),
     );
+    let status = StatusFile::new(&directory, keyboard_status::FUNCTION_ROW, session);
     let supervisor = Supervisor::new(
         WindowsHooks::new(
             record,
@@ -156,7 +165,12 @@ pub(super) async fn run(
         Arc::clone(&admission),
         record,
         &super::input_owner::WINDOWS_ROW_HOOKS,
-    );
+    )
+    .publishing(Publisher::new(
+        Box::new(move |next| status.write(next)),
+        time::now,
+        record,
+    ));
     serve(
         supervisor,
         admission,

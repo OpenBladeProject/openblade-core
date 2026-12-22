@@ -39,6 +39,7 @@ use crate::{
 
 mod effect_tests;
 mod handoff;
+mod status;
 mod vectors;
 
 const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");

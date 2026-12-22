@@ -79,6 +79,8 @@ pub(crate) use fn_input_reset::driver_row_vectors;
     )
 ))]
 pub(crate) use fn_input_reset::{Step as FnInputResetStep, fn_input_reset_vectors};
+#[cfg(all(test, feature = "agent-function-row-v1"))]
+pub(crate) use fn_input_reset::{patched as patched_status, recorded_base as recorded_status};
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;

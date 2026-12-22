@@ -39,6 +39,8 @@ through.
 | `session_native/function_row/preference.rs` | The per-user backend preference. |
 | `session_native/function_row/ownership.rs` | The Razer-driver journal guard. |
 | `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
+| `session_native/function_row/status.rs` | What the Tray's function-row status says, and when it is written. |
+| `session_native/keyboard_status.rs` | The status file format and its atomic write, shared with SnapTap. |
 | `session_native/function_row/effects.rs` | The action effects, and which actions can be performed now. |
 | `session_native/function_row/media.rs` | The media, Project and Print Screen key sequences, and the layer's navigation keys and touchpad toggle. |
 | `openblade-platform-windows::key_input` | One `SendInput` call per sequence, with managed's flags, and how a short count is read. |
@@ -405,6 +407,50 @@ and posts nothing, unless the Service offers the display usage: then it holds
 the usage through the Service in place of the managed hook, and a press the
 Service blocks has no WMI route and changes nothing.
 
+## Function-row status
+
+While the preference selects the Windows hook, the role writes
+`%LOCALAPPDATA%\OpenBlade\function-row-status-{session}.json`, the file the
+managed Tray reads, as managed `PublishWindowsFunctionRowStatus` and
+`FunctionRowWindowsTransferStatus` do. It has managed's envelope, member order
+and encoding, the backend `WindowsHook` and the Agent's process id:
+
+| State | When |
+| --- | --- |
+| `WaitingForRelease` | The Razer-driver worker holds the row. |
+| `RecoveryRequired` | The worker's uncertain exit left the row in recovery (`TransferInput`), or a journal may own the row or cannot be read (`InspectStartup`). |
+| `Off` | The default Fn layer serves Fn+F1-F12: its own keys work, and the saved primary mode does not apply. |
+| `Armed` | The hook runs for the row on RZ09-0581 or RZ09-0528, Driver mode is active and the primary mode is known. |
+| `Paused` | Anything else, and always once the run was asked to stop. |
+
+- **When.** The supervisor evaluates the status after every Service status,
+  when a hook run starts or ends, and when the driver coordinator's ownership
+  or the preference changes, and writes it only when it differs from the last
+  one. An ownership or preference change forgets the last one, because the
+  driver owner may have written the file since. A reconnect alone changes
+  nothing. Its thread is neither the hook's nor the status watcher's, so a
+  slow disk delays no key; the file follows within one supervisor step (100
+  milliseconds).
+- **Retirement.** The stopping Agent writes `Paused`. After a crash the Tray
+  reads the dead process id as `Paused`. With the Razer driver selected the
+  role writes nothing: that backend's coordinator owns the file
+  ([SnapTap](windows-native-agent-snap-tap.md)), and the Tray ignores a status
+  of a backend that is not selected.
+- **Failure.** A failed write is recorded once as `StatusNotWritten` and tried
+  again every second. Managed waits for its next evaluation. The file is
+  written beside the target and replaced, so a reader never sees half of it.
+
+The states tell what the native hook does, which differs from managed in
+three places. No hook is installed while the session is not the active console,
+without an admitted status or after an uncertain retirement, so the status is
+`Paused` there. A status without a primary mode reads `Paused` on the row's own
+models, where managed keeps the last mode. And between a layer-only run and the
+run that takes the row over after a driver owner released it, the file may read
+`Paused` for the one-second backoff. Nothing is written before the preference
+was read once; managed starts from its default. An unreadable journal's
+exception text is not in the file, only its reason. When the worker's recovery
+and a journal both hold the row, the failure names the worker's.
+
 ## Effects
 
 Managed `FunctionRowActionExecutor` sends the media keys, Win+P and Print
@@ -661,6 +707,16 @@ differences. To regenerate, set
 `OPENBLADE_REGENERATE_NATIVE_FUNCTION_KEY_VECTORS` to the data directory and
 run the managed test.
 
+`tools/openblade-windows-host/tests/data/function-row-status-vectors.json` is
+recorded by `ServiceReactiveLightingLoopTests.NativeFunctionRowStatusVectors`,
+which also verifies it: sixteen step sequences of statuses, reconnects, an ended
+source, backend changes, a real driver coordinator's hold and recovery, real
+journals and a stop, with the bytes `SnapTapStatusStore` wrote after each step.
+The Agent test `function_row::tests::status` drives the supervisor through
+them. To regenerate, set
+`OPENBLADE_REGENERATE_NATIVE_FUNCTION_ROW_STATUS_VECTORS` to the data directory
+and run the managed test.
+
 The domain test `function_row_vectors` replays the cases, and the Agent test
 `function_row::tests::vectors` projects the status rows and parses the
 preference rows. Native differs in two
@@ -707,7 +763,6 @@ data directory and run the managed test.
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior, which only the RZ09-0484's relayed driver row has.
   The recorded default profile does not exercise it.
-- The function-row status the managed loop publishes to the Tray.
 - Live Windows validation of the installed hook.
 
 ## Known limits
