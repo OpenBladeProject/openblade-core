@@ -353,10 +353,10 @@ fn force_is_read_only_by_the_recipes_and_set_only_by_the_job_owner() {
 /// The host-rendered effects (slice L4c) only draw frames for the 03/0B
 /// matrix writer the Static renderer already uses: their renderer, their
 /// sequence and key-triggered state, and their request mapping name no
-/// report, command ID, setter, job, frame encoder, handle or write permit,
-/// so no new command is built. The two allowlists above still list the only
-/// files that build a setter, a matrix frame or a job, and the reviewed
-/// command IDs stay the codec's own.
+/// report, command ID, query, setter, job, frame encoder, handle or write
+/// permit and take no report from one, so no new command is built. The two
+/// allowlists above still list the only files that build a setter, a matrix
+/// frame or a job, and the reviewed command IDs stay the codec's own.
 #[test]
 fn the_host_rendered_effects_build_no_command() {
     const EFFECT_FILES: [&str; 8] = [
@@ -369,14 +369,16 @@ fn the_host_rendered_effects_build_no_command() {
         "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/sequence.rs",
         "tools/openblade-windows-host/src/windows/scm/installed/lighting_hosted.rs",
     ];
+    // `names` matches the end of an identifier, so `Query` and `Set` are every
+    // query and setter type of the protocol crate.
     const DEVICE: [&str; 13] = [
         "RazerReport",
-        "LightingSet",
+        "Query",
+        "Set",
         "LightingJob",
         "LightingTarget",
         "MatrixStream",
         "MatrixReport",
-        "TransitionSet",
         "encode_feature_report",
         "stream_report",
         "Permit",
@@ -393,7 +395,9 @@ fn the_host_rendered_effects_build_no_command() {
         for ident in DEVICE {
             assert!(!names(production, ident), "{file} names {ident}");
         }
-        assert!(!production.contains(".mutate("), "{file} mutates");
+        for call in [".mutate(", ".request(", ".encode("] {
+            assert!(!production.contains(call), "{file} calls {call}");
+        }
         scanned.push_str(production);
     }
     // The scan reaches code defined late in the largest file.

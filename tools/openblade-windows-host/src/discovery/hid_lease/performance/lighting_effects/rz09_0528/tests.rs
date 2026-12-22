@@ -312,7 +312,7 @@ fn oracles_refuse_altered_members() {
         oracle::load_fire(&bytes, &of).is_some()
     };
     assert!(wave(|_| ()) && tidal(|_| ()) && fire(|_| ()));
-    let common: [fn(&mut Value); 12] = [
+    let common: [fn(&mut Value); 13] = [
         |root| root["schemaVersion"] = 2.into(),
         |root| root["evidenceRole"] = "SanitizedWaveWheelMatrixOracle".into(),
         |root| root["sourceEvidenceId"] = "another".into(),
@@ -324,17 +324,21 @@ fn oracles_refuse_altered_members() {
         |root| root["frameIntervalMilliseconds"] = 1.into(),
         |root| root["frameCount"] = 1.into(),
         |root| root["slotCount"] = 101.into(),
+        |root| root["target"]["added"] = 1.into(),
         |root| root["added"] = 1.into(),
     ];
     for (index, change) in common.into_iter().enumerate() {
         assert!(!wave(change) && !tidal(change) && !fire(change), "{index}");
     }
-    let templates: [fn(&mut Value); 6] = [
+    let templates: [fn(&mut Value); 9] = [
         |root| root["templates"][0]["direction"] = "Up".into(),
         |root| root["templates"][0]["direction"] = root["templates"][1]["direction"].clone(),
         |root| root["templates"][0]["encoding"] = "raw".into(),
         |root| root["templates"][0]["uncompressedBytes"] = 1.into(),
         |root| root["templates"][0]["startSeconds"] = "0".into(),
+        |root| root["templates"][0]["firstSourceFrame"] = "0".into(),
+        |root| root["templates"][0]["lastSourceFrame"] = "0".into(),
+        |root| root["templates"][0]["added"] = 1.into(),
         |root| {
             root["templates"][0]
                 .as_object_mut()
@@ -345,11 +349,20 @@ fn oracles_refuse_altered_members() {
     for (index, change) in templates.into_iter().enumerate() {
         assert!(!wave(change) && !tidal(change), "template {index}");
     }
-    let own: [fn(&mut Value); 4] = [
+    let colors: [fn(&mut Value); 2] = [
+        |root| root["capturedColor1RgbHex"] = "0000FF".into(),
+        |root| root["capturedColor2RgbHex"] = "00FF00".into(),
+    ];
+    for (index, change) in colors.into_iter().enumerate() {
+        assert!(!tidal(change), "color {index}");
+    }
+    let own: [fn(&mut Value); 6] = [
         |root| root["sourceActionId"] = "wave-select".into(),
         |root| root["startupFadeMilliseconds"] = 3501.into(),
         |root| root["encoding"] = "raw".into(),
         |root| root["uncompressedBytes"] = 1.into(),
+        |root| root["firstSourceFrame"] = "0".into(),
+        |root| root["lastSourceFrame"] = "0".into(),
     ];
     for (index, change) in own.into_iter().enumerate() {
         assert!(!fire(change), "fire {index}");
