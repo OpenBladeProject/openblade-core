@@ -102,6 +102,8 @@ mod device_mode_guard_tests;
 pub(crate) mod device_mode_tests;
 #[cfg(feature = "service-thermal-mutation-v1")]
 mod fan;
+#[cfg(feature = "service-diagnostics-export-v1")]
+pub(crate) mod firmware_queries;
 #[cfg(test)]
 mod job_tests;
 #[cfg(test)]
@@ -398,6 +400,9 @@ struct Reader<P: Port, A = Admission> {
     request: Option<Frame>,
     // A reservation failed because fewer than two IDs were free.
     exhausted: bool,
+    // The diagnostic record of this Reader's getters. It changes no exchange.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    queries: firmware_queries::QueryLog,
 }
 
 /// The two longest exchanges a Reader has completed. Each runs from the
@@ -440,6 +445,8 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             settled: Vec::new(),
             request: None,
             exhausted: false,
+            #[cfg(feature = "service-diagnostics-export-v1")]
+            queries: firmware_queries::QueryLog::new(),
         }
     }
 
@@ -633,6 +640,8 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             self.poisoned = true;
             self.port.cancel();
         }
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.queries.abandoned();
     }
 }
 
@@ -738,6 +747,8 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         }
 
         if selectors[0] != selectors[1] {
+            #[cfg(feature = "service-diagnostics-export-v1")]
+            self.reader.queries.reject_thermal_pair();
             return None;
         }
         match selectors[0] {
@@ -779,6 +790,8 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
                         limit,
                     )
                     .await?;
+                #[cfg(feature = "service-diagnostics-export-v1")]
+                self.reader.queries.check_custom_levels(cpu, gpu);
                 self.checkpoint(authorize, admission, limit).ok()?;
                 ObservedPerformance::rz09_0581_custom(fan == 1, cpu, gpu)
             }
@@ -827,6 +840,8 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         transfer: Transfer,
         limit: Limit<'_>,
     ) -> io::Result<(usize, Frame)> {
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.reader.queries.begin(&transfer, limit.deadline);
         limit.check()?;
         let reply = matches!(transfer, Transfer::ReceiveReply);
         match &transfer {
@@ -835,14 +850,21 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             Transfer::SendMutation(frame) => self.reader.sending(frame)?,
             Transfer::ReceiveReply => {}
         }
-        self.reader.port.submit(transfer, limit)?;
+        let submitted = self.reader.port.submit(transfer, limit);
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.reader.queries.submitted(&submitted);
+        submitted?;
         loop {
             limit.check()?;
             if let Some(completion) = self.reader.port.poll() {
+                #[cfg(feature = "service-diagnostics-export-v1")]
+                self.reader.queries.completed(&completion);
                 limit.check()?;
                 if reply && let Ok((length, frame)) = &completion {
                     self.reader.exchanges.replied(Instant::now());
                     self.reader.replied(*length, frame);
+                    #[cfg(feature = "service-diagnostics-export-v1")]
+                    self.reader.queries.replied(frame);
                 }
                 return completion;
             }
