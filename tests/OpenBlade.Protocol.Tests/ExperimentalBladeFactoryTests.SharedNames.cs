@@ -3,8 +3,8 @@ using OpenBlade.Protocol;
 
 namespace OpenBlade.Protocol.Tests;
 
-// Razer reused the names "Blade" and "Blade Stealth". Only 1532:0245 has a row
-// so far; the second "Blade" row here is a test copy of another admitted model.
+// Razer reused the names "Blade" and "Blade Stealth". Several laptops with those
+// names have rows; 1532:020F, 1532:0224 and 1532:0205 do not.
 public sealed partial class ExperimentalBladeFactoryTests
 {
     private const string SharedName = "Blade";
@@ -14,12 +14,7 @@ public sealed partial class ExperimentalBladeFactoryTests
     private static readonly ExperimentalBladeModel[] SharedNameModels =
     [
         ExperimentalBladeModels.All.Single(model => model.ProductId == FirstProduct),
-        ExperimentalBladeModels.All.Single(model => model.ProductId == 0x0246) with
-        {
-            ModelNumber = "RZ09-0238",
-            ProductName = SharedName,
-            ProductId = SecondProduct,
-        },
+        ExperimentalBladeModels.All.Single(model => model.ProductId == SecondProduct),
     ];
 
     private static ExperimentalBladeFactory SharedNameFactory(Native native, Io io) =>
@@ -28,45 +23,62 @@ public sealed partial class ExperimentalBladeFactoryTests
     [Fact]
     public void FindHost_ReturnsEveryModelWithTheExactNameAndNoOther()
     {
-        ExperimentalBladeModel[] models = [.. ExperimentalBladeModels.All, SharedNameModels[1]];
-        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ProductName != SharedName))
         {
             Assert.Same(model, Assert.Single(FindHost(ExperimentalBladeModels.All, model.ProductName)));
         }
-        Assert.Equal(SharedNameModels, FindHost(models, SharedName));
-        Assert.Empty(FindHost(models, "Blade Stealth"));
+        Assert.Equal([0x0233, 0x023A, 0x023B, 0x0240, 0x0245],
+            FindHost(ExperimentalBladeModels.All, SharedName).Select(model => (int)model.ProductId).Order());
+        Assert.Equal(0x0239, Assert.Single(FindHost(ExperimentalBladeModels.All, "Blade Stealth")).ProductId);
+        Assert.Empty(FindHost(ExperimentalBladeModels.All, "Blade Stealth 13"));
         // A name and USB product together identify one row.
         Assert.Equal(ExperimentalBladeModels.All.Count,
             ExperimentalBladeModels.All.DistinctBy(model => (model.ProductName, model.ProductId)).Count());
     }
 
     [Theory]
-    [InlineData(0x0233)]
-    [InlineData(0x023A)]
-    [InlineData(0x023B)]
-    [InlineData(0x0240)]
-    [InlineData(0x020F)]
-    [InlineData(0x0224)]
-    public async Task OtherLaptopNamedBlade_IsNeverTakenForTheAdmittedOne(int product)
+    [InlineData(SharedName, 0x020F, 0x0245, "RZ09-0301|1532:0245")]
+    [InlineData(SharedName, 0x0224, 0x0245, "RZ09-0301|1532:0245")]
+    [InlineData("Blade Stealth", 0x0205, 0x0239, "RZ09-0281|1532:0239")]
+    public async Task OtherLaptopWithASharedName_IsNeverTakenForAnAdmittedOne(
+        string name, int product, int admitted, string identity)
     {
-        IReadOnlyList<ExperimentalBladeModel> host = FindHost(ExperimentalBladeModels.All, SharedName);
+        IReadOnlyList<ExperimentalBladeModel> host = FindHost(ExperimentalBladeModels.All, name);
         var native = new Native(1) { PresentProducts = [(ushort)product] };
         var io = new Io();
-        var factory = new ExperimentalBladeFactory(host, new Identity(SharedName), native, new Guard(), io,
+        var factory = new ExperimentalBladeFactory(host, new Identity(name), native, new Guard(), io,
             () => PowerSource.PluggedIn);
 
         await AssertNothingAdmittedAsync(factory, factory.CreateLightingFactory(), io);
         Assert.False(factory.IsModelSelected);
 
-        native.PresentProducts = [FirstProduct];
+        native.PresentProducts = [(ushort)admitted];
         Assert.Equal(BatteryValidationProbeClassification.Ready, factory.Probe().Classification);
-        Assert.Equal("RZ09-0301|1532:0245", factory.LaptopControlRecoveryIdentity);
+        Assert.Equal(identity, factory.LaptopControlRecoveryIdentity);
+    }
+
+    // Every laptop named "Blade" is chosen by its own USB product, including the two
+    // that also share the number RZ09-0238.
+    [Theory]
+    [InlineData(0x0233, "RZ09-0238|1532:0233")]
+    [InlineData(0x0240, "RZ09-0238|1532:0240")]
+    [InlineData(0x023A, "RZ09-0288|1532:023A")]
+    [InlineData(0x023B, "RZ09-0270|1532:023B")]
+    [InlineData(0x0245, "RZ09-0301|1532:0245")]
+    public void SharedNameAndUsbProduct_SelectExactlyOneRow(int product, string identity)
+    {
+        var factory = new ExperimentalBladeFactory(FindHost(ExperimentalBladeModels.All, SharedName),
+            new Identity(SharedName), new Native(1) { PresentProducts = [(ushort)product] }, new Guard(), new Io(),
+            () => PowerSource.PluggedIn);
+        Assert.Equal(BatteryValidationProbeClassification.Ready, factory.Probe().Classification);
+        Assert.Equal(identity, factory.LaptopControlRecoveryIdentity);
     }
 
     [Fact]
     public void NameOwnedByOneLaptop_IsSelectedWithoutDiscovery()
     {
-        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ProductName != SharedName))
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(
+            model => !ExperimentalBladeModels.NamesSharedByOtherLaptops.Contains(model.ProductName)))
         {
             var native = new Native(1) { FailEnumeration = true };
             var factory = new ExperimentalBladeFactory(FindHost(ExperimentalBladeModels.All, model.ProductName),

@@ -90,7 +90,7 @@ OpenBlade deliberately fails closed:
 The original seven-profile wattage audit uses the shared
 `AdapterPowerCommandClient` and `AdapterPowerProtocol` decoder. The
 [ordinary external-power source ledger](../evidence/source-reviewed-blades/2026-11-14-unclassified-external-thermal.json)
-additionally pins each of the 22 supported models' own Synapse policy and
+additionally pins each supported model's own Synapse policy and
 device parser. It verifies ordinary command authority separately from wattage
 classification.
 
@@ -107,7 +107,7 @@ and [source-reviewed feature table](experimental-blade-support.md).
 
 ### Ordinary controls when external wattage is unavailable
 
-On all 22 exact models, Synapse's ordinary thermal setter reads Windows battery
+On every one of these models, Synapse's ordinary thermal setter reads Windows battery
 state independently and can issue the requested ordinary commands after its
 adapter helper cannot classify wattage. This establishes an existing command
 path; it does not establish charger type, sufficient wattage, firmware recovery,

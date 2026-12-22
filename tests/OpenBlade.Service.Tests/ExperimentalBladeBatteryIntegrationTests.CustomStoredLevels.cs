@@ -39,6 +39,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
 
     [Theory]
     [InlineData(0x02C7)]
+    [InlineData(0x02E1)]
     [InlineData(0x02B7)]
     [InlineData(0x029F)]
     public async Task StoredOverclockLevel_ActiveCustomIsShownChangedAndLeft(int productId)
@@ -68,6 +69,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
 
     [Theory]
     [InlineData(0x02C7)]
+    [InlineData(0x02E1)]
     [InlineData(0x02B7)]
     [InlineData(0x029F)]
     public async Task StoredOverclockLevel_InterruptedEntryCanBeResumed(int productId)

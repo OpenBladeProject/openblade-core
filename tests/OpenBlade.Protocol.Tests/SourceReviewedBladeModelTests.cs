@@ -479,6 +479,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [MemberData(nameof(Products))]
     [MemberData(nameof(EarlyProducts))]
     [MemberData(nameof(LegacyProducts))]
+    [MemberData(nameof(December2026Products))]
     public async Task Transactions_StayWithinExactVendorRange(int product)
     {
         var session = new Session();
@@ -624,9 +625,9 @@ public sealed partial class SourceReviewedBladeModelTests
             byte[] payload = (command.ClassId, command.CommandId) switch
             {
                 (0x03, 0x83) => [arguments[0], 5, Brightness],
-                (0x03, 0x80) => arguments[1] == 38 ? [0, 38, 1] : [0, 4, LogoOn],
+                (0x03, 0x80) => arguments[1] == 38 ? [0, 38, 1] : [arguments[0], 4, LogoOn],
                 (0x00, 0xD9) => [0, 1, 1],
-                (0x03, 0x82) => [0, 4, LogoEffect],
+                (0x03, 0x82) => [arguments[0], 4, LogoEffect],
                 (0x03, 0x00) or (0x03, 0x02) or (0x03, 0x03) => EchoLightingAck ? arguments : [],
                 (0x0F, 0x82) => arguments[1] == 38 ? McuVaporChamber.ToArray() : McuLighting.ToArray(),
                 (0x0F, 0x02) => arguments,

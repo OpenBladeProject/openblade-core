@@ -30,8 +30,9 @@ firmware mode 1; Maximum Power on product 711 is mode 2. Those modes remain
 distinct. Battery Balanced uses mode 6. Custom CPU and GPU levels include Low (0), Medium (1) and High (2).
 Blade 14 (2024) and Blade 16 (2024) additionally support CPU Boost (3), established
 by their exact-model CPU selector and direct thermal setter path. Blade 18 (2025)
-supports level 3 for the CPU and the GPU in every combination: its own performance
-page lists Max as value 3 for both and sends it through the same level setter.
+and Blade 18 (2026) support level 3 for the CPU and the GPU in every combination:
+their own performance pages list Max as value 3 for both and send it through the
+same level setter.
 Blade 18 (2024) remains bounded to CPU levels 0–2; its native overclocking UI
 labelled Boost does not establish firmware level 3.
 
@@ -128,8 +129,8 @@ does not grant the vendor native-library GPU overclock side effect.
 Fixed fans, curves, charge limits, Maximum Fans, HyperBoost, lighting and driver
 integration are not admitted. Physical validation remains pending. RZ09-0329
 was reviewed as a candidate but lacks a pinned exact Windows product name and
-remains excluded. RZ09-0313 was admitted later in its
-[own review](source-reviewed-rz09-0313.md). No sibling or Studio identity is
+was left out here. RZ09-0313 and RZ09-0329 were admitted later in their
+own reviews ([RZ09-0313](source-reviewed-rz09-0313.md), [RZ09-0329](source-reviewed-rz09-0329.md)). No sibling or Studio identity is
 inferred.
 See the [2019/2020 source review](source-reviewed-blades-2019-2020.md) and its
 [admission manifest](../evidence/source-reviewed-blades/2026-11-07-models-2019-2020.json).
@@ -159,6 +160,42 @@ identity evidence, including the primary report for the late-2019 variant.
 Product 633 runs the same command, policy and LED modules as product 630
 (RZ09-0409) once build identifiers are normalized. Its own sources set the fan
 range. See the [RZ09-0406 source review](source-reviewed-blades-issue-1048.md).
+
+## December 2026: fifteen more laptops
+
+| Laptop | Exact Windows product name | USB identity | Synapse product and review | Performance controls |
+| --- | --- | --- | --- | --- |
+| Blade 15 Advanced (2018), RZ09-0238 | `Blade` | `1532:0233` | [563](source-reviewed-rz09-0238-0233.md) | Balanced, Gaming; no Custom |
+| Blade 15 Mercury White (2018), RZ09-0238 | `Blade` | `1532:0240` | [576](source-reviewed-rz09-0238-0240.md) | Balanced, Gaming; no Custom |
+| Blade 15 Base (2018), RZ09-0270 | `Blade` | `1532:023B` | [571](source-reviewed-rz09-0270.md) | Balanced, Gaming; no Custom |
+| Blade Stealth 13 (Early 2019), RZ09-0281 | `Blade Stealth` | `1532:0239` | [569](source-reviewed-rz09-0281.md) | Balanced, Gaming; no Custom |
+| Blade 15 Advanced (Early 2019), RZ09-0288 | `Blade` | `1532:023A` | [570](source-reviewed-rz09-0288.md) | Balanced, Gaming, Creator; no Custom |
+| Blade Stealth 13 (Late 2019), RZ09-0310 | `Razer Blade Stealth 13 Late 2019` | `1532:024A` | [586](source-reviewed-rz09-0310-024a.md) | Balanced, Gaming; no Custom |
+| Blade 15 Studio Edition (Late 2019), RZ09-03135 | `Blade 15 Studio Edition - Late 2019` | `1532:024D` | [589](source-reviewed-rz09-0313-024d.md) | Balanced; Custom CPU/GPU 0–2 |
+| Blade Stealth 13 (Early 2020), RZ09-03102 | `Blade Stealth 13 (Early 2020) - RZ09-0310` | `1532:0252` | [594](source-reviewed-rz09-0310-0252.md) | Balanced, Gaming; no Custom |
+| Blade Pro 17 (Early 2020), RZ09-0329 | `Blade Pro 17 (Early 2020) - RZ09-0329` | `1532:0256` | [598](source-reviewed-rz09-0329.md) | Balanced; Custom CPU/GPU 0–2 |
+| Blade Stealth 13 (Late 2020), RZ09-0327 | `Blade Stealth 13 (Late 2020) - RZ09-0327` | `1532:0259` | [601](source-reviewed-rz09-0327.md) | Balanced, Gaming; no Custom |
+| Blade 15 Advanced (Early 2021), RZ09-0367 | `Blade 15 Advanced Model (Early 2021) - RZ09-036` | `1532:026D` | [621](source-reviewed-rz09-0367.md) | Balanced; Custom CPU 0–3, GPU 0–2 |
+| Blade Pro 17 (Early 2021), RZ09-0368 | `Blade Pro 17 (Early 2021) - RZ09-0368` | `1532:026E` | [622](source-reviewed-rz09-0368.md) | Balanced; Custom CPU 0–3, GPU 0–2 |
+| Blade 15 Base (Mid 2021), RZ09-0410 | `Blade 15 Base Model (Mid 2021) - RZ09-0410` | `1532:027A` | [634](source-reviewed-rz09-0410.md) | Balanced, Gaming, Creator; no Custom |
+| Blade 15 (2023), RZ09-0485 | `Blade 15 - RZ09-0485` | `1532:029E` | [670](source-reviewed-rz09-0485.md) | Balanced, Silent; Custom CPU 0–3, GPU 0–2; battery Balanced raw 6; charge limits |
+| Blade 18 (2026), RZ09-0582 | `Blade 18 - RZ09-0582` | `1532:02E1` | [737](source-reviewed-rz09-0582.md) | Balanced, Silent, Turbo, Maximum Power; Custom CPU/GPU 0–3; battery Balanced raw 6 and Battery Saver raw 3; charge limits, temporary full charge, clock offsets |
+
+All use write profile 1. AC presets need external power; DC keeps Balanced
+unless the table names a battery preset. Several of these laptops report the plain
+name `Blade`, and some model numbers start with another laptop's number
+(RZ09-0310 and RZ09-03102, RZ09-0313 and RZ09-03135). Selection therefore always
+needs the exact Windows name and the exact USB product together.
+
+RZ09-0238 covers two USB products. The service picks the laptop by its USB product
+and names it in exported diagnostics. Service status carries only the model number,
+so the app shows the name and number without a USB identity, and features that look
+the laptop up by number, such as the default Fn layer, stay off for these two.
+
+Four Blade Stealth 13 models also have Battery Saver (raw 3) in Synapse. It stays
+observed only: OpenBlade could enter it on battery and not leave it. The Razer Book 13
+(RZ09-0357, `1532:026A`) is not a Blade and is not admitted. Physical validation is
+pending for all fifteen.
 
 ## Admission and recovery
 

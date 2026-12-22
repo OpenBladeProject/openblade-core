@@ -22,6 +22,7 @@ internal sealed partial class ExperimentalBladePort
     // Products 694 (RZ09-0508), 695 (RZ09-0510) and 696 (RZ09-0509) each pin the same
     // contract in their own files; hashes and offsets are in
     // evidence/source-reviewed-blades/2026-12-22-temporary-full-charge-rz09-0508-0509-0510.json.
+    // Product 737 (RZ09-0582) pins it as well; see 2026-12-22-rz09-0582.json there.
     // Only 00/04 are admitted here, with other shared bits clear; a readable zero
     // mask is not physical validation.
     public bool SupportsTemporaryFullChargeQuery => SupportsTemporaryFullCharge(model);
@@ -30,7 +31,7 @@ internal sealed partial class ExperimentalBladePort
         "Temporary full charge was last on and can't be read now, so OpenBlade won't change the charge limit. Check the laptop state again before retrying.";
 
     internal static bool SupportsTemporaryFullCharge(ExperimentalBladeModel model) =>
-        model.ProductId is 0x02A0 or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C5 or 0x02C7;
+        model.ProductId is 0x02A0 or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C5 or 0x02C7 or 0x02E1;
 
     // Command support is stable. An unknown override reading must not be
     // mistaken for a backend without the query; every SET below reads it afresh.

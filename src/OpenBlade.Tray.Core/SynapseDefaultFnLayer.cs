@@ -156,6 +156,24 @@ public static class SynapseDefaultFnLayerCatalog
         {
             DriverModeOwnsFunctionRow = true,
         },
+        // 0233 and 0240 share one number. Status carries only the number, so neither
+        // profile is chosen for them yet.
+        new("RZ09-0238", "0233", 563, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0238", "0240", 576, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0281", "0239", 569, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0288", "023A", 570, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0270", "023B", 571, SynapseDefaultFnShortcuts.Legacy),
+        new("RZ09-0310", "024A", 586, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-03135", "024D", 589, SynapseDefaultFnShortcuts.Legacy),
+        new("RZ09-03102", "0252", 594, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0329", "0256", 598, SynapseDefaultFnShortcuts.Legacy),
+        new("RZ09-0327", "0259", 601, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0367", "026D", 621, SynapseDefaultFnShortcuts.LegacyWithInsert),
+        new("RZ09-0368", "026E", 622, SynapseDefaultFnShortcuts.Legacy),
+        new("RZ09-0410", "027A", 634, SynapseDefaultFnShortcuts.Legacy),
+        new("RZ09-0485", "029E", 670, SynapseDefaultFnShortcuts.Modern),
+        new("RZ09-0582", "02E1", 737,
+            SynapseDefaultFnShortcuts.Modern & ~SynapseDefaultFnShortcuts.Insert),
     ];
 
     public static IReadOnlyList<SynapseDefaultFnLayerProfile> All { get; } = Array.AsReadOnly(Profiles);

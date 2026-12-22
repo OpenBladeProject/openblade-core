@@ -69,14 +69,18 @@ internal sealed partial class ExperimentalBladePort
         {
             // Only the built-in 03/0A effects. Host frames need a restore
             // destination, and this model has no effect baseline to read.
-            return new HashSet<LightingEffect>
+            var builtIn = new HashSet<LightingEffect>
             {
                 LightingEffect.Off,
                 LightingEffect.Static,
                 LightingEffect.Breathing,
                 LightingEffect.Spectrum,
-                LightingEffect.Wave,
             };
+            if (SupportsIntentOnlyWave(model))
+            {
+                builtIn.Add(LightingEffect.Wave);
+            }
+            return builtIn;
         }
         if (!enabled || !SupportsExperimentalLighting(model) || SupportsOnlyIndependentLighting(model))
         {
@@ -160,6 +164,21 @@ internal sealed partial class ExperimentalBladePort
         {
             // Exact-product UI catalogs establish discovery only. Writable effects
             // are admitted separately from each model's reviewed MCU state contract.
+            if (model.ThermalPolicy is { KeyboardEffects.Wave: false })
+            {
+                // Products 571, 634 and the Stealth 13s list only these effects;
+                // Tidal is in the lists of 571 (023B) and 634 (027A) alone.
+                var listed = new HashSet<LightingEffect>
+                {
+                    LightingEffect.AudioMeter, LightingEffect.Breathing,
+                    LightingEffect.Spectrum, LightingEffect.Static,
+                };
+                if (model.ProductId is 0x023B or 0x027A)
+                {
+                    listed.Add(LightingEffect.Tidal);
+                }
+                return listed;
+            }
             return new HashSet<LightingEffect>
             {
                 LightingEffect.AmbientAwareness, LightingEffect.AudioMeter,
@@ -191,7 +210,7 @@ internal sealed partial class ExperimentalBladePort
     internal static bool SupportsExperimentalWaveDirectionSelection(
         ExperimentalBladeModel model) => model.ProductId == 0x02A0
             || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
-            || UsesIntentOnlyMatrixEffects(model);
+            || SupportsIntentOnlyWave(model);
 
     internal static bool SupportsExperimentalUniformFrames(
         ExperimentalBladeModel model,
@@ -1237,7 +1256,7 @@ internal sealed partial class ExperimentalBladePort
             LightingEffect.Wave => settings.Parameters is
                 WaveLightingParameters { Direction: LightingDirection.Rightward }
                 || (model.ProductId == 0x02A0 || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)
-                    || UsesIntentOnlyMatrixEffects(model))
+                    || SupportsIntentOnlyWave(model))
                     && settings.Parameters is WaveLightingParameters,
             LightingEffect.Sequence => settings.Parameters is SequenceLightingParameters sequence
                 && (model.ProductId == 0x02A0 && sequence.LayoutId == KeyboardLightingLayoutIds.Rz09_0484
@@ -1301,8 +1320,10 @@ internal sealed partial class ExperimentalBladePort
     // Synapse product 672 defaults logo lighting to profile 0, and the exact
     // RZ09-0484 capture observes selector 0 for setters. Queries follow that
     // pinned register for independent readback. See docs/blade18-observer-evidence.md.
+    // Product 737 (RZ09-0582) reads and writes its logo with profile 1 instead. See
+    // evidence/source-reviewed-blades/2026-12-22-rz09-0582.json.
     private static byte LogoStorageSelector(ExperimentalBladeModel model) =>
-        model.ProductId == 0x02A0 || SupportsSourceReviewedLogo(model)
+        model.ProductId == 0x02A0 || SupportsSourceReviewedLogo(model) && model.ProductId != 0x02E1
             ? (byte)0 : LogoLightingProtocol.PersistentStorage;
 
     private static bool KeyboardSettingsMatch(

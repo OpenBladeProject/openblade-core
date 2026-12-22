@@ -9429,6 +9429,16 @@ public sealed partial class MainViewModelTests
         Assert.Equal("VID 1532 · PID 02C6", viewModel.TroubleshootingUsbDeviceStatus);
         Assert.False(viewModel.HasUntestedPlatformVersion);
         Assert.Equal(string.Empty, viewModel.DashboardTestedPlatformWarningMessage);
+
+        // Two USB products share this number, and status does not say which one it is.
+        client.Publish(stable with
+        {
+            Revision = stable.Revision + 8,
+            Firmware = stable.Firmware! with { ModelNumber = "RZ09-0238" },
+        });
+        await WaitUntilAsync(() =>
+            viewModel.AboutDetectedLaptopStatus == "Razer Blade 15 Advanced (2018), RZ09-0238");
+        Assert.Equal("Unavailable", viewModel.TroubleshootingUsbDeviceStatus);
     }
 
     [Fact]

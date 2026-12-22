@@ -10,30 +10,31 @@ public sealed partial class SourceReviewedBladeModelTests
         .Select(model => (int)model.ProductId)];
 
     [Fact]
-    public void CustomGpuBoost_IsOfferedOnlyOnRz090529WithEveryPair()
+    public void CustomGpuBoost_IsOfferedOnlyWhereThePageListsItWithEveryPair()
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
             IReadOnlySet<CustomPerformanceCombination> allowed =
                 ExperimentalBladePort.CreateCustomCapabilities(model).AllowedCombinations;
-            Assert.Equal(model.ProductId == 0x02C7, allowed.Any(item => item.Gpu == CustomPerformanceLevel.Boost));
+            bool listed = model.ProductId is 0x02C7 or 0x02E1;
+            Assert.Equal(listed, allowed.Any(item => item.Gpu == CustomPerformanceLevel.Boost));
+            Assert.Equal(listed, allowed.Count == 16);
+            Assert.Equal(listed, ExperimentalBladeModels.FeatureEvidenceFor(model)
+                .Any(item => item.Feature == "PerformanceAndCustomLevels0To3"));
         }
-
-        Assert.Equal(16, ExperimentalBladePort.CreateCustomCapabilities(Model(0x02C7)).AllowedCombinations.Count);
-        Assert.Contains(ExperimentalBladeModels.FeatureEvidenceFor(Model(0x02C7)),
-            item => item.Feature == "PerformanceAndCustomLevels0To3");
     }
 
-    // Synapse offers Max for the CPU and the GPU on this model, so either can be stored
+    // Synapse offers Max for the CPU and the GPU on these models, so either can be stored
     // while another preset is active.
     [Theory]
-    [InlineData(3, 3)]
-    [InlineData(3, 0)]
-    [InlineData(0, 3)]
-    public async Task Rz090529_SynapseMaxLevelsDoNotBlockEnteringCustom(byte cpu, byte gpu)
+    [InlineData(0x02C7, 3, 3)]
+    [InlineData(0x02C7, 3, 0)]
+    [InlineData(0x02C7, 0, 3)]
+    [InlineData(0x02E1, 3, 3)]
+    public async Task StoredSynapseMaxLevels_DoNotBlockEnteringCustom(int product, byte cpu, byte gpu)
     {
         var session = new Session { Mode = 2, Cpu = cpu, Gpu = gpu };
-        await using var port = Create(0x02C7, session);
+        await using var port = Create(product, session);
 
         await port.SetCustomPerformanceAsync(CustomPerformanceSettings.Default, default);
 
@@ -41,11 +42,13 @@ public sealed partial class SourceReviewedBladeModelTests
         AssertFreshAdapterBeforeSetters(session);
     }
 
-    [Fact]
-    public async Task Rz090529_BoostLevelsAreReadSetAndLeft()
+    [Theory]
+    [InlineData(0x02C7)]
+    [InlineData(0x02E1)]
+    public async Task CustomBoostLevels_AreReadSetAndLeft(int product)
     {
         var session = new Session { Mode = 4, Cpu = 3, Gpu = 3 };
-        await using var port = Create(0x02C7, session);
+        await using var port = Create(product, session);
         var boost = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.Boost);
         Assert.Equal(boost, (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance);
 
