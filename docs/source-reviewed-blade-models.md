@@ -36,9 +36,11 @@ same level setter.
 Blade 18 (2024) remains bounded to CPU levels 0–2; its native overclocking UI
 labelled Boost does not establish firmware level 3.
 
-CPU level 4 is Synapse's overclocking level. OpenBlade never writes it. When
-Synapse left it active, OpenBlade reports Custom with unknown levels and replaces
-it with the next level you set, as Synapse's own CPU level setter does
+CPU level 4 is Synapse's overclocking level. On RZ09-0508, Synapse also stores it
+for a CPU power limit in Custom. OpenBlade never writes it. When Synapse left it
+active, the service reads Custom with unknown levels, and the next level you set
+replaces it, as Synapse's own CPU level setter does. The app keeps showing the
+levels you last chose, without a notice
 ([review](../evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json)).
 
 Charge protection offers 50, 55, 60, 65, 70, 75 and 80 percent. The application's
