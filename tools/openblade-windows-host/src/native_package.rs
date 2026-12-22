@@ -427,15 +427,12 @@ fn decode64(value: &str) -> io::Result<Vec<u8>> {
     decode64_bounded(value, 4096)
 }
 /// A package record's fields, with the artifact record of each role image it
-/// carries decoded, in the recipe's order. Both production readers parse
-/// through this after checking the bytes against the epoch's package digest.
+/// carries decoded, in the recipe's order. Both production readers take it
+/// from [`committed_package`], which checks the bytes against the epoch.
 struct PackageRecord<'a> {
     recipe: &'static Recipe,
     fields: Vec<&'a str>,
     artifacts: Vec<Vec<u8>>,
-}
-fn package_record(bytes: &[u8]) -> io::Result<PackageRecord<'_>> {
-    package_record_admitting(bytes, GUARDIAN_ADMITTED)
 }
 fn package_record_admitting(bytes: &[u8], guardian: bool) -> io::Result<PackageRecord<'_>> {
     let recipe = Recipe::of_package(bytes, guardian).ok_or_else(deny)?;
@@ -452,6 +449,24 @@ fn package_record_admitting(bytes: &[u8], guardian: bool) -> io::Result<PackageR
         recipe,
         fields,
     })
+}
+/// The package record that `epoch` commits to, of the epoch's own version.
+fn committed_package<'a>(bytes: &'a [u8], epoch: &Epoch) -> io::Result<PackageRecord<'a>> {
+    committed_package_admitting(bytes, epoch, GUARDIAN_ADMITTED)
+}
+fn committed_package_admitting<'a>(
+    bytes: &'a [u8],
+    epoch: &Epoch,
+    guardian: bool,
+) -> io::Result<PackageRecord<'a>> {
+    if digest(bytes) != epoch.package {
+        return Err(deny());
+    }
+    let package = package_record_admitting(bytes, guardian)?;
+    if package.recipe != epoch.recipe() {
+        return Err(deny());
+    }
+    Ok(package)
 }
 /// The digest roles.bin lists for each role image, in the recipe's order.
 fn role_digests(inventory: &[u8], recipe: &Recipe, release: &Release) -> io::Result<Vec<[u8; 32]>> {
@@ -2288,10 +2303,7 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         None
     };
     let package = retain_bytes(&generation, "package.bin", 16384, &mut held)?;
-    if digest(&package) != epoch.package {
-        return Err(deny());
-    }
-    let package = package_record(&package)?;
+    let package = committed_package(&package, &epoch)?;
     let (f, recipe) = (&package.fields, package.recipe);
     let manifest = retain_bytes(&generation, "release.json", 4096, &mut held)?;
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
@@ -2436,14 +2448,11 @@ pub(crate) fn historical_battery_producer(
         return Err(deny());
     }
     let package = retain_bytes(&generation, "package.bin", 16384, &mut held)?;
-    if digest(&package) != origin.package {
-        return Err(deny());
-    }
     let PackageRecord {
-        recipe,
         fields: f,
         artifacts,
-    } = package_record(&package)?;
+        ..
+    } = committed_package(&package, &origin)?;
     let manifest = retain_bytes(&generation, "release.json", 4096, &mut held)?;
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
@@ -2456,7 +2465,6 @@ pub(crate) fn historical_battery_producer(
         || f[4] != digest(&manifest)
         || f[5] != digest(&signature)
         || f[6] != release.signing_key_id
-        || recipe != origin.recipe()
     {
         return Err(deny());
     }

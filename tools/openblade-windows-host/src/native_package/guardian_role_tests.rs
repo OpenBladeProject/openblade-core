@@ -322,6 +322,28 @@ fn both_package_versions_are_read_from_their_records_to_their_images() {
 }
 
 #[test]
+fn an_epoch_commits_only_to_a_package_of_its_own_version() {
+    let [two, three] = recipes().map(set);
+    for (package, own, other) in [(&two, &two, &three), (&three, &three, &two)] {
+        let read = |epoch: &[u8]| {
+            let mut epoch = Epoch::parse_admitting(epoch, true).unwrap();
+            // Only the version may differ, so the digest always agrees.
+            epoch.package = digest(&package.package);
+            committed_package_admitting(&package.package, &epoch, true).is_ok()
+        };
+        assert!(read(&own.epoch));
+        assert!(!read(&other.epoch));
+    }
+    let mut epoch = Epoch::parse(&two.epoch).unwrap();
+    assert!(committed_package(&two.package, &epoch).is_ok());
+    epoch.package = digest(&three.package);
+    assert!(committed_package(&two.package, &epoch).is_err());
+    // Production refuses the three-role package here too.
+    let epoch = Epoch::parse_admitting(&three.epoch, true).unwrap();
+    assert!(committed_package(&three.package, &epoch).is_err());
+}
+
+#[test]
 fn production_refuses_the_three_role_package_and_epoch_and_nothing_else() {
     let [two, three] = recipes().map(set);
     assert_eq!(

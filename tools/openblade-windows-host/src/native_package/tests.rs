@@ -57,6 +57,10 @@ fn vector() -> serde_json::Value {
 fn bytes(v: &serde_json::Value, name: &str) -> Vec<u8> {
     decode64(v[name].as_str().unwrap()).unwrap()
 }
+/// The package record as production parses it.
+fn package_record(bytes: &[u8]) -> io::Result<PackageRecord<'_>> {
+    package_record_admitting(bytes, GUARDIAN_ADMITTED)
+}
 
 #[test]
 fn canonical_epoch_matches_csharp_bytes_and_digest() {
