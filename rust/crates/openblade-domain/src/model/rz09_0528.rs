@@ -101,7 +101,7 @@ impl Capabilities {
     /// `CreateWindowsRz090528ProductionBattery` for the thermal members and
     /// `CreateWindowsRz090528ProductionLighting` for the lighting members.
     ///
-    /// Fans stop at 5000 RPM here. A saved Maximum still carries 5400, managed's
+    /// Fan speeds end at 5000 RPM here. A saved Maximum still carries 5400, managed's
     /// marker for Maximum on every model, and profile validation reads it as
     /// that intent.
     ///
