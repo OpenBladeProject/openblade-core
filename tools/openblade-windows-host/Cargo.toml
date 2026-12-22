@@ -133,15 +133,18 @@ agent-microphone-mute-v1 = [
     "openblade-platform-windows/lighting-input",
 ]
 # Current-user special keys (managed SpecialKeyBindingSource and
-# SpecialKeyActionExecutor): the per-user binding file and the typed Service
-# requests a bound key sends, and the input stage that names a press: the
-# shared keyboard Raw Input sink and a low-level hook of its own. The native
-# Service admits no key yet, so it acts on nothing. It touches no hardware and
+# SpecialKeyActionExecutor): the per-user binding file, the input stage that
+# names a press (the shared keyboard Raw Input sink and a low-level hook of its
+# own) and every action a key can be bound to: the typed Service requests, one
+# SendInput call of keys, text or mouse input, the default microphone's mute
+# toggle and opening an application or website. It touches no hardware and
 # issues only requests the Service already serves, but it is the client of an
 # unadmitted Service composition, so packaging refuses an image that carries it.
 agent-special-keys-v1 = [
     "native-agent-entry-compile-check",
+    "openblade-domain/profile-set",
     "openblade-platform-windows/lighting-reactive-input",
+    "openblade-platform-windows/special-key-actions",
     "openblade-platform-windows/special-key-hook",
 ]
 # Current-user SnapTap on the Windows-hook backend (managed

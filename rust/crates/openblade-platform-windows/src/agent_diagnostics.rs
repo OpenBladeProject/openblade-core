@@ -251,8 +251,25 @@ pub enum FunctionKeyNotice {
 pub enum ActionFailure {
     /// The action needs a value and has none.
     ValueRequired,
-    /// The action needs an effect the native Agent does not run yet.
-    Unserved(openblade_domain::special_keys::ActionKind),
+    /// The shortcut or web address the action needs cannot be read as one.
+    ValueInvalid,
+    /// This session's desktop does not receive the user's input (a lock,
+    /// sign-in or elevation screen has it), so nothing was sent or started.
+    InputElsewhere,
+    /// Windows took none of the key or mouse input; Win32 code.
+    InputRefused(u32),
+    /// Windows took only this many of the inputs; Win32 code. What it took is
+    /// not sent again and a key may still be down.
+    InputPartial { inserted: u32, error: u32 },
+    /// The default microphone could not be toggled; every endpoint was set
+    /// back, best effort.
+    Microphone(MicrophoneFailure),
+    /// The shell did not open the target; Win32 code.
+    LaunchRefused(u32),
+    /// The effect's own thread could not start or did not answer.
+    EffectLost(io::ErrorKind),
+    /// The laptop reports no keyboard lighting effect to change to.
+    LightingUnavailable,
     /// The laptop does not report Gaming mode, so there is nothing to toggle.
     GamingModeUnavailable,
     /// A request did not complete: the exchange or its Service verification failed.
@@ -260,6 +277,17 @@ pub enum ActionFailure {
     /// The Service answered with this `ControlOperationStatus` where the
     /// action needs Stored or Applied.
     NotAccepted(u8),
+}
+
+/// Why the microphone mute key changed nothing.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum MicrophoneFailure {
+    /// Windows reports no default microphone.
+    Missing,
+    /// A Core Audio call failed; `HRESULT`.
+    Failed(u32),
+    /// An endpoint did not keep the requested state.
+    NotRetained,
 }
 
 /// Why a frame role cannot render the configuration the Service published.

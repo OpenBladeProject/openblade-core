@@ -447,7 +447,7 @@ jobs:
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($features in @('special-key-hook', 'lighting-reactive-input,special-key-hook')) {
+          foreach ($features in @('special-key-hook', 'lighting-reactive-input,special-key-hook,special-key-actions')) {
             cargo test --locked -p openblade-platform-windows --features $features --target ${{ matrix.target }}
             cargo clippy --locked -p openblade-platform-windows --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
