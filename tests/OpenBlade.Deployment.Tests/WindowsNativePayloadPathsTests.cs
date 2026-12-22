@@ -13,6 +13,7 @@ public sealed class WindowsNativePayloadPathsTests
     private const string AgentPath = @"payload\native\openblade-windows-agent-candidate.exe";
     private const string InventoryPath = @"payload\native\OpenBlade.WindowsNativeRoleInventory.bin";
     private const string Extra = "Extra.dll";
+    private const string LayoutRule = @"payload\native selects the separate native layout";
     private static readonly XNamespace Burn = "http://wixtoolset.org/schemas/v4/2008/Burn";
 
     // Managed files take the payload IDs Managed0, Managed1, ... in this order.
@@ -82,42 +83,68 @@ public sealed class WindowsNativePayloadPathsTests
         Assert.Equal(inventory, package.Inventory);
     }
 
+    [Fact]
+    public void FixtureProfileReadsTheSeparateFolder()
+    {
+        byte[] bundle = WindowsNativeInventoryBurnExtractorTests.SeparateFixtureBundle();
+        Assert.Equal(InventoryPath, ReadInventory(bundle).FilePath);
+        var roles = ReadRoles(bundle, WindowsNativeBurnProfile.SinglePackageFixture);
+        Assert.Equal((ServicePath, AgentPath), (roles.Service.PayloadPath, roles.SessionAgent.PayloadPath));
+
+        byte[] mixed = WindowsNativeInventoryBurnExtractorTests.SeparateFixtureBundle(root => Payload(root, "Agent")
+            .SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.SessionAgent)));
+        foreach (var failure in new[]
+        {
+            Assert.Throws<InvalidDataException>(() => ReadInventory(mixed)),
+            Assert.Throws<InvalidDataException>(() => ReadRoles(mixed, WindowsNativeBurnProfile.SinglePackageFixture)),
+        })
+        {
+            Assert.Contains("canonical and unique", failure.Message, StringComparison.Ordinal);
+            Assert.Contains(LayoutRule, failure.Message, StringComparison.Ordinal);
+        }
+    }
+
     [Theory]
     // Missing.
-    [InlineData("Service", @"payload\Other.exe", "both native roles")]
-    [InlineData("Agent", @"payload\Other.exe", "both native roles")]
-    [InlineData("Inventory", @"payload\Other.bin", "do not reconcile")]
+    [InlineData("Service", @"payload\Other.exe", "and both native roles")]
+    [InlineData("Agent", @"payload\Other.exe", "and both native roles")]
+    [InlineData("Inventory", @"payload\Other.bin", "no native role inventory")]
     // At a shared or otherwise wrong path.
     [InlineData("Inventory", @"payload\OpenBlade.WindowsNativeRoleInventory.bin", "canonical and unique")]
     [InlineData("Service", @"payload\openblade-windows-service-candidate.exe", "canonical and unique")]
     [InlineData("Service", @"payload\NATIVE\openblade-windows-service-candidate.exe", "canonical and unique")]
     [InlineData("Agent", @"payload\native\nested\openblade-windows-agent-candidate.exe", "canonical and unique")]
     [InlineData("Service", @"payload\native\OpenBlade.Service.exe", "unexpected file")]
-    // Escaping or not a plain relative path.
-    [InlineData("Service", @"payload\native\..\openblade-windows-service-candidate.exe", "invalid or aliased")]
-    [InlineData("Service", @"..\payload\native\openblade-windows-service-candidate.exe", "invalid or aliased")]
-    [InlineData("Service", @"C:\payload\native\openblade-windows-service-candidate.exe", "invalid or aliased")]
-    [InlineData("Service", @"\payload\native\openblade-windows-service-candidate.exe", "invalid or aliased")]
-    [InlineData("Service", "payload/native/openblade-windows-service-candidate.exe", "invalid or aliased")]
     // Extra.
     [InlineData("Managed0", @"payload\native\Extra.dll", "unexpected file")]
     [InlineData("Managed0", @"payload\Native\Extra.dll", "unexpected file")]
     [InlineData("Managed0", @"payload\native\openblade-fan-stop-guardian.exe", "unexpected file")]
     [InlineData("Managed0", @"payload\native", "unexpected file")]
+    [InlineData("Managed0", @"payload\NATIVE", "unexpected file")]
     [InlineData("UX1", @"payload\native\Extra.dll", "UX payload mapping")]
     // Duplicate.
-    [InlineData("Managed0", @"payload\native\OPENBLADE-WINDOWS-SERVICE-CANDIDATE.exe", "invalid or aliased")]
     [InlineData("Managed0", @"payload\openblade-windows-agent-candidate.exe", "canonical and unique")]
     [InlineData("Managed0", @"payload\copy\OpenBlade.WindowsNativeRoleInventory.bin", "canonical and unique")]
     public void RefusesANativeFolderThatIsNotExact(string id, string path, string diagnostic)
     {
-        byte[] bundle = Separate(root => Payload(root, id).SetAttributeValue("FilePath", path));
-
-        var failure = Assert.Throws<InvalidDataException>(() => ReadRoles(bundle));
-        Assert.Contains(diagnostic, failure.Message, StringComparison.Ordinal);
-        // The managed closure of the same bundle is not usable on its own.
-        Assert.Throws<InvalidDataException>(() => ReadManaged(bundle));
+        string message = RefusalAfterMoving(id, path);
+        Assert.Contains(diagnostic, message, StringComparison.Ordinal);
+        // The author learns which layout was selected and what it needs.
+        Assert.Contains(LayoutRule, message, StringComparison.Ordinal);
     }
+
+    [Theory]
+    // Escaping or not a plain relative path.
+    [InlineData("Service", @"payload\native\..\openblade-windows-service-candidate.exe")]
+    [InlineData("Service", @"..\payload\native\openblade-windows-service-candidate.exe")]
+    [InlineData("Service", @"C:\payload\native\openblade-windows-service-candidate.exe")]
+    [InlineData("Service", @"\payload\native\openblade-windows-service-candidate.exe")]
+    [InlineData("Service", "payload/native/openblade-windows-service-candidate.exe")]
+    // Another spelling of the payload root or of a declared path.
+    [InlineData("Managed0", @"PAYLOAD\Extra.dll")]
+    [InlineData("Managed0", @"payload\native\OPENBLADE-WINDOWS-SERVICE-CANDIDATE.exe")]
+    public void RefusesAnInvalidOrAliasedPath(string id, string path) =>
+        Assert.Contains("invalid or aliased", RefusalAfterMoving(id, path), StringComparison.Ordinal);
 
     [Fact]
     public void RefusesAnInventoryVersionThatProductionDoesNotAdmit()
@@ -128,7 +155,7 @@ public sealed class WindowsNativePayloadPathsTests
             three, "service"u8.ToArray(), "agent"u8.ToArray(), Managed);
 
         var failure = Assert.Throws<InvalidDataException>(() => ReadRoles(bundle));
-        Assert.Contains("inventory declaration", failure.Message, StringComparison.Ordinal);
+        Assert.Contains("size of the admitted version", failure.Message, StringComparison.Ordinal);
         Assert.Throws<InvalidDataException>(() => ReadManaged(bundle));
     }
 
@@ -148,7 +175,7 @@ public sealed class WindowsNativePayloadPathsTests
 
         files[@"native\openblade-windows-service-candidate.exe"] = [8];
         byte[] mixed = WindowsNativeInventoryBurnExtractorTests.SharedBundle(resource, files);
-        Assert.Throws<InvalidDataException>(() => ReadRoles(mixed));
+        Assert.Contains(LayoutRule, Assert.Throws<InvalidDataException>(() => ReadRoles(mixed)).Message, StringComparison.Ordinal);
         Assert.Throws<InvalidDataException>(() => ReadManaged(mixed));
         Assert.Throws<InvalidDataException>(() =>
             ReadManaged(WindowsNativeInventoryBurnExtractorTests.ManagedOnlyBundle(files)));
@@ -168,14 +195,28 @@ public sealed class WindowsNativePayloadPathsTests
         WindowsNativeInventoryBurnExtractorTests.SeparateBundle(WindowsNativeInventoryBurnExtractorTests.Resource(),
             "service"u8.ToArray(), "agent"u8.ToArray(), Managed, editManifest);
 
+    private static string RefusalAfterMoving(string id, string path)
+    {
+        byte[] bundle = Separate(root => Payload(root, id).SetAttributeValue("FilePath", path));
+        // The managed closure of the same bundle is not usable on its own.
+        Assert.Throws<InvalidDataException>(() => ReadManaged(bundle));
+        return Assert.Throws<InvalidDataException>(() => ReadRoles(bundle)).Message;
+    }
+
     private static XElement Payload(XElement root, string id) =>
         root.Descendants(Burn + "Payload").Single(element => (string?)element.Attribute("Id") == id);
 
-    private static WindowsNativeInventoryBurnExtractor.RoleExtraction ReadRoles(byte[] bundle)
+    private static WindowsNativeInventoryEntry ReadInventory(byte[] bundle)
     {
         using var snapshot = new MemoryStream(bundle, writable: false);
-        return WindowsNativeInventoryBurnExtractor.ExtractRoles(snapshot, WindowsNativeBurnProfile.AuthoredOpenBlade,
-            Version, default);
+        return Assert.Single(WindowsNativeInventoryBurnExtractor.Extract(snapshot, default));
+    }
+
+    private static WindowsNativeInventoryBurnExtractor.RoleExtraction ReadRoles(byte[] bundle,
+        WindowsNativeBurnProfile profile = WindowsNativeBurnProfile.AuthoredOpenBlade)
+    {
+        using var snapshot = new MemoryStream(bundle, writable: false);
+        return WindowsNativeInventoryBurnExtractor.ExtractRoles(snapshot, profile, Version, default);
     }
 
     private static IEnumerable<WindowsNativeInventoryBurnExtractor.ManagedDeclaration> ReadManaged(byte[] bundle)

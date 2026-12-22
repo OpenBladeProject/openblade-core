@@ -11,15 +11,23 @@ internal sealed class WindowsNativePayloadPaths
     private readonly string prefix;
     private readonly bool installedNames;
 
-    private WindowsNativePayloadPaths(string folder, bool installedNames)
+    // Whether the installed names belong to the native roles, even where the layout does not use them.
+    // In the separate layout they belong to the managed executables.
+    private readonly bool reservesInstalledNames;
+
+    private WindowsNativePayloadPaths(string folder, bool installedNames, bool reservesInstalledNames)
     {
         prefix = folder + '\\';
         this.installedNames = installedNames;
+        this.reservesInstalledNames = reservesInstalledNames;
     }
 
-    internal static WindowsNativePayloadPaths Separate { get; } = new(SeparateFolder, installedNames: false);
-    internal static WindowsNativePayloadPaths SharedAuthored { get; } = new("payload", installedNames: true);
-    internal static WindowsNativePayloadPaths SharedFixture { get; } = new("payload", installedNames: false);
+    internal static WindowsNativePayloadPaths Separate { get; } =
+        new(SeparateFolder, installedNames: false, reservesInstalledNames: false);
+    internal static WindowsNativePayloadPaths SharedAuthored { get; } =
+        new("payload", installedNames: true, reservesInstalledNames: true);
+    internal static WindowsNativePayloadPaths SharedFixture { get; } =
+        new("payload", installedNames: false, reservesInstalledNames: true);
 
     internal string Inventory => prefix + WindowsNativeRoleInventory.ResourceName;
 
@@ -32,14 +40,17 @@ internal sealed class WindowsNativePayloadPaths
     internal static WindowsNativePayloadPaths Select(IEnumerable<string> declaredPaths, bool authored) =>
         declaredPaths.Any(IsInSeparateFolder) ? Separate : authored ? SharedAuthored : SharedFixture;
 
+    // Both shared layouts have one inventory path.
+    internal static bool IsInventory(string path) =>
+        path == Separate.Inventory || path == SharedAuthored.Inventory;
+
     internal static bool IsInSeparateFolder(string path) =>
         path.Equals(SeparateFolder, StringComparison.OrdinalIgnoreCase)
         || path.StartsWith(Separate.prefix, StringComparison.OrdinalIgnoreCase);
 
     // Finds a role's file wherever it is declared, so a stray copy is refused by its path.
-    // The managed executables own the installed names once the native roles have their own folder.
     internal bool Names(WindowsNativeRole role, string leaf) =>
         leaf.Equals(WindowsNativeRoleInventory.FileName(role), StringComparison.OrdinalIgnoreCase)
-        || (this != Separate
+        || (reservesInstalledNames
             && leaf.Equals(WindowsNativeRoleInventory.InstalledFileName(role), StringComparison.OrdinalIgnoreCase));
 }

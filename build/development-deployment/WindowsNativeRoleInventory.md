@@ -39,7 +39,7 @@ A reader is told which version to accept and refuses every other one. It does
 not choose a version from the bytes, so an extra role cannot pass unnoticed.
 All digests in one inventory must differ. Admitting the guardian also needs
 the package record, the epoch and the Rust reader to change, so the bundle
-reader still refuses a `v2` inventory and a guardian image.
+reader still refuses a `v2` inventory and a guardian image in `payload\native`.
 
 ## Payload layouts
 
@@ -58,8 +58,8 @@ take those names only in the `app` folder of an installed epoch.
 
 Bundles made earlier use a shared layout, in which the native images have the
 paths of the managed executables. The offline fixture bundles have the Cargo
-names directly under `payload`. Both stay readable with the same checks as
-before.
+names directly under `payload`. Both read as before, except a bundle that has a
+file in `payload\native` or spells the `payload` folder in another letter case.
 
 Any path in `payload\native` selects the separate layout for the whole bundle.
 The reader then refuses:
@@ -69,8 +69,12 @@ The reader then refuses:
 - any other file in the folder, a nested folder, or different letter case;
 - a path that is absolute, uses `/`, or contains `..`.
 
-Reading the managed files of such a bundle applies the same rules, leaves the
-native files out of the result, and does not extract them. A reader from before
+Reading the managed files of such a bundle checks the same declarations and
+leaves the native files out of the result. It does not decode the inventory or
+extract the role images.
+
+The Rust candidate-receipt reader (`candidate_receipt.rs`) does not know this
+layout yet and refuses a receipt with these role paths. A reader from before
 this layout refuses the bundle, because the inventory is not at the path it
 knows. Setup still copies the whole payload, including this folder, so
 packaging must not use the layout until Setup excludes the folder.

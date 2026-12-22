@@ -174,8 +174,7 @@ internal sealed class WindowsNativeRoleInventory
         WindowsNativePayloadIdentity identity, ImmutableArray<WindowsNativeInventoryEntry> entries)
     {
         if (entries.IsDefaultOrEmpty || entries.Length != 1
-            || (entries[0].FilePath != WindowsNativePayloadPaths.Separate.Inventory
-                && entries[0].FilePath != WindowsNativePayloadPaths.SharedAuthored.Inventory)
+            || !WindowsNativePayloadPaths.IsInventory(entries[0].FilePath)
             || !string.Equals(entries[0].OwnerPackageId, "OpenBladeSetup", StringComparison.Ordinal)
             || !string.Equals(entries[0].AttachedContainerId, "WixAttachedContainer", StringComparison.Ordinal))
         {

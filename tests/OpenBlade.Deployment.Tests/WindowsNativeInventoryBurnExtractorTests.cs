@@ -543,6 +543,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
     [InlineData("missing", "both native roles")]
     [InlineData("swapped", "authenticated role inventory")]
     [InlineData("alias", "not canonical and unique")]
+    [InlineData("installed-name", "not canonical and unique")]
     [InlineData("external", "attached payload mapping")]
     [InlineData("length", "attached payload mapping")]
     [InlineData("hash", "Burn payload digest")]
@@ -574,8 +575,9 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
                     agent.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service));
                     break;
                 case "alias":
-                    service.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service).ToUpperInvariant());
+                    service.SetAttributeValue("FilePath", @"payload\" + WindowsNativeRoleInventory.FileName(WindowsNativeRole.Service).ToUpperInvariant());
                     break;
+                case "installed-name": service.SetAttributeValue("FilePath", @"payload\OpenBlade.Service.exe"); break;
                 case "external": service.SetAttributeValue("Packaging", "external"); break;
                 case "length": service.SetAttributeValue("FileSize", 8); break;
                 case "hash": service.SetAttributeValue("Hash", new string('0', 128)); break;
@@ -767,21 +769,25 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
     internal static byte[] SeparateBundle(byte[] inventory, byte[] service, byte[] agent,
         IReadOnlyDictionary<string, byte[]> managedFiles, Action<XElement>? editManifest = null) =>
         Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent,
-            managedFiles: managedFiles, editManifest: root =>
-            {
-                var paths = WindowsNativePayloadPaths.Separate;
-                foreach (var (id, path) in new[]
-                {
-                    ("Inventory", paths.Inventory), ("Service", paths.Role(WindowsNativeRole.Service)),
-                    ("Agent", paths.Role(WindowsNativeRole.SessionAgent)),
-                })
-                {
-                    root.Elements(Burn + "Payload").Single(element => (string?)element.Attribute("Id") == id)
-                        .SetAttributeValue("FilePath", path);
-                }
+            managedFiles: managedFiles, editManifest: MoveToSeparateFolder + editManifest);
 
-                editManifest?.Invoke(root);
-            });
+    // The same folder in the single-package bundle that the WiX fixture authors.
+    internal static byte[] SeparateFixtureBundle(Action<XElement>? editManifest = null) =>
+        Bundle(Resource(), includeRoles: true, editManifest: MoveToSeparateFolder + editManifest);
+
+    private static void MoveToSeparateFolder(XElement root)
+    {
+        var paths = WindowsNativePayloadPaths.Separate;
+        foreach (var (id, path) in new[]
+        {
+            ("Inventory", paths.Inventory), ("Service", paths.Role(WindowsNativeRole.Service)),
+            ("Agent", paths.Role(WindowsNativeRole.SessionAgent)),
+        })
+        {
+            root.Elements(Burn + "Payload").Single(element => (string?)element.Attribute("Id") == id)
+                .SetAttributeValue("FilePath", path);
+        }
+    }
 
     internal static byte[] ManagedOnlyBundle(IReadOnlyDictionary<string, byte[]> managedFiles) =>
         Bundle(Resource(), includeRoles: true, authored: true, managedFiles: managedFiles, omitInventory: true);
