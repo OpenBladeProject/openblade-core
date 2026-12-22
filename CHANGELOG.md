@@ -9,9 +9,11 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - The Display page now shows the GPU mode your laptop reports on Blade 14 (2022 and 2024), Blade 15 (2022), Blade 15 Advanced (Early 2020, RZ09-0330), Blade 16 (2024), Blade 17 (2022) and Blade 18 (2023, 2024 and 2025). Blade 18 (2025), and Blade 16 (2024) and Blade 18 (2023) with a mini-LED display, also show the panel resolution and refresh rate mode. OpenBlade can't change these settings. ([#1100](https://github.com/OpenBladeProject/openblade-core/pull/1100))
 - Blade 14 (2024, RZ09-0508), Blade 16 (2024, RZ09-0510) and Blade 18 (2024, RZ09-0509) now offer experimental temporary full charge, which charges past your charge limit once. Turn on a charge limit, connect the charger and turn off Maximum Fans first; on a mini-LED Blade 16 or Blade 18, also turn off local dimming on the Display page. ([#1098](https://github.com/OpenBladeProject/openblade-core/pull/1098))
+- Blade 18 (2025, RZ09-0529) now offers Boost for both the CPU and the GPU in Custom mode. Synapse calls this level Max. ([#1103](https://github.com/OpenBladeProject/openblade-core/pull/1103))
 
 ### Fixed
 
+- Custom mode no longer fails to turn on when Synapse left the CPU or GPU at Max on Blade 18 (2025, RZ09-0529), or left CPU overclocking on. The overclocking fix covers every laptop with Custom mode except Blade 16 (2025, RZ09-0528) and Blade 16 (2026, RZ09-0581). OpenBlade replaces those levels with the ones you choose. ([#1103](https://github.com/OpenBladeProject/openblade-core/pull/1103))
 - Older Blade laptops that OpenBlade does not support yet are no longer shown as a Blade 15 Advanced (Mid 2019, RZ09-0301) when Windows calls them only "Blade". ([#1097](https://github.com/OpenBladeProject/openblade-core/pull/1097))
 - A malformed message from another program on your laptop can no longer stop OpenBlade's background service, or the background app that runs display automation, special keys and interactive lighting. OpenBlade now refuses the message and keeps working. This affects every supported laptop. ([#1101](https://github.com/OpenBladeProject/openblade-core/pull/1101))
 
