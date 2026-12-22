@@ -2768,8 +2768,9 @@ The recordings that carry the protocol version, or the codec's version in
 their text, were rerecorded by their managed recorders
 (`session-lifecycle-vectors.json`, `session-power-relay-vectors.json`,
 `diagnostic-export-vectors.json`, `firmware-version-vectors.json`,
-`gpu-temperature-vectors.json`, `gpu-clock-offset-status-vectors.json` and
-`lighting-policy-vectors.json`) and by their native recorders
+`gpu-temperature-vectors.json`, `gpu-clock-offset-status-vectors.json`,
+`lighting-policy-vectors.json`, `fn-input-reset-vectors.json` and
+`performance-shortcut-composition-vectors.json`) and by their native recorders
 (`firmware-version-native-frames.json`, `live-reading-native-frames.json`,
 `special-key-native-subscription-frames.json` and the two
 `diagnostic-export-native*.json` recordings). The renumbering changed only the
