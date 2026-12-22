@@ -103,14 +103,13 @@ their values. `rz09_0528.rs` holds those of RZ09-0528.
 `Capabilities::rz09_0528()` gives profile validation what managed admits for
 exact RZ09-0528, as `Capabilities::rz09_0581()` does for RZ09-0581.
 `model::rz09_0528::capability_record()` is managed's complete
-`DeviceCapabilities` record for it, as the v93 status codec writes it. Both read
-the contract row, so no value is written down twice.
+`DeviceCapabilities` record for it, as the v93 status codec writes it. Both start
+from the contract row, and the record takes the members they share from
+`Capabilities::rz09_0528()`.
 
 They describe the model and enable nothing. The Service still builds its
 validator and its published record for RZ09-0581, and `served::NATIVE_SERVED` is
-unchanged. The record also names features native has no writer for, such as the
-CPU voltage offset. A stage that serves RZ09-0528 must first cut it down to what
-that stage runs.
+unchanged.
 
 RZ09-0528 differs from RZ09-0581 in these ways:
 
@@ -125,13 +124,28 @@ RZ09-0528 differs from RZ09-0581 in these ways:
   Dynamic Lighting is observed.
 - The THX stack is `rznb11`, and there is no microphone mute control.
 - Fan Stop has source evidence and no trial evidence.
+- The record lists the preset the firmware selects by itself on a power source
+  (`observedPowerSourceBehaviors`): Battery Saver on battery, and Balanced with the
+  inadequate-power warning on USB-C. RZ09-0581 lists none.
 
-One record serves every GPU of the model. When the installed GPU's driver refuses
-clock offsets, managed publishes them as observed. The Service's published status
-already applies that rule to its record, so this one keeps the model's policy.
+### Before a stage publishes the record
 
-`profile-capabilities-rz09-0528.json` in the same directory records both from the
-production factories and `WindowsVerifiedBladeDeviceProvider.ReadCapabilitiesAsync`.
+The record holds what the managed factories say about the model. A stage must
+first remove the features it has no writer for, such as the CPU voltage offset.
+Two members then depend on the running Service, and the native status already
+applies both rules to the RZ09-0581 record:
+
+- `supportsFanStop` is false in the record. When the model has Fan Stop evidence,
+  as RZ09-0528 does, managed publishes it as true while the Fan Stop backend is
+  available (`ServiceControlRuntime.ProjectFanStopStatus`).
+- `gpuOverclock` is the model's policy and serves every GPU of the model. When the
+  installed GPU's driver refuses clock offsets, managed publishes it as observed.
+
+### The recorded vector
+
+`tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0528.json`
+records the capabilities and the record from the production factories and
+`WindowsVerifiedBladeDeviceProvider.ReadCapabilitiesAsync`.
 It holds the profile members, the record, this model's own cases, and each case of
 `profile-set-vectors-v28.json` that RZ09-0528 answers differently. To record a
 managed change, set `OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS` to that
