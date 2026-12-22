@@ -449,7 +449,7 @@ internal static class WindowsNativeInventoryBurnExtractor
                     if (namesInventory)
                     {
                         if (inventory is not null || path != WindowsNativeRoleInventory.ResourcePath
-                            || size != WindowsNativeRoleInventory.ResourceSize)
+                            || size != WindowsNativeRoleInventory.ResourceSize(WindowsNativeRoleInventory.AdmittedVersion))
                         {
                             throw Invalid("The Burn inventory declaration is not canonical and unique.");
                         }

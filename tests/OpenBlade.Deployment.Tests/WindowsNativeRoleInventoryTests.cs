@@ -12,6 +12,7 @@ public sealed class WindowsNativeRoleInventoryTests
     private static readonly WindowsNativePayloadIdentity Payload = new(new string('a', 64), Build);
     private static readonly ImmutableArray<byte> Service = InertImage(1);
     private static readonly ImmutableArray<byte> Agent = InertImage(2);
+    private static readonly ImmutableArray<byte> Guardian = InertImage(4);
 
     [Fact]
     public void SelectedAuthenticatedResourceYieldsTwoIndependentRoleHashes()
@@ -112,7 +113,91 @@ public sealed class WindowsNativeRoleInventoryTests
         Assert.Throws<InvalidDataException>(() => WindowsNativeRoleInventory.CreateResource(Build, _ => Service));
     }
 
+    [Fact]
+    public void EachVersionEncodesItsRolesInOneFixedOrder()
+    {
+        byte[] build = [.. Convert.FromHexString(Build.SourceRevision), 0, 0, 58, 0, 4, 0, 0, 0];
+        byte[] two = [.. "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8, .. build,
+            .. SHA256.HashData(Service.AsSpan()), .. SHA256.HashData(Agent.AsSpan())];
+        byte[] three = [.. "OpenBlade.WindowsNativeRoles\0v2\0win-x64\0"u8, .. build,
+            .. SHA256.HashData(Service.AsSpan()), .. SHA256.HashData(Agent.AsSpan()), .. SHA256.HashData(Guardian.AsSpan())];
+
+        Assert.Equal(two, Resource().AsSpan().ToArray());
+        Assert.Equal(three, GuardianResource().AsSpan().ToArray());
+    }
+
+    [Fact]
+    public void GuardianVersionIdentifiesThreeRolesForACallerThatNamesIt()
+    {
+        var inventory = WindowsNativeRoleInventory.DecodeForBuild(Build, GuardianResource().AsSpan(),
+            WindowsNativeInventoryVersion.WithFanStopGuardian);
+
+        inventory.VerifyCandidate(WindowsNativeRole.Service, Service);
+        inventory.VerifyCandidate(WindowsNativeRole.SessionAgent, Agent);
+        inventory.VerifyCandidate(WindowsNativeRole.FanStopGuardian, Guardian);
+        Assert.Throws<InvalidDataException>(() => inventory.VerifyCandidate(WindowsNativeRole.FanStopGuardian, Agent));
+        Assert.Throws<ArgumentOutOfRangeException>(() => inventory.GetExpectedSha256((WindowsNativeRole)3));
+        Assert.Throws<ArgumentOutOfRangeException>(() => inventory.GetExpectedSha256((WindowsNativeRole)(-1)));
+    }
+
+    [Fact]
+    public void ReaderRefusesEveryVersionButTheOneItsCallerNames()
+    {
+        const WindowsNativeInventoryVersion withGuardian = WindowsNativeInventoryVersion.WithFanStopGuardian;
+        ImmutableArray<byte> two = Resource(), three = GuardianResource();
+        int version = two.AsSpan().IndexOf("v1"u8) + 1;
+
+        // The production entry points name no version and so admit the two-role inventory only.
+        foreach (var bad in new[] { three, three.SetItem(version, (byte)'1'), two.SetItem(version, (byte)'2') })
+        {
+            Assert.Throws<InvalidDataException>(() => WindowsNativeRoleInventory.DecodeForBuild(Build, bad.AsSpan()));
+            Assert.Throws<InvalidDataException>(() =>
+                WindowsNativeRoleInventory.Bind(Payload, _ => SimulateProductReader(bad)));
+        }
+
+        foreach (var bad in new[] { two, two.SetItem(version, (byte)'2'), three.SetItem(version, (byte)'1'),
+            three.SetItem(version, (byte)'3'), three.Add(0), three.RemoveAt(three.Length - 1) })
+        {
+            Assert.Throws<InvalidDataException>(() =>
+                WindowsNativeRoleInventory.DecodeForBuild(Build, bad.AsSpan(), withGuardian));
+        }
+
+        var otherBuild = Build with { SourceRevision = new string('c', 40) };
+        Assert.Throws<InvalidDataException>(() =>
+            WindowsNativeRoleInventory.DecodeForBuild(otherBuild, three.AsSpan(), withGuardian));
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            WindowsNativeRoleInventory.DecodeForBuild(Build, three.AsSpan(), (WindowsNativeInventoryVersion)3));
+    }
+
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(0, 2)]
+    [InlineData(1, 2)]
+    public void GuardianVersionRequiresDistinctRoles(int first, int second)
+    {
+        const WindowsNativeInventoryVersion withGuardian = WindowsNativeInventoryVersion.WithFanStopGuardian;
+        ImmutableArray<byte>[] images = [Service, Agent, Guardian];
+        images[second] = images[first];
+        int next = 0;
+        Assert.Throws<InvalidDataException>(() =>
+            WindowsNativeRoleInventory.CreateResource(Build, _ => images[next++], withGuardian));
+
+        byte[] resource = [.. GuardianResource()];
+        int digests = resource.Length - (3 * SHA256.HashSizeInBytes);
+        resource.AsSpan(digests + (first * SHA256.HashSizeInBytes), SHA256.HashSizeInBytes)
+            .CopyTo(resource.AsSpan(digests + (second * SHA256.HashSizeInBytes)));
+        Assert.Throws<InvalidDataException>(() =>
+            WindowsNativeRoleInventory.DecodeForBuild(Build, resource, withGuardian));
+    }
+
     private static readonly WindowsNativeBuildIdentity LocalDevBuild = new(new string('a', 40), new(65535, 1, 2, 3));
+
+    [Fact]
+    public async Task RejectsAnInventoryVersionThatProductionDoesNotAdmit()
+    {
+        using var fixture = new ScratchPackage(SetupEntry(GuardianResource(LocalDevBuild)));
+        await Assert.ThrowsAsync<InvalidDataException>(() => fixture.ReadAsync());
+    }
 
     [Fact]
     public async Task ReadsInventoryFromTheVerifiedLockedHandle()
@@ -283,6 +368,17 @@ public sealed class WindowsNativeRoleInventoryTests
         "openblade-windows-agent-candidate.exe" => Agent,
         _ => throw new InvalidDataException("Unexpected build output name."),
     });
+
+    private static ImmutableArray<byte> GuardianResource() => GuardianResource(Build);
+
+    private static ImmutableArray<byte> GuardianResource(WindowsNativeBuildIdentity build) =>
+        WindowsNativeRoleInventory.CreateResource(build, file => file switch
+    {
+        "openblade-windows-service-candidate.exe" => Service,
+        "openblade-windows-agent-candidate.exe" => Agent,
+        "openblade-fan-stop-guardian.exe" => Guardian,
+        _ => throw new InvalidDataException("Unexpected build output name."),
+    }, WindowsNativeInventoryVersion.WithFanStopGuardian);
 
     // Tests the handoff from a trusted reader; no test opens or authenticates a real Burn package.
     private static AuthenticatedWindowsNativeInventory SimulateProductReader(ImmutableArray<byte> bytes) =>
