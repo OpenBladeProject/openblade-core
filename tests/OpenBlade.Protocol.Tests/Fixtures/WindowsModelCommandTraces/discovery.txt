@@ -1,0 +1,688 @@
+openblade-model-command-traces 1
+area discovery
+
+case one collection
+for 029F 029D = ok #032b8f3919
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02C5 = ok #8785d73144
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 00/86 0000 > 0100
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #6513b1cffa
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02A0 = ok #6659211317
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 G@01 00/86 000000 > 010000
+  c0 release
+for 02B7 02B8 = ok #7b721cb4d4
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0D/8F 00 > 02
+  c0 release
+for 02C7 = ok #0e97c1bea7
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0F/82 002600000000000000000000 > 002600000000000000000000
+  c0 release
+
+case no collection
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked
+
+case two collections, second answers
+for 029F 029D = ok #0f9127fa5c
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 00010000 > !05
+  c0 release
+  c1 G@01 0D/82 00010000 > 00010000
+  c1 G 0D/82 00020000 > 00020000
+  c1 release
+for 02C5 = ok #2f46daa798
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > !05
+  c0 release
+  c1 G@01 0D/82 01010000 > 01010000
+  c1 G 0D/82 01020000 > 01020000
+  c1 G@01 00/86 0000 > 0100
+  c1 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #c088e894bf
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > !05
+  c0 release
+  c1 G@01 0D/82 01010000 > 01010000
+  c1 G 0D/82 01020000 > 01020000
+  c1 release
+for 02A0 = ok #3a06050c57
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 00010000 > !05
+  c0 release
+  c1 G@01 0D/82 00010000 > 00010000
+  c1 G 0D/82 00020000 > 00020000
+  c1 G@01 00/86 000000 > 010000
+  c1 release
+for 02B7 02B8 = ok #7339b74030
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > !05
+  c0 release
+  c1 G@01 0D/82 01010000 > 01010000
+  c1 G 0D/82 01020000 > 01020000
+  c1 G@01 0D/8F 00 > 02
+  c1 release
+for 02C7 = ok #3f0da3e22e
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > !05
+  c0 release
+  c1 G@01 0D/82 01010000 > 01010000
+  c1 G 0D/82 01020000 > 01020000
+  c1 G@01 0F/82 002600000000000000000000 > 002600000000000000000000
+  c1 release
+
+case two collections, first answers
+for 029F 029D = ok #321aa57c34
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c1 G@01 0D/82 00010000 > !05
+  c1 release
+  c0 release
+for 02C5 = ok #7c6b17d9e9
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c1 G@01 0D/82 01010000 > !05
+  c1 release
+  c0 G@01 00/86 0000 > 0100
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #aabcfe40cd
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c1 G@01 0D/82 01010000 > !05
+  c1 release
+  c0 release
+for 02A0 = ok #75c8960b00
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c1 G@01 0D/82 00010000 > !05
+  c1 release
+  c0 G@01 00/86 000000 > 010000
+  c0 release
+for 02B7 02B8 = ok #0475031612
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c1 G@01 0D/82 01010000 > !05
+  c1 release
+  c0 G@01 0D/8F 00 > 02
+  c0 release
+for 02C7 = ok #ab712a3965
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c1 G@01 0D/82 01010000 > !05
+  c1 release
+  c0 G@01 0F/82 002600000000000000000000 > 002600000000000000000000
+  c0 release
+
+case two collections, both answer
+for 029F 029D 02A0 = failed IdentityBlocked #7213e77625
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c1 G@01 0D/82 00010000 > 00010000
+  c1 G 0D/82 00020000 > 00020000
+  c1 release
+  c0 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #8db7fa6d3d
+  c0 open operational
+  c1 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c1 G@01 0D/82 01010000 > 01010000
+  c1 G 0D/82 01020000 > 01020000
+  c1 release
+  c0 release
+
+case three collections, none answers
+for 029F 029D 02A0 = failed IdentityBlocked #cb6204d62b
+  c0 open operational
+  c1 open operational
+  c2 open operational
+  c0 G 0D/82 00010000 > !05
+  c0 release
+  c1 G@01 0D/82 00010000 > !05
+  c1 release
+  c2 G@01 0D/82 00010000 > !05
+  c2 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #ec31b6c5ae
+  c0 open operational
+  c1 open operational
+  c2 open operational
+  c0 G 0D/82 01010000 > !05
+  c0 release
+  c1 G@01 0D/82 01010000 > !05
+  c1 release
+  c2 G@01 0D/82 01010000 > !05
+  c2 release
+
+case collection with a lost reply
+for 029F 029D 02A0 = failed IdentityBlocked #d717e36c14
+  c0 open operational
+  c0 G 0D/82 00010000 > lost
+  c0 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #f6b0d84f08
+  c0 open operational
+  c0 G 0D/82 01010000 > lost
+  c0 release
+
+case collection with a refused request
+for 029F 029D 02A0 = failed IdentityBlocked #877cef31e4
+  c0 open operational
+  c0 G 0D/82 00010000 > refused
+  c0 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #76f9a2fcc3
+  c0 open operational
+  c0 G 0D/82 01010000 > refused
+  c0 release
+
+case collection answering the wrong selector
+for 029F 029D 02A0 = failed IdentityBlocked #a2ad1cf947
+  c0 open operational
+  c0 G 0D/82 00010000 > 00000000
+  c0 G 0D/82 00020000 > 00000000
+  c0 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #bdbb8cdb5a
+  c0 open operational
+  c0 G 0D/82 01010000 > 01000000
+  c0 G 0D/82 01020000 > 01000000
+  c0 release
+
+case collection answering the wrong profile
+for 029F 029D = ok #6912368b1d
+  c0 open operational
+  c0 G 0D/82 00010000 > 01010000
+  c0 G 0D/82 00020000 > 01020000
+  c0 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #550bfb3f85
+  c0 open operational
+  c0 G 0D/82 01010000 > 00010000
+  c0 G 0D/82 01020000 > 00020000
+  c0 release
+for 02A0 = ok #ad9678e07a
+  c0 open operational
+  c0 G 0D/82 00010000 > 01010000
+  c0 G 0D/82 00020000 > 01020000
+  c0 G@01 00/86 000000 > 000000
+  c0 release
+
+case collection with an unknown mode
+for 029F 029D = ok #7761510214
+  c0 open operational
+  c0 G 0D/82 00010000 > 00015A7F
+  c0 G 0D/82 00020000 > 00025A7F
+  c0 release
+for 02C5 = ok #b88f6b2d78
+  c0 open operational
+  c0 G 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 G@01 00/86 0000 > 01005A7F
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #7e19594801
+  c0 open operational
+  c0 G 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 release
+for 02A0 = ok #ca2927423e
+  c0 open operational
+  c0 G 0D/82 00010000 > 00015A7F
+  c0 G 0D/82 00020000 > 00025A7F
+  c0 G@01 00/86 000000 > 01005A7F
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00015A7F
+  c0 G 0D/82 00020000 > 00025A7F
+  c0 release
+for 02B7 02B8 = ok #ce0565071d
+  c0 open operational
+  c0 G 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 G@01 0D/8F 00 > .
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 release
+for 02C7 = ok #175b042f68
+  c0 open operational
+  c0 G 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 G@01 0F/82 002600000000000000000000 > 00265A7F
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01015A7F
+  c0 G 0D/82 01020000 > 01025A7F
+  c0 release
+
+case foreign vendor, product and report length
+for 029F 029D = ok #c9ad4d92eb
+  c0 open operational
+  c0 close
+  c1 open operational
+  c1 close
+  c2 open operational
+  c2 close
+  c3 open operational
+  c3 G 0D/82 00010000 > 00010000
+  c3 G 0D/82 00020000 > 00020000
+  c3 release
+for 02C5 = ok #6f87610616
+  c0 open operational
+  c0 close
+  c1 open operational
+  c1 close
+  c2 open operational
+  c2 close
+  c3 open operational
+  c3 G 0D/82 01010000 > 01010000
+  c3 G 0D/82 01020000 > 01020000
+  c3 G@01 00/86 0000 > 0100
+  c3 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #9ff7c63088
+  c0 open operational
+  c0 close
+  c1 open operational
+  c1 close
+  c2 open operational
+  c2 close
+  c3 open operational
+  c3 G 0D/82 01010000 > 01010000
+  c3 G 0D/82 01020000 > 01020000
+  c3 release
+for 02A0 = ok #f5b2777ea9
+  c0 open operational
+  c0 close
+  c1 open operational
+  c1 close
+  c2 open operational
+  c2 close
+  c3 open operational
+  c3 G 0D/82 00010000 > 00010000
+  c3 G 0D/82 00020000 > 00020000
+  c3 G@01 00/86 000000 > 010000
+  c3 release
+for 02B7 02B8 = ok #ee7f23d287
+  c0 open operational
+  c0 close
+  c1 open operational
+  c1 close
+  c2 open operational
+  c2 close
+  c3 open operational
+  c3 G 0D/82 01010000 > 01010000
+  c3 G 0D/82 01020000 > 01020000
+  c3 G@01 0D/8F 00 > 02
+  c3 release
+for 02C7 = ok #fd1da6de28
+  c0 open operational
+  c0 close
+  c1 open operational
+  c1 close
+  c2 open operational
+  c2 close
+  c3 open operational
+  c3 G 0D/82 01010000 > 01010000
+  c3 G 0D/82 01020000 > 01020000
+  c3 G@01 0F/82 002600000000000000000000 > 002600000000000000000000
+  c3 release
+
+case operational open denied
+for 029F 029D = ok #0cbea29ef9
+  c0 open operational denied
+  c0 open metadata
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02C5 = ok #7d43e3d21f
+  c0 open operational denied
+  c0 open metadata
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 00/86 0000 > 0100
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #d17846e934
+  c0 open operational denied
+  c0 open metadata
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02A0 = ok #a4c56d92f0
+  c0 open operational denied
+  c0 open metadata
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 G@01 00/86 000000 > 010000
+  c0 release
+for 02B7 02B8 = ok #0204c9bc6d
+  c0 open operational denied
+  c0 open metadata
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0D/8F 00 > 02
+  c0 release
+for 02C7 = ok #2470833334
+  c0 open operational denied
+  c0 open metadata
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0F/82 002600000000000000000000 > 002600000000000000000000
+  c0 release
+
+case every open denied
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #da458c01b0
+  c0 open operational denied
+  c0 open metadata denied
+
+case descriptor changed before probing
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked #7b4806c765
+  c0 open operational
+  c0 close
+
+case host identity unverified
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed IdentityBlocked
+
+case command gate held elsewhere
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed Exhausted/SharedGateAdmission #ba3f7699b5
+  c0 open operational
+  c1 open operational
+  c0 release
+  c1 close
+
+case canceled before open
+for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed Canceled
+
+case canceled during the first probe
+for 029F 029D 02A0 = failed Canceled #ad83fdf3ba
+  c0 open operational
+  c0 G 0D/82 00010000 > .
+  c0 release
+for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = failed Canceled #af1e88eeb3
+  c0 open operational
+  c0 G 0D/82 01010000 > .
+  c0 release
+
+case optional metadata not supported
+for 029F 029D = ok #11254733e1
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02C5 = ok #f688ed0007
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 00/86 0000 > !05
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #02760e8b62
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02A0 = ok #9c960a4e51
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 G@01 00/86 000000 > !05
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02B7 02B8 = ok #57f459cdf3
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0D/8F 00 > !05
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02C7 = ok #388612c78f
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0F/82 002600000000000000000000 > !05
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+
+case optional metadata reply lost
+for 029F 029D = ok #11254733e1
+for 02C5 = ok #e71a6b10b7
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 00/86 0000 > lost
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #02760e8b62
+for 02A0 = ok #8e188e6cae
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 G@01 00/86 000000 > lost
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02B7 02B8 = ok #fec0035b8f
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0D/8F 00 > lost
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02C7 = ok #e2218ef39b
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0F/82 002600000000000000000000 > lost
+  c0 release
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+
+case optional metadata value unknown
+for 029F 029D = ok #11254733e1
+for 02C5 = ok #4ce72c03da
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 00/86 0000 > EEEE
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #02760e8b62
+for 02A0 = ok #ad64a09067
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 G@01 00/86 000000 > EEEEEE
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02B7 02B8 = ok #995b11fe38
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0D/8F 00 > EE
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02C7 = ok #f652a7519e
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0F/82 002600000000000000000000 > EEEEEEEEEEEEEEEEEEEEEEEE
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+
+case opened twice
+for 029F 029D = ok #11254733e1
+for 02C5 = ok #fa5a7d7bfa
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 00/86 0000 > 0100
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok #02760e8b62
+for 02A0 = ok #4d8bb4b4fa
+  c0 open operational
+  c0 G 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 G@01 00/86 000000 > 010000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 00010000 > 00010000
+  c0 G 0D/82 00020000 > 00020000
+  c0 release
+for 02B7 02B8 = ok #c57f1af758
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0D/8F 00 > 02
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+for 02C7 = ok #0fd4985463
+  c0 open operational
+  c0 G 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 G@01 0F/82 002600000000000000000000 > 002600000000000000000000
+  c0 release
+  do open again
+  c0 open operational
+  c0 G@01 0D/82 01010000 > 01010000
+  c0 G 0D/82 01020000 > 01020000
+  c0 release
+
+case transaction cycle
+for 029F 029D 0255 = ok maximum=FF ids=01-02,01-FF,01-2D
+for 02C5 = ok maximum=FF ids=01-02,01-FF,01-2E
+for 02A0 02B7 02B8 02C7 = ok maximum=1F ids=01-02,01-1F,01-16
+for 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok maximum=1F ids=01-02,01-1F,01-15
