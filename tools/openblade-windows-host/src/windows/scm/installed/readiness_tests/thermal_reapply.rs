@@ -388,40 +388,61 @@ async fn a_performance_reapply_runs_no_fan_step() {
     rig.stop().await;
 }
 
-/// Managed's manual-fan bridge on battery, where no performance step
-/// defers itself: manual fans read back and saved manual fans leave a
-/// performance reapply unconfirmable, so neither subsystem runs, each with
-/// managed's reason, and nothing is written.
+/// Managed's manual-fan bridge on either power source: manual fans read
+/// back and saved manual fans leave a performance reapply unconfirmable, so
+/// neither subsystem runs, each with managed's reason, and nothing is
+/// written. Fans OpenBlade set manual on battery are its own, so only the
+/// preset reads as changed there; a Fixed intent under Silent, which no
+/// recipe applied, leaves both.
 #[tokio::test]
-async fn manual_fans_on_both_sides_block_a_battery_reapply() {
-    let files = files_with_game(json!({"battery":{"performance":4}}));
-    let mut document = files.document("profiles.json");
-    document["profiles"]["battery"]["fans"] = json!(1);
-    files.put("profiles.json", document);
-    files.commit_configuration();
-    let rig = rig_at(files, 0);
-    rig.port.state.lock().unwrap().actual = 0;
-    rig.metadata.store(1, Ordering::Release);
-    report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
-    wired(&rig).await;
-    let _journal = run_loop(&rig);
-    select(&rig, 0).await;
-    observe(&rig, 1).await;
-    moved(&rig, EXTERNAL, 1);
-    let status = observe(&rig, 2).await;
-    assert_eq!(
-        status["status"]["externalChanges"],
-        json!([0, 1]),
-        "{status}"
-    );
-    let written = writes(&rig);
-    let result = reapply(&rig, 1).await;
-    assert_eq!(
-        result,
-        json!({"status":2,"message":format!("OpenBlade could not reapply the changed settings. Still changed: Power mode, Fans. {PERFORMANCE_BRIDGE} {FANS_BRIDGE}")})
-    );
-    assert_eq!(writes(&rig), written);
-    rig.stop().await;
+async fn manual_fans_on_both_sides_block_a_reapply() {
+    for battery in [true, false] {
+        let (side, preset) = if battery {
+            ("battery", 4)
+        } else {
+            ("pluggedIn", 0)
+        };
+        let files = files_with_game(json!({side:{"performance":preset}}));
+        let mut document = files.document("profiles.json");
+        document["profiles"][side]["fans"] = json!(1);
+        files.put("profiles.json", document);
+        files.commit_configuration();
+        let rig = rig_at(files, 0);
+        if battery {
+            rig.port.state.lock().unwrap().actual = 0;
+            rig.metadata.store(1, Ordering::Release);
+        }
+        report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
+        wired(&rig).await;
+        let _journal = run_loop(&rig);
+        select(&rig, 0).await;
+        observe(&rig, 1).await;
+        moved(&rig, if battery { EXTERNAL } else { 2 }, 1);
+        let status = observe(&rig, 2).await;
+        let (changed, names, reasons) = if battery {
+            (json!([0]), "Power mode", PERFORMANCE_BRIDGE.to_owned())
+        } else {
+            (
+                json!([0, 1]),
+                "Power mode, Fans",
+                format!("{PERFORMANCE_BRIDGE} {FANS_BRIDGE}"),
+            )
+        };
+        assert_eq!(status["status"]["externalChanges"], changed, "{status}");
+        let written = writes(&rig);
+        let result = reapply(&rig, 1).await;
+        assert_eq!(
+            result,
+            json!({"status":2,"message":format!("OpenBlade could not reapply the changed settings. Still changed: {names}. {reasons}")})
+        );
+        assert_eq!(writes(&rig), written);
+        if battery {
+            // The owner's selector is gone, so Stop keeps its evidence.
+            assert!(rig.drain().await.is_err());
+        } else {
+            rig.stop().await;
+        }
+    }
 }
 
 /// Delta review F1 for `reapplyChangedSettings`: a pending GPU clock

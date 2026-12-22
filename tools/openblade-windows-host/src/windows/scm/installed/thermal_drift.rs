@@ -42,7 +42,7 @@
 //! like a preset's (`submitted`).
 use super::thermal_mutation::PENDING_OTHER;
 use openblade_domain::{
-    automation::UNCLASSIFIED_EXTERNAL,
+    fan_recipe::Plan,
     profile_set::{FanMode, model::GpuClockOffsets},
     thermal_mutation::{CUSTOM, Destination, Preset},
     thermal_observation::{CustomPerformanceLevels, ObservedPerformance},
@@ -68,9 +68,9 @@ pub(super) enum Fans {
     /// Manual fans native has a recipe for.
     Manual,
     /// Manual fans without a native recipe: ManualCurve without
-    /// `service-fan-curve-v1`, Stop, a battery
-    /// class, or a destination other than Balanced or Performance
-    /// (`fan_recipe::Plan::select`). Managed
+    /// `service-fan-curve-v1` or on battery, Stop, or a destination whose
+    /// selector enters no manual fans on this class
+    /// (`fan_recipe::Plan::enters`). Managed
     /// `ResolveExperimentalFanHardwareDesired` projects unsupported fan intent
     /// onto a confirmed Automatic reading, so it is no change there; a manual
     /// reading is not projected and still blocks.
@@ -85,8 +85,9 @@ impl Fans {
         } else if (mode == FanMode::FIXED
             || mode == FanMode::MAXIMUM
             || cfg!(feature = "service-fan-curve-v1") && mode == FanMode::MANUAL_CURVE)
-            && matches!(power, 0 | 2 | UNCLASSIFIED_EXTERNAL)
-            && matches!(destination.map(Destination::selector), Some(0 | 2))
+            && destination.is_some_and(|destination| {
+                Plan::enters(destination.selector(), power, mode == FanMode::MANUAL_CURVE)
+            })
         {
             Self::Manual
         } else {
@@ -813,6 +814,7 @@ impl Transition {
 mod tests {
     use super::*;
     use ObservedPerformance as O;
+    use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
     use openblade_domain::thermal_observation::CustomPerformanceLevel::{Low, Medium};
 
     fn desired(preset: Preset, fans: Fans) -> Desired {
@@ -1016,8 +1018,20 @@ mod tests {
             Fans::of(FanMode::FIXED, UNCLASSIFIED_EXTERNAL, performance),
             Fans::Manual
         );
+        // The battery selectors are kept on battery and classified external
+        // power.
+        let battery_saver = Some(Destination::Preset(Preset::BatterySaver));
+        let battery_balanced = Some(Destination::Preset(Preset::BatteryBalanced));
+        for (mode, power) in [
+            (FanMode::FIXED, 1),
+            (FanMode::MAXIMUM, 1),
+            (FanMode::FIXED, 0),
+        ] {
+            assert_eq!(Fans::of(mode, power, battery_saver), Fans::Manual);
+            assert_eq!(Fans::of(mode, power, battery_balanced), Fans::Manual);
+        }
         // ManualCurve has a native recipe with the curve loop (`service-fan-curve-v1`),
-        // on the same power classes and destinations as Fixed.
+        // on the same external classes and destinations as Fixed.
         let curve = if cfg!(feature = "service-fan-curve-v1") {
             Fans::Manual
         } else {
@@ -1041,13 +1055,10 @@ mod tests {
                 Some(Destination::Preset(Preset::Silent)),
             ),
             (FanMode::STOP, 0, balanced),
-            (FanMode::FIXED, 1, balanced),
+            (FanMode::FIXED, 1, performance),
+            (FanMode::FIXED, UNCLASSIFIED_EXTERNAL, battery_saver),
+            (FanMode::MANUAL_CURVE, 1, battery_saver),
             (FanMode::FIXED, 0, Some(Destination::Preset(Preset::Silent))),
-            (
-                FanMode::FIXED,
-                0,
-                Some(Destination::Preset(Preset::BatterySaver)),
-            ),
             (FanMode::FIXED, 0, custom),
             (FanMode::FIXED, 0, None),
         ] {

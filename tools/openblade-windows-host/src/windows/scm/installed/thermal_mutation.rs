@@ -1797,7 +1797,8 @@ impl Runtime {
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
-    /// managed's Fan Stop automation, the lighting override at `query`, the
+    /// managed's Fan Stop automation, a fan curve that waits at `query`
+    /// (`Storage::waiting_curve`), the lighting override there, the
     /// committed lighting preferences and the firmware compatibility
     /// override. The caller has compared the override document with
     /// `store`'s bytes (`Storage::current_override`), so the lighting member
@@ -1843,8 +1844,8 @@ impl Runtime {
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
-        let _ = (store, fresh, sid, session, query);
-        Ok(projected)
+        let _ = (fresh, sid, session);
+        Ok(projected.waiting_fan_override(store.waiting_curve(query)?))
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
     #[allow(clippy::too_many_arguments)]
@@ -2514,13 +2515,15 @@ struct Selection {
 /// overrides `Storage` holds are composed over it, and it alone supplies the
 /// profile layer of the destination, the GPU clock check and the fan intent.
 /// With `gpu` the step writes GPU clock tuning itself (`thermal_gpu`), so a
-/// GPU clock effect blocks nothing here.
+/// GPU clock effect blocks nothing here. `reconciling` applies saved intent
+/// that a trigger changed, not an explicit request.
 fn select(
     storage: &Storage,
     power: i32,
     profile: Option<&Resolution<'_>>,
     baseline: ObservedPerformance,
     gpu: bool,
+    reconciling: bool,
 ) -> io::Result<Selection> {
     let blocked = |cause| Selection {
         desired: None,
@@ -2537,6 +2540,7 @@ fn select(
         baseline,
         power,
         storage.desired_manual_fans(power, profile)?,
+        reconciling,
     ) {
         // Stored promises that the fan request returning the fans applies the
         // intent, as it does for every native destination.
@@ -3622,6 +3626,7 @@ impl Permit for RequestPermit {
                 profile.as_ref(),
                 baseline,
                 self.gpu_composed(),
+                self.reconcile.is_some(),
             )?;
             *self
                 .selected_source
@@ -3688,6 +3693,8 @@ impl Permit for RequestPermit {
                 Cause::ThermalPending(PENDING_OTHER)
             }
             Refusal::ThermalPending => Cause::ThermalPending(PENDING_PERFORMANCE),
+            // Only a fan request selects a fan recipe.
+            Refusal::NoFanRecipe(_) => return,
         });
     }
     fn retired(&self) -> io::Result<Settlement> {

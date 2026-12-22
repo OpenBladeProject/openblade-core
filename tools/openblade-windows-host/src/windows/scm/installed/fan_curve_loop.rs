@@ -29,15 +29,13 @@
 //!
 //! # Deviations
 //!
-//! - Managed hands owned curve fans back to Automatic when the curve stops
-//!   being admitted, on battery included. Native has no fan recipe on
-//!   battery (`Plan::select` admits external sources only), and the 0581's
-//!   vendor battery path writes Balanced DC (`06/00`), a state pair native's
-//!   codec does not admit (docs/fan-power-source-policy.md). So on battery
-//!   the loop writes nothing, the fans keep their last curve targets, and
-//!   neither an explicit Automatic request nor Stop hands them back: Stop
-//!   keeps the owner's evidence and reports the hand-back unconfirmed. External power resumes the curve, and a hand-back
-//!   then succeeds. The power gate is not widened.
+//! - Battery runs no curve (`Plan::curve`), and there this loop writes
+//!   nothing. Managed's loop hands owned curve fans back itself when the
+//!   curve stops being admitted; native leaves that to the power-source
+//!   trigger's reconciliation, which applies the battery profile's fans
+//!   (`thermal_storage::curve_waits`), and to an explicit Automatic request
+//!   or Stop. Until the reconciliation has written, the fans keep their last
+//!   curve targets. External power enters the curve again at its maximum.
 //! - A run that gets no sample within [`SAMPLE_BUDGET`] writes nothing; once
 //!   no sample has arrived for [`STALE_SAMPLE`] the run treats the CPU
 //!   temperature as unavailable, which forces the fail-safe maximum.
@@ -419,7 +417,7 @@ impl Runtime {
                 curve: Some(sample),
                 transition: Some(transition),
             },
-            // The external classes: battery has no fan recipe, and an
+            // The external classes: battery runs no curve, and an
             // unclassified reading applies no saved intent.
             Some(Classes::of([0, 2])),
         );

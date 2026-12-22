@@ -2943,13 +2943,16 @@ impl Snapshot {
             .and_then(|v| serde_json::to_value(v).ok())
             .and_then(|v| v.as_object().cloned().map(FeatureRecord::from));
         if let Some(settings) = settings {
+            // A saved curve waits on battery, where the profile's fans are
+            // desired instead (`thermal_storage::curve_waits`).
+            let selected = value.filter(|v| settings["mode"].as_u64() == Some(v.value.into()));
             self.desired_state.fans = Resolved {
                 value: settings["mode"].as_i64().unwrap_or(0) as i32,
-                source: value.map_or(1, |v| if v.lifetime == 1 { 4 } else { 3 }),
+                source: selected.map_or(1, |v| if v.lifetime == 1 { 4 } else { 3 }),
             };
             self.feature_fields.insert(
                 "fanControlOverride".into(),
-                if value.is_some() {
+                if selected.is_some() {
                     settings.clone()
                 } else {
                     Value::Null
@@ -2958,6 +2961,16 @@ impl Snapshot {
             self.desired_state
                 .feature_fields
                 .insert("fanControl".into(), settings);
+        }
+        self
+    }
+    /// The settings of a saved fan override the current source leaves
+    /// waiting (`thermal_storage::Storage::waiting_curve`): managed reports
+    /// `AutomationStatus.FanControlOverride` as saved, whatever is desired.
+    pub(crate) fn waiting_fan_override(mut self, settings: Option<Value>) -> Self {
+        if let Some(settings) = settings {
+            self.feature_fields
+                .insert("fanControlOverride".into(), settings);
         }
         self
     }

@@ -428,13 +428,18 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
 /// (`PowerSourcePolicy.IsExternal`): full (0) and limited (2) adapters. On
 /// unclassified external power (3) the managed coordinator also leaves manual
 /// fans in place (its latent manual-fan intent writes nothing), so the
-/// performance pair is deferred there too.
+/// performance pair is deferred there too. On battery (1) an explicit request
+/// is not deferred, but a reconciliation of saved intent (`reconciling`) is:
+/// the coordinator's latent manual-fan intent (`latentManualPerformanceIntent`)
+/// has no power condition.
 pub fn defer_manual_performance(
     current: ObservedPerformance,
     power: i32,
     desired_manual: bool,
+    reconciling: bool,
 ) -> bool {
-    matches!(power, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
+    (matches!(power, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
+        || power == crate::automation::BATTERY && reconciling)
         && desired_manual
         && current.projection().1 != 0
 }
@@ -444,14 +449,18 @@ mod tests {
     extern crate std;
     use super::*;
     #[test]
-    fn manual_performance_defers_on_every_external_class_only() {
+    fn manual_performance_defers_on_external_power_and_when_reconciling_on_battery() {
         for power in 0..=4 {
-            let external = matches!(power, 0 | 2 | 3);
-            let manual = ObservedPerformance::PerformanceManual;
-            assert_eq!(defer_manual_performance(manual, power, true), external);
-            assert!(!defer_manual_performance(manual, power, false));
-            let automatic = ObservedPerformance::PerformanceAutomatic;
-            assert!(!defer_manual_performance(automatic, power, true));
+            for reconciling in [false, true] {
+                let deferred = matches!(power, 0 | 2 | 3) || power == 1 && reconciling;
+                let defers = |current, desired_manual| {
+                    defer_manual_performance(current, power, desired_manual, reconciling)
+                };
+                let manual = ObservedPerformance::PerformanceManual;
+                assert_eq!(defers(manual, true), deferred);
+                assert!(!defers(manual, false));
+                assert!(!defers(ObservedPerformance::PerformanceAutomatic, true));
+            }
         }
     }
     #[test]

@@ -275,33 +275,45 @@ async fn a_competing_controller_or_an_external_fan_change_stops_the_curve() {
     );
 }
 
-/// Battery has no native fan recipe: the loop writes nothing there and the
-/// fans keep their last targets (a documented deviation). Back on AC the
-/// power-source reconciliation finds the curve still running over the
-/// owner's manual fans and writes nothing; the loop, reset while it was not
-/// admitted, then steps again.
+/// Battery runs no curve: the unplug's reconciliation resolves the battery
+/// profile's fans over the saved curve, as managed's
+/// `ProfileAutomationState.Resolve` does, and hands the owned fans back with
+/// that profile's preset. The override stays saved and reported. Back on AC
+/// it applies again, entered at maximum, and the loop steps it.
 #[tokio::test]
-async fn battery_writes_nothing_and_external_power_resumes_the_curve() {
+async fn battery_hands_the_curve_fans_back_and_external_power_reenters_the_curve() {
     let (rig, script) = entered().await;
     step(&rig, &script, Some(60), Some(55)).await;
     assert_eq!(last_pair(&rig), Some([37, 30]));
     let ac = rig.port.state.lock().unwrap().actual;
     unplug(&rig);
+    // Before the reconciliation the loop writes nothing on battery, even
+    // over a publication that still reads external power.
+    let written = writes(&rig);
+    step(&rig, &script, Some(80), Some(70)).await;
+    assert_eq!(writes(&rig), written);
     tick(&rig).await;
-    observe(&rig, 2).await;
+    let status = observe(&rig, 2).await;
+    // Automatic fans under the battery profile's preset, in its own pair.
+    assert_eq!(writes(&rig), written + 2);
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([3; 2], [0; 2]));
+    }
+    let status = &status["status"];
+    assert_eq!(status["desiredState"]["fans"]["value"], 0, "{status}");
+    assert_eq!(status["desiredState"]["fans"]["source"], 1, "{status}");
+    assert_eq!(status["fanOverride"]["value"], 2, "{status}");
+    assert_eq!(status["fanControlOverride"], curve(), "{status}");
     let (written, samples) = (writes(&rig), script.samples());
     step(&rig, &script, Some(80), Some(70)).await;
-    // Not admitted: nothing is sampled, as managed computes nothing then.
     assert_eq!((writes(&rig), script.samples()), (written, samples));
     assert_eq!(saved_fan_control(&rig), curve());
-    let sent = targets(&rig).len();
     replug(&rig, ac);
     tick(&rig).await;
     observe(&rig, 3).await;
-    assert_eq!(
-        (targets(&rig).len(), last_pair(&rig)),
-        (sent, Some([37, 30]))
-    );
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
     step(&rig, &script, Some(80), Some(70)).await;
     assert_eq!(last_pair(&rig), Some([48, 36]));
     rig.stop().await;
@@ -478,26 +490,24 @@ async fn a_step_dropped_at_its_bound_keeps_the_loop_halted() {
     let _ = rig.source.lock().await.drain().await;
 }
 
-/// A Fixed request on battery is stored for external power while the curve
-/// owner stays. Back on AC, a step that runs before the lifecycle's own
-/// reconciliation writes nothing over the saved Fixed intent.
+/// A Fixed request the device is too slow for is stored and not applied, so
+/// the curve owner stays. A step after it writes nothing over the saved
+/// Fixed intent.
 #[tokio::test]
 async fn a_step_over_a_saved_switch_away_writes_nothing() {
     let (rig, script) = entered().await;
-    let ac = rig.port.state.lock().unwrap().actual;
-    unplug(&rig);
-    tick(&rig).await;
-    observe(&rig, 2).await;
-    let reply = rig.request(fan_override(102, Some(1), fixed(3700))).await;
-    assert_eq!(reply["result"]["status"], 2, "{reply}");
-    replug(&rig, ac);
-    observe(&rig, 3).await;
     let written = writes(&rig);
+    rig.port.state.lock().unwrap().latency = Some(std::time::Duration::from_millis(800));
+    let reply = rig.request(fan_override(102, Some(1), fixed(3700))).await;
+    rig.port.state.lock().unwrap().latency = None;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert_eq!(saved_fan_control(&rig), fixed(3700), "{reply}");
+    observe(&rig, 3).await;
     step(&rig, &script, Some(80), Some(70)).await;
     // The loop sampled and reached the permit, which found no curve intent.
-    assert_eq!(script.samples(), 1);
-    assert_eq!(writes(&rig), written);
-    tick(&rig).await;
+    assert_eq!((script.samples(), writes(&rig)), (1, written));
+    let reply = rig.request(fan_override(103, Some(1), fixed(3700))).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(last_pair(&rig), Some([37, 37]));
     rig.stop().await;
 }

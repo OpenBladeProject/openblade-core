@@ -3,6 +3,8 @@ use super::*;
 use crate::discovery::performance::mutation::RecordPins;
 use crate::service_status::FanOverride;
 use crate::thermal_history::Entry;
+#[cfg(feature = "service-profile-triggers-v1")]
+use openblade_domain::automation::BATTERY;
 use openblade_domain::{
     fan_history::{CONTRACT, FanRecord},
     fan_recipe::{FanIntent, automatic_handback},
@@ -108,6 +110,9 @@ pub(super) struct FanPermit {
     // (`Refusal::ThermalPending`): a GPU clock submission is outstanding or
     // uncertain.
     thermal_pending: AtomicBool,
+    // Managed's reason why no fan recipe reaches the intent from the observed
+    // state (`Refusal::NoFanRecipe`).
+    no_recipe: OnceLock<&'static str>,
     gpu_fence: GpuFence,
     // The GPU clock lane's observer when the Service composes one, for a
     // reconciliation's drift decision (`observe_gpu`).
@@ -335,7 +340,6 @@ impl Runtime {
         value: Option<FanOverride>,
         settings: Option<Value>,
     ) -> io::Result<Outcome> {
-        use super::triggers::BATTERY;
         let super::triggers::DeferredStore {
             storage,
             fresh,
@@ -577,6 +581,9 @@ impl Permit for FanPermit {
             }
             Refusal::Deadline => self.deadline.store(true, Ordering::Release),
             Refusal::ThermalPending => self.thermal_pending.store(true, Ordering::Release),
+            Refusal::NoFanRecipe(Some(reason)) => {
+                let _ = self.no_recipe.set(reason);
+            }
             _ => {}
         }
     }
@@ -1844,6 +1851,7 @@ impl Runtime {
             custom_unsupported: AtomicBool::new(false),
             deadline: AtomicBool::new(false),
             thermal_pending: AtomicBool::new(false),
+            no_recipe: OnceLock::new(),
             gpu_fence: self.gpu_fence(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             gpu: self.gpu.get().map(|lane| {
@@ -1948,6 +1956,7 @@ impl Runtime {
             } else {
                 2
             };
+        let refused;
         let message = if status == 1 {
             "Fan setters completed and independent mode was confirmed. Target RPM and rotation are not readable on this backend."
         } else if permit.storage.pending() {
@@ -1983,6 +1992,16 @@ impl Runtime {
             } else {
                 FAN_DEADLINE_STORED
             }
+        } else if permit.accepted.load(Ordering::Acquire)
+            && let Some(reason) = permit.no_recipe.get()
+        {
+            let stored = if permit.value.is_none() {
+                "Fan override was cleared."
+            } else {
+                "Fan override intent was stored."
+            };
+            refused = format!("{stored} Hardware result: {reason}");
+            &refused
         } else if permit.accepted.load(Ordering::Acquire) {
             if permit.value.is_none() {
                 "Fan override was cleared. Hardware result: This source or observed mode needs a native recipe that is not yet implemented, or admission/transaction capacity did not complete. No applied target is claimed."
@@ -2039,9 +2058,9 @@ impl Runtime {
             .lock()
             .map_err(|_| io::ErrorKind::Other)?;
         let observed = result.as_ref().ok().copied().flatten();
-        // Without a native plan (battery, or Automatic fans under Silent, battery
-        // selectors or Custom) a no-op can leave a carried destination unapplied:
-        // claim it only when confirmed.
+        // Without a native plan (Automatic fans under Silent or Custom) a no-op
+        // can leave a carried destination unapplied: claim it only when
+        // confirmed.
         let matched = performance.filter(|p| {
             observed.is_some_and(|o| openblade_domain::thermal_mutation::confirms(o, *p))
         });
@@ -2076,7 +2095,7 @@ impl Runtime {
         if status == 1
             && let (Some(owned), Some(observed)) = (released, observed)
             && let Some(firmware) = observed.projection().0.and_then(preset_words)
-            && let Some(recorded) = preset_words(if owned == 2 { 2 } else { 1 })
+            && let Some(recorded) = selector_words(owned)
             && recorded != firmware
         {
             message.push_str(&format!(
@@ -2459,10 +2478,9 @@ const NO_RECIPE: &str = "This source or observed mode needs a native recipe that
 /// A reconciliation's fan step refused from saved intent alone, before any
 /// firmware read or transaction pair (`Runtime::reconcile_locked`): at every
 /// class its reading could find, the saved fan intent has no native plan
-/// whatever the baseline. A mode `FanIntent::checked` refuses, such as
-/// ManualCurve, has no recipe, and manual fans have none on battery
-/// (`Plan::select` admits external sources only); the step would end with
-/// `NO_RECIPE` after reading. As for the performance step
+/// whatever the baseline: a mode `saved_intent` does not name, or a curve on
+/// battery (`Plan::curve`); the step would end with `NO_RECIPE` after
+/// reading. As for the performance step
 /// (`thermal_mutation::refused_by_saved_intent`), `classes` must cover every
 /// class fresh Windows power admits.
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -2487,7 +2505,7 @@ fn refused_by_saved_intent(
                     .desired_fan(class, profile.as_ref())?
                     .and_then(|s| saved_intent(&s)))
             })?;
-            if intent.is_some_and(|intent| !intent.manual() || class != 1) {
+            if intent.is_some_and(|intent| !intent.curve() || class != BATTERY) {
                 return Ok(false);
             }
         }
@@ -2504,6 +2522,17 @@ fn refused_by_saved_intent(
             "Fan configuration admission failed: {error}"
         ))))),
     }
+}
+/// The preset words for the 0D/02 selector a fan record names
+/// (`fan_recipe::Plan::selector`).
+fn selector_words(selector: u8) -> Option<&'static str> {
+    preset_words(match selector {
+        0 => 1,
+        2 => 2,
+        3 => 3,
+        6 => 4,
+        _ => return None,
+    })
 }
 /// Managed `PerformancePreset` display words for a confirmed performance wire value.
 fn preset_words(wire: i32) -> Option<&'static str> {

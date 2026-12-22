@@ -6,8 +6,12 @@ pub struct FanPair {
     commands: [RazerReport; 2],
 }
 impl FanPair {
+    /// The reviewed `0D/02` `[1, channel, selector, manual]` pair under the
+    /// Balanced (0), Performance (2), Battery Saver (3) or Battery Balanced (6)
+    /// selector. The recipe decides which of them a baseline and power source
+    /// admit (`fan_recipe::Plan::select`).
     pub fn state(ids: [u8; 2], selector: u8, manual: bool) -> Option<Self> {
-        if !matches!(selector, 0 | 2) {
+        if !matches!(selector, 0 | 2 | 3 | 6) {
             return None;
         }
         Self::new(ids, 2, |i| ([1, i + 1, selector, u8::from(manual)], 4))
@@ -76,6 +80,26 @@ mod tests {
         }
         assert!(FanPair::target([1, 2], 3701).is_none());
         assert!(FanPair::state([1, 1], 0, true).is_none());
+    }
+    #[test]
+    fn only_the_reviewed_selectors_have_a_state_pair() {
+        for selector in 0..=u8::MAX {
+            for manual in [false, true] {
+                let pair = FanPair::state([3, 4], selector, manual);
+                assert_eq!(
+                    pair.is_some(),
+                    matches!(selector, 0 | 2 | 3 | 6),
+                    "{selector}"
+                );
+                let Some(pair) = pair else { continue };
+                for (i, command) in pair.commands().iter().enumerate() {
+                    assert_eq!(
+                        &command.encode()[5..12],
+                        &[4, 13, 2, 1, i as u8 + 1, selector, u8::from(manual)]
+                    );
+                }
+            }
+        }
     }
     #[test]
     fn each_channel_carries_its_own_target_and_either_bound_refuses() {

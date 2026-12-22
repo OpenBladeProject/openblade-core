@@ -5790,7 +5790,7 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
-    let mut cases = vec![(0, 0, 0), (4, 0, 1), (5, 0, 1), (3, 0, 1), (7, 0, 1)];
+    let mut cases = vec![(0, 0, 0), (4, 0, 1), (5, 0, 1), (7, 0, 1)];
     // ManualCurve has no native recipe without the curve loop; with it, the
     // request enters the curve (`readiness_tests/fan_curve_loop.rs`).
     if !cfg!(feature = "service-fan-curve-v1") {
@@ -5908,7 +5908,12 @@ async fn fan_v2_owned_updates_direct_auto_and_cleanup_refusals_preserve_evidence
                 windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
                 4,
             ),
-            _ => r.port.state.lock().unwrap().actual = 0,
+            // A battery reading Windows does not confirm.
+            _ => {
+                let mut state = r.port.state.lock().unwrap();
+                state.actual = 0;
+                state.windows_on_battery = Some(Some(false));
+            }
         };
         r.origin.stop();
         assert!(r.source.lock().await.drain().await.is_err());
@@ -5942,7 +5947,7 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
         current["status"]["fanControlOverride"]["fixedSpeedRpm"],
         3700
     );
-    r.port.state.lock().unwrap().actual = 0;
+    r.port.state.lock().unwrap().fans = [1, 0];
     r.origin.stop();
     assert!(r.source.lock().await.drain().await.is_err());
     let sent = r.port.state.lock().unwrap().sent.len();
@@ -6550,14 +6555,13 @@ async fn fan_requests_managed_rejects_store_nothing_and_submit_nothing() {
         let _ = r.source.lock().await.drain().await;
     }
     // Managed admits these: Fixed on battery without a saved override, and
-    // Fixed on AC with a saved Battery Saver. Both are stored; native has no
-    // fan recipe under the battery selectors, so neither is applied.
+    // Fixed on AC with a saved Battery Saver.
     for (actual, selector, saved) in [(0, 6, None), (15, 3, Some(3))] {
         let r = saved_override_fan_rig(actual, selector, saved);
         r.get().await;
         let out = r.request(fan_request(251, Some(1), 3700)).await;
-        assert_eq!(out["result"]["status"], 2, "{actual} {saved:?}: {out}");
-        assert_eq!(r.port.state.lock().unwrap().writes, 0);
+        assert_eq!(out["result"]["status"], 1, "{actual} {saved:?}: {out}");
+        assert_eq!(r.port.state.lock().unwrap().writes, 4);
         assert_eq!(
             r.files.document("manual-overrides.json")["overrides"]["fans"],
             1
@@ -7375,11 +7379,11 @@ async fn an_unsupported_saved_custom_keeps_fans_manual_and_says_so() {
 
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
-async fn a_fan_return_carrying_a_battery_preset_needs_windows_ac_presence() {
-    // A Battery Saver override deferred under Fixed fans on AC power. The
-    // return applies it through managed `SetPerformanceAsync`
-    // (`allowBattery: false`), which refuses Windows battery before any
-    // write, battery presets included: nothing is prepared or written.
+async fn a_fan_return_carrying_a_battery_preset_needs_windows_to_agree() {
+    // A Battery Saver override deferred under Fixed fans on AC power. Managed
+    // admits its selectors on Windows battery without an adapter reading;
+    // native needs the reading to agree (`thermal_mutation::admits_class`), so
+    // an external one prepares and writes nothing.
     let r = handback_rig(0, 15, 3).await;
     r.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     let sent = r.port.state.lock().unwrap().sent.len();
@@ -7857,10 +7861,9 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
         // With the POWEREVENT, Stop takes the settle-only permit, which cannot
         // journal a release. Without one (a PD renegotiation with AC still
         // online, or a class change after STOP_PENDING) the owner's own permit
-        // still authorizes Stop. On the limited adapter it hands back with the
-        // same commands (managed owned Stop admits any fresh external reading
-        // that agrees with Windows AC); battery refuses before 31, so the row
-        // stays a clean 30, not a pending release.
+        // still authorizes Stop. On the limited adapter and on battery it
+        // hands Balanced fans back with the same commands (managed owned Stop
+        // admits any fresh reading that agrees with Windows).
         for event in [true, false] {
             let r = if event {
                 power_change_rig(15, now, [0; 2], [1; 2]).await
@@ -7871,7 +7874,7 @@ async fn fan_manual_readback_after_a_power_change_keeps_its_existing_outcomes() 
             };
             let owned = owner_row(&r, 30);
             r.origin.stop();
-            if now == 10 && !event {
+            if !event {
                 r.stop().await;
                 assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
                 assert_eq!(fan_rows(&r).last().unwrap()["fan"]["source"], 0);
@@ -11179,6 +11182,9 @@ mod request_triggers;
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
 
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "fan_battery.rs"]
+mod fan_battery;
 #[cfg(feature = "service-battery-policy-v1")]
 #[path = "fan_publication.rs"]
 mod fan_publication;

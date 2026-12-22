@@ -1,0 +1,438 @@
+//! Fan recipes on battery (`fan_recipe::Plan::select` at power class 1):
+//! managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync` keeps the
+//! Balanced and battery selectors there, enters no manual fans under another
+//! ordinary one and hands manual fans under it back through Balanced. The
+//! setters are checked against the recorded managed ones
+//! (`fan-recipe-vectors.json`) in openblade-domain; these tests pin the
+//! admission around them, the journal and what Stop does.
+use super::*;
+
+const BALANCED: u8 = 0;
+const PERFORMANCE: u8 = 2;
+const BATTERY_SAVER: u8 = 3;
+const CUSTOM: u8 = 4;
+const SILENT: u8 = 5;
+const BATTERY_BALANCED: u8 = 6;
+/// Adapter readings: battery, and the full adapter.
+const ON_BATTERY: u8 = 0;
+const FULL: u8 = 15;
+
+/// A rig on battery, read as such by the adapter and by Windows, whose
+/// battery profile's preset is Battery Saver.
+async fn battery_rig(selector: u8, manual: u8) -> Rig {
+    let r = fan_rig(selector, manual);
+    // High/High, the fixture's default, reads as no Custom baseline.
+    r.port.state.lock().unwrap().custom_levels = [1, 2];
+    unplugged(&r);
+    r.get().await;
+    r
+}
+/// Battery without a power notice, so the owner's own permit still reads it.
+fn unplugged(r: &Rig) {
+    r.port.state.lock().unwrap().actual = ON_BATTERY;
+    r.metadata.store(1, Ordering::Release);
+}
+/// Every fan setter sent from `from` on, as (command, payload).
+fn setters(r: &Rig, from: usize) -> Vec<(u8, Vec<u8>)> {
+    r.port.state.lock().unwrap().sent[from..]
+        .iter()
+        .filter(|(class, command, _, _)| *class == 13 && matches!(command, 1 | 2))
+        .map(|(_, command, payload, _)| (*command, payload.clone()))
+        .collect()
+}
+fn sent(r: &Rig) -> usize {
+    r.port.state.lock().unwrap().sent.len()
+}
+fn writes(r: &Rig) -> usize {
+    r.port.state.lock().unwrap().writes
+}
+fn state_pair(selector: u8, manual: u8) -> Vec<(u8, Vec<u8>)> {
+    vec![
+        (2, vec![1, 1, selector, manual]),
+        (2, vec![1, 2, selector, manual]),
+    ]
+}
+fn target_pair(rpm: u16) -> Vec<(u8, Vec<u8>)> {
+    let target = (rpm / 100) as u8;
+    vec![(1, vec![1, 1, target]), (1, vec![1, 2, target])]
+}
+fn progress(r: &Rig, n: u32) -> Vec<u64> {
+    request_rows(r, n)
+        .iter()
+        .map(|row| row["progress"].as_u64().unwrap())
+        .collect()
+}
+
+/// Fixed and Maximum enter under each selector battery keeps, new targets
+/// write the target pair alone, and Stop hands the fans back under the
+/// owner's selector. Every row records the battery source.
+#[tokio::test]
+async fn manual_fans_enter_change_targets_and_return_on_battery() {
+    for selector in [BALANCED, BATTERY_SAVER, BATTERY_BALANCED] {
+        for (mode, rpm) in [(1, 3700), (3, 5400)] {
+            let r = battery_rig(selector, 0).await;
+            let from = sent(&r);
+            let out = r.request(fan_request(300, Some(mode), 3700)).await;
+            assert_eq!(out["result"]["status"], 1, "{selector} {mode}: {out}");
+            assert_eq!(
+                setters(&r, from),
+                [state_pair(selector, 1), target_pair(rpm)].concat()
+            );
+            assert_eq!(progress(&r, 300), [0, 10, 11, 12, 13, 14, 15, 16, 17, 30]);
+            let from = sent(&r);
+            let out = r.request(fan_request(301, Some(1), 2000)).await;
+            assert_eq!(out["result"]["status"], 1, "{selector} {mode}: {out}");
+            assert_eq!(setters(&r, from), target_pair(2000));
+            let from = sent(&r);
+            r.origin.stop();
+            r.stop().await;
+            assert_eq!(setters(&r, from), state_pair(selector, 0));
+            assert!(
+                fan_rows(&r)
+                    .iter()
+                    .all(|row| { row["fan"]["source"] == 1 && row["fan"]["selector"] == selector })
+            );
+            assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
+            assert!(!r.storage.outstanding_fan());
+        }
+    }
+}
+
+/// An explicit return to Automatic applies the battery profile's preset, as
+/// managed's direct transition does on every source, from each selector
+/// manual fans can hold there.
+#[tokio::test]
+async fn an_automatic_request_on_battery_applies_the_battery_preset() {
+    for selector in [BALANCED, PERFORMANCE, BATTERY_SAVER, BATTERY_BALANCED] {
+        let r = fan_rig(selector, 0);
+        r.get().await;
+        let out = r.request(fan_request(299, Some(1), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{selector}: {out}");
+        unplugged(&r);
+        let from = sent(&r);
+        let out = r.request(fan_request(302, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{selector}: {out}");
+        assert_eq!(
+            out["result"]["message"],
+            "Fans returned to Automatic with BatterySaver performance, confirmed by independent paired readback."
+        );
+        assert_eq!(setters(&r, from), state_pair(BATTERY_SAVER, 0));
+        assert_eq!(progress(&r, 302), [0, 10, 11, 12, 13, 50]);
+        r.origin.stop();
+        r.stop().await;
+        assert_eq!(writes(&r), 6);
+    }
+}
+
+/// Manual fans no saved intent explains return under the selector they hold,
+/// or Balanced from an ordinary one: managed carries a preset only when the
+/// earlier intent was manual (`previousManual`).
+#[tokio::test]
+async fn an_automatic_request_over_foreign_manual_fans_keeps_the_battery_selector() {
+    for (selector, returned) in [
+        (BALANCED, BALANCED),
+        (PERFORMANCE, BALANCED),
+        (SILENT, BALANCED),
+        (CUSTOM, BALANCED),
+        (BATTERY_SAVER, BATTERY_SAVER),
+        (BATTERY_BALANCED, BATTERY_BALANCED),
+    ] {
+        let r = battery_rig(selector, 1).await;
+        let from = sent(&r);
+        let out = r.request(fan_request(316, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{selector}: {out}");
+        assert_eq!(setters(&r, from), state_pair(returned, 0), "{selector}");
+        r.origin.stop();
+        r.stop().await;
+        assert_eq!(writes(&r), 2);
+    }
+}
+
+/// Firmware that already returned a battery owner's fans is closed without a
+/// setter, and the reply names the owner's own preset.
+#[tokio::test]
+async fn an_automatic_battery_reading_releases_the_owner_without_a_setter() {
+    let r = battery_rig(BATTERY_BALANCED, 0).await;
+    let out = r.request(fan_request(317, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    {
+        let mut state = r.port.state.lock().unwrap();
+        state.selectors = [BATTERY_SAVER; 2];
+        state.fans = [0; 2];
+    }
+    let out = r.request(fan_request(318, Some(0), 3700)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    let message = out["result"]["message"].as_str().unwrap();
+    assert!(
+        message.contains(
+            "OpenBlade's earlier fan change under Battery Balanced was released without a fan setter: firmware already reports Automatic fans under Battery Saver."
+        ),
+        "{message}"
+    );
+    assert_eq!(writes(&r), 4);
+    assert_eq!(*progress(&r, 317).last().unwrap(), 51);
+    r.stop().await;
+}
+
+/// Managed enters no manual fans on battery under an ordinary selector other
+/// than Balanced: the intent is stored, the reply gives managed's reason and
+/// nothing is journaled or sent.
+#[tokio::test]
+async fn an_ordinary_selector_enters_no_manual_fans_on_battery() {
+    for selector in [PERFORMANCE, SILENT, CUSTOM] {
+        let r = battery_rig(selector, 0).await;
+        let out = r.request(fan_request(303, Some(1), 3700)).await;
+        assert_eq!(
+            out["result"],
+            json!({"status":2,"message":"Fan override intent was stored. Hardware result: An AC performance selector cannot enter manual fans on battery."}),
+            "{selector}"
+        );
+        assert_eq!(writes(&r), 0);
+        assert!(fan_rows(&r).is_empty());
+        assert_eq!(
+            r.files.document("manual-overrides.json")["overrides"]["fans"],
+            1
+        );
+        r.origin.stop();
+        r.stop().await;
+        assert_eq!(writes(&r), 0);
+    }
+}
+
+/// Fans entered under Performance on AC keep their selector for new targets
+/// on battery, and leave it through Balanced.
+#[tokio::test]
+async fn performance_fans_entered_on_ac_change_targets_and_leave_through_balanced() {
+    for targets in [false, true] {
+        let r = fan_rig(PERFORMANCE, 0);
+        r.get().await;
+        let out = r.request(fan_request(304, Some(1), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        unplugged(&r);
+        if targets {
+            let from = sent(&r);
+            let out = r.request(fan_request(305, Some(1), 4200)).await;
+            assert_eq!(out["result"]["status"], 1, "{out}");
+            assert_eq!(setters(&r, from), target_pair(4200));
+            let row = fan_rows(&r).last().unwrap().clone();
+            assert_eq!(
+                (&row["fan"]["source"], &row["fan"]["selector"]),
+                (&json!(1), &json!(2))
+            );
+        }
+        let from = sent(&r);
+        r.origin.stop();
+        r.stop().await;
+        assert_eq!(setters(&r, from), state_pair(BALANCED, 0), "{targets}");
+        // The release row keeps the owner's recorded selector.
+        let row = fan_rows(&r).last().unwrap().clone();
+        assert_eq!(
+            (&row["progress"], &row["fan"]["selector"]),
+            (&json!(50), &json!(2))
+        );
+    }
+}
+
+/// A battery reading proves nothing while Windows reads AC or no known
+/// power: Stop hands nothing back and keeps the owner's clean row.
+#[tokio::test]
+async fn stop_on_a_battery_reading_windows_does_not_confirm_keeps_the_owner() {
+    for windows in [Some(false), None] {
+        let r = battery_rig(BATTERY_SAVER, 0).await;
+        let out = r.request(fan_request(306, Some(1), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        r.port.state.lock().unwrap().windows_on_battery = Some(windows);
+        r.origin.stop();
+        assert!(r.source.lock().await.drain().await.is_err(), "{windows:?}");
+        assert_eq!(writes(&r), 4);
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 30);
+        assert!(!r.storage.pending());
+        assert!(r.storage.outstanding_fan());
+    }
+}
+
+/// A recipe never crosses between battery and external power: an adapter or
+/// a Windows source that changes before a setter stops it there. Nothing is
+/// replayed, and a possibly submitted recipe stays fenced for Stop too.
+#[tokio::test]
+async fn a_source_change_before_a_setter_stops_the_battery_recipe() {
+    for selector in [BALANCED, BATTERY_SAVER] {
+        for adapter in [true, false] {
+            for setter in 1..=4 {
+                let case = format!("{selector} {adapter} before setter {setter}");
+                let r = battery_rig(selector, 0).await;
+                {
+                    let mut state = r.port.state.lock().unwrap();
+                    // One read resolves the class, then one precedes each setter.
+                    let read = state.power_reads + 1 + setter;
+                    if adapter {
+                        state.change_power = Some((read, FULL));
+                    } else {
+                        state.change_windows = Some((read, Some(false)));
+                    }
+                }
+                let out = r.request(fan_request(307, Some(1), 3700)).await;
+                assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+                assert_eq!(writes(&r), setter - 1, "{case}");
+                let last = *progress(&r, 307).last().unwrap() as usize;
+                assert_eq!(last, if setter == 1 { 6 } else { 7 + 2 * setter }, "{case}");
+                assert_eq!(r.storage.pending(), setter > 1, "{case}");
+                let again = r.request(fan_request(308, Some(0), 3700)).await;
+                assert!(
+                    setter == 1 || again["result"]["status"] == 2,
+                    "{case}: {again}"
+                );
+                r.origin.stop();
+                assert_eq!(r.source.lock().await.drain().await.is_err(), setter > 1);
+                if setter > 1 {
+                    assert_eq!(writes(&r), setter - 1, "{case}");
+                }
+            }
+        }
+    }
+}
+
+/// An unanswered or wrongly answered setter may have been submitted: every
+/// family is fenced, nothing is replayed, and a restarted Service finds the
+/// same unresolved row.
+#[tokio::test]
+async fn an_ambiguous_battery_setter_fences_without_replay_across_a_restart() {
+    for selector in [BALANCED, BATTERY_BALANCED] {
+        for cut in 1..=4 {
+            let case = format!("{selector} {cut}");
+            let r = battery_rig(selector, 0).await;
+            r.port.state.lock().unwrap().corrupt_ack = Some(cut);
+            let out = r.request(fan_request(309, Some(1), 3700)).await;
+            assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+            assert_eq!(writes(&r), cut, "{case}");
+            assert_eq!(*progress(&r, 309).last().unwrap() as usize, 8 + 2 * cut);
+            assert_eq!(r.set(210, value(3, 1)).await["result"]["status"], 2);
+            r.origin.stop();
+            assert!(r.source.lock().await.drain().await.is_err(), "{case}");
+            assert_eq!(writes(&r), cut, "{case}");
+            let restarted = Rig::restarted(r.files.clone());
+            assert!(restarted.storage.pending(), "{case}");
+            unplugged(&restarted);
+            let out = restarted.request(fan_request(311, Some(0), 3700)).await;
+            assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+            assert_eq!(writes(&restarted), 0, "{case}");
+        }
+    }
+}
+
+/// A battery hand-back whose reply is lost keeps its release row: Stop
+/// reports it unconfirmed and a restart does not send it again.
+#[tokio::test]
+async fn an_ambiguous_battery_hand_back_is_not_replayed() {
+    for cut in [5, 6] {
+        let r = battery_rig(BATTERY_SAVER, 0).await;
+        let out = r.request(fan_request(312, Some(1), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        r.port.state.lock().unwrap().corrupt_ack = Some(cut);
+        r.origin.stop();
+        assert!(r.source.lock().await.drain().await.is_err());
+        assert_eq!(writes(&r), cut);
+        let last = fan_rows(&r).last().unwrap()["progress"].as_u64().unwrap();
+        assert_eq!(last as usize, 40 + 2 * (cut - 5));
+        let restarted = Rig::restarted(r.files.clone());
+        assert!(restarted.storage.pending(), "{cut}");
+        unplugged(&restarted);
+        restarted.origin.stop();
+        let _ = restarted.source.lock().await.drain().await;
+        assert_eq!(writes(&restarted), 0, "{cut}");
+    }
+}
+
+/// A journal cut after any row, as a crash leaves it: every unsettled row
+/// fences the restarted Service, only a proven Automatic row ends the
+/// ownership a mode-proven entry took, and the restart writes nothing.
+#[tokio::test]
+async fn a_restart_after_each_battery_row_fences_what_may_have_been_sent() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    r.request(fan_request(313, Some(1), 3700)).await;
+    r.origin.stop();
+    r.stop().await;
+    let journal = r.files.read("thermal-mutation.journal").unwrap().unwrap();
+    let rows: Vec<&[u8]> = journal.split_inclusive(|b| *b == b'\n').collect();
+    assert_eq!(rows.len(), 16);
+    for count in 1..=rows.len() {
+        let files = MemoryFiles::default();
+        let mut bytes = r.files.bytes.lock().unwrap().clone();
+        bytes.insert("thermal-mutation.journal".into(), rows[..count].concat());
+        *files.bytes.lock().unwrap() = bytes;
+        let last: Value = serde_json::from_slice(rows[count - 1]).unwrap();
+        let progress = last["progress"].as_u64().unwrap();
+        let restarted = Rig::restarted(files);
+        assert_eq!(
+            restarted.storage.pending(),
+            !matches!(progress, 30 | 50),
+            "{progress}"
+        );
+        assert_eq!(
+            restarted.storage.outstanding_fan(),
+            (30..50).contains(&progress),
+            "{progress}"
+        );
+        assert_eq!(writes(&restarted), 0);
+    }
+}
+
+/// A client that leaves during the entry's second setter cancels nothing the
+/// device may have received: the worker retires, the row stays unresolved
+/// and nothing follows it.
+#[tokio::test]
+async fn a_canceled_battery_entry_retains_ambiguity() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    let held = Arc::new(AtomicBool::new(false));
+    r.port.state.lock().unwrap().held_write = Some((2, held.clone()));
+    let request = crate::service_status::StatusRequest::decode(
+        &serde_json::to_vec(&fan_request(314, Some(1), 3700)).unwrap(),
+    )
+    .unwrap();
+    let mut mutation = r.source.lock().await.mutate(
+        USER,
+        SID.into(),
+        request,
+        Instant::now() + Duration::from_secs(3),
+    );
+    let end = Instant::now() + HANG_GUARD;
+    while writes(&r) < 2 {
+        assert!(Instant::now() < end);
+        tokio::select! {result=&mut mutation=>panic!("held entry completed early: {}",result.is_ok()),_=tokio::time::sleep(Duration::from_millis(5))=>{}}
+    }
+    drop(mutation);
+    held.store(true, Ordering::Release);
+    r.origin.stop();
+    assert!(r.source.lock().await.drain().await.is_err());
+    assert_eq!(writes(&r), 2);
+    assert_eq!(*progress(&r, 314).last().unwrap(), 12);
+    assert!(r.storage.pending());
+}
+
+/// A preset an external source deferred under manual fans is not the battery
+/// profile's: with Windows and the adapter agreeing on battery, the return
+/// carries a deferred battery preset, and an ordinary one is refused before
+/// anything is stored.
+#[tokio::test]
+async fn a_deferred_preset_returns_on_battery_only_when_battery_admits_it() {
+    for (preset, status, pair) in [
+        (3, 1, Some(BATTERY_SAVER)),
+        (4, 1, Some(BATTERY_BALANCED)),
+        (2, 3, None),
+    ] {
+        let r = handback_rig(BALANCED, FULL, preset).await;
+        unplugged(&r);
+        let from = sent(&r);
+        let out = r.request(fan_request(315, None, 0)).await;
+        assert_eq!(out["result"]["status"], status, "{preset}: {out}");
+        assert_eq!(
+            setters(&r, from),
+            pair.map(|selector| state_pair(selector, 0))
+                .unwrap_or_default(),
+            "{preset}"
+        );
+        r.origin.stop();
+        r.stop().await;
+        assert_eq!(r.port.state.lock().unwrap().fans, [0; 2]);
+    }
+}

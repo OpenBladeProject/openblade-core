@@ -475,10 +475,10 @@ fn fans(status: &Value) -> &Value {
 }
 
 /// D9 for fans, as managed projects them: saved fan intent native has no
-/// recipe for, ManualCurve on AC or Fixed on battery, reads as Automatic
+/// recipe for, ManualCurve on AC or Fixed under Silent, reads as Automatic
 /// over Automatic fans. It contradicts nothing, spends no claim, and a
 /// real performance drift still converges alone. With the curve loop,
-/// ManualCurve on AC has a recipe, so only Fixed on battery remains.
+/// ManualCurve on AC has a recipe, so only Fixed under Silent remains.
 #[tokio::test]
 async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_converges() {
     let cases: &[bool] = if cfg!(feature = "service-fan-curve-v1") {
@@ -486,45 +486,38 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
     } else {
         &[false, true]
     };
-    for &battery in cases {
-        let (source, rule, fan) = if battery {
-            ("battery", json!({"battery":{"performance":4}}), 1)
-        } else {
-            ("pluggedIn", json!({"pluggedIn":{"performance":2}}), 2)
-        };
-        let files = files_with_game(rule);
+    for &silent in cases {
+        let (preset, fan) = if silent { (0, 1) } else { (2, 2) };
+        let files = files_with_game(json!({"pluggedIn":{"performance":preset}}));
         let mut document = files.document("profiles.json");
-        document["profiles"][source]["fans"] = json!(fan);
+        document["profiles"]["pluggedIn"]["fans"] = json!(fan);
         files.put("profiles.json", document);
         files.commit_configuration();
         let rig = rig_at(files, 0);
-        if battery {
-            rig.port.state.lock().unwrap().actual = 0;
-            rig.metadata.store(1, Ordering::Release);
-        }
         report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
         wired(&rig).await;
         let _journal = run_loop(&rig);
         select(&rig, 0).await;
         let status = observe(&rig, 1).await;
         let saved = performance(&status).clone();
-        assert_eq!(fans(&status), 0, "{battery} {status}");
-        assert_eq!(convergence(&status)["state"], MATCHED, "{battery} {status}");
+        assert_eq!(fans(&status), 0, "{silent} {status}");
+        assert_eq!(convergence(&status)["state"], MATCHED, "{silent} {status}");
         let written = writes(&rig);
         tick(&rig).await;
         tick(&rig).await;
-        assert_eq!(writes(&rig), written, "{battery}");
-        let status = drift(&rig, 2).await;
+        assert_eq!(writes(&rig), written, "{silent}");
+        moved(&rig, if silent { 2 } else { EXTERNAL }, 0);
+        let status = observe(&rig, 2).await;
         assert_eq!(
             convergence(&status)["state"],
             CONVERGING,
-            "{battery} {status}"
+            "{silent} {status}"
         );
         assert_eq!(convergence(&status)["affectedComponents"], json!([0]));
         tick(&rig).await;
         let status = observe(&rig, 3).await;
-        assert_eq!(performance(&status), &saved, "{battery} {status}");
-        assert_eq!(convergence(&status)["state"], MATCHED, "{battery} {status}");
+        assert_eq!(performance(&status), &saved, "{silent} {status}");
+        assert_eq!(convergence(&status)["state"], MATCHED, "{silent} {status}");
         let state = ledger(&rig);
         assert_eq!(state["tombstones"][0]["terminalDisposition"], 0, "{state}");
         assert_eq!(state["tombstones"][0]["contradiction"], 1, "{state}");
@@ -536,14 +529,14 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
         let status = observe(&rig, 4).await;
         // Firmware reports no preset under them, so only their topology
         // contradicts (managed `ManualTopologyOnly`).
-        assert_eq!(convergence(&status)["state"], PAUSED, "{battery} {status}");
-        assert_eq!(convergence(&status)["reason"], 16, "{battery} {status}");
+        assert_eq!(convergence(&status)["state"], PAUSED, "{silent} {status}");
+        assert_eq!(convergence(&status)["reason"], 16, "{silent} {status}");
         let (written, before) = (writes(&rig), raw(&rig, LEDGER));
         tick(&rig).await;
         assert_eq!(
             (writes(&rig), raw(&rig, LEDGER)),
             (written, before),
-            "{battery}"
+            "{silent}"
         );
         rig.stop().await;
     }

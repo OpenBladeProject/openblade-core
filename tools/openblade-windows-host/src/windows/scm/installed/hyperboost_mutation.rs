@@ -415,6 +415,7 @@ impl RequestPermit {
                 profile.as_ref(),
                 baseline,
                 self.gpu_composed(),
+                self.reconcile.is_some(),
             )?;
             let Some(cause) = selection.blocked else {
                 let Some(desired) = selection.desired else {

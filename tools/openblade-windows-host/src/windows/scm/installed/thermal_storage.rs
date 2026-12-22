@@ -2,7 +2,7 @@
 //! explicit storage first; the injected path never resolves a product root.
 use crate::configuration::{self, File as ConfigFile, Inspection, RecoveryRecord};
 use openblade_domain::{
-    automation::{UNCLASSIFIED_EXTERNAL, temporary_after, temporary_expired},
+    automation::{BATTERY, UNCLASSIFIED_EXTERNAL, temporary_after, temporary_expired},
     profile_set::{
         ApplicationProfile, CustomPerformance, Dialect, FanControl, FanMode, PowerProfile,
         PowerSource, ProfileSet,
@@ -1188,7 +1188,9 @@ impl Storage {
                 // An explicit override decides its members whatever the
                 // profile says, so a profile edit under it is no change.
                 let performance_overridden = self.current_override(power)?.is_some();
-                let fans_overridden = self.current_fan_override(power)?.is_some();
+                let fans_overridden = self
+                    .current_fan_override(power)?
+                    .is_some_and(|v| !curve_waits(Some(v.value.into()), power));
                 Some(SaveDesired {
                     performance: (!performance_overridden).then_some(intent.performance),
                     custom_performance: intent
@@ -1579,7 +1581,11 @@ impl Storage {
                 if v.lifetime == 1 {
                     openblade_domain::fan_history::validate_settings(&resolved)?;
                 }
-                Some(resolved)
+                if curve_waits(resolved["mode"].as_i64(), power) {
+                    profile_fan(power, profile)?
+                } else {
+                    Some(resolved)
+                }
             }
             None => profile_fan(power, profile)?,
         };
@@ -1605,17 +1611,34 @@ impl Storage {
         {
             s.temporary_fan = None;
         }
-        if let Some((v, _)) = &s.temporary_fan {
+        if let Some((v, _)) = &s.temporary_fan
+            && !curve_waits(v["mode"].as_i64(), power)
+        {
             return Ok(Some(v.clone()));
         }
         if !s.document["overrides"]["fanControl"].is_null() {
             // Stored intent may exceed the fan write bound; admit it here.
             let selected = s.document["overrides"]["fanControl"].clone();
             openblade_domain::fan_history::validate_settings(&selected)?;
-            return Ok(Some(selected));
+            if !curve_waits(selected["mode"].as_i64(), power) {
+                return Ok(Some(selected));
+            }
         }
         drop(s);
         profile_fan(power, profile)
+    }
+    /// The settings of a saved curve override that class `power` leaves
+    /// waiting (`curve_waits`), which a status still reports as the saved
+    /// override (managed `Automation.FanControlOverride`).
+    pub(super) fn waiting_curve(&self, power: i32) -> io::Result<Option<Value>> {
+        let s = self.state.lock().map_err(|_| denied())?;
+        let temporary = s
+            .temporary_fan
+            .as_ref()
+            .filter(|(_, p)| !temporary_expired(*p, power))
+            .map(|(v, _)| v);
+        let saved = temporary.unwrap_or(&s.document["overrides"]["fanControl"]);
+        Ok(curve_waits(saved["mode"].as_i64(), power).then(|| saved.clone()))
     }
     pub(super) fn record_fan(
         &self,
@@ -1869,13 +1892,16 @@ impl Storage {
         let s = self.state.lock().map_err(|_| denied())?;
         if let Some((v, p)) = &s.temporary_fan
             && !temporary_expired(*p, power)
+            && !curve_waits(v["mode"].as_i64(), power)
         {
             return Ok(v["mode"]
                 .as_i64()
                 .and_then(|mode| i32::try_from(mode).ok())
                 .map_or(undefined, FanMode));
         }
-        if let Some(mode) = s.document["overrides"]["fans"].as_i64() {
+        if let Some(mode) = s.document["overrides"]["fans"].as_i64()
+            && !curve_waits(Some(mode), power)
+        {
             return Ok(i32::try_from(mode).map_or(undefined, FanMode));
         }
         drop(s);
@@ -2370,6 +2396,14 @@ fn resolved_fan(value: &crate::service_status::FanOverride, settings: Option<Val
 /// when its override sets one, its legacy default when the override sets
 /// only the mode, and otherwise the power profile's, or the legacy default
 /// for the profile's mode (`resolve::apply`), admitted by the domain decoder.
+/// Whether a saved fan override of `mode` waits at class `power`: battery
+/// runs no ManualCurve (`FanMode::available_on`), so there managed
+/// `ProfileAutomationState.Resolve` skips the override, temporary or
+/// persistent, and resolves the battery profile's fans. The override stays
+/// saved and applies again on external power.
+fn curve_waits(mode: Option<i64>, power: i32) -> bool {
+    power == BATTERY && mode == Some(FanMode::MANUAL_CURVE.0.into())
+}
 fn profile_fan(power: i32, profile: Option<&Resolution<'_>>) -> io::Result<Option<Value>> {
     let Some(resolution) = profile_layer(profile, power) else {
         return Ok(None);
