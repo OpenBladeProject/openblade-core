@@ -2436,6 +2436,75 @@ async fn the_worker_keeps_the_count_of_a_status_of_none_and_after_the_lease() {
     assert_eq!(shared.resets(), 4);
 }
 
+/// Each count off the wire against the count before it: a moved one releases
+/// the worker's shared Fn, also when it wrapped, was one of a run or came
+/// without a status, and a repeated one leaves the held Fn alone.
+#[tokio::test(start_paused = true)]
+async fn only_a_moved_count_releases_the_worker_s_shared_fn() {
+    use crate::session_native::keyboard_driver::row::observer::{Lease, report_key};
+    use openblade_platform_windows::reactive_input::{Event, Hid, Report};
+
+    let (_client, shared, _task, mut agent) = connected().await;
+    let device = Device::Rz09_0581;
+    let lease = Lease::new(
+        std::sync::Arc::clone(&shared),
+        device,
+        std::sync::Arc::new(Instant::now),
+    );
+    let (key, generation) = report_key(&lease);
+    let some = Some(admitted(device));
+    for (sequence, resets, status, held) in [
+        (1, 0, some, true),
+        (2, u32::MAX - 2, some, false),
+        (3, u32::MAX - 2, some, true),
+        (4, u32::MAX, some, false),
+        (5, u32::MAX, None, true),
+        (6, 0, None, false),
+        (7, 0, some, true),
+        (8, 1, some, false),
+    ] {
+        key.observe(
+            generation,
+            &Event::Hid(Hid {
+                device,
+                handle: 1,
+                report: Report::new(&[0x04, 0x0A, 0x00]),
+            }),
+        );
+        agent
+            .push(ToWorker::Status {
+                sequence,
+                published: Published { resets, status },
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(key.read(), Some(held), "{sequence}");
+    }
+}
+
+/// No reader pairs a status with the Fn from before its reset.
+#[test]
+fn a_reset_is_heard_before_its_status_is_readable() {
+    let epoch = Instant::now();
+    let shared = std::sync::Arc::new(Shared::new(epoch));
+    let heard = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let (record, weak) = (
+        std::sync::Arc::clone(&heard),
+        std::sync::Arc::downgrade(&shared),
+    );
+    shared.on_reset(Box::new(move || {
+        let shared = weak.upgrade().unwrap();
+        record
+            .lock()
+            .unwrap()
+            .push((shared.resets(), shared.latest()));
+    }));
+    let status = Some(admitted(Device::Rz09_0581));
+    shared.publish(Published { resets: 1, status }, epoch + LEASE);
+    assert_eq!(*heard.lock().unwrap(), [(1, None)]);
+    assert_eq!(shared.latest(), status);
+}
+
 // ---- Panel steps and the owed release ----
 
 /// A Service whose admission becomes `then` after its first send.

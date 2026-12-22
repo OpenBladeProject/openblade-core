@@ -132,9 +132,11 @@ pub(super) fn unpack(word: u64) -> Option<RowStatus> {
     })
 }
 
+/// Called as each moved count of Fn resets arrives.
+type ResetListener = Box<dyn Fn() + Send + Sync>;
+
 /// What the function-row observer reads: the last pushed status with its
 /// lease, as one word, the Agent's Fn resets, and how the connection ended.
-#[derive(Debug)]
 pub(crate) struct Shared {
     epoch: Instant,
     /// The status in the low `STATUS_BITS`, the lease's end in milliseconds
@@ -144,6 +146,7 @@ pub(crate) struct Shared {
     /// with: a reader that loads the status first never pairs a status with
     /// an older count.
     resets: AtomicU32,
+    on_reset: OnceLock<ResetListener>,
     end: OnceLock<End>,
 }
 
@@ -153,6 +156,7 @@ impl Shared {
             epoch,
             status: AtomicU64::new(0),
             resets: AtomicU32::new(0),
+            on_reset: OnceLock::new(),
             end: OnceLock::new(),
         }
     }
@@ -182,9 +186,27 @@ impl Shared {
         self.resets.load(SeqCst)
     }
 
-    fn publish(&self, published: Published, until: Instant) {
+    /// Calls `listener` as each later count that moved arrives, on the
+    /// connection's thread and before the status it came with is readable.
+    /// It must not wait. One connection has one listener.
+    pub(crate) fn on_reset(&self, listener: ResetListener) {
+        let set = self.on_reset.set(listener).is_ok();
+        debug_assert!(set, "a second Fn reset listener");
+    }
+
+    /// The Agent's count of Fn resets. Any other count is a reset, or a run
+    /// of them, so it may wrap.
+    fn count(&self, resets: u32) {
+        if self.resets.swap(resets, SeqCst) != resets
+            && let Some(listener) = self.on_reset.get()
+        {
+            listener();
+        }
+    }
+
+    pub(super) fn publish(&self, published: Published, until: Instant) {
         let word = published.status.map_or(0, pack) | self.millis(until) << STATUS_BITS;
-        self.resets.store(published.resets, SeqCst);
+        self.count(published.resets);
         self.status.store(word, SeqCst);
     }
 
@@ -209,7 +231,7 @@ impl Shared {
     /// The Agent reset its Fn input, for the function row's tests.
     #[cfg(test)]
     pub(crate) fn reset(&self) {
-        self.resets.fetch_add(1, SeqCst);
+        self.count(self.resets().wrapping_add(1));
     }
 
     /// The connection ended with `end`, for the function row's tests.

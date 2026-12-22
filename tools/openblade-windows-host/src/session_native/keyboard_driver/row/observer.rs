@@ -11,7 +11,9 @@
 //! - **Fn.** On the RZ09-0581 and RZ09-0528 the keyboard's report 4, decoded
 //!   by the shared `special_keys::fn_report` through `function_key`, from
 //!   one Raw Input subscription that names only this device's internal
-//!   keyboard. It starts released, as managed's does. The RZ09-0484 has its
+//!   keyboard. It starts released, as managed's does, and is assumed
+//!   released again as the relay delivers the Agent's Fn resets; a later
+//!   report wins (managed `ResetFunctionKeyKnowledge`). The RZ09-0484 has its
 //!   own source (`blade18`), which starts unknown, admitted by the row
 //!   admission the relay status carries instead of Driver mode.
 //! - **Feed.** A second subscription of the same sink hands every real
@@ -163,6 +165,19 @@ impl FnKey {
             Self::Blade18(key) => Some(key),
         }
     }
+}
+
+/// The report-4 observation of a new subscription, and its generation. The
+/// Agent's Fn resets release it from here on, off the stroke path: a stroke
+/// only loads it.
+pub(crate) fn report_key(lease: &Lease) -> (Arc<FunctionKey>, u64) {
+    let key = Arc::new(FunctionKey::default());
+    let generation = key.started();
+    let observed = Arc::clone(&key);
+    lease
+        .shared
+        .on_reset(Box::new(move || observed.assume_released()));
+    (key, generation)
 }
 
 /// The Fn subscription's callback, for the subscription `generation` of

@@ -618,7 +618,11 @@ Remaining:
      On the RZ09-0581 and RZ09-0528 Fn is the shared report-4 observation
      (`function_key`, decoded by `special_keys::fn_report`) from one
      subscription of the process's Raw Input sink that names only that
-     device's internal keyboard; it starts released. A second subscription
+     device's internal keyboard; it starts released. A moved count of the
+     Agent's Fn resets assumes it released again as the status arrives, on
+     the relay's thread and before that status is readable, and the next
+     report 4 wins (managed `ResetFunctionKeyKnowledge`), so a missed
+     release cannot stick. A second subscription
      of the same sink feeds the delivery check every real keyboard's
      packets with the sink's caught-up mark after them
      (`reactive_input::watch_keyboards_caught_up`, managed
@@ -666,9 +670,6 @@ Remaining:
      (`RelayUncertain`, `RelayDenied`, `RelayNotSent`, `RelayRefused`,
      `NotApplied`, `InputRefused`, `InputPartial`) under managed's
      `InvalidOperationException`, not a .NET exception type.
-   - The RZ09-0581's and RZ09-0528's Fn is reset only by the sink's own
-     resets (a failed packet, a device change, a session change); the
-     relay's reset count does not reset it.
    - On the RZ09-0484, a lapsed lease hides Fn without forgetting it, as
      managed has no lease and every report meanwhile is still observed; a
      packet's admission is the last pushed status's, lapsed or not; a

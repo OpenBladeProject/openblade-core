@@ -14,11 +14,14 @@ use openblade_platform_windows::{
 use super::{
     actions::{Actions, Leased},
     blade18::{self, Blade18Fn, Place},
-    observer::{FnKey, Lease, RowObserver, SourceEnd, blade18_input, feed_input, fn_input, opened},
+    observer::{
+        FnKey, Lease, RowObserver, SourceEnd, blade18_input, feed_input, fn_input, opened,
+        report_key,
+    },
     pump::ThreadPump,
 };
 use crate::session_native::{
-    function_key::{FunctionKey, classify},
+    function_key::classify,
     keyboard_driver::{
         context::Context, process::Process, relay::windows::connect, worker::Unavailable,
     },
@@ -49,8 +52,7 @@ fn fn_source(
     let opened = opened(Arc::clone(source));
     match device {
         Device::Rz09_0581 | Device::Rz09_0528 => {
-            let key = Arc::new(FunctionKey::default());
-            let generation = key.started();
+            let (key, generation) = report_key(lease);
             let watch = watch_input(
                 Interest::KEYS_AND_HID,
                 move |path| classify(path).filter(|named| *named == device),

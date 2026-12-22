@@ -26,12 +26,12 @@ use super::{
     actions::{Actions, Leased, Relay},
     observer::{
         Clock, FnKey, Lease, RowObserver, SourceEnd, blade18_input, feed_input, fn_input, opened,
+        report_key,
     },
     pump::ThreadPump,
     queue::{Queue, Work},
 };
 use crate::session_native::{
-    function_key::FunctionKey,
     function_row::media_sequence,
     keyboard_driver::{
         context::{ActionGuard, Context, Observer, Outcome, Pump, STOP_STEP_BOUND},
@@ -1017,8 +1017,7 @@ fn observed(device: Device, watches: Watches) -> Observed {
     let (key, generation) = match device {
         Device::Rz09_0484 => (FnKey::Blade18(blade18::key(&relayed.lease).0), 0),
         _ => {
-            let key = Arc::new(FunctionKey::default());
-            let generation = key.started();
+            let (key, generation) = report_key(&relayed.lease);
             (FnKey::Report(key), generation)
         }
     };
@@ -1144,6 +1143,42 @@ fn fn_comes_from_each_model_s_own_report() {
         assert_eq!(row.observer.source_end(), None);
         publish(InputEvent::Ended);
         assert_eq!(row.observer.source_end(), Some(None), "{device:?}");
+    }
+}
+
+/// The Agent's Fn reset, as the helper's own managed loop does it
+/// (`FunctionKeyObservation.AssumeReleased`): a missed release cannot stick.
+#[test]
+fn an_agent_s_reset_releases_the_shared_fn_until_the_next_report() {
+    for device in [Device::Rz09_0581, Device::Rz09_0528] {
+        let row = observed(device, Watches(None));
+        let FnKey::Report(key) = &row.key else {
+            panic!("{device:?}");
+        };
+        let publish = fn_input(Arc::clone(key), row.generation, Arc::clone(&row.source));
+        let read = || row.observer.function_key();
+        row.relayed.push(Some(status(device, DriverMode::Active)));
+        publish(fn_report(device, true));
+        // A status with the same count is no reset.
+        row.relayed.push(Some(status(device, DriverMode::Active)));
+        assert_eq!(read(), Some(true), "{device:?}");
+        row.relayed.shared.reset();
+        assert_eq!(read(), Some(false), "{device:?}");
+        // The next report wins, over the statuses that repeat the count too.
+        publish(fn_report(device, true));
+        assert_eq!(read(), Some(true), "{device:?}");
+        row.relayed.push(Some(status(device, DriverMode::Active)));
+        row.relayed.push(None);
+        assert_eq!(read(), Some(true), "{device:?}");
+        // An unreadable Fn is assumed released too, as managed's is.
+        publish(InputEvent::Reset(Reset::PacketFailed));
+        assert_eq!(read(), None, "{device:?}");
+        row.relayed.shared.reset();
+        assert_eq!(read(), Some(false), "{device:?}");
+        // The stopped observer stays unknown.
+        key.gone();
+        row.relayed.shared.reset();
+        assert_eq!(read(), None, "{device:?}");
     }
 }
 
