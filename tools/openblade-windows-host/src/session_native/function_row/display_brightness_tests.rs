@@ -337,3 +337,115 @@ fn a_failed_registration_leaves_the_null_osd() {
     effects.show_brightness_osd(70);
     assert!(events().is_empty());
 }
+
+/// The Razer-driver worker's panel step runs this route as the hook's
+/// executor runs it: a press starts afresh, a confirmed change shows the
+/// OSD, and a refused or doubtful step ends that press's repeats.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn a_relayed_step_runs_the_route_as_the_hooks_executor() {
+    events();
+    let script = Script::new([
+        StepOutcome::Changed(60),
+        StepOutcome::Changed(70),
+        StepOutcome::Unchanged,
+        StepOutcome::Uncertain,
+        StepOutcome::Refused,
+        StepOutcome::Changed(30),
+    ]);
+    let tray = Arc::new(Tray::default());
+    let osd = Osd::best_effort(Ok(Box::new(Arc::clone(&tray))), record);
+    let display = DisplayBrightness::new(script.clone(), Arc::new(osd));
+    let canceled = Arc::new(AtomicBool::new(false));
+    let mut effects = display.effects(Arc::clone(&canceled), record);
+    assert_eq!(
+        effects.relayed(Increase, true),
+        EffectOutcome::Confirmed(60)
+    );
+    assert_eq!(
+        effects.relayed(Increase, false),
+        EffectOutcome::Confirmed(70)
+    );
+    assert_eq!(effects.relayed(Increase, false), EffectOutcome::NoOp);
+    assert_eq!(tray.posts(), [60, 70]);
+    // A step in doubt: no OSD, and this press's repeats stop unsent.
+    assert_eq!(effects.relayed(Increase, false), EffectOutcome::Unsupported);
+    assert_eq!(effects.relayed(Increase, false), EffectOutcome::Unsupported);
+    assert_eq!(
+        events(),
+        [notice(FunctionRowNotice::DisplayBrightnessNotApplied {
+            possibly_submitted: true
+        })]
+    );
+    // The next press steps again; a refusal halts it too.
+    assert_eq!(effects.relayed(Increase, true), EffectOutcome::Unsupported);
+    assert_eq!(effects.relayed(Increase, false), EffectOutcome::Unsupported);
+    // A stop reaches the route as its cancellation.
+    canceled.store(true, Ordering::Release);
+    assert_eq!(
+        effects.relayed(Decrease, true),
+        EffectOutcome::Confirmed(30)
+    );
+    assert_eq!(
+        script.steps(),
+        [
+            (Increase, false),
+            (Increase, false),
+            (Increase, false),
+            (Increase, false),
+            (Increase, false),
+            (Decrease, true)
+        ]
+    );
+    assert_eq!(tray.posts(), [30]);
+}
+
+/// The relay's port runs `relay_step`: the wire's direction reaches the
+/// route unchanged, and only a flagged step starts a press afresh.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn a_relay_step_keeps_its_direction_and_press_flag() {
+    use crate::session_native::keyboard_driver::relay::wire::{Direction as Wire, Panel};
+    events();
+    let script = Script::new([
+        StepOutcome::Changed(40),
+        StepOutcome::Changed(60),
+        StepOutcome::Refused,
+        StepOutcome::Changed(70),
+    ]);
+    let tray = Arc::new(Tray::default());
+    let osd = Osd::best_effort(Ok(Box::new(Arc::clone(&tray))), record);
+    let display = DisplayBrightness::new(script.clone(), Arc::new(osd));
+    let effects = Mutex::new(display.effects(Arc::new(AtomicBool::new(false)), record));
+    assert_eq!(
+        relay_step(&effects, Wire::Decrease, true),
+        Panel::Changed(40)
+    );
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, true),
+        Panel::Changed(60)
+    );
+    // A refusal halts this press: its repeat is not run, its next press is.
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, false),
+        Panel::NotApplied
+    );
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, false),
+        Panel::NotApplied
+    );
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, true),
+        Panel::Changed(70)
+    );
+    assert_eq!(
+        script.steps(),
+        [
+            (Decrease, false),
+            (Increase, false),
+            (Increase, false),
+            (Increase, false)
+        ]
+    );
+    assert_eq!(tray.posts(), [40, 60, 70]);
+}

@@ -385,6 +385,12 @@ impl Admission {
             },
             keyboard_brightness: status.service.keyboard_brightness,
             display_usage: status.service.display_usage,
+            // The hook performs the display keys itself only while its
+            // panel route is built and published (`effects::performable`),
+            // and the relayed panel step takes that same route.
+            panel_step: state
+                .performable
+                .contains(openblade_domain::function_row::Action::DisplayBrightnessDown),
         })
     }
 

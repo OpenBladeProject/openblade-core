@@ -76,9 +76,6 @@ fn denied() -> io::Error {
 
 /// The worker's end: the connection runs on its own thread until every
 /// `client` handle is dropped.
-// `connect` and this wait for the same callers as `client`, the function
-// row's Windows observer and pump in the worker.
-#[allow(dead_code)]
 pub(crate) struct Connection {
     pub(crate) client: Client,
     pub(crate) shared: Arc<Shared>,
@@ -87,7 +84,6 @@ pub(crate) struct Connection {
 /// Connects the worker of `supervisor` to its own Agent for `device`, and
 /// verifies the Agent before anything is written. The Agent's process stays
 /// open for the connection's life, so its id is not reused under it.
-#[allow(dead_code)]
 pub(crate) fn connect(supervisor: &Process, device: Device) -> io::Result<Connection> {
     let supervisor_facts = facts(supervisor);
     let agent_id = supervisor_facts.parent.ok_or_else(denied)?;

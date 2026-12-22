@@ -58,9 +58,18 @@ use crate::session_native::{
 
 const PREFERENCES: &str = "preferences.json";
 const TICK: Duration = Duration::from_millis(100);
-/// The helper's wait at the Agent's stop, and the role's whole retirement.
+/// The helper's wait at the Agent's stop.
 const RETIRE_WAIT: Duration = Duration::from_secs(4);
-const RETIRE: Duration = Duration::from_secs(6);
+/// The role's whole retirement: a pass, the helper's wait and then its
+/// relay's stop, which dropping the helper waits for.
+const RETIRE: Duration = Duration::from_millis(7750);
+#[cfg(feature = "agent-function-row-v1")]
+const _: () = assert!(
+    RETIRE.as_millis()
+        > TICK.as_millis() + RETIRE_WAIT.as_millis() + super::relay::fence::FINISH.as_millis()
+);
+// The installed relaunch waits ten seconds for the Agent to exit.
+const _: () = assert!(RETIRE.as_millis() < 10_000);
 
 /// Starts the Agent's end of the function-row relay for the helper with
 /// this process id (`function_row::relay`), in an Agent that runs the

@@ -9,13 +9,21 @@
 //! is gone. A client that is not the helper's own worker is turned away
 //! before a byte is written (`peer::own_worker`). Requests go out through the
 //! same typed exchange the Windows hook's actions use, once each; a release
-//! the lost worker still owes is sent by the endpoint.
+//! the lost worker still owes is sent by the endpoint. A panel step runs
+//! through the hook's own brightness route and OSD (`display_brightness`),
+//! on a blocking thread so the relay's stop can still cancel it before it
+//! submits anything. It waits for the display operation gate only within
+//! `RELAYED_GATE_WAIT`, so it ends within `RELAYED_STEP_LIMIT`, before the
+//! worker's reply wait. A build without the brightness write answers every
+//! step `NotApplied`, and its status never offers one.
 //!
 //! Dropping the relay stops it and waits up to `fence::FINISH` for its
 //! thread, whose port lets one exchange run after the stop. A thread that
 //! outlives that is retired and starts no further exchange (`fence`).
 #![allow(unsafe_code)]
 
+#[cfg(openblade_function_row_brightness)]
+use std::sync::Mutex;
 use std::{
     io,
     os::windows::io::AsRawHandle,
@@ -50,7 +58,7 @@ use crate::{
                 pipe_name,
                 server::{self, Instances},
                 windows::{Ownership, facts},
-                wire::{Nonce, Operation, Outcome, RowStatus},
+                wire::{Direction, Nonce, Operation, Outcome, Panel, RowStatus},
             },
             role::RelayStart,
         },
@@ -59,32 +67,69 @@ use crate::{
     },
 };
 
+#[cfg(openblade_function_row_brightness)]
+use super::display_brightness::{DisplayBrightness, KeyEffects, Osd, Relayed, relay_step};
+
 /// The driver role's start of a relay per helper it launches with the
-/// function row.
-pub(crate) fn starter(origin: Arc<Origin>, admission: Arc<Admission>) -> RelayStart {
-    Arc::new(
-        move |supervisor| match start(&origin, &admission, supervisor) {
+/// function row. With the brightness write, `brightness` is the Display
+/// endpoint's route that the relayed panel steps take.
+pub(crate) fn starter(
+    origin: Arc<Origin>,
+    admission: Arc<Admission>,
+    #[cfg(openblade_function_row_brightness)] brightness: Arc<
+        crate::session_native::display_query::BrightnessPort,
+    >,
+) -> RelayStart {
+    #[cfg(openblade_function_row_brightness)]
+    let route = DisplayBrightness::new(
+        Arc::new(Relayed(brightness)),
+        Arc::new(Osd::current_user(record)),
+    );
+    Arc::new(move |supervisor| {
+        match start(
+            &origin,
+            &admission,
+            #[cfg(openblade_function_row_brightness)]
+            &route,
+            supervisor,
+        ) {
             Ok(relay) => Some(Box::new(relay)),
             Err(error) => {
                 notice(DriverRelayNotice::Unavailable(error.kind()));
                 None
             }
-        },
-    )
+        }
+    })
 }
 
 /// Serves the helper `supervisor` this Agent just launched, until the
 /// returned relay is dropped. A failure after this returns is recorded on
 /// the relay's thread; the helper's worker then finds no relay.
-fn start(origin: &Arc<Origin>, admission: &Arc<Admission>, supervisor: u32) -> io::Result<Relay> {
+fn start(
+    origin: &Arc<Origin>,
+    admission: &Arc<Admission>,
+    #[cfg(openblade_function_row_brightness)] route: &DisplayBrightness,
+    supervisor: u32,
+) -> io::Result<Relay> {
     // Held for the relay's life, so the helper's id is not reused under it.
     let supervisor = Process::open(supervisor)?;
     let (origin, admission) = (Arc::clone(origin), Arc::clone(admission));
+    #[cfg(openblade_function_row_brightness)]
+    let route = route.clone();
     let (handle, fence) = fence::fence();
     thread::Builder::new()
         .name("OpenBlade function-row driver relay".into())
         .spawn(move || {
-            let served = server::unwound(|| serve(&origin, &admission, supervisor, fence));
+            let served = server::unwound(|| {
+                serve(
+                    &origin,
+                    &admission,
+                    #[cfg(openblade_function_row_brightness)]
+                    &route,
+                    supervisor,
+                    fence,
+                )
+            });
             if let Err(error) = served {
                 notice(DriverRelayNotice::Unavailable(error.kind()));
             }
@@ -115,6 +160,8 @@ fn outcome(outcome: Outcome) -> RelayOutcome {
         Outcome::NotSent => RelayOutcome::NotSent,
         Outcome::Uncertain => RelayOutcome::Uncertain,
         Outcome::Denied => RelayOutcome::Denied,
+        // Never reached: only a Service outcome latches or settles.
+        Outcome::Panel(_) => RelayOutcome::Refused,
     }
 }
 
@@ -152,6 +199,7 @@ fn relay_reset(reset: Reset) -> Option<RelayReset> {
 fn serve(
     origin: &Arc<Origin>,
     admission: &Arc<Admission>,
+    #[cfg(openblade_function_row_brightness)] route: &DisplayBrightness,
     supervisor: Process,
     fence: Fence,
 ) -> io::Result<()> {
@@ -169,11 +217,17 @@ fn serve(
         };
         let stop = fence.stopped();
         let canceled = Arc::new(AtomicBool::new(false));
+        // The route's halted repeats and recorded notices last as long as
+        // this helper's relay, across its workers.
+        #[cfg(openblade_function_row_brightness)]
+        let panel = Arc::new(Mutex::new(route.effects(Arc::clone(&canceled), record)));
         let mut port = fence.port(
             AgentPort {
                 channel,
                 admission,
                 canceled: Arc::clone(&canceled),
+                #[cfg(openblade_function_row_brightness)]
+                panel,
             },
             canceled,
         );
@@ -236,12 +290,15 @@ impl Listener for Clients {
     }
 }
 
-/// This Agent's Service and the function row's admission. Its fence sets
-/// `canceled` at a stop.
+/// This Agent's Service, panel route and the function row's admission. Its
+/// fence sets `canceled` at a stop, which both the Service exchange and the
+/// panel step read.
 struct AgentPort<'a> {
     channel: ReportChannel<'a>,
     admission: &'a Admission,
     canceled: Arc<AtomicBool>,
+    #[cfg(openblade_function_row_brightness)]
+    panel: Arc<Mutex<KeyEffects>>,
 }
 
 impl Port for AgentPort<'_> {
@@ -250,9 +307,12 @@ impl Port for AgentPort<'_> {
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
+        let Some(request) = service_request(operation) else {
+            return Outcome::Denied;
+        };
         match service::exchange(
             &mut self.channel,
-            service_request(operation),
+            request,
             &self.canceled,
             connect_installed,
             installed_peer,
@@ -264,5 +324,22 @@ impl Port for AgentPort<'_> {
             Reply::NotSent(_) => Outcome::NotSent,
             Reply::Uncertain(_) => Outcome::Uncertain,
         }
+    }
+
+    /// The route blocks for up to `RELAYED_STEP_LIMIT`, so it runs off this
+    /// runtime, which keeps serving the stop that cancels a step still
+    /// waiting for the display operation gate.
+    #[cfg(openblade_function_row_brightness)]
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel {
+        let effects = Arc::clone(&self.panel);
+        tokio::task::spawn_blocking(move || relay_step(&effects, direction, press))
+            .await
+            // A step that panicked is the route's to resolve; none is replayed.
+            .unwrap_or(Panel::NotApplied)
+    }
+
+    #[cfg(not(openblade_function_row_brightness))]
+    async fn step(&mut self, _direction: Direction, _press: bool) -> Panel {
+        Panel::NotApplied
     }
 }

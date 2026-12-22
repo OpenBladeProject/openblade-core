@@ -67,6 +67,14 @@ pub(crate) use admission::{Admission, publish_status};
 // The Service exchange and reply classification the driver relay shares.
 #[cfg(feature = "agent-snap-tap-driver-v1")]
 pub(crate) use service::{Reply, Request, STOP_REPLY_GRACE, display_usage};
+// The action classification and performable sets the driver worker's pump
+// shares with the Windows hook's effects.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(crate) use {
+    effects::{DISPLAY as DISPLAY_KEYS, Served, performable, served},
+    media::{outcome as media_outcome, sequence as media_sequence},
+    service::keyboard_brightness,
+};
 
 /// Fn+P's destination: the performance shortcut role's queue (managed
 /// `publishPerformanceShortcut(FunctionP)`), from a build with both roles.

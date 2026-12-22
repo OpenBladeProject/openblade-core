@@ -1818,6 +1818,7 @@ mod function_row_step {
             &panel.owner,
             Increase,
             &AtomicBool::new(false),
+            None,
         )
         .unwrap();
         (stepped, host)

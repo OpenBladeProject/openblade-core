@@ -6,7 +6,8 @@
 //!   queue of one; a second while it is taken is `NotSent`, as is any
 //!   request after the connection ended. Nothing is sent twice.
 //! - **Outcomes.** A request that was written and got no matching reply
-//!   within `REPLY_WAIT` is `Uncertain`, and so is one whose connection
+//!   within `REPLY_WAIT` is `Uncertain` (a reply of the other kind, a
+//!   Service answer to a panel step or the reverse, does not match), and so is one whose connection
 //!   failed after the write: the action guard latches on it, as managed's
 //!   does on a thrown request, and the connection ends.
 //! - **Status.** Each `Status` the Agent pushes is admitted for `LEASE` from
@@ -40,8 +41,16 @@ pub(crate) const LEASE: Duration = Duration::from_secs(1);
 pub(crate) const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// How long a written request waits for its reply: the Agent's connect and
 /// reply budgets for one Service request (two and thirteen seconds), and a
-/// second more.
+/// second more. A panel step ends within it: it waits at most four seconds
+/// for the display operation gate, then runs one write and its reply read
+/// within the brightness worker's own limits (`RELAYED_STEP_LIMIT`, about
+/// twelve seconds), and past the gate wait it submits nothing.
 pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(16);
+// A relayed panel step ends before the worker gives up on its reply.
+#[cfg(openblade_function_row_brightness)]
+const _: () = assert!(
+    crate::session_native::display_query::RELAYED_STEP_LIMIT.as_millis() < REPLY_WAIT.as_millis()
+);
 
 /// Why the connection ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -88,10 +97,9 @@ pub(super) fn pack(status: RowStatus) -> u64 {
         | driver << 4
         | u64::from(status.keyboard_brightness) << 6
         | u64::from(status.display_usage) << 7
+        | u64::from(status.panel_step) << 9
 }
 
-// The observer that reads it is the next part of driver slice 7.
-#[cfg_attr(not(test), allow(dead_code))]
 pub(super) fn unpack(word: u64) -> Option<RowStatus> {
     if word & PRESENT == 0 {
         return None;
@@ -115,6 +123,7 @@ pub(super) fn unpack(word: u64) -> Option<RowStatus> {
         },
         keyboard_brightness: word >> 6 & 1 != 0,
         display_usage: word >> 7 & 1 != 0,
+        panel_step: word >> 9 & 1 != 0,
     })
 }
 
@@ -145,12 +154,17 @@ impl Shared {
     }
 
     /// The last status while its lease holds at `now`.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn status(&self, now: Instant) -> Option<RowStatus> {
         let word = self.status.load(SeqCst);
         (self.millis(now) < word >> STATUS_BITS)
             .then(|| unpack(word))
             .flatten()
+    }
+
+    /// The last status pushed, whether or not its lease still holds: none
+    /// before the first, after a push of none, and once the connection ended.
+    pub(crate) fn latest(&self) -> Option<RowStatus> {
+        unpack(self.status.load(SeqCst))
     }
 
     fn publish(&self, status: Option<RowStatus>, until: Instant) {
@@ -159,7 +173,6 @@ impl Shared {
     }
 
     /// How the connection ended, once it has.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn end(&self) -> Option<End> {
         self.end.get().copied()
     }
@@ -167,6 +180,18 @@ impl Shared {
     fn finish(&self, end: End) {
         self.status.store(0, SeqCst);
         let _ = self.end.set(end);
+    }
+
+    /// A pushed `status` leased until `until`, for the function row's tests.
+    #[cfg(test)]
+    pub(crate) fn lease(&self, status: Option<RowStatus>, until: Instant) {
+        self.publish(status, until);
+    }
+
+    /// The connection ended with `end`, for the function row's tests.
+    #[cfg(test)]
+    pub(crate) fn close(&self, end: End) {
+        self.finish(end);
     }
 }
 
@@ -179,7 +204,6 @@ pub(crate) struct Pending {
 /// The action pump's handle. The connection lives while any handle does.
 #[derive(Clone)]
 pub(crate) struct Client {
-    #[cfg_attr(not(test), allow(dead_code))]
     requests: mpsc::Sender<Pending>,
 }
 
@@ -192,7 +216,6 @@ impl Client {
 
     /// One operation, blocking until its outcome. Call it off the
     /// connection's runtime.
-    #[cfg_attr(not(test), allow(dead_code))]
     pub(crate) fn request(&self, operation: Operation) -> Outcome {
         let (reply, outcome) = oneshot::channel();
         if self
@@ -347,6 +370,9 @@ impl Connection<'_> {
                             Err(End::StaleNonce)
                         } else if sequence != request.sequence {
                             Err(End::OutOfSequence)
+                        } else if !outcome.answers(request.operation) {
+                            // A Service answer to a panel step, or the reverse.
+                            Err(End::Malformed)
                         } else {
                             Ok(outcome)
                         };

@@ -651,6 +651,9 @@ impl Pump for RowPump {
     fn guard(&self) -> &ActionGuard {
         &self.guard
     }
+    fn leftover(&self) -> openblade_platform_windows::function_row_hook::executor::Leftover {
+        openblade_platform_windows::function_row_hook::executor::Leftover::default()
+    }
     fn stop(&mut self) -> Outcome {
         Outcome::Completed
     }

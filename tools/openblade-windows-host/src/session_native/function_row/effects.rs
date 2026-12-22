@@ -55,7 +55,8 @@ const MEDIA: Actions = Actions::NONE
     .with(Action::PlayPause)
     .with(Action::NextTrack)
     .with(Action::PrintScreen);
-const DISPLAY: Actions = Actions::NONE
+/// The display brightness keys.
+pub(crate) const DISPLAY: Actions = Actions::NONE
     .with(Action::DisplayBrightnessDown)
     .with(Action::DisplayBrightnessUp);
 const KEYBOARD: Actions = Actions::NONE

@@ -101,8 +101,23 @@ struct NativeHold {
     state: NativeState,
 }
 
+/// What a hold the executor still has leaves to its owner's recovery
+/// (the hook's `Recovery::ReleaseLost` and `Recovery::OutputUncertain`).
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub struct Leftover {
+    /// A native usage may still be held: its release was not applied.
+    pub release_lost: bool,
+    /// The press or release of that usage may have been submitted
+    /// unconfirmed.
+    pub output_uncertain: bool,
+}
+
+/// Managed `FunctionRowActionExecutor`'s decisions over typed effects: the
+/// action of each edge, the one native display-brightness hold with its
+/// neutralization, the WMI route per key, and the reset. The Windows hook's
+/// action worker and the Razer-driver worker's pump both run it.
 #[derive(Default)]
-struct Executor {
+pub struct Executor {
     // There is one native HID usage, plus an independent WMI route per key.
     native: Option<NativeHold>,
     wmi_decrease: bool,
@@ -110,7 +125,8 @@ struct Executor {
 }
 
 impl Executor {
-    fn execute(
+    /// Performs one edge.
+    pub fn execute(
         &mut self,
         event: Event,
         effects: &mut impl ActionEffects,
@@ -281,12 +297,26 @@ impl Executor {
         }
     }
 
-    fn reset(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
+    /// Managed `ResetAsync`: ends the WMI routes and releases a native hold.
+    pub fn reset(&mut self, effects: &mut impl ActionEffects) -> Result<(), ActionFailure> {
         self.wmi_decrease = false;
         self.wmi_increase = false;
         // Neutralization is a distinct effect from a possibly submitted press.
         // A possibly submitted release itself is never retried.
         self.release_native(effects)
+    }
+
+    /// What the hold left now means for recovery.
+    pub fn leftover(&self) -> Leftover {
+        self.native
+            .as_ref()
+            .map_or_else(Leftover::default, |hold| Leftover {
+                release_lost: true,
+                output_uncertain: matches!(
+                    hold.state,
+                    NativeState::PressUncertain | NativeState::ReleaseUncertain
+                ),
+            })
     }
 }
 
@@ -347,14 +377,12 @@ impl ActionWorker {
 impl Drop for ActionWorker {
     fn drop(&mut self) {
         let shared = &self.actions.1;
-        if let Some(hold) = &self.executor.native {
+        let leftover = self.executor.leftover();
+        if leftover.release_lost {
             shared.flag(Recovery::ReleaseLost);
-            if matches!(
-                hold.state,
-                NativeState::PressUncertain | NativeState::ReleaseUncertain
-            ) {
-                shared.flag(Recovery::OutputUncertain);
-            }
+        }
+        if leftover.output_uncertain {
+            shared.flag(Recovery::OutputUncertain);
         }
         shared.worker_pending.store(false, SeqCst);
         shared.release_slot_if_safe();

@@ -9,14 +9,16 @@
 //! - **To the worker:** `Hello` opens a connection and names its nonce;
 //!   `Status` carries the Agent's current admission of the function row;
 //!   `Reply` answers one request by its sequence number.
-//! - **To the Agent:** `Request` asks for one typed Service operation for the
-//!   exact device it names. There is no other request.
+//! - **To the Agent:** `Request` asks for one typed operation for the exact
+//!   device it names: a Service request, or one step of the panel through
+//!   the Agent's own brightness route. There is no other request.
 use std::io;
 
 use openblade_domain::function_row::{Device, PrimaryMode};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
-pub(crate) const VERSION: u8 = 1;
+/// Version 2 added the panel step, its answer and its status flag.
+pub(crate) const VERSION: u8 = 2;
 /// The longest frame, its length byte included.
 pub(crate) const FRAME_MAX: usize = 32;
 const HEADER: usize = 2 + NONCE;
@@ -43,12 +45,33 @@ pub(crate) enum Usage {
     Held(Direction),
 }
 
-/// The typed Service operations the worker may ask for: managed
-/// `StepKeyboardBrightnessAsync` and `SetDisplayBrightnessHidUsageAsync`.
+/// The typed operations the worker may ask for: managed
+/// `StepKeyboardBrightnessAsync` and `SetDisplayBrightnessHidUsageAsync`
+/// through the Service, and managed `AdjustDisplayBrightnessAsync` with
+/// its OSD, which the Agent performs through its own brightness route.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Operation {
     KeyboardBrightness(Direction),
     DisplayUsage(Usage),
+    /// One step of the panel. `press` marks the first step of a press,
+    /// which starts the route's repeats afresh.
+    PanelStep {
+        direction: Direction,
+        press: bool,
+    },
+}
+
+/// What one panel step did, as the Windows hook's route reports it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Panel {
+    /// The panel changed to this level, and the Agent showed the OSD.
+    Changed(u8),
+    /// Nothing to change: the panel is at the end of its range.
+    Unchanged,
+    /// No step was applied: the route is unavailable, refused it, left it in
+    /// doubt (which the Display endpoint's recovery record holds), or ended
+    /// this press's repeats after a failed step.
+    NotApplied,
 }
 
 /// One request, numbered from 1 on each connection.
@@ -74,6 +97,20 @@ pub(crate) enum Outcome {
     /// The Agent sent nothing: the request named another device, or the
     /// Agent's admission does not offer the operation now.
     Denied,
+    /// The Agent ran the panel step; only a `PanelStep` gets it.
+    Panel(Panel),
+}
+
+impl Outcome {
+    /// Whether this outcome can answer `operation`: a Service answer only
+    /// a Service request, a panel answer only a panel step.
+    pub(crate) fn answers(self, operation: Operation) -> bool {
+        match self {
+            Self::Answered(_) | Self::Refused => !matches!(operation, Operation::PanelStep { .. }),
+            Self::Panel(_) => matches!(operation, Operation::PanelStep { .. }),
+            Self::NotSent | Self::Uncertain | Self::Denied => true,
+        }
+    }
 }
 
 /// Managed `KeyboardDriverModeKnowledge`.
@@ -94,6 +131,8 @@ pub(crate) struct RowStatus {
     pub(crate) keyboard_brightness: bool,
     /// The Service holds the display-brightness HID usage.
     pub(crate) display_usage: bool,
+    /// The Agent steps the panel through its own brightness route.
+    pub(crate) panel_step: bool,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -194,6 +233,10 @@ fn operation_code(operation: Operation) -> [u8; 2] {
         Operation::KeyboardBrightness(way) => [1, direction(way)],
         Operation::DisplayUsage(Usage::Released) => [2, 0],
         Operation::DisplayUsage(Usage::Held(way)) => [2, 1 + direction(way)],
+        Operation::PanelStep {
+            direction: way,
+            press,
+        } => [3, direction(way) | u8::from(press) << 1],
     }
 }
 
@@ -204,6 +247,14 @@ fn operation_of(code: [u8; 2]) -> Result<Operation, Malformed> {
         [2, 0] => Operation::DisplayUsage(Usage::Released),
         [2, 1] => Operation::DisplayUsage(Usage::Held(Direction::Decrease)),
         [2, 2] => Operation::DisplayUsage(Usage::Held(Direction::Increase)),
+        [3, code @ 0..=3] => Operation::PanelStep {
+            direction: if code & 1 == 0 {
+                Direction::Decrease
+            } else {
+                Direction::Increase
+            },
+            press: code & 2 != 0,
+        },
         _ => return Err(Malformed),
     })
 }
@@ -215,6 +266,9 @@ fn outcome_code(outcome: Outcome) -> [u8; 2] {
         Outcome::NotSent => [3, 0],
         Outcome::Uncertain => [4, 0],
         Outcome::Denied => [5, 0],
+        Outcome::Panel(Panel::Changed(level)) => [6, level],
+        Outcome::Panel(Panel::Unchanged) => [7, 0],
+        Outcome::Panel(Panel::NotApplied) => [8, 0],
     }
 }
 
@@ -225,13 +279,20 @@ fn outcome_of(code: [u8; 2]) -> Result<Outcome, Malformed> {
         [3, 0] => Outcome::NotSent,
         [4, 0] => Outcome::Uncertain,
         [5, 0] => Outcome::Denied,
+        [6, level] => Outcome::Panel(Panel::Changed(level)),
+        [7, 0] => Outcome::Panel(Panel::Unchanged),
+        [8, 0] => Outcome::Panel(Panel::NotApplied),
         _ => return Err(Malformed),
     })
 }
 
-fn status_body(status: Option<RowStatus>) -> [u8; 5] {
+const STATUS_BODY: usize = 6;
+/// A status frame's body: its number, then the status.
+const STATUS_FRAME: usize = 4 + STATUS_BODY;
+
+fn status_body(status: Option<RowStatus>) -> [u8; STATUS_BODY] {
     let Some(status) = status else {
-        return [0; 5];
+        return [0; STATUS_BODY];
     };
     [
         device_code(status.device),
@@ -247,11 +308,12 @@ fn status_body(status: Option<RowStatus>) -> [u8; 5] {
         },
         u8::from(status.keyboard_brightness),
         u8::from(status.display_usage),
+        u8::from(status.panel_step),
     ]
 }
 
 fn status_of(body: &[u8]) -> Result<Option<RowStatus>, Malformed> {
-    if body == [0; 5] {
+    if body == [0; STATUS_BODY] {
         return Ok(None);
     }
     Ok(Some(RowStatus {
@@ -270,6 +332,7 @@ fn status_of(body: &[u8]) -> Result<Option<RowStatus>, Malformed> {
         },
         keyboard_brightness: flag(body[3])?,
         display_usage: flag(body[4])?,
+        panel_step: flag(body[5])?,
     }))
 }
 
@@ -278,7 +341,7 @@ impl ToWorker {
         match self {
             Self::Hello => Frame::new(HELLO, nonce, &[]),
             Self::Status { sequence, status } => {
-                let mut body = [0u8; 9];
+                let mut body = [0u8; STATUS_FRAME];
                 body[..4].copy_from_slice(&sequence.to_le_bytes());
                 body[4..].copy_from_slice(&status_body(status));
                 Frame::new(STATUS, nonce, &body)
@@ -297,7 +360,7 @@ impl ToWorker {
         let (kind, nonce, body) = frame.parts()?;
         let message = match (kind, body.len()) {
             (HELLO, 0) => Self::Hello,
-            (STATUS, 9) => Self::Status {
+            (STATUS, STATUS_FRAME) => Self::Status {
                 sequence: word(body),
                 status: status_of(&body[4..])?,
             },

@@ -3,7 +3,16 @@
 //!
 //! - **Admission.** A request runs only for the exact device the Agent's
 //!   verified, fresh status names, and only an operation that status offers
-//!   (`admits`). Anything else is `Denied` and nothing is sent.
+//!   (`admits`). Anything else is `Denied` and nothing is sent. The one
+//!   exception is the release the endpoint owes (`Hold::Owed`): it goes to
+//!   the Service whatever the status says of the usage, and also without a
+//!   status, as managed and the Windows hook send every release; a status
+//!   that names another device still denies it (`releases`).
+//! - **Panel steps.** A panel step runs through the Agent's own brightness
+//!   route (`Port::step`), as the Windows hook's does, for the exact
+//!   device; a route that is not published answers `NotApplied` itself. A
+//!   step never latches the endpoint and never touches the hold: the
+//!   Display endpoint's recovery record holds a step in doubt.
 //! - **One sequence.** Requests are numbered from 1 on each connection and
 //!   carry its nonce. A stale nonce, a repeated, skipped or replayed number
 //!   and a malformed frame end the connection; none is answered.
@@ -21,10 +30,11 @@
 //!   requests may have left held (`Hold`), classified as the Windows hook's
 //!   executor classifies the same Service replies
 //!   (`function_row::service::display_usage`). When a connection ends while
-//!   a press is owed its release, the Agent sends `Released` itself under its
-//!   current admission. A release that was certainly not submitted stays
-//!   owed and is tried again at the next settle, as managed retries it; one
-//!   that may have been submitted is never sent again. The relay's end
+//!   a press is owed its release, the Agent sends `Released` itself unless
+//!   its current status names another device. A release that was certainly
+//!   not submitted stays owed and is tried again at the next settle, as
+//!   managed retries it; one that may have been submitted is never sent
+//!   again. The relay's end
 //!   settles too when no connection is open, as after a stop between
 //!   workers; the relay's port bounds what it sends after a stop
 //!   (`fence`).
@@ -45,9 +55,9 @@ use tokio::{
 };
 
 use super::wire::{
-    Direction, Frame, Nonce, Operation, Outcome, Reader, Request, RowStatus, ToWorker, Usage,
+    Direction, Frame, Nonce, Operation, Outcome, Panel, Reader, Request, RowStatus, ToWorker, Usage,
 };
-use crate::session_native::function_row::{Reply, Request as ServiceRequest, display_usage};
+use crate::session_native::function_row::{Request as ServiceRequest, display_usage};
 
 /// Managed `ControlOperationStatus.Applied` and `Blocked`, which the tests
 /// answer with.
@@ -56,15 +66,30 @@ pub(crate) const APPLIED: u8 = 1;
 #[cfg(test)]
 pub(crate) const BLOCKED: u8 = 2;
 
-/// The Agent's typed Service request for a relayed operation.
-pub(crate) fn service_request(operation: Operation) -> ServiceRequest {
-    match operation {
+/// The Agent's typed Service request for a relayed operation; none for a
+/// panel step, which the Agent performs itself.
+pub(crate) fn service_request(operation: Operation) -> Option<ServiceRequest> {
+    Some(match operation {
         Operation::KeyboardBrightness(way) => ServiceRequest::KeyboardBrightness(direction(way)),
         Operation::DisplayUsage(usage) => ServiceRequest::DisplayUsage(display(usage)),
+        Operation::PanelStep { .. } => return None,
+    })
+}
+
+/// The relayed answer to a panel step: the Windows hook's route outcome
+/// (`display_brightness::KeyEffects::relayed`).
+#[cfg(any(test, openblade_function_row_brightness))]
+pub(crate) fn panel(outcome: EffectOutcome<u8>) -> Panel {
+    match outcome {
+        EffectOutcome::Confirmed(level) => Panel::Changed(level),
+        EffectOutcome::NoOp => Panel::Unchanged,
+        EffectOutcome::Unsupported
+        | EffectOutcome::NotSubmitted
+        | EffectOutcome::PossiblySubmitted => Panel::NotApplied,
     }
 }
 
-fn direction(direction: Direction) -> ServiceDirection {
+pub(crate) fn direction(direction: Direction) -> ServiceDirection {
     match direction {
         Direction::Decrease => ServiceDirection::Decrease,
         Direction::Increase => ServiceDirection::Increase,
@@ -82,13 +107,7 @@ fn display(usage: Usage) -> DisplayBrightnessUsage {
 /// the Windows hook's classification of the same reply. A request the relay
 /// denied never reached the Service.
 fn submission(usage: Usage, outcome: Outcome) -> EffectOutcome<()> {
-    let reply = match outcome {
-        Outcome::Answered(status) => Reply::Answered(status),
-        Outcome::Refused => Reply::Refused,
-        Outcome::NotSent | Outcome::Denied => Reply::NotSent(io::ErrorKind::Other),
-        Outcome::Uncertain => Reply::Uncertain(io::ErrorKind::Other),
-    };
-    display_usage(display(usage), reply).0
+    display_usage(display(usage), super::reply(outcome)).0
 }
 
 /// Whether `outcome` leaves a Service submission in doubt: no verified reply
@@ -103,6 +122,11 @@ pub(crate) fn ambiguous(operation: Operation, outcome: Outcome) -> bool {
         Operation::DisplayUsage(usage) => {
             submission(usage, outcome) == EffectOutcome::PossiblySubmitted
         }
+        // As in the Windows hook (`display_brightness::KeyEffects::adjust`):
+        // a step in doubt is held by the Display endpoint's recovery record,
+        // which pauses every brightness write until a read resolves it, so
+        // the relay has nothing left to latch.
+        Operation::PanelStep { .. } => false,
     }
 }
 
@@ -141,24 +165,38 @@ impl Hold {
 }
 
 /// Whether the Agent's admission `status` takes `operation` for `device`:
-/// the exact device it verifies, and an operation its Service offers.
+/// the exact device it verifies, and an operation its Service offers. A
+/// panel step needs the device only: the route answers for itself.
 pub(crate) fn admits(status: Option<RowStatus>, device: Device, operation: Operation) -> bool {
     status.is_some_and(|status| {
         status.device == device
             && match operation {
                 Operation::KeyboardBrightness(_) => status.keyboard_brightness,
                 Operation::DisplayUsage(_) => status.display_usage,
+                Operation::PanelStep { .. } => true,
             }
     })
 }
 
-/// The Agent's Service and admission.
+/// Whether the release owed for `device` may go out under `status`: any
+/// status of that device, whatever it says of the usage, and no status at
+/// all. Managed's executor and the Windows hook send every release
+/// unconditionally, and the Service takes `Released` before its device
+/// checks; only a status that names another device stops it.
+pub(crate) fn releases(status: Option<RowStatus>, device: Device) -> bool {
+    status.is_none_or(|status| status.device == device)
+}
+
+/// The Agent's Service, brightness route and admission.
 pub(crate) trait Port {
     /// The Agent's verified, fresh admission now.
     fn status(&self) -> Option<RowStatus>;
-    /// One typed operation through the Agent's own Service authority, sent
-    /// at most once.
+    /// One typed Service operation through the Agent's own Service
+    /// authority, sent at most once.
     async fn send(&mut self, operation: Operation) -> Outcome;
+    /// One panel step through the Agent's own brightness route, with its
+    /// OSD, run at most once. `press` starts a press's repeats afresh.
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel;
 }
 
 /// Why a connection ended.
@@ -189,7 +227,7 @@ pub(crate) enum Reset {
     /// The owed release may have been submitted unconfirmed: it is never
     /// sent again.
     Unconfirmed(Outcome),
-    /// The Agent's admission does not take the release now: it stays owed.
+    /// The Agent's status names another device: the release stays owed.
     NotAdmitted,
 }
 
@@ -293,9 +331,9 @@ impl Endpoint {
         }
     }
 
-    /// Whether a latched endpoint still takes `request`: only the release
-    /// it owes, which is the neutralization managed sends after a press in
-    /// doubt, never a repeat of the request in doubt.
+    /// Whether `request` is the release this endpoint owes: the one request
+    /// a latched endpoint still takes, which is the neutralization managed
+    /// sends after a press in doubt, never a repeat of the request in doubt.
     fn owed_release(&self, request: Request) -> bool {
         request.operation == Operation::DisplayUsage(Usage::Released)
             && self.hold == Hold::Owed(request.device)
@@ -308,10 +346,17 @@ impl Endpoint {
         port: &mut P,
         report: &mut impl FnMut(Notice),
     ) -> Outcome {
-        if (self.latched.is_some() && !self.owed_release(request))
-            || !admits(port.status(), request.device, request.operation)
-        {
+        let status = port.status();
+        let admitted = if self.owed_release(request) {
+            releases(status, request.device)
+        } else {
+            self.latched.is_none() && admits(status, request.device, request.operation)
+        };
+        if !admitted {
             return Outcome::Denied;
+        }
+        if let Operation::PanelStep { direction, press } = request.operation {
+            return Outcome::Panel(port.step(direction, press).await);
         }
         let outcome = port.send(request.operation).await;
         self.record(request.device, request.operation, outcome, report);
@@ -339,7 +384,7 @@ impl Endpoint {
             return Reset::NotOwed;
         };
         let release = Operation::DisplayUsage(Usage::Released);
-        if !admits(port.status(), device, release) {
+        if !releases(port.status(), device) {
             return Reset::NotAdmitted;
         }
         let outcome = port.send(release).await;

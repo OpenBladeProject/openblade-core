@@ -34,6 +34,12 @@
 //! asks again. Keys carry a `QueryPerformanceCounter` timestamp taken as the
 //! packet is handled.
 //!
+//! A subscriber may also ask to hear when the sink caught up
+//! ([`watch_keyboards_caught_up`]): after each message the loop dispatched
+//! with no Raw Input left queued for the window, as managed
+//! `WindowsReactiveKeyboardSource` calls `ObserveKeyboardInputCaughtUp`, so
+//! every packet Windows delivered before has been handed to it.
+//!
 //! Callbacks run on the worker thread, one subscriber after another, and must
 //! not block or drop their own [`Watch`]. A panic in one ends that subscriber
 //! alone, with [`Event::Ended`]; the others go on.
@@ -223,6 +229,8 @@ enum Input {
     Session,
     /// A subscriber asked the worker to change the HID registrations.
     Registrations,
+    /// The loop dispatched a message and no Raw Input remains queued.
+    CaughtUp,
 }
 
 /// How the message loop of one sink is reached from another thread.
@@ -425,11 +433,15 @@ type Classify<D> = Box<dyn Fn(&str) -> Option<D> + Send>;
 /// A subscriber's callback.
 type Publish<D> = Box<dyn Fn(Event<D>) + Send>;
 
+/// A subscriber's caught-up callback.
+type CaughtUp = Box<dyn Fn() + Send>;
+
 /// Turns inputs into events of the devices one subscriber named.
 struct Typed<D> {
     interest: Interest,
     classify: Classify<D>,
     publish: Publish<D>,
+    caught_up: Option<CaughtUp>,
     /// The decision per device handle: `None` is a device not named.
     known: HashMap<Device, Option<D>>,
 }
@@ -468,6 +480,11 @@ impl<D: Copy + Send> Listener for Typed<D> {
                 }
             }
             Input::Session if self.interest.hid => (self.publish)(Event::Reset(Reset::Session)),
+            Input::CaughtUp => {
+                if let Some(caught_up) = &self.caught_up {
+                    caught_up();
+                }
+            }
             Input::Session | Input::Registrations => {}
             Input::Key {
                 device,
@@ -952,6 +969,30 @@ pub fn watch_keyboards<D: Copy + Send + 'static>(
     watch_input(Interest::KEYS, classify, publish, opened)
 }
 
+/// [`watch_keyboards`] for a subscriber that also hears `caught_up` each
+/// time the loop has handed out every packet Windows queued for the sink
+/// (managed `ObserveKeyboardInputCaughtUp`). It runs on the worker, after
+/// the packets, and must not block either.
+pub fn watch_keyboards_caught_up<D: Copy + Send + 'static>(
+    classify: impl Fn(&str) -> Option<D> + Send + 'static,
+    publish: impl Fn(Event<D>) + Send + 'static,
+    caught_up: impl Fn() + Send + 'static,
+    opened: impl FnOnce(Result<(), Code>) + Send + 'static,
+) -> Result<Watch, Code> {
+    HUB.subscribe(
+        Environment::native(),
+        win32::Native::new,
+        win32::device_path,
+        Subscriber {
+            interest: Interest::KEYS,
+            classify: Box::new(classify),
+            publish: Box::new(publish),
+            caught_up: Some(Box::new(caught_up)),
+        },
+        opened,
+    )
+}
+
 /// [`watch_keyboards`] for a subscriber with an [`Interest`].
 pub fn watch_input<D: Copy + Send + 'static>(
     interest: Interest,
@@ -960,18 +1001,25 @@ pub fn watch_input<D: Copy + Send + 'static>(
     opened: impl FnOnce(Result<(), Code>) + Send + 'static,
 ) -> Result<Watch, Code> {
     HUB.subscribe(
-        Environment {
-            owner: &KEYBOARD_INPUT,
-            clock: win32::observed_now,
-            stop_wait: STOP_WAIT,
-        },
+        Environment::native(),
         win32::Native::new,
         win32::device_path,
-        interest,
-        classify,
-        publish,
+        Subscriber {
+            interest,
+            classify: Box::new(classify),
+            publish: Box::new(publish),
+            caught_up: None,
+        },
         opened,
     )
+}
+
+/// One subscriber's callbacks.
+struct Subscriber<D> {
+    interest: Interest,
+    classify: Classify<D>,
+    publish: Publish<D>,
+    caught_up: Option<CaughtUp>,
 }
 
 /// What a watch takes from its surroundings, so a test can supply its own.
@@ -982,6 +1030,17 @@ struct Environment {
     clock: fn() -> i64,
     /// How long a stop waits for the worker.
     stop_wait: Duration,
+}
+
+impl Environment {
+    /// The process's own surroundings.
+    fn native() -> Self {
+        Self {
+            owner: &KEYBOARD_INPUT,
+            clock: win32::observed_now,
+            stop_wait: STOP_WAIT,
+        }
+    }
 }
 
 /// The sink of one process: the worker that currently serves subscribers.
@@ -1000,22 +1059,21 @@ impl Hub {
     /// Win32 surface on the worker thread, as it must live on the thread that
     /// uses it, and `resolve` is how the worker names a device; a subscriber
     /// that joins a running sink uses neither.
-    #[allow(clippy::too_many_arguments)]
     fn subscribe<A: Win32, D: Copy + Send + 'static>(
         &self,
         environment: Environment,
         make: impl FnOnce(Arc<AtomicBool>) -> A + Send + 'static,
         resolve: impl FnMut(Device) -> Result<Option<String>, Code> + Send + 'static,
-        interest: Interest,
-        classify: impl Fn(&str) -> Option<D> + Send + 'static,
-        publish: impl Fn(Event<D>) + Send + 'static,
+        subscriber: Subscriber<D>,
         opened: impl FnOnce(Result<(), Code>) + Send + 'static,
     ) -> Result<Watch, Code> {
         let stop_wait = environment.stop_wait;
+        let interest = subscriber.interest;
         let mut listener: Box<dyn Listener> = Box::new(Typed {
             interest,
-            classify: Box::new(classify),
-            publish: Box::new(publish),
+            classify: subscriber.classify,
+            publish: subscriber.publish,
+            caught_up: subscriber.caught_up,
             known: HashMap::new(),
         });
         let mut opened: Opened = Box::new(opened);

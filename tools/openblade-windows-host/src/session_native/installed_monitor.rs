@@ -429,6 +429,11 @@ pub(super) fn run(
                         feature = "agent-function-row-v1"
                     ))]
                     function_row.clone(),
+                    #[cfg(all(
+                        feature = "agent-snap-tap-driver-v1",
+                        openblade_function_row_brightness
+                    ))]
+                    brightness.clone(),
                 )
             }));
             #[cfg(feature = "agent-special-keys-v1")]

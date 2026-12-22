@@ -38,9 +38,9 @@ use windows_sys::Win32::{
         },
         WindowsAndMessaging::{
             CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetMessageTime,
-            GetMessageW, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage, RegisterClassExW,
-            TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE, WM_INPUT, WM_INPUT_DEVICE_CHANGE,
-            WM_POWERBROADCAST, WNDCLASSEXW,
+            GetMessageW, GetQueueStatus, HWND_MESSAGE, MSG, PostMessageW, PostQuitMessage,
+            QS_RAWINPUT, RegisterClassExW, TranslateMessage, UnregisterClassW, WM_APP, WM_CLOSE,
+            WM_INPUT, WM_INPUT_DEVICE_CHANGE, WM_POWERBROADCAST, WNDCLASSEXW,
         },
     },
 };
@@ -226,6 +226,15 @@ impl Win32 for Native {
             }
             if FAULTED.replace(false) {
                 return Err(PANICKED);
+            }
+            // Managed `ObserveKeyboardInputCaughtUp`: the high word holds the
+            // input types still queued for this thread.
+            // SAFETY: reads this thread's own queue.
+            if (unsafe { GetQueueStatus(QS_RAWINPUT) } >> 16) & QS_RAWINPUT == 0 {
+                // The dispatcher catches a subscriber's panic itself.
+                if catch_unwind(AssertUnwindSafe(|| deliver(Input::CaughtUp))).is_err() {
+                    return Err(PANICKED);
+                }
             }
         }
     }

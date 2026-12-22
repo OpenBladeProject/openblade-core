@@ -32,8 +32,8 @@ use super::{
     peer::{Facts, Own, own_agent, own_worker},
     server,
     wire::{
-        Direction, DriverMode, FRAME_MAX, Frame, Malformed, Nonce, Operation, Outcome, Reader,
-        Request, RowStatus, ToWorker, Usage,
+        Direction, DriverMode, FRAME_MAX, Frame, Malformed, Nonce, Operation, Outcome, Panel,
+        Reader, Request, RowStatus, ToWorker, Usage,
     },
 };
 
@@ -44,6 +44,10 @@ const FAILED: u8 = 3;
 const PRESS: Operation = Operation::DisplayUsage(Usage::Held(Direction::Increase));
 const RELEASE: Operation = Operation::DisplayUsage(Usage::Released);
 const STEP: Operation = Operation::KeyboardBrightness(Direction::Decrease);
+const PANEL: Operation = Operation::PanelStep {
+    direction: Direction::Increase,
+    press: true,
+};
 const BUFFER: usize = 512;
 
 fn admitted(device: Device) -> RowStatus {
@@ -53,16 +57,43 @@ fn admitted(device: Device) -> RowStatus {
         driver_mode: DriverMode::Active,
         keyboard_brightness: true,
         display_usage: true,
+        panel_step: true,
     }
 }
 
-const ALL_OPERATIONS: [Operation; 5] = [
+const ALL_OPERATIONS: [Operation; 9] = [
     Operation::KeyboardBrightness(Direction::Decrease),
     Operation::KeyboardBrightness(Direction::Increase),
     Operation::DisplayUsage(Usage::Released),
     Operation::DisplayUsage(Usage::Held(Direction::Decrease)),
     Operation::DisplayUsage(Usage::Held(Direction::Increase)),
+    Operation::PanelStep {
+        direction: Direction::Decrease,
+        press: false,
+    },
+    Operation::PanelStep {
+        direction: Direction::Increase,
+        press: false,
+    },
+    Operation::PanelStep {
+        direction: Direction::Decrease,
+        press: true,
+    },
+    Operation::PanelStep {
+        direction: Direction::Increase,
+        press: true,
+    },
 ];
+
+fn panels() -> Vec<Outcome> {
+    vec![
+        Outcome::Panel(Panel::Changed(0)),
+        Outcome::Panel(Panel::Changed(100)),
+        Outcome::Panel(Panel::Changed(u8::MAX)),
+        Outcome::Panel(Panel::Unchanged),
+        Outcome::Panel(Panel::NotApplied),
+    ]
+}
 
 fn outcomes() -> Vec<Outcome> {
     let mut all: Vec<Outcome> = (0..=4).map(Outcome::Answered).collect();
@@ -72,6 +103,7 @@ fn outcomes() -> Vec<Outcome> {
         Outcome::Uncertain,
         Outcome::Denied,
     ]);
+    all.extend(panels());
     all
 }
 
@@ -107,13 +139,14 @@ fn statuses() -> Vec<Option<RowStatus>> {
                 DriverMode::Inactive,
                 DriverMode::Active,
             ] {
-                for bits in 0..4 {
+                for bits in 0..8 {
                     all.push(Some(RowStatus {
                         device,
                         primary,
                         driver_mode,
                         keyboard_brightness: bits & 1 != 0,
                         display_usage: bits & 2 != 0,
+                        panel_step: bits & 4 != 0,
                     }));
                 }
             }
@@ -180,8 +213,17 @@ async fn a_frame_outside_the_closed_set_is_malformed() {
         bytes[index] = value;
         bytes
     };
-    // Version, kind, device and both operation bytes.
-    for (index, value) in [(1, 2), (2, 0x82), (23, 0), (23, 4), (24, 3), (25, 3)] {
+    // Version (the first, before the panel step), kind, device and both
+    // operation bytes.
+    for (index, value) in [
+        (1, 1),
+        (1, 3),
+        (2, 0x82),
+        (23, 0),
+        (23, 4),
+        (24, 4),
+        (25, 3),
+    ] {
         let frame = frame_of(&mutated(index, value)).await.unwrap();
         assert_eq!(Request::decode(&frame), Err(Malformed), "{index}={value}");
     }
@@ -210,12 +252,37 @@ async fn a_frame_outside_the_closed_set_is_malformed() {
         ToWorker::decode(&frame_of(&bytes).await.unwrap()),
         Err(Malformed)
     );
+    // A panel answer of no change or no step carries no level.
+    for code in [7, 8, 9] {
+        let mut bytes = reply.as_bytes().to_vec();
+        bytes[23] = code;
+        bytes[24] = 1;
+        assert_eq!(
+            ToWorker::decode(&frame_of(&bytes).await.unwrap()),
+            Err(Malformed),
+            "{code}"
+        );
+    }
+    // A panel step beyond its two flags.
+    let panel = Request {
+        sequence: 1,
+        device: Device::Rz09_0581,
+        operation: PANEL,
+    }
+    .encode(&NONCE);
+    let mut bytes = panel.as_bytes().to_vec();
+    assert_eq!(&bytes[24..26], [3, 3]);
+    bytes[25] = 4;
+    assert_eq!(
+        Request::decode(&frame_of(&bytes).await.unwrap()),
+        Err(Malformed)
+    );
     let status = ToWorker::Status {
         sequence: 1,
         status: Some(admitted(Device::Rz09_0581)),
     }
     .encode(&NONCE);
-    for (index, value) in [(23, 4), (24, 3), (25, 3), (26, 2), (27, 2)] {
+    for (index, value) in [(23, 4), (24, 3), (25, 3), (26, 2), (27, 2), (28, 2)] {
         let mut bytes = status.as_bytes().to_vec();
         bytes[index] = value;
         assert_eq!(
@@ -272,7 +339,7 @@ fn the_hold_follows_what_the_service_may_have_kept() {
             for operation in ALL_OPERATIONS {
                 let after = hold.after(device, operation, outcome);
                 let expected = match operation {
-                    Operation::KeyboardBrightness(_) => hold,
+                    Operation::KeyboardBrightness(_) | Operation::PanelStep { .. } => hold,
                     Operation::DisplayUsage(Usage::Held(_)) => {
                         if certainly_unsent(outcome) {
                             hold
@@ -325,6 +392,8 @@ fn an_outcome_in_doubt_is_ambiguous() {
                 Operation::DisplayUsage(_) => {
                     outcome != Outcome::Answered(APPLIED) && !certainly_unsent(outcome)
                 }
+                // The Display endpoint's recovery record holds a step in doubt.
+                Operation::PanelStep { .. } => false,
             };
             assert_eq!(
                 endpoint::ambiguous(operation, outcome),
@@ -360,8 +429,58 @@ fn each_operation_becomes_the_hooks_own_typed_request() {
             ServiceRequest::DisplayUsage(DisplayBrightnessUsage::Held(ServiceDirection::Increase)),
         ),
     ] {
-        assert_eq!(endpoint::service_request(operation), request);
+        assert_eq!(endpoint::service_request(operation), Some(request));
     }
+    // A panel step is the Agent's own, never a Service request.
+    assert_eq!(endpoint::service_request(PANEL), None);
+}
+
+#[test]
+fn a_panel_step_answers_what_the_hooks_route_did() {
+    use openblade_platform_windows::function_row_hook::executor::EffectOutcome;
+    for (route, panel) in [
+        (EffectOutcome::Confirmed(42), Panel::Changed(42)),
+        (EffectOutcome::NoOp, Panel::Unchanged),
+        (EffectOutcome::Unsupported, Panel::NotApplied),
+        (EffectOutcome::NotSubmitted, Panel::NotApplied),
+        (EffectOutcome::PossiblySubmitted, Panel::NotApplied),
+    ] {
+        assert_eq!(endpoint::panel(route), panel, "{route:?}");
+    }
+}
+
+#[test]
+fn only_a_panel_step_takes_a_panel_answer() {
+    for outcome in outcomes() {
+        for operation in ALL_OPERATIONS {
+            let panel_answer = matches!(outcome, Outcome::Panel(_));
+            let panel_step = matches!(operation, Operation::PanelStep { .. });
+            let either = matches!(
+                outcome,
+                Outcome::NotSent | Outcome::Uncertain | Outcome::Denied
+            );
+            assert_eq!(
+                outcome.answers(operation),
+                either || panel_answer == panel_step,
+                "{operation:?} {outcome:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn an_owed_release_needs_only_no_other_devices_status() {
+    let status = admitted(Device::Rz09_0581);
+    assert!(endpoint::releases(Some(status), Device::Rz09_0581));
+    assert!(endpoint::releases(
+        Some(RowStatus {
+            display_usage: false,
+            ..status
+        }),
+        Device::Rz09_0581
+    ));
+    assert!(endpoint::releases(None, Device::Rz09_0581));
+    assert!(!endpoint::releases(Some(status), Device::Rz09_0528));
 }
 
 #[test]
@@ -388,13 +507,23 @@ fn only_the_exact_device_and_an_offered_operation_are_admitted() {
     };
     assert!(!endpoint::admits(Some(no_step), Device::Rz09_0581, STEP));
     assert!(endpoint::admits(Some(no_step), Device::Rz09_0581, PRESS));
+    // A panel step needs the exact device only: the route answers for itself.
+    let no_panel = RowStatus {
+        panel_step: false,
+        ..status
+    };
+    assert!(endpoint::admits(Some(no_panel), Device::Rz09_0581, PANEL));
+    assert!(!endpoint::admits(Some(status), Device::Rz09_0528, PANEL));
+    assert!(!endpoint::admits(None, Device::Rz09_0581, PANEL));
 }
 
-/// The Agent's Service and admission, scripted.
+/// The Agent's Service, panel route and admission, scripted.
 struct Service {
     status: Option<RowStatus>,
     outcomes: VecDeque<Outcome>,
     sent: Vec<Operation>,
+    panels: VecDeque<Panel>,
+    stepped: Vec<(Direction, bool)>,
 }
 
 impl Service {
@@ -403,6 +532,8 @@ impl Service {
             status: Some(admitted(Device::Rz09_0581)),
             outcomes: outcomes.iter().copied().collect(),
             sent: Vec::new(),
+            panels: VecDeque::new(),
+            stepped: Vec::new(),
         }
     }
 }
@@ -417,6 +548,11 @@ impl Port for Service {
         self.outcomes
             .pop_front()
             .unwrap_or(Outcome::Answered(APPLIED))
+    }
+
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel {
+        self.stepped.push((direction, press));
+        self.panels.pop_front().unwrap_or(Panel::Changed(60))
     }
 }
 
@@ -712,8 +848,8 @@ async fn a_release_in_doubt_is_never_sent_again_and_one_unadmitted_waits() {
     assert_eq!(endpoint.hold(), Hold::Doubtful);
     assert_eq!(endpoint.latched(), Some(Outcome::Uncertain));
 
-    // The admission withdrew the usage before the loss: nothing is sent,
-    // and the release waits for an admission that takes it.
+    // The admission moved to another device before the loss: nothing is
+    // sent, and the release waits for a status that does not name another.
     let mut endpoint = Endpoint::default();
     let mut service = Service::admitting(&[Outcome::Answered(APPLIED)]);
     let (agent, mut worker) = pair();
@@ -819,12 +955,23 @@ struct Withdrawing<'a>(&'a mut Service, bool);
 
 impl Port for Withdrawing<'_> {
     fn status(&self) -> Option<RowStatus> {
-        if self.1 { None } else { self.0.status() }
+        if self.1 {
+            self.0.status.map(|status| RowStatus {
+                device: Device::Rz09_0528,
+                ..status
+            })
+        } else {
+            self.0.status()
+        }
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
         self.1 = true;
         self.0.send(operation).await
+    }
+
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel {
+        self.0.step(direction, press).await
     }
 }
 
@@ -1192,13 +1339,25 @@ impl Port for Slow {
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
+        self.wait().await;
+        self.service.send(operation).await
+    }
+
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel {
+        self.wait().await;
+        self.service.step(direction, press).await
+    }
+}
+
+impl Slow {
+    /// Records the cancel flag as the exchange begins and ends.
+    async fn wait(&mut self) {
         let began = self.canceled.load(Acquire);
         if let Some(started) = self.started.take() {
             let _ = started.send(());
         }
         tokio::time::sleep(self.delay).await;
         self.seen.push((began, self.canceled.load(Acquire)));
-        self.service.send(operation).await
     }
 }
 
@@ -2079,4 +2238,350 @@ fn the_worker_accepts_only_its_supervisors_agent() {
             "agent {name}"
         );
     }
+}
+
+// ---- Panel steps and the owed release ----
+
+/// A Service whose admission becomes `then` after its first send.
+struct Shifting<'a> {
+    service: &'a mut Service,
+    shifted: bool,
+    then: Option<RowStatus>,
+}
+
+impl Port for Shifting<'_> {
+    fn status(&self) -> Option<RowStatus> {
+        if self.shifted {
+            self.then
+        } else {
+            self.service.status()
+        }
+    }
+
+    async fn send(&mut self, operation: Operation) -> Outcome {
+        self.shifted = true;
+        self.service.send(operation).await
+    }
+
+    async fn step(&mut self, direction: Direction, press: bool) -> Panel {
+        self.service.step(direction, press).await
+    }
+}
+
+/// A press the Service applied, then the worker's release once the Agent's
+/// status became `then`, then the worker's loss; what was sent, the reply
+/// to the release, and the reset.
+async fn release_after(
+    then: Option<RowStatus>,
+    press: Outcome,
+) -> (Vec<Operation>, Outcome, Reset) {
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[press]);
+    let mut port = Shifting {
+        service: &mut service,
+        shifted: false,
+        then,
+    };
+    let (agent, mut worker) = pair();
+    let (served, released) = tokio::join!(
+        endpoint.serve(
+            agent,
+            NONCE,
+            &mut port,
+            std::future::pending(),
+            super::PERIOD,
+            |_| {}
+        ),
+        async move {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+            worker.send(&nonce, 2, Device::Rz09_0581, RELEASE).await;
+            worker.reply(2).await
+        }
+    );
+    (service.sent, released, served.1)
+}
+
+#[tokio::test]
+async fn the_owed_release_goes_out_whatever_the_status_says_of_the_usage() {
+    let usage_dropped = RowStatus {
+        display_usage: false,
+        ..admitted(Device::Rz09_0581)
+    };
+    // The flag dropped mid-hold, or the Agent's status lapsed: the release
+    // still reaches the Service, as managed and the hook send it.
+    for then in [Some(usage_dropped), None] {
+        let (sent, released, reset) = release_after(then, Outcome::Answered(APPLIED)).await;
+        assert_eq!(sent, [PRESS, RELEASE], "{then:?}");
+        assert_eq!(released, Outcome::Answered(APPLIED), "{then:?}");
+        assert_eq!(reset, Reset::NotOwed, "{then:?}");
+    }
+    // Also on a latched endpoint: it is the release the latch still takes.
+    let (sent, released, _) = release_after(None, Outcome::Uncertain).await;
+    assert_eq!(sent, [PRESS, RELEASE]);
+    assert_eq!(released, Outcome::Answered(APPLIED));
+}
+
+#[tokio::test]
+async fn a_status_of_another_device_denies_the_owed_release_and_it_stays_owed() {
+    let other = Some(admitted(Device::Rz09_0528));
+    let (sent, released, reset) = release_after(other, Outcome::Answered(APPLIED)).await;
+    assert_eq!(sent, [PRESS]);
+    assert_eq!(released, Outcome::Denied);
+    assert_eq!(reset, Reset::NotAdmitted);
+}
+
+#[tokio::test]
+async fn a_release_not_owed_keeps_the_usage_gate() {
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[]);
+    service.status = Some(RowStatus {
+        display_usage: false,
+        ..admitted(Device::Rz09_0581)
+    });
+    serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, RELEASE).await;
+        assert_eq!(worker.reply(1).await, Outcome::Denied);
+    })
+    .await;
+    service.status = None;
+    serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, RELEASE).await;
+        assert_eq!(worker.reply(1).await, Outcome::Denied);
+    })
+    .await;
+    assert!(service.sent.is_empty());
+}
+
+#[tokio::test]
+async fn a_lost_worker_s_owed_release_settles_without_a_status() {
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[Outcome::Answered(APPLIED)]);
+    let mut port = Shifting {
+        service: &mut service,
+        shifted: false,
+        then: None,
+    };
+    let (agent, mut worker) = pair();
+    let (served, ()) = tokio::join!(
+        endpoint.serve(
+            agent,
+            NONCE,
+            &mut port,
+            std::future::pending(),
+            super::PERIOD,
+            |_| {}
+        ),
+        async move {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+        }
+    );
+    assert_eq!(served, (End::Closed, Reset::Released));
+    assert_eq!(service.sent, [PRESS, RELEASE]);
+}
+
+#[tokio::test]
+async fn a_panel_step_runs_on_the_agent_s_route_and_never_latches() {
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[]);
+    service.status = Some(RowStatus {
+        display_usage: false,
+        panel_step: false,
+        ..admitted(Device::Rz09_0581)
+    });
+    service.panels = [Panel::Changed(61), Panel::NotApplied, Panel::Unchanged].into();
+    let repeat = Operation::PanelStep {
+        direction: Direction::Increase,
+        press: false,
+    };
+    serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, PANEL).await;
+        assert_eq!(worker.reply(1).await, Outcome::Panel(Panel::Changed(61)));
+        // A refused or doubtful step is the Display endpoint's to hold.
+        worker.send(&nonce, 2, Device::Rz09_0581, repeat).await;
+        assert_eq!(worker.reply(2).await, Outcome::Panel(Panel::NotApplied));
+        worker.send(&nonce, 3, Device::Rz09_0581, repeat).await;
+        assert_eq!(worker.reply(3).await, Outcome::Panel(Panel::Unchanged));
+        // Another device's step is denied unrun.
+        worker.send(&nonce, 4, Device::Rz09_0528, PANEL).await;
+        assert_eq!(worker.reply(4).await, Outcome::Denied);
+    })
+    .await;
+    assert_eq!(
+        service.stepped,
+        [
+            (Direction::Increase, true),
+            (Direction::Increase, false),
+            (Direction::Increase, false)
+        ]
+    );
+    assert!(service.sent.is_empty());
+    assert_eq!(endpoint.latched(), None);
+    assert_eq!(endpoint.hold(), Hold::Clear);
+}
+
+#[tokio::test]
+async fn a_latched_endpoint_denies_a_panel_step() {
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[Outcome::Uncertain]);
+    serve(&mut endpoint, &mut service, async |mut worker| {
+        let nonce = worker.greeted().await;
+        worker.send(&nonce, 1, Device::Rz09_0581, STEP).await;
+        assert_eq!(worker.reply(1).await, Outcome::Uncertain);
+        worker.send(&nonce, 2, Device::Rz09_0581, PANEL).await;
+        assert_eq!(worker.reply(2).await, Outcome::Denied);
+    })
+    .await;
+    assert!(service.stepped.is_empty());
+}
+
+#[tokio::test]
+async fn a_port_stopped_before_it_steps_runs_one_canceled_step() {
+    let (handle, fence) = fence::fence();
+    let (slow, canceled) = Slow::new(&[], Duration::ZERO);
+    let mut port = fence.port(slow, canceled);
+    drop(handle);
+    // The route reads the flag and submits nothing; no exchange follows.
+    assert_eq!(
+        port.step(Direction::Decrease, true).await,
+        Panel::Changed(60)
+    );
+    assert_eq!(
+        port.step(Direction::Decrease, false).await,
+        Panel::NotApplied
+    );
+    assert_eq!(port.send(RELEASE).await, Outcome::NotSent);
+    let slow = port.into_inner();
+    assert_eq!(slow.service.stepped, [(Direction::Decrease, true)]);
+    assert_eq!(slow.seen, [(true, true)]);
+}
+
+#[tokio::test]
+async fn a_reply_of_the_other_kind_is_uncertain_and_ends_the_connection() {
+    for (operation, outcome) in [
+        (PRESS, Outcome::Panel(Panel::Changed(5))),
+        (PANEL, Outcome::Answered(APPLIED)),
+        (PANEL, Outcome::Refused),
+    ] {
+        let (client, shared, task, mut agent) = connected().await;
+        let pending = request(&client, operation);
+        assert_eq!(agent.request().await.operation, operation);
+        agent
+            .push(ToWorker::Reply {
+                sequence: 1,
+                outcome,
+            })
+            .await;
+        assert_eq!(bounded(pending).await.unwrap(), Outcome::Uncertain);
+        assert_eq!(bounded(task).await.unwrap(), ClientEnd::Malformed);
+        assert_eq!(shared.end(), Some(ClientEnd::Malformed));
+    }
+    // The matching kind is taken.
+    let (client, _shared, _task, mut agent) = connected().await;
+    let pending = request(&client, PANEL);
+    agent.request().await;
+    agent
+        .push(ToWorker::Reply {
+            sequence: 1,
+            outcome: Outcome::Panel(Panel::Unchanged),
+        })
+        .await;
+    assert_eq!(
+        bounded(pending).await.unwrap(),
+        Outcome::Panel(Panel::Unchanged)
+    );
+}
+
+#[test]
+fn the_last_pushed_status_outlives_its_lease_until_a_status_of_none() {
+    let epoch = Instant::now();
+    let shared = Shared::new(epoch);
+    assert_eq!(shared.latest(), None);
+    let status = admitted(Device::Rz09_0528);
+    shared.lease(Some(status), epoch + LEASE);
+    assert_eq!(shared.status(epoch + LEASE), None);
+    assert_eq!(shared.latest(), Some(status));
+    shared.lease(None, epoch + LEASE * 2);
+    assert_eq!(shared.latest(), None);
+    shared.lease(Some(status), epoch + LEASE);
+    shared.close(ClientEnd::Closed);
+    assert_eq!(shared.latest(), None);
+}
+
+/// The finished port's record: what it stepped and the cancel flag each time.
+type StepRecord = Arc<Mutex<(Vec<(Direction, bool)>, Vec<(bool, bool)>)>>;
+
+#[test]
+fn a_stop_mid_step_cancels_the_route_before_it_submits() {
+    let (handle, fence) = fence::fence();
+    let (started, began) = mpsc::channel();
+    let record: StepRecord = Arc::default();
+    let kept = Arc::clone(&record);
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let (mut slow, canceled) = Slow::new(&[], Duration::from_millis(200));
+            slow.started = Some(started);
+            let mut port = fence.port(slow, canceled);
+            assert_eq!(
+                port.step(Direction::Increase, true).await,
+                Panel::Changed(60)
+            );
+            assert_eq!(port.send(RELEASE).await, Outcome::NotSent);
+            let slow = port.into_inner();
+            *kept.lock().unwrap() = (slow.service.stepped.clone(), slow.seen.clone());
+        });
+    });
+    began.recv().unwrap();
+    assert_eq!(handle.stop(Duration::from_secs(5)), Finish::Finished);
+    thread.join().unwrap();
+    // Not canceled as the step began; the stop set the route's cancel flag
+    // before it ended, which a step still waiting for the gate obeys.
+    assert_eq!(
+        *record.lock().unwrap(),
+        (vec![(Direction::Increase, true)], vec![(false, true)])
+    );
+}
+
+#[tokio::test]
+async fn a_release_for_another_device_is_not_the_one_owed() {
+    // The RZ09-0581's press is owed a release. With no status, a release
+    // naming the RZ09-0528 is not that debt: it keeps the usage gate.
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[Outcome::Answered(APPLIED)]);
+    let mut port = Shifting {
+        service: &mut service,
+        shifted: false,
+        then: None,
+    };
+    let (agent, mut worker) = pair();
+    let (served, ()) = tokio::join!(
+        endpoint.serve(
+            agent,
+            NONCE,
+            &mut port,
+            std::future::pending(),
+            super::PERIOD,
+            |_| {}
+        ),
+        async move {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+            worker.send(&nonce, 2, Device::Rz09_0528, RELEASE).await;
+            assert_eq!(worker.reply(2).await, Outcome::Denied);
+        }
+    );
+    // The RZ09-0581's own release still settles it.
+    assert_eq!(served, (End::Closed, Reset::Released));
+    assert_eq!(service.sent, [PRESS, RELEASE]);
 }

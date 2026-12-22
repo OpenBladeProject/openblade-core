@@ -308,6 +308,7 @@ pub(crate) struct World {
     pub(crate) events: RefCell<Vec<Event>>,
     pub(crate) resets: Cell<usize>,
     pub(crate) guard: ActionGuard,
+    pub(crate) leftover: Cell<Leftover>,
     /// How each stop step ends, in managed's order; each completes when
     /// unset.
     pub(crate) stop: Cell<Option<[Outcome; 5]>>,
@@ -419,6 +420,9 @@ impl Pump for SimPump {
     }
     fn guard(&self) -> &ActionGuard {
         &self.0.guard
+    }
+    fn leftover(&self) -> Leftover {
+        self.0.leftover.get()
     }
     fn stop(&mut self) -> Outcome {
         step(&self.0, "Pump", 0)
@@ -576,4 +580,50 @@ fn an_uncertain_reset_leaves_the_stop_incomplete() {
             "StatusClient"
         ]
     );
+}
+
+#[test]
+fn a_hold_the_actions_could_not_release_leaves_the_stop_incomplete_and_is_named() {
+    for (leftover, suffix) in [
+        (
+            Leftover {
+                release_lost: true,
+                output_uncertain: false,
+            },
+            "; ReleaseLost",
+        ),
+        (
+            Leftover {
+                release_lost: true,
+                output_uncertain: true,
+            },
+            "; ReleaseLost; OutputUncertain",
+        ),
+        (
+            Leftover {
+                release_lost: false,
+                output_uncertain: true,
+            },
+            "; OutputUncertain",
+        ),
+    ] {
+        let world = World::ready(Device::Rz09_0581);
+        let mut row = context(Device::Rz09_0581, &world);
+        let _ = world.guard.execute(Phase::Up, || Err(RESET_FAILED));
+        world.leftover.set(leftover);
+        // The failure names a hold only after the stop's final reset.
+        assert_eq!(
+            row.describe_failure().unwrap(),
+            "Condition=ActionFailed; ExceptionType=IOException; InnerExceptionType=None"
+        );
+        assert!(!row.stop());
+        // Every step completed, yet the hold is left.
+        assert!(!row.stop_completed(), "{leftover:?}");
+        assert_eq!(
+            row.describe_stop_failure(),
+            format!(
+                "Condition=ActionFailed; ExceptionType=IOException; InnerExceptionType=None{suffix}"
+            )
+        );
+    }
 }
