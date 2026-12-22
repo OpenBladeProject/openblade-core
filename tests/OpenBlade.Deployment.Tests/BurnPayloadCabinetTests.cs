@@ -51,6 +51,7 @@ public sealed class BurnPayloadCabinetTests
     [InlineData("0 0 5, 0 6 3, 1 0 6", "overlap")]
     [InlineData("0 0 5, 0 5 4, 1 1 5", "overlap")]
     [InlineData("0 0 5, 0 5 4, 2 0 6", "overlap")]
+    [InlineData("0 0 5, 0 5 4, 1 0 6, 0 6 1", "overlap")]
     [InlineData("1 0 6, 0 0 5, 0 5 4", "overlap")]
     [InlineData("0 0 5, 0 5 4", "does not end at the folder data")]
     [InlineData("0 0 5, 1 0 6", "do not cover")]
@@ -99,6 +100,13 @@ public sealed class BurnPayloadCabinetTests
         CabinetEntry[] apart = [new("0", 0, 0, 8), new("u0", 0, 8, 1), new("u1", 0, 9, 1), new("u2", 0, 8, 1)];
         Assert.Equal(3, Open(Cabinet(adjacent, [[.. manifest, 1]]), ux: true).Count);
         Assert.Contains("overlap", Refuse(Cabinet(apart, [[.. manifest, 1, 2]]), ux: true), StringComparison.Ordinal);
+
+        // It has at most two folders, and a repeated file is in the folder of its first copy.
+        CabinetEntry[] otherFolder = [new("0", 0, 0, 8), new("u0", 1, 0, 1), new("u1", 1, 1, 1), new("u2", 0, 1, 1)];
+        Assert.Contains("overlap", Refuse(Cabinet(otherFolder, [manifest, [1, 2]]), ux: true), StringComparison.Ordinal);
+        CabinetEntry[] threeFolders = [new("0", 0, 0, 8), new("u0", 1, 0, 1), new("u1", 2, 0, 1)];
+        Assert.Equal(2, Open(Cabinet(threeFolders[..2], [manifest, [1]]), ux: true).Count);
+        Assert.Contains("header", Refuse(Cabinet(threeFolders, [manifest, [1], [2]]), ux: true), StringComparison.Ordinal);
     }
 
     private static BurnFixtureCabinet Open(byte[] cabinet, int maximum = Limit, bool authored = true, bool ux = false) =>
