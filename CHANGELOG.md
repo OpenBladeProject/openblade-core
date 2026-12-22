@@ -7,11 +7,11 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
-- Power profiles and application profiles can now include Razer Laptop Cooling Pad fan and lighting settings. Save them from the Cooling pad page, or copy them into an application under Applications. A profile without its own pad settings uses the ones saved on the Cooling pad page.
+- Power profiles and application profiles can now include Razer Laptop Cooling Pad fan and lighting settings. Save them from the Cooling pad page, or copy them into an application under Applications. A profile without its own pad settings uses the ones saved on the Cooling pad page. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
 
 ### Changed
 
-- OpenBlade now always applies your cooling pad settings when Windows starts, when the laptop wakes and when you reconnect the pad, instead of leaving the pad on its own settings. Before, this needed **Restore them** and did not happen after reconnecting. **Release control** still leaves the pad alone until you choose a setting again. If an earlier version had stopped controlling the pad, choose a pad setting once after updating.
+- OpenBlade now always applies your cooling pad settings when Windows starts, when the laptop wakes and when you reconnect the pad, instead of leaving the pad on its own settings. Before, this needed **Restore them** and did not happen after reconnecting. **Release control** still leaves the pad alone until you choose a setting again. If an earlier version had stopped controlling the pad, choose a pad setting once after updating. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
 
 ### Fixed
 
