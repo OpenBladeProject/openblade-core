@@ -6,7 +6,7 @@ branch: feat/native-restart-continuity
 ---
 
 ## Decided
-A later process of the same native generation may open a new owner run only with the proof `continuity::clean_end` returns (owner_continuity.rs), taken once in `ReadLease::acquire` under the exclusion, owner writer and attempt custody handles: every earlier launch drained, owner history empty or Retired, a whole four-record run inside the 4096-record bound, and the thermal journal without a stage, authenticated, settled and with no owned fan. The journal conditions are the ones `WindowsNativeThermalHistory.Rows(requireSettled)` demands of a retiring generation, so the first process of a new generation always meets them. Both readers (native_owner_record.rs, NativeOwnerCustody.cs) share tests/data/native-owner-chain-v1.json.
+A later process of the same native generation may open a new owner run only with the proof `continuity::clean_end` returns (owner_continuity.rs), taken once as the read run begins (`read_run::Run::begin`, called from `ReadLease::acquire`) under the exclusion, owner writer and attempt custody handles: owner history empty or Retired, a whole four-record run inside the 4096-record bound, and the thermal journal without a stage, authenticated, settled and with no owned fan. A launch without a drain record does not end native control by itself: it counts only while its own owner run is open (`Unclean::UndrainedLaunch`), where `Unclean::UnretiredOwner` refuses the same history. The journal conditions are the ones `WindowsNativeThermalHistory.Rows(requireSettled)` demands of a retiring generation. A new generation does not always meet them: after Setup hands back an exited owner, the history still ends in that open run over its unsettled journal. A recovery-only process reports `writesBlocked` and tells the laptop owner in the status message what is off, why and what to do (`Unclean::message`, `Snapshot::with_recovery_only`). Both readers (native_owner_record.rs, NativeOwnerCustody.cs) share tests/data/native-owner-chain-v1.json.
 
 ## Tried and ruled out
 - Deciding from the existence of the read marker: it says a process started, not how it ended.
@@ -16,7 +16,9 @@ A later process of the same native generation may open a new owner run only with
 
 ## Watch out
 - Owner records are never compacted: 1024 writing runs for the life of an installation, over all generations. At the bound the process is recovery-only. This needs a checkpoint stage before cutover.
-- A Stop that leaves an unsettled row, an owned fan or an interrupted rollover is not a clean end; later processes stay recovery-only until Setup retires the generation.
+- A Stop that leaves an unsettled row, an owned fan or an interrupted rollover is not a clean end, although it retires its run; later processes stay recovery-only. Setup is not a way out at this tip: it classifies unsettled rows only for a last owner that is not Retired, and it refuses a generation with an undrained launch other than that owner's (P41 changes this).
+- Refusing every undrained launch was a regression: a start that ended before it opened a run, or after its run was Retired, sent no firmware setter, and at the base the next process wrote.
 - The pinned predecessor reader in Deployment.Tests refuses same-generation successors, so an older Setup refuses a restarted history whole.
-- `ReadLease::acquire` needs the installed origin; only the ignored private-root tests reach it.
+- `ReadLease::acquire`, `Origin::undrained_launches` and `Store::activate_first` need the installed origin and its protected roots; no test reaches them, the ignored private-root tests included (they use `Store::injected` and a custody double). The decision itself is driven through `Run::begin` over real files.
+- A new Rust test module runs in CI only if a filtered lane in rust.yml names it; the list near line 1516 is the lint list.
 - msys `sed -i` without `-b` rewrites CRLF files as LF; cargo-d slots can starve a lane for 10+ minutes.
