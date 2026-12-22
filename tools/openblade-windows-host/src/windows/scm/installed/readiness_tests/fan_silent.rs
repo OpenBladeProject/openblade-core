@@ -240,6 +240,23 @@ async fn a_readback_other_than_silent_manual_stops_the_entry() {
     }
 }
 
+/// A return must read back Automatic fans under Silent: another state leaves
+/// its row unresolved, and Stop writes nothing after it.
+#[tokio::test]
+async fn a_readback_other_than_silent_automatic_leaves_the_return_unresolved() {
+    for (selector, manual) in [(PERFORMANCE, 0), (BALANCED, 0), (SILENT, 1)] {
+        let r = silent_rig(FULL, 1).await;
+        r.port.state.lock().unwrap().reads_after = Some((2, selector, manual));
+        let out = r.request(fan_request(414, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 2, "{selector} {manual}: {out}");
+        assert_eq!(*progress(&r, 414).last().unwrap(), 13);
+        assert!(r.storage.pending(), "{selector} {manual}");
+        r.origin.stop();
+        assert!(r.source.lock().await.drain().await.is_err());
+        assert_eq!(writes(&r), 2, "{selector} {manual}");
+    }
+}
+
 /// Managed pins the class an entry and a return under Silent started on
 /// (`EnsureThermalWritePowerAsync`): any other class before a setter stops
 /// the recipe there, with nothing replayed.
