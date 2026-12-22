@@ -224,6 +224,34 @@ fn a_reset_cancels_the_running_press_and_drops_the_queued_ones() {
     assert!(!presses.canceled());
 }
 
+/// Managed's power notification resets the special keys: Fn reads released
+/// everywhere, and no press from before a suspend changes the display after
+/// the resume. The status still admits the next one.
+#[cfg(feature = "agent-session-power-relay-v1")]
+#[test]
+fn a_suspend_or_resume_resets_the_input_and_drops_earlier_presses() {
+    let presses = Presses::over(admitted());
+    let recorder = Recorder::default();
+    presses.admission.attach(Box::new(recorder.clone()));
+    let resets = presses.admission.fn_resets();
+    let before = *resets.borrow();
+    recorder.1.lock().unwrap().clear();
+    presses.press();
+    assert!(!presses.canceled());
+    presses.press();
+    // Returns while the cycle still runs, as Windows waits for the callback.
+    presses.admission.reset_input();
+    assert_eq!(*resets.borrow(), before + 1);
+    assert_eq!(*recorder.1.lock().unwrap(), [Layer::FnReset]);
+    presses.finish.send(REFUSED).unwrap();
+    assert!(presses.canceled());
+    assert!(presses.idle());
+    presses.press();
+    assert!(!presses.canceled());
+    presses.finish.send(CycleOutcome::Changed).unwrap();
+    assert!(!presses.canceled());
+}
+
 #[test]
 fn a_canceled_press_is_no_failure() {
     struct Reset<'a>(&'a Admission, &'a Queue);

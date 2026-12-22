@@ -380,7 +380,15 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-session-power-relay-v1")]
             features.push(feature(|feature_stop| {
-                super::power_relay::run(origin.clone(), feature_stop)
+                // Managed's power notification resets the same Fn input.
+                #[cfg(feature = "agent-function-row-v1")]
+                let reset_input: Option<super::power_relay::InputReset> = {
+                    let function_row = function_row.clone();
+                    Some(Box::new(move || function_row.reset_input()))
+                };
+                #[cfg(not(feature = "agent-function-row-v1"))]
+                let reset_input = None;
+                super::power_relay::run(origin.clone(), feature_stop, reset_input)
             }));
             #[cfg(feature = "agent-lighting-policy-v1")]
             features.push(feature(|feature_stop| {

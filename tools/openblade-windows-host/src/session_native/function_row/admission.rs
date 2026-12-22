@@ -404,6 +404,20 @@ impl Admission {
         self.release_fn();
     }
 
+    /// A suspend or resume, as managed's power notification runs
+    /// `ResetFunctionPInput`: Fn reads released, the layer's queued actions
+    /// are dropped and Fn+R's running one is canceled before its submission.
+    /// The status stays, so a press after it is a new one. Windows waits for
+    /// the caller, so this takes only short locks and waits for no action.
+    #[cfg(feature = "agent-session-power-relay-v1")]
+    pub(crate) fn reset_input(&self) {
+        {
+            let _state = self.state();
+            self.count_reset();
+        }
+        self.release_fn();
+    }
+
     /// Managed `ResetFunctionPInput` for the driver worker's own Fn source,
     /// which only the count reaches. Call it under the state's lock.
     fn count_reset(&self) {

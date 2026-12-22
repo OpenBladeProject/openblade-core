@@ -51,6 +51,55 @@ fn only_suspend_and_resume_count_and_a_repeated_direction_is_ignored() {
     assert_eq!(relay.notify(RESUME_SUSPEND), None);
 }
 
+/// Managed invalidates the function input for every suspend and resume it is
+/// told of, a repeated direction included, before the report starts.
+#[test]
+fn every_suspend_and_resume_first_resets_the_function_input() {
+    let resets = Arc::new(AtomicI64::new(0));
+    let count = Arc::clone(&resets);
+    let relay = relay(&clock()).resetting(Some(Box::new(move || {
+        count.fetch_add(1, SeqCst);
+    })));
+    for kind in [0, 1, 2, 3, 5, 6, 8, 9, 10, 0x8013] {
+        assert_eq!(relay.on_notification(kind), None);
+    }
+    assert_eq!(resets.load(SeqCst), 0);
+    for (index, kind) in [RESUME_AUTOMATIC, RESUME_SUSPEND].into_iter().enumerate() {
+        assert_eq!(relay.on_notification(kind), None);
+        assert_eq!(resets.load(SeqCst), index as i64 + 1);
+    }
+    // One report for the two; the relay ends with the role.
+    assert!(matches!(relay.next(), Next::Send(_)));
+    relay.dispose();
+    assert_eq!(relay.on_notification(SUSPEND), None);
+    assert_eq!(resets.load(SeqCst), 2);
+}
+
+/// A suspend's callback waits for its report, which the reset precedes.
+#[test]
+fn a_suspend_resets_before_its_report_is_awaited() {
+    let order = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let (reset, sent) = (Arc::clone(&order), Arc::clone(&order));
+    let relay = Arc::new(relay(&clock()).resetting(Some(Box::new(move || {
+        reset.lock().unwrap().push("reset");
+    }))));
+    let callback = {
+        let relay = Arc::clone(&relay);
+        thread::spawn(move || relay.on_notification(SUSPEND))
+    };
+    let suspend = loop {
+        match relay.next() {
+            Next::Idle => thread::yield_now(),
+            Next::Send(transition) => break transition,
+            _ => panic!("a report to send"),
+        }
+    };
+    sent.lock().unwrap().push("report");
+    relay.finish(suspend);
+    assert_eq!(callback.join().unwrap(), None);
+    assert_eq!(*order.lock().unwrap(), ["reset", "report"]);
+}
+
 #[test]
 fn a_newer_transition_cancels_the_active_report_and_replaces_the_pending_one() {
     let relay = relay(&clock());
