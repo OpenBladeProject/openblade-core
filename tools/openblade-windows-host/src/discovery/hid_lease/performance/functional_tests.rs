@@ -1067,11 +1067,14 @@ async fn cancellation_closes_every_candidate() {
 #[tokio::test(start_paused = true)]
 async fn the_callers_deadline_ends_discovery_as_a_timeout() {
     let contract = row("RZ09-0508");
-    let laptop = Rc::new(Laptop::new(contract, &[Answer::Silence, COHERENT]));
-    let refusal = laptop.discover_within(Duration::from_secs(1)).await;
-    assert_eq!(refusal.unwrap().err(), Some(Refusal::TimedOut));
-    assert_eq!(*laptop.ids.borrow(), [(0, 1)]);
-    assert_closed(&laptop.log());
+    // Another candidate waits, or it was the last one.
+    for answers in [&[Answer::Silence, COHERENT][..], &[Answer::Silence]] {
+        let laptop = Rc::new(Laptop::new(contract, answers));
+        let refusal = laptop.discover_within(Duration::from_secs(1)).await;
+        assert_eq!(refusal.unwrap().err(), Some(Refusal::TimedOut));
+        assert_eq!(*laptop.ids.borrow(), [(0, 1)]);
+        assert_closed(&laptop.log());
+    }
 
     for (time, sent) in [
         (Duration::ZERO, 0),
@@ -1390,6 +1393,12 @@ fn probe_ids_stay_in_the_model_range_wherever_the_round_starts() {
     }
     // No start is likelier, so two processes rarely issue the same IDs.
     assert!(starts[1..].iter().all(|count| (8..=9).contains(count)));
+    // Nor do IDs beyond it count: a probe never draws them.
+    let pool = Transactions::starting_at(0x20);
+    for _ in 0..8 {
+        assert!(pool.reserve_pair().unwrap().iter().all(|id| pool.sent(*id)));
+    }
+    assert_eq!(pool.reserve_probe_pair(0x1F), Some([17, 18]));
     let pool = Transactions::new();
     pool.poison();
     assert_eq!(pool.reserve_probe_pair(0x1F), None);
