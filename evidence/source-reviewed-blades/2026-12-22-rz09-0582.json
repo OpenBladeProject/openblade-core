@@ -489,7 +489,7 @@
     },
     "temporaryFullCharge": {
       "admission": "Admitted as source-reviewed temporary full charge without physical validation.",
-      "contract": "GET 07/8F [0], SET 07/0F [mask]. Bit 04 changes by read-modify-write, and the other bits are kept.",
+      "contract": "GET 07/8F [0], SET 07/0F [mask]. Synapse changes bit 04 by read-modify-write and keeps the other bits. OpenBlade writes only 00 or 04, and only while the other bits, including local dimming (08), are clear.",
       "notEstablished": "Whether the firmware clears bit 04 at full charge, on unplugging or across a restart.",
       "findings": [
         {

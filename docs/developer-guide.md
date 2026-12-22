@@ -413,9 +413,9 @@ Current admissions:
   Boost level. With `0x0A` (Maximum Fans and local dimming), Clear refuses
   because of Maximum Fans, and the Maximum Fans and Balanced writes refuse
   because of local dimming. Turn off Maximum Fans or local dimming in Synapse.
-- RZ09-0530 (`02C5`), RZ09-0528 (`02C6`) and RZ09-0581 (`02E0`) report local
-  dimming as `ObservedOnly`: Synapse sets `0x08` to follow Windows HDR on these
-  models.
+- RZ09-0530 (`02C5`), RZ09-0528 (`02C6`), RZ09-0581 (`02E0`) and RZ09-0582
+  (`02E1`) report local dimming as `ObservedOnly`: Synapse sets `0x08` to follow
+  Windows HDR on these models.
 - Turning local dimming on is not admitted on any model.
 
 Source pins are in

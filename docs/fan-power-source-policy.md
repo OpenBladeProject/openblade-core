@@ -98,8 +98,8 @@ every profile's current preset and range coverage is in the
 | `Blade 18 - RZ09-0484` | `1532:02A0` | `672` | Automatic only | Automatic, shared fixed target in Balanced, 2,200-3,800 RPM | Exact Balanced setters and a rising fan-1 RPM stream are observed. The pinned class-1 stored-target getter is source-backed and must succeed before writes. The earlier ignored-RPM report concerned HyperBoost. Silent also admits linked 2,200-5,300 RPM targets on full external power. Balanced/Silent host curves preserve separate target requests and hold the active preset maximum without temperature data; variable curves and physical RPM independence remain unverified. Custom and Performance manual fans remain unavailable. See [Blade 18 legacy evidence](blade18-observer-evidence.md#follow-up-bundle-2026-10-17). |
 
 The source-reviewed policy retains battery Fixed on RZ09-0483/RZ09-0482 and
-Balanced-only linked fixed targets on RZ09-0484. RZ09-0530/RZ09-0529 additionally
-admit fixed targets in Battery Balanced with fresh metadata. The other dynamic
+Balanced-only linked fixed targets on RZ09-0484. RZ09-0530/RZ09-0529/RZ09-0582
+additionally admit fixed targets in Battery Balanced with fresh metadata. The other dynamic
 profiles do not gain battery manual targets. Source-reviewed curves require
 confirmed full-power AC and an admitted curve preset. RZ09-0482/RZ09-0483 reuse
 their ordinary AC Fixed preset scope, excluding HyperBoost; no Balanced reset or

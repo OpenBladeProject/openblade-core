@@ -161,6 +161,29 @@
         { "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js", "bytes": 186284, "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C" },
         { "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js", "bytes": 2448469, "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68" }
       ]
+    },
+    {
+      "feature": "BatterySaverPreset",
+      "access": "ObservedOnly",
+      "added": "2026-12-22",
+      "models": [
+        { "model": "RZ09-0281", "usbIdentity": "1532:0239", "synapseProduct": 569 },
+        { "model": "RZ09-0310", "usbIdentity": "1532:024A", "synapseProduct": 586 },
+        { "model": "RZ09-03102", "usbIdentity": "1532:0252", "synapseProduct": 594 },
+        { "model": "RZ09-0327", "usbIdentity": "1532:0259", "synapseProduct": 601 }
+      ],
+      "observed": "Each product lists Battery Saver on AC and on battery and writes it as raw 3. The 2026-12-22 exact-model records have the offsets.",
+      "writePath": "OpenBlade reads raw 3 as Battery Saver but does not offer it: there is no reviewed way back to Balanced while the laptop stays on battery. Choosing a preset on AC leaves it.",
+      "sources": [
+        { "url": "https://apps.razer.com/synapse/products/569/mw/main.5004282c3189439ff4af.js", "bytes": 162819, "sha256": "DBB1861F2171BEE6647404B2F244C11F6FE8DB31C5E5A26385DBCB0670009F0B" },
+        { "url": "https://apps.razer.com/synapse/products/569/mw/6737.f9665d55072e9fe17dc4.js", "bytes": 2344056, "sha256": "7411D5E4A7CB9FA5C622D1FA5817719489C03F18B5E2CFC50BC8E5930DED743E" },
+        { "url": "https://apps.razer.com/synapse/products/586/mw/main.30e350ef66c3ff698ff8.js", "bytes": 152145, "sha256": "5D56EF0E943B4B971A349FA231BF7783801E3A288C081916B9DE42B1342DC38C" },
+        { "url": "https://apps.razer.com/synapse/products/586/mw/2592.605cc8eafaedc88c8ae1.js", "bytes": 2397628, "sha256": "40D16BB7006F88CB897B4743EC353DCE5CF1A90EECEE4C3D8F3EBF335DCAD331" },
+        { "url": "https://apps.razer.com/synapse/products/594/mw/main.cd8f226c513dc421bee3.js", "bytes": 162761, "sha256": "3A5C00C3E8738B8E2CD39117C2D8A1694480B50A07CB5F73202F27FFD65235B0" },
+        { "url": "https://apps.razer.com/synapse/products/594/mw/6737.f320dffd35bf6cfdf490.js", "bytes": 2353647, "sha256": "D0ECB95C809AE9546107BDD7D907F1C2E728099A05B2BA45E3540C565A7BC6DD" },
+        { "url": "https://apps.razer.com/synapse/products/601/mw/main.356e79d1301faa7dbf8d.js", "bytes": 162082, "sha256": "EE1FE1460BB473BC832418C632F7DB22B5BAB47390EE02EF1E81C08E71229B81" },
+        { "url": "https://apps.razer.com/synapse/products/601/mw/6737.a1be95b8adda7b640abe.js", "bytes": 2353855, "sha256": "D5B3402CD9115BEDB2309A224BE4FFD45E9A0ED6D1E5632BC0F7C38E7F6BE0AC" }
+      ]
     }
   ],
   "outOfScope": [

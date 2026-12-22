@@ -39,8 +39,9 @@ offers levels 0–2.
 ## Battery
 
 The charge limit runs from 50% to 80% in 5% steps, through `07/92` and
-`07/12`. Temporary full charge is available. It sets one bit of the shared
-`07/8F` and `07/0F` value and keeps the others.
+`07/12`. Temporary full charge is available. Its bit shares the `07/8F` and
+`07/0F` value with the other Power Mode Control options, so OpenBlade changes it only
+while those, including local dimming, are off.
 
 ## Lighting
 
