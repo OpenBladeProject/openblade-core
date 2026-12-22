@@ -278,8 +278,8 @@ pub(super) struct Pad {
     policy: RefCell<Option<UserPolicy>>,
     /// The last suspend whose revocation ran.
     suspended: Cell<u64>,
-    /// Whether the active user's settings are still to be loaded.
-    unloaded: Cell<bool>,
+    /// The user whose activation has begun and not ended.
+    incoming: RefCell<Option<User>>,
     /// A place for each request that may wait (`REQUESTS`).
     requests: Semaphore,
     /// Whether an invalid profile entry was recorded.
@@ -337,7 +337,7 @@ impl Pad {
             activation: Mutex::default(),
             policy: RefCell::default(),
             suspended: Cell::new(0),
-            unloaded: Cell::new(false),
+            incoming: RefCell::default(),
             requests: Semaphore::new(REQUESTS),
             profile_refused: Cell::new(false),
         })
@@ -358,33 +358,49 @@ impl Pad {
 
     /// Managed's pad steps of a user's activation: control ends, the pad gets
     /// its own configuration back, and the new user's settings load. The old
-    /// user may already be signed out, so only the new one is checked. The
-    /// thread runs both steps before any later operation, so a slow one ends
-    /// only the wait for it.
-    async fn activate(&self, user: &User) {
+    /// user may already be signed out, so only the new one is checked.
+    ///
+    /// The thread runs both steps before any operation of the new user, so a
+    /// slow one ends only the wait for it, and the handback never ends control
+    /// that user started. A step the queue refuses is the error: the user is
+    /// not served yet, and the next tick begins again there.
+    async fn activate(&self, user: &User) -> Result<(), Fault> {
         let _serial = self.activation.lock().await;
         let previous = self.active.borrow().clone();
-        if previous.as_ref() == Some(user) && !self.unloaded.get() {
-            return;
+        let begun = self.incoming.borrow().clone();
+        if previous.as_ref() == Some(user) && begun.is_none() {
+            return Ok(());
         }
+        self.incoming.replace(Some(user.clone()));
         let until = Instant::now() + HANDBACK;
         if previous.is_some_and(|(sid, _)| sid != user.0) {
-            self.shared.revoke_until_next_start();
+            if begun.as_ref() != Some(user) {
+                self.shared.revoke_until_next_start();
+            }
             let handback = Operation::Release {
                 user: None,
                 admission: self.gate.writes(user),
             };
-            let handback = self.submit(handback, Cancel::until(until.into_std()));
-            let _ = timeout_at(until, handback.reply()).await;
+            self.begin(handback, until).await?;
         }
         self.active.replace(Some(user.clone()));
         self.policy.replace(None);
-        let load = Operation::SetUser(user.0.clone());
-        let load = self.submit(load, Cancel::default());
-        let loaded = timeout_at(until, load.reply()).await;
-        // A full queue refused it: the next tick asks again.
-        self.unloaded
-            .set(matches!(loaded, Ok(Err(fault)) if fault == busy()));
+        self.begin(Operation::SetUser(user.0.clone()), until)
+            .await?;
+        self.incoming.replace(None);
+        Ok(())
+    }
+
+    /// Queues `operation` and waits for it until `until` at most. It runs
+    /// whenever the thread gets to it. The error is a queue that refused it.
+    async fn begin(&self, operation: Operation, until: Instant) -> Result<(), Fault> {
+        let pending = self.submit(operation, Cancel::default());
+        if let Some(refused) = pending.refused() {
+            return Err(refused.clone());
+        }
+        // A failure is in the pad's own message.
+        let _ = timeout_at(until, pending.reply()).await;
+        Ok(())
     }
 
     /// Ends control once for each suspend, also one that a resume followed
@@ -409,7 +425,9 @@ impl Pad {
         if !self.shared.status().recovery_required && !self.shared.retains_ownership() {
             return None;
         }
-        let user = self.active.borrow().clone()?;
+        // Whoever is at the console: the pad gets its own configuration.
+        let incoming = self.incoming.borrow().clone();
+        let user = incoming.or_else(|| self.active.borrow().clone())?;
         Some(Operation::Release {
             user: None,
             admission: self.gate.hands_back(&user, suspend),
@@ -429,6 +447,11 @@ impl Pad {
 
     /// Stop's first step: control ends and the handback starts beside the
     /// laptop's own cleanup, which never waits for the pad.
+    ///
+    /// The origin has stopped before this (`StatusOrigin::normal_stop` in
+    /// `drain_by`), which refuses every ordinary write from then on. Ending
+    /// control alone would not: an operation still reading would write after
+    /// it (`Worker::stop`), and the handback could miss that write.
     pub(super) fn begin_stop(&self, deadline: Instant) -> Stopping {
         self.shared.revoke_until_next_start();
         let until = deadline.min(Instant::now() + HANDBACK);
@@ -493,7 +516,8 @@ impl Port {
             self.pad.see_suspend();
             if self.pad.gate.awake() {
                 if let Some(user) = self.pad.gate.console_user() {
-                    self.pad.activate(&user).await;
+                    // Refused: the next tick asks again.
+                    let _ = self.pad.activate(&user).await;
                 }
                 self.maintain(&mut seen).await;
             }
@@ -606,7 +630,7 @@ impl Port {
         let until = Instant::now() + RECIPE_BUDGET;
         let pad = &self.pad;
         let _place = pad.requests.try_acquire().map_err(|_| busy())?;
-        pad.activate(user).await;
+        pad.activate(user).await?;
         let latest = self.latest();
         let client = || pid.and_then(|pid| Some((pid, pad.gate.host.client(pid)?)));
         let named =

@@ -219,6 +219,12 @@ impl Shared {
         self.start_due.store(true, SeqCst);
     }
 
+    /// How often control has ended.
+    #[cfg(test)]
+    pub(crate) fn ended(&self) -> u64 {
+        self.generation()
+    }
+
     fn start_pending(&self) -> bool {
         self.starts_requested.load(SeqCst) > self.starts_served.load(SeqCst)
     }

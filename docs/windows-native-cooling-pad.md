@@ -93,7 +93,10 @@ The loop runs every 50 ms while Windows is awake, as
 1. ends control once for each suspend it has not seen, also one that a resume
    already followed;
 2. looks for a new console user. Another user gets the pad only after control
-   ended and the pad had its own configuration back;
+   ended and the restoration of the pad's own configuration was handed to its
+   thread, which runs it before anything of that user. While the thread's queue
+   has no room for it, no request of that user runs and the next tick asks
+   again;
 3. runs managed `MaintainAsync`, then `FollowProfileAsync` with the profile of
    the user's status. The loop waits for them for at most 2 s, so a pad that
    does not answer holds up neither the published status nor the next suspend.
@@ -125,8 +128,8 @@ and the power kind as every write does.
 
 The 2 s also pay for the operation in progress, which is not canceled: the
 restoration runs after it on the same thread. The handback before another
-user's activation has the same budget, and that activation waits for the pad no
-longer than it.
+user's activation is waited for as long, and then still runs when the thread
+gets to it: Windows is awake, and nothing else would restore the pad.
 
 At Stop the restoration has a place of its own beside the queue. Operations that
 still wait there are answered as stopped and do not run. Stop waits for the
@@ -144,7 +147,14 @@ stays. How much was written decides what comes next:
   nothing is written.
 - A budget that ends between a set and its get ends the exchange there, as in
   the managed Service. The session is not used again, the pad's state is
-  uncertain, and writes pause. The next start reads the pad before it writes.
+  uncertain, and writes pause.
+- A budget that ends between two sets of the restoration is uncertain too, since
+  only a part of the configuration is back. A restoration of the fan alone has
+  two sets.
+
+After an uncertain restoration the next start sends the pad nothing until the
+user reads it. The status says "Read the cooling pad before restoring retained
+settings."
 
 ## HyperBoost
 

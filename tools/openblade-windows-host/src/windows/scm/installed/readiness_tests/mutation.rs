@@ -1339,7 +1339,7 @@ impl StatusOrigin for Origin {
     }
     fn revoke(&self) {
         self.1.origin_revoked.store(true, Ordering::Release);
-        self.0.stop();
+        self.0.lose_trust();
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())

@@ -26,6 +26,7 @@ async fn padded() -> Padded {
     // The status the pad's writes are checked against.
     rig.get().await;
     let world = World::new(SID, USER.session);
+    world.script().origin = rig.origin.clone();
     let (pad, disk) = (Handle::default(), Disk::default());
     let composed = composed(&world, &pad, &disk, Tap::default());
     rig.runtime
@@ -125,7 +126,6 @@ async fn an_operation_is_published_and_stop_hands_the_pad_back() {
     let status = bench.rig.get().await;
     assert_eq!(&status["status"]["coolingPad"], pad);
     assert_eq!(bench.rig.port.state.lock().unwrap().writes, laptop);
-    bench.world.script().owns_stop = true;
     bench.rig.stop().await;
     assert!(bench.disk.ownership().is_none());
     assert_eq!(bench.rig.port.state.lock().unwrap().writes, laptop);
@@ -152,7 +152,6 @@ async fn a_held_pad_thread_leaves_the_laptops_stop_alone() {
     let rig = &bench.rig;
     rig.request(fixed(900)).await;
     let release = hold(&bench).await;
-    bench.world.script().owns_stop = true;
     let began = tokio::time::Instant::now();
     let drain = async {
         let mut source = rig.source.lock().await;
@@ -214,6 +213,9 @@ async fn a_stop_without_the_right_to_write_keeps_the_record() {
     let bench = padded().await;
     bench.rig.request(fixed(900)).await;
     let writes = bench.pad.pad().writes.len();
+    let lost = Arc::new(crate::origin_lifetime::Lifetime::default());
+    lost.lose_trust();
+    bench.world.script().origin = lost;
     bench.rig.stop().await;
     assert_eq!(bench.pad.pad().writes.len(), writes);
     assert!(bench.disk.ownership().is_some());

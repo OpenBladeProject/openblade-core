@@ -153,9 +153,9 @@ struct Job {
 type Claim = Arc<AtomicBool>;
 
 /// An operation in progress. Dropping it changes nothing: only Stop drops one,
-/// and Stop revokes control, so the operation ends at its next admission. A
-/// cancellation there instead would pause writes after a frame that completes,
-/// and refuse the handback Stop owes.
+/// and Stop has ended the admission of every write but its handback's, so the
+/// operation ends at its next one. A cancellation there instead would pause
+/// writes after a frame that completes, and refuse the handback Stop owes.
 pub(crate) struct Pending {
     /// Or why the operation was not queued.
     reply: Result<oneshot::Receiver<Result<Option<Reply>, Fault>>, Fault>,
@@ -167,7 +167,7 @@ impl Pending {
         self.reply?.await.unwrap_or_else(|_| Err(stopped()))
     }
 
-    #[cfg(test)]
+    /// Why the operation was not queued.
     pub(crate) fn refused(&self) -> Option<&Fault> {
         self.reply.as_ref().err()
     }
@@ -304,9 +304,20 @@ impl Worker {
         }
     }
 
-    /// Ends control. The thread finishes the operation in progress, whose next
-    /// write is refused, answers what still waits as stopped, runs `handback`
-    /// and closes the pad. No later operation is accepted.
+    /// How many more operations may wait.
+    #[cfg(test)]
+    pub(crate) fn room(&self) -> usize {
+        self.lane.as_ref().map_or(0, |lane| lane.jobs.capacity())
+    }
+
+    /// Ends control. The thread finishes the operation in progress, answers
+    /// what still waits as stopped, runs `handback` and closes the pad. No
+    /// later operation is accepted.
+    ///
+    /// The caller has already closed the admission of ordinary writes. The
+    /// revocation here stops an operation that has begun to write; one that is
+    /// still reading takes its generation afterwards, and only its admission
+    /// refuses its first write.
     pub(crate) fn stop(&mut self, handback: Handback) -> Ended {
         self.shared.revoke();
         if let Some(lane) = self.lane.take() {

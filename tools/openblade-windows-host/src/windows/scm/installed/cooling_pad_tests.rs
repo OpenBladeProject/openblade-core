@@ -9,6 +9,7 @@ use crate::{
         pad_model::{Disk, Handle, OTHER, USER},
         runtime::Outcome,
     },
+    origin_lifetime::Lifetime,
     service_status::{
         Snapshot,
         thermal_convergence::{DISCLOSURE_NOT_REQUIRED, MAINTAIN, ThermalConvergence},
@@ -22,8 +23,8 @@ const SESSION: u32 = 7;
 const PID: u32 = 42;
 
 pub(in super::super) struct Script {
-    pub(in super::super) trusted: bool,
-    pub(in super::super) owns_stop: bool,
+    /// The origin's own latch, so a Stop ends ordinary writes here too.
+    pub(in super::super) origin: Arc<Lifetime>,
     pub(in super::super) low_power: Option<Transition>,
     pub(in super::super) user: Option<User>,
     pub(in super::super) power: Option<u64>,
@@ -47,8 +48,7 @@ fn transition(generation: u64) -> Option<Transition> {
 impl World {
     pub(in super::super) fn new(sid: &str, session: u32) -> Self {
         Self(Arc::new(StdMutex::new(Script {
-            trusted: true,
-            owns_stop: false,
+            origin: Arc::default(),
             low_power: transition(0),
             user: Some((sid.to_owned(), session)),
             power: Some(1),
@@ -65,11 +65,11 @@ impl World {
 
 impl Host for World {
     fn trusted(&self, stopping: bool) -> bool {
-        let script = self.script();
+        let origin = self.script().origin.clone();
         if stopping {
-            script.owns_stop
+            origin.verify_owned_stop().is_ok()
         } else {
-            script.trusted
+            origin.verify().is_ok()
         }
     }
     fn low_power(&self) -> Option<Transition> {
@@ -198,6 +198,29 @@ impl Bench {
         release.entered().await
     }
 
+    /// Leaves no room in the queue of a held thread.
+    fn fill(&self) {
+        self.fill_but(0);
+    }
+
+    fn fill_but(&self, room: usize) {
+        while self.port.pad.worker.borrow().room() > room {
+            let read = Operation::Read {
+                user: USER.to_owned(),
+            };
+            drop(self.port.pad.submit(read, Cancel::default()));
+        }
+    }
+
+    /// Until the pad's thread has ended: it takes its state files with it.
+    fn closed(&self) {
+        let began = std::time::Instant::now();
+        while self.disk.shared() {
+            assert!(began.elapsed() < Duration::from_secs(10));
+            std::thread::sleep(Duration::from_millis(1));
+        }
+    }
+
     async fn apply(&self, rpm: i32) {
         let reply = self.ask(settings_request(rpm)).await;
         assert_eq!(reply.outcome, Outcome::Applied, "{}", reply.message);
@@ -234,6 +257,9 @@ impl Bench {
 /// What a timer of the paused clock may add to its time.
 const TIMER: Duration = Duration::from_millis(1);
 
+/// A window that ends well before the handback's own budget.
+const SHORT: Duration = Duration::from_millis(100);
+
 /// The next command of `pad` waits.
 pub(in super::super) struct Held {
     release: std::sync::mpsc::Sender<()>,
@@ -241,11 +267,23 @@ pub(in super::super) struct Held {
 }
 
 pub(in super::super) fn held(pad: &Handle) -> Held {
+    held_in(pad, |_| true)
+}
+
+/// The next set of `pad` waits; the reads before it pass.
+fn held_in_a_set(pad: &Handle) -> Held {
+    held_in(pad, |id| id & 0x80 == 0)
+}
+
+/// The next command of `pad` whose ID is `chosen` waits.
+fn held_in(pad: &Handle, chosen: fn(u8) -> bool) -> Held {
     let (release, wait) = std::sync::mpsc::channel::<()>();
     let (entered, entries) = std::sync::mpsc::channel();
-    pad.pad().hook = Some(Box::new(move |_| {
-        let _ = entered.send(());
-        let _ = wait.recv();
+    pad.pad().hook = Some(Box::new(move |(_, id)| {
+        if chosen(id) {
+            let _ = entered.send(());
+            let _ = wait.recv();
+        }
     }));
     Held { release, entries }
 }
@@ -305,6 +343,14 @@ fn speed(pad: &Handle) -> i32 {
     i32::from(pad.pad().fans[1][1]) * 50
 }
 
+/// What a handback restores: the pad's own preset and demand, the mode, the
+/// brightness and both effects.
+fn shown(pad: &Handle) -> impl PartialEq + std::fmt::Debug + use<> {
+    let pad = pad.pad();
+    let (fans, mode, brightness, effects) = pad.configuration();
+    (fans[0], pad.speed, mode, brightness, effects)
+}
+
 type Change = fn(&mut Script);
 
 #[test]
@@ -312,8 +358,9 @@ fn every_admission_condition_closes_the_write_alone() {
     let user = (USER.to_owned(), SESSION);
     let gate = |world: &World| Gate::new(Arc::new(world.clone()));
     // What changed, and whether control itself continues.
-    let changes: [(Change, bool); 10] = [
-        (|script| script.trusted = false, false),
+    let changes: [(Change, bool); 11] = [
+        (|script| script.origin.stop(), false),
+        (|script| script.origin.lose_trust(), false),
         (|script| script.low_power = None, false),
         (|script| script.low_power = transition(1), false),
         (|script| script.user = None, false),
@@ -361,11 +408,12 @@ fn a_handback_belongs_to_its_exact_suspend_or_to_stop() {
     assert!(!suspend());
     // Stop's cleanup is admitted also in low power, and only while owned.
     assert!(!stop());
-    world.script().owns_stop = true;
+    world.script().origin.stop();
     assert!(stop());
-    world.script().trusted = false;
     world.script().low_power = transition(3);
     assert!(!suspend() && stop());
+    world.script().origin.lose_trust();
+    assert!(!suspend() && !stop());
     let changes: [Change; 3] = [
         |script| script.user = Some((OTHER.into(), SESSION)),
         |script| script.power = Some(2),
@@ -373,7 +421,7 @@ fn a_handback_belongs_to_its_exact_suspend_or_to_stop() {
     ];
     for change in changes {
         let world = World::new(USER, SESSION);
-        world.script().owns_stop = true;
+        world.script().origin.stop();
         let gate = Gate::new(Arc::new(world.clone()));
         let stop = gate.hands_back(&user, None);
         assert!(stop());
@@ -470,7 +518,7 @@ async fn the_loop_follows_the_profile_of_the_user_it_serves() {
 async fn a_start_applies_the_saved_settings() {
     let first = Bench::new();
     first.apply(900).await;
-    first.world.script().owns_stop = true;
+    first.world.script().origin.stop();
     let deadline = Instant::now() + Duration::from_secs(2);
     let port = first.port.clone();
     port.pad.begin_stop(deadline).finish().await;
@@ -513,7 +561,8 @@ async fn another_users_choices_are_forgotten() {
     bench
         .run_until(|bench| bench.port.pad.policy.borrow().is_some())
         .await;
-    bench.port.pad.activate(&(OTHER.into(), SESSION)).await;
+    let other = (OTHER.into(), SESSION);
+    bench.port.pad.activate(&other).await.unwrap();
     assert!(bench.port.pad.policy.borrow().is_none());
 }
 
@@ -533,7 +582,8 @@ async fn another_user_waits_for_the_pad_no_longer_than_its_handback() {
     let other = (OTHER.to_owned(), SESSION);
     tokio::time::timeout(HANDBACK * 2, bench.port.pad.activate(&other))
         .await
-        .expect("the activation waits for the pad");
+        .expect("the activation waits for the pad")
+        .unwrap();
     assert_eq!(*bench.port.pad.active.borrow(), Some(other));
     assert!(!bench.pad_status().active);
     let last = bench.port.pad.submit(read(OTHER), Cancel::default());
@@ -542,32 +592,131 @@ async fn another_user_waits_for_the_pad_no_longer_than_its_handback() {
     assert!(last.reply().await.is_ok());
 }
 
-/// A queue that was full when the user changed loses neither the change nor the
-/// new user's settings.
+/// A queue that was full when the user changed loses neither the pad's
+/// handback nor the new user's settings, and control ends once for the change.
+#[tokio::test]
+async fn another_user_gets_the_pad_restored_once_the_queue_has_room() {
+    let bench = Bench::new();
+    let before = shown(&bench.pad);
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    bench.fill();
+    let other = (OTHER.to_owned(), SESSION);
+    bench.world.script().user = Some(other.clone());
+    read_again();
+    let pad = &bench.port.pad;
+    assert_eq!(pad.activate(&other).await, Err(busy()));
+    assert!(!bench.pad_status().active);
+    let ended = pad.shared.ended();
+    // Neither the next tick nor a request of theirs ends control again, and
+    // no request of theirs runs before the handback.
+    assert_eq!(pad.activate(&other).await, Err(busy()));
+    let reply = bench.ask_as(settings_request(1200), OTHER, PID).await;
+    assert_eq!(reply.message, busy().message());
+    assert_eq!(pad.shared.ended(), ended);
+    // The user before is still the one served, and a third is a new change.
+    assert_eq!(pad.active.borrow().as_ref().unwrap().0, USER);
+    let third = ("S-1-5-21-1-2-3-1003".to_owned(), SESSION);
+    assert_eq!(pad.activate(&third).await, Err(busy()));
+    assert_eq!(pad.shared.ended(), ended + 1);
+    drop(release);
+    bench
+        .run_until(|bench| bench.pad_status().requested == Settings::default())
+        .await;
+    assert_eq!(pad.active.borrow().as_ref(), Some(&other));
+    assert!(bench.disk.ownership().is_none());
+    assert_eq!(shown(&bench.pad), before);
+}
+
+/// The new user's settings load later when only the handback found room.
 #[tokio::test]
 async fn another_users_settings_load_once_the_queue_has_room() {
     let bench = Bench::new();
     bench.apply(900).await;
     let release = bench.hold().await;
-    let read = || Operation::Read {
-        user: USER.to_owned(),
-    };
-    while bench
-        .port
-        .pad
-        .submit(read(), Cancel::default())
-        .refused()
-        .is_none()
-    {}
+    bench.fill_but(1);
     let other = (OTHER.to_owned(), SESSION);
-    bench.port.pad.activate(&other).await;
-    bench.world.script().user = Some(other);
+    bench.world.script().user = Some(other.clone());
     read_again();
-    assert_eq!(bench.pad_status().requested, fixed(900));
+    tokio::time::pause();
+    assert_eq!(bench.port.pad.activate(&other).await, Err(busy()));
+    tokio::time::resume();
     drop(release);
     bench
         .run_until(|bench| bench.pad_status().requested == Settings::default())
         .await;
+    assert!(bench.disk.ownership().is_none());
+}
+
+/// A handback that outlasts the wait for it still runs, and before anything
+/// the new user asked for: it cannot end control they started.
+#[tokio::test]
+async fn a_late_handback_to_another_user_leaves_their_own_control() {
+    let bench = Bench::new();
+    let before = shown(&bench.pad);
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    let other = (OTHER.to_owned(), SESSION);
+    bench.world.script().user = Some(other.clone());
+    read_again();
+    // Past the wait on both clocks.
+    let began = std::time::Instant::now();
+    bench.port.pad.activate(&other).await.unwrap();
+    std::thread::sleep(HANDBACK.saturating_sub(began.elapsed()) + TICK);
+    let asked = bench.ask_as(settings_request(1200), OTHER, PID);
+    let (reply, ()) = tokio::join!(asked, async { drop(release) });
+    assert_eq!(reply.outcome, Outcome::Applied, "{}", reply.message);
+    assert!(bench.pad_status().active);
+    assert_eq!(speed(&bench.pad), 1200);
+    assert_eq!(bench.disk.ownership().unwrap().owner, OTHER);
+    let reply = bench.ask_as(release_request(), OTHER, PID).await;
+    assert_eq!(reply.outcome, Outcome::Applied, "{}", reply.message);
+    assert_eq!(shown(&bench.pad), before);
+}
+
+/// A Stop or suspend during a refused change of user hands the pad back for
+/// the user at the console.
+#[tokio::test]
+async fn a_stop_during_a_change_of_user_hands_the_pad_back() {
+    let bench = Bench::new();
+    let before = shown(&bench.pad);
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    bench.fill();
+    let other = (OTHER.to_owned(), SESSION);
+    bench.world.script().user = Some(other.clone());
+    read_again();
+    assert_eq!(bench.port.pad.activate(&other).await, Err(busy()));
+    bench.world.script().origin.stop();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stopping = bench.port.pad.begin_stop(deadline);
+    drop(release);
+    stopping.finish().await;
+    assert!(bench.disk.ownership().is_none());
+    assert_eq!(shown(&bench.pad), before);
+}
+
+/// An apply still in its first set has saved its record and shows no control
+/// yet. The Stop that finds it there owes the handback all the same.
+#[tokio::test]
+async fn stop_hands_back_a_pad_whose_first_set_is_in_progress() {
+    let bench = Bench::new();
+    let before = shown(&bench.pad);
+    let held = held_in_a_set(&bench.pad);
+    let release = tokio::select! {
+        reply = bench.ask(settings_request(900)) => panic!("{}", reply.message),
+        release = held.entered() => release,
+    };
+    let status = bench.pad_status();
+    assert!(!status.active && !status.recovery_required);
+    bench.world.script().origin.stop();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stopping = bench.port.pad.begin_stop(deadline);
+    drop(release);
+    stopping.finish().await;
+    assert!(bench.disk.ownership().is_none());
+    assert!(!bench.pad.pad().writes.is_empty());
+    assert_eq!(shown(&bench.pad), before);
 }
 
 /// Stop closes the next write of an operation it finds in progress.
@@ -575,7 +724,7 @@ async fn another_users_settings_load_once_the_queue_has_room() {
 async fn stop_ends_control_before_the_operation_in_progress_does() {
     let bench = Bench::new();
     bench.apply(900).await;
-    bench.world.script().owns_stop = true;
+    bench.world.script().origin.stop();
     let release = bench.hold().await;
     assert!(bench.pad_status().active);
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -592,22 +741,14 @@ async fn stop_ends_control_before_the_operation_in_progress_does() {
 async fn a_handback_writes_nothing_after_the_origin_is_revoked() {
     let bench = Bench::new();
     bench.apply(900).await;
-    bench.world.script().owns_stop = true;
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let (entered, entries) = std::sync::mpsc::channel();
-    bench.pad.pad().hook = Some(Box::new(move |(_, id)| {
-        // Sets only: the reads before the first one pass.
-        if id & 0x80 == 0 {
-            let _ = entered.send(());
-            let _ = held.recv();
-        }
-    }));
+    bench.world.script().origin.stop();
+    let held = held_in_a_set(&bench.pad);
     let writes = bench.pad.pad().writes.len();
     let deadline = Instant::now() + Duration::from_secs(5);
     let stopping = bench.port.pad.begin_stop(deadline);
-    entries.recv_timeout(Duration::from_secs(5)).unwrap();
-    // What `Origin::revoke` leaves `Native::trusted` to say.
-    bench.world.script().owns_stop = false;
+    let release = held.entered().await;
+    // What `Origin::revoke` does.
+    bench.world.script().origin.lose_trust();
     drop(release);
     stopping.finish().await;
     assert_eq!(bench.pad.pad().writes.len(), writes + 1);
@@ -637,6 +778,70 @@ async fn a_suspend_hands_the_pad_back_and_a_resume_starts_it_again() {
     assert_eq!(speed(&bench.pad), 900);
 }
 
+/// A pad that does not answer holds the preparation no longer than the
+/// handback's own budget.
+#[tokio::test]
+async fn a_suspend_waits_for_a_held_pad_no_longer_than_its_handback() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    bench.world.script().low_power = transition(1);
+    tokio::time::pause();
+    let began = Instant::now();
+    let prepared = bench.port.pad.prepare_suspend(1, began + HANDBACK * 3);
+    let ended = tokio::time::timeout(HANDBACK * 2, prepared).await;
+    ended.expect("the suspend waits for the pad");
+    let waited = began.elapsed();
+    assert!(
+        (HANDBACK..=HANDBACK + TIMER).contains(&waited),
+        "{waited:?}"
+    );
+    drop(release);
+}
+
+/// The preparation ends with the suspend's window, and a handback that did not
+/// begin by then writes nothing, although the suspend still admits it.
+#[tokio::test]
+async fn a_handback_past_its_suspends_window_writes_nothing() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let writes = bench.pad.pad().writes.len();
+    let release = bench.hold().await;
+    bench.world.script().low_power = transition(1);
+    let window = Instant::now() + SHORT;
+    let prepared = bench.port.pad.prepare_suspend(1, window);
+    let ended = tokio::time::timeout(HANDBACK / 2, prepared).await;
+    ended.expect("the suspend outlasts its window");
+    assert!(Instant::now() >= window);
+    // Behind the handback, which so has ended once this is answered.
+    let read = Operation::Read {
+        user: USER.to_owned(),
+    };
+    let read = bench.port.pad.submit(read, Cancel::default());
+    drop(release);
+    let _ = read.reply().await;
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+    assert!(bench.disk.ownership().is_some());
+}
+
+/// A Stop cut before it revokes its origin still admits the handback, whose
+/// own budget then refuses the late one.
+#[tokio::test]
+async fn a_handback_past_its_stops_budget_writes_nothing() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let writes = bench.pad.pad().writes.len();
+    let release = bench.hold().await;
+    bench.world.script().origin.stop();
+    let deadline = Instant::now() + SHORT;
+    bench.port.pad.begin_stop(deadline).finish().await;
+    assert!(Instant::now() >= deadline);
+    drop(release);
+    bench.closed();
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+    assert!(bench.disk.ownership().is_some());
+}
+
 #[tokio::test]
 async fn a_suspend_the_loop_never_saw_still_restarts_control() {
     let bench = Bench::new();
@@ -661,7 +866,7 @@ async fn stop_waits_for_a_held_pad_thread_no_longer_than_its_handback() {
     let bench = Bench::new();
     bench.apply(900).await;
     let release = bench.hold().await;
-    bench.world.script().owns_stop = true;
+    bench.world.script().origin.stop();
     let writes = bench.pad.pad().writes.len();
     tokio::time::pause();
     let began = Instant::now();
@@ -673,14 +878,9 @@ async fn stop_waits_for_a_held_pad_thread_no_longer_than_its_handback() {
         (HANDBACK..=HANDBACK + TIMER).contains(&waited),
         "{waited:?}"
     );
-    bench.world.script().owns_stop = false;
+    bench.world.script().origin.lose_trust();
     drop(release);
-    // The thread takes its state files with it.
-    let closed = std::time::Instant::now();
-    while bench.disk.shared() {
-        assert!(closed.elapsed() < Duration::from_secs(10));
-        std::thread::sleep(Duration::from_millis(1));
-    }
+    bench.closed();
     assert_eq!(bench.pad.pad().writes.len(), writes);
     assert!(bench.disk.ownership().is_some());
 }
