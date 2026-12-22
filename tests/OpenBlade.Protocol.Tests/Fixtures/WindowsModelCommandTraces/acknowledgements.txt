@@ -5,6 +5,10 @@ case preset 0D/02
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
+case preset 0D/02 number 2
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
 case preset-clearing-maximum-fans 07/0F
 for 029F 029D 02A0 02B6 02B7 02B8 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
@@ -12,7 +16,15 @@ case preset-clearing-maximum-fans 0D/02
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
+case preset-clearing-maximum-fans 0D/02 number 2
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
 case custom 0D/02
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
+case custom 0D/02 number 2
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
@@ -27,7 +39,15 @@ case fan-automatic 0D/02
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
+case fan-automatic 0D/02 number 2
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
 case fan-fixed 0D/02
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
+case fan-fixed 0D/02 number 2
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
@@ -35,11 +55,23 @@ case fan-fixed 0D/01
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
+case fan-fixed 0D/01 number 2
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
 case fan-fixed-targets-first 0D/01
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
+case fan-fixed-targets-first 0D/01 number 2
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
 case fan-fixed-targets-first 0D/02
+for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
+case fan-fixed-targets-first 0D/02 number 2
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
@@ -61,7 +93,15 @@ case hyperboost-enter 0D/02
 for 029F 02B7 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
+case hyperboost-enter 0D/02 number 2
+for 029F 02B7 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
 case hyperboost-exit 0D/02
+for 029F 02B7 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
+
+case hyperboost-exit 0D/02 number 2
 for 029F 02B7 = accepted echo,status-only,shorter,changed; uncertain longer,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 for 029D = accepted echo; uncertain status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=ThermalOnly
 
@@ -89,6 +129,21 @@ for 029F 029D 02C5 0255 02A0 02B7 02B8 02C7 = accepted echo,status-only,shorter,
 case effect-static-color 03/0B
 for 029F 029D 02C5 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 
+case effect-static-color 03/0B number 2
+for 029F 029D 02C5 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case effect-static-color 03/0B number 3
+for 029F 029D 02C5 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case effect-static-color 03/0B number 4
+for 029F 029D 02C5 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case effect-static-color 03/0B number 5
+for 029F 029D 02C5 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case effect-static-color 03/0B number 6
+for 029F 029D 02C5 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
 case effect-static-color 03/0A
 for 029F 029D 02C5 0255 02A0 0270 028C 028B 024B 0276 0279 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 
@@ -105,11 +160,51 @@ case frame-animation 03/0B
 for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
 
+case frame-animation 03/0B number 2
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-animation 03/0B number 3
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-animation 03/0B number 4
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-animation 03/0B number 5
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-animation 03/0B number 6
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
 case frame-animation 03/0A
 for 029F 029D 02C5 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
 
 case frame-uniform 03/0B
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-uniform 03/0B number 2
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-uniform 03/0B number 3
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-uniform 03/0B number 4
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-uniform 03/0B number 5
+for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
+
+case frame-uniform 03/0B number 6
 for 029F 029D 02C5 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 for 02A0 = accepted echo,status-only,shorter,longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum; uncertain none
 
@@ -180,11 +275,26 @@ for 02C7 = accepted echo,status-only,shorter; uncertain longer,changed,full-payl
 case independent-touchpad 00/59
 for 02C7 = accepted echo,status-only,shorter; uncertain longer,changed,full-payload,new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=LightingFieldsOnly
 
+case frame-animation 03/0B number 7
+for 02C7 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
 case frame-animation 0F/02
 for 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 
+case frame-animation 0F/02 number 2
+for 02C7 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case frame-uniform 03/0B number 7
+for 02C7 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
 case frame-uniform 0F/02
 for 02C7 028C 028A 028B 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case frame-uniform 0F/02 number 2
+for 02C7 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
+
+case frame-restore 0F/02 number 2
+for 02C7 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All
 
 case effect 03/0A
 for 0270 028C 028A 028B 024B 0276 0279 0245 = accepted echo,status-only,shorter,longer,changed,full-payload; uncertain new,busy,failure,timeout,not-supported,wrong-transaction,wrong-command,bad-checksum paused=All

@@ -11,48 +11,54 @@ case control-recovery-pending preset
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read preset
-for 029F 029D 02A0 = not-applied #ce0e3f2eb4
+for 029F 029D = not-applied @01 #ce0e3f2eb4
   G 0D/82 00010000 > 00010500
   G 0D/82 00020000 > 00020500
   G 07/8F 00 > 00
-for 02C5 0255 02C7 028C 028A 028B = not-applied #3f08ca87dd
+for 02C5 02C7 = not-applied @02 #3f08ca87dd
   G 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
-for 02B6 02B7 02B8 = not-applied #6db686770e
+for 0255 028C 028A 028B = not-applied @01 #3f08ca87dd
+for 02A0 = not-applied @02 #ce0e3f2eb4
+for 02B6 = not-applied @01 #6db686770e
   G 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
   G 07/8F 00 > 00
-for 0270 0234 024B 024C 0276 0279 0253 0245 = not-applied #d2201a6a07
+for 02B7 02B8 = not-applied @02 #6db686770e
+for 0270 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #d2201a6a07
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
-for 0268 026F 0246 = not-applied #4aaa9c6a30
+for 0268 026F 0246 = not-applied @01 #4aaa9c6a30
   G 0D/82 01010000 > 01010100
   G 0D/82 01020000 > 01020100
 
 case unplugged-after-adapter-read preset
-for 029F 029D 02A0 = not-applied #39596eb324
+for 029F 029D = not-applied @01 #39596eb324
   G 0D/82 00010000 > 00010500
   G 0D/82 00020000 > 00020500
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
-for 02C5 0255 02C7 028C 028A 028B = not-applied #2a9939bcab
+for 02C5 02C7 = not-applied @02 #2a9939bcab
   G 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
   G 07/8C 0000 > 1111
-for 02B6 02B7 02B8 = not-applied #4a5a1649ec
+for 0255 028C 028A 028B = not-applied @01 #2a9939bcab
+for 02A0 = not-applied @02 #39596eb324
+for 02B6 = not-applied @01 #4a5a1649ec
   G 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
-for 0270 0234 024B 024C 0276 0279 0253 0245 = not-applied #397f811e74
+for 02B7 02B8 = not-applied @02 #4a5a1649ec
+for 0270 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #397f811e74
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8C 0000 > 1111
-for 0268 026F 0246 = not-applied #d657394f0f
+for 0268 026F 0246 = not-applied @01 #d657394f0f
   G 0D/82 01010000 > 01010100
   G 0D/82 01020000 > 01020100
   G 07/8C 0000 > 1111
@@ -67,34 +73,36 @@ case control-recovery-pending preset-clearing-maximum-fans
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read preset-clearing-maximum-fans
-for 029F 029D = not-applied #e888b5e05f
+for 029F 029D = not-applied @01 #e888b5e05f
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 000100 > 000101
   G 0D/87 000200 > 000201
   G 07/8F 00 > 02
   G 07/8F 00 > 02
-for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied #d2201a6a07
-for 02A0 = not-applied #6da6f76424
+for 02C5 02C7 = not-applied @02 #d2201a6a07
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #d2201a6a07
+for 02A0 = not-applied @02 #6da6f76424
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8F 00 > 02
   G 07/8F 00 > 02
-for 02B6 02B7 02B8 = not-applied #fbf86b55b8
+for 02B6 = not-applied @01 #fbf86b55b8
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8F 00 > 02
   G 07/8F 00 > 02
-for 0268 026F 0246 = not-applied cause=protocol-PayloadValidator #d1fb54b9e9
+for 02B7 02B8 = not-applied @02 #fbf86b55b8
+for 0268 026F 0246 = not-applied cause=protocol-PayloadValidator @01 #d1fb54b9e9
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
 
 case unplugged-after-adapter-read preset-clearing-maximum-fans
-for 029F 029D = not-applied #25a8bee1f8
+for 029F 029D = not-applied @01 #25a8bee1f8
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 000100 > 000101
@@ -102,8 +110,9 @@ for 029F 029D = not-applied #25a8bee1f8
   G 07/8F 00 > 02
   G 07/8F 00 > 02
   G 07/8C 0000 > 1111
-for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied #397f811e74
-for 02A0 = not-applied #82259dbe19
+for 02C5 02C7 = not-applied @02 #397f811e74
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #397f811e74
+for 02A0 = not-applied @02 #82259dbe19
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 010100 > 010101
@@ -111,7 +120,7 @@ for 02A0 = not-applied #82259dbe19
   G 07/8F 00 > 02
   G 07/8F 00 > 02
   G 07/8C 0000 > 1111
-for 02B6 02B7 02B8 = not-applied #62eb68754d
+for 02B6 = not-applied @01 #62eb68754d
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
@@ -119,7 +128,8 @@ for 02B6 02B7 02B8 = not-applied #62eb68754d
   G 07/8F 00 > 02
   G 07/8F 00 > 02
   G 07/8C 0000 > 1111
-for 0268 026F 0246 = not-applied cause=protocol-PayloadValidator #d1fb54b9e9
+for 02B7 02B8 = not-applied @02 #62eb68754d
+for 0268 026F 0246 = not-applied cause=protocol-PayloadValidator @01 #d1fb54b9e9
 
 case exact-host-lost custom
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied
@@ -134,59 +144,63 @@ for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 0
 for 0268 026F 0246 = unavailable
 
 case exact-host-lost-after-first-read custom
-for 029F 029D = not-applied #3e4533e865
+for 029F 029D = not-applied @01 #3e4533e865
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 0D/87 000100 > 000101
   G 0D/87 000200 > 000201
   G 07/8F 00 > 00
-for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied #5af428f085
+for 02C5 02C7 = not-applied @02 #5af428f085
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
-for 02A0 = not-applied #6d51549147
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #5af428f085
+for 02A0 = not-applied @02 #6d51549147
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8F 00 > 00
-for 02B6 02B7 02B8 = not-applied #9f1fc3b50e
+for 02B6 = not-applied @01 #9f1fc3b50e
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8F 00 > 00
+for 02B7 02B8 = not-applied @02 #9f1fc3b50e
 for 0268 026F 0246 = unavailable
 
 case unplugged-after-adapter-read custom
-for 029F 029D = not-applied #225351048e
+for 029F 029D = not-applied @01 #225351048e
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 0D/87 000100 > 000101
   G 0D/87 000200 > 000201
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
-for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied #168a82afbf
+for 02C5 02C7 = not-applied @02 #168a82afbf
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8C 0000 > 1111
-for 02A0 = not-applied #572f26dd8f
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #168a82afbf
+for 02A0 = not-applied @02 #572f26dd8f
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
-for 02B6 02B7 02B8 = not-applied #5f11f7e61c
+for 02B6 = not-applied @01 #5f11f7e61c
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
+for 02B7 02B8 = not-applied @02 #5f11f7e61c
 for 0268 026F 0246 = unavailable
 
 case exact-host-lost custom-maximum-fans
@@ -202,7 +216,7 @@ for 029F 029D 02A0 02B6 02B7 02B8 = not-applied phase=ControlRecoveryAdmission
 for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case exact-host-lost-after-first-read custom-maximum-fans
-for 029F 029D = not-applied #81bbac239f
+for 029F 029D = not-applied @01 #81bbac239f
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 000100 > 000101
@@ -211,7 +225,7 @@ for 029F 029D = not-applied #81bbac239f
   G 07/8F 00 > 00
   G 07/8F 00 > 00
 for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = not-applied #da95e533ba
+for 02A0 = not-applied @02 #da95e533ba
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 010100 > 010101
@@ -219,7 +233,7 @@ for 02A0 = not-applied #da95e533ba
   G 07/8F 00 > 00
   G 07/8F 00 > 00
   G 07/8F 00 > 00
-for 02B6 02B7 02B8 = not-applied #99a1e342d4
+for 02B6 = not-applied @01 #99a1e342d4
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
@@ -227,9 +241,10 @@ for 02B6 02B7 02B8 = not-applied #99a1e342d4
   G 07/8F 00 > 00
   G 07/8F 00 > 00
   G 07/8F 00 > 00
+for 02B7 02B8 = not-applied @02 #99a1e342d4
 
 case unplugged-after-adapter-read custom-maximum-fans
-for 029F 029D = not-applied #19a59b1f89
+for 029F 029D = not-applied @01 #19a59b1f89
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 000100 > 000101
@@ -239,7 +254,7 @@ for 029F 029D = not-applied #19a59b1f89
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
 for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = not-applied #a06cd28019
+for 02A0 = not-applied @02 #a06cd28019
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
   G 0D/87 010100 > 010101
@@ -248,7 +263,7 @@ for 02A0 = not-applied #a06cd28019
   G 07/8F 00 > 00
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
-for 02B6 02B7 02B8 = not-applied #ea60df4dda
+for 02B6 = not-applied @01 #ea60df4dda
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
@@ -257,6 +272,7 @@ for 02B6 02B7 02B8 = not-applied #ea60df4dda
   G 07/8F 00 > 00
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
+for 02B7 02B8 = not-applied @02 #ea60df4dda
 
 case exact-host-lost fan-automatic
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied
@@ -268,25 +284,28 @@ case control-recovery-pending fan-automatic
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read fan-automatic
-for 029F 029D 02A0 = not-applied #2924e9d864
+for 029F 029D = not-applied @01 #2924e9d864
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
-for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied #73607530b6
+for 02C5 02B7 02B8 02C7 = not-applied @02 #73607530b6
   G 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020001
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied @01 #73607530b6
+for 02A0 = not-applied @02 #2924e9d864
 
 case unplugged-after-adapter-read fan-automatic
-for 029F 029D = not-applied #3f6e55cee6
+for 029F 029D = not-applied @01 #3f6e55cee6
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
   G 07/8C 0000 > 1111
-for 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied #cf5e3e8642
+for 02C5 02B7 02B8 02C7 = not-applied @02 #cf5e3e8642
   G 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020001
   G 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020001
   G 07/8C 0000 > 1111
-for 02A0 = not-applied #4d060d94e4
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied @01 #cf5e3e8642
+for 02A0 = not-applied @02 #4d060d94e4
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
   G 0D/82 00010000 > 00010001
@@ -303,19 +322,19 @@ case control-recovery-pending fan-fixed
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read fan-fixed
-for 029F = not-applied #ede3247753
+for 029F = not-applied @01 #ede3247753
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 000100 > 000114
   G 0D/81 000200 > 000214
-for 029D = not-applied #11189f13eb
+for 029D = not-applied @01 #11189f13eb
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 000100 > 000116
   G 0D/81 000200 > 000216
-for 02C5 0279 = not-applied #f2d7b29039
+for 02C5 = not-applied @02 #f2d7b29039
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -325,7 +344,7 @@ for 02C5 0279 = not-applied #f2d7b29039
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010117
   G 0D/81 010200 > 010217
-for 0255 = not-applied #23bdaf4d2e
+for 0255 = not-applied @01 #23bdaf4d2e
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -335,13 +354,13 @@ for 0255 = not-applied #23bdaf4d2e
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 01012B
   G 0D/81 010200 > 01022B
-for 02A0 = not-applied #87f6aaf435
+for 02A0 = not-applied @02 #87f6aaf435
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 010100 > 010116
   G 0D/81 010200 > 010216
-for 02B6 02B7 = not-applied #ef9053837b
+for 02B6 = not-applied @01 #ef9053837b
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -352,7 +371,8 @@ for 02B6 02B7 = not-applied #ef9053837b
   G 07/8F 00 > 00
   G 0D/81 010100 > 010114
   G 0D/81 010200 > 010214
-for 02B8 = not-applied #76619229ec
+for 02B7 = not-applied @02 #ef9053837b
+for 02B8 = not-applied @02 #76619229ec
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -363,7 +383,7 @@ for 02B8 = not-applied #76619229ec
   G 07/8F 00 > 00
   G 0D/81 010100 > 010116
   G 0D/81 010200 > 010216
-for 02C7 = not-applied #2b375ca619
+for 02C7 = not-applied @02 #2b375ca619
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -373,7 +393,7 @@ for 02C7 = not-applied #2b375ca619
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010114
   G 0D/81 010200 > 010214
-for 0270 028C = not-applied #67f7a72603
+for 0270 028C = not-applied @01 #67f7a72603
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -383,7 +403,7 @@ for 0270 028C = not-applied #67f7a72603
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010121
   G 0D/81 010200 > 010221
-for 028A 0276 = not-applied #1b624a8986
+for 028A 0276 = not-applied @01 #1b624a8986
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -393,7 +413,7 @@ for 028A 0276 = not-applied #1b624a8986
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010122
   G 0D/81 010200 > 010222
-for 028B = not-applied #69df7a44ed
+for 028B = not-applied @01 #69df7a44ed
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -403,7 +423,7 @@ for 028B = not-applied #69df7a44ed
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010116
   G 0D/81 010200 > 010216
-for 0234 024B 024C 0253 0245 = not-applied #5dd3f85859
+for 0234 024B 024C 0253 0245 = not-applied @01 #5dd3f85859
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -413,7 +433,8 @@ for 0234 024B 024C 0253 0245 = not-applied #5dd3f85859
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010125
   G 0D/81 010200 > 010225
-for 0268 = not-applied #680053f982
+for 0279 = not-applied @01 #f2d7b29039
+for 0268 = not-applied @01 #680053f982
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -423,7 +444,7 @@ for 0268 = not-applied #680053f982
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010124
   G 0D/81 010200 > 010224
-for 026F = not-applied #931ff609b8
+for 026F = not-applied @01 #931ff609b8
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -433,7 +454,7 @@ for 026F = not-applied #931ff609b8
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 01012A
   G 0D/81 010200 > 01022A
-for 0246 = not-applied #f2113b60c0
+for 0246 = not-applied @01 #f2113b60c0
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -445,21 +466,21 @@ for 0246 = not-applied #f2113b60c0
   G 0D/81 010200 > 010223
 
 case unplugged-after-adapter-read fan-fixed
-for 029F = not-applied #e1ba8f841b
+for 029F = not-applied @01 #e1ba8f841b
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 000100 > 000114
   G 0D/81 000200 > 000214
   G 07/8C 0000 > 1111
-for 029D = not-applied #14dba835fe
+for 029D = not-applied @01 #14dba835fe
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 000100 > 000116
   G 0D/81 000200 > 000216
   G 07/8C 0000 > 1111
-for 02C5 0279 = not-applied #0a3788b412
+for 02C5 = not-applied @02 #0a3788b412
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -477,7 +498,7 @@ for 02C5 0279 = not-applied #0a3788b412
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 0255 = not-applied #c1f692f879
+for 0255 = not-applied @01 #c1f692f879
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -495,7 +516,7 @@ for 0255 = not-applied #c1f692f879
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 02A0 = not-applied #f9e05b4eee
+for 02A0 = not-applied @02 #f9e05b4eee
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
@@ -504,7 +525,7 @@ for 02A0 = not-applied #f9e05b4eee
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8C 0000 > 1111
-for 02B6 02B7 = not-applied #51a6cab9b4
+for 02B6 = not-applied @01 #51a6cab9b4
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -523,7 +544,8 @@ for 02B6 02B7 = not-applied #51a6cab9b4
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 02B8 = not-applied #c4e92f3c9d
+for 02B7 = not-applied @02 #51a6cab9b4
+for 02B8 = not-applied @02 #c4e92f3c9d
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -542,7 +564,7 @@ for 02B8 = not-applied #c4e92f3c9d
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 02C7 = not-applied #22c267d20a
+for 02C7 = not-applied @02 #22c267d20a
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -560,7 +582,7 @@ for 02C7 = not-applied #22c267d20a
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 0270 028C = not-applied #ee5aafad63
+for 0270 028C = not-applied @01 #ee5aafad63
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -578,7 +600,7 @@ for 0270 028C = not-applied #ee5aafad63
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 028A 0276 = not-applied #69e5007a4a
+for 028A 0276 = not-applied @01 #69e5007a4a
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -596,7 +618,7 @@ for 028A 0276 = not-applied #69e5007a4a
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 028B = not-applied #7985984327
+for 028B = not-applied @01 #7985984327
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -614,7 +636,7 @@ for 028B = not-applied #7985984327
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 0234 024B 024C 0253 0245 = not-applied #00fc92fb02
+for 0234 024B 024C 0253 0245 = not-applied @01 #00fc92fb02
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -632,7 +654,8 @@ for 0234 024B 024C 0253 0245 = not-applied #00fc92fb02
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 0268 = not-applied #417d3a921d
+for 0279 = not-applied @01 #0a3788b412
+for 0268 = not-applied @01 #417d3a921d
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -650,7 +673,7 @@ for 0268 = not-applied #417d3a921d
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 026F = not-applied #02cfb34ac9
+for 026F = not-applied @01 #02cfb34ac9
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -668,7 +691,7 @@ for 026F = not-applied #02cfb34ac9
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 0246 = not-applied #7e4a78b2d8
+for 0246 = not-applied @01 #7e4a78b2d8
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -697,13 +720,13 @@ case control-recovery-pending fan-fixed-targets-first
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read fan-fixed-targets-first
-for 029F 029D = not-applied #a3f51a7581
+for 029F 029D = not-applied @01 #a3f51a7581
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 000100 > 00010A
   G 0D/81 000200 > 00020A
-for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied #a86a93fb43
+for 02C5 02C7 = not-applied @02 #a86a93fb43
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -713,13 +736,14 @@ for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 01010A
   G 0D/81 010200 > 01020A
-for 02A0 = not-applied #672c19b6d3
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied @01 #a86a93fb43
+for 02A0 = not-applied @02 #672c19b6d3
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 010100 > 01010A
   G 0D/81 010200 > 01020A
-for 02B6 02B7 02B8 = not-applied #d881c0c719
+for 02B6 = not-applied @01 #d881c0c719
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -730,16 +754,17 @@ for 02B6 02B7 02B8 = not-applied #d881c0c719
   G 07/8F 00 > 00
   G 0D/81 010100 > 01010A
   G 0D/81 010200 > 01020A
+for 02B7 02B8 = not-applied @02 #d881c0c719
 
 case unplugged-after-adapter-read fan-fixed-targets-first
-for 029F 029D = not-applied #5b006516c8
+for 029F 029D = not-applied @01 #5b006516c8
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 0D/81 000100 > 00010A
   G 0D/81 000200 > 00020A
   G 07/8C 0000 > 1111
-for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied #c78356d29d
+for 02C5 02C7 = not-applied @02 #c78356d29d
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -757,7 +782,8 @@ for 02C5 0255 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
-for 02A0 = not-applied #ffa8e2ee6c
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied @01 #c78356d29d
+for 02A0 = not-applied @02 #ffa8e2ee6c
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
@@ -766,7 +792,7 @@ for 02A0 = not-applied #ffa8e2ee6c
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8C 0000 > 1111
-for 02B6 02B7 02B8 = not-applied #0f6a36dd83
+for 02B6 = not-applied @01 #0f6a36dd83
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -785,6 +811,7 @@ for 02B6 02B7 02B8 = not-applied #0f6a36dd83
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
+for 02B7 02B8 = not-applied @02 #0f6a36dd83
 
 case exact-host-lost charge-limit
 for 029F 029D 02C5 02A0 02B6 02B7 02B8 02C7 028C 028A 028B = not-applied
@@ -799,24 +826,26 @@ for 029F 029D 02C5 02A0 02B6 02B7 02B8 02C7 028C 028A 028B = not-applied phase=C
 for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case exact-host-lost-after-first-read charge-limit
-for 029F 029D 02B6 02B7 02B8 028C 028A 028B = not-applied #639c92427a
+for 029F 029D 02B6 028C 028A 028B = not-applied @01 #639c92427a
   G 07/92 00 > 50
-for 02C5 02A0 02C7 = not-applied #5856cde0fa
+for 02C5 02A0 02C7 = not-applied @02 #5856cde0fa
   G 07/92 00 > 50
   G 07/8F 00 > 00
 for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 02B8 = not-applied @02 #639c92427a
 
 case unplugged-after-adapter-read charge-limit
-for 029F 029D 02B6 02B7 02B8 028C 028A 028B = ok #caedddf8ca
+for 029F 029D 02B6 028C 028A 028B = ok @01 #caedddf8ca
   G 07/92 00 > 50
   S 07/12 D0 > =
   G 07/92 00 > D0
-for 02C5 02A0 02C7 = ok #0356c99957
+for 02C5 02A0 02C7 = ok @02 #0356c99957
   G 07/92 00 > 50
   G 07/8F 00 > 00
   S 07/12 D0 > =
   G 07/92 00 > D0
 for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 02B8 = ok @02 #caedddf8ca
 
 case exact-host-lost charge-limit-off
 for 029F 029D 02C5 02A0 02B6 02B7 02B8 02C7 028C 028A 028B = not-applied
@@ -831,24 +860,26 @@ for 029F 029D 02C5 02A0 02B6 02B7 02B8 02C7 028C 028A 028B = not-applied phase=C
 for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case exact-host-lost-after-first-read charge-limit-off
-for 029F 029D 02B6 02B7 02B8 028C 028A 028B = not-applied #1017851077
+for 029F 029D 02B6 028C 028A 028B = not-applied @01 #1017851077
   G 07/92 00 > D0
-for 02C5 02A0 02C7 = not-applied #142b1c2d40
+for 02C5 02A0 02C7 = not-applied @02 #142b1c2d40
   G 07/92 00 > D0
   G 07/8F 00 > 00
 for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 02B8 = not-applied @02 #1017851077
 
 case unplugged-after-adapter-read charge-limit-off
-for 029F 029D 02B6 02B7 02B8 028C 028A 028B = ok #23cba5c629
+for 029F 029D 02B6 028C 028A 028B = ok @01 #23cba5c629
   G 07/92 00 > D0
   S 07/12 50 > =
   G 07/92 00 > 50
-for 02C5 02A0 02C7 = ok #4a476f2332
+for 02C5 02A0 02C7 = ok @02 #4a476f2332
   G 07/92 00 > D0
   G 07/8F 00 > 00
   S 07/12 50 > =
   G 07/92 00 > 50
 for 0255 0270 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 02B8 = ok @02 #23cba5c629
 
 case exact-host-lost full-charge
 for 029F 029D 0255 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
@@ -864,11 +895,11 @@ for 02C5 02A0 02C7 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read full-charge
 for 029F 029D 0255 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02C5 02A0 02C7 = not-applied #142b1c2d40
+for 02C5 02A0 02C7 = not-applied @02 #142b1c2d40
 
 case unplugged-after-adapter-read full-charge
 for 029F 029D 0255 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02C5 02A0 02C7 = ok #ed709a1f04
+for 02C5 02A0 02C7 = ok @02 #ed709a1f04
   G 07/92 00 > D0
   G 07/8F 00 > 00
   S 07/0F 04 > =
@@ -889,13 +920,13 @@ for 02B7 02B8 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read local-dimming
 for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 02B8 = not-applied #405e091d8d
+for 02B7 02B8 = not-applied @02 #405e091d8d
   G 0D/8F 00 > 02
   G 07/8F 00 > 08
 
 case unplugged-after-adapter-read local-dimming
 for 029F 029D 02C5 0255 02A0 02B6 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 02B8 = ok #0a3b8ac524
+for 02B7 02B8 = ok @02 #0a3b8ac524
   G 0D/8F 00 > 02
   G 07/8F 00 > 08
   S 07/0F 00 > =
@@ -914,27 +945,27 @@ for 029F 029D 02B7 = not-applied phase=ControlRecoveryAdmission
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case exact-host-lost-after-first-read hyperboost-enter
-for 029F 029D = not-applied #710bf632f2
+for 029F 029D = not-applied @01 #710bf632f2
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #70cea7121b
+for 02B7 = not-applied @02 #70cea7121b
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 07/8F 00 > 00
 
 case unplugged-after-adapter-read hyperboost-enter
-for 029F 029D = not-applied #65044e5145
+for 029F 029D = not-applied @01 #65044e5145
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 07/8C 0000 > 1111
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #4a3b0b5ed5
+for 02B7 = not-applied @02 #4a3b0b5ed5
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -954,21 +985,21 @@ for 029F 029D 02B7 = not-applied phase=ControlRecoveryAdmission
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case exact-host-lost-after-first-read hyperboost-exit
-for 029F 029D = not-applied #ddc4b5007b
+for 029F 029D = not-applied @01 #ddc4b5007b
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #fccee90409
+for 02B7 = not-applied @02 #fccee90409
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
 
 case unplugged-after-adapter-read hyperboost-exit
-for 029F 029D = not-applied #0203b97ce3
+for 029F 029D = not-applied @01 #0203b97ce3
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1111
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #ab41e4bc12
+for 02B7 = not-applied @02 #ab41e4bc12
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1111
@@ -987,12 +1018,12 @@ for 02A0 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read startup-animation
 for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = not-applied #401b3beb47
+for 02A0 = not-applied @02 #401b3beb47
   G 0F/98 00 > 0000
 
 case unplugged-after-adapter-read startup-animation
 for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = ok #f2d275d41c
+for 02A0 = ok @02 #f2d275d41c
   G 0F/98 00 > 0000
   S 0F/18 0001 > =
   G 0F/98 00 > 0001
@@ -1010,21 +1041,23 @@ for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 0
 
 case exact-host-lost-after-first-read independent-brightness
 for 029F 029D 02C5 0255 02A0 = unavailable
-for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = not-applied #46ae06ef6e
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = not-applied @01 #46ae06ef6e
   G 03/83 010500 > 0105FF
-for 02B7 02B8 02C7 028C 028A 028B 0245 = not-applied #0e1cf8afc4
+for 02B7 02B8 02C7 = not-applied @02 #0e1cf8afc4
   G 03/83 000500 > 0005FF
+for 028C 028A 028B 0245 = not-applied @01 #0e1cf8afc4
 
 case unplugged-after-adapter-read independent-brightness
 for 029F 029D 02C5 0255 02A0 = unavailable
-for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = ok #1d38fae300
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = ok @01 #1d38fae300
   G 03/83 010500 > 0105FF
   S 03/03 010580 > =
   G 03/83 010500 > 010580
-for 02B7 02B8 02C7 028C 028A 028B 0245 = ok #cb19f42c76
+for 02B7 02B8 02C7 = ok @02 #cb19f42c76
   G 03/83 000500 > 0005FF
   S 03/03 000580 > =
   G 03/83 000500 > 000580
+for 028C 028A 028B 0245 = ok @01 #cb19f42c76
 
 case exact-host-lost independent-logo
 for 029F 029D 02C5 0255 02A0 028A 0268 026F 0246 = unavailable
@@ -1039,18 +1072,20 @@ for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 0
 
 case exact-host-lost-after-first-read independent-logo
 for 029F 029D 02C5 0255 02A0 028A 0268 026F 0246 = unavailable
-for 02B6 02B7 02B8 02C7 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied #f8b6b71da0
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 = not-applied @01 #f8b6b71da0
   G 03/80 000400 > 000400
+for 02B7 02B8 02C7 = not-applied @02 #f8b6b71da0
 
 case unplugged-after-adapter-read independent-logo
 for 029F 029D 02C5 0255 02A0 028A 0268 026F 0246 = unavailable
-for 02B6 02B7 02B8 02C7 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 = ok #6edfef9543
+for 02B6 0270 028C 028B 0234 024B 024C 0276 0279 0253 0245 = ok @01 #6edfef9543
   G 03/80 000400 > 000400
   S 03/02 000402 > =
   G 03/82 000400 > 000402
   S 03/00 000401 > =
   G 03/80 000400 > 000401
   G 03/82 000400 > 000402
+for 02B7 02B8 02C7 = ok @02 #6edfef9543
 
 case exact-host-lost independent-vapor-chamber
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
@@ -1065,12 +1100,12 @@ for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 0
 
 case exact-host-lost-after-first-read independent-vapor-chamber
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02C7 = not-applied #3959b66ed3
+for 02C7 = not-applied @02 #3959b66ed3
   G 03/80 002600 > 002601
 
 case unplugged-after-adapter-read independent-vapor-chamber
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02C7 = ok #9afe9218d9
+for 02C7 = ok @02 #9afe9218d9
   G 03/80 002600 > 002601
   S 03/00 012600 > =
   G 03/80 002600 > 002600
@@ -1088,12 +1123,12 @@ for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 0
 
 case exact-host-lost-after-first-read independent-touchpad
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02C7 = not-applied #d6e3dd9cca
+for 02C7 = not-applied @02 #d6e3dd9cca
   G 00/D9 000100 > 000101
 
 case unplugged-after-adapter-read independent-touchpad
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02C7 = ok #290a20430a
+for 02C7 = ok @02 #290a20430a
   G 00/D9 000100 > 000101
   S 00/59 000100 > =
   G 00/D9 000100 > 000100
@@ -1110,20 +1145,23 @@ case control-recovery-pending effect
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read effect
-for 029F 0255 02A0 = not-applied #864195a6eb
+for 029F 0255 = not-applied @01 #864195a6eb
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
-for 029D 02C5 = not-applied #8763b3b75f
+for 029D = not-applied @01 #8763b3b75f
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050000
+for 02C5 = not-applied @02 #8763b3b75f
+for 02A0 = not-applied @02 #864195a6eb
 for 02B6 0234 024C 0253 0268 026F 0246 = unavailable
-for 02B7 02B8 02C7 028C 028A 028B 0245 = not-applied #ddae77151d
+for 02B7 02B8 02C7 = not-applied @02 #ddae77151d
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
-for 0270 024B 0276 0279 = not-applied #46ae06ef6e
+for 0270 024B 0276 0279 = not-applied @01 #46ae06ef6e
+for 028C 028A 028B 0245 = not-applied @01 #ddae77151d
 
 case unplugged-after-adapter-read effect
-for 029F 02A0 = ok #06bc098e76
+for 029F = ok @01 #06bc098e76
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   S 03/03 010566 > =
@@ -1132,7 +1170,7 @@ for 029F 02A0 = ok #06bc098e76
   G 0F/82 010500 > 010502
   G 03/83 010500 > 010566
   G 0F/82 010500 > 010502
-for 029D 02C5 = ok #6cd1908184
+for 029D = ok @01 #6cd1908184
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050000
   S 03/03 010566 > =
@@ -1141,7 +1179,8 @@ for 029D 02C5 = ok #6cd1908184
   G 0F/82 01050000 > 01050200
   G 03/83 010500 > 010566
   G 0F/82 01050000 > 01050200
-for 0255 = ok #b67ed18494
+for 02C5 = ok @02 #6cd1908184
+for 0255 = ok @01 #b67ed18494
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   S 03/03 010566 > =
@@ -1151,8 +1190,9 @@ for 0255 = ok #b67ed18494
   G 03/83 010500 > 010566
   G 0F/82 010500 > 010502
   G 03/8A 0000000000 > 0000000000
+for 02A0 = ok @02 #06bc098e76
 for 02B6 0234 024C 0253 0268 026F 0246 = unavailable
-for 02B7 02B8 02C7 = ok #f031db16b2
+for 02B7 02B8 02C7 = ok @02 #f031db16b2
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/03 000566 > =
@@ -1161,12 +1201,12 @@ for 02B7 02B8 02C7 = ok #f031db16b2
   G 0F/82 000500000000000000000000 > 000502000000000000000000
   G 03/83 000500 > 000566
   G 0F/82 000500000000000000000000 > 000502000000000000000000
-for 0270 024B 0276 0279 = ok #90c86ff6d9
+for 0270 024B 0276 0279 = ok @01 #90c86ff6d9
   G 03/83 010500 > 0105FF
   S 03/03 010566 > =
   G 03/83 010500 > 010566
   S 03/0A 0303 > =
-for 028C 028A 028B 0245 = ok #cba7c597c6
+for 028C 028A 028B 0245 = ok @01 #cba7c597c6
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/0A 0303 > =
@@ -1189,14 +1229,17 @@ case control-recovery-pending effect-static-color
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read effect-static-color
-for 029F 0255 02A0 = not-applied #864195a6eb
-for 029D 02C5 = not-applied #8763b3b75f
+for 029F 0255 = not-applied @01 #864195a6eb
+for 029D = not-applied @01 #8763b3b75f
+for 02C5 = not-applied @02 #8763b3b75f
+for 02A0 = not-applied @02 #864195a6eb
 for 02B6 02B7 028A 0234 024C 0253 0268 026F 0246 = unavailable
-for 02B8 02C7 028C 028B 0245 = not-applied #ddae77151d
-for 0270 024B 0276 0279 = not-applied #46ae06ef6e
+for 02B8 02C7 = not-applied @02 #ddae77151d
+for 0270 024B 0276 0279 = not-applied @01 #46ae06ef6e
+for 028C 028B 0245 = not-applied @01 #ddae77151d
 
 case unplugged-after-adapter-read effect-static-color
-for 029F 02A0 = ok #d5954f65f3
+for 029F = ok @01 #d5954f65f3
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   S 03/0B FF00000F 801020*16 > =
@@ -1206,7 +1249,7 @@ for 029F 02A0 = ok #d5954f65f3
   S 03/0B FF04000F 801020*16 > =
   S 03/0B FF05000F 801020*16 > =
   S 03/0A 0500 > =
-for 029D 02C5 = ok #67fd64842f
+for 029D = ok @01 #67fd64842f
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050000
   S@FF 03/0B FF00000F 801020*16 000000*6 > =
@@ -1216,25 +1259,27 @@ for 029D 02C5 = ok #67fd64842f
   S@FF 03/0B FF04000F 801020*16 000000*6 > =
   S@FF 03/0B FF05000F 801020*16 000000*6 > =
   S@FF 03/0A 0500 > =
-for 0255 = ok #6f3c1948b6
+for 02C5 = ok @02 #67fd64842f
+for 0255 = ok @01 #6f3c1948b6
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   S 03/0A 06801020 > =
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010501
   G 03/8A 0000000000 > 0680102000
+for 02A0 = ok @02 #d5954f65f3
 for 02B6 02B7 028A 0234 024C 0253 0268 026F 0246 = unavailable
-for 02B8 02C7 = ok #e926ccb9f1
+for 02B8 02C7 = ok @02 #e926ccb9f1
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 0F/02 000501000001801020 > =
   G 0F/82 000500000000000000000000 > 000501000001801020000000
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000501000001801020000000
-for 0270 024B 0276 0279 = ok #19c41c6003
+for 0270 024B 0276 0279 = ok @01 #19c41c6003
   G 03/83 010500 > 0105FF
   S 03/0A 06801020 > =
-for 028C 028B 0245 = ok #c2e019b031
+for 028C 028B 0245 = ok @01 #c2e019b031
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/0A 06801020 > =
@@ -1257,29 +1302,31 @@ case control-recovery-pending effect-with-logo
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read effect-with-logo
-for 029F = not-applied #e64381e7c2
+for 029F = not-applied @01 #e64381e7c2
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   G 03/80 010400 > 010400
-for 029D 02C5 = not-applied #97e2cc95c4
+for 029D = not-applied @01 #97e2cc95c4
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050000
   G 03/80 010400 > 010400
+for 02C5 = not-applied @02 #97e2cc95c4
 for 0255 02B6 028A 0234 024C 0253 0268 026F 0246 = unavailable
-for 02A0 = not-applied #aeb0c546bc
+for 02A0 = not-applied @02 #aeb0c546bc
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   G 03/80 000400 > 000400
-for 02B7 02B8 02C7 028C 028B 0245 = not-applied #08b2e26725
+for 02B7 02B8 02C7 = not-applied @02 #08b2e26725
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/80 000400 > 000400
-for 0270 024B 0276 0279 = not-applied #e4bced456a
+for 0270 024B 0276 0279 = not-applied @01 #e4bced456a
   G 03/83 010500 > 0105FF
   G 03/80 000400 > 000400
+for 028C 028B 0245 = not-applied @01 #08b2e26725
 
 case unplugged-after-adapter-read effect-with-logo
-for 029F = ok #501a9c4301
+for 029F = ok @01 #501a9c4301
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   G 03/80 010400 > 010400
@@ -1291,7 +1338,7 @@ for 029F = ok #501a9c4301
   G 03/82 010400 > 010402
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010502
-for 029D 02C5 = ok #502321fb38
+for 029D = ok @01 #502321fb38
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050000
   G 03/80 010400 > 010400
@@ -1303,8 +1350,9 @@ for 029D 02C5 = ok #502321fb38
   G 03/82 010400 > 010402
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050200
+for 02C5 = ok @02 #502321fb38
 for 0255 02B6 028A 0234 024C 0253 0268 026F 0246 = unavailable
-for 02A0 = ok #9a186c94ab
+for 02A0 = ok @02 #9a186c94ab
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   G 03/80 000400 > 000400
@@ -1316,7 +1364,7 @@ for 02A0 = ok #9a186c94ab
   G 03/82 000400 > 000402
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010502
-for 02B7 02B8 02C7 = ok #36a283aedd
+for 02B7 02B8 02C7 = ok @02 #36a283aedd
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/80 000400 > 000400
@@ -1328,7 +1376,7 @@ for 02B7 02B8 02C7 = ok #36a283aedd
   G 03/82 000400 > 000402
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000502000000000000000000
-for 0270 024B 0276 0279 = ok #26efdbf952
+for 0270 024B 0276 0279 = ok @01 #26efdbf952
   G 03/83 010500 > 0105FF
   G 03/80 000400 > 000400
   S 03/0A 0303 > =
@@ -1336,7 +1384,7 @@ for 0270 024B 0276 0279 = ok #26efdbf952
   S 03/00 000401 > =
   G 03/80 000400 > 000401
   G 03/82 000400 > 000402
-for 028C 028B 0245 = ok #bb5022f9a8
+for 028C 028B 0245 = ok @01 #bb5022f9a8
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/80 000400 > 000400
@@ -1364,17 +1412,19 @@ case control-recovery-pending frame-animation
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = not-applied phase=ControlRecoveryAdmission
 
 case exact-host-lost-after-first-read frame-animation
-for 029F 02A0 = not-applied #864195a6eb
-for 029D 02C5 = not-applied #8763b3b75f
+for 029F = not-applied @01 #864195a6eb
+for 029D = not-applied @01 #8763b3b75f
+for 02C5 = not-applied @02 #8763b3b75f
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02C7 = not-applied #bb3510b311
+for 02A0 = not-applied @02 #864195a6eb
+for 02C7 = not-applied @02 #bb3510b311
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 0F/82 002600000000000000000000 > 002600000000000000000000
-for 028C 028A 028B 0245 = not-applied #ddae77151d
+for 028C 028A 028B 0245 = not-applied @01 #ddae77151d
 
 case unplugged-after-adapter-read frame-animation
-for 029F = ok #7bef2925b9
+for 029F = ok @01 #7bef2925b9
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   S 03/0B FF00000F 591100 771E00 661600 5A1200 701B00 6B1900 430A00 3D0800 571000 520E00 420900 5C1200 7C2100 6A1800 571000 681700 > =
@@ -1384,7 +1434,7 @@ for 029F = ok #7bef2925b9
   S 03/0B FF04000F C85600 C25100 DA6700 D15E00 A93E00 A73C00 BE4E00 B34500 A53A00 C45300 E06C00 CC5A00 BF4F00 D36000 CD5A00 A53B00 > =
   S 03/0B FF05000F C25100 DE6A00 FC8800 E97400 D66300 E77300 E47000 BE4E00 B94900 D76400 D96500 C95700 E16D00 FE8B00 EA7600 D15E00 > =
   S 03/0A 0500 > =
-for 029D 02C5 = ok #9cde82d13e
+for 029D = ok @01 #9cde82d13e
   G 03/83 010500 > 0105FF
   G 0F/82 01050000 > 01050000
   S@FF 03/0B FF00000F 591100 771E00 661600 5A1200 701B00 6B1900 430A00 3D0800 571000 520E00 420900 5C1200 7C2100 6A1800 571000 681700 000000*6 > =
@@ -1394,8 +1444,9 @@ for 029D 02C5 = ok #9cde82d13e
   S@FF 03/0B FF04000F C85600 C25100 DA6700 D15E00 A93E00 A73C00 BE4E00 B34500 A53A00 C45300 E06C00 CC5A00 BF4F00 D36000 CD5A00 A53B00 000000*6 > =
   S@FF 03/0B FF05000F C25100 DE6A00 FC8800 E97400 D66300 E77300 E47000 BE4E00 B94900 D76400 D96500 C95700 E16D00 FE8B00 EA7600 D15E00 000000*6 > =
   S@FF 03/0A 0500 > =
+for 02C5 = ok @02 #9cde82d13e
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02A0 = ok #1540b075f6
+for 02A0 = ok @02 #1540b075f6
   G 03/83 010500 > 0105FF
   G 0F/82 010500 > 010500
   S 03/0B FF00000F 000000 B41500 5D1600 8A1000 570000 410000 340000 550000 2C0000 1C0000 370000 3F0000 470800 780E00 6B0000 490000 > .
@@ -1405,7 +1456,7 @@ for 02A0 = ok #1540b075f6
   S 03/0B FF04000F 000000 7D3600 000000 5B2700 351300 8E2300 A22800 5E2300 832000 750E00 AE2A00 AF4100 431D00 000000*2 7D1E00 > .
   S 03/0B FF05000F 000000 5F2C00 4D2300 622D00 000000 733200 7B3500 000000*2 5D2200 682D00 6F3300 833D00 803700 802F00 803700 > .
   S 03/0A 0500 > .
-for 02C7 = ok #ef5b4a52ce
+for 02C7 = ok @02 #ef5b4a52ce
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 0F/82 002600000000000000000000 > 002600000000000000000000
@@ -1420,7 +1471,7 @@ for 02C7 = ok #ef5b4a52ce
   G 0F/82 000500000000000000000000 > 000508000000000000000000
   S 0F/02 002608 > =
   G 0F/82 002600000000000000000000 > 002608000000000000000000
-for 028C 028A 028B 0245 = ok #9288c03f79
+for 028C 028A 028B 0245 = ok @01 #9288c03f79
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/0B FF00000F 591100 771E00 661600 5A1200 701B00 6B1900 430A00 3D0800 571000 520E00 420900 5C1200 7C2100 6A1800 571000 681700 > =
@@ -1435,32 +1486,32 @@ for 028C 028A 028B 0245 = ok #9288c03f79
 case exact-host-lost frame-uniform
 for 029F 029D 02C5 02A0 028C 028A 028B 0245 = not-applied
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02C7 = not-applied #807e419423
+for 02C7 = not-applied @05 #807e419423
   G 0F/82 002600000000000000000000 > 002600000000000000000000
 
 case service-admission-refused frame-uniform
 for 029F 029D 02C5 02A0 028C 028A 028B 0245 = not-applied
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02C7 = not-applied #807e419423
+for 02C7 = not-applied @05 #807e419423
 
 case control-recovery-pending frame-uniform
 for 029F 029D 02C5 02A0 02C7 028C 028A 028B 0245 = not-applied phase=ControlRecoveryAdmission
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
 
 case exact-host-lost-after-first-read frame-uniform
-for 029F = indeterminate paused=All #11b64f907c
+for 029F = indeterminate paused=All @03 #11b64f907c
   S 03/0B FF00000F 801020*16 > =
 for 029D 02C5 = indeterminate paused=All #fc15a3d9e2
   S@FF 03/0B FF00000F 801020*16 000000*6 > =
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02A0 = indeterminate paused=All session-ended #75e7f2ebe2
+for 02A0 = indeterminate paused=All session-ended @04 #75e7f2ebe2
   S 03/0B FF00000F 801020*16 > .
-for 02C7 = not-applied #807e419423
-for 028C 028A 028B 0245 = not-applied #6a5760b288
+for 02C7 = not-applied @05 #807e419423
+for 028C 028A 028B 0245 = not-applied @03 #6a5760b288
   G 0F/82 000500000000000000000000 > 000500000000000000000000
 
 case unplugged-after-adapter-read frame-uniform
-for 029F = ok #73afbf4872
+for 029F = ok @03 #73afbf4872
   S 03/0B FF00000F 801020*16 > =
   S 03/0B FF01000F 801020*16 > =
   S 03/0B FF02000F 801020*16 > =
@@ -1477,7 +1528,7 @@ for 029D 02C5 = ok #d6dd3350e7
   S@FF 03/0B FF05000F 801020*16 000000*6 > =
   S@FF 03/0A 0500 > =
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02A0 = ok #0e3cf3f696
+for 02A0 = ok @04 #0e3cf3f696
   S 03/0B FF00000F 801020*16 > .
   S 03/0B FF01000F 801020*16 > .
   S 03/0B FF02000F 801020*16 > .
@@ -1485,7 +1536,7 @@ for 02A0 = ok #0e3cf3f696
   S 03/0B FF04000F 801020*16 > .
   S 03/0B FF05000F 801020*16 > .
   S 03/0A 0500 > .
-for 02C7 = ok #a25a06c616
+for 02C7 = ok @05 #a25a06c616
   G 0F/82 002600000000000000000000 > 002600000000000000000000
   S 03/0B FF000012 801020*19 > =
   S 03/0B FF010012 801020*19 > =
@@ -1498,7 +1549,7 @@ for 02C7 = ok #a25a06c616
   G 0F/82 000500000000000000000000 > 000508000000000000000000
   S 0F/02 002608 > =
   G 0F/82 002600000000000000000000 > 002608000000000000000000
-for 028C 028A 028B 0245 = ok #8a99e74c3d
+for 028C 028A 028B 0245 = ok @03 #8a99e74c3d
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/0B FF00000F 801020*16 > =
   S 03/0B FF01000F 801020*16 > =
@@ -1522,23 +1573,29 @@ for 029F 029D 02C5 02A0 02C7 028C 028A 028B 0245 = not-applied phase=ControlReco
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
 
 case exact-host-lost-after-first-read frame-restore
-for 029F 029D 02C5 02A0 = not-applied #46ae06ef6e
+for 029F = not-applied @0A #46ae06ef6e
+for 029D = not-applied @03 #46ae06ef6e
+for 02C5 = not-applied @04 #46ae06ef6e
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02C7 028C 028A 028B 0245 = not-applied #8579fa4cf1
+for 02A0 = not-applied @0B #46ae06ef6e
+for 02C7 = not-applied @11 #8579fa4cf1
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000508000000000000000000
+for 028C 028A 028B 0245 = not-applied @0C #8579fa4cf1
 
 case unplugged-after-adapter-read frame-restore
-for 029F 02A0 = ok #2ccb459b10
+for 029F = ok @0A #2ccb459b10
   G 03/83 010500 > 0105FF
   S 0F/02 010500 > =
   G 0F/82 010500 > 010500
-for 029D 02C5 = ok #e31129f5a7
+for 029D = ok @03 #e31129f5a7
   G 03/83 010500 > 0105FF
   S 0F/02 010500 > =
   G 0F/82 01050000 > 01050000
+for 02C5 = ok @04 #e31129f5a7
 for 0255 02B6 02B7 02B8 0270 0234 024B 024C 0276 0279 0253 0268 026F 0246 = unavailable
-for 02C7 = ok #8c2aa63fa3
+for 02A0 = ok @0B #2ccb459b10
+for 02C7 = ok @11 #8c2aa63fa3
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000508000000000000000000
   S 0F/02 000500 > =
@@ -1547,7 +1604,7 @@ for 02C7 = ok #8c2aa63fa3
   G 0F/82 002600000000000000000000 > 002608000000000000000000
   S 0F/02 002600 > =
   G 0F/82 002600000000000000000000 > 002600000000000000000000
-for 028C 028A 028B 0245 = ok #d435935d10
+for 028C 028A 028B 0245 = ok @0C #d435935d10
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000508000000000000000000
   S 03/0A 00 > =
@@ -1558,7 +1615,7 @@ for 028C 028A 028B 0245 = ok #d435935d10
 
 case one-shot StartupAnimation
 for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = ok #f2d275d41c
+for 02A0 = ok @02 #f2d275d41c
 
 case one-shot FunctionKeyPrimary
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
@@ -1571,18 +1628,18 @@ for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 0
 
 case one-shot StartupAnimation unchanged
 for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = ok #401b3beb47
+for 02A0 = ok @02 #401b3beb47
 
 case one-shot StartupAnimation on
 for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = ok #e42c177d59
+for 02A0 = ok @02 #e42c177d59
   G 0F/98 00 > 0001
   S 0F/18 0000 > =
   G 0F/98 00 > 0000
 
 case one-shot StartupAnimation unreadable
 for 029F 029D 02C5 0255 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02A0 = not-applied cause=content #9e1dd792df
+for 02A0 = not-applied cause=content @02 #9e1dd792df
   G 0F/98 00 > 0002
 
 case brightness-step

@@ -69,6 +69,8 @@ internal sealed class TraceFirmware(ExperimentalBladeModel model)
     internal byte LogoState { get; set; }
     internal byte LogoEffect { get; set; }
     internal bool CompactEffectReply { get; set; }
+    /// <summary>The first 0D/02 of a pair moves the fan flag of both zones, as shared-flag firmware does.</summary>
+    internal bool SharedFanFlag { get; set; }
 
     /// <summary>Replaces the reply of one request after its state change was applied.</summary>
     internal Func<TraceRequest, TraceReply, TraceReply>? Intercept { get; set; }
@@ -133,6 +135,7 @@ internal sealed class TraceFirmware(ExperimentalBladeModel model)
                 break;
             case (0x0D, 0x02):
                 (Mode[a[1] - 1], Manual[a[1] - 1]) = (a[2], a[3]);
+                Manual[1] = SharedFanFlag ? a[3] : Manual[1];
                 break;
             case (0x0D, 0x07):
                 Levels[a[1] - 1] = a[2];
@@ -286,7 +289,9 @@ internal sealed class TraceNative(ExperimentalBladeModel model, IReadOnlyList<Tr
     public IReadOnlyList<string> EnumerateDevicePaths() =>
         [.. Enumerable.Range(0, collections.Count).Select(index => $"c{index}"), .. CoolingPadPresent ? [PadPath] : Array.Empty<string>()];
 
-    public HidCandidateOpenResult TryOpen(string path, HidOpenParameters parameters)
+    public HidCandidateOpenResult TryOpen(string path, HidOpenParameters parameters) => log.Guard(() => Open(path, parameters));
+
+    private HidCandidateOpenResult Open(string path, HidOpenParameters parameters)
     {
         if (path == PadPath)
         {
@@ -313,7 +318,9 @@ internal sealed class TraceNative(ExperimentalBladeModel model, IReadOnlyList<Tr
         return new(handle, null);
     }
 
-    public HidHandleIdentity ReadIdentity(OpenedCandidateHandle handle)
+    public HidHandleIdentity ReadIdentity(OpenedCandidateHandle handle) => log.Guard(() => Identify(handle));
+
+    private HidHandleIdentity Identify(OpenedCandidateHandle handle)
     {
         int index = opened[handle];
         if (index < 0)
@@ -325,7 +332,9 @@ internal sealed class TraceNative(ExperimentalBladeModel model, IReadOnlyList<Tr
         return new(collection.VendorId, collection.ProductId ?? model.ProductId, 1, 2, collection.FeatureLength, version);
     }
 
-    public OpenedHidHandle BindSelected(OpenedCandidateHandle handle)
+    public OpenedHidHandle BindSelected(OpenedCandidateHandle handle) => log.Guard(() => Bind(handle));
+
+    private OpenedHidHandle Bind(OpenedCandidateHandle handle)
     {
         int index = opened[handle];
         SafeFileHandle file = handle.TransferOwnership();
@@ -362,7 +371,10 @@ internal sealed class TraceIo(TraceNative native, TraceLog log) : IHidFeatureIo
     private int sets;
 
     public Task<HidFeatureIoResult> ExecuteAsync(OpenedHidHandle handle, uint controlCode, byte[] buffer,
-        CancellationToken callerCancellation, CancellationToken deadlineCancellation)
+        CancellationToken callerCancellation, CancellationToken deadlineCancellation) =>
+        log.Guard(() => Execute(handle, controlCode, buffer));
+
+    private Task<HidFeatureIoResult> Execute(OpenedHidHandle handle, uint controlCode, byte[] buffer)
     {
         int collection = native.CollectionOf(handle);
         if (controlCode == SetFeature)
@@ -441,6 +453,12 @@ internal sealed class TraceIo(TraceNative native, TraceLog log) : IHidFeatureIo
         Task.FromResult(new HidFeatureIoResult(new(false, 0, 31), false, HidFeatureTermination.Completed));
 }
 
+/// <summary>The lines of one operation and the ID of its first request that prints none.</summary>
+internal sealed record TraceBody(IReadOnlyList<string> Lines, byte? FirstTransaction, int Sets)
+{
+    internal static readonly TraceBody Empty = new([], null, 0);
+}
+
 /// <summary>Collects the ordered trace lines of one operation and checks transaction allocation.</summary>
 internal sealed class TraceLog(ExperimentalBladeModel model)
 {
@@ -448,7 +466,9 @@ internal sealed class TraceLog(ExperimentalBladeModel model)
     private readonly List<string> lines = [];
     private readonly Dictionary<int, int> pending = [];
     private byte lastTransaction;
+    private byte? firstTransaction;
     private bool restarted;
+    private Exception? broken;
 
     internal bool RecordCollections { get; init; }
     internal int SetCount { get; private set; }
@@ -475,6 +495,7 @@ internal sealed class TraceLog(ExperimentalBladeModel model)
             {
                 lastTransaction = request.TransactionId;
             }
+            firstTransaction ??= id.Length == 0 ? request.TransactionId : null;
             pending[request.Collection] = lines.Count;
             lines.Add($"{(RecordCollections ? $"c{request.Collection} " : "")}{(request.IsSet ? 'S' : 'G')}{id} "
                 + $"{request.Class:X2}/{request.Command:X2} {TraceText.Payload(request)} > .");
@@ -498,6 +519,38 @@ internal sealed class TraceLog(ExperimentalBladeModel model)
         }
     }
 
+    /// <summary>
+    /// Keeps an exception that the scripted laptop throws. Production code treats it as an I/O failure, so
+    /// without this record a defect of the fake would be frozen as managed behavior.
+    /// </summary>
+    internal T Guard<T>(Func<T> respond)
+    {
+        try
+        {
+            return respond();
+        }
+        catch (Exception error)
+        {
+            lock (sync)
+            {
+                broken ??= error;
+            }
+            throw;
+        }
+    }
+
+    internal void RequireIntactFake()
+    {
+        lock (sync)
+        {
+            if (broken is not null)
+            {
+                throw new InvalidOperationException($"The scripted {model.ModelNumber} failed, so its trace is not managed behavior.\n"
+                    + string.Join("\n", lines), broken);
+            }
+        }
+    }
+
     /// <summary>Drops the open trace. The discovery area records that IDs restart there.</summary>
     internal void StartOperation()
     {
@@ -505,23 +558,24 @@ internal sealed class TraceLog(ExperimentalBladeModel model)
         restarted = true;
     }
 
-    internal (string[] Lines, int Sets) Take()
+    internal TraceBody Take()
     {
+        RequireIntactFake();
         lock (sync)
         {
-            string[] taken = [.. lines];
-            int sets = SetCount;
+            var taken = new TraceBody([.. lines], firstTransaction, SetCount);
             lines.Clear();
             pending.Clear();
             TransactionIds.Clear();
+            firstTransaction = null;
             SetCount = 0;
-            return (taken, sets);
+            return taken;
         }
     }
 }
 
 /// <summary>A clock that moves only when a scenario says so and shows when a renderer waits on it.</summary>
-internal sealed class TraceClock : TimeProvider
+internal sealed class TraceClock(TraceLog log) : TimeProvider
 {
     private readonly Lock sync = new();
     private readonly List<Timer> timers = [];
@@ -536,7 +590,7 @@ internal sealed class TraceClock : TimeProvider
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
     {
-        var timer = new Timer(callback, state, GetTimestamp() + dueTime.Ticks);
+        var timer = new Timer(log, callback, state, GetTimestamp() + dueTime.Ticks);
         lock (sync)
         {
             timers.Add(timer);
@@ -560,7 +614,7 @@ internal sealed class TraceClock : TimeProvider
         }
     }
 
-    private sealed class Timer(TimerCallback callback, object? state, long due) : ITimer
+    private sealed class Timer(TraceLog log, TimerCallback callback, object? state, long due) : ITimer
     {
         private int completed;
         internal long Due { get; } = due;
@@ -571,7 +625,7 @@ internal sealed class TraceClock : TimeProvider
                 callback(state);
             }
         }
-        public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+        public bool Change(TimeSpan dueTime, TimeSpan period) => log.Guard<bool>(static () => throw new NotSupportedException());
         public void Dispose() => Interlocked.Exchange(ref completed, 1);
         public ValueTask DisposeAsync()
         {
@@ -598,14 +652,16 @@ internal sealed class TraceGuard : IHardwareAccessGuard
 /// <summary>One laptop with a real production port over the scripted firmware.</summary>
 internal sealed class TraceRig : IAsyncDisposable
 {
-    private readonly string? journalDirectory;
+    private static readonly TimeSpan StuckStep = TimeSpan.FromMinutes(2);
+    private readonly string journalDirectory;
 
-    private TraceRig(ExperimentalBladeModel model, TracePower power, string? sku, string? journalDirectory)
+    private TraceRig(ExperimentalBladeModel model, TracePower power, string? sku, string journalDirectory)
     {
         Model = model;
         Firmware = new(model) { Adapter = power.Adapter, AdapterStatus = power.AdapterStatus };
         Source = power.Source;
         Log = new(model);
+        Clock = new(Log);
         Native = new(model, [new(Firmware)], Log);
         Identity = new(model.ProductName, sku);
         this.journalDirectory = journalDirectory;
@@ -616,7 +672,7 @@ internal sealed class TraceRig : IAsyncDisposable
     internal TraceLog Log { get; }
     internal TraceNative Native { get; }
     internal TraceIdentity Identity { get; }
-    internal TraceClock Clock { get; } = new();
+    internal TraceClock Clock { get; }
     internal PowerSource Source { get; set; }
     internal ExperimentalBladePort Port { get; private set; } = null!;
     internal ExperimentalFeaturesPolicy? Policy { get; private set; }
@@ -626,8 +682,8 @@ internal sealed class TraceRig : IAsyncDisposable
     /// Repeats the factory's admission steps without its 30 ms settle delay. The factory cross-check in
     /// WindowsModelCommandTraceTests proves that both open with the same trace.
     /// </summary>
-    internal static async Task<TraceRig> OpenAsync(ExperimentalBladeModel model, TracePower power, string? sku = null,
-        Action<TraceFirmware>? prepare = null, string? journalDirectory = null)
+    internal static async Task<TraceRig> OpenAsync(ExperimentalBladeModel model, TracePower power, string journalDirectory,
+        string? sku = null, Action<TraceFirmware>? prepare = null)
     {
         var rig = new TraceRig(model, power, sku, journalDirectory);
         var context = new ValidationRunContext();
@@ -645,7 +701,7 @@ internal sealed class TraceRig : IAsyncDisposable
                 return Task.CompletedTask;
             },
             recordQueries: false,
-            sharedLightingOwnership: rig.CreateLightingOwnership(),
+            sharedLightingOwnership: rig.CreateFactory().LightingOwnership,
             coolingPadDiscovery: new WindowsHyperBoostEligibilitySource(rig.Native),
             lightingTimeProvider: rig.Clock,
             systemSku: sku);
@@ -665,11 +721,10 @@ internal sealed class TraceRig : IAsyncDisposable
 
     /// <summary>Opens the same laptop through the real factory, which recovery and discovery need.</summary>
     internal static async Task<TraceRig> OpenFactoryAsync(ExperimentalBladeModel model, TracePower power,
-        string? journalDirectory = null, string? sku = null)
+        string journalDirectory)
     {
-        var rig = new TraceRig(model, power, sku, journalDirectory);
-        rig.Factory = new(model, rig.Identity, rig.Native, new TraceGuard(), new TraceIo(rig.Native, rig.Log),
-            () => rig.Source, lightingJournal: rig.CreateJournal());
+        var rig = new TraceRig(model, power, sku: null, journalDirectory);
+        rig.Factory = rig.CreateFactory();
         await rig.ReopenAsync();
         return rig;
     }
@@ -680,34 +735,62 @@ internal sealed class TraceRig : IAsyncDisposable
         Port = Assert.IsType<ExperimentalBladePort>(opened.Value);
     }
 
+    /// <summary>
+    /// Runs one scenario step to its typed outcome. A step that waits on its own manual clock fails with its trace.
+    /// </summary>
+    internal async Task<string> RunAsync(string name, Func<Task<string?>> step)
+    {
+        try
+        {
+            return await TraceText.OutcomeAsync(step).WaitAsync(StuckStep);
+        }
+        catch (TimeoutException)
+        {
+            throw new TimeoutException($"{Model.ModelNumber} did not finish: {name}\n{string.Join("\n", Log.Take().Lines)}");
+        }
+    }
+
+    /// <summary>Runs one representative write to its typed outcome.</summary>
+    internal Task<string> RunAsync(TraceWrite write) => RunAsync(write.Name, async () =>
+    {
+        await write.Run(Port);
+        return null;
+    });
+
+    /// <summary>Establishes what a write builds on. A model without that control refuses it and keeps its state.</summary>
+    internal async Task PrepareAsync(TraceWrite write)
+    {
+        if (write.Before is { } before)
+        {
+            _ = await RunAsync($"before {write.Name}", async () =>
+            {
+                await before(Port);
+                return null;
+            });
+        }
+    }
+
+    internal string EndState =>
+        PauseState + (Port.IsRecoverySessionHealthy || Port.IsDisposed ? string.Empty : " session-ended");
+
     internal string PauseState => (Factory?.IsWritesPaused ?? Policy!.IsPaused)
         ? Policy is null ? " paused" : $" paused={Policy.RecoveryScope}"
         : string.Empty;
 
-    private bool UsesJournal => Model.ProductId == 0x02C7 || ExperimentalBladePort.SupportsReviewedMcuKeyboardFrames(Model);
+    /// <summary>The models whose lighting baseline survives a restart in a journal file.</summary>
+    internal static bool UsesJournal(ExperimentalBladeModel model) =>
+        model.ProductId == 0x02C7 || ExperimentalBladePort.SupportsReviewedMcuKeyboardFrames(model);
 
-    private ExperimentalLightingBaselineJournal? CreateJournal() => UsesJournal
-        ? new(journalDirectory ?? throw new InvalidOperationException($"{Model.ModelNumber} needs a private journal directory."),
-            Model.ModelNumber, Model.ProductId, storageVerifier: static _ => { })
-        : null;
+    internal static ExperimentalLightingBaselineJournal CreateJournal(ExperimentalBladeModel model, string directory) =>
+        new(directory, model.ModelNumber, model.ProductId, storageVerifier: static _ => { });
 
-    private ExperimentalLightingOwnershipState CreateLightingOwnership()
+    // The production factory builds the lighting ownership, also for a port that this rig opens directly.
+    private ExperimentalBladeFactory CreateFactory() => new(Model, Identity, Native, new TraceGuard(), new TraceIo(Native, Log),
+        () => Source, lightingJournal: CreateJournal(Model, journalDirectory));
+
+    public async ValueTask DisposeAsync()
     {
-        if (!UsesJournal || journalDirectory is null)
-        {
-            return new();
-        }
-        ExperimentalLightingBaselineJournal journal = CreateJournal()!;
-        ExperimentalLightingBaselineJournalLoadResult loaded = journal.Load();
-        return new()
-        {
-            Journal = journal,
-            JournalInvalid = loaded.Invalid,
-            Baseline = loaded.Baseline,
-            Ownership = loaded.Invalid || loaded.Baseline is not null ? (int)LightingRendererOwnershipState.Faulted : 0,
-            McuCustomFrameMayRemain = ExperimentalBladePort.SupportsReviewedMcuKeyboardFrames(Model) && loaded.Baseline is not null,
-        };
+        await Port.DisposeAsync();
+        Log.RequireIntactFake();
     }
-
-    public ValueTask DisposeAsync() => Port.DisposeAsync();
 }

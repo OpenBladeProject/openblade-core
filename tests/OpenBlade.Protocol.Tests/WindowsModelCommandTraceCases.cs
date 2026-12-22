@@ -223,6 +223,12 @@ internal static class TraceCases
                 firmware.PowerModeControl = 2;
             });
         }
+        yield return Preset("full mode4 manual maximum-fans to Balanced", PerformancePreset.Balanced, TracePower.Full, firmware =>
+        {
+            Manual(firmware, 4, RangeOf(model, 4, TracePower.Full));
+            firmware.PowerModeControl = 2;
+        });
+        yield return Preset("full mode7 manual to Balanced", PerformancePreset.Balanced, TracePower.Full, firmware => firmware.Select(7, true));
         foreach (TracePower power in TracePower.All.Skip(1))
         {
             foreach (PerformancePreset preset in new[] { PerformancePreset.Balanced, PerformancePreset.BatteryBalanced, PerformancePreset.BatterySaver })
@@ -349,6 +355,26 @@ internal static class TraceCases
                 yield return Curve($"{power.Name} {name} automatic to curve", power, firmware => Stored(firmware, mode, range.MinimumRpm / 100));
             }
             FanSpeedRange full = RangeOf(model, mode, TracePower.Full);
+            // Some firmware moves both fan flags with the first 0D/02 of a pair. Managed admits either answer from zone two.
+            yield return Automatic($"full {name} manual to automatic shared-fan-flag", TracePower.Full, firmware =>
+            {
+                Manual(firmware, mode, full);
+                firmware.SharedFanFlag = true;
+            });
+            yield return Curve($"full {name} automatic to curve shared-fan-flag", TracePower.Full, firmware =>
+            {
+                Stored(firmware, mode, full.MinimumRpm / 100);
+                firmware.SharedFanFlag = true;
+            });
+            foreach ((string stored, int raw) in new[] { ("in", full.MinimumRpm / 100), ("out-of", 10) })
+            {
+                yield return Targets($"full {name} automatic to fixed maximum stored-{stored}-range shared-fan-flag", TracePower.Full,
+                    full.MaximumRpm, full.MaximumRpm, firmware =>
+                    {
+                        Stored(firmware, mode, raw);
+                        firmware.SharedFanFlag = true;
+                    });
+            }
             yield return Targets($"full {name} automatic to fixed minimum,maximum stored-out-of-range", TracePower.Full,
                 full.MinimumRpm, full.MaximumRpm, firmware => Stored(firmware, mode, 10));
             yield return Targets($"full {name} automatic to fixed maximum stored-at-balanced-minimum", TracePower.Full,
@@ -466,6 +492,10 @@ internal static class TraceCases
         firmware.Select(mode, true);
     }
 
+    /// <summary>The raw target one step above the lowest one that Balanced accepts.</summary>
+    internal static byte SecondTarget(ExperimentalBladeModel model) =>
+        (byte)(RangeOf(model, 0, TracePower.Full).MinimumRpm / 100 + 1);
+
     /// <summary>The reviewed software envelope of the preset that this model decodes from a raw mode.</summary>
     private static FanSpeedRange RangeOf(ExperimentalBladeModel model, byte mode, TracePower power)
     {
@@ -521,6 +551,26 @@ internal static class TraceCases
             On(firmware);
             firmware.Intercept = static (request, reply) => request.Is(0x07, 0x8F) ? new(5, request.Arguments) : reply;
         });
+        // An undecodable 07/8F is not read again. The last decoded override still blocks a limit.
+        foreach (byte flags in new byte[] { 0, 4 })
+        {
+            yield return new($"limit 80 to 60 after full-charge {(flags == 0 ? "off" : "on")} then undecodable", async rig =>
+            {
+                string before = TraceText.Of(await rig.Port.QueryTemporaryFullChargeAsync(None));
+                rig.Firmware.PowerModeControl = 0x10;
+                string after = TraceText.Of(await rig.Port.QueryTemporaryFullChargeAsync(None));
+                rig.Log.Note($"got full-charge={before} then {after}");
+                await rig.Port.SetChargeLimitAsync(60, None);
+                return null;
+            })
+            {
+                Prepare = firmware =>
+                {
+                    On(firmware);
+                    firmware.PowerModeControl = flags;
+                },
+            };
+        }
         foreach (bool enabled in new[] { true, false })
         {
             string direction = enabled ? "on" : "off";
@@ -835,6 +885,59 @@ internal static class TraceCases
                 await port.PushUniformLightingFrameAsync(new(Red), None);
             },
         };
+    }
+
+    /// <summary>
+    /// The writes whose readbacks, selector checks and re-checks the confirmation area breaks one at a time: each
+    /// write kind, and the variants that alone reach a retained fan target, a dark keyboard or a restored brightness.
+    /// </summary>
+    internal static IEnumerable<TraceWrite> ConfirmedWrites(ExperimentalBladeModel model)
+    {
+        FanSpeedRange balanced = RangeOf(model, 0, TracePower.Full), custom = RangeOf(model, 4, TracePower.Full);
+        TraceWrite[] variants =
+        [
+            new("preset-keeping-manual-fans", port => port.SetPerformanceAsync(PerformancePreset.Silent, None),
+                firmware => Manual(firmware, 0, balanced)),
+            new("custom-keeping-manual-fans", port => port.SetCustomPerformanceAsync(
+                new(CustomPerformanceLevel.Medium, CustomPerformanceLevel.Low), None), firmware => Manual(firmware, 0, balanced)),
+            new("custom-levels-keeping-manual-fans", port => port.SetCustomPerformanceAsync(
+                new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low), None),
+                firmware => Manual(firmware, 4, custom)),
+            new("fan-curve", port => port.SetFanModeAsync(FanMode.ManualCurve, None),
+                firmware => Stored(firmware, 0, balanced.MinimumRpm / 100)),
+            new("fan-curve-update", port => port.SetCurveFanTargetsAsync(
+                PerformancePreset.Balanced, balanced.MaximumRpm, balanced.MaximumRpm, None), firmware => Manual(firmware, 0, balanced)),
+            new("fan-automatic-in-custom", port => port.SetFanModeAsync(FanMode.Automatic, None), firmware => Manual(firmware, 4, custom)),
+            new("fan-fixed-in-custom", port => port.SetFanTargetsAsync(custom.MaximumRpm, custom.MaximumRpm, None),
+                firmware => Stored(firmware, 4, custom.MinimumRpm / 100)),
+            new("hyperboost-enter-clearing-maximum-fans", port => port.SetHyperBoostAsync(true, PerformancePreset.Custom, false, None),
+                static firmware =>
+                {
+                    firmware.Select(4);
+                    firmware.PowerModeControl = 2;
+                }),
+            new("effect-off", port => port.SetLightingAsync(LightingSettingsFactory.Off(), None),
+                static firmware => firmware.Keyboard = new(2)),
+            new("effect-static-from-dark", port => port.SetLightingAsync(LightingSettingsFactory.Static(Red, 100), None), Dark),
+            new("effect-breathing-from-dark", port => port.SetLightingAsync(LightingSettingsFactory.BreathingSingle(Red, 100), None), Dark),
+            new("effect-replacing-frame", port => port.SetLightingAsync(LightingSettingsFactory.BreathingRandom(40), None))
+            { Before = port => ShowFrameAsync(port, 100) },
+            new("frame-replacing-frame", port => port.SetLightingAsync(LightingSettingsFactory.Fire(100), None))
+            { Before = port => ShowFrameAsync(port, 100) },
+            new("frame-restore-with-brightness", async port => await port.RelinquishRendererAsync(None),
+                static firmware => firmware.Keyboard = new(2))
+            { Before = port => ShowFrameAsync(port, 40) },
+            new("frame-restore-off-with-brightness", async port => await port.RelinquishRendererAsync(None))
+            { Before = port => ShowFrameAsync(port, 40) },
+        ];
+        return Writes(model).Concat(variants);
+
+        static void Dark(TraceFirmware firmware) => firmware.Brightness = 0;
+        static async Task ShowFrameAsync(ExperimentalBladePort port, byte brightness)
+        {
+            await port.SetLightingAsync(LightingSettingsFactory.AmbientAwareness(AmbientAwarenessRegion.Full, brightness), None);
+            await port.PushUniformLightingFrameAsync(new(Red), None);
+        }
     }
 
     internal static IEnumerable<TraceCase> Admission(ExperimentalBladeModel model)

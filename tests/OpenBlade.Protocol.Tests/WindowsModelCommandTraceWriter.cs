@@ -6,7 +6,11 @@ using OpenBlade.Contracts;
 
 namespace OpenBlade.Protocol.Tests;
 
-internal sealed record TraceResult(string Outcome, IReadOnlyList<string> Lines);
+internal sealed record TraceResult(string Outcome, TraceBody Body)
+{
+    /// <summary>An outcome without I/O, or one that already summarizes several runs.</summary>
+    internal static TraceResult Summary(string outcome, params string[] lines) => new(outcome, new(lines, null, 0));
+}
 
 /// <summary>
 /// Renders one area. Models whose outcome and trace agree share one entry, and an already printed trace is
@@ -39,7 +43,7 @@ internal sealed class TraceArea(string name)
         {
             text.Append('\n').Append("case ").Append(caseName).Append('\n');
             foreach (IGrouping<(string, string), (string Model, TraceResult Result)> group in cases[caseName]
-                .GroupBy(entry => (entry.Result.Outcome, Body(entry.Result))))
+                .GroupBy(entry => (Label(entry.Result), Body(entry.Result))))
             {
                 (string outcome, string body) = group.Key;
                 text.Append("for ").AppendJoin(' ', group.Select(entry => entry.Model)).Append(" = ").Append(outcome);
@@ -66,13 +70,20 @@ internal sealed class TraceArea(string name)
     internal static string Hash(string body) =>
         Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(body)))[..10].ToLowerInvariant();
 
-    private static string Body(TraceResult result) => string.Concat(result.Lines.Select(static line => $"  {line}\n"));
+    // A session's first ID depends on the optional reads at its open, so it belongs to the entry, not to the shared trace.
+    private static string Label(TraceResult result) =>
+        result.Outcome + (result.Body.FirstTransaction is { } id ? $" @{id:X2}" : string.Empty);
+
+    private static string Body(TraceResult result) => string.Concat(result.Body.Lines.Select(static line => $"  {line}\n"));
 }
 
 /// <summary>The reader side of the format. The lint test uses it, and a native consumer can mirror it.</summary>
 internal static partial class TraceFixture
 {
-    internal sealed record Entry(string Case, IReadOnlyList<string> Models, string Outcome, IReadOnlyList<string> Lines);
+    internal sealed record Entry(string Case, IReadOnlyList<string> Models, string Outcome, byte? FirstTransaction, IReadOnlyList<string> Lines)
+    {
+        internal bool HasSetter => Lines.Any(static line => SetterLine().IsMatch(line));
+    }
 
     internal static (string Area, IReadOnlyList<Entry> Entries) Parse(string text)
     {
@@ -121,17 +132,29 @@ internal static partial class TraceFixture
             {
                 Assert.True(TraceLine().IsMatch(item), $"Unknown trace line: {item}");
             }
-            entries.Add(new(currentCase, match.Groups["models"].Value.Split(' '), match.Groups["outcome"].Value, body));
+            byte? first = match.Groups["first"] is { Success: true } id
+                ? byte.Parse(id.Value, NumberStyles.HexNumber, CultureInfo.InvariantCulture) : null;
+            // The entry names the ID of the first request that prints none.
+            Assert.Equal(body.Any(static item => ImplicitIdLine().IsMatch(item)), first.HasValue);
+            entries.Add(new(currentCase, match.Groups["models"].Value.Split(' '), match.Groups["outcome"].Value, first, body));
         }
         return (lines[1][5..], entries);
     }
 
-    [GeneratedRegex(@"^for (?<models>[0-9A-F]{4}( [0-9A-F]{4})*) = (?<outcome>[^#]*[^# ])( #(?<hash>[0-9a-f]{10}))?$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^for (?<models>[0-9A-F]{4}( [0-9A-F]{4})*) = (?<outcome>[^#@]*[^#@ ])( @(?<first>[0-9A-F]{2}))?( #(?<hash>[0-9a-f]{10}))?$", RegexOptions.CultureInvariant)]
     private static partial Regex EntryLine();
 
     [GeneratedRegex(@"^((c\d )?[GS](@[0-9A-F]{2})? [0-9A-F]{2}/[0-9A-F]{2} [0-9A-F]*( [0-9A-F]{6}(\*\d+)?)* > (=|-|\.|lost|refused|![0-9A-F]{2}|[0-9A-F]+)"
-        + @"|c\d (open (operational|metadata)( denied)?|close|release)|wait \d+ms|time \+\d+ms|do .+|got .+)$", RegexOptions.CultureInvariant)]
+        + @"|c\d (open (operational|metadata)( denied)?|close|release)|wait \d+ms|time \+\d+ms|do .+|got .+|journal .+"
+        + @"|([0-9A-F]{2}|not-supported) from \d+ (last \d+|continues) .+)$", RegexOptions.CultureInvariant)]
     private static partial Regex TraceLine();
+
+    [GeneratedRegex(@"^(c\d )?[GS] ", RegexOptions.CultureInvariant)]
+    private static partial Regex ImplicitIdLine();
+
+    // A frame setter has a fixed vendor ID, printed as S@FF.
+    [GeneratedRegex(@"^(c\d )?S[@ ]", RegexOptions.CultureInvariant)]
+    private static partial Regex SetterLine();
 }
 
 internal static class TraceText

@@ -2,7 +2,7 @@ openblade-model-command-traces 1
 area hyperboost
 
 case full enter from Balanced with-pad
-for 029F 029D = ok #a81af6ef78
+for 029F 029D = ok @01 #a81af6ef78
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -14,7 +14,7 @@ for 029F 029D = ok #a81af6ef78
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #26b2ff362d
+for 02B7 = ok @02 #26b2ff362d
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -27,12 +27,12 @@ for 02B7 = ok #26b2ff362d
   G 0D/82 01020000 > 01020700
 
 case full enter from Balanced without-pad
-for 029F 029D = ok #a81af6ef78
+for 029F 029D = ok @01 #a81af6ef78
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #26b2ff362d
+for 02B7 = ok @02 #26b2ff362d
 
 case full exit to Balanced
-for 029F 029D = ok #d586bfd474
+for 029F 029D = ok @01 #d586bfd474
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1111
@@ -42,7 +42,7 @@ for 029F 029D = ok #d586bfd474
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #8d57535d68
+for 02B7 = ok @02 #8d57535d68
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1111
@@ -53,7 +53,7 @@ for 02B7 = ok #8d57535d68
   G 0D/82 01020000 > 01020000
 
 case limited exit to Balanced
-for 029F 029D = ok #7ec01414b1
+for 029F 029D = ok @01 #7ec01414b1
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 0711
@@ -63,7 +63,7 @@ for 029F 029D = ok #7ec01414b1
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #89c10f3cc5
+for 02B7 = ok @02 #89c10f3cc5
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 0711
@@ -74,29 +74,29 @@ for 02B7 = ok #89c10f3cc5
   G 0D/82 01020000 > 01020000
 
 case unclassified exit to Balanced
-for 029F 029D = not-applied #4755072dc5
+for 029F 029D = not-applied @01 #4755072dc5
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1010
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #76d6135909
+for 02B7 = not-applied @02 #76d6135909
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1010
 
 case rejected exit to Balanced
-for 029F 029D = not-applied cause=content #a37a30c65a
+for 029F 029D = not-applied cause=content @01 #a37a30c65a
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > !05
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied cause=content #8e5ca25ed7
+for 02B7 = not-applied cause=content @02 #8e5ca25ed7
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > !05
 
 case battery exit to Balanced
-for 029F 029D = ok #1e39d08b7a
+for 029F 029D = ok @01 #1e39d08b7a
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 0011
@@ -106,7 +106,7 @@ for 029F 029D = ok #1e39d08b7a
   G 0D/82 00010000 > 00010600
   G 0D/82 00020000 > 00020600
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #f10b4fb2c3
+for 02B7 = ok @02 #f10b4fb2c3
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 0011
@@ -117,18 +117,18 @@ for 02B7 = ok #f10b4fb2c3
   G 0D/82 01020000 > 01020600
 
 case disagreeing exit to Balanced
-for 029F 029D = not-applied #0203b97ce3
+for 029F 029D = not-applied @01 #0203b97ce3
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1111
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #ab41e4bc12
+for 02B7 = not-applied @02 #ab41e4bc12
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1111
 
 case full enter from Silent with-pad
-for 029F 029D = ok #0fd5c5f8f8
+for 029F 029D = ok @01 #0fd5c5f8f8
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010500
   G 0D/82 00020000 > 00020500
@@ -140,7 +140,7 @@ for 029F 029D = ok #0fd5c5f8f8
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #c0fe6d0244
+for 02B7 = ok @02 #c0fe6d0244
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
@@ -153,12 +153,12 @@ for 02B7 = ok #c0fe6d0244
   G 0D/82 01020000 > 01020700
 
 case full enter from Silent without-pad
-for 029F 029D = ok #0fd5c5f8f8
+for 029F 029D = ok @01 #0fd5c5f8f8
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #c0fe6d0244
+for 02B7 = ok @02 #c0fe6d0244
 
 case full exit to Silent
-for 029F 029D = ok #e206a56d35
+for 029F 029D = ok @01 #e206a56d35
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1111
@@ -168,7 +168,7 @@ for 029F 029D = ok #e206a56d35
   G 0D/82 00010000 > 00010500
   G 0D/82 00020000 > 00020500
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #6db51625d6
+for 02B7 = ok @02 #6db51625d6
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1111
@@ -179,7 +179,7 @@ for 02B7 = ok #6db51625d6
   G 0D/82 01020000 > 01020500
 
 case limited exit to Silent
-for 029F 029D = ok #a15b6eabda
+for 029F 029D = ok @01 #a15b6eabda
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 0711
@@ -189,7 +189,7 @@ for 029F 029D = ok #a15b6eabda
   G 0D/82 00010000 > 00010500
   G 0D/82 00020000 > 00020500
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #70e4dd8309
+for 02B7 = ok @02 #70e4dd8309
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 0711
@@ -200,27 +200,27 @@ for 02B7 = ok #70e4dd8309
   G 0D/82 01020000 > 01020500
 
 case unclassified exit to Silent
-for 029F 029D = not-applied #4755072dc5
+for 029F 029D = not-applied @01 #4755072dc5
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #76d6135909
+for 02B7 = not-applied @02 #76d6135909
 
 case rejected exit to Silent
-for 029F 029D = not-applied cause=content #a37a30c65a
+for 029F 029D = not-applied cause=content @01 #a37a30c65a
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied cause=content #8e5ca25ed7
+for 02B7 = not-applied cause=content @02 #8e5ca25ed7
 
 case battery exit to Silent
-for 029F 029D = ok #1e39d08b7a
+for 029F 029D = ok @01 #1e39d08b7a
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #f10b4fb2c3
+for 02B7 = ok @02 #f10b4fb2c3
 
 case disagreeing exit to Silent
-for 029F 029D = not-applied #0203b97ce3
+for 029F 029D = not-applied @01 #0203b97ce3
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #ab41e4bc12
+for 02B7 = not-applied @02 #ab41e4bc12
 
 case full enter from Performance with-pad
-for 029F = ok #dd0d2f907f
+for 029F = ok @01 #dd0d2f907f
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010200
   G 0D/82 00020000 > 00020200
@@ -234,11 +234,11 @@ for 029F = ok #dd0d2f907f
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case full enter from Performance without-pad
-for 029F = ok #dd0d2f907f
+for 029F = ok @01 #dd0d2f907f
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case full exit to Performance
-for 029F = ok #7edbb3f0ca
+for 029F = ok @01 #7edbb3f0ca
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1111
@@ -250,7 +250,7 @@ for 029F = ok #7edbb3f0ca
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case limited exit to Performance
-for 029F = ok #797c04d433
+for 029F = ok @01 #797c04d433
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 0711
@@ -262,24 +262,24 @@ for 029F = ok #797c04d433
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case unclassified exit to Performance
-for 029F = not-applied #4755072dc5
+for 029F = not-applied @01 #4755072dc5
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case rejected exit to Performance
-for 029F = not-applied cause=content #a37a30c65a
+for 029F = not-applied cause=content @01 #a37a30c65a
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case battery exit to Performance
-for 029F = ok #1e39d08b7a
+for 029F = ok @01 #1e39d08b7a
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case disagreeing exit to Performance
-for 029F = not-applied #0203b97ce3
+for 029F = not-applied @01 #0203b97ce3
 for 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case full enter from Turbo with-pad
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #240d06fe5e
+for 02B7 = ok @02 #240d06fe5e
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010100
   G 0D/82 01020000 > 01020100
@@ -293,11 +293,11 @@ for 02B7 = ok #240d06fe5e
 
 case full enter from Turbo without-pad
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #240d06fe5e
+for 02B7 = ok @02 #240d06fe5e
 
 case full exit to Turbo
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #a7dc4933bf
+for 02B7 = ok @02 #a7dc4933bf
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1111
@@ -309,7 +309,7 @@ for 02B7 = ok #a7dc4933bf
 
 case limited exit to Turbo
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #fb94a668a8
+for 02B7 = ok @02 #fb94a668a8
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 0711
@@ -321,22 +321,22 @@ for 02B7 = ok #fb94a668a8
 
 case unclassified exit to Turbo
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #76d6135909
+for 02B7 = not-applied @02 #76d6135909
 
 case rejected exit to Turbo
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied cause=content #8e5ca25ed7
+for 02B7 = not-applied cause=content @02 #8e5ca25ed7
 
 case battery exit to Turbo
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #f10b4fb2c3
+for 02B7 = ok @02 #f10b4fb2c3
 
 case disagreeing exit to Turbo
 for 029F 029D 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #ab41e4bc12
+for 02B7 = not-applied @02 #ab41e4bc12
 
 case full enter from Custom with-pad
-for 029F 029D = ok #a5a3babd78
+for 029F 029D = ok @01 #a5a3babd78
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -351,7 +351,7 @@ for 029F 029D = ok #a5a3babd78
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #2d01688068
+for 02B7 = ok @02 #2d01688068
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -367,12 +367,12 @@ for 02B7 = ok #2d01688068
   G 0D/82 01020000 > 01020700
 
 case full enter from Custom without-pad
-for 029F 029D = ok #a5a3babd78
+for 029F 029D = ok @01 #a5a3babd78
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #2d01688068
+for 02B7 = ok @02 #2d01688068
 
 case full exit to Custom
-for 029F 029D = ok #b2b0e1c896
+for 029F 029D = ok @01 #b2b0e1c896
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 1111
@@ -385,7 +385,7 @@ for 029F 029D = ok #b2b0e1c896
   G 0D/87 000200 > 000201
   G 07/8F 00 > 00
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #0fdd5378b0
+for 02B7 = ok @02 #0fdd5378b0
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 1111
@@ -399,7 +399,7 @@ for 02B7 = ok #0fdd5378b0
   G 07/8F 00 > 00
 
 case limited exit to Custom
-for 029F 029D = ok #958b0706b5
+for 029F 029D = ok @01 #958b0706b5
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
   G 07/8C 0000 > 0711
@@ -412,7 +412,7 @@ for 029F 029D = ok #958b0706b5
   G 0D/87 000200 > 000201
   G 07/8F 00 > 00
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #c97d4dab96
+for 02B7 = ok @02 #c97d4dab96
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
   G 07/8C 0000 > 0711
@@ -426,24 +426,24 @@ for 02B7 = ok #c97d4dab96
   G 07/8F 00 > 00
 
 case unclassified exit to Custom
-for 029F 029D = not-applied #4755072dc5
+for 029F 029D = not-applied @01 #4755072dc5
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #76d6135909
+for 02B7 = not-applied @02 #76d6135909
 
 case rejected exit to Custom
-for 029F 029D = not-applied cause=content #a37a30c65a
+for 029F 029D = not-applied cause=content @01 #a37a30c65a
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied cause=content #8e5ca25ed7
+for 02B7 = not-applied cause=content @02 #8e5ca25ed7
 
 case battery exit to Custom
-for 029F 029D = ok #1e39d08b7a
+for 029F 029D = ok @01 #1e39d08b7a
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #f10b4fb2c3
+for 02B7 = ok @02 #f10b4fb2c3
 
 case disagreeing exit to Custom
-for 029F 029D = not-applied #0203b97ce3
+for 029F 029D = not-applied @01 #0203b97ce3
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #ab41e4bc12
+for 02B7 = not-applied @02 #ab41e4bc12
 
 case full enter from BatteryBalanced with-pad
 for 029F 029D 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
@@ -478,7 +478,7 @@ for 029F 029D 02B7 = not-applied
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case limited enter from Balanced
-for 029F 029D = ok #23195d9080
+for 029F 029D = ok @01 #23195d9080
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -490,7 +490,7 @@ for 029F 029D = ok #23195d9080
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #73e198b973
+for 02B7 = ok @02 #73e198b973
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -503,14 +503,14 @@ for 02B7 = ok #73e198b973
   G 0D/82 01020000 > 01020700
 
 case unclassified enter from Balanced
-for 029F 029D = not-applied #cccca52d88
+for 029F 029D = not-applied @01 #cccca52d88
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 07/8C 0000 > 1010
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #9823845bc6
+for 02B7 = not-applied @02 #9823845bc6
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -518,14 +518,14 @@ for 02B7 = not-applied #9823845bc6
   G 07/8C 0000 > 1010
 
 case rejected enter from Balanced
-for 029F 029D = not-applied cause=content #ba20920ff1
+for 029F 029D = not-applied cause=content @01 #ba20920ff1
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 07/8F 00 > 00
   G 07/8C 0000 > !05
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied cause=content #e02b2a1c37
+for 02B7 = not-applied cause=content @02 #e02b2a1c37
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -541,29 +541,29 @@ for 029F 029D 02B7 = not-applied
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
 
 case full enter from Balanced already-active
-for 029F 029D = not-applied #90de9862ba
+for 029F 029D = not-applied @01 #90de9862ba
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #b7ee4d6722
+for 02B7 = not-applied @02 #b7ee4d6722
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010700
   G 0D/82 01020000 > 01020700
 
 case full enter base-changed
-for 029F 029D = not-applied #a8973b2ee6
+for 029F 029D = not-applied @01 #a8973b2ee6
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010500
   G 0D/82 00020000 > 00020500
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #ff24009165
+for 02B7 = not-applied @02 #ff24009165
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
 
 case full enter from Balanced manual
-for 029F = ok #a3d7112cc4
+for 029F = ok @01 #a3d7112cc4
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
@@ -576,7 +576,7 @@ for 029F = ok #a3d7112cc4
   S 0D/02 01020700 > =
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
-for 029D = ok #98661f201b
+for 029D = ok @01 #98661f201b
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
@@ -590,7 +590,7 @@ for 029D = ok #98661f201b
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #a241404fa9
+for 02B7 = ok @02 #a241404fa9
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020001
@@ -610,7 +610,7 @@ for 02B7 = ok #a241404fa9
   G 0D/82 01020000 > 01020700
 
 case full enter from Custom power-mode-control=01
-for 029F 029D = ok #c5ffcbc8d6
+for 029F 029D = ok @01 #c5ffcbc8d6
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -625,7 +625,7 @@ for 029F 029D = ok #c5ffcbc8d6
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #05561bbc6b
+for 02B7 = ok @02 #05561bbc6b
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -641,7 +641,7 @@ for 02B7 = ok #05561bbc6b
   G 0D/82 01020000 > 01020700
 
 case full enter from Custom power-mode-control=02
-for 029F 029D = ok #488941fb64
+for 029F 029D = ok @01 #488941fb64
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -659,7 +659,7 @@ for 029F 029D = ok #488941fb64
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #b7795700ca
+for 02B7 = ok @02 #b7795700ca
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -678,7 +678,7 @@ for 02B7 = ok #b7795700ca
   G 0D/82 01020000 > 01020700
 
 case full enter from Custom power-mode-control=04
-for 029F 029D = ok #903bb87be0
+for 029F 029D = ok @01 #903bb87be0
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -693,7 +693,7 @@ for 029F 029D = ok #903bb87be0
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #9470599ef6
+for 02B7 = ok @02 #9470599ef6
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -709,7 +709,7 @@ for 02B7 = ok #9470599ef6
   G 0D/82 01020000 > 01020700
 
 case full enter from Custom power-mode-control=06
-for 029F 029D = not-applied #ef8b67d786
+for 029F 029D = not-applied @01 #ef8b67d786
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -718,7 +718,7 @@ for 029F 029D = not-applied #ef8b67d786
   G 07/8F 00 > 06
   G 07/8F 00 > 06
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #845aea0767
+for 02B7 = not-applied @02 #845aea0767
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -728,7 +728,7 @@ for 02B7 = not-applied #845aea0767
   G 07/8F 00 > 06
 
 case full enter from Custom power-mode-control=08
-for 029F 029D = ok #b919a66152
+for 029F 029D = ok @01 #b919a66152
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -743,7 +743,7 @@ for 029F 029D = ok #b919a66152
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #fedecb5a19
+for 02B7 = ok @02 #fedecb5a19
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -759,7 +759,7 @@ for 02B7 = ok #fedecb5a19
   G 0D/82 01020000 > 01020700
 
 case full enter from Custom power-mode-control=0A
-for 029F 029D = not-applied #a2433f2bfd
+for 029F 029D = not-applied @01 #a2433f2bfd
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -768,7 +768,7 @@ for 029F 029D = not-applied #a2433f2bfd
   G 07/8F 00 > 0A
   G 07/8F 00 > 0A
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #bcd07b7750
+for 02B7 = not-applied @02 #bcd07b7750
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -778,7 +778,7 @@ for 02B7 = not-applied #bcd07b7750
   G 07/8F 00 > 0A
 
 case full enter from Custom power-mode-control=10
-for 029F 029D = not-applied cause=protocol-PayloadValidator #8db8477219
+for 029F 029D = not-applied cause=protocol-PayloadValidator @01 #8db8477219
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -786,7 +786,7 @@ for 029F 029D = not-applied cause=protocol-PayloadValidator #8db8477219
   G 0D/87 000200 > 000201
   G 07/8F 00 > 10
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied cause=protocol-PayloadValidator #ffae160031
+for 02B7 = not-applied cause=protocol-PayloadValidator @02 #ffae160031
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -795,7 +795,7 @@ for 02B7 = not-applied cause=protocol-PayloadValidator #ffae160031
   G 07/8F 00 > 10
 
 case full enter from Custom maximum-fans pad-connected-after-cleanup
-for 029F 029D = not-applied maximum-fans-cleared #118102a389
+for 029F 029D = not-applied maximum-fans-cleared @01 #118102a389
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -807,7 +807,7 @@ for 029F 029D = not-applied maximum-fans-cleared #118102a389
   S 07/0F 00 > =
   G 07/8F 00 > 00
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied maximum-fans-cleared #e05f693a5a
+for 02B7 = not-applied maximum-fans-cleared @02 #e05f693a5a
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020400
@@ -820,14 +820,15 @@ for 02B7 = not-applied maximum-fans-cleared #e05f693a5a
   G 07/8F 00 > 00
 
 case full enter from Balanced mcu=1.1.1.2
-for 029F 029D 02B7 = not-applied #0b4c9c376d
+for 029F 029D = not-applied @01 #0b4c9c376d
   G 00/87 00000000 > 01010102
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 = not-applied @02 #0b4c9c376d
 
 case full enter from Balanced mcu=1.1.1.3
-for 029F 02B7 = not-applied #8dfcdc3163
+for 029F = not-applied @01 #8dfcdc3163
   G 00/87 00000000 > 01010103
-for 029D = ok #b6ccc5d768
+for 029D = ok @01 #b6ccc5d768
   G 00/87 00000000 > 01010103
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -839,11 +840,12 @@ for 029D = ok #b6ccc5d768
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 = not-applied @02 #8dfcdc3163
 
 case full enter from Balanced mcu=1.2.9.0
-for 029F 02B7 = not-applied #deb1a606c4
+for 029F = not-applied @01 #deb1a606c4
   G 00/87 00000000 > 01020900
-for 029D = ok #f64cfdbdbf
+for 029D = ok @01 #f64cfdbdbf
   G 00/87 00000000 > 01020900
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -855,11 +857,12 @@ for 029D = ok #f64cfdbdbf
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
+for 02B7 = not-applied @02 #deb1a606c4
 
 case full enter from Balanced mcu=1.3.0.0
-for 029F = not-applied #500d438607
+for 029F = not-applied @01 #500d438607
   G 00/87 00000000 > 01030000
-for 029D = ok #447bbb97c5
+for 029D = ok @01 #447bbb97c5
   G 00/87 00000000 > 01030000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -871,7 +874,7 @@ for 029D = ok #447bbb97c5
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #fa4adf8ca6
+for 02B7 = ok @02 #fa4adf8ca6
   G 00/87 00000000 > 01030000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -884,9 +887,9 @@ for 02B7 = ok #fa4adf8ca6
   G 0D/82 01020000 > 01020700
 
 case full enter from Balanced mcu=1.4.9.9
-for 029F = not-applied #cf9cecfbc1
+for 029F = not-applied @01 #cf9cecfbc1
   G 00/87 00000000 > 01040909
-for 029D = ok #dd41a4d59a
+for 029D = ok @01 #dd41a4d59a
   G 00/87 00000000 > 01040909
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -898,7 +901,7 @@ for 029D = ok #dd41a4d59a
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #05be56b54c
+for 02B7 = ok @02 #05be56b54c
   G 00/87 00000000 > 01040909
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -911,7 +914,7 @@ for 02B7 = ok #05be56b54c
   G 0D/82 01020000 > 01020700
 
 case full enter from Balanced mcu=1.5.0.0
-for 029F 029D = ok #9d3e3f34da
+for 029F 029D = ok @01 #9d3e3f34da
   G 00/87 00000000 > 01050000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -923,7 +926,7 @@ for 029F 029D = ok #9d3e3f34da
   G 0D/82 00010000 > 00010700
   G 0D/82 00020000 > 00020700
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #992d17beca
+for 02B7 = ok @02 #992d17beca
   G 00/87 00000000 > 01050000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -937,52 +940,52 @@ for 02B7 = ok #992d17beca
 
 case full enter from Balanced sku-letter=S
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 029D = ok #a81af6ef78
+for 029D = ok @01 #a81af6ef78
 
 case full exit to Balanced sku-letter=S
-for 029F 029D = ok #d586bfd474
+for 029F 029D = ok @01 #d586bfd474
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #8d57535d68
+for 02B7 = ok @02 #8d57535d68
 
 case full enter from Balanced sku-letter=R
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 029D = ok #a81af6ef78
+for 029D = ok @01 #a81af6ef78
 
 case full exit to Balanced sku-letter=R
-for 029F 029D = ok #d586bfd474
+for 029F 029D = ok @01 #d586bfd474
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #8d57535d68
+for 02B7 = ok @02 #8d57535d68
 
 case full enter from Balanced sku-letter=5
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 029D = ok #a81af6ef78
+for 029D = ok @01 #a81af6ef78
 
 case full exit to Balanced sku-letter=5
-for 029F 029D = ok #d586bfd474
+for 029F 029D = ok @01 #d586bfd474
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #8d57535d68
+for 02B7 = ok @02 #8d57535d68
 
 case full enter from Balanced sku-letter=6
 for 029F 02C5 0255 02A0 02B6 02B7 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 029D = ok #a81af6ef78
+for 029D = ok @01 #a81af6ef78
 
 case full exit to Balanced sku-letter=6
-for 029F 029D = ok #d586bfd474
+for 029F 029D = ok @01 #d586bfd474
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #8d57535d68
+for 02B7 = ok @02 #8d57535d68
 
 case full enter from Balanced sku-letter=T
-for 029F 029D = ok #a81af6ef78
+for 029F 029D = ok @01 #a81af6ef78
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #26b2ff362d
+for 02B7 = ok @02 #26b2ff362d
 
 case full exit to Balanced sku-letter=T
-for 029F 029D = ok #d586bfd474
+for 029F 029D = ok @01 #d586bfd474
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #8d57535d68
+for 02B7 = ok @02 #8d57535d68
 
 case full exit to Balanced manual
-for 029F 029D = ok #b8bbd2785f
+for 029F 029D = ok @01 #b8bbd2785f
   G 0D/82 00010000 > 00010701
   G 0D/82 00020000 > 00020701
   G 07/8C 0000 > 1111
@@ -992,7 +995,7 @@ for 029F 029D = ok #b8bbd2785f
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = ok #58061e2127
+for 02B7 = ok @02 #58061e2127
   G 0D/82 01010000 > 01010701
   G 0D/82 01020000 > 01020701
   G 07/8C 0000 > 1111
@@ -1003,16 +1006,16 @@ for 02B7 = ok #58061e2127
   G 0D/82 01020000 > 01020000
 
 case full exit to Balanced not-active
-for 029F 029D = not-applied #6668506fff
+for 029F 029D = not-applied @01 #6668506fff
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = not-applied #a396ffefdd
+for 02B7 = not-applied @02 #a396ffefdd
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
 
 case full enter from Balanced readback-unchanged
-for 029F 029D = indeterminate cause=content paused=ThermalOnly #c85e0f9708
+for 029F 029D = indeterminate cause=content paused=ThermalOnly @01 #c85e0f9708
   G 00/87 00000000 > 09000000
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -1024,7 +1027,7 @@ for 029F 029D = indeterminate cause=content paused=ThermalOnly #c85e0f9708
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
 for 02C5 0255 02A0 02B6 02B8 02C7 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = unavailable
-for 02B7 = indeterminate cause=content paused=ThermalOnly #3567e834f6
+for 02B7 = indeterminate cause=content paused=ThermalOnly @02 #3567e834f6
   G 00/87 00000000 > 09000000
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000

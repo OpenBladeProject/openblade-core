@@ -13,11 +13,9 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
     private const string FixtureDirectory = "tests/OpenBlade.Protocol.Tests/Fixtures/WindowsModelCommandTraces";
     private const string Regenerate = "OPENBLADE_REGENERATE_MODEL_COMMAND_TRACES";
     private const long MaximumTotalBytes = 5 * 1024 * 1024;
-    // Only a scenario that waits on its own manual clock runs into this.
-    private static readonly TimeSpan StuckCase = TimeSpan.FromMinutes(2);
     private static readonly CancellationToken None = CancellationToken.None;
     private static readonly string[] Areas =
-        ["discovery", "state", "presets", "custom", "fans", "battery", "hyperboost", "lighting", "frames", "admission", "acknowledgements", "recovery"];
+        ["discovery", "state", "presets", "custom", "fans", "battery", "hyperboost", "lighting", "frames", "admission", "acknowledgements", "confirmation", "recovery"];
 
     private readonly string scratch = Path.Combine(Path.GetTempPath(), "OpenBlade.ModelCommandTraces", Guid.NewGuid().ToString("N"));
 
@@ -55,6 +53,9 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
     public Task Acknowledgements_MatchFrozenTraces() => CompareAsync("acknowledgements", AcknowledgeAsync);
 
     [Fact]
+    public Task Confirmation_MatchesFrozenTraces() => CompareAsync("confirmation", model => TraceConfirmations.RecordAsync(model, NewDirectory));
+
+    [Fact]
     public Task Recovery_MatchesFrozenTraces() => CompareAsync("recovery", RecoverAsync);
 
     [Fact]
@@ -62,7 +63,7 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
-            await using TraceRig direct = await TraceRig.OpenAsync(model, TracePower.Full);
+            await using TraceRig direct = await TraceRig.OpenAsync(model, TracePower.Full, NewDirectory());
             await using TraceRig factory = await TraceRig.OpenFactoryAsync(model, TracePower.Full, NewDirectory());
             Assert.Equal(factory.Log.Take().Lines, direct.Log.Take().Lines);
         }
@@ -96,7 +97,7 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
             // A refused control sends no setter. This is the whole-catalog form of "unsupported means no write".
             // A recovery entry ends with the outcome of its resume, after the uncertain write.
             Assert.DoesNotContain(entries, entry => area != "recovery" && entry.Outcome.StartsWith("unavailable", StringComparison.Ordinal)
-                && entry.Lines.Any(static line => line.StartsWith("S ", StringComparison.Ordinal)));
+                && entry.HasSetter);
         }
     }
 
@@ -170,28 +171,19 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
 
     private async Task<TraceResult> RunAsync(ExperimentalBladeModel model, TraceCase item)
     {
-        await using TraceRig rig = await TraceRig.OpenAsync(model, item.Power, item.Sku, item.Prepare, NewDirectory());
+        await using TraceRig rig = await TraceRig.OpenAsync(model, item.Power, NewDirectory(), item.Sku, item.Prepare);
         rig.Log.StartOperation();
         item.PrepareRig?.Invoke(rig);
-        string outcome;
-        try
-        {
-            outcome = await TraceText.OutcomeAsync(() => item.Run(rig)).WaitAsync(StuckCase);
-        }
-        catch (TimeoutException)
-        {
-            throw new TimeoutException($"{model.ModelNumber} did not finish: {item.Name}\n{string.Join("\n", rig.Log.Take().Lines)}");
-        }
-        (string[] lines, int sets) = rig.Log.Take();
+        string outcome = await rig.RunAsync(item.Name, () => item.Run(rig));
+        TraceBody body = rig.Log.Take();
         if (outcome.StartsWith("unavailable", StringComparison.Ordinal))
         {
-            Assert.True(sets == 0, $"{model.ModelNumber} wrote before refusing: {item.Name}");
+            Assert.True(body.Sets == 0, $"{model.ModelNumber} wrote before refusing: {item.Name}");
         }
-        string health = rig.Port.IsRecoverySessionHealthy || rig.Port.IsDisposed ? "" : " session-ended";
-        return new($"{outcome}{rig.PauseState}{health}", lines);
+        return new(outcome + rig.EndState, body);
     }
 
-    private static async Task<List<(string, TraceResult)>> DiscoverAsync(ExperimentalBladeModel model)
+    private async Task<List<(string, TraceResult)>> DiscoverAsync(ExperimentalBladeModel model)
     {
         var results = new List<(string, Task<TraceResult>)>
         {
@@ -233,16 +225,16 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
 
         static TraceFirmware Silent(ExperimentalBladeModel model) =>
             Faulty(model, static reply => new(5, reply.Payload));
+        // These faults concern the selector probe. The metadata cases below fault every other read at open.
         static TraceFirmware Faulty(ExperimentalBladeModel model, Func<TraceReply, TraceReply> change) =>
-            new(model) { Intercept = (_, reply) => change(reply) };
+            new(model) { Intercept = (request, reply) => request.Is(0x0D, 0x82) ? change(reply) : reply };
         static TraceFirmware Metadata(ExperimentalBladeModel model, Func<TraceRequest, TraceReply> reply) =>
             new(model) { Intercept = (request, normal) => request.Is(0x0D, 0x82) ? normal : reply(request) };
     }
 
-    private static async Task<TraceResult> OpenAsync(ExperimentalBladeModel model, TraceCollection[] collections,
+    private async Task<TraceResult> OpenAsync(ExperimentalBladeModel model, TraceCollection[] collections,
         bool hostPresent = true, bool gateHeld = false, bool canceled = false, bool cancelOnRequest = false, int opens = 1)
     {
-        string scratch = Path.Combine(Path.GetTempPath(), "OpenBlade.ModelCommandTraces", Guid.NewGuid().ToString("N"));
         var log = new TraceLog(model) { RecordCollections = true };
         var native = new TraceNative(model, collections, log) { RecordHandles = true };
         using var cancellation = new CancellationTokenSource();
@@ -257,7 +249,7 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
         using var gate = new SemaphoreSlim(gateHeld ? 0 : 1, 1);
         var factory = new ExperimentalBladeFactory(model, new TraceIdentity(model.ProductName, null) { Present = hostPresent },
             native, new TraceGuard(), new TraceIo(native, log), static () => PowerSource.ExternalUnknown, gate,
-            new ExperimentalLightingBaselineJournal(scratch, model.ModelNumber, model.ProductId, storageVerifier: static _ => { }));
+            TraceRig.CreateJournal(model, NewDirectory()));
         string outcome = string.Empty;
         for (int open = 0; open < opens; open++)
         {
@@ -273,13 +265,13 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
                 await opened.Value.DisposeAsync();
             }
         }
-        return new(outcome, log.Take().Lines);
+        return new(outcome, log.Take());
     }
 
     /// <summary>Records which IDs a long live session uses: fixed-width firmware families wrap at 1F.</summary>
-    private static async Task<TraceResult> CycleAsync(ExperimentalBladeModel model)
+    private async Task<TraceResult> CycleAsync(ExperimentalBladeModel model)
     {
-        await using TraceRig rig = await TraceRig.OpenAsync(model, TracePower.Full);
+        await using TraceRig rig = await TraceRig.OpenAsync(model, TracePower.Full, NewDirectory());
         for (int read = 0; read < 150; read++)
         {
             await rig.Port.QueryPerformanceFanStateAsync(None);
@@ -296,11 +288,11 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
             runs.Add($"{ids[start]:X2}-{ids[end]:X2}");
             start = end + 1;
         }
-        return new($"ok maximum={rig.Log.MaximumTransactionId:X2} ids={string.Join(',', runs.Distinct())}", []);
+        return TraceResult.Summary($"ok maximum={rig.Log.MaximumTransactionId:X2} ids={string.Join(',', runs.Distinct())}");
     }
 
     /// <summary>
-    /// For each distinct setter of each write, which acknowledgement shapes the managed contract accepts. The setter
+    /// For each setter of each write, which acknowledgement shapes the managed contract accepts. The setter
     /// is applied in every case, so a rejected acknowledgement leaves an uncertain write and a pause.
     /// </summary>
     private async Task<List<(string, TraceResult)>> AcknowledgeAsync(ExperimentalBladeModel model)
@@ -321,18 +313,25 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
             ("wrong-command", static request => new(2, request.Arguments) { CorruptName = "wrong-command", Corrupt = static buffer => buffer[8] ^= 1 }),
             ("bad-checksum", static request => new(2, request.Arguments) { CorruptName = "bad-checksum" }),
         ];
-        var results = new List<(string, TraceResult)>();
-        foreach (TraceWrite write in TraceCases.Writes(model))
+        return [.. (await Task.WhenAll(TraceCases.Writes(model).Select(write => Task.Run(() => FaultAsync(write))))).SelectMany(static item => item)];
+
+        async Task<List<(string, TraceResult)>> FaultAsync(TraceWrite write)
         {
+            var results = new List<(string, TraceResult)>();
             var setters = new List<TraceRequest>();
             string normal = await RunAsync(null, setters);
             if (setters.Count == 0)
             {
-                results.Add((write.Name, new(normal, [])));
-                continue;
+                results.Add((write.Name, TraceResult.Summary(normal)));
+                return results;
             }
-            foreach (TraceRequest setter in setters.DistinctBy(static item => (item.Class, item.Command)))
+            // The scripted laptop echoes every setter unless a shape replaces the reply.
+            Assert.True(normal == "ok", $"{model.ModelNumber} {write.Name} without a fault: {normal}");
+            var seen = new Dictionary<(byte, byte), int>();
+            foreach (TraceRequest setter in setters)
             {
+                int repeat = seen[(setter.Class, setter.Command)] = seen.GetValueOrDefault((setter.Class, setter.Command)) + 1;
+                string name = $"{write.Name} {setter.Class:X2}/{setter.Command:X2}{(repeat > 1 ? $" number {repeat}" : "")}";
                 var accepted = new List<string> { "echo" };
                 var rejected = new List<string>();
                 var scopes = new SortedSet<string>(StringComparer.Ordinal);
@@ -352,21 +351,15 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
                         || outcome.StartsWith("indeterminate", StringComparison.Ordinal) && outcome.Contains(" paused", StringComparison.Ordinal),
                         $"{model.ModelNumber} {write.Name} {shape}: {outcome}");
                 }
-                results.Add(($"{write.Name} {setter.Class:X2}/{setter.Command:X2}",
-                    new($"accepted {string.Join(',', accepted)}; uncertain {(rejected.Count == 0 ? "none" : $"{string.Join(',', rejected)} paused={string.Join(',', scopes)}")}", [])));
+                results.Add((name,
+                    TraceResult.Summary($"accepted {string.Join(',', accepted)}; uncertain {(rejected.Count == 0 ? "none" : $"{string.Join(',', rejected)} paused={string.Join(',', scopes)}")}")));
             }
+            return results;
 
-            async Task<string> RunAsync((int Number, Func<TraceRequest, TraceReply> Reply)? fault, List<TraceRequest> seen)
+            async Task<string> RunAsync((int Number, Func<TraceRequest, TraceReply> Reply)? fault, List<TraceRequest> submitted)
             {
-                await using TraceRig rig = await TraceRig.OpenAsync(model, TracePower.Full, prepare: write.Prepare, journalDirectory: NewDirectory());
-                if (write.Before is { } before)
-                {
-                    _ = await TraceText.OutcomeAsync(async () =>
-                    {
-                        await before(rig.Port);
-                        return null;
-                    });
-                }
+                await using TraceRig rig = await TraceRig.OpenAsync(model, TracePower.Full, NewDirectory(), prepare: write.Prepare);
+                await rig.PrepareAsync(write);
                 int first = 0;
                 rig.Firmware.Intercept = (request, reply) =>
                 {
@@ -376,18 +369,12 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
                     }
                     first = first == 0 ? request.SetNumber : first;
                     int number = request.SetNumber - first + 1;
-                    seen.Add(request with { SetNumber = number });
+                    submitted.Add(request with { SetNumber = number });
                     return fault is { } injected && injected.Number == number ? injected.Reply(request) : reply;
                 };
-                string outcome = await TraceText.OutcomeAsync(async () =>
-                {
-                    await write.Run(rig.Port);
-                    return null;
-                });
-                return outcome + rig.PauseState;
+                return await rig.RunAsync(write) + rig.PauseState;
             }
         }
-        return results;
     }
 
     /// <summary>One uncertain submission for each write kind, the resulting pause, and the read-only resume.</summary>
@@ -411,7 +398,11 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
         pending.Add(("preset second reply lost, resume unreadable", RecoverAsync(model, preset, 2, readableOnResume: false)));
         pending.Add(("preset second reply lost, unknown mode on resume", RecoverAsync(model, preset, 2, modeOnResume: 8)));
         await Task.WhenAll(pending.Select(static item => item.Item2));
-        return [.. pending.Where(static item => item.Item2.Result is not null).Select(static item => (item.Item1, item.Item2.Result!))];
+        return
+        [
+            .. pending.Where(static item => item.Item2.Result is not null).Select(static item => (item.Item1, item.Item2.Result!)),
+            .. await TraceRestarts.RecordAsync(model, NewDirectory),
+        ];
     }
 
     private async Task<TraceResult?> RecoverAsync(ExperimentalBladeModel model, TraceWrite write, int lostSet,
@@ -419,20 +410,13 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
     {
         await using TraceRig rig = await TraceRig.OpenFactoryAsync(model, TracePower.Full, NewDirectory());
         write.Prepare?.Invoke(rig.Firmware);
-        if (write.Before is { } before)
-        {
-            _ = await TraceText.OutcomeAsync(async () =>
-            {
-                await before(rig.Port);
-                return null;
-            });
-        }
+        await rig.PrepareAsync(write);
         rig.Log.StartOperation();
         int sets = 0;
         // A refused request never reaches the firmware; a lost reply leaves the write applied.
         rig.Firmware.Ignore = request => loss == TraceLoss.Request && request.IsSet && sets + 1 == lostSet;
         rig.Firmware.Intercept = (request, reply) => request.IsSet && ++sets == lostSet ? reply with { Loss = loss } : reply;
-        string outcome = await WriteAsync();
+        string outcome = await rig.RunAsync(write);
         if (sets < lostSet || outcome == "ok")
         {
             // This model sends no such setter or reads no reply to it; the other areas record that sequence.
@@ -445,7 +429,7 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
         await rig.Port.DisposeAsync();
         rig.Log.Note("do repeat on a new session");
         await rig.ReopenAsync();
-        rig.Log.Note($"got {await WriteAsync()}{rig.PauseState}");
+        rig.Log.Note($"got {await rig.RunAsync(write)}{rig.PauseState}");
         await rig.Port.DisposeAsync();
         rig.Log.Note("do resume");
         if (!readableOnResume)
@@ -460,13 +444,7 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
         string resumed = await TraceText.OutcomeAsync(async () => TraceText.Of(
             await rig.Factory!.ResumeWritesAsync(_ => accept, () => authorized, None)));
         Assert.Equal(setsBeforeResume, rig.Log.SetCount);
-        return new($"{resumed}{rig.PauseState}", rig.Log.Take().Lines);
-
-        Task<string> WriteAsync() => TraceText.OutcomeAsync(async () =>
-        {
-            await write.Run(rig.Port);
-            return null;
-        });
+        return new($"{resumed}{rig.PauseState}", rig.Log.Take());
     }
 
     private static string FindRepositoryRoot()
