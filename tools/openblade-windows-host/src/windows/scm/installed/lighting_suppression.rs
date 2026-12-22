@@ -12,6 +12,8 @@
 //! | `SetLightingSuppressionAsync` 5180-5317 | `suppression_locked`, the same ladder |
 //! | `SetExternalLightingOverridePolicyAsync` 4678-4747 | `set_external_override_policy` |
 //! | `ReportConsoleDisplayState` and the DisplayOff and DisplayOn triggers (`ServiceLifecycleRefreshLoop` 121-162) | `observe_console_display`, on the origin tick |
+//! | `RecordLightingSuppressionBlockedByPowerClassification` (20562) | `refuse_unsent`, for the Service's own display report |
+//! | `ApplyLightingSuppressionDeferredByPowerClassificationAsync` (20588) | `apply_owed_display`, before the restore pass |
 //! | `lightingSuppressions.Clear()` at an activation (1710) | `lighting_activated`, on the lifecycle tick |
 //! | `AdoptDisplayOffSuppressionForPowerSource` (20449) | `adopt_display_off`, when `setLightingOverride` next resolves its lighting under a classified power |
 //! | `RemoveDisabledLightingSuppressions` (20485) | `after_profile_save`, which removes them and restores |
@@ -55,6 +57,17 @@ const UNCLASSIFIED: &str = "Hardware application was not confirmed. The external
 /// The saved policy of a request in standby: nothing is applied there.
 const POLICY_DEFERRED: &str =
     "The preference was saved. The last lighting effect is not reapplied during standby.";
+
+/// Who asked for a suppression change.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Asked {
+    /// The Session Agent, which asks again after a refusal.
+    Agent,
+    /// The Service's own console display transition, which the origin tick
+    /// consumed as it read it: no one asks again.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    Display,
+}
 
 /// Lets a request that can only be refused softly keep its fatal errors: an
 /// error that is not fatal admission evidence becomes the refusal.
@@ -276,8 +289,46 @@ impl Runtime {
         if caller.logon != Logon::Interactive || caller.control_session != Some(caller.session) {
             return Ok(Lit::refused(Outcome::blocked(ACTIVE_USER)));
         }
-        self.suppression_locked(mailbox, (sid, caller.session), request, deadline)
-            .await
+        self.suppression_locked(
+            mailbox,
+            (sid, caller.session),
+            Asked::Agent,
+            request,
+            deadline,
+        )
+        .await
+    }
+
+    /// Answers a request refused before anything was submitted: its write
+    /// capture was refused, or its adapter could not be classified. The
+    /// Agent's leaves the table as it was, since the Agent asks again. The
+    /// Service's own display report has no one to repeat it, so its change is
+    /// recorded, as managed's `RecordLightingSuppressionBlockedByPowerClassification`
+    /// records it, and an aggregate edge owes the write. With the restore
+    /// slice the Service then makes that write itself (`apply_owed_display`);
+    /// without it the next policy request does. Dropped instead, a display-on
+    /// would leave the display-off reason held, at which every restore stops.
+    fn refuse_unsent(
+        &self,
+        asked: Asked,
+        (reason, suppressed): (SuppressionReason, bool),
+        outcome: Outcome,
+    ) -> Lit {
+        if asked == Asked::Agent {
+            return Lit::refused(outcome);
+        }
+        let before = self.lighting.suppressions.get();
+        let mut state = before;
+        if state.contains(reason) != suppressed {
+            state.defer(reason, suppressed);
+        }
+        self.lighting.suppressions.set(state);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        self.lighting.display_owed.set(state.write_pending());
+        Lit {
+            publish: state != before,
+            ..Lit::refused(outcome)
+        }
     }
 
     /// The suppression ladder under the operation gate, for the pair `who`.
@@ -288,6 +339,7 @@ impl Runtime {
         &self,
         mailbox: &MailboxSource,
         who: (&str, u32),
+        asked: Asked,
         request: (SuppressionReason, bool),
         deadline: Instant,
     ) -> io::Result<Lit> {
@@ -336,7 +388,7 @@ impl Runtime {
                     ));
                 }
                 super::restore::Automatic::Refused(error) => {
-                    return Ok(Lit::refused(unavailable(&error)));
+                    return Ok(self.refuse_unsent(asked, request, unavailable(&error)));
                 }
             };
         // The write capture. Another controller's presence is managed's
@@ -356,7 +408,7 @@ impl Runtime {
             // write capture refuses a locked console, so the change is
             // recorded and owed, as a yield records it, and the next request
             // after the unlock applies it (documented deviation). Any other
-            // refusal is its own reply, which the Agent retries.
+            // refusal is its own reply (`refuse_unsent`).
             Err(error) if is_locked_session(&error) => {
                 return Ok(self.defer_suppression(
                     reason,
@@ -364,7 +416,7 @@ impl Runtime {
                     policy::SUPPRESSION_DEFERRED_ADMISSION,
                 ));
             }
-            Err(error) => return Ok(Lit::refused(unavailable(&error))),
+            Err(error) => return Ok(self.refuse_unsent(asked, request, unavailable(&error))),
         };
         fresh.verify_health()?;
         // The writers' gate, before anything is classified or written: a
@@ -393,11 +445,12 @@ impl Runtime {
             Ok(power) => power,
             Err(outcome) => {
                 let unclassified = outcome.message == UNCLASSIFIED_BLOCKED;
-                return Ok(Lit::refused(if unclassified {
+                let refused = if unclassified {
                     Outcome::blocked(UNCLASSIFIED)
                 } else {
                     outcome
-                }));
+                };
+                return Ok(self.refuse_unsent(asked, request, refused));
             }
         };
         let before = self.lighting.suppressions.get();
@@ -430,6 +483,9 @@ impl Runtime {
             }
             Next::Updated => Ok(stored(policy::SUPPRESSION_UPDATED)),
             Next::Apply => {
+                // This is the attempt an earlier refusal owed.
+                #[cfg(feature = "service-lighting-restore-v1")]
+                self.lighting.display_owed.set(false);
                 let mut lit = self
                     .apply_at(reader, storage, fresh, who, power, true, deadline)
                     .await?;
@@ -662,11 +718,22 @@ impl Runtime {
         let Some((sid, session)) = self.console.get().and_then(|read| read()) else {
             return Ok(());
         };
+        self.follow_display(mailbox, (&sid, session), !on).await
+    }
+
+    /// The Service's own display-off request for the console user.
+    async fn follow_display(
+        &self,
+        mailbox: &MailboxSource,
+        who: (&str, u32),
+        suppressed: bool,
+    ) -> io::Result<()> {
         let lit = self
             .suppression_locked(
                 mailbox,
-                (&sid, session),
-                (SuppressionReason::DisplayOff, !on),
+                who,
+                Asked::Display,
+                (SuppressionReason::DisplayOff, suppressed),
                 // Classification and a full apply, each a lighting job.
                 Instant::now() + crate::service_frame::RECONCILE_BUDGET,
             )
@@ -679,6 +746,46 @@ impl Runtime {
             }
         }
         Ok(())
+    }
+
+    /// Managed `ApplyLightingSuppressionDeferredByPowerClassificationAsync`:
+    /// the one deferred attempt a refused display report owes
+    /// (`refuse_unsent`), before the restore pass on its own cadence and
+    /// under the gate the tick holds. It goes through the same ladder as the
+    /// report, at the state the table holds now, with a fresh capture and
+    /// classification, so an adapter still unclassified refuses it before any
+    /// submission and owes it again. A write another request made since, an
+    /// activation or a save that removed the reason owes nothing. A pause,
+    /// the low-power gate and a latched doubt keep it owed and read nothing.
+    /// It is consumed before the attempt, as any request's own write of the
+    /// table consumes it: a write that may have been submitted is not
+    /// repeated, and the latched doubt it leaves is resolved by a read, as for
+    /// any request.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(super) async fn apply_owed_display(&self, mailbox: &MailboxSource) -> io::Result<()> {
+        let owed = &self.lighting.display_owed;
+        let state = self.lighting.suppressions.get();
+        if !owed.get() || !state.write_pending() {
+            owed.set(false);
+            return Ok(());
+        }
+        verify_retained_failure(&self.fatal)?;
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(());
+        };
+        if self.write_pause(reader).is_some()
+            || self.lighting_low_power()
+            || self.lighting.latched()
+        {
+            return Ok(());
+        }
+        let Some((sid, session)) = self.console.get().and_then(|read| read()) else {
+            return Ok(());
+        };
+        owed.set(false);
+        let suppressed = state.contains(SuppressionReason::DisplayOff);
+        self.follow_display(mailbox, (&sid, session), suppressed)
+            .await
     }
 }
 
@@ -699,6 +806,12 @@ impl Runtime {
         let mut state = self.lighting.suppressions.get();
         state.report_display(on);
         self.lighting.suppressions.set(state);
+    }
+
+    /// Whether a refused display report still owes its one attempt.
+    #[cfg(feature = "service-lighting-restore-v1")]
+    pub(in super::super::super) fn display_owed_for_tests(&self) -> bool {
+        self.lighting.display_owed.get()
     }
 
     /// The suppression table as the runtime holds it.

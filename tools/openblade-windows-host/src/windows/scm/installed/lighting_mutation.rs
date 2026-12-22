@@ -297,6 +297,10 @@ pub(super) struct Session {
         feature = "service-profile-triggers-v1"
     ))]
     display: Cell<Option<u32>>,
+    /// A display transition was refused before any submission and recorded:
+    /// the Service owes its write one attempt (`apply_owed_display`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    display_owed: Cell<bool>,
     /// A test's palette selector in place of `SystemRandom`.
     #[cfg(test)]
     random: RefCell<Option<RandomSource>>,
@@ -1830,6 +1834,9 @@ impl Runtime {
         #[cfg(feature = "service-lighting-restore-v1")]
         if restore_due {
             self.lighting.ownership.ran();
+            // A held suppression stops the restore, so a display report whose
+            // write is still owed goes first, as managed's does (14462).
+            self.apply_owed_display(mailbox).await?;
             self.restore_lighting(mailbox).await?;
         }
         Ok(())

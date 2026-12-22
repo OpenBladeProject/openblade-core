@@ -783,10 +783,29 @@ controller.
   enables applies it; one that names a reason it does not enable is refused
   first and applies nothing. The display tick asks only on a transition, so it does not retry
   the owed write, and a user activation clears it. The Service's display
-  tick records a display-off the same way. Any other refusal of the write
-  capture is the request's own refusal (Blocked): nothing is recorded or owed,
-  so the Agent that retries finds the table as it was. Slice L4e writes the
-  locked console session's change at once and retires this fallback.
+  tick records a display-off the same way. Slice L4e writes the locked console
+  session's change at once and retires this fallback.
+- Any other refusal of the write capture, and an adapter that cannot be
+  classified, submit nothing (`refuse_unsent`). What follows depends on who
+  asked:
+  - The Session Agent gets its refusal (Blocked), and nothing is recorded or
+    owed, so the Agent that retries finds the table as it was. Managed records
+    an unclassified refusal for the Agent too.
+  - The Service's own display report is recorded and its write owed, as
+    managed's `RecordLightingSuppressionBlockedByPowerClassification` does
+    (20562): the origin tick consumed the transition, and a display-on lost
+    here would leave the display-off reason held, at which every restore stops,
+    so the keyboard stayed dark until the display went off and on again. With
+    L4e the restore pass makes one attempt before it restores
+    (`apply_owed_display`, managed 14462 and 20588), every 15 seconds or at a
+    lifecycle boundary. It goes through the report's own ladder with a fresh
+    capture and classification, at the state the table holds then. Another
+    refusal before any submission owes it again. A pause, the low-power gate
+    and a latched doubt keep it owed without a read. It is spent when a write
+    is made, by the pass or by a request, so a write that may have been
+    submitted is not repeated. Without L4e the next policy request writes it.
+    Managed owes only the unclassified refusal; native also owes a refused
+    capture, which managed's display report does not meet.
 - A profile save that removes the last held reason restores the lighting
   through the full admission and the gate. When the restore is not Applied
   the save replies Stored (a Failed reconciliation stays Failed): a save that
