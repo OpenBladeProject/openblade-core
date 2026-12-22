@@ -1,28 +1,52 @@
+using System.ComponentModel;
 using Microsoft.UI.Xaml;
+using Border = Microsoft.UI.Xaml.Controls.Border;
 using Button = Microsoft.UI.Xaml.Controls.Button;
+using StackPanel = Microsoft.UI.Xaml.Controls.StackPanel;
 
 namespace OpenBlade.Tray;
 
 public sealed partial class MainWindow
 {
-    // Reuse the cell's already-bound value. Reading the view-model presentation
-    // again for accessibility would repeat complete profile formatting per row.
-    private string ProfileNavigationName(string title, object? value) =>
-        value is ProfileValuePresentation profile
-            ? $"{title}. {profile.AccessibilityDescription}" : title;
+    private ProfileSettingRow[] profileSettingRows = [];
 
-    private string ProfileNavigationName(
-        string title,
-        object? pluggedIn,
-        object? usbC,
-        object? battery) =>
-        string.Join(". ", new[]
+    private void InitializeProfileSettingRows()
+    {
+        profileSettingRows = ProfileSettingRow.CreateAll(ViewModel);
+        ProfileSettingRow.Refresh(profileSettingRows, ViewModel);
+        ViewModel.PropertyChanged += OnProfilePresentationChanged;
+        foreach ((StackPanel panel, ProfileSettingSection section) in new[]
         {
-            title,
-            (pluggedIn as ProfileValuePresentation)?.AccessibilityDescription,
-            (usbC as ProfileValuePresentation)?.AccessibilityDescription,
-            (battery as ProfileValuePresentation)?.AccessibilityDescription,
-        }.Where(value => !string.IsNullOrEmpty(value)));
+            (ProfilePowerAndCoolingRows, ProfileSettingSection.PowerAndCooling),
+            (ProfileBatteryRows, ProfileSettingSection.Battery),
+            (ProfileKeyboardLightingRows, ProfileSettingSection.KeyboardLighting),
+            (ProfileDisplayRows, ProfileSettingSection.Display),
+            (ProfileLaptopBehaviorRows, ProfileSettingSection.LaptopBehavior),
+        })
+        {
+            AddRows(panel, "ProfileComparisonRowTemplate", profileSettingRows.Where(row => row.Section == section));
+        }
+        AddRows(ProfileCompactRows, "CompactProfileComparisonRowTemplate", profileSettingRows);
+
+        void AddRows(StackPanel panel, string template, IEnumerable<ProfileSettingRow> rows)
+        {
+            Button? button = null;
+            foreach (ProfileSettingRow row in rows)
+            {
+                button = (Button)((DataTemplate)Root.Resources[template]).LoadContent();
+                button.DataContext = row;
+                panel.Children.Add(button);
+            }
+            // The Display group shows a separator below its last row; the others do not.
+            if (panel != ProfileDisplayRows)
+            {
+                ((Border)button!.Content).Style = (Style)Root.Resources["SettingsLastRowStyle"];
+            }
+        }
+    }
+
+    private void OnProfilePresentationChanged(object? sender, PropertyChangedEventArgs args) =>
+        ProfileSettingRow.Refresh(profileSettingRows, ViewModel, args.PropertyName);
 
     private void OnProfileSettingClick(object sender, RoutedEventArgs args)
     {

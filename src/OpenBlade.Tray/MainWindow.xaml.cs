@@ -243,6 +243,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         displayRefreshTimer.Tick += OnDisplayRefreshTimerTick;
         InitializeComponent();
         ViewModel.CoolingPad.PropertyChanged += OnCoolingPadPropertyChanged;
+        InitializeProfileSettingRows();
         InitializeKeyboardBackendSelectors();
         InitializeApplicationProfilePages();
         BatteryHistoryViewModel.PropertyChanged += OnBatteryHistoryPropertyChanged;
@@ -922,6 +923,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         }
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        ViewModel.PropertyChanged -= OnProfilePresentationChanged;
         ViewModel.CoolingPad.PropertyChanged -= OnCoolingPadPropertyChanged;
         UpdateViewModel.PreferencesChanged -= OnUpdatePreferencesChanged;
         UpdateViewModel.UpdateAvailable -= OnAppUpdateAvailable;
