@@ -430,6 +430,36 @@ fn a_record_that_changed_under_a_seal_is_kept_and_refuses() {
     assert!(root.store().is_err());
 }
 
+/// A history that still reads but no longer ends as it did is refused too.
+#[test]
+fn a_history_that_lost_its_last_run_under_a_seal_refuses() {
+    let vectors = vectors();
+    let root = OwnerRoot::new("sealed-shorter");
+    let case = Case {
+        runs: 66,
+        ..serde_json::from_str(
+            r#"{"name":"shorter","runs":0,"sealed":[],"loads":true,"retired":true}"#,
+        )
+        .unwrap()
+    };
+    write(&root, &vectors.files(&case));
+    let last: Vec<_> = (261..=264)
+        .map(|sequence| root.path(&record_name(sequence)))
+        .collect();
+    let mut store = root.store().unwrap();
+    store.history_boundary = Some(Arc::new(move |reached| {
+        if reached == "owner-runs:verified" {
+            for path in &last {
+                std::fs::remove_file(path).unwrap();
+            }
+        }
+        Ok(())
+    }));
+    assert_eq!(clean_end(true, &mut store).unwrap_err(), Unclean::OwnerSeal);
+    drop(store);
+    assert!(root.store().is_ok());
+}
+
 /// Nothing is folded unless everything before the process is closed.
 #[test]
 fn an_unclean_end_seals_nothing() {

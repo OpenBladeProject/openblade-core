@@ -103,7 +103,8 @@ impl Run<'_> {
     /// Deletes the records of this generation's earlier read runs that
     /// retired, from `root` at `path`. Both must be exact; the acquisition
     /// goes first, so an acquisition without its retirement always means a
-    /// run that did not retire.
+    /// run that did not retire. This process has not retired, so its own
+    /// acquisition is one of those.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(super) fn delete_earlier(
         &self,
@@ -134,7 +135,7 @@ impl Run<'_> {
                 created,
             };
             let names = earlier.own();
-            if (pid, created) == (self.pid, self.created) || name != names.retired.as_str() {
+            if name != names.retired.as_str() {
                 continue;
             }
             if folder.read(&names.retired)? != earlier.retirement() {

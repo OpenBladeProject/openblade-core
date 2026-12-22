@@ -270,7 +270,9 @@ The rules, for both languages:
    only failed to finish does not refuse the process, unless no run fits.
 4. Record this process's read run.
 5. Seal launches the same way while 64 drained ones are in record files. This
-   process's own launch is never one of them.
+   process's own launch is never one of them, and neither is a launch without
+   a drain record: it keeps its record file for as long as its generation
+   exists.
 6. Delete the read-run pairs of this generation's earlier processes that
    retired. A pair is deleted only when both files are complete and exact, the
    acquired file first; an acquired file without its retired one is kept.
@@ -293,8 +295,15 @@ each file opened and its protection checked:
 | 18,250 owner runs, five starts a day for ten years | refused | 210 to 290 ms |
 | 18,250 launches of one generation | refused | 190 to 320 ms |
 
-Sealing one owner file took 77 ms. The thermal journal costs 15 ms for each
-MiB (about 1600 changes) every time a start authenticates it.
+A start that seals one owner file (one start in 64) took 0.1 to 0.6 s longer
+on a busy machine. Publishing Retiring and Retired at Stop reads one record
+and took 4 to 6 ms over 1000 and 18,250 runs alike, with one outlier of 45 ms.
+Setup reads the same files. For 1000 runs and 1000 launches its two proofs
+took 2.1 s over record files and 0.3 s over sealed ones, and 1.1 s for 18,250
+of each, in a debug build.
+
+The thermal journal costs 15 ms for each MiB (about 1600 changes) every time it
+is authenticated.
 
 ### Exclusion
 
@@ -334,7 +343,9 @@ change no format:
   can classify the rows it inherits.
 
 Such a run or launch can be sealed too: its line would start with another word
-than `Retired` or `Drained`, which today's readers refuse.
+than `Retired` or `Drained`, which today's readers refuse. Until then such a
+launch keeps its record files, and a history that ends in such a run seals
+nothing.
 
 ### Differences from managed
 
@@ -361,8 +372,8 @@ resolution. `owner_seal_tests.rs` and `sealed_launches_tests.rs` end a seal at
 each of its steps, run 200 starts and check the bounds.
 `NativeSealedHistoryTests.cs` writes the shared sealed histories
 (`native-owner-runs-v1.json`) with its own encoder and requires the same
-references, commitments and proofs with and without the sealed files. `ReadLease::acquire` itself needs the installed origin and is
-covered only by the private-root tests, which CI does not run.
+references, commitments and proofs with and without the sealed files.
+`ReadLease::acquire` itself needs the installed origin and is covered only by the private-root tests, which CI does not run.
 
 ## The Tray and the installed Session Agent
 

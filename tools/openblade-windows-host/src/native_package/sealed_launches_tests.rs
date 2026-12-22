@@ -368,6 +368,23 @@ fn a_launch_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
         finished.insert(name(1), sealed_bytes.clone());
         assert!(on_disk() == finished, "{step} {count}");
     }
+    // A generation at its bound seals nothing more.
+    let root = std::fs::File::open(path.join("custody.lock")).unwrap();
+    Foldable {
+        files: MAXIMUM as u64,
+        drained: all.clone(),
+        covered: BTreeSet::new(),
+    }
+    .seal(
+        &generation,
+        &Folder {
+            directory: &root,
+            check: &|_| Ok(()),
+            boundary: &|step| panic!("{step}"),
+        },
+    )
+    .unwrap();
+    drop(root);
     // A record that changed after it was read is kept.
     std::fs::remove_dir_all(&path).unwrap();
     std::fs::create_dir(&path).unwrap();
