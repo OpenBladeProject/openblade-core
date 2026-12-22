@@ -2092,17 +2092,19 @@ A request is handled in managed's order:
    intent is validated against the device. A refusal is managed's `Failed`
    reply, `The requested intent was rejected: <message>`, and nothing is
    written.
-3. The intended documents are read with the reader this service uses on
+3. A set whose status would no longer fit one frame is refused the same way.
+   See [Status frame limit](#status-frame-limit).
+4. The intended documents are read with the reader this service uses on
    every later request and when it starts. A set that reader would refuse is
    answered `Failed` and nothing is written, so the service never stores what
    it cannot read back.
-4. The aggregate is replaced in one recorded transaction: an exact backup of
+5. The aggregate is replaced in one recorded transaction: an exact backup of
    each document, then `battery-configuration.commit.json.recovery-required`,
    then profile, preferences and marker, then managed's verification: the
    store holds exactly the intended bytes and they read back as the admitted
    set. The preferences bytes are carried over unless reading them migrated
    something. The record and backups are removed only after the verification.
-5. The reply is `Stored` with
+6. The reply is `Stored` with
    `Profiles stored without automatic hardware application.`, and the saved
    set is published to the owner at the next status revision. A save that
    finished after the frame deadline is answered all the same.
@@ -2127,6 +2129,57 @@ written, and the next request tries again. The store's replace itself is
 unchanged: a failed `manual-overrides.json.pending` and a pending journal stay
 on disk as the evidence the handback to managed preserves, and the installed
 store refuses to discard either.
+
+### Status frame limit
+
+Every status carries every saved profile, and a status over 64 KiB reaches no
+client. Natively it is worse than in managed: encoding it is a runtime failure
+that ends the Service's connection loop, so the next start would fail at its
+first status read too. Managed `EnsureProfilesFitStatusFrameAsync` therefore
+refuses a save before anything is written, and so does native
+(`service_status/profile_frame.rs`), with managed's message and `Failed`
+status. The check only refuses, so it has no feature of its own.
+
+The frame is the status event this service would write, length prefix
+included, at most 65,536 bytes less managed's 2,560 byte reserve. It is this
+user's current status with the requested profiles, and with what can take more
+room later:
+
+- the largest lighting among the saved profiles, application overrides, and
+  the current confirmed, desired and overridden lighting, carried as all three
+  current ones;
+- the largest fan control among the same places, carried as the desired one
+  and the temporary override;
+- an identified laptop's capability record, where the laptop is not verified.
+
+A set that does not fit is still stored when its frame is no larger than the
+saved set's, so a set already over the limit can be edited or made smaller. A
+save measures at most twice.
+
+The reserve covers the rest a later status adds: confirmed values, firmware,
+battery health, live readings, temporary overrides, the message and the
+observation members. Native publishes no `coolingPad` or `cpuTuning` status.
+A change that publishes either, or another large member, must add its largest
+form to the measurement.
+
+Deviations from managed:
+
+- The sizes differ, so the two Services do not switch at the same byte. Native
+  measures its own status, which holds raw UTF-8 where managed's
+  `System.Text.Json` escapes a non-ASCII UTF-16 unit to six bytes, and it has a
+  different member set. Over ASCII application profiles the two limits are
+  within six profiles of each other: a native status with little in it, without
+  a cooling pad, admits four more than managed's.
+- Native compares whole frames where managed compares the profiles' JSON plus
+  three times the largest lighting.
+- Managed's measurement holds no fan control or capability record beyond the
+  current status's.
+- Saving lighting by hand is not measured, as in managed: an override larger
+  than every saved lighting is counted only from the next save.
+
+`profile-frame-limit-vectors.json` records managed's answers around its limit
+(`ServiceControlRuntimeTests.NativeProfileFrameVectors`), and the native test
+replays them.
 
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:

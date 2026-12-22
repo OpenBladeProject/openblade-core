@@ -166,6 +166,11 @@ fn requested(model: &Model) -> ProfileSet {
     profiles
 }
 
+/// The status a save is measured against.
+fn published() -> Snapshot {
+    Snapshot::observed_read_only(1, 0, false, false, vec![], None, String::new())
+}
+
 fn transaction_id(model: &Model) -> String {
     let log = model.log.lock().unwrap();
     let backup = log.iter().find(|entry| entry.ends_with(".backup")).unwrap();
@@ -184,7 +189,7 @@ fn a_stored_set_is_the_aggregate_managed_writes_for_it() {
     let request = requested(&model);
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Stored
     );
 
@@ -210,7 +215,10 @@ fn a_stored_set_is_the_aggregate_managed_writes_for_it() {
 fn the_transaction_follows_the_managed_order() {
     let model = Model::committed();
     assert_eq!(
-        model.storage().save_profiles(&requested(&model)).unwrap(),
+        model
+            .storage()
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Stored
     );
     let id = transaction_id(&model);
@@ -249,7 +257,9 @@ fn the_record_names_the_transaction_and_its_exact_backups() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RECOVERY_REQUIRED.into())
     );
 
@@ -272,7 +282,9 @@ fn the_record_names_the_transaction_and_its_exact_backups() {
     // The aggregate is preserved for review and nothing may change it.
     assert!(storage.pending());
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Blocked(QUARANTINE_BLOCKED)
     );
     assert!(Storage::open(Box::new(model.clone()), SID).is_err());
@@ -287,7 +299,9 @@ fn any_single_failed_write_leaves_a_whole_aggregate() {
             let model = Model::committed();
             model.fail(write, fault);
             let storage = model.storage();
-            let outcome = storage.save_profiles(&requested(&model)).unwrap();
+            let outcome = storage
+                .save_profiles(&requested(&model), &published())
+                .unwrap();
             let files = model.snapshot();
             let case = format!("{fault:?} write {write}");
             match write {
@@ -319,7 +333,9 @@ fn any_single_failed_write_leaves_a_whole_aggregate() {
                     assert!(storage.pending(), "{case}");
                     // With or without the record, the store stays closed.
                     assert_eq!(
-                        storage.save_profiles(&requested(&model)).unwrap(),
+                        storage
+                            .save_profiles(&requested(&model), &published())
+                            .unwrap(),
                         ProfileSave::Blocked(QUARANTINE_BLOCKED),
                         "{case}"
                     );
@@ -349,7 +365,9 @@ fn a_write_that_lands_other_bytes_is_caught_by_the_readback() {
         let storage = model.storage();
 
         assert_eq!(
-            storage.save_profiles(&requested(&model)).unwrap(),
+            storage
+                .save_profiles(&requested(&model), &published())
+                .unwrap(),
             ProfileSave::Rejected(RESTORED.into()),
             "write {write}"
         );
@@ -369,7 +387,9 @@ fn a_marker_that_is_not_the_intended_bytes_is_restored() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RESTORED.into())
     );
 
@@ -390,7 +410,9 @@ fn a_failed_restore_keeps_the_record_and_every_backup() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RECOVERY_REQUIRED.into())
     );
 
@@ -427,7 +449,9 @@ fn a_restore_that_does_not_land_keeps_the_record_and_every_backup() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RECOVERY_REQUIRED.into())
     );
 
@@ -456,7 +480,7 @@ fn a_rejected_set_changes_nothing() {
     request.battery_policy = None;
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Rejected(
             "The requested intent was rejected: The battery policy is missing.".into()
         )
@@ -497,7 +521,7 @@ fn a_preserved_aggregate_is_blocked_untouched() {
         let before = model.snapshot();
 
         assert_eq!(
-            storage.save_profiles(&request).unwrap(),
+            storage.save_profiles(&request, &published()).unwrap(),
             ProfileSave::Blocked(QUARANTINE_BLOCKED)
         );
 
@@ -526,7 +550,9 @@ fn an_older_schema_is_migrated_by_the_save() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Stored
     );
 
@@ -547,7 +573,7 @@ fn an_absent_aggregate_is_materialised_from_the_safe_defaults() {
     });
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Stored
     );
 
@@ -568,7 +594,9 @@ fn a_repeated_attempt_reuses_its_own_backups() {
     model.fail(5, Fault::Before);
     let storage = model.storage();
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RESTORED.into())
     );
     assert_eq!(
@@ -581,7 +609,9 @@ fn a_repeated_attempt_reuses_its_own_backups() {
     );
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Stored
     );
     assert_eq!(model.snapshot().len(), 3);
@@ -593,7 +623,7 @@ fn a_stage_an_abandoned_attempt_left_is_removed_before_the_save() {
     let rehearsal = Model::committed();
     rehearsal
         .storage()
-        .save_profiles(&requested(&rehearsal))
+        .save_profiles(&requested(&rehearsal), &published())
         .unwrap();
     let id = transaction_id(&rehearsal);
     let staged = NAMES
@@ -607,7 +637,9 @@ fn a_stage_an_abandoned_attempt_left_is_removed_before_the_save() {
         let storage = model.storage();
 
         assert_eq!(
-            storage.save_profiles(&requested(&model)).unwrap(),
+            storage
+                .save_profiles(&requested(&model), &published())
+                .unwrap(),
             ProfileSave::Stored,
             "{name}"
         );
@@ -630,7 +662,9 @@ fn a_stage_that_cannot_be_removed_refuses_the_save_and_says_so() {
     let before = model.snapshot();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(STAGE_BLOCKED.into())
     );
 
@@ -641,7 +675,9 @@ fn a_stage_that_cannot_be_removed_refuses_the_save_and_says_so() {
 
     *model.held.lock().unwrap() = None;
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Stored
     );
     assert_eq!(model.snapshot().len(), 3);
@@ -656,7 +692,9 @@ fn a_write_that_fails_takes_its_stage_back() {
         let storage = model.storage();
 
         assert_eq!(
-            storage.save_profiles(&requested(&model)).unwrap(),
+            storage
+                .save_profiles(&requested(&model), &published())
+                .unwrap(),
             ProfileSave::Rejected(RESTORED.into()),
             "write {write}"
         );
@@ -677,7 +715,7 @@ fn a_write_that_fails_takes_its_stage_back() {
         assert_eq!(
             Storage::open(Box::new(model.clone()), SID)
                 .unwrap()
-                .save_profiles(&requested(&model))
+                .save_profiles(&requested(&model), &published())
                 .unwrap(),
             ProfileSave::Stored,
             "write {write}"
@@ -695,7 +733,9 @@ fn a_stage_that_could_not_be_taken_back_is_removed_by_the_next_save() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RESTORED.into())
     );
 
@@ -706,14 +746,18 @@ fn a_stage_that_could_not_be_taken_back_is_removed_by_the_next_save() {
     // Still held: the next save says what is in its way and writes nothing.
     let writes = model.writes.load(Ordering::Acquire);
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(STAGE_BLOCKED.into())
     );
     assert_eq!(model.writes.load(Ordering::Acquire), writes);
 
     *model.held.lock().unwrap() = None;
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Stored
     );
     assert_eq!(model.snapshot().len(), 3);
@@ -729,7 +773,9 @@ fn writes_that_never_land_are_caught_before_the_record_is_removed() {
     let storage = model.storage();
 
     assert_eq!(
-        storage.save_profiles(&requested(&model)).unwrap(),
+        storage
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Rejected(RESTORED.into())
     );
 
@@ -757,7 +803,7 @@ fn a_failed_materialisation_deletes_the_documents_it_created() {
         });
 
         assert_eq!(
-            storage.save_profiles(&request).unwrap(),
+            storage.save_profiles(&request, &published()).unwrap(),
             ProfileSave::Rejected(RESTORED.into()),
             "{fault:?} write {write}"
         );
@@ -769,7 +815,7 @@ fn a_failed_materialisation_deletes_the_documents_it_created() {
         );
         assert!(!storage.pending());
         assert_eq!(
-            storage.save_profiles(&request).unwrap(),
+            storage.save_profiles(&request, &published()).unwrap(),
             ProfileSave::Stored
         );
     }
@@ -855,7 +901,7 @@ fn the_store_finds_duplicate_paths_as_managed_does_whatever_its_reader_compares(
             .application_profiles;
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Rejected(
             "The requested intent was rejected: The application profile 2 executable path is not normalized or is duplicated."
                 .into()
@@ -882,7 +928,7 @@ fn an_aggregate_with_a_case_pair_managed_keeps_apart_still_saves() {
         assert_eq!(request.application_profiles.len(), 2);
 
         assert_eq!(
-            storage.save_profiles(&request).unwrap(),
+            storage.save_profiles(&request, &published()).unwrap(),
             ProfileSave::Stored
         );
 
@@ -890,7 +936,10 @@ fn an_aggregate_with_a_case_pair_managed_keeps_apart_still_saves() {
         let reopened = Storage::open_with(Box::new(model.clone()), SID, reader).unwrap();
         let saved = requested(&model);
         assert_eq!(saved.application_profiles, request.application_profiles);
-        assert_eq!(reopened.save_profiles(&saved).unwrap(), ProfileSave::Stored);
+        assert_eq!(
+            reopened.save_profiles(&saved, &published()).unwrap(),
+            ProfileSave::Stored
+        );
     }
 }
 
@@ -919,7 +968,7 @@ fn a_set_the_service_reader_would_refuse_is_rejected_before_anything_is_written(
 
     // Managed's comparison keeps the two paths apart, so the set is valid.
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Rejected(UNREADABLE.into())
     );
 
@@ -929,13 +978,18 @@ fn a_set_the_service_reader_would_refuse_is_rejected_before_anything_is_written(
     // The store still opens and still saves what its reader accepts.
     let reopened = Storage::open_with(Box::new(model.clone()), SID, coarser).unwrap();
     assert_eq!(
-        reopened.save_profiles(&requested(&model)).unwrap(),
+        reopened
+            .save_profiles(&requested(&model), &published())
+            .unwrap(),
         ProfileSave::Stored
     );
     // A reader that compares as managed does stores the same set.
     let model = Model::committed();
     assert_eq!(
-        model.storage().save_profiles(&request).unwrap(),
+        model
+            .storage()
+            .save_profiles(&request, &published())
+            .unwrap(),
         ProfileSave::Stored
     );
     assert!(Storage::open(Box::new(model.clone()), SID).is_ok());
@@ -983,7 +1037,9 @@ fn every_managed_path_vector_is_answered_and_read_back_with_the_installed_compar
         }
         let bound = bound.unwrap_or_else(|_| panic!("{name}: managed binds this set"));
         let storage = Storage::open_with(Box::new(model.clone()), SID, reader).unwrap();
-        let outcome = storage.save_profiles(bound.profiles().unwrap()).unwrap();
+        let outcome = storage
+            .save_profiles(bound.profiles().unwrap(), &published())
+            .unwrap();
 
         let update = expect.member("update").unwrap();
         let message = update.member("message").and_then(json::Json::text).unwrap();
@@ -1016,6 +1072,9 @@ mod real;
 
 #[path = "profile_migration_tests.rs"]
 mod migration;
+
+#[path = "profile_storage_frame_tests.rs"]
+mod frame;
 
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "profile_storage_policy_tests.rs"]

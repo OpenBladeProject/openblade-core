@@ -747,7 +747,7 @@ fn a_migrated_legacy_profile_saves_like_any_aggregate() {
     });
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Stored
     );
 

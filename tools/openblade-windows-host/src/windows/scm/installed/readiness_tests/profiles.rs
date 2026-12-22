@@ -322,6 +322,44 @@ async fn installed_update_profiles_rejects_intent_with_the_managed_message_and_s
 }
 
 #[tokio::test]
+async fn installed_update_profiles_refuses_a_set_no_status_could_carry() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    let prior = documents(&files);
+    let mut profiles = saved(&files);
+    // Managed's recorded application profile, repeated past the limit and
+    // still within one request frame.
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/data/profile-frame-limit-vectors.json"
+    ))
+    .unwrap();
+    profiles["applicationProfiles"] = (1..=53)
+        .map(|index| {
+            let mut application = vectors["application"].clone();
+            application["id"] = json!(format!("00000000-0000-0000-0000-{index:012}"));
+            application["name"] = json!(format!("Game {index:03}"));
+            application["executablePath"] = json!(format!("C:\\Games\\game-{index:03}.exe"));
+            application
+        })
+        .collect();
+    assert_eq!(
+        rig.request(update_request(1, &profiles)).await,
+        result(
+            3,
+            "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again.",
+            1
+        )
+    );
+    assert_eq!(documents(&files), prior);
+    // The next status still reaches the client.
+    rig.get().await;
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
+#[tokio::test]
 async fn installed_update_profiles_closes_on_a_frame_managed_refuses() {
     use crate::service_status::StatusRequest;
     let files = MemoryFiles::default();
