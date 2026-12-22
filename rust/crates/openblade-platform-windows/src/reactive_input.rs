@@ -69,6 +69,8 @@ mod tests;
 mod win32;
 
 #[cfg(feature = "default-fn-layer")]
+pub use win32::device_named;
+#[cfg(feature = "default-fn-layer")]
 pub(crate) use win32::device_path;
 
 /// A failed Win32 call: its `GetLastError`.
@@ -176,6 +178,9 @@ pub struct Key<D> {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Hid<D> {
     pub device: D,
+    /// The Raw Input device the report came from, by its handle: the same
+    /// collection until [`Reset::DeviceChanged`]. Never zero.
+    pub handle: u64,
     pub report: Report,
 }
 
@@ -505,8 +510,13 @@ impl<D: Copy + Send> Listener for Typed<D> {
                 }
             }
             Input::Hid { device, report } if self.interest.hid => {
+                let handle = device as u64;
                 if let Some(device) = self.decide(device, names) {
-                    (self.publish)(Event::Hid(Hid { device, report }));
+                    (self.publish)(Event::Hid(Hid {
+                        device,
+                        handle,
+                        report,
+                    }));
                 }
             }
             Input::Lost { device } if self.interest.hid => {

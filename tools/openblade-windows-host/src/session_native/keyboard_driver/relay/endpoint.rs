@@ -39,7 +39,10 @@
 //!   workers; the relay's port bounds what it sends after a stop
 //!   (`fence`).
 //! - **Status.** The Agent's admission goes to the worker on connecting and
-//!   every `period` after, which the worker's lease relies on. A stop ends
+//!   every `period` after, which the worker's lease relies on, and at once
+//!   when the Agent resets its Fn input. Nothing is pushed while a request
+//!   runs: a reset then waits for the reply, while the worker's lease on the
+//!   status before it lapses. A stop ends
 //!   the connection even while a write waits on a worker that stopped
 //!   reading.
 use std::{future::Future, io, time::Duration};
@@ -55,7 +58,8 @@ use tokio::{
 };
 
 use super::wire::{
-    Direction, Frame, Nonce, Operation, Outcome, Panel, Reader, Request, RowStatus, ToWorker, Usage,
+    Direction, Frame, Nonce, Operation, Outcome, Panel, Published, Reader, Request, RowStatus,
+    ToWorker, Usage,
 };
 use crate::session_native::function_row::{Request as ServiceRequest, display_usage};
 
@@ -189,8 +193,10 @@ pub(crate) fn releases(status: Option<RowStatus>, device: Device) -> bool {
 
 /// The Agent's Service, brightness route and admission.
 pub(crate) trait Port {
-    /// The Agent's verified, fresh admission now.
-    fn status(&self) -> Option<RowStatus>;
+    /// The Agent's verified, fresh admission now, with its Fn resets so far.
+    fn published(&self) -> Published;
+    /// Resolves once per Fn reset, or run of them, since the last call.
+    async fn reset(&mut self);
     /// One typed Service operation through the Agent's own Service
     /// authority, sent at most once.
     async fn send(&mut self, operation: Operation) -> Outcome;
@@ -306,6 +312,8 @@ impl Endpoint {
             message = tokio::select! {
                 biased;
                 () = &mut stop => return End::Stopped,
+                // Before the next request, which could hold it back.
+                () = port.reset() => status(&mut published, port),
                 frame = frames.frame(&mut input) => {
                     let request = match frame.map(|frame| Request::decode(&frame)) {
                         Err(error) if error.kind() == io::ErrorKind::InvalidData => {
@@ -323,10 +331,7 @@ impl Endpoint {
                     let outcome = self.relay(request, port, report).await;
                     ToWorker::Reply { sequence: request.sequence, outcome }
                 }
-                _ = ticks.tick() => {
-                    published = published.wrapping_add(1);
-                    ToWorker::Status { sequence: published, status: port.status() }
-                }
+                _ = ticks.tick() => status(&mut published, port),
             };
         }
     }
@@ -346,7 +351,7 @@ impl Endpoint {
         port: &mut P,
         report: &mut impl FnMut(Notice),
     ) -> Outcome {
-        let status = port.status();
+        let status = port.published().status;
         let admitted = if self.owed_release(request) {
             releases(status, request.device)
         } else {
@@ -384,7 +389,7 @@ impl Endpoint {
             return Reset::NotOwed;
         };
         let release = Operation::DisplayUsage(Usage::Released);
-        if !releases(port.status(), device) {
+        if !releases(port.published().status, device) {
             return Reset::NotAdmitted;
         }
         let outcome = port.send(release).await;
@@ -394,6 +399,15 @@ impl Endpoint {
             Hold::Owed(_) => Reset::Lost(outcome),
             Hold::Doubtful => Reset::Unconfirmed(outcome),
         }
+    }
+}
+
+/// The next numbered status.
+fn status(sequence: &mut u32, port: &impl Port) -> ToWorker {
+    *sequence = sequence.wrapping_add(1);
+    ToWorker::Status {
+        sequence: *sequence,
+        published: port.published(),
     }
 }
 

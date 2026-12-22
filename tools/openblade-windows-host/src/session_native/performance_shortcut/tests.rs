@@ -499,6 +499,7 @@ fn a_status_change_in_the_quiet_period_stages_against_the_latest_status() {
             &openblade_platform_windows::reactive_input::Event::Hid(
                 openblade_platform_windows::reactive_input::Hid {
                     device: openblade_domain::function_row::Device::Rz09_0581,
+                    handle: 1,
                     report: openblade_platform_windows::reactive_input::Report::new(&[
                         0x04, 0x0A, 0x00,
                     ]),
@@ -614,6 +615,7 @@ fn fn_held() -> openblade_platform_windows::reactive_input::Event<Device> {
     use openblade_platform_windows::reactive_input::{Event, Hid, Report};
     Event::Hid(Hid {
         device: Device::Rz09_0581,
+        handle: 1,
         report: Report::new(&[0x04, 0x0A, 0x00]),
     })
 }

@@ -28,6 +28,7 @@ const P_REPORT: [u8; 3] = [0x01, 0x00, 0x13];
 fn hid(device: Device, bytes: &[u8]) -> Event<Device> {
     Event::Hid(Hid {
         device,
+        handle: 1,
         report: Report::new(bytes),
     })
 }

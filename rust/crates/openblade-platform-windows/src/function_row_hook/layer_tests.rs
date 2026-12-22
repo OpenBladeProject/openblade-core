@@ -430,6 +430,7 @@ fn the_raw_input_sink_s_events_drive_the_feed() {
     let report = |bytes: &[u8]| {
         Event::Hid(Hid {
             device,
+            handle: 1,
             report: Report::new(bytes),
         })
     };
@@ -448,6 +449,7 @@ fn the_raw_input_sink_s_events_drive_the_feed() {
         feed.event(
             Event::Hid(Hid {
                 device: feed.classify(OTHER_KEYBOARD),
+                handle: 1,
                 report: Report::new(&FN_HELD),
             }),
             || true,
