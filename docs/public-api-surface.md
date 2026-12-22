@@ -68,8 +68,8 @@ outside Protocol's existing friend boundary. They are Windows HID discovery
 implementation details and are now internal.
 
 `TargetBladeDevice.IsExactInteractiveValidationTarget` accepted
-`HidInterfaceInfo`, had no consumer outside that same boundary, and was
-narrowed with it. The public `TargetBladeDevice` contract and its other public
+`HidInterfaceInfo` and was narrowed with it. It has since been removed because
+nothing called it. The public `TargetBladeDevice` contract and its other public
 members are unchanged.
 
 The other apparent candidates were retained after the compiler trial showed

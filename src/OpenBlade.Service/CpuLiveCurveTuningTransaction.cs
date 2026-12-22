@@ -220,9 +220,6 @@ internal sealed class CpuLiveCurveTuningTransaction
         internal bool NeedsExecution { get; set; } = execute;
         internal bool Started { get; set; }
         internal bool Closed { get; private set; }
-        internal CpuLiveCurvePeerState PeerState => new(Expected,
-            Journal is { State: not CpuLiveCurveOwnershipState.Restored } journal
-                ? journal.Snapshot(journal.OriginalBaseline) : null);
         internal void Close() => Closed = true;
         internal void Update(CpuLiveCurveOwnershipJournal value, string next)
         { Journal = value; Hash = next; Expected = value.Snapshot(value.Expected)!; }

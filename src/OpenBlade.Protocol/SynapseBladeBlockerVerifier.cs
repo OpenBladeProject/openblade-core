@@ -23,8 +23,6 @@ internal sealed class SynapseBladeBlockerVerifier
         this.timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
     }
 
-    internal bool IsApplied(RunningControllerProcess process) => GetAppliedBladeProductIds(process) is not null;
-
     internal IReadOnlySet<int>? GetAppliedBladeProductIds(RunningControllerProcess process)
     {
         if (process.ImagePath is null || process.StartedAtUtc is null
