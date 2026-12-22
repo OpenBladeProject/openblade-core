@@ -5,7 +5,7 @@ use super::mailbox_read::CleanupScope;
 use super::{mailbox_read::ReadCustody, thermal_storage::Files};
 use crate::discovery::performance::ReadAdmission;
 use crate::{
-    loaded_origin::{Origin, lifetime::through_stop},
+    loaded_origin::Origin,
     windows_protected_path::{self as paths, Policy},
 };
 use openblade_domain::low_power_gate::WriteScope;
@@ -637,6 +637,7 @@ impl CleanupGuard {
     /// The admission of `scope`, this guard's own or its in-flight form, with
     /// the reason for a refusal.
     fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
+        use crate::loaded_origin::lifetime::through_stop;
         let stop = scope == CleanupScope::OwnedStop;
         admit_cleanup(
             || {
