@@ -354,6 +354,9 @@ internal sealed class WindowsManagedMailboxTransfer : IDisposable, IManagedMailb
         }
         public void Dispose() => exclusion.Dispose();
     }
+    // Whether the managed Service will resolve this epoch's preparation as
+    // canceled by this transfer: the same match its own startup makes.
+    internal bool Cancels(ManagedMailboxNativeCustody native, string epoch) => native.MatchUnboundPreparation(selected)?.Epoch == epoch;
     internal void BindEpoch(WindowsNativeEpochFiles epochs, NativeEpochRecord epoch)
     {
         if (receipt is null) { throw new IOException("Managed handoff was not confirmed against the original process."); }

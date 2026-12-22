@@ -643,6 +643,7 @@ public sealed class SetupPayloadTransactionTests
 
         Assert.Equal("activate move failed", failure.InnerExceptions[0].Message);
         Assert.Equal("restore move failed", failure.InnerExceptions[1].Message);
+        Assert.False(transaction.IsRolledBack);
         string backup = Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.rollback.*"));
         Assert.True(File.Exists(Path.Combine(backup, "old.bin")));
         Assert.True(transaction.IsActivated);
@@ -676,6 +677,7 @@ public sealed class SetupPayloadTransactionTests
         Assert.Equal(before, ReadManifest(tree.Install));
         Assert.False(transaction.IsActivated);
         await transaction.RollbackAsync(CancellationToken.None);
+        Assert.True(transaction.IsRolledBack);
         Assert.Empty(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
     }
 
@@ -767,8 +769,54 @@ public sealed class SetupPayloadTransactionTests
         Assert.Contains("was restored", failure.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(before, ReadManifest(tree.Install));
         Assert.False(transaction.IsActivated);
+        // The previous files are back; only the leftover folder is not deleted.
+        Assert.True(transaction.IsRolledBack);
         Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.failed.*"));
         await transaction.RollbackAsync(CancellationToken.None);
+        Assert.Equal(before, ReadManifest(tree.Install));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rollback_StagingCleanupFailureKeepsUnreplacedTreeTerminalAndRetriesOnDispose(bool movedAndBack)
+    {
+        using TestTree tree = new();
+        tree.CreateCompletePayload();
+        tree.WriteInstall("old.bin", [6, 2, 8]);
+        SortedDictionary<string, string> before = ReadManifest(tree.Install);
+        bool stagingInUse = true;
+        DelegatingPayloadFileSystem files = new()
+        {
+            MoveFailure = (source, _) => movedAndBack == source.Contains(".installing.", StringComparison.OrdinalIgnoreCase)
+                && !source.Contains(".rollback.", StringComparison.OrdinalIgnoreCase)
+                    ? new InvalidOperationException("injected activation failure")
+                    : null,
+            DeleteFailure = path => stagingInUse && path.Contains(".installing.", StringComparison.OrdinalIgnoreCase)
+                ? new IOException("injected staging cleanup failure")
+                : null,
+        };
+
+        await using (ISetupPayloadTransaction transaction =
+            await tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => transaction.ActivateAsync(CancellationToken.None));
+
+            IOException failure = await Assert.ThrowsAsync<IOException>(
+                () => transaction.RollbackAsync(CancellationToken.None));
+
+            Assert.Equal("injected staging cleanup failure", failure.Message);
+            Assert.Equal(before, ReadManifest(tree.Install));
+            Assert.False(transaction.IsActivated);
+            Assert.True(transaction.IsRolledBack);
+            Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+            await transaction.RollbackAsync(CancellationToken.None);
+            stagingInUse = false;
+        }
+
+        // Whatever holds the folder may be gone by now, and it would stop the next run.
+        Assert.Empty(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
         Assert.Equal(before, ReadManifest(tree.Install));
     }
 
@@ -910,6 +958,7 @@ public sealed class SetupPayloadTransactionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => transaction.RollbackAsync(cancellation.Token));
         Assert.True(transaction.IsActivated);
+        Assert.False(transaction.IsRolledBack);
 
         await transaction.RollbackAsync(CancellationToken.None);
         Assert.Equal(before, ReadManifest(tree.Install));
@@ -1143,7 +1192,7 @@ public sealed class SetupPayloadTransactionTests
         }
     }
 
-    private sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
+    internal sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
     {
         private readonly WindowsSetupPayloadFileSystem inner = new();
 

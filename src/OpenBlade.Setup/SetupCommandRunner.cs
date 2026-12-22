@@ -8,6 +8,9 @@ public interface ISetupPayloadTransaction : IAsyncDisposable
     string StagedPayloadDirectory { get; }
     bool HadExistingInstall { get; }
     bool IsActivated { get; }
+    // Whether the previous installation is confirmed to be back. False while
+    // the outcome of an activation or rollback is unknown.
+    bool IsRolledBack => false;
     string? CommitWarning { get; }
     SetupPayloadRecoveryDetails? RecoveryDetails => null;
     Task ActivateAsync(CancellationToken cancellationToken);
@@ -100,6 +103,18 @@ public interface ISetupPlatform
     Task RemoveBinariesAsync(CancellationToken cancellationToken);
     Task RemoveDataAsync(CancellationToken cancellationToken);
 }
+
+// A native install that failed and left the managed version as it was before.
+// Setup starts and checks its Service only when it ran before.
+public sealed class SetupPreviousVersionRestoredException(Exception failure, bool running)
+    : InvalidOperationException($"Setup did not finish. The previous version of OpenBlade was restored"
+        + (running ? "" : " and left stopped, as it was before") + $". Reason: {failure.Message}", failure);
+
+// This run closed the native epoch an earlier one left open. Nothing runs yet:
+// a mailbox package takes over only from a running managed Service.
+public sealed class SetupNativeRecordsClosedException()
+    : InvalidOperationException("OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
+        + "Run the previous version's installer, then run this installer again.");
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
@@ -197,7 +212,9 @@ public sealed class SetupCommandRunner(
                 WriteCommitWarningNoThrow(transaction.CommitWarning);
                 return rebootRequired ? 3010 : 0;
             }
-            catch (Exception failure)
+            // That failure is a finished step that names the next one, so it is
+            // reported as it is. There is no working version to restore.
+            catch (Exception failure) when (failure is not SetupNativeRecordsClosedException)
             {
                 if (mutationStarted && transaction is SetupNativePackageTransaction observedNative) { observedNative.ObservePredecessorTransition(platform.ServiceTransition); }
                 if (transaction is SetupNativePackageTransaction { RequiresExplicitNativeRecovery: true }
@@ -265,6 +282,17 @@ public sealed class SetupCommandRunner(
                     // until the transaction confirms that its old tree is restored.
                     recoveryFailures.Add(CreateRepairRequiredFailure(transaction,
                         "Setup could not restore the previous payload during rollback"));
+                    throw new AggregateException([failure, .. recoveryFailures]);
+                }
+                if (transaction is SetupNativePackageTransaction { FencesManagedService: true } && priorLifecycle?.Service.Existed == true)
+                {
+                    // The managed Service refuses to start while this run's
+                    // native epoch is open, so nothing that starts it is
+                    // registered again. The previous installer knows nothing of
+                    // the epoch; only this package's Setup closes it.
+                    recoveryFailures.Add(new InvalidOperationException(
+                        "Repair is needed. The previous OpenBlade files are back, but OpenBlade is stopped and its startup entries and shortcuts were not restored. "
+                        + "Installing the previous version again does not fix this by itself. Run this installer again first."));
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
 
@@ -347,6 +375,8 @@ public sealed class SetupCommandRunner(
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
 
+                if (mutationStarted && transaction is SetupNativePackageTransaction && priorLifecycle?.Service is { Existed: true } restored)
+                { throw new SetupPreviousVersionRestoredException(failure, restored.WasRunning); }
                 ExceptionDispatchInfo.Capture(failure).Throw();
                 throw new InvalidOperationException("Unreachable setup recovery path.");
             }
