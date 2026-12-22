@@ -15,6 +15,8 @@
 //! needs a later run once it retired. A process that found a clean end
 //! therefore deletes the retired runs before it (`Run::delete_earlier`). The
 //! first run stays: it binds the mapping.
+#[cfg(feature = "service-thermal-mutation-v1")]
+use super::super::ownership::durable::continuity::CleanEnd;
 use crate::native_package::{digest, encode};
 
 const ACQUISITION: &str = "OpenBlade.NativeMailboxRead.v1";
@@ -104,10 +106,14 @@ impl Run<'_> {
     /// retired, from `root` at `path`. Both must be exact; the acquisition
     /// goes first, so an acquisition without its retirement always means a
     /// run that did not retire. This process has not retired, so its own
-    /// acquisition is one of those.
+    /// acquisition is one of those. A pair that is not exact or cannot be
+    /// opened is kept and does not keep the others: the last such error is
+    /// returned at the end. Only a holder that outlasts its bound ends it,
+    /// so that one start waits for one of them at most.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(super) fn delete_earlier(
         &self,
+        _clean: &CleanEnd,
         root: &std::fs::File,
         path: &std::path::Path,
         mapping: &[u8],
@@ -119,6 +125,7 @@ impl Run<'_> {
             boundary: &|_| Ok(()),
         };
         let prefix = format!("{RETIRED}{}-", self.epoch);
+        let mut failed = None;
         for entry in std::fs::read_dir(path)? {
             let name = entry?.file_name();
             let Some((pid, created)) = name
@@ -138,20 +145,31 @@ impl Run<'_> {
             if name != names.retired.as_str() {
                 continue;
             }
-            if folder.read(&names.retired)? != earlier.retirement() {
-                continue;
+            let deleted = folder.read(&names.retired).and_then(|retired| {
+                // A retirement that a crash cut short did not retire.
+                if retired != earlier.retirement() {
+                    return Ok(());
+                }
+                folder.delete(&names.acquired, |bytes| {
+                    bytes == earlier.acquisition(mapping)
+                })?;
+                folder.delete(&names.retired, |bytes| bytes == earlier.retirement())
+            });
+            if let Err(error) = deleted {
+                let outlasted = crate::held_file::outlasted(&error);
+                failed = Some(error);
+                if outlasted {
+                    break;
+                }
             }
-            folder.delete(&names.acquired, |bytes| {
-                bytes == earlier.acquisition(mapping)
-            })?;
-            folder.delete(&names.retired, |bytes| bytes == earlier.retirement())?;
         }
-        Ok(())
+        failed.map_or(Ok(()), Err)
     }
 }
 
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 mod tests {
+    use super::super::super::ownership::durable::{continuity::clean_end, fixture::OwnerRoot};
     use super::*;
 
     const EPOCH: &str = "22222222222222222222222222222222";
@@ -242,6 +260,8 @@ mod tests {
         std::fs::create_dir(&path).unwrap();
         let write = |name: &str, bytes: &[u8]| std::fs::write(path.join(name), bytes).unwrap();
         let current = run(30, 900);
+        let owner = OwnerRoot::new("read-runs");
+        let clean = clean_end(true, &mut owner.store().unwrap()).unwrap();
         let mut kept = Vec::new();
         let mut keep = |name: String, bytes: &[u8]| {
             write(&name, bytes);
@@ -277,7 +297,7 @@ mod tests {
             .open(&path)
             .unwrap();
         current
-            .delete_earlier(&root, &path, b"mapping", &|_| Ok(()))
+            .delete_earlier(&clean, &root, &path, b"mapping", &|_| Ok(()))
             .unwrap();
         let names = || {
             let mut names: Vec<_> = std::fs::read_dir(&path)
@@ -289,17 +309,57 @@ mod tests {
         };
         kept.sort();
         assert_eq!(names(), kept);
-        // An acquisition of another mapping is kept with its retirement.
+        // An acquisition of another mapping is kept with its retirement, and
+        // so is a pair that is open elsewhere. Neither keeps the others.
         let strange = run(25, 800);
         write(&strange.own().acquired, &strange.acquisition(b"other"));
         write(&strange.own().retired, &strange.retirement());
+        let open = run(26, 810);
+        write(&open.own().acquired, &open.acquisition(b"mapping"));
+        write(&open.own().retired, &open.retirement());
+        let reader = std::fs::File::open(path.join(open.own().retired)).unwrap();
+        for earlier in (0..20).map(|n| run(n + 40, u64::from(n) * 37 + 1)) {
+            write(&earlier.own().acquired, &earlier.acquisition(b"mapping"));
+            write(&earlier.own().retired, &earlier.retirement());
+        }
         assert!(
             current
-                .delete_earlier(&root, &path, b"mapping", &|_| Ok(()))
+                .delete_earlier(&clean, &root, &path, b"mapping", &|_| Ok(()))
                 .is_err()
         );
-        assert_eq!(names().len(), kept.len() + 2);
+        assert_eq!(names().len(), kept.len() + 4);
+        drop(reader);
         drop(root);
         std::fs::remove_dir_all(&path).unwrap();
+    }
+
+    /// Whoever holds the pairs costs a start one wait, not one for each.
+    #[test]
+    fn a_held_pair_ends_the_deletion() {
+        use crate::windows_protected_path::oplock_tests::{Fixture, Oplock};
+        let fixture = Fixture::new();
+        let owner = OwnerRoot::new("read-runs-held");
+        let clean = clean_end(true, &mut owner.store().unwrap()).unwrap();
+        let holders: Vec<_> = [run(22, 500), run(23, 600)]
+            .iter()
+            .map(|earlier| {
+                let names = earlier.own();
+                let acquired = fixture.0.join(names.acquired);
+                std::fs::write(&acquired, earlier.acquisition(b"mapping")).unwrap();
+                std::fs::write(fixture.0.join(names.retired), earlier.retirement()).unwrap();
+                Oplock::attributes(&acquired)
+            })
+            .collect();
+        let delete = || {
+            run(30, 900).delete_earlier(&clean, &fixture.parent(), &fixture.0, b"mapping", &|_| {
+                Ok(())
+            })
+        };
+        assert!(crate::held_file::outlasted(&delete().unwrap_err()));
+        let asked = holders.iter().filter(|held| held.break_requested());
+        assert_eq!(asked.count(), 1);
+        drop(holders);
+        delete().unwrap();
+        assert_eq!(std::fs::read_dir(&fixture.0).unwrap().count(), 0);
     }
 }

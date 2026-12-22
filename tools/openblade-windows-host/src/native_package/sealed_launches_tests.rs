@@ -419,3 +419,184 @@ fn a_launch_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
     assert!(read(&generation, &on_disk()).is_err());
     std::fs::remove_dir_all(&path).unwrap();
 }
+
+/// The records of `count` launches on disk, all drained but `undrained`, as
+/// a start finds them.
+#[cfg(feature = "service-thermal-mutation-v1")]
+struct Attempts {
+    fixture: crate::windows_protected_path::oplock_tests::Fixture,
+    generation: Generation,
+}
+#[cfg(feature = "service-thermal-mutation-v1")]
+impl Attempts {
+    fn new(count: u32, undrained: &[u32]) -> Self {
+        let attempts = Self {
+            fixture: crate::windows_protected_path::oplock_tests::Fixture::new(),
+            generation: generation(&vectors().launch_known),
+        };
+        let mut files = records(&attempts.generation, count);
+        for pid in undrained {
+            files.remove(&drain_name(launch(*pid))).unwrap();
+        }
+        for (name, bytes) in &files {
+            std::fs::write(attempts.path(name), bytes).unwrap();
+        }
+        attempts
+    }
+    fn path(&self, name: &str) -> std::path::PathBuf {
+        self.fixture.0.join(name)
+    }
+    fn files(&self) -> Files {
+        std::fs::read_dir(&self.fixture.0)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .map(|name| (name.clone(), std::fs::read(self.path(&name)).unwrap()))
+            .collect()
+    }
+    fn history(&self) -> History {
+        read(&self.generation, &self.files()).unwrap()
+    }
+    /// One start: it reads the history, and seals after a clean end.
+    fn start(&self) -> io::Result<()> {
+        super::super::ServiceAttempt {
+            attempts: self.fixture.parent(),
+            launch: String::new(),
+            earlier_launches_drained: true,
+            generation: generation(&vectors().launch_known),
+            foldable: self.history().foldable,
+        }
+        .seal_drained(&|_| Ok(()))
+    }
+    /// The launches in sealed files and those in record files.
+    fn sealed_and_left(&self) -> (usize, usize) {
+        (self.history().sealed.len(), processes(&self.files()).len())
+    }
+}
+/// Launch `pid`, as `records` writes it.
+#[cfg(feature = "service-thermal-mutation-v1")]
+fn launch(pid: u32) -> Process {
+    (pid, 1000 + u64::from(pid))
+}
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn a_start_seals_whole_files_and_a_bounded_number_of_them() {
+    let few = Attempts::new(63, &[]);
+    few.start().unwrap();
+    assert_eq!(few.sealed_and_left(), (0, 63));
+    let enough = Attempts::new(64, &[]);
+    enough.start().unwrap();
+    assert_eq!(enough.sealed_and_left(), (64, 0));
+    // What seals that failed for as long left due.
+    let backlog = Attempts::new(5 * 64 + 1, &[]);
+    backlog.start().unwrap();
+    assert_eq!(backlog.sealed_and_left(), (4 * 64, 64 + 1));
+    backlog.start().unwrap();
+    assert_eq!(backlog.sealed_and_left(), (5 * 64, 1));
+}
+
+/// An undrained launch is evidence of a process that may still have left
+/// something in doubt. A file calls every launch in it drained, so it never
+/// goes into one, wherever its name stands between the others.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn an_undrained_launch_is_never_sealed() {
+    let names = processes(&records(&generation(&vectors().launch_known), 67));
+    // The first, the last and one between them in the order they are sealed.
+    let undrained = [names[0], names[30], names[66]];
+    let attempts = Attempts::new(67, &undrained.map(|process| process.0));
+    for _ in 0..2 {
+        attempts.start().unwrap();
+        let history = attempts.history();
+        assert!(!history.drained);
+        assert_eq!(history.sealed.len(), 64);
+        let files = attempts.files();
+        assert_eq!(processes(&files), undrained);
+        for process in undrained {
+            assert!(!history.sealed.contains(&process));
+            assert_eq!(
+                files[&launch_name(process)],
+                attempts.generation.launch(process)
+            );
+        }
+    }
+}
+
+/// Neither record of a launch is deleted unless it is what the file stands
+/// for, whether this start sealed it or an earlier one did.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn a_launch_record_that_changed_is_kept() {
+    let all = processes(&records(&generation(&vectors().launch_known), 64));
+    for changed in [launch_name(all[1]), drain_name(all[1])] {
+        let attempts = Attempts::new(64, &[]);
+        let mut foldable = attempts.history().foldable;
+        let mut seal = || {
+            foldable.seal(
+                &attempts.generation,
+                &crate::sealed_files::Folder {
+                    directory: &attempts.fixture.parent(),
+                    check: &|_| Ok(()),
+                    boundary: &|_| Ok(()),
+                },
+            )
+        };
+        std::fs::write(attempts.path(&changed), b"changed").unwrap();
+        assert!(seal().is_err());
+        assert_eq!(attempts.files()[&changed], b"changed");
+        // As a leftover of that seal.
+        std::fs::remove_file(attempts.path(&changed)).unwrap();
+        let mut foldable = attempts.history().foldable;
+        std::fs::write(attempts.path(&changed), b"changed").unwrap();
+        foldable.covered.insert(all[1]);
+        assert!(
+            foldable
+                .seal(
+                    &attempts.generation,
+                    &crate::sealed_files::Folder {
+                        directory: &attempts.fixture.parent(),
+                        check: &|_| Ok(()),
+                        boundary: &|_| Ok(()),
+                    },
+                )
+                .is_err()
+        );
+        assert_eq!(attempts.files()[&changed], b"changed");
+    }
+}
+
+/// Any account that may list the folder can hold one of its files past every
+/// share mode, for its attributes alone. That costs a start its bound: the
+/// history still reads, and the next start finishes the seal.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn a_held_record_or_stage_ends_a_seal_that_a_later_start_finishes() {
+    use crate::windows_protected_path::oplock_tests::Oplock;
+    let all = processes(&records(&generation(&vectors().launch_known), 64));
+    for held in [launch_name(all[3]), drain_name(all[3]), STAGE.to_owned()] {
+        let attempts = Attempts::new(64, &[]);
+        std::fs::write(attempts.path(STAGE), b"old").unwrap();
+        let holder = Oplock::attributes(&attempts.path(&held));
+        let error = attempts.start().unwrap_err();
+        assert!(crate::held_file::outlasted(&error), "{held}: {error:?}");
+        assert!(holder.break_requested(), "{held}");
+        drop(holder);
+        assert!(attempts.history().drained, "{held}");
+        attempts.start().unwrap();
+        assert_eq!(attempts.sealed_and_left(), (64, 0), "{held}");
+        assert!(!attempts.path(STAGE).exists(), "{held}");
+    }
+    // A handle for attributes without an oplock costs nothing: the names go
+    // at once, and the next start reads the folder while it is still open.
+    let attempts = Attempts::new(64, &[]);
+    let other = {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new()
+            .access_mode(windows_sys::Win32::Storage::FileSystem::FILE_READ_ATTRIBUTES)
+            .open(attempts.path(&launch_name(all[3])))
+            .unwrap()
+    };
+    attempts.start().unwrap();
+    assert_eq!(attempts.sealed_and_left(), (64, 0));
+    drop(other);
+}

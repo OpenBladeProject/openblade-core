@@ -6,7 +6,7 @@ use super::super::{
     fixture::OwnerRoot,
 };
 use super::*;
-use crate::native_owner_record::RUN;
+use crate::{native_owner_record::RUN, windows_protected_path::oplock_tests::Oplock};
 use std::{
     collections::BTreeMap,
     sync::atomic::{AtomicUsize, Ordering},
@@ -583,4 +583,103 @@ fn a_start_seals_a_bounded_number_of_files_and_a_history_holds_a_bounded_number(
     drop(store);
     std::fs::write(root.path(&sealed::name(sealed::MAXIMUM + 1)), b"x").unwrap();
     assert!(root.store().is_err());
+}
+
+/// Seals over 65 closed runs while something else has the new sealed file
+/// open for `held_for`. Returns the end, and how long it took.
+fn seal_beside_a_reader(root: &OwnerRoot, held_for: Duration) -> (Option<Unclean>, Duration) {
+    let vectors = vectors();
+    write(
+        root,
+        &vectors.files(vectors.case("a crash once an old stage is gone")),
+    );
+    let path = root.path(&sealed::name(1));
+    let mut store = root.store().unwrap();
+    let deleting = AtomicUsize::new(0);
+    store.history_boundary = Some(Arc::new(move |reached| {
+        // The last step before the history is read again.
+        if reached == "owner-runs:deleting"
+            && deleting.fetch_add(1, Ordering::Relaxed) + 1 == RECORDS as usize
+        {
+            let reader = std::fs::File::open(&path).unwrap();
+            std::thread::spawn(move || {
+                std::thread::sleep(held_for);
+                drop(reader);
+            });
+        }
+        Ok(())
+    }));
+    let started = Instant::now();
+    let end = clean_end(true, &mut store).err();
+    assert_eq!(end.is_some(), store.seal_failure.is_some());
+    (end, started.elapsed())
+}
+
+/// A virus scanner or a backup program that has a new file open for a moment
+/// does not cost the process its writes.
+#[test]
+fn a_file_that_is_open_elsewhere_for_a_moment_leaves_a_clean_end() {
+    let root = OwnerRoot::new("sealed-scanned");
+    let (end, _) = seal_beside_a_reader(&root, Duration::from_millis(200));
+    assert_eq!(end, None);
+    assert!(!root.path(&record_name(1)).exists());
+}
+
+#[test]
+fn a_file_that_stays_open_elsewhere_ends_the_wait_and_the_next_start_is_clean() {
+    let root = OwnerRoot::new("sealed-held");
+    let (end, took) = seal_beside_a_reader(&root, 4 * RELOAD_WAIT);
+    assert_eq!(end, Some(Unclean::OwnerSeal));
+    assert!(took >= RELOAD_WAIT, "{took:?}");
+    // The reader lets go in the end.
+    std::thread::sleep(4 * RELOAD_WAIT);
+    clean_end(true, &mut root.store().unwrap()).unwrap();
+}
+
+/// A record that something holds past the bound of its deletion only ends
+/// the seal: the process keeps its clean end and says why it did not finish.
+#[test]
+fn a_held_record_ends_the_seal_and_not_the_process() {
+    let vectors = vectors();
+    let root = OwnerRoot::new("sealed-held-record");
+    write(
+        &root,
+        &vectors.files(vectors.case("a crash once an old stage is gone")),
+    );
+    // The holder lets go once the deletion gave up, while the history is
+    // read again.
+    let holder = Oplock::attributes(&root.path(&record_name(9)))
+        .acknowledging_after(Duration::from_millis(1500));
+    let mut store = root.store().unwrap();
+    clean_end(true, &mut store).unwrap();
+    drop(holder);
+    let failure = store.seal_failure.as_ref().unwrap();
+    assert!(crate::held_file::outlasted(failure), "{failure:?}");
+    assert!(root.path(&record_name(9)).exists());
+    drop(store);
+    let mut next = root.store().unwrap();
+    clean_end(true, &mut next).unwrap();
+    assert!(next.seal_failure.is_none());
+    assert!(!root.path(&record_name(9)).exists());
+}
+
+/// What an interrupted seal left is deleted only while it is the record that
+/// the sealed file stands for.
+#[test]
+fn a_leftover_that_changed_is_kept_and_refuses() {
+    let vectors = vectors();
+    let root = OwnerRoot::new("sealed-leftover");
+    write(
+        &root,
+        &vectors.files(vectors.case("a crash once an old stage is gone")),
+    );
+    let mut store = root.store().unwrap();
+    store.history_boundary = Some(fail_at("deleting", 5));
+    clean_end(true, &mut store).unwrap();
+    drop(store);
+    let mut store = root.store().unwrap();
+    let changed = root.path(&record_name(7));
+    std::fs::write(&changed, b"changed").unwrap();
+    assert_eq!(clean_end(true, &mut store).unwrap_err(), Unclean::OwnerSeal);
+    assert_eq!(std::fs::read(&changed).unwrap(), b"changed");
 }

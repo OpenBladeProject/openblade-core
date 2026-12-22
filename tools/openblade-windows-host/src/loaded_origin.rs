@@ -228,7 +228,10 @@ impl Origin {
     /// Seals the launches of earlier processes that drained
     /// (`InstalledPackage::seal_drained_launches`).
     #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(crate) fn seal_drained_launches(&self) -> io::Result<()> {
+    pub(crate) fn seal_drained_launches(
+        &self,
+        _clean: &crate::installed::CleanEnd,
+    ) -> io::Result<()> {
         self.package
             .lock()
             .map_err(|_| deny())?

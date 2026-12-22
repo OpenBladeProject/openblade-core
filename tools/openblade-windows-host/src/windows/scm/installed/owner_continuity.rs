@@ -35,8 +35,9 @@
 //! the managed handoff exclusion and the owner writer. No other process can
 //! change the evidence between the decision and the activation it admits.
 //! It writes nothing. A clean end is then the only thing that lets old
-//! closed records be folded (`owner_seal`, `Origin::seal_drained_launches`),
-//! so nothing in doubt is ever folded.
+//! records be folded: each fold takes a proof of it (`Settled` for closed
+//! runs, `CleanEnd` for the others, `fold_earlier`), so nothing in doubt is
+//! ever folded.
 use super::*;
 use openblade_domain::thermal_mutation::settled;
 
@@ -67,10 +68,10 @@ pub(in crate::installed) enum Unclean {
 }
 
 /// Proof that a process found a clean end before it. Only `clean_end` makes
-/// one and `Store::activate_first` needs one, so nothing opens an owner run
-/// without this decision.
+/// one. `Store::activate_first` and every fold of earlier records need one, so
+/// nothing opens an owner run or folds a record without this decision.
 #[derive(Debug)]
-pub(in crate::installed) struct CleanEnd(());
+pub(crate) struct CleanEnd(());
 
 /// Proof that nothing an earlier process left is in doubt: what
 /// `Store::seal_closed_runs` needs.
@@ -86,13 +87,39 @@ pub(in crate::installed) fn clean_end(
     owner: &mut Store,
 ) -> Result<CleanEnd, Unclean> {
     let settled = settled_end(launches_drained, owner)?;
-    owner
-        .seal_closed_runs(&settled)
-        .map_err(|_| Unclean::OwnerSeal)?;
+    owner.seal_closed_runs(&settled)?;
     if !owner.run_fits() {
         return Err(Unclean::OwnerBudget);
     }
     Ok(CleanEnd(()))
+}
+
+/// A fold of earlier records, and what a failure of it is called.
+pub(in crate::installed) type Fold<'a> = (&'a str, &'a dyn Fn(&CleanEnd) -> io::Result<()>);
+
+/// Runs `folds` after a clean end, and none after any other. A fold is
+/// upkeep: what it could not fold stays as it was, and a later start tries
+/// again. The failures, that of sealing `owner`'s runs included, are for the
+/// diagnostics only.
+pub(in crate::installed) fn fold_earlier(
+    clean_end: &Result<CleanEnd, Unclean>,
+    owner: &Store,
+    folds: &[Fold<'_>],
+) -> Vec<String> {
+    let failed = |what: &str, error: &io::Error| format!("{what} failed: {error}");
+    let mut failures: Vec<_> = owner
+        .seal_failure
+        .iter()
+        .map(|error| failed("Sealing closed owner runs", error))
+        .collect();
+    if let Ok(clean) = clean_end {
+        failures.extend(
+            folds
+                .iter()
+                .filter_map(|(what, fold)| Some(failed(what, &fold(clean).err()?))),
+        );
+    }
+    failures
 }
 
 fn settled_end(launches_drained: bool, owner: &Store) -> Result<Settled, Unclean> {

@@ -561,3 +561,39 @@ fn an_owned_fan_is_an_unclean_end() {
     drop(first);
     assert_eq!(found(true, &mut root.store().unwrap()), None);
 }
+
+/// The folds of earlier records run after a clean end and after no other, and
+/// one that fails neither ends the next nor changes the decision.
+#[test]
+fn earlier_records_are_folded_after_a_clean_end_only() {
+    let root = OwnerRoot::new("folds");
+    let mut store = root.store().unwrap();
+    let ran = std::cell::RefCell::new(Vec::new());
+    let first = |_: &CleanEnd| {
+        ran.borrow_mut().push(1);
+        Err(io::Error::other("held"))
+    };
+    let second = |_: &CleanEnd| {
+        ran.borrow_mut().push(2);
+        Ok(())
+    };
+    let folds: [Fold<'_>; 2] = [("The first", &first), ("The second", &second)];
+    let unclean = clean_end(false, &mut store);
+    assert!(unclean.is_err());
+    assert!(fold_earlier(&unclean, &store, &folds).is_empty());
+    assert!(ran.borrow().is_empty());
+    let clean = clean_end(true, &mut store);
+    assert_eq!(
+        fold_earlier(&clean, &store, &folds),
+        ["The first failed: held"]
+    );
+    assert_eq!(*ran.borrow(), [1, 2]);
+    // Sealing the owner runs is reported with them, whatever the end.
+    store.seal_failure = Some(io::Error::other("open elsewhere"));
+    for end in [clean, unclean] {
+        assert_eq!(
+            fold_earlier(&end, &store, &[]),
+            ["Sealing closed owner runs failed: open elsewhere"]
+        );
+    }
+}

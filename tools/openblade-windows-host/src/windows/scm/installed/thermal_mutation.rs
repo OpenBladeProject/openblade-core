@@ -1401,6 +1401,10 @@ impl Runtime {
         };
         #[cfg(feature = "service-diagnostics-export-v1")]
         let diagnostic_history = Arc::new(crate::diagnostic_export::History::service());
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        for failure in mailbox.fold_failures() {
+            diagnostic_history.record_log("Warning", "OpenBlade.NativeHistory", failure);
+        }
         // A refused nvml.dll is recorded with its stage and reason
         // (`nvml_library::record_refusals`).
         #[cfg(all(

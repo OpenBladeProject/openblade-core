@@ -1,12 +1,16 @@
 //! Folding small protected records into one sealed file of the same
-//! directory: the sealed file is written, renamed into place and read back
-//! before any record it stands for is deleted.
+//! directory: the sealed file is written, read back and renamed into place
+//! before any record it stands for is deleted. A holder of one of these files
+//! costs a bounded wait and an error (`held_file`).
 //!
 //! A crash at any point leaves the records, or the sealed file with any
 //! subset of them, and at most a stage. A stage is never evidence, so the
 //! next fold replaces it. What may be folded, and when, is the caller's
 //! decision (`owner_seal`, `native_package::sealed_launches`).
-use crate::windows_protected_path::{self as paths, denied, missing_leaf};
+use crate::{
+    held_file,
+    windows_protected_path::{self as paths, denied, missing_leaf},
+};
 use std::{
     ffi::OsStr,
     fs::File,
@@ -36,7 +40,7 @@ impl Folder<'_> {
     /// that exists refuses, and a stage left by an earlier fold is replaced.
     pub(crate) fn publish(&self, stage: &str, target: &str, bytes: &[u8]) -> io::Result<()> {
         match self.open(stage, FILE_OPEN) {
-            Ok(left) => paths::mark_for_deletion(&left)?,
+            Ok(left) => held_file::delete(left)?,
             Err(error) if missing_leaf(&error) => {}
             Err(error) => return Err(error),
         }
@@ -52,13 +56,15 @@ impl Folder<'_> {
             return Err(denied("a sealed file differs from its stage"));
         }
         (self.boundary)("readback")?;
-        paths::rename_same_directory(&file, target, false)?;
+        // The bytes were read back through this handle, and the rename is
+        // confirmed by where the handle is, so nothing opens the new name:
+        // another program may already have the file open.
+        held_file::rename_new(self.directory, &file, target)?;
         (self.boundary)("renamed")?;
+        // Neither this flush nor the one before the rename may go: records
+        // are deleted on the strength of both, and no offline test sees a
+        // missing one.
         file.sync_all()?;
-        drop(file);
-        if self.read(target)? != bytes {
-            return Err(denied("a sealed file differs after its publication"));
-        }
         (self.boundary)("verified")
     }
 
@@ -74,7 +80,7 @@ impl Folder<'_> {
         if !folded(&read(&mut file)?) {
             return Err(denied("a folded record changed"));
         }
-        paths::mark_for_deletion(&file)
+        held_file::delete(file)
     }
 
     /// The bytes of the record `name`.
@@ -105,3 +111,7 @@ fn read(file: &mut File) -> io::Result<Vec<u8>> {
     file.read_to_end(&mut bytes)?;
     Ok(bytes)
 }
+
+#[cfg(test)]
+#[path = "sealed_files_tests.rs"]
+mod tests;

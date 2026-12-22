@@ -65,7 +65,7 @@ mod laptop_pending_store;
 mod driver_mode_record_absent_tests;
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 #[path = "durable_owner_fixture.rs"]
-mod fixture;
+pub(in crate::installed) mod fixture;
 
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 type OwnerCheck =
@@ -92,6 +92,9 @@ pub(in crate::installed) struct Store {
     last: Option<Record>,
     runs: Runs,
     files: history::Files,
+    /// Why this process could not finish sealing old runs (`owner_seal`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    seal_failure: Option<io::Error>,
     activated_here: bool,
     activation_started: bool,
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -137,6 +140,8 @@ impl Store {
             last: None,
             runs: Runs::default(),
             files: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            seal_failure: None,
             activated_here: false,
             activation_started: false,
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -176,6 +181,8 @@ impl Store {
             last: None,
             runs: Runs::default(),
             files: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            seal_failure: None,
             activated_here: false,
             activation_started: false,
             #[cfg(feature = "service-thermal-mutation-v1")]

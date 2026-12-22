@@ -1680,6 +1680,21 @@ struct ServiceAttempt {
     /// The earlier launches that may be sealed.
     foldable: sealed_launches::Foldable,
 }
+impl ServiceAttempt {
+    /// Seals the earlier launches that drained (`Foldable::seal`), whose
+    /// records and stage pass `check`.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn seal_drained(&mut self, check: &dyn Fn(&File) -> io::Result<()>) -> io::Result<()> {
+        self.foldable.seal(
+            &self.generation,
+            &crate::sealed_files::Folder {
+                directory: &self.attempts,
+                check,
+                boundary: &|_| Ok(()),
+            },
+        )
+    }
+}
 impl InstalledPackage {
     // This fixed metadata-only entry contract is committed by the signed service
     // feature identity. Custody lasts until Origin/process teardown, including
@@ -1813,21 +1828,17 @@ impl InstalledPackage {
             .ok_or_else(deny)
     }
     /// Seals the drained launches of earlier processes, under the custody this
-    /// process still holds. Only a process that found a clean end calls it.
+    /// process still holds. `Origin::seal_drained_launches` takes the proof of a
+    /// clean end that this needs.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn seal_drained_launches(&mut self) -> io::Result<()> {
         if self.service_custody.is_none() {
             return Err(deny());
         }
-        let attempt = self.service_attempt.as_mut().ok_or_else(deny)?;
-        attempt.foldable.seal(
-            &attempt.generation,
-            &crate::sealed_files::Folder {
-                directory: &attempt.attempts,
-                check: &|file| paths::verify_security(file, Policy::Record),
-                boundary: &|_| Ok(()),
-            },
-        )
+        self.service_attempt
+            .as_mut()
+            .ok_or_else(deny)?
+            .seal_drained(&|file| paths::verify_security(file, Policy::Record))
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
         if matches!(
