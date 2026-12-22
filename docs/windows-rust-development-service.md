@@ -2103,8 +2103,11 @@ Differences from managed:
   read every 15 s until it succeeds or the third fails.
 - A read whose worker ends in an error revokes the read admission, so the
   status is unverified at once, with no reason 2 before it.
-- A nightly package's version suffix is set by the package script and is not
-  part of `serviceVersion`.
+- `serviceVersion` names no package channel. Managed shows `X.Y.Z` for a Stable
+  package, `X.Y.Z-nightly.N+<rev>` for a Nightly and `65535.x.y.z+<rev>` for a
+  local development deployment. Native shows `X.Y.Z` in each, with `+<rev>` when
+  the build is bound to a source revision: the package scripts name the channel
+  after the build.
 
 ## Compile the installed service launch boundary
 

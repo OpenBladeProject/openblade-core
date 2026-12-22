@@ -335,7 +335,9 @@ a classified source expires when a fresh classified power source differs.
 Unclassified external power expires only battery intent and never establishes
 full-power effectiveness; a temporary saved while unclassified follows the
 first classified source within the same Windows power generation (see below).
-A status read expires nothing unless fresh Windows power agrees with its base.
+No read of saved intent ends one: only a power reading does
+(`Storage::observe_power`), and a status whose base fresh Windows power agrees
+with, for the other power kind alone (`Storage::observe_windows_power`).
 Existing manual fan detail/custom/GPU fields
 are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
@@ -1194,8 +1196,14 @@ row recorded: the commands are the same, and the rows keep the recorded
 source. Status reports `activePowerSource` 3 and, while an explicit override
 exists, that override as the desired destination.
 
-A temporary override saved while unclassified records the Windows power
-generation. A classified reading in the same generation keeps it and makes that
+A temporary override saved while a class is held for the current Windows power
+generation belongs to that class, not to the reading that classified nothing,
+as managed's automation source stays there (`State::automation_class`, with
+`service-power-observation-v1`). It is kept when that class is read again and
+expires at the other external class, on battery, and so in every later
+generation (`status-observation-vectors.json`, `overrides`).
+
+One saved while no class is held records the Windows power generation. A classified reading in the same generation keeps it and makes that
 class its source, as managed `PreserveOverridesForExternalClassification` does;
 a later different class expires it. The generation advances only when a fresh
 sample changes the Windows ACLineStatus kind (managed `windowsPowerGeneration`).
@@ -1210,9 +1218,11 @@ It is the Windows power the metadata last observed: every 2 s, and once per
 lifecycle epoch at the origin tick (see
 [Power change after conflicting adapter classes](#power-change-after-conflicting-adapter-classes)),
 so it may be older than a read served before that tick. Status reads saved intent at that class only
-where fresh Windows power agrees with it, and otherwise at an unknown class,
-which expires nothing (managed `CaptureControlPowerSource`: a failed read is
-not a power boundary).
+where fresh Windows power agrees with it, and otherwise at an unknown class
+(managed `CaptureControlPowerSource`: a failed read is not a power boundary).
+An agreeing status ends the temporaries of the other Windows kind, which no
+step may see before the kind changes back. It never ends one for the external
+class it shows, since status reads no adapter.
 
 Fan rows can journal source 3. The Rust `FanRecord` and the managed
 `WindowsNativeFanHistory` reader both admit it and both consume
@@ -1430,7 +1440,10 @@ It takes no sample in low power, on battery or unknown Windows power, while a
 request holds the operation gate or a job holds the read lane, while the Fan
 Stop guardian owns the hardware, while the device is unverified or while the
 console pair's write capture is refused. A dark display does not stop it, as in
-managed. It asks for no live reading, so it never touches the GPU.
+managed. It asks for no live reading, so it never touches the GPU. Its read, as
+every read the Service makes for itself, marks its hold on the read lane, so an
+ObserveState that arrives meanwhile waits for it instead of being refused
+(`ReadSource::own_read`, `ReadSource::enter_observation`).
 
 Managed's other periodic steps already have native counterparts: the keyboard
 Driver-mode step, the lighting restore and renderer recovery, and the
@@ -1446,12 +1459,21 @@ a convergence observation or a pending drift is owed, which that loop covers.
   15 s, doubling to 300 s, because it quarantines its transaction ID. Managed
   samples again at once and at every pass. A failed thermal read ends the round
   too.
+- Known limit: a quarantined ID is not used again by this Service process. An
+  adapter query that is never answered costs one ID every 300 s, so it uses up
+  the 253 IDs in about 21 hours. The pool is shared with the Fan Stop supply
+  query, the fan-speed query and the thermal writes, which then refuse until
+  the Service restarts. One answered query ends the back-off.
 - A reply that names battery under Windows AC counts as unknown. Managed also
   blocks writes in its status; native refuses every write whose own reading
   disagrees with Windows power.
 - A locked session, another console user or a competing controller stops the
   rounds, where managed still classifies. A class first read after a controller
   left is taken as applied, so nothing overwrites what the user chose there.
+- The first class read in a Windows power generation is applied like a changed
+  one. With Fixed or Maximum fans saved, native writes their targets again, as
+  every native reconciliation does because no reading confirms them. Managed
+  finds manual fans and writes nothing.
 - A request's own write runs before the full reconciliation of a swapped
   adapter, which follows at the next round. Managed reconciles first and then
   serves the request.
@@ -2920,10 +2942,9 @@ admits reads no firmware and reserves no transaction pair
 composed GPU lane ([GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)),
 or no eligible destination, and fan intent with no native plan (ManualCurve
 without `service-fan-curve-v1`, or manual fans on battery). It replies the refusal the step would reach after
-its reading. Each class is read in its own `Storage::unexpired` scope, as a
-save's comparison is: a read at one class expires a temporary override kept
-for another, so a temporary saved on the limited adapter is still selected
-at that class after the full adapter's class was read.
+its reading. A read at one class ends no temporary override kept for another,
+so one saved on the limited adapter is still selected at that class after the
+full adapter's class was read.
 A step whose own adapter reading finds unclassified power writes nothing
 (Blocked, `UNCLASSIFIED_BLOCKED`); a step whose reading finds a classified
 class the trigger did not change writes nothing either (`Classes`,
@@ -2970,9 +2991,7 @@ Differences from managed:
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step
   whose reading finds the other class writes nothing, and the save replies
-  Stored as managed does when its active class is unchanged. These
-  comparisons put back any temporary override a read at the other class would
-  retire.
+  Stored as managed does when its active class is unchanged.
 - A report that cannot read the saved profiles keeps its sequence and the
   pair already selected and replies Blocked with the reason. Managed holds its
   profiles in memory and has no such case.
@@ -3888,8 +3907,8 @@ writer (`a_fenced_startup_*`).
   slice adds it for every saved-preference member and replaces this deviation. The
   same applies to the other saved members (profiles, overrides, convergence):
   they stay at the public view outside an admitted capture, where managed
-  shows them, because their reads change store state
-  (`Storage::current_override` expires a temporary override).
+  shows them, because their projection changes store state
+  (`Storage::observe_windows_power` ends temporary overrides).
 - Automatic Stop pauses at managed's mode, session and lifecycle
   boundaries here too, so the published pause reason follows managed's.
   Without a guardian and the automatic monitor nothing can enter automatic
