@@ -13,6 +13,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - OpenBlade now always applies your cooling pad settings when Windows starts, when the laptop wakes and when you reconnect the pad, instead of leaving the pad on its own settings. Before, this needed **Restore them** and did not happen after reconnecting. **Release control** still leaves the pad alone until you choose a setting again. If an earlier version had stopped controlling the pad, choose a pad setting once after updating.
 
+### Fixed
+
+- Manual fan speeds can now go lower on seven laptops, which used to stop at about 3300 to 4000 RPM. The new minimum is 2000 RPM on Blade 18 (2025, RZ09-0529) and Blade 16 (2024, RZ09-0510), 2200 RPM on Blade 18 (2024, RZ09-0509) or 2900 RPM in Turbo, and 2300 RPM on Blade 14 (2025, RZ09-0530). In Silent it is 3000 RPM on Blade 14 (2022, RZ09-0427), 2400 RPM on Blade 15 (2022, RZ09-0421) and 2200 RPM on Blade 18 (2023, RZ09-0484). Some modes on RZ09-0529, RZ09-0510 and RZ09-0530 also allow higher speeds, up to 5500 RPM on RZ09-0530. ([#1088](https://github.com/OpenBladeProject/openblade-core/pull/1088))
+
 ## [0.87.0] - 2026-12-19
 
 Stable release of 0.87.0-nightly.124. It includes every change in the nightly sections from 0.78.1-nightly.119 through 0.87.0-nightly.124 below.

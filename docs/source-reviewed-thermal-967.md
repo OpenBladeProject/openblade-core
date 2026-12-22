@@ -7,7 +7,9 @@ validation remain separate.
 
 ## Dynamic fan ranges
 
-These bounds intersect each model's pinned Synapse middleware and UI definitions.
+These bounds start from each model's pinned Synapse middleware and UI definitions.
+Where the exact EC image is reviewed, they also cover its
+[factory fan limits](#factory-fan-limits).
 Every target write on these dynamic-range backends also requires fresh
 current-preset firmware metadata. All
 ranges use 100-RPM steps. Fixed speed and host curves share the same typed targets
@@ -24,22 +26,59 @@ on the listed AC presets.
 | RZ09-0370 | Balanced 3300–5400 |
 | RZ09-0406 | Balanced 2300–4300 |
 | RZ09-0409 | Balanced 3400–5200 |
-| RZ09-0427 | Balanced/Silent 3300–5400 |
-| RZ09-0421 | Balanced/Silent 3400–5200 |
+| RZ09-0427 | Balanced 3300–5400; Silent 3000–5400 |
+| RZ09-0421 | Balanced 3400–5200; Silent 2400–5200 |
 | RZ09-0423 | Balanced/Silent 2200–3800 |
 | RZ09-0508 | Balanced/Turbo 2000–5400; Silent 2200–3800 |
-| RZ09-0510 | Balanced 3400–5200; Silent 3400–3800; Turbo 3300–5400 |
-| RZ09-0509 | Balanced/Silent 3700–5300; Turbo 3300–5400 |
-| RZ09-0530, RZ09-0529 | Balanced 3400–5200; Silent 3400–3800; Maximum Power 3300–5400; Custom 4000–5300 |
+| RZ09-0510 | Balanced 2000–5200; Silent 2000–4800; Turbo 2000–5400 |
+| RZ09-0509 | Balanced/Silent 2200–5300; Turbo 2900–5400 |
+| RZ09-0530 | Balanced/Silent/Maximum Power/Custom 2300–5500 |
+| RZ09-0529 | Balanced 2000–5200; Silent 2000–4600; Turbo/Maximum Power 2000–5400; Custom 2000–5300 |
 
-RZ09-0529 also offers Turbo at 3300–5400 RPM. RZ09-0328 retains the existing
+RZ09-0328 retains the existing
 Performance name for its Gaming wire preset, preserving saved settings. Its
 upstream-reviewed Silent and Custom performance controls retain their scope.
 
 RZ09-0530 and RZ09-0529 additionally admit fixed targets in Battery Balanced,
-using 3400–5200 RPM intersected with fresh metadata. Battery Saver remains
+using 2300–5500 and 2000–5200 RPM respectively, intersected with fresh metadata. Battery Saver remains
 Automatic; battery curves remain unavailable. The other table entries require
 confirmed sufficient external power for manual targets.
+
+### Factory fan limits
+
+Synapse's per-preset numbers are placeholders. At startup every reviewed build
+selects each preset, reads `0D/83`, and replaces the placeholder minimum, default
+and maximum with the reply. The placeholders also disagree with each other: the
+RZ09-0529 middleware and UI list different ranges. Before 0.87.1, OpenBlade
+intersected both with the firmware range, so a placeholder could raise the
+minimum above what the laptop accepts.
+
+The EC loads these limits from the active thermal table, clamps manual targets to
+them, and exposes them in bank 0 at `DC` (minimum), `DE` (default) and `DF`
+(maximum). Factory tables give:
+
+| Model / EC | Factory minimum–maximum RPM by preset |
+| --- | --- |
+| RZ09-0529 / KI8110 1.06 | All presets 1600–4600 |
+| RZ09-0510 / SO6100 1.02 | Balanced/Silent/Turbo 2000–4800 |
+| RZ09-0509 / KI8100 1.02 | Balanced/Silent 2200–3800; Turbo 2900–4500 |
+| RZ09-0530 / PI4110 1.03 | All presets 2300–5700 |
+| RZ09-0427 / PI480 1.03, 1.06 | Balanced 3300–5400; Silent 3000–5400 |
+| RZ09-0421 / CH580 1.03 | Balanced 3400–5200; Silent 2400–5000 |
+| RZ09-0423 / DI780 1.05 | Balanced/Silent 2200–3800 |
+| RZ09-0484 / KI890 1.07 | Balanced/Silent 2200–3800 |
+| RZ09-0330 / CH551 1.01 | Balanced 3700–5300 |
+
+OpenBlade keeps its shared 2,000–5,500 RPM bounds on RZ09-0529 and RZ09-0530.
+The two RISC-V images (PI480 and PI4110) store the limits at different table
+offsets from the others; the evidence record lists both layouts. Existing maximums stay
+in the envelope so saved settings remain valid; fresh metadata sets the usable
+maximum. The remaining dynamic-range models have no reviewed EC image and keep
+their Synapse bounds. Exported diagnostics record the reported limits as
+`MinimumRpm`, `DefaultRpm` and `MaximumRpm`. A laptop's active table can differ
+from the factory table, and the keyboard controller's path from these registers
+to `0D/83` was not disassembled. Physical validation is pending. Offsets and
+hashes are in the [evidence record](../evidence/source-reviewed-blades/2026-12-21-ec-fan-limits.json).
 
 ## Static target backends
 
@@ -51,7 +90,7 @@ curve or a dynamic `0D/83` range query.
 | --- | --- | --- |
 | RZ09-0483 (`029F`) | Balanced/Silent/Performance/Custom 2000–5000 | Upstream owner-measured floor; retained exact-model range |
 | RZ09-0482 (`029D`) | Balanced/Silent/Custom 2200–5000 | Separately reviewed upstream source extrapolation; floor not physically validated |
-| RZ09-0484 | Balanced 2200–3800; Silent 3700–5300 | Existing exact-model Synapse and Observer evidence |
+| RZ09-0484 | Balanced 2200–3800; Silent 2200–5300 | Exact-model Synapse and Observer evidence; KI890 EC limits both presets to 2200–3800 |
 
 The new RZ09-0482/RZ09-0483 host curves reuse the
 [pinned upstream commands and model definitions](https://github.com/sqmagellan/razer-ctl/tree/9c66e7055a0e31f5ec25c16185e66fde1f50cf4a/librazer/src)

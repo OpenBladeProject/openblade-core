@@ -10,9 +10,16 @@ internal sealed partial class ExperimentalBladePort
     internal static bool SupportsStaticSourceHostCurves(ExperimentalBladeModel model) =>
         model.ProductId is 0x029D or 0x029F;
 
-    // Each dynamic envelope intersects the exact model's pinned middleware
-    // and UI declarations. Fresh current-preset firmware metadata must further
-    // bound every manual operation. Custom is admitted only for 709/711.
+    // Synapse's per-preset numbers are placeholders: every pinned build replaces
+    // them with the 0D/83 limits it reads at startup. Where the exact EC image is
+    // reviewed, the envelope also covers that preset's factory limits, so a
+    // placeholder cannot raise the minimum the laptop reports. Table offsets
+    // differ by EC family: extension +0x21/+0x26 on NDS32, +4/+9 on RISC-V (0427,
+    // 0530). Envelopes stay inside the shared 2,000-5,500 RPM bounds, and no
+    // existing maximum is lowered because saved settings use it. Fresh
+    // current-preset metadata still bounds every dynamic-range operation; 02A0
+    // has no metadata read and its EC clamps the stored target itself. See
+    // docs/source-reviewed-thermal-967.md. Custom is admitted only for 709/711.
     internal static FanSpeedRange? GetExperimentalFanRange(ExperimentalBladeModel model) =>
         GetExperimentalFanRangesByPerformancePreset(model).GetValueOrDefault(PerformancePreset.Balanced)
         ?? (model.ProductId switch
@@ -40,7 +47,7 @@ internal sealed partial class ExperimentalBladePort
         {
             case 0x02A0:
                 Add(PerformancePreset.Balanced, 2200, 3800);
-                Add(PerformancePreset.Silent, 3700, 5300);
+                Add(PerformancePreset.Silent, 2200, 5300);
                 break;
             case 0x0234:
             case 0x024C:
@@ -77,11 +84,11 @@ internal sealed partial class ExperimentalBladePort
                 break;
             case 0x028C:
                 Add(PerformancePreset.Balanced, 3300, 5400);
-                Add(PerformancePreset.Silent, 3300, 5400);
+                Add(PerformancePreset.Silent, 3000, 5400);
                 break;
             case 0x028A:
                 Add(PerformancePreset.Balanced, 3400, 5200);
-                Add(PerformancePreset.Silent, 3400, 5200);
+                Add(PerformancePreset.Silent, 2400, 5200);
                 break;
             case 0x0255:
                 Add(PerformancePreset.Balanced, 4300, 5500);
@@ -89,11 +96,11 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.Creator, 4900, 5500);
                 break;
             case 0x02C5:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                Add(PerformancePreset.Silent, 3400, 3800);
-                Add(PerformancePreset.MaximumPower, 3300, 5400);
-                Add(PerformancePreset.Custom, 4000, 5300);
-                Add(PerformancePreset.BatteryBalanced, 3400, 5200);
+                Add(PerformancePreset.Balanced, 2300, 5500);
+                Add(PerformancePreset.Silent, 2300, 5500);
+                Add(PerformancePreset.MaximumPower, 2300, 5500);
+                Add(PerformancePreset.Custom, 2300, 5500);
+                Add(PerformancePreset.BatteryBalanced, 2300, 5500);
                 break;
             case 0x02B6:
                 Add(PerformancePreset.Balanced, 2000, 5400);
@@ -101,22 +108,22 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.Silent, 2200, 3800);
                 break;
             case 0x02B7:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                Add(PerformancePreset.Silent, 3400, 3800);
-                Add(PerformancePreset.Turbo, 3300, 5400);
+                Add(PerformancePreset.Balanced, 2000, 5200);
+                Add(PerformancePreset.Silent, 2000, 4800);
+                Add(PerformancePreset.Turbo, 2000, 5400);
                 break;
             case 0x02B8:
-                Add(PerformancePreset.Balanced, 3700, 5300);
-                Add(PerformancePreset.Silent, 3700, 5300);
-                Add(PerformancePreset.Turbo, 3300, 5400);
+                Add(PerformancePreset.Balanced, 2200, 5300);
+                Add(PerformancePreset.Silent, 2200, 5300);
+                Add(PerformancePreset.Turbo, 2900, 5400);
                 break;
             case 0x02C7:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                Add(PerformancePreset.Silent, 3400, 3800);
-                Add(PerformancePreset.Turbo, 3300, 5400);
-                Add(PerformancePreset.MaximumPower, 3300, 5400);
-                Add(PerformancePreset.Custom, 4000, 5300);
-                Add(PerformancePreset.BatteryBalanced, 3400, 5200);
+                Add(PerformancePreset.Balanced, 2000, 5200);
+                Add(PerformancePreset.Silent, 2000, 4600);
+                Add(PerformancePreset.Turbo, 2000, 5400);
+                Add(PerformancePreset.MaximumPower, 2000, 5400);
+                Add(PerformancePreset.Custom, 2000, 5300);
+                Add(PerformancePreset.BatteryBalanced, 2000, 5200);
                 break;
             case 0x028B:
                 Add(PerformancePreset.Balanced, 2200, 3800);
@@ -400,9 +407,8 @@ internal sealed partial class ExperimentalBladePort
             // after the flags catches a flag write that replaced them. Synapse
             // writes 0D/01 with the flag at Automatic during cleanup (product 630,
             // 6737.71d0d0b36aad77ffb446.js, bytes ~1,173,202-1,173,855); EC
-            // retention is checked by readback, not assumed. Limiting this order
-            // to values the old order always rejected keeps every previously
-            // working entry unchanged.
+            // retention is checked by readback, not assumed. This order applies
+            // only to stored values outside every admitted range of the model.
             bool targetsFirst = false;
             bool readTargets = targets.HasValue;
             (int First, int Second) saved = default;
