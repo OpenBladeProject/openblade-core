@@ -178,6 +178,38 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x07);
     }
 
+    // The reported levels are null before and after, so only the stored ones reveal the change.
+    [Fact]
+    public async Task ActiveSynapseOverclockLevel_FanChangeStillNoticesAMovedGpuLevel()
+    {
+        var session = new Session { Mode = 4, Cpu = 4, Gpu = 1 };
+        session.BeforeSubmission = command =>
+        {
+            if (command is { ClassId: 0x0D, CommandId: 0x02 }) { session.Gpu = 2; }
+        };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x029F));
+        await using var port = Create(0x029F, session, policy);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanTargetsAsync(3000, 3000, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.False(policy.WritesAllowed);
+    }
+
+    [Fact]
+    public async Task ActiveSynapseOverclockLevel_FixedFansWithMaximumFansStillBlockLeavingCustom()
+    {
+        var session = new Session { Mode = 4, Cpu = 4, Gpu = 1, Manual = 1, Fan1 = 30, Fan2 = 30, Flags = 2 };
+        await using var port = Create(0x029F, session);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetPerformanceAsync(PerformancePreset.Balanced, default));
+
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
     // The stored CPU level is unknown here, but the Maximum Fans flag is not: leaving Custom
     // must still clear it.
     [Fact]
