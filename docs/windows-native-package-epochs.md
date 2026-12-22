@@ -193,6 +193,11 @@ control and requires the expected answer. A skipped test there is a known gap
 and names the code that causes it. The tests need
 `-p:OpenBladeNativePackageTests=true`.
 
+`shared-user-data-vectors.json` covers the files that both backends write for a
+user: profiles, preferences, manual overrides and the thermal convergence
+ledger. A managed and a Rust test read it, so what one Service saves reaches the
+other unchanged and comes back byte for byte.
+
 ### Failure before native startup
 
 A managed-to-native install that fails, or is canceled, before Setup submits the
