@@ -8,8 +8,9 @@ pub const CONFIRMATION_READS: usize = 9;
 pub const CONFIRMATION_INTERVAL_MS: u64 = 250;
 
 /// The four defined bits of the shared Power Mode Control byte (07/8F reads
-/// it, 07/0F replaces it whole). Every native reader and writer names a bit
-/// from here (C# `TemporaryFullChargeProtocol`).
+/// it, 07/0F replaces it whole; C# `TemporaryFullChargeProtocol`). Native code
+/// that decodes or sends the byte names its bits from here. The journal record
+/// in `openblade-domain` keeps its own literal values.
 pub const CPU_BOOST: u8 = 0x01;
 pub const MAXIMUM_FANS: u8 = 0x02;
 pub const TEMPORARY_FULL_CHARGE: u8 = 0x04;
@@ -58,10 +59,13 @@ pub const fn power_flags_defined(flags: u8) -> bool {
 pub fn temporary(query: &RazerReport, reply: &[u8]) -> Result<bool, ProtocolValidationFailure> {
     power_flags(query, reply).map(|raw| raw & TEMPORARY_FULL_CHARGE != 0)
 }
+/// The whole byte a full-charge write sends and its readback must show.
+pub const fn temporary_target(enabled: bool) -> u8 {
+    if enabled { TEMPORARY_FULL_CHARGE } else { 0 }
+}
 /// SET replaces the whole byte. This typed writer admits only TFC, never a merge.
 pub fn temporary_setter(id: u8, enabled: bool) -> RazerReport {
-    RazerReport::create(id, 7, 0x0f, &[if enabled { 4 } else { 0 }])
-        .expect("fixed temporary setter")
+    RazerReport::create(id, 7, 0x0f, &[temporary_target(enabled)]).expect("fixed temporary setter")
 }
 pub fn temporary_write_admitted(flags: u8) -> bool {
     temporary_write_refusal(flags).is_none()

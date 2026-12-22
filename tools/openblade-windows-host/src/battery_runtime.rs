@@ -5,6 +5,7 @@ use std::{io, sync::Arc};
 use openblade_domain::{
     automation,
     recovery::{ScopedStatus, SubmissionCertainty},
+    temporary_charge,
 };
 use openblade_protocol::{REPORT_LENGTH, RazerReport, battery};
 use serde::Deserialize;
@@ -199,15 +200,10 @@ impl<D: Device> Controller<D> {
             });
         }
         if intent == Intent::FullCharge(true) {
-            let rejection = match (self.power, self.desired().protection) {
-                (Power::Battery, _) => {
-                    Some("Temporary full charge can only be enabled while plugged in.")
-                }
-                (_, false) => {
-                    Some("Temporary full charge requires battery protection to be enabled.")
-                }
-                _ => None,
-            };
+            let rejection = temporary_charge::enable_rejection(
+                self.power == Power::Battery,
+                self.desired().protection,
+            );
             if let Some(message) = rejection {
                 return Ok(Result {
                     status: Failed,
@@ -615,7 +611,7 @@ const CHARGE_POLICY_GET: u8 = 0x92;
 const PROTECTION_OFF: u8 = 0x50;
 const POWER_MODE_GET: u8 = 0x8f;
 const POWER_MODE_SET: u8 = 0x0f;
-const FULL_CHARGE_BIT: u8 = 0x04;
+const FULL_CHARGE_BIT: u8 = battery::TEMPORARY_FULL_CHARGE;
 
 #[derive(Default)]
 struct PowerMode {
