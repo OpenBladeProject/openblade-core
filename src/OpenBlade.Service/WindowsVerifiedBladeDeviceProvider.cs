@@ -1132,8 +1132,8 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                 // queried. The bit is optional display metadata: a failed read
                 // retires the session and leaves only this field unknown, never
                 // the confirmed thermal, battery or lighting state. The port
-                // remembers the failure, so later reads skip 07/8F until a Clear
-                // or recovery reads it again.
+                // remembers the failure, including one from the temporary full
+                // charge query above, and skips this one until 07/8F reads again.
                 bool? localDimming = null;
                 if (batteryFactory.Capabilities.LocalDimming is { Access: DeviceFeatureAccess.ReadOnly })
                 {
