@@ -1528,8 +1528,7 @@ struct Rig {
     #[cfg(any(
         feature = "service-fan-mutation-v2",
         feature = "service-lighting-v1",
-        feature = "service-one-shot-laptop-controls-v1",
-        feature = "service-local-dimming-clear-v1"
+        feature = "service-one-shot-laptop-controls-v1"
     ))]
     runtime: Runtime,
     #[cfg(any(
@@ -1899,8 +1898,7 @@ impl Rig {
             #[cfg(any(
                 feature = "service-fan-mutation-v2",
                 feature = "service-lighting-v1",
-                feature = "service-one-shot-laptop-controls-v1",
-                feature = "service-local-dimming-clear-v1"
+                feature = "service-one-shot-laptop-controls-v1"
             ))]
             runtime,
             #[cfg(any(
@@ -11187,9 +11185,6 @@ mod fan_publication;
 #[cfg(feature = "service-firmware-override-v1")]
 #[path = "firmware_override.rs"]
 mod firmware_override;
-#[cfg(feature = "service-local-dimming-clear-v1")]
-#[path = "local_dimming.rs"]
-mod local_dimming;
 
 #[cfg(feature = "service-brightness-hid-usage-v1")]
 #[path = "display_brightness.rs"]

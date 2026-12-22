@@ -379,12 +379,6 @@ fn main() {
         } else {
             capabilities
         };
-        // Nor the local dimming request, which it answers with managed's refusal.
-        let capabilities = if role == "service" && has("service-local-dimming-clear-v1") {
-            format!("{capabilities},service-local-dimming-clear-v1")
-        } else {
-            capabilities
-        };
         let record = format!(
             "OpenBlade.NativeArtifact.v2\n{id}\n{role}\n{target}\n{source}\n{}\n{}\n{profile}\n{capabilities}\n",
             features.join(","),

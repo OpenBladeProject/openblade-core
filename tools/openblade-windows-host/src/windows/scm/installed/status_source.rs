@@ -1955,12 +1955,6 @@ impl StatusSource for GuardedStatus {
                     let status = publish_reconciled(&publisher, &mailbox, status)?;
                     Ok((outcome, Some(status)))
                 }
-                // Managed `ClearLocalDimmingAsync` on a model without the Clear
-                // (`Runtime::clear_local_dimming`): a refusal, nothing published.
-                #[cfg(feature = "service-local-dimming-clear-v1")]
-                crate::service_status::StatusRequest::ClearLocalDimming { .. } => {
-                    Ok((runtime.clear_local_dimming().await?, None))
-                }
                 // Managed `SetGpuClockTuningAsync`: the GPU half alone, with its
                 // override stored once the readback confirmed
                 // (`Runtime::set_gpu_clock_tuning`).

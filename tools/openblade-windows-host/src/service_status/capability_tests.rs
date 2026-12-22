@@ -85,13 +85,12 @@ const _: () = {
     assert!(cfg!(feature = "service-lighting-v1"));
 };
 
-/// The premises of native's typed refusal of `observeCpuTuning`,
-/// `setCpuTuning` and `restoreCpuTuning` (`unserved::tests::RETIRED_PARITY`)
-/// and of its constant `clearLocalDimming` refusal (`local_dimming_mutation`)
-/// on RZ09-0581: managed refuses each with no write because the exact model
-/// has no CPU tuning capability and no Clear command. A record that claims
-/// either must review those operations first. An absent member decodes as
-/// null, so absence holds too.
+/// The premises of native's typed refusal of `clearLocalDimming`,
+/// `observeCpuTuning`, `setCpuTuning` and `restoreCpuTuning` on RZ09-0581
+/// (`unserved::tests::RETIRED_PARITY`): managed refuses each with no write
+/// because the exact model has no Clear command and no CPU tuning
+/// capability. A record that claims either must review those operations
+/// first. An absent member decodes as null, so absence holds too.
 #[test]
 fn the_record_keeps_the_premises_of_the_retired_refusals() {
     for record in [identified(), unidentified()] {
@@ -104,13 +103,8 @@ fn the_record_keeps_the_premises_of_the_retired_refusals() {
             );
         }
     }
-    // The Tray offers its Clear row only where `supportsClear` is true, so
-    // serving the operation (`service-local-dimming-clear-v1`) shows no control.
     let local_dimming = &Value::from(identified())["localDimming"];
     assert_eq!(local_dimming["supportsClear"], false);
-    assert!(!openblade_protocol::local_dimming::admits_clear(
-        OBSERVED_CAPABILITIES_MODEL.2
-    ));
 }
 
 /// The controls each served request family admits, as the record states

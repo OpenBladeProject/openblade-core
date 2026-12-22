@@ -444,13 +444,6 @@ service-session-power-relay-v1 = ["service-thermal-mutation-v1"]
 # configuration aggregate holds the preference), and both package
 # readers refuse it by name.
 service-firmware-override-v1 = ["service-profiles-v1"]
-# `clearLocalDimming` with managed's reply on exact RZ09-0581, whose local
-# dimming is observed only: a constant refusal with no device access. Managed
-# admits the Clear on RZ09-0510 and RZ09-0509 alone, which this Service does
-# not open, so no Clear write exists here. It answers an operation no packaging
-# stage has admitted, so no packaged composition implies it and both package
-# readers refuse it by name.
-service-local-dimming-clear-v1 = ["service-thermal-mutation-v1"]
 # The installed-driver package binding and WinVerifyTrust catalog checks
 # (`driver_trust`), shared by the driver-API backends that load or open an
 # installed driver's files. It reads only.

@@ -362,11 +362,6 @@ pub(crate) enum StatusRequest {
         value: Value,
         lifetime: i32,
     },
-    /// Managed `ClearLocalDimmingRequest`.
-    ClearLocalDimming {
-        version: i32,
-        request_id: String,
-    },
     /// Managed `SetExternalLightingOverridePolicyRequest`.
     SetExternalLightingOverridePolicy {
         version: i32,
@@ -580,7 +575,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 41] = [
+    pub(crate) const OPERATIONS: [&'static str; 40] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -621,7 +616,6 @@ impl StatusRequest {
         "setPlaybackMuteIndicator",
         "reportWindowsDynamicLightingAdvisory",
         "setGpuClockTuning",
-        "clearLocalDimming",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -667,7 +661,6 @@ impl StatusRequest {
             Self::SetPlaybackMuteIndicator { .. } => 37,
             Self::ReportWindowsDynamicLightingAdvisory { .. } => 38,
             Self::SetGpuClockTuning { .. } => 39,
-            Self::ClearLocalDimming { .. } => 40,
         }]
     }
 
@@ -698,8 +691,7 @@ impl StatusRequest {
         // The host lighting input (slice L4d): key pulses, session frames and the
         // playback mute indicator.
         const LIGHTING_INPUT: bool = cfg!(feature = "service-lighting-input-v1");
-        const LOCAL_DIMMING: bool = cfg!(feature = "service-local-dimming-clear-v1");
-        const COMPILED: [bool; 41] = [
+        const COMPILED: [bool; 40] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -740,7 +732,6 @@ impl StatusRequest {
             LIGHTING_INPUT,
             LIGHTING_POLICY,
             GPU_CLOCK_TUNING,
-            LOCAL_DIMMING,
         ];
         Self::OPERATIONS
             .iter()
@@ -963,10 +954,6 @@ impl StatusRequest {
                 version,
                 request_id,
                 ..
-            }
-            | Self::ClearLocalDimming {
-                version,
-                request_id,
             }
             | Self::ApplyOneShotLaptopControl {
                 version,
@@ -1207,11 +1194,6 @@ impl StatusRequest {
             return Err(invalid(
                 "signed firmware compatibility override composition is unavailable",
             ));
-        }
-        if matches!(self, Self::ClearLocalDimming { .. })
-            && !cfg!(feature = "service-local-dimming-clear-v1")
-        {
-            return Err(invalid("signed local dimming composition is unavailable"));
         }
         // Managed `IpcMessageCodec`: `GpuClockTuningSettings.IsWellFormed` and
         // `Enum.IsDefined(set.Lifetime)`.

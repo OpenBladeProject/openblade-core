@@ -120,10 +120,6 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // Fan Stop and profile store it extends.
         if (features.Contains("service-firmware-override-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-firmware-override-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("The firmware compatibility override is not admitted for packaging."); }
-        // The local dimming request writes nothing on this model, but no packaging stage has admitted a
-        // Service that answers it. Refuse its feature and its capability marker by name.
-        if (features.Contains("service-local-dimming-clear-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-local-dimming-clear-v1", StringComparer.Ordinal))
-        { throw new InvalidDataException("The local dimming request is not admitted for packaging."); }
         // Fan Stop is served with its guardian unavailable: it stores settings and refuses Stop.
         // No packaging stage has admitted it. Refuse its feature and its capability marker by name,
         // before the profiles it extends (docs/windows-rust-development-service.md).

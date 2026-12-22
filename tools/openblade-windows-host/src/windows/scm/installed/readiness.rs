@@ -1172,7 +1172,6 @@ async fn serve_connection(
                 | StatusRequest::SetFirmwareCompatibilityOverride { .. }
                 | StatusRequest::SetPlaybackMuteIndicator { .. }
                 | StatusRequest::SetGpuClockTuning { .. }
-                | StatusRequest::ClearLocalDimming { .. }
         )
     {
         #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1605,7 +1604,6 @@ fn mutation_budget(request: &StatusRequest) -> Duration {
                 | StatusRequest::SetExternalLightingOverridePolicy { .. }
                 // It writes no keyboard, but it waits for the gate.
                 | StatusRequest::SetGpuClockTuning { .. }
-                | StatusRequest::ClearLocalDimming { .. }
         )
     {
         RECIPE_BUDGET
@@ -1682,8 +1680,6 @@ async fn serve_mutation(
         // Nor does a lighting policy request: managed reads its cached status
         // and its saved preferences, never the device, so each reads the
         // latest publication (`lighting_policy`).
-        // Nor does a local dimming Clear, whose reply on this model depends on
-        // no reading (`local_dimming_mutation`).
         if !matches!(
             request,
             StatusRequest::SetDisplayBrightnessHidUsage { .. }
@@ -1692,7 +1688,6 @@ async fn serve_mutation(
                 | StatusRequest::SetPlaybackMuteIndicator { .. }
                 | StatusRequest::SetKeyboardLightingControlMode { .. }
                 | StatusRequest::ReportWindowsDynamicLightingAdvisory { .. }
-                | StatusRequest::ClearLocalDimming { .. }
         ) {
             timeout_at(deadline, source.snapshot(caller, Instant::now()))
                 .await
