@@ -649,6 +649,10 @@ fn the_last_power_is_the_held_class_while_none_is_read() {
 async fn fatal_admission_evidence_ends_a_pass() {
     for (case, fails) in [("retained", false), ("capture", true), ("read", true)] {
         let rig = observed().await;
+        // The class is retained already, so the read that fails moves nothing
+        // whose publication would meet the evidence too.
+        adapter(&rig, None);
+        round(&rig).await;
         observer(&rig).age_for_tests(INTERVAL, false);
         let before = samples(&rig);
         let publication = {
@@ -691,7 +695,8 @@ async fn fatal_admission_evidence_ends_a_pass() {
 }
 
 /// The class a lifecycle reconciliation applied is not applied again by the
-/// round that classifies it: a preset chosen on the laptop since stands.
+/// round that classifies it: only the round's own samples read the adapter,
+/// which each step of a reconciliation would.
 #[tokio::test]
 async fn a_class_a_lifecycle_cause_applied_is_not_applied_again() {
     let rig = observed().await;
@@ -700,11 +705,12 @@ async fn a_class_a_lifecycle_cause_applied_is_not_applied_again() {
     replug(&rig, USB_C);
     tick(&rig).await;
     assert_eq!(owed(&rig), None);
-    let applied = writes(&rig);
-    rig.port.state.lock().unwrap().selectors = [2; 2];
+    let reads = |rig: &Rig| rig.port.state.lock().unwrap().power_reads as u64;
+    let (read, sampled) = (reads(&rig), samples(&rig));
     round(&rig).await;
     assert_eq!(status(&rig)["activePowerSource"], 2);
-    assert_eq!(writes(&rig), applied);
+    assert!(samples(&rig) > sampled);
+    assert_eq!(reads(&rig) - read, samples(&rig) - sampled);
     rig.stop().await;
 }
 

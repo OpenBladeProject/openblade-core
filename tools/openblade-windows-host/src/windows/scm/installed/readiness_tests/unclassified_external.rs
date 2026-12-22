@@ -614,6 +614,11 @@ async fn status_reads_saved_intent_only_where_fresh_windows_power_agrees() {
     assert_eq!(lifetime(&rig.get().await), 0);
     rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
     assert!(rig.get().await["status"]["performanceOverride"].is_null());
+    // That projection saw the boundary, so AC returning before any step
+    // reads the adapter does not bring the override back.
+    rig.port.state.lock().unwrap().windows_on_battery = None;
+    rig.metadata.store(0, Ordering::Release);
+    assert!(rig.get().await["status"]["performanceOverride"].is_null());
     rig.stop().await;
     // A battery temporary under a stale AC base and under unknown Windows
     // power, then an agreeing AC base.
@@ -1463,8 +1468,35 @@ fn only_a_power_reading_or_a_windows_kind_ends_a_temporary() {
             gpu_clock_tuning: None,
         };
         storage.save(Some(temporary), class).unwrap();
+        let fan = crate::service_status::FanOverride {
+            value: 1,
+            lifetime: 0,
+        };
+        let settings = super::super::thermal_storage::legacy_fan(1);
+        storage.save_fan(Some(fan), Some(settings), class).unwrap();
+        #[cfg(feature = "service-lighting-v1")]
+        storage
+            .save_lighting(
+                Some(&crate::service_status::LightingOverride {
+                    settings: openblade_domain::profile_set::LightingSettings::off(),
+                    lifetime: 0,
+                }),
+                class,
+            )
+            .unwrap();
     };
-    let kept = |class| storage.current_override(class).unwrap().is_some();
+    // Every subsystem's choice stands or ends alike.
+    let kept = |class| {
+        let preset = storage.current_override(class).unwrap().is_some();
+        let fan = storage.current_fan_override(class).unwrap().is_some();
+        assert_eq!(fan, preset, "fan at {class}");
+        #[cfg(feature = "service-lighting-v1")]
+        {
+            let lighting = storage.verified_lighting_override(class).unwrap();
+            assert_eq!(lighting.is_some(), preset, "lighting at {class}");
+        }
+        preset
+    };
     choose(0);
     for other in [1, 2] {
         assert!(!kept(other));
