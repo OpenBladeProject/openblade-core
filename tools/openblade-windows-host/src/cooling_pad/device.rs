@@ -63,10 +63,6 @@ impl<S: Session> Device<S> {
         }
     }
 
-    pub(crate) fn identity(&self) -> &str {
-        &self.identity
-    }
-
     /// False once the session retired itself, for example after a timeout.
     pub(crate) fn usable(&self) -> bool {
         self.session.healthy()
@@ -559,7 +555,7 @@ impl<S: Session> Device<S> {
             refusal.kind,
             Kind::IdentityBlocked | Kind::ConflictBlocked | Kind::ConflictDetectionFailed
         );
-        let unsent = blocked || matches!(refusal.kind, Kind::Disposed | Kind::Poisoned);
+        let unsent = blocked || refusal.kind == Kind::Poisoned;
         if blocked && !revoked {
             // A real controller or identity boundary ends pixel ownership, and
             // another controller may have written since. A closed local

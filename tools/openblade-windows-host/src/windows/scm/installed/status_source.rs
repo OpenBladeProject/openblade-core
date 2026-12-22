@@ -604,6 +604,12 @@ pub(super) fn native_status_source(
                 super::thermal_mutation::new_fan_stop_operation,
             );
         }
+        // A thread that cannot start leaves the pad's operations answered as
+        // unavailable. Nothing is opened before one needs the pad.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if let Ok(pad) = super::cooling_pad::Pad::native(origin.clone(), runtime.mirror_tap()) {
+            runtime.compose_cooling_pad(pad, &mailbox);
+        }
         GuardedStatus {
             inner,
             power_epoch: None,
@@ -917,7 +923,7 @@ fn lighting_input_handle(
     feature = "service-one-shot-laptop-controls-v1",
     feature = "service-firmware-override-v1"
 ))]
-fn publish_next(
+pub(super) fn publish_next(
     publisher: &watch::Sender<Arc<Publication>>,
     mut status: Snapshot,
 ) -> io::Result<Snapshot> {
@@ -1197,6 +1203,14 @@ impl StatusSource for GuardedStatus {
             }
             Ok(())
         }))
+    }
+    #[cfg(feature = "service-cooling-pad-v1")]
+    fn cooling_pad(&mut self) -> Option<super::cooling_pad::Port> {
+        Some(super::cooling_pad::Port {
+            pad: self.mutation.as_ref()?.cooling_pad()?,
+            publisher: self.inner.publisher.clone()?,
+            mailbox: self.mailbox.clone(),
+        })
     }
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     fn release_fan_stop(&mut self) -> Option<super::Reconciling> {
@@ -2152,6 +2166,15 @@ impl StatusSource for GuardedStatus {
             if let Some(runtime) = &self.mutation {
                 runtime.stop_fan_curve();
             }
+            // The cooling pad is handed back on its own thread while the
+            // laptop's cleanup below runs, and its end is awaited after it:
+            // the accessory never takes the laptop's time.
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let pad = self
+                .mutation
+                .as_ref()
+                .and_then(|runtime| runtime.cooling_pad())
+                .map(|pad| pad.begin_stop(deadline));
             // The observer is told to stop here and awaited last
             // (`retire_observer`). It holds no device handle or gate, so the
             // cleanup below does not depend on it, and an OS call stalled in
@@ -2257,6 +2280,13 @@ impl StatusSource for GuardedStatus {
                     if result.is_ok() {
                         result = hyperboost;
                     }
+                }
+            }
+            #[cfg(feature = "service-cooling-pad-v1")]
+            if let Some(pad) = pad {
+                let drained = pad.finish().await;
+                if result.is_ok() {
+                    result = drained;
                 }
             }
             #[cfg(feature = "service-mailbox-observation-v1")]

@@ -28,7 +28,6 @@ pub(crate) enum Kind {
     ConflictDetectionFailed,
     Canceled,
     Poisoned,
-    Disposed,
     Timeout,
     NativeIoFailure,
     ProtocolFailure,

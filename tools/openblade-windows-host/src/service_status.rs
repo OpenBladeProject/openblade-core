@@ -29,6 +29,9 @@ pub(crate) use one_shot::MICROPHONE_MUTE_INDICATOR;
 pub(crate) use one_shot::OneShotLaptopControl;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(crate) use one_shot::OneShotStatus;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "service_status/cooling_pad.rs"]
+pub(crate) mod cooling_pad;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "service_status/fan_stop.rs"]
 pub(crate) mod fan_stop;
@@ -425,6 +428,38 @@ pub(crate) enum StatusRequest {
         model_number: String,
         advisory: i32,
     },
+    /// Managed `SetCoolingPadSettingsRequest`. The codec requires well-formed
+    /// settings (`cooling_pad::decode_settings`).
+    SetCoolingPadSettings {
+        version: i32,
+        request_id: String,
+        #[serde(deserialize_with = "object")]
+        settings: Value,
+    },
+    /// Managed `SetCoolingPadDemandLeaseRequest`.
+    SetCoolingPadDemandLease {
+        version: i32,
+        request_id: String,
+        lease_id: String,
+        rpm: i32,
+        duration_seconds: i32,
+    },
+    /// Managed `RemoveCoolingPadDemandLeaseRequest`.
+    RemoveCoolingPadDemandLease {
+        version: i32,
+        request_id: String,
+        lease_id: String,
+    },
+    /// Managed `ReadCoolingPadStatusRequest`.
+    ReadCoolingPadStatus {
+        version: i32,
+        request_id: String,
+    },
+    /// Managed `ReleaseCoolingPadControlRequest`.
+    ReleaseCoolingPadControl {
+        version: i32,
+        request_id: String,
+    },
     ObserveState {
         include_live_readings: bool,
         #[serde(default = "all_live_readings")]
@@ -575,7 +610,7 @@ impl StatusRequest {
     /// The discriminator of every variant. `operation` maps each variant to
     /// its entry, so a new variant cannot be added without listing it here.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) const OPERATIONS: [&'static str; 40] = [
+    pub(crate) const OPERATIONS: [&'static str; 45] = [
         "setBatteryPolicy",
         "setBatteryProtection",
         "setFullChargeOverride",
@@ -616,6 +651,11 @@ impl StatusRequest {
         "setPlaybackMuteIndicator",
         "reportWindowsDynamicLightingAdvisory",
         "setGpuClockTuning",
+        "setCoolingPadSettings",
+        "setCoolingPadDemandLease",
+        "removeCoolingPadDemandLease",
+        "readCoolingPadStatus",
+        "releaseCoolingPadControl",
     ];
 
     #[cfg(all(test, feature = "installed-service-candidate"))]
@@ -661,6 +701,11 @@ impl StatusRequest {
             Self::SetPlaybackMuteIndicator { .. } => 37,
             Self::ReportWindowsDynamicLightingAdvisory { .. } => 38,
             Self::SetGpuClockTuning { .. } => 39,
+            Self::SetCoolingPadSettings { .. } => 40,
+            Self::SetCoolingPadDemandLease { .. } => 41,
+            Self::RemoveCoolingPadDemandLease { .. } => 42,
+            Self::ReadCoolingPadStatus { .. } => 43,
+            Self::ReleaseCoolingPadControl { .. } => 44,
         }]
     }
 
@@ -691,7 +736,8 @@ impl StatusRequest {
         // The host lighting input (slice L4d): key pulses, session frames and the
         // playback mute indicator.
         const LIGHTING_INPUT: bool = cfg!(feature = "service-lighting-input-v1");
-        const COMPILED: [bool; 40] = [
+        const COOLING_PAD: bool = cfg!(feature = "service-cooling-pad-v1");
+        const COMPILED: [bool; 45] = [
             BATTERY,
             BATTERY,
             BATTERY,
@@ -732,6 +778,11 @@ impl StatusRequest {
             LIGHTING_INPUT,
             LIGHTING_POLICY,
             GPU_CLOCK_TUNING,
+            COOLING_PAD,
+            COOLING_PAD,
+            COOLING_PAD,
+            COOLING_PAD,
+            COOLING_PAD,
         ];
         Self::OPERATIONS
             .iter()
@@ -1004,6 +1055,21 @@ impl StatusRequest {
                 version,
                 request_id,
                 ..
+            }
+            | Self::SetCoolingPadSettings {
+                version,
+                request_id,
+                ..
+            }
+            | Self::SetCoolingPadDemandLease {
+                version,
+                request_id,
+                ..
+            }
+            | Self::RemoveCoolingPadDemandLease {
+                version,
+                request_id,
+                ..
             } => (*version, request_id),
             Self::ExportDiagnostics {
                 version,
@@ -1035,6 +1101,14 @@ impl StatusRequest {
                 request_id,
             }
             | Self::ShutdownOpenBlade {
+                version,
+                request_id,
+            }
+            | Self::ReadCoolingPadStatus {
+                version,
+                request_id,
+            }
+            | Self::ReleaseCoolingPadControl {
                 version,
                 request_id,
             }
@@ -1233,6 +1307,19 @@ impl StatusRequest {
             if DisplayBrightnessHidUsage::from_wire(*usage).is_none() {
                 return Err(invalid("display-brightness HID usage is undefined"));
             }
+        }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        self.validate_cooling_pad()?;
+        #[cfg(not(feature = "service-cooling-pad-v1"))]
+        if matches!(
+            self,
+            Self::SetCoolingPadSettings { .. }
+                | Self::SetCoolingPadDemandLease { .. }
+                | Self::RemoveCoolingPadDemandLease { .. }
+                | Self::ReadCoolingPadStatus { .. }
+                | Self::ReleaseCoolingPadControl { .. }
+        ) {
+            return Err(invalid("signed cooling pad composition is unavailable"));
         }
         if matches!(self, Self::ShutdownOpenBlade { .. })
             && !cfg!(feature = "service-lifecycle-shutdown-v1")
@@ -1669,6 +1756,10 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_owned: bool,
+    // The cooling pad profile of the user this status is bound to.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    #[serde(skip)]
+    cooling_pad_profile: Option<cooling_pad::PadProfile>,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -1865,6 +1956,8 @@ impl Snapshot {
             hyperboost_journal_blocked: false,
             write_pending: false,
             hyperboost_owned: false,
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad_profile: None,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -2913,6 +3006,10 @@ impl Snapshot {
         // The saved policy is the user's, as managed reports it only to the
         // active client.
         result.feature_fields.remove("thermalConvergence");
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            result.cooling_pad_profile = None;
+        }
         #[cfg(feature = "service-firmware-override-v1")]
         result.set_allow_untested_firmware(false);
         #[cfg(feature = "service-fan-stop-v1")]
@@ -3183,6 +3280,10 @@ impl Snapshot {
         }
         #[cfg(feature = "service-fan-stop-v1")]
         result.carry_fan_stop_automation(self);
+        #[cfg(feature = "service-cooling-pad-v1")]
+        {
+            result.cooling_pad_profile = self.cooling_pad_profile.clone();
+        }
         // The custom destination travels with the performance member.
         for member in ["fanControl", "customPerformance"] {
             if let Some(v) = self.desired_state.feature_fields.get(member) {

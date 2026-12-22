@@ -1,0 +1,581 @@
+//! The installed composition over the model pad (`cooling_pad::pad_model`) on
+//! its real thread, with Windows scripted. No console, power, process or HID
+//! supplier is reached, except that `client` reads this test's own process.
+use super::super::status_source::StatusOrigin;
+use super::*;
+use crate::{
+    cooling_pad::{
+        documents::status_value,
+        pad_model::{Disk, Handle, OTHER, USER},
+        runtime::Outcome,
+    },
+    service_status::{
+        Snapshot,
+        thermal_convergence::{DISCLOSURE_NOT_REQUIRED, MAINTAIN, ThermalConvergence},
+    },
+};
+use openblade_domain::{cooling_pad::Settings, profile_set::PowerSource};
+use serde_json::{Value, json};
+use std::sync::Mutex as StdMutex;
+
+const SESSION: u32 = 7;
+const PID: u32 = 42;
+
+pub(in super::super) struct Script {
+    pub(in super::super) trusted: bool,
+    pub(in super::super) owns_stop: bool,
+    pub(in super::super) low_power: Option<Transition>,
+    pub(in super::super) user: Option<User>,
+    pub(in super::super) power: Option<u64>,
+    pub(in super::super) battery: Option<bool>,
+    pub(in super::super) client: Option<(u64, Arc<AtomicBool>)>,
+}
+
+/// A scripted Windows and origin.
+#[derive(Clone)]
+pub(in super::super) struct World(Arc<StdMutex<Script>>);
+
+fn transition(generation: u64) -> Option<Transition> {
+    Some(Transition {
+        generation,
+        timestamp: 0,
+    })
+}
+
+impl World {
+    pub(in super::super) fn new(sid: &str, session: u32) -> Self {
+        Self(Arc::new(StdMutex::new(Script {
+            trusted: true,
+            owns_stop: false,
+            low_power: transition(0),
+            user: Some((sid.to_owned(), session)),
+            power: Some(1),
+            battery: Some(false),
+            client: Some((9, Arc::new(AtomicBool::new(true)))),
+        })))
+    }
+
+    pub(in super::super) fn script(&self) -> std::sync::MutexGuard<'_, Script> {
+        self.0.lock().unwrap()
+    }
+}
+
+impl Host for World {
+    fn trusted(&self, stopping: bool) -> bool {
+        let script = self.script();
+        if stopping {
+            script.owns_stop
+        } else {
+            script.trusted
+        }
+    }
+    fn low_power(&self) -> Option<Transition> {
+        self.script().low_power
+    }
+    fn console_user(&self) -> Option<User> {
+        self.script().user.clone()
+    }
+    fn power_generation(&self) -> Option<u64> {
+        self.script().power
+    }
+    fn on_battery(&self) -> Option<bool> {
+        self.script().battery
+    }
+    fn client(&self, pid: u32) -> Option<Client> {
+        let (started, live) = self.script().client.clone().filter(|_| pid == PID)?;
+        Some(Client {
+            started,
+            alive: Arc::new(move || live.load(SeqCst)),
+        })
+    }
+}
+
+/// A pad composed over the model pad, with its state files in memory.
+pub(in super::super) fn composed(world: &World, pad: &Handle, disk: &Disk, mirror: Tap) -> Pad {
+    let (pad, disk) = (pad.clone(), disk.clone());
+    Pad::new(
+        Arc::new(world.clone()),
+        move || pad,
+        move || Store::new(Box::new(disk)),
+        mirror,
+    )
+    .unwrap()
+}
+
+struct NoOrigin;
+
+impl StatusOrigin for NoOrigin {
+    fn verify(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn revoke(&self) {}
+    fn confirm_metadata_drain(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn confirm_transport_drain(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// The active status of `sid`: Maintain with its disclosure seen, on plugged
+/// in power whose profile names `settings`.
+fn status(sid: &str, settings: Option<Settings>) -> Snapshot {
+    let convergence = ThermalConvergence {
+        policy: MAINTAIN,
+        disclosure: DISCLOSURE_NOT_REQUIRED,
+        state: 0,
+        affected_components: Vec::new(),
+        reason: 0,
+        explicit_reapply_required: false,
+    };
+    Snapshot::observed_read_only(1, 0, false, false, vec![], None, String::new())
+        .bind_private_user(sid)
+        .with_thermal_convergence(Some(convergence))
+        .with_cooling_pad_profile(Some((PowerSource::PluggedIn, settings)))
+}
+
+struct Bench {
+    world: World,
+    pad: Handle,
+    disk: Disk,
+    port: Port,
+}
+
+impl Bench {
+    fn new() -> Self {
+        Self::over(Handle::default(), Disk::default())
+    }
+
+    fn over(pad: Handle, disk: Disk) -> Self {
+        let world = World::new(USER, SESSION);
+        let (publisher, _) = watch::channel(publication(status(USER, None)));
+        let mailbox =
+            MailboxSource::compose(Arc::new(NoOrigin), || Err(io::ErrorKind::Other.into()))
+                .unwrap();
+        let composed = composed(&world, &pad, &disk, Tap::default());
+        mailbox.publish_cooling_pad(composed.shared());
+        Self {
+            port: Port {
+                pad: Rc::new(composed),
+                publisher,
+                mailbox,
+            },
+            world,
+            pad,
+            disk,
+        }
+    }
+
+    fn show(&self, status: Snapshot) {
+        self.port.publisher.send_replace(publication(status));
+    }
+
+    async fn ask(&self, request: Value) -> Reply {
+        self.ask_as(request, USER, PID).await
+    }
+
+    async fn ask_as(&self, mut request: Value, sid: &str, pid: u32) -> Reply {
+        request["version"] = json!(crate::service_status::PROTOCOL_VERSION);
+        request["requestId"] = json!("11111111-2222-3333-4444-555555555555");
+        let request = serde_json::from_value(request).unwrap();
+        let user = (sid.to_owned(), SESSION);
+        self.port.answer(&request, &user, Some(pid)).await
+    }
+
+    async fn apply(&self, rpm: i32) {
+        let reply = self.ask(settings_request(rpm)).await;
+        assert_eq!(reply.outcome, Outcome::Applied, "{}", reply.message);
+    }
+
+    fn pad_status(&self) -> Status {
+        self.port.pad.shared.status()
+    }
+
+    /// Runs the loop until `done`.
+    async fn run_until(&self, done: impl Fn(&Self) -> bool) {
+        self.run(async {
+            while !done(self) {
+                sleep(Duration::from_millis(2)).await;
+            }
+        })
+        .await;
+    }
+
+    async fn run_for(&self, time: Duration) {
+        self.run(sleep(time)).await;
+    }
+
+    async fn run(&self, until: impl Future<Output = ()>) {
+        // The loop takes its readings once; a stopped run hands them on.
+        let port = self.port.clone();
+        tokio::select! {
+            result = port.ticks() => panic!("the loop ended: {result:?}"),
+            waited = tokio::time::timeout(Duration::from_secs(10), until) => waited.unwrap(),
+        }
+    }
+}
+
+fn publication(active: Snapshot) -> Arc<Publication> {
+    Arc::new(Publication {
+        inactive: active.inactive_mutation(),
+        active,
+    })
+}
+
+fn fixed(rpm: i32) -> Settings {
+    Settings {
+        fan_mode: openblade_domain::cooling_pad::FanMode::Fixed,
+        fixed_rpm: rpm,
+        ..Settings::default()
+    }
+}
+
+fn settings_request(rpm: i32) -> Value {
+    json!({
+        "operation": "setCoolingPadSettings",
+        "settings": crate::service_status::cooling_pad::SettingsDocument::from(&fixed(rpm)),
+    })
+}
+
+fn release_request() -> Value {
+    json!({"operation": "releaseCoolingPadControl"})
+}
+
+fn lease_request(rpm: i32) -> Value {
+    json!({
+        "operation": "setCoolingPadDemandLease",
+        "leaseId": "AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEEEE",
+        "rpm": rpm,
+        "durationSeconds": 10,
+    })
+}
+
+/// The speed of the last fan write, in RPM.
+fn speed(pad: &Handle) -> i32 {
+    i32::from(pad.pad().fans[1][1]) * 50
+}
+
+type Change = fn(&mut Script);
+
+#[test]
+fn every_admission_condition_closes_the_write_alone() {
+    let user = (USER.to_owned(), SESSION);
+    let gate = |world: &World| {
+        Arc::new(Gate {
+            host: Arc::new(world.clone()),
+            battery: AtomicBool::new(false),
+        })
+    };
+    // What changed, and whether control itself continues.
+    let changes: [(Change, bool); 10] = [
+        (|script| script.trusted = false, false),
+        (|script| script.low_power = None, false),
+        (|script| script.low_power = transition(1), false),
+        (|script| script.user = None, false),
+        (|script| script.user = Some((OTHER.into(), SESSION)), false),
+        (|script| script.user = Some((USER.into(), 8)), false),
+        (|script| script.power = Some(2), true),
+        (|script| script.power = None, true),
+        (|script| script.battery = Some(true), true),
+        (|script| script.battery = None, true),
+    ];
+    for (index, (change, continued)) in changes.into_iter().enumerate() {
+        let world = World::new(USER, SESSION);
+        let gate = gate(&world);
+        let (writes, continues) = (gate.writes(&user), gate.continues(&user));
+        assert!(writes() && continues());
+        change(&mut world.script());
+        assert!(!writes(), "{index}");
+        assert_eq!(continues(), continued, "{index}");
+    }
+    // A write asked while the power generation cannot be read is refused.
+    let world = World::new(USER, SESSION);
+    world.script().power = None;
+    assert!(!gate(&world).writes(&user)());
+    // The published source decides which kind is expected.
+    let world = World::new(USER, SESSION);
+    world.script().battery = Some(true);
+    let gate = gate(&world);
+    gate.battery.store(true, SeqCst);
+    assert!(gate.writes(&user)());
+}
+
+#[test]
+fn a_handback_belongs_to_its_exact_suspend_or_to_stop() {
+    let user = (USER.to_owned(), SESSION);
+    let world = World::new(USER, SESSION);
+    let gate = Arc::new(Gate {
+        host: Arc::new(world.clone()),
+        battery: AtomicBool::new(false),
+    });
+    let suspend = gate.hands_back(&user, Some(3));
+    let stop = gate.hands_back(&user, None);
+    for (generation, admitted) in [(1, false), (2, false), (3, true), (4, false), (5, false)] {
+        world.script().low_power = transition(generation);
+        assert_eq!(suspend(), admitted, "{generation}");
+    }
+    world.script().low_power = None;
+    assert!(!suspend());
+    // Stop's cleanup is admitted also in low power, and only while owned.
+    assert!(!stop());
+    world.script().owns_stop = true;
+    assert!(stop());
+    world.script().trusted = false;
+    world.script().low_power = transition(3);
+    assert!(!suspend() && stop());
+    let changes: [Change; 3] = [
+        |script| script.user = Some((OTHER.into(), SESSION)),
+        |script| script.power = Some(2),
+        |script| script.battery = Some(true),
+    ];
+    for change in changes {
+        let world = World::new(USER, SESSION);
+        world.script().owns_stop = true;
+        let gate = Arc::new(Gate {
+            host: Arc::new(world.clone()),
+            battery: AtomicBool::new(false),
+        });
+        let stop = gate.hands_back(&user, None);
+        assert!(stop());
+        change(&mut world.script());
+        assert!(!stop());
+    }
+}
+
+#[tokio::test]
+async fn the_five_operations_reach_the_pad_and_the_status() {
+    let bench = Bench::new();
+    let read = bench
+        .ask(json!({"operation": "readCoolingPadStatus"}))
+        .await;
+    assert_ne!(read.outcome, Outcome::Failed, "{}", read.message);
+    assert!(bench.pad.pad().writes.is_empty());
+    bench.apply(900).await;
+    assert_eq!(speed(&bench.pad), 900);
+    bench.port.publish(&mut None).unwrap();
+    let published = serde_json::to_value(&bench.port.publisher.borrow().active).unwrap();
+    assert_eq!(published["coolingPad"], status_value(&bench.pad_status()));
+    assert_eq!(published["coolingPad"]["active"], true);
+    assert_eq!(published["revision"], 2);
+    let reply = bench.ask(release_request()).await;
+    assert_eq!(reply.outcome, Outcome::Applied, "{}", reply.message);
+    assert!(bench.disk.ownership().is_none());
+    // App cooling requests need the user's permission first.
+    let lease = bench.ask(lease_request(1500)).await;
+    assert_eq!(lease.outcome, Outcome::Blocked, "{}", lease.message);
+    let mut allowed = settings_request(900);
+    allowed["settings"]["allowDemandApi"] = json!(true);
+    let reply = bench.ask(allowed).await;
+    assert_eq!(reply.outcome, Outcome::Applied, "{}", reply.message);
+    let lease = bench.ask(lease_request(1500)).await;
+    assert_ne!(lease.outcome, Outcome::Blocked, "{}", lease.message);
+    bench
+        .run_until(|bench| bench.pad_status().confirmed_target_rpm == Some(1500))
+        .await;
+    let remove = json!({
+        "operation": "removeCoolingPadDemandLease",
+        "leaseId": "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee",
+    });
+    let other = bench.ask_as(remove.clone(), USER, 43).await;
+    assert_eq!(other.message, NO_CLIENT);
+    let removed = bench.ask(remove).await;
+    assert_ne!(removed.outcome, Outcome::Blocked, "{}", removed.message);
+    bench
+        .run_until(|bench| bench.pad_status().confirmed_target_rpm == Some(900))
+        .await;
+}
+
+#[tokio::test]
+async fn a_lease_ends_with_its_client() {
+    let bench = Bench::new();
+    let live = bench.world.script().client.clone().unwrap().1;
+    let mut allowed = settings_request(900);
+    allowed["settings"]["allowDemandApi"] = json!(true);
+    bench.ask(allowed).await;
+    bench.ask(lease_request(1500)).await;
+    bench
+        .run_until(|bench| bench.pad_status().confirmed_target_rpm == Some(1500))
+        .await;
+    live.store(false, SeqCst);
+    bench
+        .run_until(|bench| bench.pad_status().confirmed_target_rpm == Some(900))
+        .await;
+    // A client whose process cannot be read gets no lease.
+    bench.world.script().client = None;
+    let reply = bench.ask(lease_request(1500)).await;
+    assert_eq!(
+        (reply.outcome, &*reply.message),
+        (Outcome::Blocked, NO_CLIENT)
+    );
+}
+
+#[tokio::test]
+async fn the_loop_follows_the_profile_of_the_user_it_serves() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    // Another user's status, or one without the user's choices, decides
+    // nothing for this one.
+    bench.show(status(OTHER, Some(fixed(1200))));
+    bench.run_for(Duration::from_millis(200)).await;
+    assert_eq!(speed(&bench.pad), 900);
+    bench.show(status(USER, Some(fixed(1200))));
+    bench.run_until(|bench| speed(&bench.pad) == 1200).await;
+    // The profile without settings uses the page's own again.
+    bench.show(status(USER, None));
+    bench.run_until(|bench| speed(&bench.pad) == 900).await;
+}
+
+#[tokio::test]
+async fn a_start_applies_the_saved_settings() {
+    let first = Bench::new();
+    first.apply(900).await;
+    first.world.script().owns_stop = true;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let port = first.port.clone();
+    port.pad.begin_stop(deadline).finish().await.unwrap();
+    assert!(first.disk.ownership().is_none());
+    first.pad.pad().fans[1] = [1, 30];
+    let second = Bench::over(first.pad.clone(), first.disk.clone());
+    second.run_until(|bench| speed(&bench.pad) == 900).await;
+    assert!(second.pad_status().active);
+}
+
+#[tokio::test]
+async fn another_console_user_gets_the_pad_restored_first() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    bench.run_for(Duration::from_millis(60)).await;
+    let before = bench.pad.pad().configuration();
+    // Nobody at the console changes nothing.
+    bench.world.script().user = None;
+    bench.run_for(Duration::from_millis(600)).await;
+    assert_eq!(bench.pad.pad().configuration(), before);
+    assert!(bench.disk.ownership().is_some());
+    bench.world.script().user = Some((OTHER.into(), SESSION));
+    bench
+        .run_until(|bench| bench.disk.ownership().is_none())
+        .await;
+    bench.run_for(Duration::from_millis(100)).await;
+    assert!(!bench.pad_status().active);
+    assert_eq!(bench.pad_status().requested, Settings::default());
+    let writes = bench.pad.pad().writes.len();
+    bench.run_for(Duration::from_millis(150)).await;
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+}
+
+#[tokio::test]
+async fn a_suspend_hands_the_pad_back_and_a_resume_starts_it_again() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let end = || Instant::now() + Duration::from_secs(1);
+    bench.world.script().low_power = transition(1);
+    // A preparation of another generation writes nothing.
+    let writes = bench.pad.pad().writes.len();
+    bench.port.pad.prepare_suspend(3, end()).await;
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+    assert!(bench.disk.ownership().is_some());
+    bench.port.pad.prepare_suspend(1, end()).await;
+    assert!(bench.disk.ownership().is_none());
+    assert!(!bench.pad_status().active);
+    // The loop writes nothing before Windows is awake.
+    let writes = bench.pad.pad().writes.len();
+    bench.run_for(Duration::from_millis(200)).await;
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+    bench.world.script().low_power = transition(2);
+    bench.run_until(|bench| bench.pad_status().active).await;
+    assert_eq!(speed(&bench.pad), 900);
+}
+
+#[tokio::test]
+async fn a_suspend_the_loop_never_saw_still_restarts_control() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    bench.run_for(Duration::from_millis(60)).await;
+    let before = bench.pad.pad().writes.len();
+    // Suspended and resumed between two ticks.
+    bench.world.script().low_power = transition(2);
+    bench
+        .run_until(|bench| bench.pad.pad().writes.len() > before && bench.pad_status().active)
+        .await;
+    // One restart for that suspend.
+    let after = bench.pad.pad().writes.len();
+    bench.run_for(Duration::from_millis(200)).await;
+    assert_eq!(bench.pad.pad().writes.len(), after);
+}
+
+#[tokio::test]
+async fn stop_reports_a_pad_thread_that_does_not_end() {
+    let bench = Bench::new();
+    bench.world.script().owns_stop = true;
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (entered, entries) = std::sync::mpsc::channel();
+    bench.pad.pad().hook = Some(Box::new(move |_| {
+        let _ = entered.send(());
+        let _ = held.recv();
+    }));
+    let request = Operation::Read {
+        user: USER.to_owned(),
+    };
+    let read = bench.port.pad.submit(request, Cancel::default());
+    entries.recv().unwrap();
+    let deadline = Instant::now() + Duration::from_millis(50);
+    let stopping = bench.port.pad.clone().begin_stop(deadline);
+    let error = stopping.finish().await.unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    drop(release);
+    assert!(read.reply().await.is_ok());
+}
+
+#[tokio::test]
+async fn a_curve_without_a_temperature_worker_keeps_its_speed() {
+    let bench = Bench::new();
+    let gate = bench.port.pad.gate.clone();
+    let (requests, readings) = mpsc::channel(1);
+    let world = bench.world.clone();
+    // Low power ends the wait at once: the handback needs the thread.
+    let asked = std::thread::spawn(move || {
+        let mut source = temperature_source(gate, requests);
+        let started = std::time::Instant::now();
+        let first = source(true, true, &Cancel::default());
+        (first, started.elapsed())
+    });
+    world.script().low_power = transition(1);
+    let (reading, waited) = asked.join().unwrap();
+    assert_eq!(reading, Temperatures::default());
+    assert!(waited < SAMPLE_BUDGET);
+    drop(readings);
+}
+
+#[tokio::test]
+async fn the_loop_answers_the_pads_thread() {
+    let bench = Bench::new();
+    let (requests, readings) = mpsc::channel(1);
+    let (reply, answer) = sync_channel(1);
+    requests
+        .try_send(Reading {
+            cpu: true,
+            gpu: false,
+            until: Instant::now() + Duration::from_millis(50),
+            reply,
+        })
+        .unwrap();
+    drop(requests);
+    // Without a laptop reader there is no sample, which is no reading.
+    bench.port.read_temperatures(readings).await;
+    assert_eq!(answer.try_recv(), Ok(Temperatures::default()));
+}
+
+#[test]
+fn a_client_is_its_running_process() {
+    let own = host::client(std::process::id()).unwrap();
+    assert!(own.started > 0);
+    assert!((own.alive)());
+    assert!(host::client(0).is_none());
+}
+
+#[test]
+fn a_lease_id_is_the_same_in_either_case() {
+    let id = lease("AAAAAAAA-BBBB-CCCC-DDDD-EEEEEEEEEE0F").unwrap();
+    assert_eq!(lease("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeee0f"), Some(id));
+    assert_eq!(id[15], 0x0F);
+}

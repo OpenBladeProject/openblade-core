@@ -762,6 +762,11 @@ pub(super) struct Runtime {
     // The low-power preparation's last suspend generation (`low_power`).
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     low_power_prepared: Rc<low_power::Prepared>,
+    // The cooling pad (`cooling_pad::Pad`), a separate accessory: Stop and
+    // the low-power preparation hand it back beside the laptop. Unset serves
+    // no pad.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    cooling_pad: Rc<std::cell::OnceCell<Rc<super::cooling_pad::Pad>>>,
     // Confirmed thermal drift, shared with the reader that observes it
     // (`thermal_drift`).
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1155,6 +1160,8 @@ impl Runtime {
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             low_power_prepared: Rc::default(),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1566,6 +1573,8 @@ impl Runtime {
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             low_power_prepared: Rc::new(low_power_prepared),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1663,6 +1672,20 @@ impl Runtime {
             message: "Application context stored; automatic native reconciliation is not enabled."
                 .into(),
         }
+    }
+    /// Serves `pad` and publishes its status in every projection.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn compose_cooling_pad(
+        &self,
+        pad: super::cooling_pad::Pad,
+        mailbox: &MailboxSource,
+    ) {
+        mailbox.publish_cooling_pad(pad.shared());
+        let _ = self.cooling_pad.set(Rc::new(pad));
+    }
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn cooling_pad(&self) -> Option<Rc<super::cooling_pad::Pad>> {
+        self.cooling_pad.get().cloned()
     }
     /// The foreground application `sid` reported in `session` while its
     /// lease holds, and none otherwise.
@@ -1843,6 +1866,11 @@ impl Runtime {
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let projected = projected.with_cooling_pad_profile(super::cooling_pad::profile(
+            &store.profile_layer(&self.foreground(sid, session))?,
+            convergence_power(query, fresh, store)?,
+        )?);
         let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }

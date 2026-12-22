@@ -58,13 +58,13 @@ fn wait(until: impl Fn() -> bool) {
     }
 }
 
-/// Holds the thread inside the first set until the sender is dropped.
+/// Holds the thread inside its first fan write until the sender is dropped.
 fn hold(pad: &Handle) -> (channel::Sender<()>, channel::Receiver<()>) {
     let (release, held) = channel::channel::<()>();
     let (entered, entries) = channel::channel();
     let mut first = true;
-    pad.pad().hook = Some(Box::new(move |_| {
-        if std::mem::take(&mut first) {
+    pad.pad().hook = Some(Box::new(move |code| {
+        if code == (0x0D, 0x10) && std::mem::take(&mut first) {
             entered.send(()).unwrap();
             let _ = held.recv();
         }
@@ -103,25 +103,42 @@ fn operations_run_in_the_order_they_were_queued() {
 }
 
 #[test]
-fn a_dropped_caller_cancels_and_a_submitted_write_stays_paused() {
+fn stop_can_restore_after_an_operation_whose_caller_has_gone() {
     let pad = Handle::default();
     let worker = worker(&pad);
-    let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let (release, held) = channel::channel::<()>();
-    let sent = entered.clone();
-    pad.pad().hook = Some(Box::new(move |code| {
-        if code == (0x0D, 0x10) {
-            sent.store(true, std::sync::atomic::Ordering::SeqCst);
-            let _ = held.recv();
-        }
-    }));
+    let (release, entered) = hold(&pad);
     let pending = worker.submit(apply(900), Cancel::default());
-    wait(|| entered.load(std::sync::atomic::Ordering::SeqCst));
+    entered.recv().unwrap();
+    // Stop: the connection has gone, control ends, and the handback follows
+    // the write in progress.
     drop(pending);
+    worker.shared().revoke_until_next_start();
+    let handback = Operation::Release {
+        user: None,
+        admission: yes(),
+    };
+    let handback = worker.submit(handback, Cancel::default());
     drop(release);
-    wait(|| worker.shared().status().writes_paused);
-    assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
-    // The thread serves the next operation.
+    let reply = block_on(handback.reply()).unwrap().unwrap();
+    assert_eq!(reply.outcome, super::super::runtime::Outcome::Applied);
+    assert!(!worker.shared().retains_ownership());
+    // The fan record that ran before and its speed, after the 900 RPM.
+    assert_eq!(pad.pad().writes, [(0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x01)]);
+}
+
+#[test]
+fn a_canceled_write_stays_paused_until_a_read() {
+    let pad = Handle::default();
+    let worker = worker(&pad);
+    let (release, entered) = hold(&pad);
+    let cancel = Cancel::default();
+    let pending = worker.submit(apply(900), cancel.clone());
+    entered.recv().unwrap();
+    cancel.request();
+    drop(release);
+    let reply = block_on(pending.reply()).unwrap().unwrap();
+    assert_eq!(reply.outcome, super::super::runtime::Outcome::Failed);
+    assert!(worker.shared().status().writes_paused);
     let user = USER.to_owned();
     let read = worker.submit(Operation::Read { user }, Cancel::default());
     assert!(block_on(read.reply()).unwrap().is_some());

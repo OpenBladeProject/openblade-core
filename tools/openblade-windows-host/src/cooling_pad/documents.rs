@@ -5,17 +5,19 @@
 //!
 //! Managed's reader also takes member names in any case. It never writes one,
 //! so such a record is refused here and stays on disk for managed.
-use super::Fault;
-use openblade_domain::cooling_pad::{
-    self as pad, AutoProfile, CurvePoint, FanMode, LightingMode, Settings, TemperatureSource,
-    WaveDirection,
+use super::{
+    Fault,
+    runtime::{SOURCE, Status},
 };
+use crate::service_status::cooling_pad::{ColorDocument, SettingsDocument, objects};
+use openblade_domain::cooling_pad::{self as pad, FanMode, LightingMode, Settings};
 use openblade_protocol::cooling_pad::{
     CUSTOM_EFFECT, Color, DeviceMode, FanConfiguration, FanOwner, FanPreset, LightingConfiguration,
     LightingProfile, MAXIMUM_CONFIGURED_RPM,
 };
-use openblade_windows_host::json_object::{self, Object, nullable_object, object};
+use openblade_windows_host::json_object::{self, nullable_object, object};
 use serde::{Deserialize, Serialize};
+use serde_json::{Value, json};
 
 /// `CoolingPadDeviceSnapshot`: one confirmed configuration read. The target
 /// is a request or the ramping speed, never a tachometer reading.
@@ -44,129 +46,6 @@ pub(crate) struct Ownership {
     pub(crate) baseline: DeviceSnapshot,
     pub(crate) fan_changed: bool,
     pub(crate) lighting_changed: bool,
-}
-
-#[derive(Clone, Copy, Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct ColorDocument {
-    r: u8,
-    g: u8,
-    b: u8,
-}
-
-impl From<Color> for ColorDocument {
-    fn from([r, g, b]: Color) -> Self {
-        Self { r, g, b }
-    }
-}
-
-impl From<ColorDocument> for Color {
-    fn from(color: ColorDocument) -> Self {
-        [color.r, color.g, color.b]
-    }
-}
-
-#[derive(Default, Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-struct PointDocument {
-    temperature_celsius: i32,
-    rpm: i32,
-}
-
-/// `CoolingPadSettings`.
-#[derive(Deserialize, Serialize)]
-#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct SettingsDocument {
-    fan_mode: i32,
-    fixed_rpm: i32,
-    allow_demand_api: bool,
-    temperature_source: i32,
-    auto_profile: i32,
-    #[serde(deserialize_with = "objects")]
-    cpu_curve: Vec<PointDocument>,
-    #[serde(deserialize_with = "objects")]
-    gpu_curve: Vec<PointDocument>,
-    lighting_mode: i32,
-    brightness_percent: i32,
-    #[serde(deserialize_with = "object")]
-    color: ColorDocument,
-    #[serde(deserialize_with = "nullable_object")]
-    secondary_color: Option<ColorDocument>,
-    wave_direction: i32,
-}
-
-/// A list whose every item is a JSON object.
-fn objects<'de, D, T>(source: D) -> Result<Vec<T>, D::Error>
-where
-    D: serde::Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    let items = Vec::<Object<T>>::deserialize(source)?;
-    Ok(items.into_iter().map(|Object(item)| item).collect())
-}
-
-impl Default for SettingsDocument {
-    fn default() -> Self {
-        Self::from(&Settings::default())
-    }
-}
-
-impl From<&Settings> for SettingsDocument {
-    fn from(settings: &Settings) -> Self {
-        let curve = |points: &[CurvePoint]| {
-            points
-                .iter()
-                .map(|point| PointDocument {
-                    temperature_celsius: point.temperature_celsius,
-                    rpm: point.rpm,
-                })
-                .collect()
-        };
-        Self {
-            fan_mode: settings.fan_mode.wire(),
-            fixed_rpm: settings.fixed_rpm,
-            allow_demand_api: settings.allow_demand_api,
-            temperature_source: settings.temperature_source.wire(),
-            auto_profile: settings.auto_profile.wire(),
-            cpu_curve: curve(&settings.cpu_curve),
-            gpu_curve: curve(&settings.gpu_curve),
-            lighting_mode: settings.lighting_mode.wire(),
-            brightness_percent: settings.brightness_percent,
-            color: settings.color.into(),
-            secondary_color: settings.secondary_color.map(Into::into),
-            wave_direction: settings.wave_direction.wire(),
-        }
-    }
-}
-
-impl SettingsDocument {
-    /// The settings, if `IsWellFormed`.
-    pub(crate) fn settings(self) -> Option<Settings> {
-        let curve = |points: Vec<PointDocument>| {
-            points
-                .into_iter()
-                .map(|point| CurvePoint {
-                    temperature_celsius: point.temperature_celsius,
-                    rpm: point.rpm,
-                })
-                .collect()
-        };
-        let settings = Settings {
-            fan_mode: FanMode::from_wire(self.fan_mode)?,
-            fixed_rpm: self.fixed_rpm,
-            allow_demand_api: self.allow_demand_api,
-            temperature_source: TemperatureSource::from_wire(self.temperature_source)?,
-            auto_profile: AutoProfile::from_wire(self.auto_profile)?,
-            cpu_curve: curve(self.cpu_curve),
-            gpu_curve: curve(self.gpu_curve),
-            lighting_mode: LightingMode::from_wire(self.lighting_mode)?,
-            brightness_percent: self.brightness_percent,
-            color: self.color.into(),
-            secondary_color: self.secondary_color.map(Into::into),
-            wave_direction: WaveDirection::from_wire(self.wave_direction)?,
-        };
-        settings.is_well_formed().then_some(settings)
-    }
 }
 
 #[derive(Deserialize, Serialize)]
@@ -263,6 +142,29 @@ fn read<'a, T: Deserialize<'a>>(bytes: &'a [u8], schema: fn(&T) -> i32) -> Resul
     } else {
         Err(invalid(UNSUPPORTED))
     }
+}
+
+/// `CoolingPadStatusSnapshot`, the `coolingPad` member of every status. It
+/// holds no measured speed: the pad reports none.
+pub(crate) fn status_value(status: &Status) -> Value {
+    json!({
+        "connected": status.connected,
+        "connection": status.connection as i32,
+        "identity": status.identity,
+        "requested": SettingsDocument::from(&status.requested),
+        "active": status.active,
+        "writesPaused": status.writes_paused,
+        "recoveryRequired": status.recovery_required,
+        "confirmedFanMode": status.confirmed_fan_mode.map(FanMode::wire),
+        "confirmedTargetRpm": status.confirmed_target_rpm,
+        "measuredRpm": null,
+        "confirmedBrightnessPercent": status.confirmed_brightness_percent,
+        "confirmedLightingMode": status.confirmed_lighting_mode.map(LightingMode::wire),
+        "lightingKept": status.lighting_kept,
+        "message": status.message,
+        "source": SOURCE,
+        "experimental": true,
+    })
 }
 
 pub(crate) fn write_settings(settings: &Settings) -> Vec<u8> {

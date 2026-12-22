@@ -133,28 +133,19 @@ pub(crate) struct Worker {
     thread: Option<JoinHandle<()>>,
 }
 
-/// An operation in progress. Dropping it cancels the operation, which ends at
-/// its next step and leaves an uncertain write paused.
+/// An operation in progress. Dropping it changes nothing: only Stop drops one,
+/// and Stop revokes control, so the operation ends at its next admission. A
+/// cancellation there instead would pause writes after a frame that completes,
+/// and refuse the handback Stop owes.
 pub(crate) struct Pending {
-    cancel: Cancel,
     reply: Option<oneshot::Receiver<Result<Option<Reply>, Fault>>>,
 }
 
 impl Pending {
-    pub(crate) async fn reply(mut self) -> Result<Option<Reply>, Fault> {
-        let Some(reply) = &mut self.reply else {
-            return Err(stopped());
-        };
-        let ended = reply.await.unwrap_or_else(|_| Err(stopped()));
-        self.reply = None;
-        ended
-    }
-}
-
-impl Drop for Pending {
-    fn drop(&mut self) {
-        if self.reply.is_some() {
-            self.cancel.request();
+    pub(crate) async fn reply(self) -> Result<Option<Reply>, Fault> {
+        match self.reply {
+            Some(reply) => reply.await.unwrap_or_else(|_| Err(stopped())),
+            None => Err(stopped()),
         }
     }
 }
@@ -190,6 +181,7 @@ impl Worker {
         })
     }
 
+    #[cfg(test)]
     pub(crate) fn shared(&self) -> &Arc<Shared> {
         &self.shared
     }
@@ -200,7 +192,7 @@ impl Worker {
         let (reply, ended) = oneshot::channel();
         let job = Job {
             operation,
-            cancel: cancel.clone(),
+            cancel,
             reply,
         };
         let queued = self
@@ -208,7 +200,6 @@ impl Worker {
             .as_ref()
             .is_some_and(|jobs| jobs.try_send(job).is_ok());
         Pending {
-            cancel,
             reply: queued.then_some(ended),
         }
     }

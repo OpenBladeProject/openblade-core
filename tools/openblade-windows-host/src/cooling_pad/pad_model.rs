@@ -22,14 +22,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-pub(super) const IDENTITY: &str =
+pub(crate) const IDENTITY: &str =
     "00112233445566778899AABBCCDDEEFF00112233445566778899AABBCCDDEEFF";
-pub(super) const USER: &str = "S-1-5-21-1-2-3-1001";
-pub(super) const OTHER: &str = "S-1-5-21-1-2-3-1002";
+pub(crate) const USER: &str = "S-1-5-21-1-2-3-1001";
+pub(crate) const OTHER: &str = "S-1-5-21-1-2-3-1002";
 
 /// What goes wrong at one command.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(super) enum Trouble {
+pub(crate) enum Trouble {
     /// Windows refuses the set at once; the pad never has it.
     SetRefused,
     /// The set reaches the pad, but its completion does not come back.
@@ -46,28 +46,28 @@ type Code = (u8, u8);
 type Hook = Box<dyn FnMut(Code) + Send>;
 
 /// The pad's state and its observers.
-pub(super) struct Pad {
+pub(crate) struct Pad {
     /// 0D/90 for each owner: preset and speed.
-    pub(super) fans: [[u8; 2]; 2],
+    pub(crate) fans: [[u8; 2]; 2],
     /// 0D/81.
-    pub(super) speed: u8,
-    pub(super) mode: u8,
-    pub(super) brightness: u8,
+    pub(crate) speed: u8,
+    pub(crate) mode: u8,
+    pub(crate) brightness: u8,
     /// Profiles 0 and 1: effect, flags, rate, count and two colors.
-    pub(super) effects: [[u8; 10]; 2],
-    pub(super) frame: Option<[u8; 54]>,
-    pub(super) connection: Connection,
-    pub(super) identity: String,
-    pub(super) guard: Guard,
+    pub(crate) effects: [[u8; 10]; 2],
+    pub(crate) frame: Option<[u8; 54]>,
+    pub(crate) connection: Connection,
+    pub(crate) identity: String,
+    pub(crate) guard: Guard,
     /// `open` finds the pad's port unavailable.
-    pub(super) unavailable: bool,
-    pub(super) opened: usize,
+    pub(crate) unavailable: bool,
+    pub(crate) opened: usize,
     /// Every setter that reached the pad, in order.
-    pub(super) writes: Vec<Code>,
-    pub(super) commands: usize,
+    pub(crate) writes: Vec<Code>,
+    pub(crate) commands: usize,
     troubles: Vec<(Code, usize, Trouble)>,
     /// Runs as each set arrives, before it takes effect.
-    pub(super) hook: Option<Hook>,
+    pub(crate) hook: Option<Hook>,
     reply: Vec<u8>,
     answer: Option<Trouble>,
 }
@@ -102,7 +102,7 @@ impl Default for Pad {
 
 impl Pad {
     /// Places `trouble` at the command after `skip` more of the same.
-    pub(super) fn fail(&mut self, code: Code, skip: usize, trouble: Trouble) {
+    pub(crate) fn fail(&mut self, code: Code, skip: usize, trouble: Trouble) {
         self.troubles.push((code, skip, trouble));
     }
 
@@ -117,7 +117,7 @@ impl Pad {
 
     /// What the pad is set to, without its ramping speed. A color slot past an
     /// effect's count keeps earlier bytes that are not part of the effect.
-    pub(super) fn configuration(&self) -> ([[u8; 2]; 2], u8, u8, [[u8; 10]; 2]) {
+    pub(crate) fn configuration(&self) -> ([[u8; 2]; 2], u8, u8, [[u8; 10]; 2]) {
         let effects = self.effects.map(|mut effect| {
             let end = 4 + 3 * usize::from(effect[3]);
             effect[end..].fill(0);
@@ -196,14 +196,14 @@ impl Pad {
 }
 
 #[derive(Clone, Default)]
-pub(super) struct Handle(Arc<Mutex<Pad>>);
+pub(crate) struct Handle(Arc<Mutex<Pad>>);
 
 impl Handle {
-    pub(super) fn pad(&self) -> MutexGuard<'_, Pad> {
+    pub(crate) fn pad(&self) -> MutexGuard<'_, Pad> {
         self.0.lock().unwrap()
     }
 
-    pub(super) fn exchange(&self) -> Exchange<Io, Box<dyn FnMut() -> Guard>> {
+    pub(crate) fn exchange(&self) -> Exchange<Io, Box<dyn FnMut() -> Guard>> {
         let pad = self.clone();
         let io = Io {
             pad: self.clone(),
@@ -212,13 +212,13 @@ impl Handle {
         Exchange::new(io, Box::new(move || pad.pad().guard))
     }
 
-    pub(super) fn device(&self) -> Device<Exchange<Io, Box<dyn FnMut() -> Guard>>> {
+    pub(crate) fn device(&self) -> Device<Exchange<Io, Box<dyn FnMut() -> Guard>>> {
         let identity = self.pad().identity.clone();
         Device::new(self.exchange(), identity)
     }
 }
 
-pub(super) struct Io {
+pub(crate) struct Io {
     pad: Handle,
     request: RazerReport,
 }
@@ -277,30 +277,30 @@ impl Provider for Handle {
 
 /// The protected directory in memory, with failures by file name.
 #[derive(Clone, Default)]
-pub(super) struct Disk(Arc<Mutex<DiskState>>);
+pub(crate) struct Disk(Arc<Mutex<DiskState>>);
 
 #[derive(Default)]
-pub(super) struct DiskState {
-    pub(super) files: BTreeMap<String, Vec<u8>>,
-    pub(super) refuse_writes: Option<&'static str>,
-    pub(super) refuse_reads: Option<&'static str>,
+pub(crate) struct DiskState {
+    pub(crate) files: BTreeMap<String, Vec<u8>>,
+    pub(crate) refuse_writes: Option<&'static str>,
+    pub(crate) refuse_reads: Option<&'static str>,
     /// Every completed write and delete, in order.
-    pub(super) changes: Vec<String>,
+    pub(crate) changes: Vec<String>,
 }
 
 impl Disk {
-    pub(super) fn state(&self) -> MutexGuard<'_, DiskState> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, DiskState> {
         self.0.lock().unwrap()
     }
 
-    pub(super) fn has(&self, start: &str) -> bool {
+    pub(crate) fn has(&self, start: &str) -> bool {
         self.state()
             .files
             .keys()
             .any(|name| name.starts_with(start))
     }
 
-    pub(super) fn ownership(&self) -> Option<Ownership> {
+    pub(crate) fn ownership(&self) -> Option<Ownership> {
         Store::new(Box::new(self.clone()))
             .load_ownership(&Cancel::default())
             .unwrap()
@@ -343,56 +343,56 @@ impl Files for Disk {
 }
 
 /// One Service's pad control over a model pad and disk that outlive it.
-pub(super) struct Bench {
-    pub(super) pad: Handle,
-    pub(super) disk: Disk,
-    pub(super) shared: Arc<Shared>,
-    pub(super) runtime: Runtime<Handle>,
-    pub(super) world: Arc<World>,
+pub(crate) struct Bench {
+    pub(crate) pad: Handle,
+    pub(crate) disk: Disk,
+    pub(crate) shared: Arc<Shared>,
+    pub(crate) runtime: Runtime<Handle>,
+    pub(crate) world: Arc<World>,
 }
 
 /// What the runtime observes besides the pad.
-pub(super) struct World {
+pub(crate) struct World {
     state: Mutex<WorldState>,
 }
 
-pub(super) struct WorldState {
-    pub(super) now: i64,
-    pub(super) readings: Temperatures,
-    pub(super) asked: Vec<(bool, bool)>,
-    pub(super) frame: Option<(u64, [u8; 3])>,
+pub(crate) struct WorldState {
+    pub(crate) now: i64,
+    pub(crate) readings: Temperatures,
+    pub(crate) asked: Vec<(bool, bool)>,
+    pub(crate) frame: Option<(u64, [u8; 3])>,
     /// The fresh write admission.
-    pub(super) admitted: bool,
+    pub(crate) admitted: bool,
     /// The session and power conditions control keeps running under.
-    pub(super) continued: bool,
+    pub(crate) continued: bool,
 }
 
 impl World {
-    pub(super) fn state(&self) -> MutexGuard<'_, WorldState> {
+    pub(crate) fn state(&self) -> MutexGuard<'_, WorldState> {
         self.state.lock().unwrap()
     }
 }
 
-pub(super) const RESTORE: OutsidePolicy = OutsidePolicy {
+pub(crate) const RESTORE: OutsidePolicy = OutsidePolicy {
     restore: true,
     restore_lighting: true,
 };
-pub(super) const RESTORE_FAN: OutsidePolicy = OutsidePolicy {
+pub(crate) const RESTORE_FAN: OutsidePolicy = OutsidePolicy {
     restore: true,
     restore_lighting: false,
 };
-pub(super) const NOTIFY: OutsidePolicy = OutsidePolicy {
+pub(crate) const NOTIFY: OutsidePolicy = OutsidePolicy {
     restore: false,
     restore_lighting: true,
 };
 
 impl Bench {
-    pub(super) fn new() -> Self {
+    pub(crate) fn new() -> Self {
         Self::over(Handle::default(), Disk::default())
     }
 
     /// A Service starting over the pad and files of an earlier one.
-    pub(super) fn over(pad: Handle, disk: Disk) -> Self {
+    pub(crate) fn over(pad: Handle, disk: Disk) -> Self {
         let world = Arc::new(World {
             state: Mutex::new(WorldState {
                 now: 1_000 * SECOND,
@@ -441,37 +441,37 @@ impl Bench {
     }
 
     /// The same machine after the Service ends without a handback.
-    pub(super) fn crash(self) -> Self {
+    pub(crate) fn crash(self) -> Self {
         Self::over(self.pad, self.disk)
     }
 
-    pub(super) fn admission(&self) -> impl Fn() -> bool + use<> {
+    pub(crate) fn admission(&self) -> impl Fn() -> bool + use<> {
         let world = self.world.clone();
         move || world.state().admitted
     }
 
-    pub(super) fn continued(&self) -> Authority {
+    pub(crate) fn continued(&self) -> Authority {
         let world = self.world.clone();
         Arc::new(move || world.state().continued)
     }
 
-    pub(super) fn pass(&self, seconds: i64) {
+    pub(crate) fn pass(&self, seconds: i64) {
         self.world.state().now += seconds * SECOND;
     }
 
-    pub(super) fn status(&self) -> Status {
+    pub(crate) fn status(&self) -> Status {
         self.shared.status()
     }
 
-    pub(super) fn sign_in(&mut self, user: &str) {
+    pub(crate) fn sign_in(&mut self, user: &str) {
         self.runtime.set_user(user, &Cancel::default()).unwrap();
     }
 
-    pub(super) fn apply(&mut self, settings: &Settings) -> super::runtime::Reply {
+    pub(crate) fn apply(&mut self, settings: &Settings) -> super::runtime::Reply {
         self.apply_during(settings, None)
     }
 
-    pub(super) fn apply_during(
+    pub(crate) fn apply_during(
         &mut self,
         settings: &Settings,
         profile: Option<ProfileIntent>,
@@ -488,19 +488,19 @@ impl Bench {
             .unwrap()
     }
 
-    pub(super) fn release(&mut self, user_requested: bool) -> super::runtime::Reply {
+    pub(crate) fn release(&mut self, user_requested: bool) -> super::runtime::Reply {
         let admission = self.admission();
         self.runtime
             .release(&admission, user_requested, &Cancel::default())
             .unwrap()
     }
 
-    pub(super) fn read(&mut self) -> super::runtime::Reply {
+    pub(crate) fn read(&mut self) -> super::runtime::Reply {
         self.runtime.read(&Cancel::default()).unwrap()
     }
 
     /// The tick's first half.
-    pub(super) fn maintain(&mut self, policy: OutsidePolicy) {
+    pub(crate) fn maintain(&mut self, policy: OutsidePolicy) {
         let admission = self.admission();
         self.runtime
             .maintain(&admission, policy, &Cancel::default())
@@ -508,7 +508,7 @@ impl Bench {
     }
 
     /// The tick's second half.
-    pub(super) fn follow(&mut self, profile: Option<ProfileIntent>) {
+    pub(crate) fn follow(&mut self, profile: Option<ProfileIntent>) {
         let (admission, continued) = (self.admission(), self.continued());
         self.runtime
             .follow(USER, profile, &admission, &continued, &Cancel::default())
@@ -517,19 +517,19 @@ impl Bench {
 
     /// One whole tick after `seconds`, on mains power without a profile's own
     /// settings.
-    pub(super) fn tick(&mut self, seconds: i64) {
+    pub(crate) fn tick(&mut self, seconds: i64) {
         self.pass(seconds);
         self.maintain(RESTORE);
         self.follow(Some(plugged_in(None)));
     }
 
     /// The setters that reached the pad since the last call.
-    pub(super) fn writes(&self) -> Vec<Code> {
+    pub(crate) fn writes(&self) -> Vec<Code> {
         std::mem::take(&mut self.pad.pad().writes)
     }
 }
 
-pub(super) fn plugged_in(settings: Option<Settings>) -> ProfileIntent {
+pub(crate) fn plugged_in(settings: Option<Settings>) -> ProfileIntent {
     ProfileIntent {
         source: openblade_domain::profile_set::PowerSource::PluggedIn,
         settings,

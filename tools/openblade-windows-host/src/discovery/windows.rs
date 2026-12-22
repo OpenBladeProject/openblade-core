@@ -182,6 +182,7 @@ pub(crate) fn hid_interfaces(cancelled: &AtomicBool) -> io::Result<Vec<(String, 
 /// interface whose row cannot be read, or an incomplete scan, is an error, so
 /// a caller never reads a missing path as an absent device.
 #[cfg(feature = "service-cooling-pad-v1")]
+#[allow(dead_code)] // The other binaries over this module serve no pad.
 pub(crate) fn hid_paths(cancelled: &AtomicBool) -> io::Result<Vec<String>> {
     let mut paths = Vec::new();
     let state = WindowsMetadata.scan_hid(cancelled, |interface| {

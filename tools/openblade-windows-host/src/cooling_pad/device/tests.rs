@@ -1,7 +1,7 @@
 //! The effects managed's `EffectFor` builds, and each fan and lighting
 //! destination's own shortest sequence over the model pad.
 use super::*;
-use crate::cooling_pad::{documents::SettingsDocument, pad_model::Handle};
+use crate::{cooling_pad::pad_model::Handle, service_status::cooling_pad::SettingsDocument};
 use serde::Deserialize;
 use serde_json::Value;
 

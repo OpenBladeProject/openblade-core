@@ -1,6 +1,9 @@
 //! Prelisted fake-I/O installed dispatcher tests. Every root, SID, authority,
 //! metadata sample and native port is injected before a default resolver exists.
 use super::*;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "cooling_pad.rs"]
+mod cooling_pad;
 #[path = "disconnect.rs"]
 mod disconnect;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1972,7 +1975,10 @@ impl Rig {
     }
     /// Starts the Static renderer on a lit keyboard through an accepted
     /// `setLightingOverride`: managed's owned lighting policy scenario.
-    #[cfg(feature = "service-lighting-policy-v1")]
+    #[cfg(any(
+        feature = "service-lighting-policy-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
     async fn start_static_renderer(&self) {
         const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
         self.port.state.lock().unwrap().lighting = [0x40, 1, 0];

@@ -137,7 +137,7 @@ fn answer(command: &Command, length: usize, report: impl FnOnce(&mut [u8; REPORT
     let mut session = Exchange::new(Reply(length, reply), || Guard::Clear);
     let ended = session.execute(command, None, false, &Cancel::default());
     match ended {
-        Ok(_) => Refusal::new(Kind::Disposed),
+        Ok(_) => Refusal::new(Kind::Poisoned),
         Err(refused) => {
             assert!(!session.healthy());
             refused
@@ -148,7 +148,7 @@ fn answer(command: &Command, length: usize, report: impl FnOnce(&mut [u8; REPORT
 #[test]
 fn a_reply_is_accepted_whole_or_without_its_zero_report_id_only() {
     let mode = Command::device_mode_query();
-    let accepted = Refusal::new(Kind::Disposed);
+    let accepted = Refusal::new(Kind::Poisoned);
     assert_eq!(answer(&mode, REPORT, |_| {}), accepted);
     assert_eq!(answer(&mode, REPORT - 1, |_| {}), accepted);
     for length in [0, REPORT - 2, REPORT + 1] {

@@ -8,13 +8,15 @@
 //! - `device`: the typed reads, writes and restoration over a session.
 //! - `documents` and `store`: managed's state files.
 //! - `runtime`: control, ownership and recovery.
+//! - `mirror`: the keyboard frames the pad's strip can follow.
 //! - `worker`: the one thread that owns the runtime and the pad's handle.
 //! - `windows`: discovery, the exact handle, the controller guard and lease,
 //!   and the protected state directory.
 pub(crate) mod device;
 pub(crate) mod documents;
+pub(crate) mod mirror;
 #[cfg(test)]
-mod pad_model;
+pub(crate) mod pad_model;
 pub(crate) mod runtime;
 pub(crate) mod session;
 pub(crate) mod store;
@@ -29,7 +31,8 @@ use std::{
     time::Instant,
 };
 
-/// One operation's cancellation: its caller's flag and its budget's end.
+/// One operation's cancellation: its budget's end, and a flag only the tests
+/// set, at an exact step.
 #[derive(Clone, Default)]
 pub(crate) struct Cancel {
     requested: Arc<AtomicBool>,
@@ -44,6 +47,7 @@ impl Cancel {
         }
     }
 
+    #[cfg(test)]
     pub(crate) fn request(&self) {
         self.requested.store(true, Ordering::SeqCst);
     }

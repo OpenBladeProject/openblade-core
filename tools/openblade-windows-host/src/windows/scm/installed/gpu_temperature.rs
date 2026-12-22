@@ -229,7 +229,8 @@ impl<T> Pending<T> {
     /// nothing by then. Dropping the reply cancels the sample.
     #[cfg(any(
         feature = "service-fan-stop-guardian-client-v1",
-        feature = "service-fan-curve-v1"
+        feature = "service-fan-curve-v1",
+        feature = "service-cooling-pad-v1"
     ))]
     pub(super) async fn answer(self) -> Option<T> {
         tokio::time::timeout_at(self.until, self.reply)
