@@ -5765,6 +5765,27 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
                     "{p:?} timing {min}"
                 );
             }
+            // An entry under Performance or Silent reads the pair back after
+            // the state pair's wait, and before the targets.
+            if setters == 4 {
+                let last_state = state
+                    .sent
+                    .iter()
+                    .rposition(|(c, k, _, _)| (*c, *k) == (13, 2))
+                    .unwrap();
+                let read = last_state
+                    + state.sent[last_state..]
+                        .iter()
+                        .position(|(c, k, _, _)| *c == 13 && matches!(*k, 1 | 0x82))
+                        .unwrap();
+                let readback = state.sent[read].1 == 0x82;
+                assert_eq!(readback, selector != 0, "{selector}");
+                assert!(
+                    state.sent_at[read] - state.sent_at[last_state]
+                        >= std::time::Duration::from_millis(210),
+                    "{selector} readback timing"
+                );
+            }
             assert!(
                 state
                     .sent

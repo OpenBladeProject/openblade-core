@@ -243,6 +243,15 @@ impl<P: Port> Reader<P, ReadAdmission> {
         let mut last_state = None;
         let mut last_target = None;
         for (group_index, group) in groups.iter().enumerate() {
+            // An entry's target pair, and the readback before it, wait after its
+            // state pair as managed does: read earlier, the pair could still be
+            // the value just written rather than the one firmware kept.
+            if group_index == 1
+                && let Some(at) = last_state
+            {
+                sleep_until(limit.deadline.min(at + Duration::from_millis(210))).await;
+                limit.check().ok()?;
+            }
             if group_index == 1 && plan.intermediate {
                 let observed = a
                     .read_reserved_pair(&mut authorize, admission, limit, ids[ids.len() - 2], false)
@@ -252,12 +261,6 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 }
             }
             for (index, command) in group.commands().into_iter().enumerate() {
-                if group_index == 1
-                    && let Some(at) = last_state
-                {
-                    sleep_until(limit.deadline.min(at + Duration::from_millis(210))).await;
-                    limit.check().ok()?;
-                }
                 if let Some(at) = last_target {
                     sleep_until(limit.deadline.min(at + Duration::from_millis(65))).await;
                     limit.check().ok()?;
@@ -362,8 +365,8 @@ impl<P: Port> Reader<P, ReadAdmission> {
 /// The exchanges a fan plan has left before its first setter, and its
 /// scheduled spacing. Each setter is one power read and its own exchange; the
 /// intermediate pair, the final pair and any Custom levels follow. An entry
-/// waits up to 210 ms before its target pair, and a manual target pair 65 ms
-/// between its commands.
+/// waits up to 210 ms after its state pair, before the intermediate pair, and a
+/// manual target pair 65 ms between its commands.
 fn pace_of(plan: &Plan) -> (u32, Duration) {
     let remaining = 2 * plan.setters() as u32
         + 2 * u32::from(plan.intermediate)

@@ -152,7 +152,9 @@ stays in its first reading's class (managed acPreset with
 selector. A target-only change under Performance fans already manual and
 Balanced have no such pin.
 State-channel, state-to-target and target-channel spacing remain at least 10,
-210 and 65 ms, alongside native feature settling.
+210 and 65 ms, alongside native feature settling. The readback of an entry under
+Performance or Silent follows the 210 ms wait and precedes the targets, as in
+managed.
 The complete recipe and all command IDs are frozen before Prepared. Ordinary
 preflight consumes four IDs. Remaining target-only, Balanced-entry,
 Performance-entry and direct-Automatic budgets are 6, 10, 12 and 6 IDs.
