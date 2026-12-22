@@ -12,10 +12,11 @@ namespace OpenBlade.Service.Tests;
 // The status members managed publishes about its own observation, pinned for
 // the native Service: firmwareCompatibility per BIOS version of the exact
 // model, observationReason and externalPowerPresent across failed probes,
-// failed reads and the 15-second adapter classification, and the subsystems
+// failed reads and the 15-second adapter classification, what becomes of
+// temporary choices made while that classification is retained, and the subsystems
 // unconfirmedWrites names for each kind of write a native Service may have
 // left unconfirmed. The native tests in `service_status/observation.rs` and
-// `readiness_tests/power_observation.rs` replay the same file.
+// `readiness_tests/power_class.rs` replay the same file.
 public sealed partial class ServiceControlRuntimeTests
 {
     private const string NativeStatusObservationVectors = "status-observation-vectors.json";
@@ -25,6 +26,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "firmware is firmwareCompatibility for an exact Blade 16 - RZ09-0581 host per BIOSVersion, null when the value is missing. "
         + "sequences lists consecutive steps of one runtime on Windows AC: classify is one periodic adapter classification reading adapter (an AdapterPowerState per sample, the last repeated), probe an observation whose device probe misses, read one whose device read fails and observe one that succeeds. "
         + "setters counts the hardware writes the step made and inactiveExternalPowerPresent is the member another session is shown. "
+        + "overrides lists the same for temporary choices: choose sets a temporary preset, fan mode and lighting effect at once, battery and external are Windows power changes, and performance, fan and lighting are the choices in effect after the step, null once they lapsed. A runtime starts on a classified full adapter unless started is 3. "
         + "unconfirmed lists the subsystems held after a native handback of family, null when its record is unreadable.";
 
     [Fact]
@@ -39,6 +41,7 @@ public sealed partial class ServiceControlRuntimeTests
             ["comment"] = NativeStatusObservationComment,
             ["firmware"] = ObserveNativeFirmwareCompatibility(),
             ["sequences"] = await ObserveNativeObservationSequencesAsync(),
+            ["overrides"] = await ObserveNativeRetainedOverridesAsync(),
             ["unconfirmed"] = await ObserveNativeUnconfirmedWritesAsync(),
         };
         if (!string.IsNullOrEmpty(output))
@@ -50,6 +53,7 @@ public sealed partial class ServiceControlRuntimeTests
                 .Append(JsonValue.Create(NativeStatusObservationComment).ToJsonString())
                 .Append(",\n\"firmware\":").Append(Rows(observed["firmware"]))
                 .Append(",\n\"sequences\":").Append(Rows(observed["sequences"]))
+                .Append(",\n\"overrides\":").Append(Rows(observed["overrides"]))
                 .Append(",\n\"unconfirmed\":").Append(Rows(observed["unconfirmed"]))
                 .Append("\n}\n");
             File.WriteAllText(source, text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
@@ -141,6 +145,96 @@ public sealed partial class ServiceControlRuntimeTests
             await Sequence("failed reads", ("read", none), ("read", none), ("read", none), ("observe", none)),
             await Sequence("a failed read outranks the unclassified adapter",
                 ("classify", unknown), ("read", none), ("observe", none), ("classify", full)),
+        ];
+    }
+
+    private async Task<JsonArray> ObserveNativeRetainedOverridesAsync()
+    {
+        const OverrideLifetime temporary = OverrideLifetime.UntilPowerSourceChange;
+
+        async Task<JsonObject> Sequence(string name, PowerSource started, params (string Step, AdapterPowerState Adapter)[] steps)
+        {
+            TestContext context = CreateWritableContext(initialPowerSource: started);
+            context.Device.Capabilities = context.Device.Capabilities with
+            {
+                PerformancePresets = new HashSet<PerformancePreset>
+                    { PerformancePreset.Silent, PerformancePreset.Balanced, PerformancePreset.Performance, PerformancePreset.BatterySaver },
+                FanModes = new HashSet<FanMode> { FanMode.Automatic, FanMode.Fixed },
+                LightingEffects = new HashSet<LightingEffect> { LightingEffect.Off, LightingEffect.Static },
+                SupportsOrdinaryThermalControlOnUnclassifiedExternalPower = true,
+                SupportsDirectManualFanTransitions = true,
+                ReportsPerformanceWithManualFans = true,
+            };
+            context.Device.FanTargetsAvailable = true;
+            context.Device.AdapterPowerState = started == PowerSource.PluggedIn
+                ? AdapterPowerState.FullPower280W : AdapterPowerState.Unknown;
+            context.Telemetry.Current = CreateTelemetry(PowerSource.ExternalUnknown);
+            await context.Runtime.ObserveAsync(CancellationToken.None);
+            ProfileSet profiles = context.Runtime.GetStatus().Profiles;
+            Assert.Equal(ControlOperationStatus.Stored, (await context.Runtime.UpdateProfilesAsync(
+                profiles with { UsbC = profiles.UsbC with { Performance = PerformancePreset.Silent } },
+                CancellationToken.None)).Status);
+            var observed = new JsonArray();
+            foreach ((string step, AdapterPowerState adapter) in steps)
+            {
+                context.Device.AdapterPowerState = adapter;
+                int setters = context.Device.TotalSetterCalls;
+                switch (step)
+                {
+                    case "choose":
+                        ControlOperationResult[] results =
+                        [
+                            await context.Runtime.SetPerformanceOverrideAsync(
+                                new ManualOverride<PerformancePreset>(PerformancePreset.Performance, temporary), CancellationToken.None),
+                            await context.Runtime.SetLightingOverrideAsync(
+                                new(LightingSettingsFactory.Static(new RgbColor(12, 34, 56), 60), temporary), CancellationToken.None),
+                            await context.Runtime.SetFanControlOverrideAsync(new(FanMode.Fixed, temporary),
+                                new FanControlSettings(FanMode.Fixed, 3700, ManualFanCurve.Default), CancellationToken.None),
+                        ];
+                        Assert.All(results, result => Assert.Equal(ControlOperationStatus.Applied, result.Status));
+                        break;
+                    case "classify":
+                        await context.Runtime.RefreshPowerSourceClassificationAsync(CancellationToken.None);
+                        break;
+                    default:
+                        context.Telemetry.Current = CreateTelemetry(
+                            step == "battery" ? PowerSource.Battery : PowerSource.ExternalUnknown);
+                        await context.Runtime.HandlePowerSourceChangedAsync(CancellationToken.None);
+                        break;
+                }
+                ServiceStatusSnapshot status = context.Runtime.GetStatus();
+                observed.Add(new JsonObject
+                {
+                    ["step"] = step,
+                    ["adapter"] = (int)adapter,
+                    ["activePowerSource"] = (int)status.ActivePowerSource,
+                    ["performance"] = (int?)status.PerformanceOverride?.Value,
+                    ["fan"] = (int?)status.FanOverride?.Value,
+                    ["lighting"] = (int?)status.LightingOverride?.Value.Effect,
+                    ["desiredPerformance"] = (int)status.DesiredState.Performance.Value,
+                    ["setters"] = context.Device.TotalSetterCalls - setters,
+                });
+            }
+            return new JsonObject { ["sequence"] = name, ["started"] = (int)started, ["steps"] = observed };
+        }
+
+        const AdapterPowerState full = AdapterPowerState.FullPower280W;
+        const AdapterPowerState unknown = AdapterPowerState.Unknown;
+        const AdapterPowerState usbC = AdapterPowerState.UsbCPower100W;
+        const PowerSource held = PowerSource.PluggedIn;
+        const PowerSource never = PowerSource.ExternalUnknown;
+        return
+        [
+            await Sequence("the held class is confirmed again", held,
+                ("classify", unknown), ("choose", unknown), ("classify", unknown), ("classify", full)),
+            await Sequence("the other external class is classified", held,
+                ("classify", unknown), ("choose", unknown), ("classify", usbC), ("classify", full)),
+            await Sequence("nothing is classified until the adapter is unplugged", held,
+                ("classify", unknown), ("choose", unknown), ("classify", unknown), ("battery", full), ("external", full)),
+            await Sequence("nothing is classified in the next power generation either", held,
+                ("classify", unknown), ("choose", unknown), ("battery", unknown), ("external", unknown), ("classify", full)),
+            await Sequence("no class was held", never,
+                ("classify", unknown), ("choose", unknown), ("classify", unknown), ("classify", usbC), ("classify", full)),
         ];
     }
 

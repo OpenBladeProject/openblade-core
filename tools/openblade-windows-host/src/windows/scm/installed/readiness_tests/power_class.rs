@@ -8,6 +8,7 @@ use crate::installed::readiness::mailbox_read::{
     fan_stop_supply::Power,
     power_observation::{INTERVAL, Observer},
 };
+use crate::service_status::observation::PowerClass;
 
 const VECTORS: &str = include_str!("../../../../../tests/data/status-observation-vectors.json");
 /// Raw 07/8C levels: the full adapter and a USB-C one.
@@ -38,13 +39,31 @@ async fn observed() -> Rig {
 }
 /// `observed` before Windows power is composed, so no round has run.
 async fn unobserved() -> Rig {
+    unobserved_on(Some(FULL)).await
+}
+async fn unobserved_on(actual: Option<u8>) -> Rig {
     let files = MemoryFiles::default();
     files.profiles_with(1, Some(0));
     let rig = rig_at(files, 0);
+    adapter(&rig, actual);
     wired(&rig).await;
-    assert_eq!(rig.get().await["success"], true);
+    refreshed(&rig).await;
     tick(&rig).await;
     rig
+}
+/// The active status of a metadata refresh that brought evidence back. The
+/// refresh reads on a thread of its own within a budget no held clock covers,
+/// and one that brings none back publishes Windows power as unknown until the
+/// next, as the Service does.
+async fn refreshed(rig: &Rig) -> Value {
+    for _ in 0..60 {
+        let reply = rig.get().await;
+        assert_eq!(reply["success"], true, "{reply}");
+        if reply["status"]["controllerDetectionWarning"].is_null() {
+            return reply["status"].clone();
+        }
+    }
+    panic!("no metadata refresh brought evidence back")
 }
 fn compose(rig: &Rig) {
     let power = Arc::new(CustodyPower(rig.custody.clone()));
@@ -77,7 +96,8 @@ async fn round(rig: &Rig) {
 /// The status an ObserveState answers with, which alone carries a fresh read
 /// (every publication projects a retained one, whose writes are blocked).
 async fn replied(rig: &Rig) -> Value {
-    let reply = fresh_observe(rig).await;
+    refreshed(rig).await;
+    let reply = rig.request(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(reply["success"], true, "{reply}");
     reply["status"].clone()
 }
@@ -317,29 +337,7 @@ async fn an_observe_state_waits_for_a_sample() {
     let rig = observed().await;
     rig.get().await;
     observer(&rig).age_for_tests(INTERVAL, false);
-    let held = Arc::new(AtomicBool::new(false));
-    let holding = {
-        let mut port = rig.port.state.lock().unwrap();
-        port.held_read = Some(held.clone());
-        port.holding.clone()
-    };
-    let pass = super::tick(&rig);
-    tokio::pin!(pass);
-    tokio::select! {
-        () = &mut pass => panic!("the held sample completed"),
-        () = holding.notified() => {}
-    }
-    let request = fresh_observe(&rig);
-    tokio::pin!(request);
-    tokio::select! {
-        reply = &mut request => panic!("answered while the sample is held: {reply}"),
-        () = &mut pass => panic!("the held sample completed"),
-        () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
-    }
-    held.store(true, Ordering::Release);
-    rig.port.state.lock().unwrap().held_read = None;
-    let (reply, ()) = tokio::join!(request, pass);
-    assert_eq!(reply["success"], true, "{reply}");
+    let reply = read_worker_restart::observed_behind(&rig, super::tick(&rig)).await;
     assert_eq!(reply["status"]["writesBlocked"], false, "{reply}");
     rig.stop().await;
 }
@@ -369,11 +367,14 @@ async fn an_unanswered_query_retains_the_class_and_backs_off() {
     rig.stop().await;
 }
 
-/// Low power, battery, an unknown Windows source, a held operation gate, a
-/// refused capture and an unverified device take no sample; a dark display
-/// does not stop the rounds.
+/// Low power, battery, an unknown Windows source, a held operation gate and
+/// an unverified device take no sample, as in managed. Native also takes none
+/// while the console user's write capture is refused, here by another
+/// controller, where managed classifies: the class would be stored for writes
+/// that are refused too, and is asked for again once per interval. A dark
+/// display does not stop the rounds.
 #[tokio::test]
-async fn rounds_are_skipped_only_where_managed_skips_them() {
+async fn rounds_are_skipped_only_where_a_reading_serves_no_write() {
     for case in ["low power", "gate", "controller", "battery", "unknown"] {
         let rig = observed().await;
         adapter(&rig, Some(USB_C));
@@ -392,6 +393,9 @@ async fn rounds_are_skipped_only_where_managed_skips_them() {
             "controller" => {
                 rig.custody.controller.store(true, Ordering::Release);
                 round(&rig).await;
+                let now = tokio::time::Instant::now();
+                assert_eq!(observer(&rig).due(now), None);
+                assert!(observer(&rig).due(now + INTERVAL).is_some());
             }
             "battery" => rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true)),
             _ => rig.port.state.lock().unwrap().windows_on_battery = Some(None),
@@ -438,5 +442,299 @@ async fn a_class_first_read_after_a_controller_left_is_not_applied() {
     adapter(&rig, Some(USB_C));
     round(&rig).await;
     assert!(writes(&rig) > before);
+    rig.stop().await;
+}
+
+/// Every temporary choice managed recorded while the class was retained ends
+/// as it did there: kept when the held class is confirmed, lapsed at the other
+/// external class and at battery, and never back in the next Windows power
+/// generation. Without a held class it follows the first one.
+#[cfg(feature = "service-lighting-v1")]
+#[tokio::test]
+async fn temporary_choices_end_as_managed_recorded() {
+    let recorded: Value = serde_json::from_str(VECTORS).unwrap();
+    let mut replayed = 0;
+    for sequence in recorded["overrides"].as_array().unwrap() {
+        let held = sequence["started"] == 0;
+        let rig = unobserved_on(held.then_some(FULL)).await;
+        compose(&rig);
+        round(&rig).await;
+        let mut chosen = false;
+        for step in sequence["steps"].as_array().unwrap() {
+            replayed += 1;
+            // Managed's AdapterPowerState: 0 unknown, 1 USB-C, 2 full.
+            let actual = match step["adapter"].as_i64().unwrap() {
+                1 => Some(USB_C),
+                2 => Some(FULL),
+                _ => None,
+            };
+            let before = writes(&rig);
+            match step["step"].as_str().unwrap() {
+                "classify" => adapter(&rig, actual),
+                "choose" => {
+                    choose(&rig).await;
+                    chosen = true;
+                }
+                // A native step on battery reads the adapter too, where
+                // managed goes by Windows: it answers with battery here.
+                "battery" => {
+                    adapter(&rig, Some(FULL));
+                    unplug(&rig);
+                }
+                "external" => {
+                    adapter(&rig, actual);
+                    rig.metadata.store(0, Ordering::Release);
+                    power_notice(&rig);
+                }
+                other => panic!("{other}"),
+            }
+            round(&rig).await;
+            // A second projection of the same step shows the same intent.
+            refreshed(&rig).await;
+            let status = refreshed(&rig).await;
+            let row = format!("{} {step}\n{status}", sequence["sequence"]);
+            let active = &step["activePowerSource"];
+            assert_eq!(&status["activePowerSource"], active, "{row}");
+            if chosen {
+                for (member, value) in [
+                    ("performance", &status["performanceOverride"]["value"]),
+                    ("fan", &status["fanOverride"]["value"]),
+                    ("lighting", &status["lightingOverride"]["value"]["effect"]),
+                ] {
+                    assert_eq!(value, &step[member], "{member} {row}");
+                }
+            }
+            // Managed keeps the battery intent while the next adapter is not
+            // classified; native has none to apply there and writes nothing.
+            if active != 3 || !step["performance"].is_null() {
+                assert_eq!(
+                    status["desiredState"]["performance"]["value"], step["desiredPerformance"],
+                    "{row}"
+                );
+            }
+            // Native has no fan recipe on battery yet
+            // (docs/windows-rust-native-fans.md): it refuses both steps
+            // there, and the next external class applies them. Its
+            // reconciliation at a first class writes the fixed targets, which
+            // no reading confirms, again.
+            let first = !held && step["adapter"] == 1;
+            assert_eq!(
+                writes(&rig) > before,
+                step["setters"] != 0 && step["step"] != "battery" || first,
+                "{row}"
+            );
+            if first {
+                let port = rig.port.state.lock().unwrap();
+                assert_eq!((port.selectors, port.fans), ([2; 2], [1; 2]), "{row}");
+            }
+        }
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
+    }
+    assert_eq!(replayed, 23);
+}
+/// A temporary preset, lighting effect and fan speed, each applied.
+#[cfg(feature = "service-lighting-v1")]
+async fn choose(rig: &Rig) {
+    let preset = rig.set(7, value(2, 0)).await;
+    assert_eq!(preset["result"]["status"], 1, "{preset}");
+    let (status, message) =
+        lighting_override::set(rig, 8, Some(lighting_override::STATIC), 0).await;
+    assert_eq!(status, 1, "{message}");
+    let mut fixed = fan_request(9, Some(1), 3700);
+    fixed["value"]["lifetime"] = json!(0);
+    let fans = rig.request(fixed).await;
+    assert_eq!(fans["result"]["status"], 1, "{fans}");
+}
+
+/// A temporary preset chosen before any class was read belongs to the class
+/// the round then reads, which writes nothing over it.
+#[tokio::test]
+async fn a_choice_before_the_first_verdict_survives_the_round() {
+    let rig = observed().await;
+    unclassified(&rig, false).await;
+    assert_eq!(refreshed(&rig).await["activePowerSource"], 3);
+    let chosen = rig.set(7, value(2, 0)).await;
+    assert_eq!(chosen["result"]["status"], 1, "{chosen}");
+    let written = writes(&rig);
+    adapter(&rig, Some(FULL));
+    for _ in 0..2 {
+        round(&rig).await;
+        let after = refreshed(&rig).await;
+        assert_eq!(after["activePowerSource"], 0);
+        assert_eq!(after["performanceOverride"]["value"], 2, "{after}");
+        assert_eq!(writes(&rig), written, "a round wrote over the choice");
+    }
+    rig.stop().await;
+}
+
+/// A temporary preset and fan speed chosen while the class is retained stay
+/// through every later round at that class, and the fans stay OpenBlade's own.
+#[tokio::test]
+async fn a_choice_under_a_retained_class_survives_the_rounds() {
+    let rig = observed().await;
+    adapter(&rig, None);
+    round(&rig).await;
+    assert_eq!(status(&rig)["observationReason"], 3);
+    let chosen = rig.set(7, value(2, 0)).await;
+    assert_eq!(chosen["result"]["status"], 1, "{chosen}");
+    let mut fixed = fan_request(8, Some(1), 3700);
+    fixed["value"]["lifetime"] = json!(0);
+    let fans = rig.request(fixed).await;
+    assert_eq!(fans["result"]["status"], 1, "{fans}");
+    let written = writes(&rig);
+    for actual in [None, Some(FULL)] {
+        adapter(&rig, actual);
+        round(&rig).await;
+        let status = refreshed(&rig).await;
+        assert_eq!(status["activePowerSource"], 0);
+        assert_eq!(status["performanceOverride"]["value"], 2, "{status}");
+        assert_eq!(status["fanOverride"]["value"], 1, "{status}");
+        assert_eq!(writes(&rig), written, "a round wrote over the choice");
+        let desired = saved_fan(&rig.storage, 0).unwrap();
+        assert!(
+            rig.runtime.owns_exact_fans(SID, 7, 0, desired.as_ref()),
+            "{actual:?}"
+        );
+    }
+    rig.origin.stop();
+    rig.stop().await;
+}
+
+/// A step's reading that classifies nothing retains the held class, and only
+/// another external class replaces it.
+#[test]
+fn a_reading_without_a_class_retains_the_held_one() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let storage = Storage::open(Box::new(files), SID).unwrap();
+    let held = |generation| storage.power_class(generation).unwrap();
+    storage.observe_power(0, 7).unwrap();
+    assert_eq!(held(7), (Some(0), PowerClass::Confirmed));
+    assert_eq!(storage.observed_power(7).unwrap(), Some(0));
+    storage.observe_power(3, 7).unwrap();
+    assert_eq!(held(7), (Some(0), PowerClass::Retained));
+    assert_eq!(storage.observed_power(7).unwrap(), None);
+    assert_eq!(storage.automation_class(3).unwrap(), 0);
+    storage.observe_power(1, 7).unwrap();
+    assert_eq!(held(7), (Some(0), PowerClass::Confirmed));
+    storage.observe_power(2, 7).unwrap();
+    assert_eq!(held(7), (Some(2), PowerClass::Confirmed));
+    // Another Windows power generation holds no class yet.
+    storage.observe_power(3, 8).unwrap();
+    assert_eq!(held(8), (None, PowerClass::Retained));
+    assert_eq!(storage.automation_class(3).unwrap(), 3);
+}
+
+/// The lighting power policy goes by the held class while the adapter
+/// classifies nothing, as managed's automation source stays there.
+#[cfg(feature = "service-lighting-policy-v1")]
+#[test]
+fn the_last_power_is_the_held_class_while_none_is_read() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let storage = Storage::open(Box::new(files), SID).unwrap();
+    assert_eq!(storage.last_power().unwrap(), None);
+    for (class, generation, last) in [(2, 7, 2), (3, 7, 2), (1, 8, 1), (3, 9, 3)] {
+        storage.observe_power(class, generation).unwrap();
+        assert_eq!(storage.last_power().unwrap(), Some(last));
+    }
+}
+
+/// Fatal admission evidence ends the Service wherever a pass meets it: at the
+/// console user's capture and in the read job. Evidence retained before the
+/// pass revokes the read admission, so no sample is due, and the holder that
+/// retained it reports it.
+#[tokio::test]
+async fn fatal_admission_evidence_ends_a_pass() {
+    for (case, fails) in [("retained", false), ("capture", true), ("read", true)] {
+        let rig = observed().await;
+        observer(&rig).age_for_tests(INTERVAL, false);
+        let before = samples(&rig);
+        let publication = {
+            let source = rig.source.lock().await;
+            source.publications().unwrap().borrow().clone()
+        };
+        let publisher = tokio::sync::watch::channel(publication).0;
+        let release = Arc::new(AtomicBool::new(false));
+        match case {
+            "retained" => {
+                let evidence = MailboxSource::Reader(rig.reader.clone()).fatal_evidence();
+                *evidence.lock().unwrap() = Some("injected retained failure");
+            }
+            "capture" => rig.fatal_capture.store(true, Ordering::Release),
+            _ => rig.port.state.lock().unwrap().held_read = Some(release.clone()),
+        }
+        let holding = rig.port.state.lock().unwrap().holding.clone();
+        let fail = async {
+            if case == "read" {
+                holding.notified().await;
+                rig.custody.integrity_lost.store(true, Ordering::Release);
+                release.store(true, Ordering::Release);
+            }
+        };
+        let (ended, ()) = tokio::join!(
+            rig.runtime.observe_power_class(&rig.reader, &publisher),
+            fail
+        );
+        assert_eq!(ended.is_err(), fails, "{case}");
+        if let Err(error) = ended {
+            assert!(
+                crate::installed::readiness::thermal_mutation::is_fatal_admission(&error),
+                "{case} {error}"
+            );
+        }
+        assert_eq!(samples(&rig), before, "{case}");
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
+    }
+}
+
+/// The class a lifecycle reconciliation applied is not applied again by the
+/// round that classifies it: a preset chosen on the laptop since stands.
+#[tokio::test]
+async fn a_class_a_lifecycle_cause_applied_is_not_applied_again() {
+    let rig = observed().await;
+    unplug(&rig);
+    round(&rig).await;
+    replug(&rig, USB_C);
+    tick(&rig).await;
+    assert_eq!(owed(&rig), None);
+    let applied = writes(&rig);
+    rig.port.state.lock().unwrap().selectors = [2; 2];
+    round(&rig).await;
+    assert_eq!(status(&rig)["activePowerSource"], 2);
+    assert_eq!(writes(&rig), applied);
+    rig.stop().await;
+}
+
+/// A sample is time the Service ran: one that takes most of the gap a sleep
+/// is told by, after a tick that already did, still lets the application
+/// lease expire.
+#[tokio::test]
+async fn a_slow_sample_is_no_sleep() {
+    let short = crate::installed::readiness::thermal_mutation::Runtime::lifecycle_sleep_gap()
+        - std::time::Duration::from_secs(1);
+    let rig = applied_game().await;
+    compose(&rig);
+    round(&rig).await;
+    assert_eq!(performance(&rig.get().await), 2);
+    observer(&rig).age_for_tests(INTERVAL, false);
+    age(&rig, short);
+    rig.runtime.expire_application_lease();
+    let release = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut port = rig.port.state.lock().unwrap();
+        port.held_read = Some(release.clone());
+        port.holding.clone()
+    };
+    let slow = async {
+        holding.notified().await;
+        age(&rig, short);
+        rig.port.state.lock().unwrap().held_read = None;
+        release.store(true, Ordering::Release);
+    };
+    tokio::join!(super::tick(&rig), slow);
+    assert_eq!(performance(&rig.get().await), 1);
     rig.stop().await;
 }

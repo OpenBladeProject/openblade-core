@@ -81,6 +81,11 @@ pub(super) struct FanPermit {
     application: Foreground,
     proof: ReadAdmission,
     selected: Mutex<Option<(i32, Value)>>,
+    // The class whose saved intent this request's reading applies
+    // (`Storage::automation_class`): what owns the fans it writes
+    // (`Runtime::owns_exact_fans`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    owned_class: Mutex<Option<i32>>,
     // The saved destination this return to Automatic applies (see `saved_preset`).
     performance: Mutex<Option<Destination>>,
     // A saved destination was left unapplied because its GPU clock effect is unsupported.
@@ -750,6 +755,11 @@ impl Permit for FanPermit {
             return Ok(None);
         }
         *self.class.lock().map_err(|_| io::ErrorKind::Other)? = Some(power);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        {
+            *self.owned_class.lock().map_err(|_| io::ErrorKind::Other)? =
+                Some(self.storage.automation_class(power)?);
+        }
         // A reconciliation validates no override, as managed
         // `ApplyFullTransitionAsync` does not.
         if self.reconcile.is_none()
@@ -1458,10 +1468,14 @@ impl Runtime {
             permit.sid == sid
                 && permit.session == session
                 && permit.storage.outstanding_fan()
+                && permit
+                    .owned_class
+                    .lock()
+                    .is_ok_and(|class| *class == Some(power))
                 && permit.selected.lock().is_ok_and(|selected| {
                     selected
                         .as_ref()
-                        .is_some_and(|(written, settings)| *written == power && settings == desired)
+                        .is_some_and(|(_, settings)| settings == desired)
                 })
         }) && self
             .drift
@@ -1835,6 +1849,8 @@ impl Runtime {
             application,
             proof,
             selected: Mutex::new(None),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            owned_class: Mutex::new(None),
             performance: Mutex::new(None),
             performance_gpu: AtomicBool::new(false),
             released: Mutex::new(None),
@@ -1878,6 +1894,7 @@ impl Runtime {
             // Saved intent is read at an unknown class without fresh AC
             // presence (see `status_query_power`).
             let query = status_query_power(power, policy_fresh.as_ref());
+            observe_query_power(&store, query)?;
             // The override document is checked before the profiles are read.
             let value = store.current_override(query)?;
             let layer =
@@ -2483,14 +2500,10 @@ fn refused_by_saved_intent(
         storage.verify_overrides()?;
         let layer = storage.profile_layer(application)?;
         for class in classes.iter() {
-            // Each class is read in its own scope: a read at one class
-            // expires a temporary kept for another (`Storage::unexpired`).
-            let intent = storage.unexpired(|| {
-                let profile = layer.at(class)?;
-                Ok(storage
-                    .desired_fan(class, profile.as_ref())?
-                    .and_then(|s| saved_intent(&s)))
-            })?;
+            let profile = layer.at(class)?;
+            let intent = storage
+                .desired_fan(class, profile.as_ref())?
+                .and_then(|s| saved_intent(&s));
             if intent.is_some_and(|intent| !intent.manual() || class != 1) {
                 return Ok(false);
             }

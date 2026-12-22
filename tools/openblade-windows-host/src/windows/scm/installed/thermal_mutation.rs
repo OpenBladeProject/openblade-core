@@ -1032,6 +1032,16 @@ pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
         _ => UNKNOWN_POWER,
     }
 }
+/// Ends the temporaries of the other Windows power kind at a projection whose
+/// base fresh Windows power agreed with (`status_query_power`): the kind is a
+/// power boundary, which only the projection may have seen. The class it shows
+/// intent at is none and ends nothing (`Storage::observe_windows_power`).
+pub(super) fn observe_query_power(storage: &Storage, query: i32) -> io::Result<()> {
+    if query == UNKNOWN_POWER {
+        return Ok(());
+    }
+    storage.observe_windows_power(query == 1)
+}
 /// The class `thermalConvergence` is derived at from a status projection's
 /// `query` (`status_query_power`). Status reports any external power as the
 /// coarse class 3, and the projection's own saved intent stays there: coarse
@@ -1767,6 +1777,7 @@ impl Runtime {
             // power agrees with the base, saved intent is read at an unknown
             // class (-1), which retires no temporary.
             let query = status_query_power(power, fresh.as_ref());
+            observe_query_power(&store, query)?;
             let value = store.current_override(query)?;
             let layer = store.profile_layer(&runtime.foreground(&policy_sid, session))?;
             let profile = layer.at(query)?;
@@ -2512,21 +2523,12 @@ fn refused_by_saved_intent(
         let layer = storage.profile_layer(application)?;
         let mut causes = Vec::new();
         for class in classes.iter() {
-            // Each class is read in its own scope: a read at one class
-            // expires a temporary kept for another (`Storage::unexpired`).
-            let cause = storage.unexpired(|| {
-                let profile = layer.at(class)?;
-                Ok(
-                    if !gpu_composed && storage.gpu_incomplete(class, profile.as_ref())? {
-                        Some(Cause::Gpu)
-                    } else if storage.desired(class, profile.as_ref())?.is_none() {
-                        Some(Cause::NoEligiblePolicy)
-                    } else {
-                        None
-                    },
-                )
-            })?;
-            let Some(cause) = cause else {
+            let profile = layer.at(class)?;
+            let cause = if !gpu_composed && storage.gpu_incomplete(class, profile.as_ref())? {
+                Cause::Gpu
+            } else if storage.desired(class, profile.as_ref())?.is_none() {
+                Cause::NoEligiblePolicy
+            } else {
                 return Ok(None);
             };
             let message = cause.message();

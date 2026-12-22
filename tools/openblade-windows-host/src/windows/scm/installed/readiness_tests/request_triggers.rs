@@ -1299,11 +1299,11 @@ fn limited_adapter(rig: &Rig) {
     s.recommended = 15;
 }
 
-/// The performance pre-check reads each class in its own
-/// `Storage::unexpired` scope. A temporary Balanced saved on the limited
-/// adapter is still selected there after the full adapter's class, read
-/// first, would have expired it. Both external profiles select no
-/// destination, so a shared scope refused the step as having none.
+/// The performance pre-check reads each class on its own. A temporary
+/// Balanced saved on the limited adapter is still selected there after the
+/// full adapter's class, which it is not kept on, was read first. Both
+/// external profiles select no destination, so a read that ended it would
+/// refuse the step as having none.
 #[tokio::test]
 async fn a_temporary_preset_on_the_limited_adapter_survives_the_performance_pre_check() {
     let files = MemoryFiles::default();
@@ -1325,7 +1325,7 @@ async fn a_temporary_preset_on_the_limited_adapter_survives_the_performance_pre_
     rig.stop().await;
 }
 
-/// The fan pre-check reads each class in its own scope too: a temporary
+/// The fan pre-check reads each class on its own too: a temporary
 /// Fixed override saved on the limited adapter over ManualCurve fans in both
 /// external profiles is the desired fan intent there, not a mode with no
 /// recipe.

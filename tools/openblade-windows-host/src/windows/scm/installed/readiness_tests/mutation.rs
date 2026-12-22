@@ -3511,6 +3511,8 @@ async fn correction_outer_lifecycle_and_transient_admission_keep_service_running
         };
         let get = || json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
         let observe = || json!({"operation":"observeState","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        // Waits for the verification read the origin tick may hold the lane with,
+        // and settles it, so no later read is owed under this admission.
         assert_eq!(outer_request(&tx, observe()).await["success"], true);
         rig.custody.fresh_refuse.store(true, Ordering::Release);
         let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
@@ -8382,7 +8384,10 @@ async fn fan_correction_saved_pending_profile_edit_and_temporary_expiry_keep_cle
         } else if kind == 1 {
             profile(4000);
         } else {
-            let _ = saved_fan(&r.storage, 2).unwrap();
+            // Another external class is read in the same Windows power
+            // generation.
+            let generation = Fresh::power_generation(r.custody.as_ref()).unwrap();
+            r.storage.observe_power(2, generation).unwrap();
             assert!(r.storage.current_fan_override(0).unwrap().is_none());
         }
         let saved = r.files.read("manual-overrides.json").unwrap();
