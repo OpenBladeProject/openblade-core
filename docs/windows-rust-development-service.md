@@ -1224,8 +1224,8 @@ same record for the same state.
   to what native serves: thermal (presets, Automatic fans, the Custom range,
   unclassified external power), fans (Automatic, Fixed and Maximum, the RPM
   range, direct transitions, manual fans on limited power, and the RPM range
-  for Balanced, Performance, Battery Saver and Battery Balanced only, the
-  presets `fan_recipe::Plan::select` plans manual fans from), battery (charge
+  for every preset except Custom, the presets `fan_recipe::Plan::select` plans
+  manual fans from), battery (charge
   limits 50 to 80 and protection off), temporary charge (the temporary full
   charge, which
   `setFullChargeOverride` refuses without `service-temporary-charge-v1`),
@@ -1282,7 +1282,7 @@ Known differences from managed:
   while on battery: managed's `FanControlPowerPolicy` would then admit Fixed
   and Maximum, which native refuses. No path that produces one was found,
   and the contract has no member for a per-source fan limit.
-- Under Silent, Custom or a battery preset the dashboard still lists Fixed
+- Under Custom or a battery preset the dashboard still lists Fixed
   and Maximum, and choosing one reverts without a message
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
   command cannot run). This is reachable now that native derives

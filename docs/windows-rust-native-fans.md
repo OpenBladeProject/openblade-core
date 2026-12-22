@@ -13,27 +13,27 @@ No 0D/81 getter or tachometer inference is added.
 
 The codec, installed dispatcher and runtime use the existing serialized
 ReadSource, Worker and Reader. Generic manual target changes send targets only.
-Balanced, Performance, Battery Saver and Battery Balanced entry preserve their
-admitted selectors; Performance entry includes independent intermediate mode
-proof. Native enters manual fans from selectors 0, 2, 3 and 6 on classified
-external power, from 0 and 2 on unclassified external power, and from 0, 3 and
-6 on battery ([Fans on battery](#fans-on-battery)). Managed also applies a Fixed
-request from Silent and Custom (5 and 4) on external power. Native stores
-those requests and replies that no native recipe applies them. Managed's state
-pairs for them, `[1, channel, 5|4, 1]`, are not fixture entries and have no
-exact-model review here, so they stay refused. An explicit Automatic
+Balanced, Performance, Silent, Battery Saver and Battery Balanced entry preserve
+their admitted selectors; Performance and Silent entry include independent
+intermediate mode proof. Native enters manual fans from selectors 0, 2, 3, 5 and
+6 on classified external power, from 0, 2 and 5 on unclassified external power,
+and from 0, 3 and 6 on battery ([Fans on battery](#fans-on-battery)).
+[Fans under Silent](#fans-under-silent) records the sources for selector 5.
+Managed also applies a Fixed request from Custom (4) on external power. Native
+stores that request and replies that no native recipe applies it, until its
+recipe, which writes the Custom levels too, is implemented. An explicit Automatic
 request that leaves saved manual fan intent goes directly to the saved
 preset, as managed does: that preset's 0D/02 pair
 carries the Automatic fan mode, so the stored performance intent is applied in
 the same pair. Without such a preset, or with a saved GPU clock effect, it keeps
-the observed selector. Under Silent or Custom
-selectors managed still hands manual fans back with a fan state pair under that
-selector; native has no such pair on external power, so there, with a saved GPU
-clock effect, neither a fan return nor a performance request leaves those manual
-fans (deferred).
+the observed selector. Under Custom managed still hands manual fans back with a
+fan state pair under that selector; native has no such pair on external power,
+so there, with a saved GPU clock effect, neither a fan return nor a performance
+request leaves those manual fans (deferred).
 Owned Stop cleanup writes only under the owner's selector,
 on any external class and on battery: the handback commands are the same there,
-except that a Performance owner on battery returns through Balanced. An explicit
+except that a Performance or Silent owner on battery returns through Balanced.
+An explicit
 Automatic request whose fans are already Automatic is a true no-op under the
 destination selector, or under a selector or power class with no native
 recipe, and never establishes ownership.
@@ -53,7 +53,7 @@ including the source it recorded. The old selector is never written back first.
 
 An explicit Automatic request closes the owner the same way when it has
 nothing to write: the plan keeps the observed selector, or no native plan
-exists (Silent, Custom, HyperBoost). It needs a
+exists (Custom, HyperBoost). It needs a
 decoded 07/8C source to resolve the saved intent: a classified class, or
 unclassified external power (source 3) with fresh Windows AC presence (see
 [unclassified external power](windows-native-thermal-mutation.md#unclassified-external-power)).
@@ -61,9 +61,9 @@ Its baseline read uses the same Custom getter as every native observation, so
 a Custom reply publishes the levels it read. Custom High/High with Automatic
 fans, which native and managed reads both reject, has no baseline: the request
 is Blocked, saves no intent and keeps the owner, and Stop still settles it.
-A saved Balanced or
-Performance preset that differs from the observed selector on external power
-writes its own pair and closes with 50. The reply names the firmware selector
+A saved Balanced,
+Performance or Silent preset that differs from the observed selector on external
+power writes its own pair and closes with 50. The reply names the firmware selector
 only when it differs from the owner's recorded
 selector, claims the saved preset only when the readback confirms it, and
 otherwise says it was not applied. HyperBoost stays refused on this path:
@@ -102,7 +102,7 @@ Disagreeing or undecodable readback (including mode 7 with manual fans) keeps
 the owner outstanding on both paths. So do manual fans under another selector at
 Stop; an explicit return on external power writes the saved destination's own
 setters and closes with 50. Without a destination there is no external fan pair
-for selectors 5 and 4, so it writes nothing, and an unsupported saved Custom
+for selector 4, so it writes nothing, and an unsupported saved Custom
 keeps the fans manual and says so, as managed does.
 
 Known gaps in this handback, none of which can submit a write:
@@ -120,7 +120,7 @@ Known gaps in this handback, none of which can submit a write:
   and no notice arrives after `STOP_PENDING`. This predates the settle-only
   permit and affects the owner's own path too.
 
-Other requests in Custom, Silent and delegated states store intent
+Other requests in Custom and delegated states store intent
 with a zero-setter pending software outcome until their separate native
 recipes exist. No fallback profile or background control loop is added.
 
@@ -209,6 +209,45 @@ hardware observation, installation or sleep/resume test establishes this slice.
 Stop guardian, duty control, cooling pad, broad automation, other models,
 full Windows replacement and coordinated runtime/package cutover remain later work.
 
+## Fans under Silent
+
+On exact RZ09-0581 the native Service runs managed's Fixed and Maximum recipes
+under Silent. They are Performance's recipes with selector 5:
+
+| Observed (0D/82) | Request | Commands |
+| --- | --- | --- |
+| Silent, Automatic fans, external power | Fixed or Maximum | `0D/02` `[1, ch, 5, 1]` on both channels, a `0D/82` readback of both, then `0D/01` `[1, ch, rpm/100]` on both |
+| Silent, manual fans, any power | Fixed or Maximum | `0D/01` on both channels alone |
+| Silent, manual fans, external power | Automatic without a saved preset, or Stop | `0D/02` `[1, ch, 5, 0]` on both |
+
+The final `0D/82` readback must show selector 5 with the requested fan mode. An
+entry and a return hold their 07/8C class, and new targets over manual fans
+continue on another external class, as managed `EnsureThermalWritePowerAsync`
+decides. A saved preset replaces the return with its own pair. [Fans on
+battery](#fans-on-battery) lists the battery rows. A manual curve enters and
+steps under Silent as it does under Performance.
+
+The support is source-reviewed. These sources are for the exact RZ09-0581:
+
+| Fact | Source that establishes it |
+| --- | --- |
+| `05/01` before the targets, targets alone for a new speed, and `05/00` for the return | Synapse product 736's policy bundle, pinned by SHA-256 in [fan power-source policy](fan-power-source-policy.md) |
+| The keyboard MCU accepts selector 5 with the manual flag and forwards both | MCU 1.07, handler `0x96D4` ([MCU and EC fan bridge](so6120-mcu107-ec-fan-bridge.md)) |
+| The EC applies manual targets under selector 5 and clamps them to 2,000–5,400 RPM | EC 1.04, `0x15E46` and the selector 5 tables ([EC fan analysis](so6120-ec104-fan-analysis.md)) |
+| `05/00`, applied and read back | the reviewed production fixture (`performance-silent-channel-1/2`) |
+| The order, waits, class pins, refusals and battery rules | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`, recorded in `fan-recipe-vectors.json` |
+
+The developer Capture tool ran `05/01`, targets at 2,000 RPM and the exact `05/00`
+restore on this model on 2026-11-05 (BIOS 4.01, full-power adapter;
+[Silent low-fan validation](silent-low-fan-validation.md)). It did not use this
+Service. Manual fans under Silent have no physical validation through the native
+Service, above 2,000 RPM, or on limited or unclassified power. On limited power
+Synapse writes Balanced's selector instead. OpenBlade keeps the selected one, as
+managed does under Performance and Silent, from the MCU and EC review in
+[external-power performance policy](external-power-performance-policy.md).
+Synapse also offers a narrower speed range under Silent (3,400–5,200 RPM). The
+2,000–5,400 RPM range here is the EC's, as for the other selectors.
+
 ## Fans on battery
 
 On RZ09-0581 the native Service runs managed's Automatic, Fixed and Maximum
@@ -224,12 +263,12 @@ after its reply.
 | Observed (0D/82) | Request | Commands |
 | --- | --- | --- |
 | Balanced, Battery Saver or Battery Balanced, Automatic fans | Fixed or Maximum | `0D/02` `[1, ch, 0\|3\|6, 1]` on both channels, then `0D/01` `[1, ch, rpm/100]` on both |
-| Those selectors, or Performance, manual fans | Fixed or Maximum | `0D/01` on both channels alone |
+| Those selectors, Performance or Silent, manual fans | Fixed or Maximum | `0D/01` on both channels alone |
 | Balanced, Battery Saver or Battery Balanced, manual fans | Automatic | `0D/02` `[1, ch, 0\|3\|6, 0]` on both |
 | Performance, Silent or Custom, manual fans | Automatic | `0D/02` `[1, ch, 0, 0]` on both |
 | Any manual fans, leaving saved manual intent | Automatic with the saved battery preset | that preset's own pair, `[1, ch, 3\|6, 0]` |
 | Performance, Silent or Custom, Automatic fans | Fixed or Maximum | none: "An AC performance selector cannot enter manual fans on battery." |
-| Silent or Custom, manual fans | Fixed or Maximum | none: native has no reviewed state pair for either selector |
+| Custom, manual fans | Fixed or Maximum | none: native has no Custom fan recipe |
 | any | ManualCurve | none: a curve needs external power |
 
 The sources, all for the exact RZ09-0581:
@@ -243,7 +282,7 @@ The sources, all for the exact RZ09-0581:
 | The state-to-selector choice, the refusals and the return through Balanced | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`, recorded |
 | No curve | `FanControlPowerPolicy.IsAvailable` and the same policy bundle, whose battery settings hold no curve |
 
-`06/01` and every battery write from Balanced or Performance are
+`06/01` and every battery write from Balanced, Performance or Silent are
 source-reviewed only. `ProductionBatteryPortTests.NativeFanRecipeVectors`
 records managed's setters, or its refusal, for every selector, fan mode, power
 class and request into
@@ -267,7 +306,7 @@ them:
   directly to the new source's preset pair and fans.
 
 Durable records keep the linked v3 contract and its progress numbers. A record
-on battery carries source 1 with selector 0, 3 or 6, or selector 2 for new
+on battery carries source 1 with selector 0, 3 or 6, or selector 2 or 5 for new
 targets over manual fans. Both readers (`fan_history.rs` and
 `WindowsNativeFanHistory.cs`) refuse source 1 on a curve record, with Custom
 levels or with another selector, and `fan-history-v3-battery-source.json`
@@ -279,8 +318,8 @@ nothing is replayed.
 
 Low power writes nothing to manual fans, as in managed. Stop hands an owned
 battery entry back under the owner's selector, and an owned curve with its
-recorded targets. A curve entered under Performance and left on battery returns
-through Balanced.
+recorded targets. A curve entered under Performance or Silent and left on battery
+returns through Balanced.
 
 Deviations from managed, each the stricter side:
 
@@ -291,8 +330,8 @@ Deviations from managed, each the stricter side:
 - A change between battery and external power stops every recipe before its
   next setter, and nothing is replayed. Managed continues one from Balanced and
   a target-only change under Performance, Silent or Custom.
-- New targets over manual fans under Silent or Custom are refused; managed
-  writes the target pair.
+- New targets over manual fans under Custom are refused; managed writes the
+  target pair.
 - An explicit performance request over manual fans OpenBlade owns is refused
   on battery until the fans return to Automatic, because their record must
   close first. Managed writes the battery preset's pair, which also returns
