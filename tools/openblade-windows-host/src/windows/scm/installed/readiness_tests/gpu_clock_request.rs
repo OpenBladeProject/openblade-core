@@ -791,32 +791,43 @@ async fn managed_gpu_clock_tuning_vectors_replay_through_the_dispatcher() {
 /// the adapter read that follows the half's preparation.
 #[tokio::test]
 async fn a_dropped_request_submits_nothing() {
-    keep_real_clock();
     let fake = Fake::new(0, 0);
     let (rig, _) = rig_plugged(&fake);
     let (release, hold) = mpsc::channel();
     let hold = Arc::new(StdMutex::new(Some(hold)));
-    let reached = Arc::new(AtomicBool::new(false));
+    let reached = Arc::new(tokio::sync::Notify::new());
     {
         let reached = reached.clone();
         rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |read| {
             if read == 2
                 && let Some(hold) = hold.lock().unwrap().take()
             {
-                reached.store(true, Ordering::Release);
+                reached.notify_one();
                 let _ = hold.recv();
             }
         }));
     }
-    let dropped = tokio::time::timeout(
-        Duration::from_millis(300),
-        rig.gpu_clock(1, true, 125, 500, 1),
-    )
-    .await;
-    assert!(dropped.is_err(), "the request is still waiting");
-    assert!(reached.load(Ordering::Acquire));
+    // The request is dropped where the job stands, however long it took to
+    // get there.
+    tokio::select! {
+        biased;
+        () = reached.notified() => {}
+        reply = rig.gpu_clock(1, true, 125, 500, 1) => panic!("completed: {reply}"),
+    }
     release.send(()).unwrap();
-    std::thread::sleep(Duration::from_millis(300));
+    // Wait for the job's thread to end, not for a time it was given: whatever
+    // it was going to submit is then in. Only the dropped request has
+    // cancelled it; draining the reader here would cancel it too.
+    tokio::time::timeout(
+        crate::discovery::performance::worker_tests::HANG_GUARD,
+        async {
+            while rig.port.running_threads() > 0 {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        },
+    )
+    .await
+    .expect("the dropped job ended");
     assert_eq!(fake.sets(), 0);
     assert_eq!(firmware_writes(&rig), 0);
     assert!(stored(&rig).is_none());

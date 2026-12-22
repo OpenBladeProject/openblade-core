@@ -1948,9 +1948,11 @@ async fn a_tick_getter_finishing_before_its_job_deadline_resolves_the_entry() {
     let rig = observed_thermal().await;
     pend(&rig).await;
     consoled(&rig);
-    slow_one_shot_transfers(&rig, std::time::Duration::from_millis(800));
+    // The latency passes on the job's paused clock, and the tick runs frozen,
+    // so a loaded host spends none of what the deadline leaves after it.
+    rig.port.state.lock().unwrap().latency = Some(std::time::Duration::from_millis(800));
     let frames = sent(&rig).len();
-    tick(&rig).await;
+    frozen(&rig.port, tick(&rig)).await;
     rig.port.state.lock().unwrap().latency = None;
     assert_eq!(sent(&rig).len(), frames + 1, "one getter");
     assert!(!rig.reader.one_shot_in_flight());

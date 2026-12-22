@@ -1805,7 +1805,9 @@ async fn a_late_suspend_notice_still_releases_the_keyboard() {
         rig.runtime
             .read_notice_age(move |_| Some(Duration::from_millis(1500 - left)));
         suspend(&rig);
-        tick(&rig).await;
+        // Frozen: `left` is spent by the Service's own waits only, not by
+        // what a loaded host keeps the test thread waiting.
+        frozen(&rig.port, tick(&rig)).await;
         assert_eq!(prepared(&rig), Some(Release::Restored), "{left}");
         assert_eq!((sets(&rig), mode(&rig)), (2, NORMAL), "{left}");
         rig.custody.lifecycle.ingress(POWER, RESUME);
