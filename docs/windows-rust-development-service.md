@@ -1755,12 +1755,12 @@ reconciliation, every native counterpart of a managed
 pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
 requests, refresh-rate changes, display-brightness presses, the profile
 triggers, the temporary-charge cancel on Battery, the lighting keepalive and
-frame stream, and the keyboard Driver-mode owner's maintenance and release.
+frame stream, the keyboard Driver-mode owner's maintenance and release, and
+the owned HyperBoost exit at Stop, a suspend and a display-off.
 A paused lifecycle cause runs once the pause clears, and a paused report's
 reconciliation stays owed for the next report. The fan
-handback at Stop and HyperBoost's lifecycle cleanup still run, unlike
-managed's: native reaches those firmware handoffs directly, and their writes
-touch none of the one-shot controls.
+handback at Stop still runs, unlike managed's: native reaches that firmware
+handoff directly, and its writes touch none of the one-shot controls.
 
 The feature adds the capability marker `service-one-shot-laptop-controls-v1`
 after keyboard lighting's. Both package readers refuse the feature and the
