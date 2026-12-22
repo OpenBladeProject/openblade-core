@@ -452,15 +452,17 @@ public sealed partial class SetupCommandRunnerTests
 
     // Setup Program's composition of a later run of the same mailbox package:
     // the prior selection, the actual platform's stop and handoff, the runner.
+    // A store no run used yet has no selection, as on a first run. A null
+    // service is not registered.
     private static async Task<(Exception? Reported, SetupServiceTransition Transition, List<string> Operations)> RunMailboxInstallerAgain(
-        WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles handoff, WindowsNativePackage package, SetupServiceState service = SetupServiceState.Stopped)
+        WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles handoff, WindowsNativePackage package, SetupServiceState? service = SetupServiceState.Stopped)
     {
         using var tree = new SetupPayloadTransactionTests.TestTree();
         tree.CreateCompletePayload();
         tree.WriteInstall("old.bin", [1]);
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         var incoming = await OpenPackage(package, source);
-        var scm = new InertNativeScm { Exists = true, State = service };
+        var scm = new InertNativeScm { Exists = service is not null, State = service ?? default };
         var actual = WindowsSetupPlatformTestFactory.Create(serviceControl: scm, paths: tree.Paths, payloadDirectory: tree.Payload,
             nativePackage: incoming, nativeRequest: Guid.NewGuid());
         actual.OpenNativeProductStore = epochs.RetainFixtureView;
@@ -471,9 +473,9 @@ public sealed partial class SetupCommandRunnerTests
         var platform = new RecordingSetupPlatform
         {
             PayloadOverride = await actual.StagePayloadAsync(CancellationToken.None),
-            ServiceExists = true,
+            ServiceExists = service is not null,
             ServiceWasRunning = false,
-            PredecessorKind = SetupServicePredecessorKind.Native,
+            PredecessorKind = prior is null ? null : SetupServicePredecessorKind.Native,
             Transaction = new RecordingPayloadTransaction(true),
             PrepareService = actual.PrepareServiceForInstallAsync,
         };
@@ -583,6 +585,38 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Null(refusal.InnerException);
         Assert.Equal(before.Keys.Order(), Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).Order());
         foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+    }
+
+    // The previous version's uninstaller removes the Service and leaves the
+    // epoch, which still closes.
+    [Fact]
+    public async Task ALaterMailboxInstallClosesTheEpochWithoutARegisteredService()
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        using (var transfer = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, MailboxRun('1', "17:100"), '6'))
+        using (var epoch = WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: Storage(handoff)))
+        { epoch.MarkUnresolved(); }
+        Assert.IsType<SetupNativeRecordsClosedException>((await RunMailboxInstallerAgain(epochs, handoff, packages.Native, service: null)).Reported);
+        AdmitManagedService(epochs);
+    }
+
+    // Without an earlier native run there is nothing to close, only the
+    // missing predecessor to name.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task AFirstMailboxInstallNeedsARunningManagedService(bool registered)
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        var (reported, transition, _) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native, registered ? SetupServiceState.Stopped : null);
+        var refusal = Assert.IsType<IOException>(registered ? Assert.IsType<SetupPreviousVersionRestoredException>(reported).InnerException : reported);
+        Assert.Equal("Native mailbox observation requires a running handoff-capable managed upgrade first.", refusal.Message);
+        Assert.Equal(SetupServiceTransition.Unchanged, transition);
+        Assert.Null(epochs.ReadCurrent());
     }
 
     // A package without a mailbox handoff needs no running predecessor, so its
