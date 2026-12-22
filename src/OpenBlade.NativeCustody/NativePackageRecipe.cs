@@ -66,9 +66,9 @@ internal sealed class NativePackageRecipe
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     // Never present in product builds. It lasts for the calling test only, so other tests in the
     // same assembly still read the closed constant.
-    private static readonly AsyncLocal<bool> admittedForTest = new();
-    internal static void AdmitGuardianForTest(bool admitted = true) => admittedForTest.Value = admitted;
-    internal static bool AdmitsGuardian => GuardianAdmitted || admittedForTest.Value;
+    private static readonly AsyncLocal<bool> AdmittedForTest = new();
+    internal static void AdmitGuardianForTest(bool admitted = true) => AdmittedForTest.Value = admitted;
+    internal static bool AdmitsGuardian => GuardianAdmitted || AdmittedForTest.Value;
 #else
     internal static bool AdmitsGuardian => GuardianAdmitted;
 #endif
