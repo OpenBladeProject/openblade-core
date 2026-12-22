@@ -45,8 +45,13 @@ public sealed partial class MainWindow
         }
     }
 
-    private void OnProfilePresentationChanged(object? sender, PropertyChangedEventArgs args) =>
-        ProfileSettingRow.Refresh(profileSettingRows, ViewModel, args.PropertyName);
+    private void OnProfilePresentationChanged(object? sender, PropertyChangedEventArgs args)
+    {
+        if (Volatile.Read(ref disposed) == 0)
+        {
+            ProfileSettingRow.Refresh(profileSettingRows, ViewModel, args.PropertyName);
+        }
+    }
 
     private void OnProfileSettingClick(object sender, RoutedEventArgs args)
     {

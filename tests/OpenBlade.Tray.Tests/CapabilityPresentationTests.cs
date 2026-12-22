@@ -2489,6 +2489,8 @@ public sealed class CapabilityPresentationTests
         Assert.Contains("AddRows(ProfileCompactRows, \"CompactProfileComparisonRowTemplate\", profileSettingRows);",
             source, StringComparison.Ordinal);
         Assert.Contains("\"SettingsLastRowStyle\"", source, StringComparison.Ordinal);
+        Assert.Contains("ProfileSettingRow.Refresh(profileSettingRows, ViewModel);", source, StringComparison.Ordinal);
+        Assert.Contains("ViewModel.PropertyChanged += OnProfilePresentationChanged;", source, StringComparison.Ordinal);
         string window = ReadTraySource("MainWindow.xaml.cs");
         Assert.Contains("InitializeProfileSettingRows();", window, StringComparison.Ordinal);
         Assert.Contains("ViewModel.PropertyChanged -= OnProfilePresentationChanged;", window, StringComparison.Ordinal);
