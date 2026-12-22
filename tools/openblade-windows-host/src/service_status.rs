@@ -543,9 +543,11 @@ impl HyperBoostStatus {
     }
 
     /// Managed `HyperBoostBlockingControllers` from one controller
-    /// observation (`ServiceControlRuntime.cs` 16139-16145): the blockers
+    /// observation (`ServiceControlRuntime.cs` 16216-16247): the blockers
     /// the status also lists as potential controllers, in that list's
-    /// spelling and order (ordinal), once each ignoring case. The managed
+    /// spelling and order (ordinal), once each ignoring case. ASCII case is
+    /// enough: every name already matched an ASCII controller name, and
+    /// `OrdinalIgnoreCase` folds no other letter to an ASCII one. The managed
     /// codec refuses a status whose blockers are not such a subset
     /// (`IpcMessageCodec.cs` 523-538).
     pub(crate) fn blocking(potential: &[String], blockers: &[String]) -> Vec<String> {

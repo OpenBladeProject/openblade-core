@@ -148,7 +148,10 @@ request, and a newer notice supersedes an unpublished one.
   is used; this order holds whether or not the client tracks its security
   context dynamically. The helper restricts its DLL search to System32,
   connects at identification level within 5 s, and requires that the pipe
-  server is its Toolhelp parent and runs its own image. The pipe carries
+  server is its Toolhelp parent and runs its own image. The two image paths are
+  compared as managed compares them, as full paths under `OrdinalIgnoreCase`,
+  so an install folder with letters outside ASCII is accepted in any case; an
+  image path that is not valid Unicode is refused. The pipe carries
   managed's line protocol: one `ThxAudioHelperRequest` line (`operation`
   first, then the request's members, `version` and `endpoint`) and one
   `ThxAudioHelperResponse` line back, each bounded at 64 KiB. A read has 8 s

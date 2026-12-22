@@ -383,12 +383,12 @@ fn retryable(error: &io::Error) -> bool {
 /// Managed `WindowsThxAudioHelperParentVerifier`: the pipe's server is this
 /// process's Toolhelp parent and runs this same image.
 fn trusted_parent(parent: u32) -> bool {
-    let Ok(own) = std::env::current_exe() else {
-        return false;
-    };
+    let own = std::env::current_exe().ok();
     super::super::admission::windows::parent_of(std::process::id()) == Some(parent)
-        && super::super::admission::windows::image_of(parent)
-            .is_some_and(|image| image.eq_ignore_ascii_case(&own.to_string_lossy()))
+        && super::same_image(
+            super::super::admission::windows::image_of(parent).as_deref(),
+            own.as_deref().and_then(|own| own.to_str()),
+        )
 }
 
 type DeviceCall = unsafe extern "C" fn(*const c_char) -> u8;
