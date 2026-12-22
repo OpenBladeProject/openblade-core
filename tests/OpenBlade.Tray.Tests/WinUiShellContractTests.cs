@@ -1190,7 +1190,8 @@ public sealed class WinUiShellContractTests
         Assert.Contains("x:Name=\"DashboardPageHeader\"", xaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"LightingPageHeader\"", xaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"DisplayPageHeader\"", xaml, StringComparison.Ordinal);
-        Assert.Equal(3, CountOccurrences(
+        // Laptop, Lighting, Display and Cooling pad.
+        Assert.Equal(4, CountOccurrences(
             xaml,
             "Content=\"{x:Bind ViewModel.SaveToActiveProfileLabel, Mode=OneWay}\""));
         Assert.Contains(

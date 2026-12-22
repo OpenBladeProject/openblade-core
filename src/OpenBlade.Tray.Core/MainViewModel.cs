@@ -512,6 +512,19 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         SaveProfilesCommand = CreateCommand(
             SaveProfilesAsync,
             CanSaveProfiles);
+        SaveCoolingPadProfileCommand = CreateCommand(
+            SaveCoolingPadProfileAsync,
+            _ => CanSaveCoolingPadProfile);
+        ClearCoolingPadProfileCommand = CreateCommand(
+            ClearCoolingPadProfileAsync,
+            _ => CanClearCoolingPadProfile);
+        CoolingPad.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(CoolingPadViewModel.HasPendingChange))
+            {
+                NotifyCoolingPadProfile();
+            }
+        };
         DiscardProfileDraftCommand = CreateCommand(
             DiscardProfileDraftAsync,
             _ => HasActiveProfileDraft
@@ -1090,6 +1103,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             Notify(nameof(ActiveSavedThxAudioProfile));
             Notify(nameof(CanSaveThxAudioProfile));
             Notify(nameof(SaveToActiveProfileLabel));
+            NotifyCoolingPadProfile();
             NotifyGamingModeKeyPolicy();
             NotifyActiveFanSelectionBinding();
             Notify(nameof(BatteryPowerFlowLabel));
@@ -8960,6 +8974,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(HasLaptopPageProfileSaveOpportunity), HasLaptopPageProfileSaveOpportunity);
         NotifyProfileDifferenceState();
         NotifySelectedProfilePresentation();
+        NotifyCoolingPadProfile();
     }
 
     private void NotifySelectedProfilePresentation()

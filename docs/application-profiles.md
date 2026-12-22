@@ -25,7 +25,8 @@ lighting settings? Create a profile for that game and change just HDR.
 
 ## What can I change?
 
-Choose performance, fans, lighting, display settings and Gaming mode.
+Choose performance, fans, lighting, display settings, Gaming mode and, with a
+Razer Laptop Cooling Pad connected, its fan and lighting settings.
 **Copy saved controls from this power profile** starts with the power profile’s
 custom CPU and GPU levels, fan curve and complete lighting effect. You can
 then change or clear individual settings. To design a new effect, use

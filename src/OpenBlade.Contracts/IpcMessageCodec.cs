@@ -18,7 +18,8 @@ public static class OpenBladeIpc
     // Protocol 89 adds the RZ09-0530 keyboard-MCU edition for regional key maps.
     // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
     // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
-    public const int ProtocolVersion = 91;
+    // Protocol 92 adds cooling-pad settings to power and application profiles.
+    public const int ProtocolVersion = 92;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -289,7 +290,8 @@ public static class IpcMessageCodec
                 && ValidWindowsPowerModes(update.Profiles.WindowsPowerModes)
                 && LegacyWindowsPowerModesAreClear(update.Profiles)
                 && ValidApplicationProfiles(update.Profiles.ApplicationProfiles)
-                && ValidProfileDisplays(update.Profiles),
+                && ValidProfileDisplays(update.Profiles)
+                && ValidCoolingPadProfiles(update.Profiles),
             ReportApplicationContextRequest report => report.InstanceId != Guid.Empty
                 && report.Sequence > 0
                 && (report.ExecutablePath is null
@@ -615,6 +617,10 @@ public static class IpcMessageCodec
         if (!ValidProfileDisplays(status.Profiles))
         {
             throw InvalidStatus("display profile state is invalid");
+        }
+        if (!ValidCoolingPadProfiles(status.Profiles))
+        {
+            throw InvalidStatus("cooling pad profile state is invalid");
         }
         if (status.EffectiveLaptopBehavior is null)
         {
@@ -1134,6 +1140,7 @@ public static class IpcMessageCodec
             CustomPerformance = ProjectProtocol51CustomSettings(profile.CustomPerformance),
             Lighting = ProjectProtocol51LightingSetting(profile.Lighting),
             ThxAudio = null,
+            CoolingPad = null,
             FanControl = ProjectProtocol51FanControl(profile.FanControl),
         };
 
@@ -1233,7 +1240,14 @@ public static class IpcMessageCodec
         && (!value.Fans.HasValue || Enum.IsDefined(value.Fans.Value))
         && (value.Lighting is null
             || LightingSettingsValidation.IsWellFormed(value.Lighting))
+        && CoolingPadSettings.IsProfileEntry(value.CoolingPad)
         && ValidDisplay(value.Display);
+
+    // Runs after ValidProfileDisplays has established that all three profiles exist.
+    private static bool ValidCoolingPadProfiles(ProfileSet profiles) =>
+        CoolingPadSettings.IsProfileEntry(profiles.PluggedIn.CoolingPad)
+        && CoolingPadSettings.IsProfileEntry(profiles.Battery.CoolingPad)
+        && CoolingPadSettings.IsProfileEntry(profiles.UsbC.CoolingPad);
 
     private static bool ValidProfileDisplays(ProfileSet profiles) =>
         profiles.PluggedIn is not null

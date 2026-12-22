@@ -85,7 +85,35 @@ public static class ProfilePresentationFactory
         {
             DisplayBrightness = Value(TrayText.Get("Display brightness"), display.BrightnessPercent is byte brightness
                 ? TrayText.Format("{0}%", brightness) : TrayText.Get("Not set")),
+            CoolingPad = Value(TrayText.Get("Cooling pad"), FormatCoolingPad(profile.CoolingPad)),
         };
+    }
+
+    private static string FormatCoolingPad(CoolingPadSettings? settings)
+    {
+        if (settings is null)
+        {
+            return TrayText.Get("Not set");
+        }
+        string fan = settings.FanMode switch
+        {
+            CoolingPadFanMode.Off => TrayText.Get("Off"),
+            CoolingPadFanMode.Fixed => TrayText.Format("Fixed, {0:N0} RPM", settings.FixedRpm),
+            CoolingPadFanMode.HostCurve => TrayText.Get("Manual fan curve"),
+            CoolingPadFanMode.Auto => TrayText.Get("Automatic"),
+            _ => TrayText.Get("Leave unchanged"),
+        };
+        string lighting = settings.LightingMode switch
+        {
+            CoolingPadLightingMode.Off => TrayText.Get("Off"),
+            CoolingPadLightingMode.Static => TrayText.Get("Static"),
+            CoolingPadLightingMode.Breathing => TrayText.Get("Breathing"),
+            CoolingPadLightingMode.Spectrum => TrayText.Get("Spectrum"),
+            CoolingPadLightingMode.Wave => TrayText.Get("Wave"),
+            CoolingPadLightingMode.KeyboardMirror => TrayText.Get("Mirror keyboard"),
+            _ => TrayText.Get("Leave unchanged"),
+        };
+        return TrayText.Format("Fan: {0}{2}Lighting: {1}", fan, lighting, Environment.NewLine);
     }
 
     private static string FormatOptionalToggle(bool? value) => value switch
@@ -171,6 +199,7 @@ public static class ProfilePresentationFactory
             MarkPending(saved.StartupAnimation, pending.StartupAnimation))
         {
             DisplayBrightness = MarkPending(saved.DisplayBrightness, pending.DisplayBrightness),
+            CoolingPad = MarkPending(saved.CoolingPad, pending.CoolingPad),
         };
     }
 
