@@ -532,13 +532,10 @@ Remaining:
      and a held key's release still goes out.
    - Retirement: the coordinator drops a helper's relay with the helper.
      At the Agent's stop it first waits up to four seconds for the helper
-     (`RETIRE_WAIT`), so dropping the relay can add up to 3.25 s to that
-     wait, about 7.3 s in all, past the role's six-second retirement bound
-     (`RETIRE`). When the bound passes first, the role reports that the
-     coordinator did not retire, even if the helper ended in time, and
-     returns without joining the coordinator's thread; the relay's thread
-     still stops within its own bounds. This is a known gap, not yet
-     fixed.
+     (`RETIRE_WAIT`), and dropping the relay can then add up to 3.25 s. The
+     role's own retirement bound (`RETIRE`, 7.75 s) covers both, and stays
+     under the ten seconds the installed relaunch waits for the Agent to
+     exit. Compile-time checks keep both.
 
    The worker's function row (`keyboard_driver::row`), which
    `WorkerMachine::function_row` now builds in a build with the function
