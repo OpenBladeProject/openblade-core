@@ -33,13 +33,14 @@ The header names the version, and the version fixes the roles and their order.
 | Version | Digests, in order | Size | Use |
 | --- | --- | --- | --- |
 | `v1` | Service, Session Agent | 132 bytes | The only version production writes and reads |
-| `v2` | Service, Session Agent, Fan Stop guardian | 164 bytes | Codec and tests only |
+| `v2` | Service, Session Agent, Fan Stop guardian | 164 bytes | Three-role packages, which production refuses |
 
 A reader is told which version to accept and refuses every other one. It does
 not choose a version from the bytes, so an extra role cannot pass unnoticed.
-All digests in one inventory must differ. Admitting the guardian also needs
-the package record, the epoch and the Rust reader to change, so the bundle
-reader still refuses a `v2` inventory and a guardian image in `payload\native`.
+All digests in one inventory must differ. The package readers take the version
+from `NativePackageRecipe`. Its closed constant makes the bundle reader refuse a
+`v2` inventory and a guardian image in `payload\native`; see
+[three-role packages](../../docs/windows-native-package-epochs.md#three-role-packages).
 
 ## Payload layouts
 
@@ -80,8 +81,8 @@ Reading the managed files of such a bundle checks the same declarations and
 leaves the native files out of the result. It does not decode the inventory or
 extract the role images.
 
-The Rust candidate-receipt reader (`candidate_receipt.rs`) does not know this
-layout yet and refuses a receipt with these role paths. A reader from before
+The Rust candidate-receipt reader (`candidate_receipt.rs`) takes the two role
+paths of this layout or of the shared one, never one of each. A reader from before
 this layout refuses the bundle, because the inventory is not at the path it
 knows.
 

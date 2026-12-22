@@ -8,15 +8,24 @@ internal enum NativeEpochBoundary { Reserved, PackageWritten, OriginWritten, Pha
 
 internal sealed record NativeEpochRecord(NativeEpochPhase Phase, string Epoch, string Predecessor,
     long Ordinal, string Installation, string Package, string Request, string ServiceId, string AgentId,
-    string Readiness, string Owner)
+    string Readiness, string Owner, string? GuardianId = null)
 {
-    internal byte[] Encode() => NativeCanonical.Lines("OpenBlade.NativeEpoch.v1", Phase.ToString(), Epoch,
-        Predecessor, Ordinal.ToString(CultureInfo.InvariantCulture), Installation, Package, Request,
-        ServiceId, AgentId, Readiness, Owner);
+    // The package version this record names: only a package with the Fan Stop guardian has its id.
+    internal NativePackageRecipe Recipe => NativePackageRecipe.For(GuardianId is not null);
+
+    internal byte[] Encode()
+    {
+        string[] fields = [Phase.ToString(), Epoch,
+            Predecessor, Ordinal.ToString(CultureInfo.InvariantCulture), Installation, Package, Request,
+            ServiceId, AgentId, Readiness, Owner];
+        return NativeCanonical.Lines(Recipe.EpochHeader, GuardianId is null ? fields : [.. fields, GuardianId]);
+    }
 
     internal static NativeEpochRecord Parse(byte[] bytes)
     {
-        string[] f = NativeCanonical.ParseLines(bytes, "OpenBlade.NativeEpoch.v1", 12);
+        var recipe = NativePackageRecipe.OfEpochRecord(bytes);
+        string[] f = NativeCanonical.ParseLines(bytes, recipe.EpochHeader, recipe.EpochLines);
+        string? guardian = recipe.HasGuardian ? f[11] : null;
         if (!Enum.TryParse<NativeEpochPhase>(f[0], out var phase) || !Enum.IsDefined(phase) || phase.ToString() != f[0]
             || !NativeCanonical.IsHex(f[1], 32) || f[1].All(c => c == '0') || !NativeCanonical.IsHex(f[2], 64)
             || !long.TryParse(f[3], NumberStyles.None, CultureInfo.InvariantCulture, out long ordinal) || ordinal < 1
@@ -25,9 +34,11 @@ internal sealed record NativeEpochRecord(NativeEpochPhase Phase, string Epoch, s
             || !NativeCanonical.IsHex(f[9], 64) || !NativeCanonical.IsHex(f[10], 64)
             || f[7].Length != 72 || !f[7].EndsWith("-service", StringComparison.Ordinal) || !NativeCanonical.IsHex(f[7][..64], 64)
             || f[8].Length != 70 || !f[8].EndsWith("-agent", StringComparison.Ordinal) || !NativeCanonical.IsHex(f[8][..64], 64)
+            || guardian is not null && (guardian.Length != 73 || !guardian.EndsWith("-guardian", StringComparison.Ordinal) || !NativeCanonical.IsHex(guardian[..64], 64))
             || (phase == NativeEpochPhase.Committed) == (f[9] == new string('0', 64)))
         { throw new InvalidDataException("Native epoch record fields are invalid."); }
-        return new(phase, f[1], f[2], ordinal, f[4], f[5], f[6], f[7], f[8], f[9], f[10]);
+        NativePackageRecipe.RequireOneBuild(f[7], f[8], guardian);
+        return new(phase, f[1], f[2], ordinal, f[4], f[5], f[6], f[7], f[8], f[9], f[10], guardian);
     }
 }
 
@@ -71,6 +82,8 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
         ManagedMailboxStorage? storage = null, NativeEpochReservation? reservation = null)
     {
         if (request == Guid.Empty) { throw new InvalidDataException("Native epoch requires a fresh Setup request."); }
+        // A package version that is not admitted is refused here, before anything is reserved.
+        var candidates = package.Roles();
         testCrashBoundary?.Invoke(NativeEpochBoundary.AdmissionRequested);
         var writer = files.AcquireWriter();
         WindowsNativeEpochFiles.DirectoryLease? generation = null;
@@ -116,12 +129,18 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
                 using var held = files.OpenFile(record);
                 byte[] priorBytes = WindowsNativeEpochFiles.ReadBounded(held, 16384);
                 bool legacy = System.Text.Encoding.ASCII.GetString(priorBytes).StartsWith("OpenBlade.NativePackage.v1\n", StringComparison.Ordinal);
-                string[] prior = NativeCanonical.ParseLines(priorBytes, legacy ? "OpenBlade.NativePackage.v1" : "OpenBlade.NativePackage.v2", legacy ? 12 : 13);
-                foreach (string encoded in prior[8..10])
+                string[] prior;
+                if (legacy) { prior = NativeCanonical.ParseLines(priorBytes, "OpenBlade.NativePackage.v1", 12)[8..10]; }
+                else
+                {
+                    var (recipe, fields) = NativePackageRecipe.ReadPackageRecord(priorBytes);
+                    prior = [.. recipe.Images.Select(image => fields[image.RecordField])];
+                }
+                foreach (string encoded in prior)
                 {
                     byte[] priorArtifact = NativeCanonical.Base64(encoded, "OpenBlade.NativePackage");
                     string[] artifact = NativeArtifact.RecordFields(priorArtifact);
-                    foreach (var candidate in new[] { package.Service, package.Agent })
+                    foreach (var candidate in candidates.Select(role => role.Artifact))
                     {
                         if (artifact[0] == candidate.Id && !priorArtifact.AsSpan().SequenceEqual(candidate.Encode()))
                         { throw new InvalidDataException("Native artifact ID already maps to different bytes or provenance."); }
@@ -228,8 +247,8 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
         heldApp = null;
         evidence.Add(app);
         files.VerifyHeldDirectory(app, Path.Combine(GenerationDirectory, "app"));
-        foreach (string name in new[] { "startup-owner.bin", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin", "package.exe", "origin.bin",
-            @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe" })
+        foreach (string name in (string[])["startup-owner.bin", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin", "package.exe", "origin.bin",
+            .. current.Recipe.Images.Select(image => image.Entry)])
         {
             if (!heldEvidence.Remove(name, out var stream))
             { throw new InvalidOperationException("Native evidence was not retained from its creation: " + name); }

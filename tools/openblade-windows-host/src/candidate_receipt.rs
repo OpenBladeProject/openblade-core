@@ -37,6 +37,21 @@ const MAX_RECEIPT_BYTES: u64 = 4096;
 const EMPTY_GUID: &str = "00000000-0000-0000-0000-000000000000";
 #[cfg(feature = "scratch-candidate-receipt")]
 const AGENT_NAME: &str = "OpenBlade.SessionAgent.exe";
+/// Where a package holds the Service and the Session Agent: among the managed
+/// files under their installed names, or in the separate native folder under
+/// Cargo's. The managed `WindowsNativePayloadPaths` states both layouts. One
+/// package uses one of them for both roles.
+#[cfg(feature = "scratch-candidate-receipt")]
+const PAYLOAD_LAYOUTS: [[&str; 2]; 2] = [
+    [
+        r"payload\OpenBlade.Service.exe",
+        r"payload\OpenBlade.SessionAgent.exe",
+    ],
+    [
+        r"payload\native\openblade-windows-service-candidate.exe",
+        r"payload\native\openblade-windows-agent-candidate.exe",
+    ],
+];
 #[cfg(feature = "scratch-candidate-receipt")]
 pub(super) const SCRATCH_LAUNCH_NAME: &str = "candidate-setup-launch.v3";
 
@@ -595,7 +610,6 @@ impl RoleImage {
     fn matches(&self, role: u8, name: &str) -> bool {
         self.role == role
             && self.installed_name == name
-            && self.payload_path.strip_prefix("payload\\") == Some(name)
             && canonical_id(&self.payload_id)
             && canonical_id(&self.cabinet_member)
             && (1..=MAX_IMAGE_BYTES).contains(&self.length)
@@ -626,6 +640,10 @@ fn parse(bytes: &[u8], scope: &str, expected_phase: &str) -> io::Result<Receipt>
         || record.sequence <= 0
         || !record.service.matches(0, IMAGE_NAME)
         || !record.session_agent.matches(1, AGENT_NAME)
+        || !PAYLOAD_LAYOUTS.contains(&[
+            record.service.payload_path.as_str(),
+            &record.session_agent.payload_path,
+        ])
         || record
             .service
             .payload_id

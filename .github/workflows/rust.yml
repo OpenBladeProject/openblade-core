@@ -553,6 +553,8 @@ jobs:
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           cargo fmt --all --check --manifest-path $manifest
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }}
+          # Compiled only: the receipt test needs a standard user token, and the hosted runner is elevated.
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features scratch-candidate-receipt --test candidate_receipt_offline --no-run
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --all-targets -- -D warnings
           cargo build --locked --manifest-path $manifest --target ${{ matrix.target }}
           cargo build --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-rust-session-agent --features session-test-support

@@ -147,3 +147,9 @@ to that list; `Publish-NativePackage.ps1` needs no change. The inventory tool
 refuses a role that the readers do not admit yet. If a reader returns the new image
 separately, `NativeBundleVerifier` in the inventory tool must compare it too.
 Until it does, the script refuses the package.
+
+The readers know the Fan Stop guardian, but
+[do not admit it yet](windows-native-package-epochs.md#three-role-packages).
+`NativeBundleVerifier` already compares its image. `NativePayloadWriter` still
+writes an inventory of two roles and has to ask for the version with the guardian
+when the readers admit it.

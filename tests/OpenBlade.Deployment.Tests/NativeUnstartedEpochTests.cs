@@ -262,8 +262,10 @@ public sealed class NativeUnstartedEpochTests
         public byte[] VerificationProjection => package.VerificationProjection;
         public System.Collections.Immutable.ImmutableArray<byte> ServiceImage => package.ServiceImage;
         public System.Collections.Immutable.ImmutableArray<byte> AgentImage => package.AgentImage;
+        public System.Collections.Immutable.ImmutableArray<byte> GuardianImage => package.GuardianImage;
         public NativeArtifact Service => package.Service;
         public NativeArtifact Agent => package.Agent;
+        public NativeArtifact? Guardian => package.Guardian;
         public void CopyPackageTo(Stream destination) => package.CopyPackageTo(destination);
         public void Dispose() { }
     }

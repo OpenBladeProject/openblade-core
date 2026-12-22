@@ -24,12 +24,19 @@ internal static class NativeBundleVerifier
         var extracted = WindowsNativeInventoryBurnExtractor.ExtractRoles(
             snapshot, WindowsNativeBurnProfile.AuthoredOpenBlade, version, CancellationToken.None);
         _ = WindowsNativeInventoryBurnExtractor.ReadManagedDeclarations(snapshot, version, CancellationToken.None);
-        var inventory = WindowsNativeRoleInventory.DecodeForBuild(build, extracted.Resource.AsSpan());
-        NativeFile[] roles =
+        // The extractor returns a guardian exactly when the bundle holds the inventory version that lists one.
+        var inventory = WindowsNativeRoleInventory.DecodeForBuild(build, extracted.Resource.AsSpan(),
+            extracted.Guardian is null ? WindowsNativeInventoryVersion.ServiceAndAgent : WindowsNativeInventoryVersion.WithFanStopGuardian);
+        List<NativeFile> roles =
         [
             Role(inventory, WindowsNativeRole.Service, extracted.Service),
             Role(inventory, WindowsNativeRole.SessionAgent, extracted.SessionAgent),
         ];
+        if (extracted.Guardian is { } guardian)
+        {
+            roles.Add(Role(inventory, WindowsNativeRole.FanStopGuardian, guardian));
+        }
+
         int files = RequireStagedFiles(bundle, layout.ReadDeclaredHashes(snapshot));
         return new(snapshot.Length, sha256, roles, files, limits);
     }

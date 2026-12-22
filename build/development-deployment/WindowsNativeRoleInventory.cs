@@ -57,9 +57,6 @@ internal sealed class WindowsNativeRoleInventory
     private const int BuildBytes = RevisionBytes + (4 * sizeof(ushort));
     private const int DigestBytes = SHA256.HashSizeInBytes;
 
-    // Production authors and reads this version only. Callers that admit another one must name it.
-    internal const WindowsNativeInventoryVersion AdmittedVersion = WindowsNativeInventoryVersion.ServiceAndAgent;
-
     private readonly ImmutableArray<string> sha256ByRole;
 
     private WindowsNativeRoleInventory(ImmutableArray<string> sha256ByRole) => this.sha256ByRole = sha256ByRole;
@@ -98,9 +95,11 @@ internal sealed class WindowsNativeRoleInventory
     };
 
     // Build output alone is not a trust decision. Take every role from one controlled x64 build.
+    // A caller that authors or reads the guardian's version must name it. The package readers take
+    // the version from NativePackageRecipe, which decides whether a package may carry the guardian.
     internal static ImmutableArray<byte> CreateResource(
         WindowsNativeBuildIdentity build, Func<string, ImmutableArray<byte>> readBuildOutput,
-        WindowsNativeInventoryVersion version = AdmittedVersion)
+        WindowsNativeInventoryVersion version = WindowsNativeInventoryVersion.ServiceAndAgent)
     {
         var resource = ImmutableArray.CreateBuilder<byte>(ResourceSize(version));
         resource.AddRange(Header(version));
@@ -182,7 +181,7 @@ internal sealed class WindowsNativeRoleInventory
         }
 
         ReadOnlySpan<byte> resource = entries[0].Resource.AsSpan();
-        if (resource.Length != ResourceSize(AdmittedVersion))
+        if (resource.Length != ResourceSize(WindowsNativeInventoryVersion.ServiceAndAgent))
         {
             throw new InvalidDataException("The attached Setup inventory has an invalid size.");
         }
@@ -210,13 +209,13 @@ internal sealed class WindowsNativeRoleInventory
             throw new InvalidDataException("The native inventory has no trust for the selected product payload.");
         }
 
-        return Decode(build, authenticated.Resource.AsSpan(), AdmittedVersion);
+        return Decode(build, authenticated.Resource.AsSpan(), WindowsNativeInventoryVersion.ServiceAndAgent);
     }
 
     // The caller states the version it admits. The resource never selects its own reader, so an
     // inventory with more or fewer roles is refused and its extra role cannot go unnoticed.
     internal static WindowsNativeRoleInventory DecodeForBuild(WindowsNativeBuildIdentity build, ReadOnlySpan<byte> resource,
-        WindowsNativeInventoryVersion version = AdmittedVersion) => Decode(EncodeBuild(build), resource, version);
+        WindowsNativeInventoryVersion version = WindowsNativeInventoryVersion.ServiceAndAgent) => Decode(EncodeBuild(build), resource, version);
 
     private static WindowsNativeRoleInventory Decode(ReadOnlySpan<byte> build, ReadOnlySpan<byte> resource,
         WindowsNativeInventoryVersion version)
