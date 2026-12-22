@@ -646,7 +646,8 @@ public sealed class TelemetryMainViewModelTests : IDisposable
 
         completed.CompleteAutomatically("The telemetry recording sample limit was reached.");
         await WaitForAsync(() => !viewModel.IsTelemetryRecording
-            && viewModel.TelemetryRecordingPath is null);
+            && viewModel.TelemetryRecordingPath is null
+            && viewModel.TelemetryErrorMessage.Length > 0);
 
         Assert.Contains("saved to capacity.csv", viewModel.TelemetryErrorMessage,
             StringComparison.OrdinalIgnoreCase);
