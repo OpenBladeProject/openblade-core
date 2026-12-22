@@ -226,14 +226,23 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                 CurrentUserSid,
                 cancellationToken);
         string? managedPath = null;
+        // A retired native selection is history. When Windows still runs the
+        // fixed managed Service, that Service is the predecessor, for example
+        // after an earlier native install failed and Setup restored it.
+        if (priorNativeSelection?.Record.Phase == NativeEpochPhase.Retired && state is not null
+            && IsManagedService(await ReadPredecessorService(cancellationToken)))
+        {
+            priorNativeSelection.Dispose();
+            priorNativeSelection = null;
+            ServiceTransition = SetupServiceTransition.Unchanged;
+        }
         if (selectedNativeTransaction is not null && state is not null && priorNativeSelection is null)
         {
             // Only the fixed managed predecessor may be restarted on this path.
             // Capture its exact SCM configuration before any transition mutation.
             var observed = await ReadPredecessorService(cancellationToken);
-            managedPath = Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
-            if (observed.ServiceType != 0x10 || observed.StartType != 2 || observed.Account != "LocalSystem"
-                || observed.CommandLine != $"\"{managedPath}\"")
+            managedPath = ManagedServicePath;
+            if (!IsManagedService(observed))
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
         }
         return new(
@@ -258,6 +267,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         };
     }
 
+    private string ManagedServicePath => Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
+    private bool IsManagedService(SetupCandidateServiceObservation observed) =>
+        observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
+        && observed.CommandLine == $"\"{ManagedServicePath}\"";
+
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
     {
         // Set before a possibly submitted native stop/retirement, including a
@@ -267,9 +281,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
         SetupServiceState? state = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
-        using var managedStop = incomingMailbox is not null
-            ? await CaptureManagedMailboxStopAsync(state, cancellationToken)
-            : null;
+        // Rollback calls this again to confirm that nothing runs. The handoff
+        // was confirmed once, against a process that has exited since.
+        bool needsHandoff = incomingMailbox is not null && selectedNativeTransaction?.HasManagedHandoff != true;
+        if (needsHandoff && state != SetupServiceState.Running) { CloseNeverStartedSelection(); }
+        using var managedStop = needsHandoff ? await CaptureManagedMailboxStopAsync(state, cancellationToken) : null;
 
         await StopPredecessorServiceAsync(nativeStop, [ServiceNotActive], cancellationToken);
         guardianQuiescenceGuard.EnsureClear();
@@ -284,6 +300,25 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
         await ConfirmNativeStopAsync(nativeStop, TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
         ServiceTransition = priorNativeSelection is null ? SetupServiceTransition.ManagedPrepared : SetupServiceTransition.NativeRetired;
+    }
+
+    // An earlier run may have left its epoch open. The managed Service refuses
+    // to start behind it, so no handoff could ever follow. When nothing native
+    // started from that epoch it is closed here, and the run ends: the handoff
+    // still needs the managed Service running. The proof is custody's own, read
+    // from disk. Whatever it refuses leaves the selection to the handoff
+    // capture below, which refuses it as before.
+    private void CloseNeverStartedSelection()
+    {
+        if (priorNativeSelection is null) { return; }
+        try { priorNativeSelection.RetireNeverStarted(); }
+        catch (Exception refusal) when (refusal is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(CloseNeverStartedSelection), refusal);
+            return;
+        }
+        ServiceTransition = SetupServiceTransition.NativeRetired;
+        throw new SetupNativeRecordsClosedException();
     }
 
     private async Task<ISetupOriginalManagedProcess> CaptureManagedMailboxStopAsync(SetupServiceState? state, CancellationToken token)

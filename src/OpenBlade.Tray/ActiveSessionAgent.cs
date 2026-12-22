@@ -35,9 +35,15 @@ internal sealed class ActiveSessionAgent : IDisposable
     /// A native installation exists but could not be verified or is changing.
     /// </exception>
     internal static ActiveSessionAgent Resolve() => Resolve(
-        AppContext.BaseDirectory,
-        () => WindowsNativeSelectedAgent.OpenProduct(
-            () => ReadServiceCommand(WindowsRegistryReader.ReadLocalMachineString)));
+        AppContext.BaseDirectory, WindowsNativeEpochFiles.ProductRoot, WindowsRegistryReader.ReadLocalMachineString);
+
+    internal static ActiveSessionAgent Resolve(
+        string trayDirectory,
+        string productRoot,
+        Func<string, string, string?> readLocalMachine) =>
+        Resolve(
+            trayDirectory,
+            () => WindowsNativeSelectedAgent.OpenProduct(productRoot, () => ReadServiceCommand(readLocalMachine)));
 
     internal static ActiveSessionAgent Resolve(
         string trayDirectory,

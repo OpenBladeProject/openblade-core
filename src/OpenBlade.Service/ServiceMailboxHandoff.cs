@@ -76,7 +76,7 @@ internal sealed class ServiceMailboxHandoff : IDisposable
 
     private static ManagedMailboxStartup.Admission OpenProductAdmission(INativePackageAuthenticator trust,
         Func<ManagedMailboxNativeCustody, IManagedMailboxRun?> enroll) =>
-        ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.Acquire(trust),
+        ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForService(trust),
             WindowsManagedMailboxRun.AcquireLegacyExclusion, enroll, WindowsManagedMailboxRun.AcquireUnenrolledExclusion);
     internal ServiceMailboxHandoff(IManagedMailboxRun run) { this.run = run; }
     // An admission produced by ManagedMailboxStartup.Open over injected storage.
