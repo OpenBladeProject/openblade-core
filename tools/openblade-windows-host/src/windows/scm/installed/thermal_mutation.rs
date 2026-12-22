@@ -1768,17 +1768,16 @@ impl Runtime {
             let profile = layer.at(query)?;
             let desired = store.desired(query, profile.as_ref())?;
             #[cfg(feature = "service-profile-triggers-v1")]
-            let convergence = {
-                let class = convergence_power(query, fresh.as_ref(), &store)?;
-                runtime.thermal_convergence(
-                    &base,
-                    &store,
-                    &policy_sid,
-                    session,
-                    class,
-                    layer.at(class)?.as_ref(),
-                )?
-            };
+            let class = convergence_power(query, fresh.as_ref(), &store)?;
+            #[cfg(feature = "service-profile-triggers-v1")]
+            let convergence = runtime.thermal_convergence(
+                &base,
+                &store,
+                &policy_sid,
+                session,
+                class,
+                layer.at(class)?.as_ref(),
+            )?;
             let projected = base
                 .thermal_profiles(store.profiles()?)?
                 .thermal_intent(
@@ -1797,6 +1796,9 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let projected =
+                projected.with_cooling_pad_profile(super::cooling_pad::profile(&layer, class)?);
             runtime.project_saved_members(
                 projected,
                 &store,
@@ -1873,11 +1875,6 @@ impl Runtime {
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
-        #[cfg(feature = "service-cooling-pad-v1")]
-        let projected = projected.with_cooling_pad_profile(super::cooling_pad::profile(
-            &store.profile_layer(&self.foreground(sid, session))?,
-            convergence_power(query, fresh, store)?,
-        )?);
         let _ = (store, fresh, sid, session, query);
         Ok(projected)
     }

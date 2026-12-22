@@ -317,9 +317,7 @@ async fn only_the_owners_view_reads_the_saved_policy() {
         7
     } else {
         5 + usize::from(cfg!(feature = "service-firmware-override-v1"))
-    } + usize::from(cfg!(feature = "service-lighting-policy-v1"))
-        // The cooling pad's profile: its layer and its power class.
-        + 2 * usize::from(cfg!(feature = "service-cooling-pad-v1"));
+    } + usize::from(cfg!(feature = "service-lighting-policy-v1"));
     assert_eq!(reads, expected, "preferences reads for one publication");
     rig.stop().await;
 }
