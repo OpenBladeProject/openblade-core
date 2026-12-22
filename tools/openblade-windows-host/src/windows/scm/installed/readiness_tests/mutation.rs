@@ -18,6 +18,9 @@ mod gpu_clock_tuning;
 ))]
 #[path = "lifecycle_ops.rs"]
 mod lifecycle_ops;
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[path = "lighting_advisory.rs"]
+mod lighting_advisory;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_override.rs"]
 mod lighting_override;

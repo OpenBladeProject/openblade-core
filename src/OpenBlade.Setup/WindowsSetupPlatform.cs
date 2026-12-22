@@ -297,9 +297,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         SetupServiceState? state = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
         // Rollback calls this again to confirm that nothing runs. The handoff
         // was confirmed once, against a process that has exited since.
-        using var managedStop = incomingMailbox is not null && selectedNativeTransaction?.HasManagedHandoff != true
-            ? await CaptureManagedMailboxStopAsync(state, cancellationToken)
-            : null;
+        bool needsHandoff = incomingMailbox is not null && selectedNativeTransaction?.HasManagedHandoff != true;
+        if (needsHandoff && state != SetupServiceState.Running) { CloseNeverStartedSelection(); }
+        using var managedStop = needsHandoff ? await CaptureManagedMailboxStopAsync(state, cancellationToken) : null;
 
         await StopPredecessorServiceAsync(nativeStop, [ServiceNotActive], cancellationToken);
         guardianQuiescenceGuard.EnsureClear();
@@ -314,6 +314,25 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
         await ConfirmNativeStopAsync(nativeStop, TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
         ServiceTransition = priorNativeSelection is null ? SetupServiceTransition.ManagedPrepared : SetupServiceTransition.NativeRetired;
+    }
+
+    // An earlier run may have left its epoch open. The managed Service refuses
+    // to start behind it, so no handoff could ever follow. When nothing native
+    // started from that epoch it is closed here, and the run ends: the handoff
+    // still needs the managed Service running. The proof is custody's own, read
+    // from disk. Whatever it refuses leaves the selection to the handoff
+    // capture below, which refuses it as before.
+    private void CloseNeverStartedSelection()
+    {
+        if (priorNativeSelection is null) { return; }
+        try { priorNativeSelection.RetireNeverStarted(); }
+        catch (Exception refusal) when (refusal is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(CloseNeverStartedSelection), refusal);
+            return;
+        }
+        ServiceTransition = SetupServiceTransition.NativeRetired;
+        throw new SetupNativeRecordsClosedException();
     }
 
     private async Task<ISetupOriginalManagedProcess> CaptureManagedMailboxStopAsync(SetupServiceState? state, CancellationToken token)

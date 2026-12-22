@@ -165,10 +165,12 @@ pub fn apply_display<'a>(
 pub mod application_context;
 pub mod automation;
 pub mod default_fn_layer;
+pub mod dynamic_lighting;
 pub mod fn_input_reset;
 pub mod function_row;
 pub mod lighting_policy;
 pub mod low_power_gate;
+pub mod model;
 pub mod ordinal_case;
 pub mod performance_shortcut;
 pub mod power_setting;

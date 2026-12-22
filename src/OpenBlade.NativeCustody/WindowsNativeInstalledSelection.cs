@@ -207,8 +207,9 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Its keyboard 00/04 writes are journaled by the Driver-mode record,
         // which has no handback item: an intent refuses even this exit.
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation && !neverStarted ? Record.Epoch : null);
-        if (neverStarted && (owner.References.Any(reference => reference.Epoch == Record.Epoch) || owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)))
-        { throw StartedOrUnknown(); }
+        // Thermal and Driver-mode rows name an epoch only through a reference;
+        // the lease above refuses a row that has none.
+        if (neverStarted && owner.References.Any(reference => reference.Epoch == Record.Epoch)) { throw StartedOrUnknown(); }
         originals.RequireDrained(files, owner, Record.Epoch);
         byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
             () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));

@@ -1553,6 +1553,17 @@ write the transport re-resolves the exact stack:
 - WinVerifyTrust of the package catalog and its members under the Microsoft
   Windows Hardware Compatibility Publisher.
 
+The path rules (`driver_trust::paths`) are shared by every driver trust, NVML,
+PawnIO and THX admission and are compared with .NET's own `Path`:
+`DriverPathNativeVectorsTests` records `IsPathFullyQualified` and `GetFullPath`,
+and the native replay checks each row. One deviation is stricter. `GetFullPath`
+drops a period that ends a folder name and the periods and spaces that end the
+last name, as Win32 opens do. Managed's PawnIO check refuses such a spelling,
+but its other checks go on with the shortened path. The kernel reads a
+service's `ImagePath` as written, so native gives no full path for it and
+refuses it everywhere. A short (8.3) name is not expanded, where managed
+expands one that exists.
+
 No driver build or hash is allowlisted, so a compatible update that keeps the
 binding and the trust is admitted. The usage then reaches RzCommon as one
 type-10 Consumer Control IOCTL (`0x88883020`). Its completion is the only
@@ -2545,6 +2556,27 @@ supervises the installed helper with the same supervisor and transport
   running service. Every step only reads. Managed runs this check only inside
   the helper, which still runs its own; a refusal here launches nothing and
   counts as a failed start. The driver's file version is not read.
+- **PawnIO setups before 2.1.0.** The same admission also takes managed's
+  older layout ([CPU temperature source](so6120-cpu-temperature-source.md),
+  `pawnio/legacy.rs`): an auto-start kernel service whose
+  `ImagePath` resolves to exactly `%ProgramFiles%\PawnIO\PawnIO.sys`. This
+  layout has no package catalog, so the driver file itself must carry a
+  trusted signature of the Microsoft Windows Hardware Compatibility
+  Publisher. The vendor signs first, which leaves Microsoft's signature
+  nested, so the first four embedded signatures are checked one by one
+  (`driver_trust::windows::verify_embedded_signature`); an untrusted or
+  unrelated one neither satisfies the check nor hides a trusted one. A
+  missing driver file and a present `ROOT\PawnIO` device beside the service
+  are refused, each with managed's text. A stopped service of this layout is
+  installed but not started, never absent. Every other configuration keeps
+  the checks and messages above, except that an auto-start kernel service
+  whose path does not resolve is refused for its path, as managed refuses it.
+  The helper opens PawnIO by its device name, so nothing after the admission
+  depends on the driver's path, a catalog or a package version. The installed
+  helper admits this layout only from the release whose managed admission
+  does; an older helper still refuses it, and the temperature stays null. No
+  2.0.x installation has been tested, and no native test calls Windows for
+  the signature settings.
 - **Reads.** The reader runs on a task of its own, never on the HID read job.
   An observation's sample starts beside the job, and the observation waits
   for it as for the GPU's: at most 250 ms after its own reading and never
@@ -2861,8 +2893,9 @@ Wire members the native Service does not publish at protocol 93. Each decodes
 as its managed default, which is the honest state for a native build that has
 no backend for it:
 
-- `status.windowsDynamicLightingAdvisory` is absent and decodes as `Unknown`.
-  The native Service has no Windows Dynamic Lighting advisory.
+- `status.windowsDynamicLightingAdvisory` is absent and decodes as `Unknown`
+  without `service-dynamic-lighting-v1`; with it the Service publishes the
+  [advisory](windows-native-lighting.md#windows-dynamic-lighting-advisory).
 - `capabilities` is the [capability record](#capability-record). It omits
   main's `intelCpuPowerLimit` and `firmwareGamingGpuOverclockAccess`, which
   decode as null.
@@ -2873,8 +2906,9 @@ no backend for it:
 - `coolingPad` is absent. The native Service has no cooling-pad backend, so it
   publishes neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
-- `reportWindowsDynamicLightingAdvisory` and `clearLocalDimming` get managed's
-  unsupported reply in every composition.
+- `clearLocalDimming` gets managed's unsupported reply in every composition, and
+  `reportWindowsDynamicLightingAdvisory` does without
+  `service-lighting-policy-v1`.
 
 Managed changes from main a8aea95f that the refresh did not port. Their
 rerecorded vectors are unchanged, so no native replay fails, but no vector
@@ -2892,7 +2926,7 @@ supervisor.
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
 | 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
-| 5dec9093, a1728389 | Windows Dynamic Lighting advisory | no native backend |
+| 5dec9093, a1728389 | Windows Dynamic Lighting advisory | `service-dynamic-lighting-v1` and `agent-dynamic-lighting-v1`, not admitted for packaging |
 | 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |
 
