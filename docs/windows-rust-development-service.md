@@ -1548,6 +1548,16 @@ write the transport re-resolves the exact stack:
 - WinVerifyTrust of the package catalog and its members under the Microsoft
   Windows Hardware Compatibility Publisher.
 
+The path rules (`driver_trust::paths`) are shared by every driver trust, NVML,
+PawnIO and THX admission and are compared with .NET's own `Path`:
+`DriverPathNativeVectorsTests` records `IsPathFullyQualified` and `GetFullPath`,
+and the native replay checks each row. One deviation is stricter. `GetFullPath`
+drops a period that ends a folder name and the periods and spaces that end the
+last name, as Win32 opens do, and managed then checks the shortened path. The
+kernel reads a service's `ImagePath` as written, so native gives no full path
+for such a spelling and refuses it. A short (8.3) name is not expanded, where
+managed expands one that exists.
+
 No driver build or hash is allowlisted, so a compatible update that keeps the
 binding and the trust is admitted. The usage then reaches RzCommon as one
 type-10 Consumer Control IOCTL (`0x88883020`). Its completion is the only
@@ -2541,7 +2551,8 @@ supervises the installed helper with the same supervisor and transport
   the helper, which still runs its own; a refusal here launches nothing and
   counts as a failed start. The driver's file version is not read.
 - **PawnIO setups before 2.1.0.** The same admission also takes managed's
-  older layout (`pawnio/legacy.rs`): an auto-start kernel service whose
+  older layout ([CPU temperature source](so6120-cpu-temperature-source.md),
+  `pawnio/legacy.rs`): an auto-start kernel service whose
   `ImagePath` resolves to exactly `%ProgramFiles%\PawnIO\PawnIO.sys`. This
   layout has no package catalog, so the driver file itself must carry a
   trusted signature of the Microsoft Windows Hardware Compatibility
@@ -2559,7 +2570,7 @@ supervises the installed helper with the same supervisor and transport
   helper admits this layout only from the release whose managed admission
   does; an older helper still refuses it, and the temperature stays null. No
   2.0.x installation has been tested, and no native test calls Windows for
-  the signature settings (see [CPU temperature source](so6120-cpu-temperature-source.md)).
+  the signature settings.
 - **Reads.** The reader runs on a task of its own, never on the HID read job.
   An observation's sample starts beside the job, and the observation waits
   for it as for the GPU's: at most 250 ms after its own reading and never
