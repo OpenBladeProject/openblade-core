@@ -139,6 +139,16 @@ writers depend on each other:
 RZ09-0483 and RZ09-0482 have one fan range for every preset and can keep manual
 targets through a change. The other four need Automatic fans.
 
+The plan decides the bit only. Three things stay with its writer:
+
+- On every other model a preset change writes no 07/0F byte, so its writer does
+  not call the plan, which answers `Refused` there.
+- `InEffect` for the preset that is already set does not admit manual fans that
+  the preset has no range for. Managed refuses that request.
+- The plan does not see the fan targets. Before RZ09-0483 or RZ09-0482 keeps
+  manual fans, its writer checks the stored 0D/81 targets against the range, as
+  managed does.
+
 ## Not in the tables yet
 
 Each slice below adds the fact and its recorded cases together with its writer.
@@ -150,6 +160,6 @@ Each slice below adds the fact and its recorded cases together with its writer.
 | Extra lighting writes. RZ09-0510, RZ09-0509 and RZ09-0529 need a random breathing write before a repeated Off and before new colors for the same breathing mode. RZ09-0509 also needs it before a new Static color. | Keyboard MCU lighting (E2), and RZ09-0529 zones (E4) |
 | Preset changes under manual fans. Every source-reviewed model except RZ09-0483 and RZ09-0482 refuses them, and refuses to enter Custom, until the fans are Automatic. `Thermal::selector` does not ask. | Presets and Custom (B) |
 | Custom from a battery preset on external power. RZ09-0530 and RZ09-0529 refuse it from Battery Saver. RZ09-0530, RZ09-0529, RZ09-0508, RZ09-0509, RZ09-0427, RZ09-0421 and RZ09-0423 refuse it from Battery Balanced. RZ09-0483, RZ09-0482 and RZ09-0510 take it from there. | Presets and Custom (B) |
-| Fan writes and Custom changes while HyperBoost runs. Every model refuses them. The fan rules take a preset, so a writer must refuse HyperBoost first. | Presets and Custom (B), fans (C) |
-| Power sources that admit HyperBoost. Unclassified external power admits neither entry nor exit. | HyperBoost (G) |
+| Fan writes and Custom changes while HyperBoost runs. Every model refuses the fan writes, and every source-reviewed model the Custom changes. On external power RZ09-0581 and RZ09-0528 leave HyperBoost for the requested Custom levels or preset. The fan rules take a preset, so a writer must refuse HyperBoost first. | Presets and Custom (B), fans (C) |
+| Power sources that admit HyperBoost. On a source-reviewed model, unclassified external power admits neither entry nor exit. RZ09-0581 and RZ09-0528 can still leave HyperBoost there. | HyperBoost (G) |
 | HyperBoost entry over other settings on RZ09-0483, RZ09-0482 and RZ09-0510. It takes manual fans and returns them to Automatic. It clears a set maximum-fans bit first and is refused when any other bit is set with it. | HyperBoost (G) |

@@ -16,8 +16,10 @@ pub enum Request {
     On,
     /// Custom without maximum fans.
     Off,
-    /// A change to this preset. Its plan comes before the 0D/02 writes: `Write`
-    /// is sent and read back first, and `Refused` stops the whole change.
+    /// A change to this preset on a model with maximum fans; on any other model
+    /// the change writes no 07/0F byte and needs no plan. The plan comes before
+    /// the 0D/02 writes: `Write` is sent and read back first, and `Refused`
+    /// stops the whole change.
     BeforePreset(Preset),
 }
 
