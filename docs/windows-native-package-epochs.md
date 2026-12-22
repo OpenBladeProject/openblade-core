@@ -291,9 +291,25 @@ on, that run closes the epoch when nothing started from it:
 - A mailbox package takes over only from a running managed Service, which the
   open epoch keeps from starting. When Windows does not run the Service, that
   run retires the epoch with RetireNeverStarted, before the handoff capture, and
-  stops. It does not start or restore the managed Service. Install the previous
-  version, then run the native installer again. An epoch with any sign of a
-  start keeps the handoff capture's refusal and is not changed.
+  stops. It does not start the managed Service. Install the previous version,
+  then run the native installer again. An epoch with any sign of a start keeps
+  the handoff capture's refusal and is not changed.
+
+Folders that the interrupted run left in Program Files do not stop that run. It
+decides about them first, as described under
+[folders in Program Files](#folders-in-program-files).
+
+The interrupted run may already have configured the Service for the native image.
+An ordinary Setup refuses such a Service, so the run that closes the epoch also
+puts the managed path back, without a start
+(`WindowsSetupPlatform.ReturnServiceFromClosedEpochAsync`). It closes the records
+first, because closing them is the proof that nothing started. When it stops
+between the two steps, the previous installer refuses, and the next run of the
+native installer passes the same check on the Retired epoch and repeats the
+second step. It changes only a path that names exactly the image of the epoch it
+closed, and only when the managed image exists. A run that ends with "Repair is
+needed" also puts the path back when every check that nothing started had passed
+and only a record could not be written.
 
 After Retired, the managed Service is admitted. The previous installer is a
 managed Setup that never opens the native store, so it repairs the installation
@@ -367,7 +383,10 @@ What Setup reports:
 | "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
 | "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
 | "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
-| "Setup closed the records of an install that did not finish" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+| "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+| "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
+| "the files of the previous version are incomplete" | The epoch is Retired, and the managed `OpenBlade.Service.exe` is missing. Uninstall with the native installer, then install the previous version. |
+| "Setup does not expect this file of the OpenBlade service" | The epoch is Retired, and Windows names another image in the store. The Service was not changed. Report the message. |
 
 On the next run, a Retired selection is history when Windows still runs the
 fixed managed Service: that Service is the predecessor, so another failure
@@ -385,8 +404,15 @@ Limits:
 - A store that ever selected an epoch keeps its older rules. An abandoned folder
   beside a selection stays and fences the managed Service, also after the
   selection is Retired. A native install continues.
-- A preparation with `preparation.bin` that the managed Service cannot cancel
-  stays fenced.
+- A mailbox preparation with `preparation.bin` belongs to the managed Service,
+  which cancels it at its next start. A failed install can leave one as well,
+  for example when another program held its files during the rollback. Setup then
+  shows "Repair is needed", but refuses to run again before that start. Restart
+  Windows, or run the previous version's installer. A preparation that the
+  managed Service cannot cancel stays fenced.
+- A Service that an unfinished install configured for the native image is given
+  back by the native installer only. Until then an ordinary Setup refuses to
+  install or uninstall and names that installer.
 - Folders in Program Files that a Setup without the journal left are never
   deleted. The message says what to do with them.
 - A first install that lost power after it renamed the new files into place has
