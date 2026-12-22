@@ -156,7 +156,9 @@ High level. Boost is rejected. Automatic High/High rejects the observation;
 Manual High/High confirms Custom/Maximum with unknown levels, preserving the
 managed Automatic handback interpretation. It never publishes High/High levels
 or carries earlier levels into that confirmed unknown result. RPM, targets,
-GPU offsets and live sensors remain unobserved.
+GPU offsets and live sensors remain unobserved. The same feature compiles the
+[functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
+of the source-reviewed models, which nothing calls yet.
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
