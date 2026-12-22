@@ -378,21 +378,6 @@ internal sealed class WindowsInstalledProcessInventory : IInstalledProcessInvent
             WindowsClientSessionSource.CurrentProcessSessionId, caller.User?.Value, snapshot);
     }
 
-    internal static bool ShouldInspectIntegrity(
-        string expectedPath,
-        string actualPath,
-        int currentSession,
-        int processSession,
-        out bool ambiguous)
-    {
-        bool isExactPath = string.Equals(
-            Path.GetFullPath(actualPath),
-            Path.GetFullPath(expectedPath),
-            StringComparison.OrdinalIgnoreCase);
-        ambiguous = isExactPath && processSession != currentSession;
-        return isExactPath && !ambiguous;
-    }
-
 }
 
 internal sealed record InstalledShutdownEndpoints(string? SessionAgent, string? Tray)

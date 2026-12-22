@@ -252,21 +252,11 @@ internal sealed partial class ExperimentalBladePort(
             HyperBoostEntryRestriction = hyperBoostWritable ? hyperBoostEntryRestriction : null,
             OneShotLaptopControls = enabled && model.ProductId == 0x02A0
                 ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.StartupAnimation } : [],
-            // Product 587 (RZ09-0313) declares gamingMode profile defaults
-            // (Windows/Alt+Tab/Alt+F4 disable flags), its Synapse CUSTOMIZE
-            // tab offers Gaming Mode, and its middleware builds host mappings
-            // through getKeyMappingForGameMode. Every firmware Gaming Mode
-            // write is gated off for 587 (no functionLighting, deviceUI
-            // gameMode or OBMSpecs). Host policy only, as on RZ09-0484;
-            // Function Key Primary stays driver-gated and is not admitted for
-            // 024B. Other source-reviewed profiles are not excluded for a
-            // device difference: some, such as RZ09-0301 (0245), carry the
-            // same declarations, but this feature has not been reviewed
-            // against their own pinned sources.
+            // Host policy only; a source-reviewed row admits Gaming Mode after its own review.
             HostManagedLaptopControls = !enabled ? []
                 : model.ProductId == 0x02A0
                     ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode, OneShotLaptopControl.FunctionKeyPrimary }
-                    : model.ProductId == 0x024B
+                    : model.ThermalPolicy is { SupportsHostGamingMode: true }
                         ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode }
                         : [],
             KeyboardLightingLayoutId = !enabled ? null : model.ProductId switch
@@ -341,7 +331,8 @@ internal sealed partial class ExperimentalBladePort(
     // (SHA-256 02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9) has the same
     // 07/0F helper/public method at chars 48088/141805, and product 709 rzDevice25.d532642d8de7a9cfcf5d.js
     // (SHA-256 9109826D790FEB8597BBFC115231066CA66E2C480ED9769BB85F3F91188AAD0A) at chars 52965/142479;
-    // temporary full charge relies on them.
+    // temporary full charge relies on them. Products 694, 695 and 696 have the same helpers in their
+    // own rzDevice25; the temporary full charge review pins their hashes and offsets.
     // These paths accept status ACKs and parse optional payload; every relaxed caller keeps an independent GET.
     internal static bool UsesSourceBackedSetAckContract(ExperimentalBladeModel model) =>
         model.ThermalPolicy is not null || model.ProductId is 0x029F or 0x02A0 or 0x0255 or 0x02C5;

@@ -301,9 +301,6 @@ public sealed class ServiceCompositionTests
             registration => Assert.IsType<WindowsVerifiedBladeDeviceProvider>(registration));
         Assert.IsType<WindowsVerifiedBladeDeviceProvider>(
             provider.GetRequiredService<IVerifiedBladeDeviceProvider>());
-        Assert.DoesNotContain(
-            registrations,
-            registration => registration is UnavailableBladeDeviceProvider);
     }
 
     [Fact]

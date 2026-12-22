@@ -926,9 +926,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockBatteryProtection2.Text" xml:space="preserve">
     <value>电池保护</value>
   </data>
-  <data name="MainWindow_TextBlockBatteryProtection3.Text" xml:space="preserve">
-    <value>电池保护</value>
-  </data>
   <data name="MainWindow_TextBlockBehavior.Text" xml:space="preserve">
     <value>行为</value>
   </data>
@@ -944,16 +941,10 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockBlockAltTab2.Text" xml:space="preserve">
     <value>屏蔽 Alt+Tab</value>
   </data>
-  <data name="MainWindow_TextBlockBlockAltTab3.Text" xml:space="preserve">
-    <value>屏蔽 Alt+Tab</value>
-  </data>
   <data name="MainWindow_TextBlockBlockTheWindowsKey.Text" xml:space="preserve">
     <value>屏蔽 Windows 键</value>
   </data>
   <data name="MainWindow_TextBlockBlockWindowsKey.Text" xml:space="preserve">
-    <value>屏蔽 Windows 键</value>
-  </data>
-  <data name="MainWindow_TextBlockBlockWindowsKey2.Text" xml:space="preserve">
     <value>屏蔽 Windows 键</value>
   </data>
   <data name="MainWindow_TextBlockBreathingColors.Text" xml:space="preserve">
@@ -984,9 +975,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>充电上限</value>
   </data>
   <data name="MainWindow_TextBlockChargeLimit2.Text" xml:space="preserve">
-    <value>充电上限</value>
-  </data>
-  <data name="MainWindow_TextBlockChargeLimit3.Text" xml:space="preserve">
     <value>充电上限</value>
   </data>
   <data name="MainWindow_TextBlockCheckCurrentState.Text" xml:space="preserve">
@@ -1073,9 +1061,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockColorProfile2.Text" xml:space="preserve">
     <value>颜色配置文件</value>
   </data>
-  <data name="MainWindow_TextBlockColorProfile3.Text" xml:space="preserve">
-    <value>颜色配置文件</value>
-  </data>
   <data name="MainWindow_TextBlockConfirmedFnPResults.Text" xml:space="preserve">
     <value>已确认的 Fn+P 结果。</value>
   </data>
@@ -1115,9 +1100,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockDisplayTurnsOff.Text" xml:space="preserve">
     <value>显示器关闭</value>
   </data>
-  <data name="MainWindow_TextBlockDisplayTurnsOff2.Text" xml:space="preserve">
-    <value>显示器关闭</value>
-  </data>
   <data name="MainWindow_TextBlockDocumentation.Text" xml:space="preserve">
     <value>文档</value>
   </data>
@@ -1154,9 +1136,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockFans3.Text" xml:space="preserve">
     <value>风扇</value>
   </data>
-  <data name="MainWindow_TextBlockFans4.Text" xml:space="preserve">
-    <value>风扇</value>
-  </data>
   <data name="MainWindow_TextBlockFanSpeed.Text" xml:space="preserve">
     <value>风扇转速</value>
   </data>
@@ -1178,16 +1157,10 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockFunctionKeys.Text" xml:space="preserve">
     <value>功能键</value>
   </data>
-  <data name="MainWindow_TextBlockFunctionKeys2.Text" xml:space="preserve">
-    <value>功能键</value>
-  </data>
   <data name="MainWindow_TextBlockGamingMode.Text" xml:space="preserve">
     <value>游戏模式</value>
   </data>
   <data name="MainWindow_TextBlockGamingMode2.Text" xml:space="preserve">
-    <value>游戏模式</value>
-  </data>
-  <data name="MainWindow_TextBlockGamingMode3.Text" xml:space="preserve">
     <value>游戏模式</value>
   </data>
   <data name="MainWindow_TextBlockGPU.Text" xml:space="preserve">
@@ -1205,13 +1178,7 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockGPUTuning2.Text" xml:space="preserve">
     <value>GPU 调校</value>
   </data>
-  <data name="MainWindow_TextBlockGPUTuning3.Text" xml:space="preserve">
-    <value>GPU 调校</value>
-  </data>
   <data name="MainWindow_TextBlockHDR.Text" xml:space="preserve">
-    <value>HDR</value>
-  </data>
-  <data name="MainWindow_TextBlockHDR2.Text" xml:space="preserve">
     <value>HDR</value>
   </data>
   <data name="MainWindow_TextBlockImportPreset.Text" xml:space="preserve">
@@ -1221,9 +1188,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>闲置超时</value>
   </data>
   <data name="MainWindow_TextBlockInactivityTimeout2.Text" xml:space="preserve">
-    <value>闲置超时</value>
-  </data>
-  <data name="MainWindow_TextBlockInactivityTimeout3.Text" xml:space="preserve">
     <value>闲置超时</value>
   </data>
   <data name="MainWindow_TextBlockIncreaseHowStronglyAudioLevelsDriveThe.Text" xml:space="preserve">
@@ -1280,9 +1244,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockLaptopLidLogo.Text" xml:space="preserve">
     <value>笔记本电脑上盖徽标</value>
   </data>
-  <data name="MainWindow_TextBlockLaptopLidLogo2.Text" xml:space="preserve">
-    <value>笔记本电脑上盖徽标</value>
-  </data>
   <data name="MainWindow_TextBlockLaptopLogo.Text" xml:space="preserve">
     <value>笔记本电脑徽标</value>
   </data>
@@ -1290,9 +1251,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>笔记本电脑性能</value>
   </data>
   <data name="MainWindow_TextBlockLaptopPerformance2.Text" xml:space="preserve">
-    <value>笔记本电脑性能</value>
-  </data>
-  <data name="MainWindow_TextBlockLaptopPerformance3.Text" xml:space="preserve">
     <value>笔记本电脑性能</value>
   </data>
   <data name="MainWindow_TextBlockLatestRelease.Text" xml:space="preserve">
@@ -1451,9 +1409,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_TextBlockRefreshRate2.Text" xml:space="preserve">
     <value>刷新率</value>
   </data>
-  <data name="MainWindow_TextBlockRefreshRate3.Text" xml:space="preserve">
-    <value>刷新率</value>
-  </data>
   <data name="MainWindow_TextBlockReleaseNotes.Text" xml:space="preserve">
     <value>发行说明</value>
   </data>
@@ -1545,9 +1500,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>启动动画</value>
   </data>
   <data name="MainWindow_TextBlockStartupAnimation2.Text" xml:space="preserve">
-    <value>启动动画</value>
-  </data>
-  <data name="MainWindow_TextBlockStartupAnimation3.Text" xml:space="preserve">
     <value>启动动画</value>
   </data>
   <data name="MainWindow_TextBlockStatusRow.Text" xml:space="preserve">
@@ -1665,9 +1617,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
     <value>Windows 电源模式</value>
   </data>
   <data name="MainWindow_TextBlockWindowsPowerMode2.Text" xml:space="preserve">
-    <value>Windows 电源模式</value>
-  </data>
-  <data name="MainWindow_TextBlockWindowsPowerMode3.Text" xml:space="preserve">
     <value>Windows 电源模式</value>
   </data>
   <data name="MainWindow_TextBlockYourDashboardIsEmpty.Text" xml:space="preserve">
@@ -2459,9 +2408,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_DisplayBrightnessTitle.Text" xml:space="preserve">
     <value>显示器亮度</value>
   </data>
-  <data name="MainWindow_ProfileDisplayBrightnessCompactTitle.Text" xml:space="preserve">
-    <value>显示器亮度</value>
-  </data>
   <data name="MainWindow_ProfileDisplayBrightnessTitle.Text" xml:space="preserve">
     <value>显示器亮度</value>
   </data>
@@ -3167,9 +3113,6 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   </data>
   <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
     <value>从配置中移除</value>
-  </data>
-  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
-    <value>散热底座</value>
   </data>
   <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
     <value>散热底座</value>

@@ -348,23 +348,6 @@ public sealed class ReactiveKeyboardInputTests
     }
 
     [Theory]
-    [InlineData(null)]
-    [InlineData("")]
-    [InlineData("\\\\?\\HID#VID_1532&PID_02E0&MI_00#keyboard")]
-    [InlineData("\\\\?\\HID#VID_1234&PID_5678&MI_01#keyboard")]
-    public void InputDevice_RejectsUnrelatedPaths(string? path)
-    {
-        Assert.False(Rz09_0581ReactiveInputDevice.IsTargetPath(path));
-    }
-
-    [Fact]
-    public void InputDevice_AcceptsOnlyTheBladeMi01Collection()
-    {
-        Assert.True(Rz09_0581ReactiveInputDevice.IsTargetPath(
-            "\\\\?\\HID#VID_1532&PID_02E0&MI_01&COL04#function"));
-    }
-
-    [Theory]
     [InlineData(
         "\\\\?\\HID#VID_1532&PID_02E0&MI_01&COL04#function",
         RazerBladeInputDeviceKind.Rz09_0581)]
@@ -384,8 +367,11 @@ public sealed class ReactiveKeyboardInputTests
     [InlineData("HID#VID_1532&PID_02A0&MI_01&COL02#input", RazerBladeInputDeviceKind.Rz09_0484)]
     [InlineData("HID#VID_1532&PID_02A00&MI_01#input", RazerBladeInputDeviceKind.Unsupported)]
     [InlineData("HID#VID_1533&PID_02A0&MI_01#input", RazerBladeInputDeviceKind.Unsupported)]
+    [InlineData("HID#VID_1532&PID_02E0&MI_00&COL01#keyboard", RazerBladeInputDeviceKind.Unsupported)]
+    [InlineData("", RazerBladeInputDeviceKind.Unsupported)]
+    [InlineData(null, RazerBladeInputDeviceKind.Unsupported)]
     public void InputDevice_ClassificationPreservesExactPidAndCollection(
-        string path,
+        string? path,
         RazerBladeInputDeviceKind expected)
     {
         Assert.Equal(expected, RazerBladeReactiveInputDevice.ClassifyPath(path));

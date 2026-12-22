@@ -19,6 +19,9 @@ internal sealed partial class ExperimentalBladePort
     // (4758FB7E2D8296564FB9CE971F6DCE3D580ED5407EEF07A69E1C362A04FF28C0) read-modify-write
     // helper at 2312703 and override callers at 1941348/1943622.
     // See evidence/source-reviewed-blades/2026-11-19-temporary-full-charge-rz09-0529-0530.json.
+    // Products 694 (RZ09-0508), 695 (RZ09-0510) and 696 (RZ09-0509) each pin the same
+    // contract in their own files; hashes and offsets are in
+    // evidence/source-reviewed-blades/2026-12-22-temporary-full-charge-rz09-0508-0509-0510.json.
     // Only 00/04 are admitted here, with other shared bits clear; a readable zero
     // mask is not physical validation.
     public bool SupportsTemporaryFullChargeQuery => SupportsTemporaryFullCharge(model);
@@ -27,7 +30,7 @@ internal sealed partial class ExperimentalBladePort
         "Temporary full charge was last on and can't be read now, so OpenBlade won't change the charge limit. Check the laptop state again before retrying.";
 
     internal static bool SupportsTemporaryFullCharge(ExperimentalBladeModel model) =>
-        model.ProductId is 0x02A0 or 0x02C5 or 0x02C7;
+        model.ProductId is 0x02A0 or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C5 or 0x02C7;
 
     // Command support is stable. An unknown override reading must not be
     // mistaken for a backend without the query; every SET below reads it afresh.
@@ -66,11 +69,15 @@ internal sealed partial class ExperimentalBladePort
             RecordQuery("TemporaryFullCharge", "Confirmed",
                 $"Active={active};OtherSettings=0x{flags & ~TemporaryFullChargeProtocol.TemporaryFullChargeBit:X2}");
             policy.RecordTemporaryFullChargeRead(readable: true, active);
+            // Local dimming is a bit of the same byte, so one state read never
+            // repeats a query that just failed, and a good read lifts its skip.
+            policy.RecordLocalDimmingRead(readable: true);
             return flags;
         }
         catch (Exception error) when (error is not OperationCanceledException)
         {
             policy.RecordTemporaryFullChargeRead(readable: false);
+            policy.RecordLocalDimmingRead(readable: false);
             throw;
         }
     }

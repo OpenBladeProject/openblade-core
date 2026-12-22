@@ -272,11 +272,15 @@ internal static class ServiceComposition
     {
         ArgumentNullException.ThrowIfNull(batteryFactory);
         ArgumentNullException.ThrowIfNull(lightingFactory);
-        return ProfileSetValidator.CreateForDeviceCapabilities(
-            batteryFactory is ExperimentalBladeFactory experimental
-                ? experimental.PotentialCapabilities : batteryFactory.Capabilities,
-            batteryFactory is ExperimentalBladeFactory experimentalLighting
-                ? experimentalLighting.PotentialCapabilities : lightingFactory.Capabilities);
+        return batteryFactory switch
+        {
+            ExperimentalBladeFactory { IsModelSelected: true } experimental =>
+                ProfileSetValidator.CreateForDeviceCapabilities(experimental.PotentialCapabilities),
+            ExperimentalBladeFactory unselected =>
+                ProfileSetValidator.CreateForAnyDeviceCapabilities(() => unselected.PossibleCapabilities),
+            _ => ProfileSetValidator.CreateForDeviceCapabilities(
+                batteryFactory.Capabilities, lightingFactory.Capabilities),
+        };
     }
 
     private sealed class UnavailableExperimentalFanRpmFactory : IFanRpmQueryRunFactory

@@ -2,12 +2,6 @@
 
 These developer commands extend the [Voltage Optimizer product](rz09-0528-cpu-tuning.md).
 
-The developer `--cpu-tuning-layout-smoke` harness renders six synthetic states
-at two widths without connecting to the service. It checks editor bounds,
-live-only requests, measured offsets and recovery presentation, plus wrapped
-Russian command labels. Screenshots are not hardware admission or installed
-application proof.
-
 FirmwareSmoke's `cpu-voltage-optimizer` command requires
 `--confirm-target RZ09-0528-CPU-VOLTAGE-OPTIMIZER-SMOKE`, an exact installed
 `--expected-service-version` with source suffix, and a fresh private `--output`.

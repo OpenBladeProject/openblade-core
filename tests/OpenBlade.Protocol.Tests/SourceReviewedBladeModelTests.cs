@@ -16,6 +16,21 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
+    [Fact]
+    public void Rows_ListEachPresetOnceAndPinEverySourceByHash()
+    {
+        foreach (ExperimentalBladeModel model in SourceReviewedBladeModels.All)
+        {
+            SourceReviewedThermalPolicy policy = model.ThermalPolicy!;
+            PerformancePreset[] presets = [.. policy.Presets.Select(item => item.Preset)];
+            Assert.Contains(PerformancePreset.Balanced, presets);
+            Assert.Equal(presets.Distinct(), presets);
+            Assert.All(policy.Presets, item => Assert.True(item.ManualFans?.IsWellFormed ?? true));
+            Assert.All(policy.EvidenceSources, source => Assert.Matches(
+                $"^https://apps\\.razer\\.com/synapse/products/{model.ProductId}/(mw|ui/static/js)/[^/;]+;SHA256=[0-9A-F]{{64}}$", source));
+        }
+    }
+
     private static ExperimentalBladeModel Model(int product) =>
         ExperimentalBladeModels.All.Single(model => model.ProductId == product);
 
@@ -382,8 +397,8 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal(LogoLightingMode.Static, recovered.LogoLighting);
         }
         Assert.NotNull(recovered.Battery);
-        // Only RZ09-0529 admits temporary full charge here; the others keep it unknown.
-        Assert.Equal(product == 0x02C7 ? false : null, recovered.Battery.TemporaryFullCharge);
+        // Every model here admits temporary full charge.
+        Assert.False(recovered.Battery.TemporaryFullCharge);
         Assert.All(session.Commands, command =>
             Assert.True(command.ClassId == 0x0D && command.CommandId is 0x82 or 0x87
                 || command.ClassId == 0x07 && command.CommandId is 0x92 or 0x8F

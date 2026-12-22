@@ -68,8 +68,8 @@ outside Protocol's existing friend boundary. They are Windows HID discovery
 implementation details and are now internal.
 
 `TargetBladeDevice.IsExactInteractiveValidationTarget` accepted
-`HidInterfaceInfo`, had no consumer outside that same boundary, and was
-narrowed with it. The public `TargetBladeDevice` contract and its other public
+`HidInterfaceInfo` and was narrowed with it. It has since been removed because
+nothing called it. The public `TargetBladeDevice` contract and its other public
 members are unchanged.
 
 The other apparent candidates were retained after the compiler trial showed
@@ -79,6 +79,14 @@ ports, protection-off validation port, validation result and target types,
 lighting and fan readings, HID units, and Windows service snapshots. The
 explicit Protocol surface assertions remain authoritative; changing those
 decisions requires a separate API proposal outside this mechanical audit.
+
+The performance and fan setter validation surface was removed later, together
+with the finished developer validation that was its only consumer:
+`CreateWindowsPerformanceFanSetterValidation`,
+`IPerformanceFanSetterValidationRunner`, `PerformanceFanSetterValidationResult`,
+`PerformanceFanThermalPair`, `PerformanceFanValidationFailure` and
+`PerformanceFanValidationTarget`. Commit `91ce3a12` is the last one that
+contains them.
 
 ## Maintaining the baselines
 

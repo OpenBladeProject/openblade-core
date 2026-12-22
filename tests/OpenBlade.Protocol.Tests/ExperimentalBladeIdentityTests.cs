@@ -13,9 +13,9 @@ public sealed class ExperimentalBladeIdentityTests
         foreach (ExperimentalBladeModel profile in ExperimentalBladeModels.All)
         {
             RazerBladeModelInfo model = Assert.Single(RazerBladeModelCatalog.All,
-                candidate => candidate.ModelNumber == profile.ModelNumber);
+                candidate => candidate.UsbProductId == profile.ProductId.ToString("X4"));
             Assert.Equal("1532", model.UsbVendorId);
-            Assert.Equal(profile.ProductId.ToString("X4"), model.UsbProductId);
+            Assert.Equal(profile.ModelNumber, model.ModelNumber);
         }
     }
 

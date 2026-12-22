@@ -140,6 +140,41 @@ public sealed class RazerBladeModelCatalogTests
         Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
     }
 
+    // RZ09-0310 is two laptops (1532:024A and 1532:0252), and so is RZ09-0313
+    // (1532:024B and 1532:024D). These rows exist only in this test.
+    [Theory]
+    [InlineData("RZ09-0310", "RZ09-03102", "RZ09-03102EN2", "0252")]
+    [InlineData("RZ09-0310", "RZ09-03102", " rz09-03101 ", "024A")]
+    [InlineData("RZ09-0310", "RZ09-0310", "RZ09-03102EN2", null)]
+    [InlineData("RZ09-0313", "RZ09-03135", "RZ09-03135EN2", "024D")]
+    [InlineData("RZ09-0313", "RZ09-03135", "RZ09-03137EN2", "024B")]
+    [InlineData("RZ09-0313", "RZ09-0313", "RZ09-03137EN2", null)]
+    [InlineData("RZ09-0313", "RZ09-0313", "RZ09-03135EN2", null)]
+    public void Find_NeverChoosesBetweenLaptopsWithOneNumber(
+        string firstNumber, string secondNumber, string sku, string? expectedProductId)
+    {
+        RazerBladeModelInfo[] rows = firstNumber == "RZ09-0310"
+            ? [Row(firstNumber, "024A"), Row(secondNumber, "0252")]
+            : [Row(firstNumber, "024B"), Row(secondNumber, "024D")];
+
+        Assert.Equal(expectedProductId, RazerBladeModelCatalog.Find(rows, sku)?.UsbProductId);
+
+        static RazerBladeModelInfo Row(string number, string productId) =>
+            new(number, number, 2020) { UsbVendorId = "1532", UsbProductId = productId };
+    }
+
+    [Fact]
+    public void FindSupportBasis_IsKnownOnlyWhenEveryLaptopWithTheNumberAgrees()
+    {
+        RazerBladeModelInfo row = RazerBladeModelCatalog.Find("RZ09-0313")!;
+        RazerBladeModelInfo sibling = row with { UsbProductId = "024D" };
+
+        Assert.Equal(BladeSupportBasis.SourceReviewed, RazerBladeModelCatalog.FindSupportBasis([row, sibling]));
+        Assert.Equal(BladeSupportBasis.NotEstablished, RazerBladeModelCatalog.FindSupportBasis(
+            [row, sibling with { SupportBasis = BladeSupportBasis.PhysicallyValidated }]));
+        Assert.Equal(BladeSupportBasis.NotEstablished, RazerBladeModelCatalog.FindSupportBasis("RZ09-03135"));
+    }
+
     [Theory]
     [InlineData("RZ09-03137")]
     [InlineData("rz09-03137")]

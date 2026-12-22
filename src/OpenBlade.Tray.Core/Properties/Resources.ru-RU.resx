@@ -18,20 +18,11 @@
   <data name=" (CPU {0}, GPU {1})" xml:space="preserve">
     <value> (CPU {0}, GPU {1})</value>
   </data>
-  <data name=" {0}" xml:space="preserve">
-    <value> {0}</value>
-  </data>
   <data name=" / " xml:space="preserve">
     <value> / </value>
   </data>
   <data name=" | " xml:space="preserve">
     <value> | </value>
-  </data>
-  <data name=", {0}{1} steps" xml:space="preserve">
-    <value>, {0}{1} шагов</value>
-  </data>
-  <data name=", step not yet validated" xml:space="preserve">
-    <value>, шаг ещё не проверен</value>
   </data>
   <data name="{0:N0} RPM" xml:space="preserve">
     <value>{0:N0} об/мин</value>
@@ -110,9 +101,6 @@
   </data>
   <data name="{0}-bit" xml:space="preserve">
     <value>{0}-разрядная</value>
-  </data>
-  <data name="{0}–{1}{2}{3}" xml:space="preserve">
-    <value>{0}–{1}{2}{3}</value>
   </data>
   <data name="{0}, {1}" xml:space="preserve">
     <value>{0}, {1}</value>
@@ -197,9 +185,6 @@
   </data>
   <data name="Automatic" xml:space="preserve">
     <value>Автоматически</value>
-  </data>
-  <data name="Available" xml:space="preserve">
-    <value>Доступно</value>
   </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>Доступно · системный индикатор Windows</value>
@@ -777,9 +762,6 @@
   <data name="Loaded" xml:space="preserve">
     <value>Загружено</value>
   </data>
-  <data name="Long" xml:space="preserve">
-    <value>Длительная</value>
-  </data>
   <data name="Low" xml:space="preserve">
     <value>Низкая</value>
   </data>
@@ -996,9 +978,6 @@
   <data name="Reactive, {0}" xml:space="preserve">
     <value>Реактивная подсветка, {0}</value>
   </data>
-  <data name="Read-only" xml:space="preserve">
-    <value>Только для чтения</value>
-  </data>
   <data name="Ready" xml:space="preserve">
     <value>Готово</value>
   </data>
@@ -1058,9 +1037,6 @@
   </data>
   <data name="Set function-key behavior and gaming mode." xml:space="preserve">
     <value>Настройте режим функциональных клавиш и игровой режим.</value>
-  </data>
-  <data name="Short" xml:space="preserve">
-    <value>Краткая</value>
   </data>
   <data name="Shortcut keys" xml:space="preserve">
     <value>Сочетания клавиш</value>
