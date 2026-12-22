@@ -17,10 +17,13 @@ use tokio::{
     time::{Instant, Sleep, sleep},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, WAIT_OBJECT_0},
+    Foundation::{
+        ERROR_IO_INCOMPLETE, ERROR_IO_PENDING, ERROR_NO_DATA, ERROR_PIPE_CONNECTED, WAIT_OBJECT_0,
+    },
     Storage::FileSystem::WriteFile,
     System::{
         IO::{CancelIoEx, GetOverlappedResult, OVERLAPPED},
+        Pipes::ConnectNamedPipe,
         Threading::{CreateEventW, INFINITE, WaitForSingleObject},
     },
 };
@@ -56,6 +59,33 @@ impl Connection {
 
     pub async fn connect(&self) -> io::Result<()> {
         self.pipe.connect().await
+    }
+
+    /// Whether the client `connect` reported is still there. Tokio reports
+    /// one that already closed as connected too, with everything it wrote
+    /// still readable; Windows tells the two apart when asked again.
+    pub(super) fn client_present(&self) -> io::Result<bool> {
+        let pipe = self.pipe.as_raw_handle();
+        let (_event, mut overlapped) = private_overlapped()?;
+        // SAFETY: the instance has connected, so Windows answers at once. The
+        // call below retires the operation if it ever does not.
+        let started = unsafe { ConnectNamedPipe(pipe, &mut overlapped) };
+        let error = io::Error::last_os_error();
+        match error.raw_os_error().map(|code| code as u32) {
+            Some(ERROR_PIPE_CONNECTED) if started == 0 => Ok(true),
+            Some(ERROR_NO_DATA) if started == 0 => Ok(false),
+            code => {
+                if started != 0 || code == Some(ERROR_IO_PENDING) {
+                    // SAFETY: cancel and join the operation that holds
+                    // `overlapped` before it is dropped.
+                    unsafe {
+                        CancelIoEx(pipe, &overlapped);
+                        GetOverlappedResult(pipe, &overlapped, &mut 0, 1);
+                    }
+                }
+                Err(error)
+            }
+        }
     }
 
     fn poll_completion(
@@ -156,6 +186,24 @@ impl AsyncWrite for Connection {
     }
 }
 
+/// A fresh event and the `OVERLAPPED` that signals it.
+fn private_overlapped() -> io::Result<(OwnedHandle, OVERLAPPED)> {
+    // SAFETY: no security attributes or name; a fresh manual-reset, unsignaled event.
+    let raw_event = unsafe { CreateEventW(null(), 1, 0, null()) };
+    if raw_event.is_null() {
+        return Err(io::Error::last_os_error());
+    }
+    // SAFETY: successful CreateEventW transfers sole ownership of this event.
+    let event = unsafe { OwnedHandle::from_raw_handle(raw_event) };
+    // Suppress this operation's completion packet on the pipe's existing
+    // completion port. Mio must never receive our foreign OVERLAPPED pointer.
+    let overlapped = OVERLAPPED {
+        hEvent: raw_event.map_addr(|address| address | 1),
+        ..Default::default()
+    };
+    Ok((event, overlapped))
+}
+
 struct WriteOperation {
     pipe: OwnedHandle,
     event: OwnedHandle,
@@ -173,19 +221,7 @@ unsafe impl Send for WriteOperation {}
 impl WriteOperation {
     fn start(server: &NamedPipeServer, bytes: &[u8]) -> io::Result<Self> {
         let pipe = server.as_handle().try_clone_to_owned()?;
-        // SAFETY: no security attributes or name; a fresh manual-reset, unsignaled event.
-        let raw_event = unsafe { CreateEventW(null(), 1, 0, null()) };
-        if raw_event.is_null() {
-            return Err(io::Error::last_os_error());
-        }
-        // SAFETY: successful CreateEventW transfers sole ownership of this event.
-        let event = unsafe { OwnedHandle::from_raw_handle(raw_event) };
-        // Suppress this operation's completion packet on the pipe's existing
-        // completion port. Mio must never receive our foreign OVERLAPPED pointer.
-        let overlapped = OVERLAPPED {
-            hEvent: raw_event.map_addr(|address| address | 1),
-            ..Default::default()
-        };
+        let (event, overlapped) = private_overlapped()?;
         let mut write = Self {
             pipe,
             event,

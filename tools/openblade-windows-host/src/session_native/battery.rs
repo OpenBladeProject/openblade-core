@@ -61,7 +61,7 @@ impl Drop for Cancellation {
 }
 
 /// The first instance remains held while connections and owned process work drain.
-/// One listener, one serialized request, no unbounded queue or spawned connection tasks.
+/// One serialized request and at most one waiting client, no unbounded queue or spawned connection tasks.
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     mut stop: watch::Receiver<bool>,
@@ -69,15 +69,12 @@ pub(super) async fn run(
     super::verify_origin(&origin)?;
     let endpoint = Endpoint::current_user_battery().map_err(diagnostics::listener)?;
     let _claim = endpoint.claim().map_err(diagnostics::claim)?;
+    let listener = endpoint.listener();
     let mut supplier = WindowsSupplier;
     run_connections(
         &mut stop,
         &mut supplier,
-        || async {
-            let pipe = endpoint.next_listener().await?;
-            pipe.connect().await?;
-            Ok(pipe)
-        },
+        || listener.accept(),
         |pipe| endpoint.identity.authorize(pipe),
         || origin.verify(),
         record,

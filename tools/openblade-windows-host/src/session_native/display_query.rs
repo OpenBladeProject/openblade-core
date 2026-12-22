@@ -569,14 +569,11 @@ pub(super) async fn run(
         publish,
         async |supplier, local| {
             let mut serving_stop = local.subscribe();
+            let listener = endpoint.listener();
             let served = serve_connections(
                 &mut serving_stop,
                 supplier,
-                || async {
-                    let pipe = endpoint.next_listener().await?;
-                    pipe.connect().await?;
-                    Ok(pipe)
-                },
+                || listener.accept(),
                 |pipe| endpoint.identity.authorize(pipe),
                 || origin.verify(),
             );
@@ -636,6 +633,7 @@ async fn serve_automated(
     local: watch::Sender<bool>,
     applier: automation::ProfileApplier,
 ) -> io::Result<()> {
+    let listener = endpoint.listener();
     let mut serving_stop = local.subscribe();
     let mut automation_stop = local.subscribe();
     let work = async {
@@ -643,11 +641,7 @@ async fn serve_automated(
             let result = serve_connections(
                 &mut serving_stop,
                 supplier,
-                || async {
-                    let pipe = endpoint.next_listener().await?;
-                    pipe.connect().await?;
-                    Ok(pipe)
-                },
+                || listener.accept(),
                 |pipe| endpoint.identity.authorize(pipe),
                 || origin.verify(),
             )

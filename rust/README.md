@@ -147,6 +147,17 @@ recovery query after process exit can settle the saved baseline or the
 complete expected selection. The displayed profile ID alone cannot settle
 intent. While intent is unresolved, all four display setters remain fenced.
 
+The installed Agent's Display, Battery, GPU and THX endpoints accept as managed
+`SessionAgentPipeServer` does: the next listener is open before the accepted
+connection is served (`pipe::Listener`), so one more client can connect while a
+request runs or a canceled monitor write drains. That client's request is read
+only when the endpoint accepts it, so operations never overlap, and a client
+that closed before then is dropped unread. The Tray's connect deadline is 2 s,
+and a canceled brightness write can hold the endpoint longer than that; its
+next query now waits within its own 8 s deadline. A further client still finds
+the pipe busy, as with managed. The pipes allow three instances where managed
+allows two, because the native claim holds one.
+
 The installed Agent's `agent-display-color-write-v1` build answers manual
 setColorProfile with the managed transaction. `color_profile::write` reads the
 panel, HDR state, listed profiles and the current-user scope, default and

@@ -16,7 +16,9 @@ managed Session Agent and its GPU endpoint are unchanged.
 - `tools/openblade-windows-host` feature `agent-gpu-v1` (implies `gpu-close`):
   the managed `SessionGpuPipeServer` over `SessionGpuRequestDispatcher`.
   - Pipe `OpenBlade.Session.Gpu.v2.<16 hex>`, the managed hash of
-    `<user SID>|<session>`, two instances, and the managed one-SID protected ACL.
+    `<user SID>|<session>`, and the managed one-SID protected ACL. Three
+    instances: managed's two (the connection being served and the next
+    listener) and the one the native claim holds.
   - The managed v2 request and response format, 64 KiB frames, 2 s frame
     deadlines and a 20 s dispatch deadline.
   - The managed status and error strings, and the 128-app and 128-target caps.
@@ -166,7 +168,7 @@ None of the following has been run:
   DXGI adapters, the process table, windows and termination
 - the token integrity read on real medium- and high-integrity processes
 - the endpoint on a real named pipe, including its ACL, the peer identity check
-  and two instances
+  and three instances
 - an installed or packaged native Agent, and the Tray against it on a live pipe
 - force-close timing on a real process tree, including the 5 s exit
   confirmation and the 20 s dispatch deadline

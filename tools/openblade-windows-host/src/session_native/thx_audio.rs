@@ -102,6 +102,7 @@ pub(super) async fn run(
             });
         let endpoint = Endpoint::current_user_audio().map_err(diagnostics::listener)?;
         let _claim = endpoint.claim().map_err(diagnostics::claim)?;
+        let listener = endpoint.listener();
         let admission = std::sync::Arc::new(admission::windows::Source);
         let client = helper::client::Client::new(helper::windows::WindowsFactory::new(&origin));
         let operations = Operations::new(
@@ -116,11 +117,7 @@ pub(super) async fn run(
             &operations,
             &environment,
             sources.failed(),
-            || async {
-                let pipe = endpoint.next_listener().await?;
-                pipe.connect().await?;
-                Ok(pipe)
-            },
+            || listener.accept(),
             |pipe| endpoint.identity.authorize(pipe),
             || origin.verify(),
         )

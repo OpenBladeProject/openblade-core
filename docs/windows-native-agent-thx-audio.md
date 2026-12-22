@@ -38,9 +38,10 @@ Session Agent (see [Later stages](#later-stages)).
 Native paths, all under
 `tools/openblade-windows-host/src/session_native/thx_audio/`:
 
-- `thx_audio.rs`: the endpoint. One listener on the managed pipe name and
-  protected one-SID ACL (`pipe::Endpoint::current_user_audio`), one request
-  per connection, the managed frame bounds and timeouts, peer authorization
+- `thx_audio.rs`: the endpoint. The managed pipe name and protected one-SID
+  ACL (`pipe::Endpoint::current_user_audio`), the next listener open while a
+  request runs, as managed has it (`pipe::Listener`), one request per
+  connection, the managed frame bounds and timeouts, peer authorization
   before dispatch and before the reply, and origin verification.
 - `wire.rs`: managed `SessionAudioIpcCodec` (request parsing, response
   validation and the 64 KiB frame) and the typed messages.
