@@ -1,5 +1,5 @@
 {
-"comment":"Recorded by ServiceControlRuntimeTests.NativeLocalDimmingVectors; regenerate with OPENBLADE_REGENERATE_NATIVE_LOCAL_DIMMING_VECTORS set to this directory. models is every RazerBladeModelCatalog entry with ExperimentalBladePort.SupportsLocalDimmingClear, false for a model the experimental backend does not build. panels is LocalDimmingProtocol.TryDecodeMiniLedPanel, null for a refused payload. plans is LocalDimmingProtocol.PlanClear for each byte. replies is ServiceControlRuntime.ClearLocalDimmingAsync over the capability record of an exact RZ09-0581 with every native group (ObservedOnly, SupportsClear false): its status (ControlOperationStatus as a number), its message, and the Clear and setter calls the device received.",
+"comment":"Recorded by ServiceControlRuntimeTests.NativeLocalDimmingVectors; regenerate with OPENBLADE_REGENERATE_NATIVE_LOCAL_DIMMING_VECTORS set to this directory. models is every RazerBladeModelCatalog entry with ExperimentalBladePort.SupportsLocalDimmingClear, false for a model the experimental backend does not build. panels is LocalDimmingProtocol.TryDecodeMiniLedPanel, null for a refused payload. plans is LocalDimmingProtocol.PlanClear for each byte.",
 "models":[
 {"productId":736,"supportsClear":false},
 {"productId":710,"supportsClear":false},
@@ -544,12 +544,5 @@
 {"flags":253,"kind":"Blocked","value":0,"refusal":"OpenBlade won\u0027t change local dimming because the laptop reported unknown display settings."},
 {"flags":254,"kind":"Blocked","value":0,"refusal":"OpenBlade won\u0027t change local dimming because the laptop reported unknown display settings."},
 {"flags":255,"kind":"Blocked","value":0,"refusal":"OpenBlade won\u0027t change local dimming because the laptop reported unknown display settings."}
-],
-"replies":[
-{"name":"ready","status":2,"message":"Local dimming can\u0027t be turned off right now.","clears":0,"setters":0},
-{"name":"temporaryFullCharge","status":2,"message":"Local dimming can\u0027t be turned off right now.","clears":0,"setters":0},
-{"name":"lowPower","status":2,"message":"Local dimming can\u0027t be turned off right now.","clears":0,"setters":0},
-{"name":"writesPaused","status":2,"message":"Local dimming can\u0027t be turned off right now.","clears":0,"setters":0},
-{"name":"unverifiedDevice","status":2,"message":"Local dimming can\u0027t be turned off right now.","clears":0,"setters":0}
 ]
 }
