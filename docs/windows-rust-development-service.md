@@ -1546,7 +1546,7 @@ needs a fresh Write capture at managed's device check, which re-checks exact
 device, session, power and competing-controller admission. That capture is
 asked again just before the IOCTL. A release needs no device admission, as in
 managed. A fatal capture is retained and fails the Service closed. Before every
-write the transport re-resolves the exact stack:
+write the transport re-resolves the exact stack of the served model:
 
 - the RzCommon control interface on `RAZER\DeviceContol`, and the
   `RzDev_02e0` virtual consumer collection
@@ -1556,6 +1556,18 @@ write the transport re-resolves the exact stack:
   managed `WindowsRazerDriverApiDiscovery.Capture`);
 - WinVerifyTrust of the package catalog and its members under the Microsoft
   Windows Hardware Compatibility Publisher.
+
+`display_brightness_stack.rs` holds managed's two driver stacks, RZ09-0581
+(`02E0`, `RzDev_02e0`) and RZ09-0528 (`02C6`, `RzDev_02c6`), one row per exact
+model. A row's identities all come from its product ID and consumer service,
+and the device search asks one row whether a device is admitted, so a control
+interface of one model never pairs with the other's consumer. The Service
+chooses its row once (`STACK` in `display_brightness_mutation.rs`), and its
+transport and published availability use that choice. The RZ09-0528 row is
+compiled into test builds only: a product build that names it does not compile.
+The stage that serves the model removes that gate and chooses the row from the
+admitted model; until then a test fails if the chosen row is not of a model in
+`served::NATIVE_SERVED`.
 
 The path rules (`driver_trust::paths`) are shared by every driver trust, NVML,
 PawnIO and THX admission and are compared with .NET's own `Path`:
@@ -1604,7 +1616,8 @@ records a failed release in the diagnostic history.
 
 Native differs from managed in these ways, each failing safe:
 
-- Only the RZ09-0581 stack is resolved. RZ09-0528 publishes Unavailable.
+- Only the RZ09-0581 stack is resolved, where managed tries each of its two.
+  RZ09-0528 publishes Unavailable.
 - The suspend release and the maintenance neutralization belong to the
   keyboard Driver-mode owner (`service-keyboard-driver-mode-v1`). Without it,
   a usage held across a suspend is released by the next request or by Stop.
@@ -1627,9 +1640,10 @@ Native differs from managed in these ways, each failing safe:
 Both package readers refuse the feature and the marker by name ("Native
 display-brightness input is not admitted for packaging."), so no packaged image
 carries it. `tests/data/display-brightness-hid-vectors.json` holds managed's
-replies and transport usages. `ServiceControlRuntimeTests.NativeDisplayBrightnessHidVectors`
-records them, and the Rust state machine replays them. The feature is
-source-reviewed and has not been run on a laptop.
+replies, transport usages and driver stacks.
+`ServiceControlRuntimeTests.NativeDisplayBrightnessHidVectors` records them,
+and the Rust tests replay them. The feature is source-reviewed and has not been
+run on a laptop.
 #### Keyboard lighting
 
 A Service built with `service-lighting-v1` serves `setLightingOverride` on
