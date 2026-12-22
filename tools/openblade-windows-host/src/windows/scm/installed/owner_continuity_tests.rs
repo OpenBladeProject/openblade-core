@@ -231,6 +231,39 @@ fn an_undrained_launch_counts_only_with_its_own_open_run() {
     }
 }
 
+/// A start that never owned the laptop cannot be taken for one that did,
+/// although neither drained: activation returns only with Active on disk, so
+/// a record that refuses the next process comes before every setter. Losing
+/// that record does not turn the one into the other either, because the
+/// journal's rows name the owner that is gone.
+#[test]
+fn a_start_that_owned_the_laptop_is_not_taken_for_one_that_never_did() {
+    let root = OwnerRoot::new("continuity-owned");
+    let next = || left(&[1], &root.store().unwrap());
+    // It opened the history and ended.
+    drop(root.store().unwrap());
+    assert_eq!(next(), None);
+    // It owned the laptop, wrote and let go.
+    let mut owned = root.store().unwrap();
+    owned.activate_injected(reservation(EPOCH, 1)).unwrap();
+    assert_eq!(records(&root).len(), 2);
+    append(&owned, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
+    owned.retire_active().unwrap();
+    drop(owned);
+    assert_eq!(next(), None);
+    // The same process with its records gone from the last one back.
+    let open = Some(Unclean::UndrainedLaunch);
+    for (kept, found) in [
+        (3, open),
+        (2, open),
+        (1, open),
+        (0, Some(Unclean::ThermalHistory)),
+    ] {
+        std::fs::remove_file(root.path(&records(&root)[kept])).unwrap();
+        assert_eq!(next(), found, "{kept} records left");
+    }
+}
+
 /// A run that did not reach Retired is never continued: not by the next
 /// process, and not by any process after it. The refused activation
 /// publishes nothing and does not count as started.
