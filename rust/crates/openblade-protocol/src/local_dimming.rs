@@ -5,15 +5,12 @@
 //! These are the reviewed rules only. `plan_clear` takes the byte
 //! `battery::power_flags` decoded, the one Power Mode Control decoder every
 //! native reader and the full-charge pre-write guard share. This module builds
-//! no report: no native host opens either Clear model, so nothing may encode
-//! the write (docs/windows-native-thermal-mutation.md, "Local dimming Clear").
-use crate::battery;
-
-/// Local dimming is on.
-pub const LOCAL_DIMMING: u8 = 0x08;
-const CPU_BOOST: u8 = 0x01;
-const MAXIMUM_FANS: u8 = 0x02;
-const FULL_CHARGE: u8 = 0x04;
+//! no report and no native host opens either Clear model: the stage that does
+//! must also port the 0D/8F query, the write, its journal and its readback
+//! (docs/windows-rust-development-service.md, "Retired managed operations").
+use crate::battery::{
+    CPU_BOOST, LOCAL_DIMMING, MAXIMUM_FANS, TEMPORARY_FULL_CHARGE, power_flags_defined,
+};
 
 /// `Mini_LED_Resolution` in the one-byte SKU hardware configuration (0D/8F).
 const MINI_LED_PANEL: u8 = 0x02;
@@ -59,14 +56,14 @@ pub enum ClearPlan {
 /// full charge and refuses while the firmware CPU boost flag or Maximum Fans
 /// is on; undefined bits are never planned.
 pub fn plan_clear(flags: u8) -> ClearPlan {
-    if !battery::power_flags_defined(flags) {
+    if !power_flags_defined(flags) {
         return ClearPlan::Refused(UNKNOWN_BITS);
     }
     if flags & LOCAL_DIMMING == 0 {
         return ClearPlan::AlreadyClear;
     }
     match (flags & MAXIMUM_FANS != 0, flags & CPU_BOOST != 0) {
-        (false, false) => ClearPlan::Write(flags & FULL_CHARGE),
+        (false, false) => ClearPlan::Write(flags & TEMPORARY_FULL_CHARGE),
         (true, false) => ClearPlan::Refused(FANS_ON),
         (false, true) => ClearPlan::Refused(BOOST_ON),
         (true, true) => ClearPlan::Refused(FANS_AND_BOOST_ON),

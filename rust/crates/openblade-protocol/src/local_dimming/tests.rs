@@ -1,8 +1,8 @@
 //! The local dimming rules against the rows managed records
 //! (`ServiceControlRuntimeTests.NativeLocalDimmingVectors`).
 extern crate std;
-use super::{ClearPlan, LOCAL_DIMMING, admits_clear, mini_led_panel, plan_clear};
-use crate::battery;
+use super::{ClearPlan, admits_clear, mini_led_panel, plan_clear};
+use crate::battery::{self, LOCAL_DIMMING};
 use serde_json::Value;
 use std::{borrow::ToOwned, vec::Vec};
 

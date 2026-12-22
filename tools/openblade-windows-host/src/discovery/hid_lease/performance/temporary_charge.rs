@@ -117,7 +117,11 @@ impl<P: Port> Reader<P, ReadAdmission> {
         permit.observe_battery_temporary(flags & 4 != 0);
         // SET replaces the complete byte. Never clear boost/fan/dimming or
         // merge guessed bits. A changed baseline ends this operation read-only.
-        if flags != record.baseline || !codec::temporary_write_admitted(flags) {
+        if let Some(refusal) = codec::temporary_write_refusal(flags) {
+            permit.temporary_charge_refused(refusal);
+            return None;
+        }
+        if flags != record.baseline {
             return None;
         }
         a.checkpoint(&mut authorize, admission, limit).ok()?;

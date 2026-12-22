@@ -179,6 +179,9 @@ pub(super) struct BatteryPermit {
     // begins the steps that send them, then as the pool reports once they stop.
     unsent: AtomicBool,
     abandoned: AtomicBool,
+    // `cause` names the other Power Mode Control settings that refused this
+    // attempt (`Permit::temporary_charge_refused`).
+    settings_refused: AtomicBool,
     positive_at: Mutex<Option<Instant>>,
     source: Arc<std::sync::atomic::AtomicU8>,
     cause: Mutex<String>,
@@ -301,6 +304,21 @@ impl Permit for BatteryPermit {
     fn temporary_fresh_ids(&self) -> bool {
         self.superseded.is_some()
     }
+    fn temporary_charge_refused(
+        &self,
+        refusal: openblade_protocol::battery::TemporaryWriteRefusal,
+    ) {
+        // Managed `ControlCoordinator.WriteRejected` under the operation name
+        // of `BatteryOperationPlanner.CreateTemporaryFullChargePlan`.
+        let operation = match self.requested {
+            Request::SetFullChargeOverride { enabled: false } => {
+                "Temporary full charge cancellation"
+            }
+            _ => "Temporary full charge",
+        };
+        self.reason(&format!("{operation} write was not applied: {refusal}"));
+        self.settings_refused.store(true, Ordering::Release);
+    }
     fn resolve_temporary_charge(
         &self,
         source: u8,
@@ -316,15 +334,19 @@ impl Permit for BatteryPermit {
         let Request::SetFullChargeOverride { enabled } = self.requested else {
             return Err(io::ErrorKind::PermissionDenied.into());
         };
-        if flags & !4 != 0
-            || enabled
-                && (source == 1
-                    || !configured.protection
-                    || !policy
-                        .is_some_and(|p| p != 0x50 && openblade_protocol::battery::valid_policy(p)))
+        if enabled
+            && (source == 1
+                || !configured.protection
+                || !policy
+                    .is_some_and(|p| p != 0x50 && openblade_protocol::battery::valid_policy(p)))
             || self.origin.is_some() && source != 1
         {
-            self.reason("Temporary charge admission or the complete Power Mode Control guard refused the request; no setter was submitted.");
+            self.reason("Temporary charge admission refused the request; no setter was submitted.");
+            return Ok(None);
+        }
+        // Managed admits the request first, then its port refuses the byte.
+        if let Some(refusal) = openblade_protocol::battery::temporary_write_refusal(flags) {
+            self.temporary_charge_refused(refusal);
             return Ok(None);
         }
         let record = TemporaryChargeRecord {
@@ -924,6 +946,7 @@ impl Runtime {
                 registered: AtomicBool::new(false),
                 unsent: AtomicBool::new(true),
                 abandoned: AtomicBool::new(false),
+                settings_refused: AtomicBool::new(false),
                 positive_at: Mutex::new(None),
                 source: self.battery_source.clone(),
                 cause: Mutex::new(message.clone()),
@@ -986,6 +1009,12 @@ impl Runtime {
             }
             if permit.confirmed.load(Ordering::Acquire) && !permit.storage.pending() {
                 message = "Temporary full charge canceled on Battery by independent readback; configured charge policy is retained.".into();
+            } else if permit.settings_refused.load(Ordering::Acquire) {
+                message = permit
+                    .cause
+                    .lock()
+                    .map_err(|_| io::ErrorKind::Other)?
+                    .clone();
             }
         }
         if original.storage.pending() {
@@ -1173,6 +1202,7 @@ impl Runtime {
             registered: AtomicBool::new(false),
             unsent: AtomicBool::new(true),
             abandoned: AtomicBool::new(false),
+            settings_refused: AtomicBool::new(false),
             positive_at: Mutex::new(None),
             source: self.battery_source.clone(),
             cause: Mutex::new("Battery operation was not confirmed; no success is claimed.".into()),
@@ -1230,13 +1260,16 @@ impl Runtime {
         } else if confirmed {
             Outcome{status:1,message:"Battery operation confirmed by independent readback; saved charge policy is retained.".into()}
         } else {
-            Outcome::blocked(
-                permit
-                    .cause
-                    .lock()
-                    .map_err(|_| io::ErrorKind::Other)?
-                    .clone(),
-            )
+            let message = permit
+                .cause
+                .lock()
+                .map_err(|_| io::ErrorKind::Other)?
+                .clone();
+            if permit.settings_refused.load(Ordering::Acquire) {
+                Outcome { status: 3, message }
+            } else {
+                Outcome::blocked(message)
+            }
         };
         let source = permit.source.load(Ordering::Acquire);
         let desired = if source < 3 {

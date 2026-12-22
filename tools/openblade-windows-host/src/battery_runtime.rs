@@ -6,7 +6,7 @@ use openblade_domain::{
     automation,
     recovery::{ScopedStatus, SubmissionCertainty},
 };
-use openblade_protocol::{REPORT_LENGTH, RazerReport};
+use openblade_protocol::{REPORT_LENGTH, RazerReport, battery};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex, mpsc, watch};
@@ -477,7 +477,7 @@ enum Effect {
 impl FakeDevice {
     fn query_power_mode(&mut self) -> Option<u8> {
         self.exchange_battery(POWER_MODE_GET, 0, false)
-            .filter(|flags| flags & !POWER_MODE_DEFINED_BITS == 0)
+            .filter(|flags| battery::power_flags_defined(*flags))
     }
 
     fn query_charge_policy(&mut self) -> Option<Option<Limit>> {
@@ -573,7 +573,7 @@ impl Device for FakeDevice {
         if let Command::FullCharge { enabled, limit } = command
             && (!self
                 .query_power_mode()
-                .is_some_and(|flags| flags & !FULL_CHARGE_BIT == 0)
+                .is_some_and(battery::temporary_write_admitted)
                 || self.query_charge_policy() != Some(Some(limit))
                 || enabled && power == Power::Battery
                 || self.power_mode.transaction == u8::MAX)
@@ -616,7 +616,6 @@ const PROTECTION_OFF: u8 = 0x50;
 const POWER_MODE_GET: u8 = 0x8f;
 const POWER_MODE_SET: u8 = 0x0f;
 const FULL_CHARGE_BIT: u8 = 0x04;
-const POWER_MODE_DEFINED_BITS: u8 = 0x0f;
 
 #[derive(Default)]
 struct PowerMode {
