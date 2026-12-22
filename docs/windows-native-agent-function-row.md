@@ -340,15 +340,15 @@ model whose layer has the shortcut.
   rate starts at the first fixed one. With fewer than two fixed options nothing
   happens.
 - There is no on-screen display and no retry, as in managed. A failure is only
-  recorded, once per run of the same one.
+  recorded, once per run of the same one, with the reason of a refused press.
 - A press queues on its own worker (`refresh.rs`): sixteen at most, run in
   order, and a press that finds the queue full is dropped and recorded
   (`BoundedEnumActionPump`). Neither the hook nor the row's action worker
   waits for a display change.
 - A queued press runs only while the latest status still admits the layer and
   its shortcut. Managed's `ResetFunctionPInput` (a status that withdraws the
-  input, a reconnect or a failed read) and a stop drop the queued presses and
-  cancel the running one. A cancel counts until the submission; a submitted
+  input, a reconnect, a failed read, a suspend or a resume) and a stop drop
+  the queued presses and cancel the running one. A cancel counts until the submission; a submitted
   change always runs to its readback.
 - A remote session passes the key through in the hook, as for the layer's
   other keys. With another keyboard connected the key passes through too and
@@ -383,15 +383,33 @@ Native differs from managed here:
   crash loads paused. With no power source on record and none confirmed, the
   key is refused, as a brightness step is.
 - **Unconfirmed change.** A change that may have been submitted without
-  confirmation pauses automatic writes and every refresh-rate write, Fn+R
-  included, until an explicit display read, without a manual hold. Managed
-  writes again on the next press.
+  confirmation pauses automatic writes and every refresh-rate write, without a
+  manual hold, until a display read resolves it. The next press resolves it
+  with the read it makes anyway, and goes on as a new request from the state it
+  read. Without a press the worker reads once, a second after the change. A
+  read that does not observe the refresh rate resolves nothing, and that press
+  submits nothing. Managed pauses nothing and writes again on the next press.
+- **What a press resolves.** Only the refresh-rate doubt a function-row step
+  left. It ends no manual hold, and the doubt of a manual write, a transition
+  or another field stays for an explicit read, as opening the Tray's Display
+  page makes. Automation then goes on after the press's own change, but
+  schedules only what the pause withheld, so it does not write the profile back
+  over the user's choice.
+- **Restart.** The checkpoint names a step's doubt in members managed ignores
+  (`FunctionRowStepRefreshRate`, `FunctionRowStepBrightness`,
+  `FunctionRowStepPause`), so the next press resolves it after a restart too.
+  A record without them (from managed, or from an earlier native build), a
+  doubt already on record when the step began and an unreadable checkpoint wait
+  for an explicit read.
 - **Moved power source.** A confirmed change stays confirmed when the power
   source changes before it ends. Managed traces that change as stale; it
   records nothing either way.
-- **Suspend.** Managed also resets the layer's input from its own suspend and
-  resume notification. In native a press still queued or running at a suspend
-  is canceled by the status or reconnect that follows it.
+- **Suspend.** The reset runs in the session power relay's own suspend and
+  resume notification, as managed's does, and waits for nothing. Managed also
+  withdraws the layer's input until the next status, where native keeps the
+  latest status's admission. A build without
+  `agent-session-power-relay-v1` resets at the status or reconnect that
+  follows.
 
 `tools/openblade-windows-host/tests/data/refresh-cycle-vectors.json` is
 recorded by `Blade18FnActionExecutorTests.NativeRefreshCycleVectors`, which
@@ -495,11 +513,11 @@ and encoding, the backend `WindowsHook` and the Agent's process id:
 | `WaitingForRelease` | The Razer-driver worker holds the row. |
 | `RecoveryRequired` | The worker's uncertain exit left the row in recovery (`TransferInput`), or a journal may own the row or cannot be read (`InspectStartup`). |
 | `Off` | The default Fn layer serves Fn+F1-F12: its own keys work, and the saved primary mode does not apply. |
-| `Armed` | The hook runs for the row on RZ09-0581 or RZ09-0528, Driver mode is active and the primary mode is known. |
+| `Armed` | The hook is installed for the row on RZ09-0581 or RZ09-0528, Driver mode is active and the primary mode is known. |
 | `Paused` | Anything else, and always once the run was asked to stop. |
 
 - **When.** The supervisor evaluates the status after every Service status,
-  when a hook run starts or ends, and when the driver coordinator's ownership
+  when a hook run installs its hook or ends, and when the driver coordinator's ownership
   or the preference changes, and writes it only when it differs from the last
   one. An ownership or preference change forgets the last one, because the
   driver owner may have written the file since. A reconnect alone changes
@@ -668,12 +686,13 @@ Two choices are stricter than managed, which checks neither:
 
 - A key needs a trusted manual power context, as `setBrightness` does.
 - A step that may have been submitted without confirmation pauses automatic
-  writes and every brightness write, the keys included, until an explicit
-  read, as an unconfirmed `setBrightness` does, but without a manual hold.
-  The read that resolves it restores what the step found: a manual hold stays
-  and nothing is scheduled, and without one automation resumes. (After a
-  restart the record no longer shows which pause was the step's, so that read
-  resumes as after a manual write.) The action reports `Unsupported` and
+  writes and every brightness write, as an unconfirmed `setBrightness` does,
+  but without a manual hold. The next key first reads the display, which
+  resolves the step's doubt as Fn+R's read does, after a restart too
+  ([Refresh rate](#refresh-rate)), and then steps from the level it read. An
+  explicit read resolves it as well. Either restores what the step found: a
+  manual hold stays, and without one automation resumes. No later read follows
+  without a key, because the row's one worker owes the other keys. The action reports `Unsupported` and
   ends that press's repeats; the hook run goes on, because the pause, not the
   hook, holds the doubt. A poisoned recovery or gate lock or a lost worker
   fails the step the same way, and every later write with it.

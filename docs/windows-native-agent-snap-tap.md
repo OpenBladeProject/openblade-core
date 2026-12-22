@@ -526,8 +526,8 @@ Remaining:
      launches under its own launch and recovery rules, gets a new
      endpoint. The latch is recorded when it is set. A panel step never
      latches it, as in the hook: the Display endpoint's recovery record
-     pauses every brightness write until an explicit read resolves a step
-     in doubt.
+     pauses every brightness write until the next step's own read or an
+     explicit one resolves a step in doubt.
    - Stop and retirement: after a stop, the relay's port withdraws every
      request not yet written except a release, and lets one exchange run:
      the one in flight, or else the settle's release. A later send is
@@ -540,9 +540,9 @@ Remaining:
      display operation gate (`RELAYED_GATE_WAIT`), polling it on the
      step's own thread, and a stop ends that wait at once; past either it
      answers `NotApplied` with nothing recorded or submitted, and it takes
-     no turn later. Its write and reply read then run within the
+     no turn later. Its resolving read, write and reply read then run within the
      brightness worker's own limits, so the whole step ends within
-     `RELAYED_STEP_LIMIT` (about twelve seconds), which a compile-time check
+     `RELAYED_STEP_LIMIT` (about fourteen seconds), which a compile-time check
      keeps under the worker's sixteen-second reply wait. The Windows hook's
      step still waits for the gate as managed's does. After a stop, a step
      not yet submitted submits nothing; one already in its write runs out
