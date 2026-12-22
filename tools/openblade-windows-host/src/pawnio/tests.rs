@@ -6,6 +6,8 @@ use super::{
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
+mod legacy;
+
 const WINDOWS: &str = r"C:\Windows";
 const PACKAGE: &str = r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd";
 const IDENTITY: &str = "sha256:pawnio-catalog";
@@ -40,6 +42,10 @@ struct Fake {
     bindings: HashMap<String, Binding>,
     status: u32,
     trusted: bool,
+    program_files: Option<String>,
+    driver_exists: bool,
+    /// The content identity of a driver Microsoft signed itself.
+    embedded: Option<String>,
     calls: Calls,
 }
 
@@ -68,6 +74,9 @@ impl Fake {
             )]),
             status: 0,
             trusted: true,
+            program_files: Some(r"C:\Program Files".into()),
+            driver_exists: true,
+            embedded: None,
             calls,
         }
     }
@@ -98,6 +107,12 @@ impl Machine for Fake {
 
     fn windows(&self) -> io::Result<String> {
         Ok(WINDOWS.into())
+    }
+
+    fn program_files(&self) -> io::Result<String> {
+        self.program_files
+            .clone()
+            .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
     }
 
     fn service(&self) -> io::Result<Option<FakeService>> {
@@ -139,6 +154,18 @@ impl Machine for Fake {
                 "The catalog signer is not trusted.",
             ))
         }
+    }
+
+    fn file_exists(&self, path: &str) -> bool {
+        self.calls.borrow_mut().push(format!("exists {path}"));
+        self.driver_exists
+    }
+
+    fn verify_embedded_signature(&self, driver: &str) -> io::Result<String> {
+        self.calls.borrow_mut().push(format!("embedded {driver}"));
+        self.embedded
+            .clone()
+            .ok_or_else(|| io::Error::other("The driver is not signed by Microsoft."))
     }
 }
 

@@ -17,8 +17,8 @@ use super::paths::{
 };
 use super::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, inf,
-    matches_publisher, matches_publisher_identity, reject, validate_publishers,
-    verify_member_algorithms,
+    matches_publisher, matches_publisher_identity, reject, require_signature_from,
+    validate_publishers, verify_member_algorithms,
 };
 
 const WINDOWS: &str = r"C:\Windows";
@@ -999,6 +999,77 @@ fn the_reparse_walk_reads_every_component_above_the_root() {
     assert_eq!(unreadable.kind(), io::ErrorKind::PermissionDenied);
     // The root alone has nothing to read.
     ensure_no_reparse_points(r"C:\", |_| panic!("the root is not read")).unwrap();
+}
+
+const VENDOR: &str = "CN=namazso, C=HU";
+
+/// Managed `RequireSignatureFrom`: Microsoft's signature is admitted at any
+/// of the first four indexes, whatever the ones before it are.
+#[test]
+fn a_nested_signature_from_the_expected_publisher_is_accepted() {
+    let microsoft = MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER;
+    // The vendor's own primary signature: trusted, or refused by Windows.
+    for vendor in [
+        (0, Some(VENDOR.to_owned())),
+        (0x800B_0109_u32 as i32, None),
+        // A failed status proves nothing, even beside Microsoft's name.
+        (0x8009_6010_u32 as i32, Some(microsoft.to_owned())),
+        (TRUST_E_NOSIGNATURE, None),
+    ] {
+        for nested in 0..4 {
+            let mut queried = Vec::new();
+            require_signature_from(&[microsoft], |index| {
+                queried.push(index);
+                Ok(if index == nested {
+                    (0, Some(microsoft.to_owned()))
+                } else {
+                    vendor.clone()
+                })
+            })
+            .unwrap();
+            // The match ends the search.
+            assert_eq!(queried, (0..=nested).collect::<Vec<_>>(), "{vendor:?}");
+        }
+    }
+}
+
+/// Neither a failed trust under the expected name nor a trusted signature of
+/// anyone else is a match. The search is bounded and names every status.
+#[test]
+fn no_trusted_signature_of_the_expected_publisher_is_refused_after_four_queries() {
+    let microsoft = MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER;
+    let lower = microsoft.to_lowercase();
+    let mut queried = Vec::new();
+    let error = require_signature_from(&[microsoft], |index| {
+        queried.push(index);
+        Ok(match index {
+            0 => (0x8009_6010_u32 as i32, Some(microsoft.to_owned())),
+            1 => (0, Some(VENDOR.to_owned())),
+            2 => (0, Some(lower.clone())),
+            3 => (TRUST_E_NOSIGNATURE, None),
+            // Past the bound: never reached.
+            _ => (0, Some(microsoft.to_owned())),
+        })
+    })
+    .unwrap_err();
+    assert_eq!(queried, [0, 1, 2, 3]);
+    assert_eq!(
+        error.to_string(),
+        "Windows found no trusted embedded driver signature from the required publisher (0x80096010, 0x00000000, 0x00000000, 0x800B0100)."
+    );
+}
+
+/// A verified signature whose signer Windows does not provide ends the
+/// check with that error, as managed's exception does.
+#[test]
+fn a_signature_without_its_verified_signer_ends_the_check() {
+    let mut queries = 0;
+    let error = require_signature_from(&[MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER], |_| {
+        queries += 1;
+        Err(std::io::Error::other("no signer"))
+    })
+    .unwrap_err();
+    assert_eq!((queries, error.to_string().as_str()), (1, "no signer"));
 }
 
 /// Managed `ComputeObservedContentIdentity`'s byte layout, spelled out: the
