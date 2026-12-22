@@ -246,6 +246,7 @@ target, for its descriptor only:
 | --- | --- | --- | --- | --- |
 | Absent | explicitly not found | no native history | creates the store | managed Agent |
 | Foreign | readable owner other than SYSTEM, Administrators or TrustedInstaller | no native history | refuses and names the entry | managed Agent, unless the Service runs from it |
+| DeletePending | was deleted, and a program still holds it open | the Service fails its start and Windows starts it again; the others refuse and name the entry | refuses and names the entry | managed Agent, unless the Service runs from it |
 | Unreadable | exists, but its owner cannot be read | every store check applies, so they refuse | every store check applies, so it refuses | managed Agent, unless the Service runs from it |
 | Present | everything else | every store check applies | every store check applies | every store check applies |
 
@@ -273,10 +274,12 @@ fails, the entry stays Unreadable. Setup and enrollment maintenance do not use
 it, so they refuse such an entry until an administrator removes it. No test runs as LocalSystem, so the
 read with the real privilege is unproven.
 
-An entry that was deleted while its creator keeps it open is also Unreadable, to
-the privileged read too, until that handle closes; then it is Absent. Until then
-the managed Service, enrollment maintenance and Setup refuse, and the Tray uses
-the managed Agent unless the Service runs from the store.
+An entry that was deleted while a program keeps it open is DeletePending until
+that handle closes; then it is Absent. Only the NT status tells it apart from an
+access refusal, because Win32 reports both as error 5. The managed Service
+treats it as contention: it waits about six seconds and then fails its start, so
+the recovery actions start it again. It is not admitted before the entry is
+gone, because the entry can be a store with history.
 
 A trusted-owned folder that its DACL lets a user rename into place is still
 Present and fences the managed Service. An administrator who takes ownership of the real store
@@ -478,8 +481,10 @@ A user can still make Begin fail before its frontier write:
 Only the first of these, and a held `package.bin` publication, leave a
 preparation that stopped before `package.bin`.
 
-What a later Begin does with an abandoned preparation depends on where it
-stopped:
+Setup moves an abandoned preparation out of a store that never selected anything
+before it begins (see
+[an abandoned preparation](windows-native-package-epochs.md#an-abandoned-preparation)).
+What Begin itself does with one that is still there depends on where it stopped:
 
 - Before its frontier write, on a first install with a package that needs no
   mailbox handoff: if the folder holds only what Begin writes, in Begin's

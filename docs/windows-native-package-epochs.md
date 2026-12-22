@@ -192,8 +192,9 @@ native images nowhere else, and the Tray applies the same rule.
 
 | Installed Service | Ordinary Setup |
 | --- | --- |
-| None, or no store on the computer | As before. The service configuration is not read. |
+| None, or no store on the computer | As before, except for the third row. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
+| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. A store that cannot be read does not stop the install. |
 | Inside the store, running or stopped | Install and uninstall stop and say that this installer cannot replace or remove the installed version. |
 | Its configuration cannot be read, and a store exists | Setup stops with the read error, before any change. |
 
@@ -255,7 +256,7 @@ Step 3 closes the epoch by where Begin stopped:
 | Nothing reserved | Nothing to close. |
 | A frontier that names this epoch | RetireNeverStarted, below. |
 | preparation.bin, which records the managed mailbox transfer | Left as it is, after custody confirms that this transfer cancels it. The managed Service then resolves it at its start as canceled-before-native-use. |
-| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. |
+| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. If that fails, the folder is moved out of the store as described under [an abandoned preparation](#an-abandoned-preparation). |
 
 RetireNeverStarted is the retirement Setup already uses for recovery, with the
 same Retired record, so an older build reads the store as before. Under the
@@ -266,14 +267,12 @@ attempt; it never replaces this check.
 
 Setup keeps the epoch fenced, restores neither the Service nor its
 registrations, and reports that repair is needed when the payload outcome is
-unknown, a kept entry is torn or different, there is any sign of a start, or a
-record cannot be published. Custody accepts nothing new.
+unknown, there is any sign of a start, a kept entry is not one of Begin's own,
+or a record cannot be published after the frontier. Custody accepts nothing new.
 
-Each interruption leaves a state that an earlier rule already covers. Up to the
-frontier it is one of Begin's own abandoned preparations, which stays fenced
-(see [what a later Begin does with it](windows-native-origin-status.md)). From
-the frontier on, the next run of the native installer closes the epoch when
-nothing started from it:
+Each interruption leaves a state that the next run of the native installer
+handles. Up to the frontier it is an abandoned preparation. From the frontier
+on, that run closes the epoch when nothing started from it:
 
 - A package without a mailbox handoff finishes the publication, retires the
   epoch in PrepareServiceForInstallAsync and continues the install.
@@ -288,42 +287,104 @@ After Retired, the managed Service is admitted. The previous installer is a
 managed Setup that never opens the native store, so it repairs the installation
 only after the epoch is Retired.
 
+#### An abandoned preparation
+
+A crash or a power loss before the frontier leaves an epoch folder that nothing
+selected. The managed Service refuses to start beside it. Setup with native
+support therefore begins every install and uninstall by moving such folders out
+of the store, to `%ProgramData%\OpenBlade\NativeAbandoned`
+(`WindowsNativeAbandonedPreparation`). The store is then the verified bootstrap
+again, which every managed version accepts. The moved files are kept for a
+diagnosis until the saved data is removed.
+
+Setup decides under the store's writer and from the files alone. The store must
+have no `current.bin`, no `selection-*.bin`, the exact `root.bin` and an owner
+folder that holds only its lock. In the epoch folder it allows only the names
+that Begin writes before the frontier, empty reservations, and an `attempts`
+folder with nothing but a `custody.lock` that nobody holds. The content of the
+other files does not matter, because a power loss can cut it off. One entry
+that does not fit keeps every folder where it is, and the message names that
+entry. A folder with `preparation.bin` or `managed-handoff.bin` stays for the
+managed Service, which resolves it from the transfer it records.
+
+The folder moves first and its reservation second, each in one rename. A run
+that stops between them leaves a reservation without a folder, which the next
+run moves as well.
+
+An install that stopped while it created the store itself leaves only
+`root.bin` and `writer.lock`, or less. The next run finishes the creation.
+
+#### Folders in Program Files
+
+Setup replaces the installation through `OpenBlade.installing.<id>` (the new
+files), `OpenBlade.rollback.<id>` (the previous files) and
+`OpenBlade.failed.<id>` (new files that were rolled back). Before it creates
+one, it writes `OpenBlade.setup.<id>.journal` beside them and holds that file
+open while it runs. The journal gets the line `finished` before Setup deletes a
+folder it might still need, and is deleted after the last folder. A cut-off last
+line does not count. The next run, managed or native, decides from the journal
+and the folders that exist (`SetupPayloadLeftovers`):
+
+| Journal and folders | Next install | Uninstall |
+| --- | --- | --- |
+| `finished`, any folder | deletes them | deletes them |
+| No rollback folder | deletes the others | deletes them |
+| A rollback folder and no installation | moves it back, then deletes the others | deletes them |
+| A rollback folder and an installation, nothing else | adds the line `superseded`, keeps the folder and deletes it when an install succeeds | deletes it |
+| Anything else, an unreadable journal, a link, or a folder without a journal | refuses before its first change and names the folder | leaves it |
+
+The fourth row is the native install that failed after it asked Windows to start
+the native Service. `superseded` means that a later run built on the new
+version, so the older backup is never moved back over it. A folder that is not
+needed and cannot be deleted does not stop Setup; its journal stays, and the
+next run tries again. An uninstall deletes these folders before the
+installation, so that a crash cannot turn a backup into the installed version.
+Released installers know only the folders and refuse while one exists.
+
 What Setup reports:
 
 | Message | State |
 | --- | --- |
 | "The previous version of OpenBlade was restored" | The managed Service runs and passed its health check, or it is "left stopped, as it was before". |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
+| "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
+| "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
+| "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |
+| "Another program still holds the deleted folder" | The store is being deleted. Restart the computer, then run Setup again. |
+| "Setup cannot tell whether OpenBlade still needs this folder" | A folder in Program Files that is not proven to be a leftover. Move it elsewhere, run Setup again, and delete it once OpenBlade works. |
+| "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
+| "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
+| "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
 | "Setup closed the records of an install that did not finish" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 
 On the next run, a Retired selection is history when Windows still runs the
 fixed managed Service: that Service is the predecessor, so another failure
 restores it again.
 
-Limits. Nothing closes the first two states today. On a first native install
-Setup opens the store before it changes anything and refuses as described here.
-After an earlier native generation it can still open the store, but the
-abandoned folder fences the managed Service in the same way.
+Limits:
 
-- A torn preparation: Begin failed before the frontier, and an entry it left
-  holds different bytes than this package and request produce. The run reports
-  "Repair is needed", but the same installer then refuses to run again ("Incoming
-  package cannot renew retained mailbox preparation history." for a package
-  without a mailbox handoff), and uninstall is refused too. The managed Service
-  stays fenced. A failed write of a held evidence file removes the file, so a
-  full disk does not cause this. A power loss can.
-- A crash or power loss, not a failure, before the frontier. No message is
-  shown. The managed Service is fenced and uninstall is refused, whichever entry
-  was the last one. When that was release.sig or an earlier one, installing is
-  refused too. From package.bin on, a package without a mailbox handoff can
-  install again, but the abandoned folder still fences the managed Service after
-  that run is closed. A mailbox package cannot, because it needs that Service
-  running.
-- An entry that was deleted while its creator keeps it open fences the managed
-  Service until the handle closes and the Service is started again (see
+- Released managed installers cannot clear a folder in Program Files or an
+  abandoned preparation. Run the native installer or its uninstall first.
+- After an abandoned preparation or an interrupted creation of the store, the
+  managed Service stays stopped until the native installer or its uninstall
+  runs. No message is shown when the computer lost power.
+- An ordinary Setup does not clear an abandoned preparation. Its install ends in
+  the health check and puts the previous files back.
+- A store that ever selected an epoch keeps its older rules. An abandoned folder
+  beside a selection stays and fences the managed Service, also after the
+  selection is Retired. A native install continues.
+- A preparation with `preparation.bin` that the managed Service cannot cancel
+  stays fenced.
+- Folders in Program Files that a Setup without the journal left are never
+  deleted. The message says what to do with them.
+- A first install that lost power after it renamed the new files into place has
+  no previous files to go back to. The next install replaces them.
+- Setup no longer compares an incoming package with the images in a folder it
+  moved away.
+- The moved folders use disk space until the saved data is removed.
+- A store that is being deleted stops the managed Service until the last handle
+  closes. Windows then starts the Service again (see
   [store presence](windows-native-origin-status.md)).
-- A staging, rollback or failed folder that Setup could not delete stops every
-  later Setup run until it is inspected and removed.
 - A managed Service build without a native trust domain refuses every retained
   epoch, including a Retired one.
 
