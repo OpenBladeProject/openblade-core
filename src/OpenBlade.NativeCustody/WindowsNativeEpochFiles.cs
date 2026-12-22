@@ -615,7 +615,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         { throw new IOException("Native bootstrap changed during initialization; history was preserved."); }
     }
 
-    private static bool Present(string path)
+    internal static bool Present(string path)
     {
         try { _ = File.GetAttributes(path); return true; }
         catch (FileNotFoundException) { return false; }
@@ -680,6 +680,21 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         using var file = new FileStream(OpenChecked(path, false, this, mutable: true), FileAccess.Read);
+    // Finishes a CreateDirectoryOnce this same Setup run could not complete: a
+    // claim left without its folder, or neither. A folder without its claim,
+    // or a claim that is not empty, was not left by it and refuses.
+    internal void CompleteDirectoryOnce(string path)
+    {
+        RequireInRoot(path);
+        string claim = path + ".reserved";
+        if (!Present(claim)) { CreateDirectoryOnce(path); return; }
+        using var held = OpenFile(claim);
+        if (held.Length != 0) { throw new IOException("Native permanent reservation differs."); }
+        using var parent = PinDirectory(Path.GetDirectoryName(path)!);
+        if (!IsPresentDirectory(path)) { Directory.CreateDirectory(path); }
+        using var check = PinDirectory(path);
+    }
+
         return ReadBounded(file, 16384);
     }
 
@@ -729,22 +744,33 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     // Repeats OpenChecked's checks on a handle the caller already holds:
     // exact non-reparse path, a single-link file, and its owner and DACL.
+    // A failed call removes the file it created, so a full disk leaves no torn
+    // evidence behind. A power loss can.
     internal void VerifyHeldFile(FileStream file, string path)
     {
         RequireInRoot(path);
         RequireExactEntry(file.SafeFileHandle, path, directory: false);
         VerifyAccess(file.SafeFileHandle, directory: false, path, privateCustody: false, legacyCustody: false);
+        bool created = false;
     }
 
 
     internal DirectoryLease PinDirectory(string path)
     {
+                created = true;
         RequireInRoot(path);
         var lease = new DirectoryLease();
         try
         {
             PinAncestors(path, lease, this);
             return lease;
+        catch (Exception failure) when (created)
+        {
+            alongside?.Dispose();
+            try { DeleteUnpublished(path); }
+            catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
+            throw;
+        }
         }
         catch
         {

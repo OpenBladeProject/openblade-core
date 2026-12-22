@@ -1,0 +1,352 @@
+using OpenBlade.NativeCustody;
+
+namespace OpenBlade.Deployment.Tests;
+
+// A Setup run that failed before any native start closes its own epoch, and
+// the managed Service's custody then admits it. Private filesystem only.
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed class NativeUnstartedEpochTests
+{
+    private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;
+    private static readonly string[] Entries =
+    [
+        "app.reserved", "app", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin",
+        @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe", "package.exe", "startup-owner.bin",
+        "attempts.reserved", "attempts", @"attempts\custody.lock", "startup-policy.bin", "origin.bin", "Provisional.bin",
+    ];
+
+    // The managed Service's own admission without a mailbox transfer.
+    private static void Admit(WindowsNativeEpochFiles files) => NativeCustodyAdmission.Admit(() =>
+    {
+        var custody = ManagedMailboxNativeCustody.AcquireForTests(Trust, files.RetainFixtureView());
+        try { custody.RequireSafe(); return custody; }
+        catch { custody.Dispose(); throw; }
+    }, Trust).Dispose();
+
+    private static void Fenced(WindowsNativeEpochFiles files) => Assert.Throws<NativeCustodyFenceException>(() => Admit(files));
+
+    private static NativeEpochReservation Fail(WindowsNativeEpochFiles files, WindowsNativePackage package, Guid request, NativeEpochBoundary boundary)
+    {
+        var reservation = new NativeEpochReservation();
+        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
+        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation));
+        return reservation;
+    }
+
+    private static NativeEpochRecord Current(WindowsNativeEpochFiles files) => NativeEpochRecord.Parse(files.ReadCurrent()!);
+
+    [Theory]
+    [InlineData((int)NativeEpochBoundary.HandoffAcquired)]
+    [InlineData((int)NativeEpochBoundary.Reserved)]
+    [InlineData((int)NativeEpochBoundary.PackageWritten)]
+    [InlineData((int)NativeEpochBoundary.OriginWritten)]
+    [InlineData((int)NativeEpochBoundary.PhaseWritten)]
+    [InlineData((int)NativeEpochBoundary.FrontierWritten)]
+    [InlineData((int)NativeEpochBoundary.SelectionPublished)]
+    [InlineData((int)NativeEpochBoundary.EvidenceRetaining)]
+    [InlineData((int)NativeEpochBoundary.EvidenceRetained)]
+    public async Task EveryFailedBeginIsClosedAndTheManagedServiceIsAdmitted(int boundary)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = Fail(files, package, request, (NativeEpochBoundary)boundary);
+        bool reserved = boundary != (int)NativeEpochBoundary.HandoffAcquired;
+        Assert.Equal(reserved, reservation.Epoch is not null);
+        if (reserved) { Fenced(files); }
+
+        await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
+        Admit(files);
+        if (!reserved) { Assert.Null(files.ReadCurrent()); return; }
+        Assert.Equal((NativeEpochPhase.Retired, reservation.Epoch), (Current(files).Phase, Current(files).Epoch));
+        // Closing it again changes nothing, and a new native install continues.
+        byte[] retired = files.ReadCurrent()!;
+        await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
+        Assert.Equal(retired, files.ReadCurrent());
+        using var next = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
+        Assert.Equal((2, NativeCanonical.Digest(retired)), (next.Record.Ordinal, next.Record.Predecessor));
+    }
+
+    // Begin can stop after any single entry, including a reserved name without
+    // its folder. The first count entries are what is left.
+    [Fact]
+    public async Task EveryPrefixOfAPreparationIsFinishedByteForByte()
+    {
+        for (int count = -1; count <= Entries.Length; count++)
+        {
+            using var files = ManagedMailboxCorrectionTests.Bootstrap();
+            using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+            var request = Guid.NewGuid();
+            var reservation = Fail(files, package, request, NativeEpochBoundary.PhaseWritten);
+            string directory = Path.Combine(files.Root, reservation.Epoch!);
+            var complete = Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories).ToDictionary(p => p, File.ReadAllBytes);
+            foreach (string name in Entries.Skip(Math.Max(count, 0)).Reverse())
+            {
+                string path = Path.Combine(directory, name);
+                if (Directory.Exists(path)) { Directory.Delete(path); } else { File.Delete(path); }
+            }
+            if (count < 0) { Directory.Delete(directory); }
+
+            await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
+            Assert.Equal((reservation.Epoch, NativeEpochPhase.Retired), (Current(files).Epoch, Current(files).Phase));
+            foreach (var (path, bytes) in complete) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+            Admit(files);
+        }
+    }
+
+    [Theory]
+    [InlineData("verification.bin")]
+    [InlineData("package.bin")]
+    [InlineData(@"app\OpenBlade.Service.exe")]
+    [InlineData("package.exe")]
+    [InlineData("startup-owner.bin")]
+    [InlineData(@"attempts\custody.lock")]
+    [InlineData("startup-policy.bin")]
+    [InlineData("origin.bin")]
+    [InlineData("app.reserved")]
+    public async Task ATornOrForeignEntryKeepsTheFenceAndPublishesNoSelection(string entry)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = Fail(files, package, request, NativeEpochBoundary.OriginWritten);
+        string path = Path.Combine(files.Root, reservation.Epoch!, entry);
+        byte[] torn = entry == "app.reserved" ? [1] : File.ReadAllBytes(path)[..^1];
+        using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write)) { stream.SetLength(0); stream.Write(torn); }
+        var refusal = await Record.ExceptionAsync(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+        Assert.True(refusal is IOException or InvalidDataException, refusal?.ToString());
+        Assert.Equal(torn, File.ReadAllBytes(path));
+        Assert.Null(files.ReadCurrent());
+        Assert.Empty(Directory.EnumerateFiles(files.Root, "selection-*.bin"));
+        Fenced(files);
+    }
+
+    // A full disk fails the write. The file it created is gone, so finishing
+    // the preparation once there is space again succeeds.
+    [Fact]
+    public async Task AFailedEvidenceWriteLeavesNoTornFile()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        string path = Path.Combine(files.Root, "evidence.bin");
+        Assert.Equal("disk full", Assert.Throws<IOException>(() => files.WriteHeldEvidence(path, output =>
+        { output.Write(new byte[200_000]); throw new IOException("disk full"); })).Message);
+        Assert.False(File.Exists(path));
+        using (files.WriteHeldEvidence(path, output => output.Write([1, 2]))) { }
+        // An existing file is never the failed call's own.
+        Assert.Throws<IOException>(() => files.WriteHeldEvidence(path, output => output.Write([3])));
+        Assert.Equal([1, 2], File.ReadAllBytes(path));
+        await Task.CompletedTask;
+    }
+
+    [Theory]
+    [InlineData("submission")]
+    [InlineData("torn-submission")]
+    [InlineData("launch")]
+    [InlineData("drained-attempt")]
+    [InlineData("unknown-attempt")]
+    [InlineData("committed")]
+    [InlineData("custody-held")]
+    public async Task AnySignOfANativeStartKeepsTheFence(string evidence)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = new NativeEpochReservation();
+        string directory;
+        using (var epoch = WindowsNativeEpochTransaction.Begin(files, package, request, reservation: reservation))
+        {
+            directory = epoch.GenerationDirectory;
+            if (evidence is "submission" or "drained-attempt" or "committed") { epoch.MarkStartupSubmitted(); }
+            if (evidence is "drained-attempt" or "launch" or "committed") { NativeRecoveryTests.AddAttempt(files, epoch.Record, 17, 1, evidence != "launch"); }
+            if (evidence == "torn-submission") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
+            if (evidence == "unknown-attempt") { files.Publish(Path.Combine(directory, "attempts", "unknown.bin"), [1]); }
+            if (evidence == "committed") { epoch.CommitAfterBoundReadiness(new string('e', 64)); }
+            else { epoch.MarkUnresolved(); }
+        }
+        byte[] selected = files.ReadCurrent()!;
+        using (var held = evidence == "custody-held" ? files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock")) : null)
+        {
+            var refusal = await Assert.ThrowsAsync<NativeRecoveryException>(() =>
+                WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+            Assert.Equal(evidence == "custody-held" ? NativeRecoveryReason.ActiveOrUnknownCustody : NativeRecoveryReason.UnknownAttemptHistory, refusal.Reason);
+        }
+        Assert.Equal(selected, files.ReadCurrent());
+        Assert.False(File.Exists(Path.Combine(directory, "Retired.bin")));
+        Fenced(files);
+    }
+
+    // The start may have been recorded and even drained and retired by another
+    // recovery. This run still may not claim that nothing started.
+    [Fact]
+    public async Task AnEpochRetiredAfterAStartIsNotReportedAsNeverStarted()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = new NativeEpochReservation();
+        using (var epoch = WindowsNativeEpochTransaction.Begin(files, package, request, reservation: reservation))
+        { epoch.MarkStartupSubmitted(); NativeRecoveryTests.AddAttempt(files, epoch.Record, 17, 1, true); }
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(Trust, files.RetainFixtureView(), default))
+        { selection!.RetireRecoverableSelection(); }
+        await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+    }
+
+    [Fact]
+    public async Task ASelectionThatChangedSinceTheFailureIsLeftAlone()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = Fail(files, package, request, NativeEpochBoundary.PackageWritten);
+        using (WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())) { }
+        byte[] selected = files.ReadCurrent()!;
+        await Assert.ThrowsAsync<IOException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+        Assert.Equal(selected, files.ReadCurrent());
+        Assert.False(File.Exists(Path.Combine(files.Root, reservation.Epoch!, "origin.bin")));
+        Fenced(files);
+    }
+
+    // A crash after each record the closing publishes, for a failure before
+    // the frontier and one after it. The managed Service is fenced or admitted,
+    // and both the same run and the next Setup run finish it.
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ACrashAfterAnyRecordIsFinishedByThisRunOrTheNext(bool selected, bool nextRun)
+    {
+        int records = 0;
+        for (int crash = 0; crash <= records; crash++)
+        {
+            using var files = ManagedMailboxCorrectionTests.Bootstrap();
+            using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+            var request = Guid.NewGuid();
+            var reservation = Fail(files, package, request, selected ? NativeEpochBoundary.EvidenceRetained : NativeEpochBoundary.Reserved);
+            var published = new List<string>();
+            files.PublishedForTests = path =>
+            {
+                published.Add(Path.GetFileName(path));
+                if (published.Count == crash) { throw new IOException("crash"); }
+            };
+            var failure = await Record.ExceptionAsync(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+            files.PublishedForTests = null;
+            if (crash == 0)
+            {
+                Assert.Null(failure);
+                records = published.Count;
+                Assert.Equal(selected ? 4 : 12, records);
+                Assert.Equal(["Retired.bin", "selection-00000000000000000001-3.bin", "current.bin"], published[^3..]);
+                Admit(files);
+                continue;
+            }
+            Assert.NotNull(failure);
+            Assert.Equal(crash, published.Count);
+            if (crash < records) { Fenced(files); } else { Admit(files); }
+            bool hasSelection = WindowsNativeEpochTransaction.ReadFrontier(files) is not null;
+            if (!nextRun) { await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default); }
+            else if (hasSelection)
+            {
+                using var recovery = await WindowsNativeInstalledSelection.OpenForSetupAsync(Trust, files.RetainFixtureView(), default, package);
+                recovery!.RetireRecoverableSelection();
+            }
+            else
+            {
+                // Before the frontier the next run is the same as after a
+                // crashed Begin: the fence stays, or a retried install of this
+                // package supersedes the preparation.
+                Fenced(files);
+                if (File.Exists(Path.Combine(files.Root, reservation.Epoch!, "package.bin")))
+                { using var next = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()); }
+                continue;
+            }
+            Assert.Equal(NativeEpochPhase.Retired, Current(files).Phase);
+            Admit(files);
+        }
+    }
+
+    [Theory]
+    [InlineData((int)NativeEpochBoundary.Reserved)]
+    [InlineData((int)NativeEpochBoundary.PhaseWritten)]
+    [InlineData((int)NativeEpochBoundary.SelectionPublished)]
+    public async Task ALaterFailedInstallKeepsItsPlaceInTheHistory(int boundary)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        for (int ordinal = 1; ordinal <= 3; ordinal++)
+        {
+            byte[]? previous = files.ReadCurrent();
+            var request = Guid.NewGuid();
+            var reservation = Fail(files, package, request, (NativeEpochBoundary)boundary);
+            await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
+            Assert.Equal((NativeEpochPhase.Retired, (long)ordinal, previous is null ? new string('0', 64) : NativeCanonical.Digest(previous)),
+                (Current(files).Phase, Current(files).Ordinal, Current(files).Predecessor));
+            Admit(files);
+        }
+    }
+
+    // The managed side already handed its mailbox over. Its next start resolves
+    // that transfer from either outcome, and a later install can follow.
+    [Theory]
+    [InlineData("reserved", "consumed-and-retired")]
+    [InlineData("startup-policy.bin", "consumed-and-retired")]
+    [InlineData("preparation.bin", "canceled-before-native-use")]
+    [InlineData("origin.bin", "canceled-before-native-use")]
+    [InlineData("managed-handoff.bin", "canceled-before-native-use")]
+    [InlineData("Provisional.bin", "canceled-before-native-use")]
+    [InlineData("selection-00000000000000000001-0.bin", "consumed-and-retired")]
+    [InlineData("current.bin", "consumed-and-retired")]
+    public async Task ATransferredMailboxIsResolvedAtTheNextManagedStart(string cut, string disposition)
+    {
+        using var handoff = ManagedMailboxCorrectionTests.Handoff(); using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        var storage = new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("no legacy root"), handoff.RetainFixtureView);
+        ManagedMailboxRun Run(char value, string process) => new(new string(value, 32), process, new string('2', 64), new string('3', 64), new string('4', 32));
+        using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, Run('1', "17:100"), '6');
+        var request = Guid.ParseExact(new string('6', 32), "N");
+        var reservation = new NativeEpochReservation();
+        epochs.PublishedForTests = path => { if (Path.GetFileName(path) == cut) { throw new IOException("prepare failed"); } };
+        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, request, managedTransfer: transfer, storage: storage,
+            testCrashBoundary: reached => { if (cut == "reserved" && reached == NativeEpochBoundary.Reserved) { throw new IOException("prepare failed"); } }, reservation: reservation));
+        epochs.PublishedForTests = null;
+
+        ManagedMailboxStartup.Admission Start() => ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(Trust, epochs.RetainFixtureView()),
+            _ => null, _ => null, fresh => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(handoff.RetainFixtureView(), fresh));
+        bool canceled = disposition == "canceled-before-native-use";
+        var before = Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).Where(p => !p.EndsWith(".lock", StringComparison.Ordinal)).ToDictionary(p => p, File.ReadAllBytes);
+        await WindowsNativeUnstartedEpoch.RetireAsync(epochs, packages.Native, request, reservation, transfer, default);
+        if (canceled)
+        {
+            Assert.Equal(before.Keys.Order(), Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).Where(p => !p.EndsWith(".lock", StringComparison.Ordinal)).Order());
+            Assert.Null(epochs.ReadCurrent());
+        }
+        else { Assert.Equal(NativeEpochPhase.Retired, Current(epochs).Phase); }
+
+        for (int start = 0; start < 2; start++) { Start().Dispose(); }
+        var selected = ManagedMailboxRecovery.Selected(handoff)!;
+        Assert.Contains(disposition, System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(ManagedMailboxRecovery.PathFor(handoff, selected, "terminal"))), StringComparison.Ordinal);
+
+        using var second = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, Run('9', "18:101"), 'a');
+        using var next = WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('a', 32), "N"), managedTransfer: second, storage: storage);
+        Assert.Equal(canceled ? 1 : 2, next.Record.Ordinal);
+    }
+
+    [Fact]
+    public async Task APreparationOfAnotherTransferIsNotCanceled()
+    {
+        using var handoff = ManagedMailboxCorrectionTests.Handoff(); using var other = ManagedMailboxCorrectionTests.Handoff();
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        var storage = new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("no legacy root"), handoff.RetainFixtureView);
+        var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, run, '6');
+        using var unrelated = ManagedMailboxCorrectionTests.SignedTransfer(other, packages, run with { Run = new string('9', 32) }, 'a');
+        var request = Guid.ParseExact(new string('6', 32), "N");
+        var reservation = new NativeEpochReservation();
+        epochs.PublishedForTests = path => { if (Path.GetFileName(path) == "preparation.bin") { throw new IOException("prepare failed"); } };
+        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(epochs, packages.Native, request, managedTransfer: transfer, storage: storage, reservation: reservation));
+        epochs.PublishedForTests = null;
+        await Assert.ThrowsAsync<IOException>(() => WindowsNativeUnstartedEpoch.RetireAsync(epochs, packages.Native, request, reservation, unrelated, default));
+        Assert.Null(epochs.ReadCurrent());
+    }
+}

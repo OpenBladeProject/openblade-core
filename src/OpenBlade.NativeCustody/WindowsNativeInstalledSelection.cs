@@ -165,7 +165,13 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     }
     // handback receives a crashed generation's unsettled obligations before its
     // retirement proof commits to them. Without it such history stays fenced.
-    internal void RetireRecoverableSelection(uint? expectedPid = null, long? expectedCreated = null, WindowsNativeHandbackWriter? handback = null)
+    internal void RetireRecoverableSelection(uint? expectedPid = null, long? expectedCreated = null, WindowsNativeHandbackWriter? handback = null) =>
+        Retire(neverStarted: false, expectedPid, expectedCreated, handback);
+    // The same retirement for an epoch no native process can have started
+    // from. That is read again from disk under the held writer and attempt
+    // custody, so no caller's own flag can stand in for it.
+    internal void RetireNeverStarted() => Retire(neverStarted: true, null, null, null);
+    private void Retire(bool neverStarted, uint? expectedPid, long? expectedCreated, WindowsNativeHandbackWriter? handback)
     {
         RequireCurrent();
         if (Record.Phase == NativeEpochPhase.Retired)
@@ -177,6 +183,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         if (!package!.Service.HasStartupCustody)
         { throw new NativeRecoveryException(NativeRecoveryReason.LegacyLaunchEvidenceUnavailable, "Legacy native stopped state lacks original launch/drain evidence; history was preserved."); }
         using var attempts = Recover(NativeRecoveryReason.UnknownAttemptHistory,
+            if (neverStarted) { RequireNeverStarted(); }
             () => files.RetainDirectory(Path.Combine(directory, "attempts")));
         // Sharing/ACL/content failures all mean active or unknown custody.
         using var custody = AcquireRecoveryCustody(Path.Combine(directory, "attempts", "custody.lock"));
@@ -191,8 +198,11 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // submitted, so only its exit can hand an unretired owner to managed.
         // Its keyboard 00/04 writes are journaled by the Driver-mode record,
         // which has no handback item: an intent refuses even this exit.
-        using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation ? Record.Epoch : null);
+        using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation && !neverStarted ? Record.Epoch : null);
+        if (neverStarted && (owner.References.Any(reference => reference.Epoch == Record.Epoch) || owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)))
+        { throw StartedOrUnknown(); }
         originals.RequireDrained(files, owner, Record.Epoch);
+        if (neverStarted) { RequireNeverStarted(); }
         byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
             () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
         if (owner.Thermal.Handback is { IsEmpty: false } inherited && inherited.Epoch == Record.Epoch)
@@ -223,6 +233,18 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             () => files.RetainDirectory(Path.Combine(directory, "attempts")));
         FileStream? custody = null;
         NativeOwnerCustody.OwnerLease? owner = null;
+    // Setup records a submission before it asks Windows to start the epoch, and
+    // the native launcher records its launch before it runs. Committed readiness
+    // follows both.
+    private void RequireNeverStarted()
+    {
+        string directory = Path.Combine(files.Root, Record.Epoch);
+        if (WindowsNativeEpochFiles.Present(Path.Combine(directory, "submission.bin")) || WindowsNativeEpochFiles.Present(Path.Combine(directory, "Committed.bin"))
+            || Directory.EnumerateFileSystemEntries(Path.Combine(directory, "attempts")).Any(entry => Path.GetFileName(entry) != "custody.lock"))
+        { throw StartedOrUnknown(); }
+    }
+    private static NativeRecoveryException StartedOrUnknown() => new(NativeRecoveryReason.UnknownAttemptHistory,
+        "Native startup may have been submitted for this epoch; it was not retired as never started.");
         ThermalPredecessors? originals = null;
         try
         {
