@@ -185,7 +185,7 @@
     {
       "question": "Battery Saver",
       "finding": "Synapse writes raw 3 for Battery Saver, on AC and on battery, and lists it on both. The only exception is an AC adapter below the recommended level with automatic fans, where it writes raw 0.",
-      "openBlade": "OpenBlade already uses raw 3 for Battery Saver. It has no way to write Balanced raw 0 on battery, so a laptop that enters Battery Saver on battery could not leave it before AC returns.",
+      "openBlade": "OpenBlade reads raw 3 as Battery Saver but does not offer it. It has no way to write Balanced raw 0 on battery, so a laptop that entered Battery Saver on battery could not leave it before AC returns. On AC, a preset change leaves it.",
       "status": "Not admitted; observed only, because OpenBlade could enter it on battery and not leave it."
     }
   ],
@@ -193,7 +193,7 @@
     "Preset changes need full-power AC with a fresh 07/8C adapter reading, as on the other source-reviewed laptops.",
     "OpenBlade keeps fixed fans and curves inside the listed envelope and the fresh 0D/83 range.",
     "Driver-catalog applicability is NotEstablished for every catalog artifact; no keyboard-driver or audio authority is inherited.",
-    "Synapse writes raw 6 when it exits on battery, for any model, so raw 6 can be read after Synapse was used even though this product does not list it."
+    "Synapse writes raw 6 when it exits on battery, for any model, so raw 6 can be read after Synapse was used even though this product does not list it. OpenBlade shows it as Balanced, and a preset change on AC leaves it."
   ],
   "firmwareReview": "No BIOS or EC updater for 1532:024A was available. No firmware was reviewed here.",
   "adapterReview": "This product does not set hasAdapterWattageLevel, but its preset task still reads 07/8C before every change. A level of 0 is retried and then treated as enough power. Whether this laptop reports nonzero levels is not known.",

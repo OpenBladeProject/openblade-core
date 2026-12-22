@@ -199,19 +199,61 @@ public sealed partial class SourceReviewedBladeModelTests
     }
 
     // Synapse has Battery Saver (raw 3) on these four. OpenBlade could enter it on battery
-    // but not leave it, so it is neither offered nor taken for another preset.
+    // but not leave it, so it is read and recorded, not offered.
     [Theory]
     [InlineData(0x0239)]
     [InlineData(0x024A)]
     [InlineData(0x0252)]
     [InlineData(0x0259)]
-    public async Task December2026_StealthBatterySaver_StaysUnsupported(int product)
+    public async Task December2026_StealthBatterySaver_IsReadButNotOffered(int product)
     {
         var session = new Session { Mode = 3, Adapter = [0, 0x11] };
         await using var port = Create(product, session, power: () => PowerSource.Battery);
         await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetPerformanceAsync(PerformancePreset.BatterySaver, default));
         Assert.Empty(session.Commands);
-        await Assert.ThrowsAsync<RazerProtocolException>(() => port.QueryPerformanceFanStateAsync(default));
+        Assert.Equal(PerformancePreset.BatterySaver, (await port.QueryPerformanceFanStateAsync(default)).Performance);
         Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+        Assert.Contains(ExperimentalBladeModels.All.Single(model => model.ProductId == product).ThermalPolicy!.ObservedFeatures,
+            feature => feature.Feature == SourceReviewedBladeModels.BatterySaverPreset);
+    }
+
+    public static TheoryData<int, byte, PerformancePreset> UnofferedBatteryModes()
+    {
+        var data = new TheoryData<int, byte, PerformancePreset>();
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ThermalPolicy is not null))
+        {
+            if (!model.ThermalPolicy!.SupportsBatterySaver)
+            {
+                data.Add(model.ProductId, 3, PerformancePreset.BatterySaver);
+            }
+            if (!model.ThermalPolicy.SupportsBalancedDc)
+            {
+                data.Add(model.ProductId, 6, PerformancePreset.BatteryBalanced);
+            }
+        }
+        return data;
+    }
+
+    // Synapse leaves raw 6 when it exits on battery, on every product. Rejecting that
+    // reading would block every preset and fan change after the charger returns.
+    [Theory]
+    [MemberData(nameof(UnofferedBatteryModes))]
+    public async Task UnofferedBatteryMode_IsReadAndLeftByAnAcPreset(int product, byte mode, PerformancePreset reported)
+    {
+        var battery = new Session { Mode = mode, Adapter = [0, 0x11] };
+        await using (var port = Create(product, battery, power: () => PowerSource.Battery))
+        {
+            Assert.Equal(reported, (await port.QueryPerformanceFanStateAsync(default)).Performance);
+            await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetPerformanceAsync(reported, default));
+            Assert.DoesNotContain(battery.Commands, command => command.CommandId < 0x80);
+        }
+
+        var charger = new Session { Mode = mode };
+        await using (var port = Create(product, charger))
+        {
+            await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+            Assert.Equal((byte)0, charger.Mode);
+            Assert.Equal(PerformancePreset.Balanced, (await port.QueryPerformanceFanStateAsync(default)).Performance);
+        }
     }
 }

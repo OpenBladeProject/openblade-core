@@ -193,7 +193,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [MemberData(nameof(LegacyProducts))]
     public async Task LegacyUnknownModeAndStrictRecovery_DoNotInventState(int product)
     {
-        byte[] unsupported = IsLegacyAdvanced(product) ? [1, 2, 3, 5, 6, 7] : [3, 4, 5, 6, 7];
+        byte[] unsupported = IsLegacyAdvanced(product) ? [1, 2, 5, 7] : [4, 5, 7];
         foreach (byte mode in unsupported)
         {
             var session = new Session { Mode = mode };

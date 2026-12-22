@@ -150,7 +150,7 @@ public sealed class ExperimentalEvidenceCatalogTests
                     Assert.Equal("evidence/source-reviewed-blades/2026-11-13-rz09-0529-keyboard-frames.json", feature.Sources[1]);
                 }
                 else if (feature.Feature is "CpuPowerLimit" or "IntelCpuPowerLimits" or "FirmwareGamingGpuOverclock"
-                    or "LocalDimmingClearOnMiniLedPanels" or "LocalDimmingFollowsWindowsHdr")
+                    or "LocalDimmingClearOnMiniLedPanels" or "LocalDimmingFollowsWindowsHdr" or "BatterySaverPreset")
                 {
                     Assert.StartsWith("SynapseSource", feature.Basis);
                     Assert.Equal(ExperimentalBladePort.ObservedFeaturesReview, feature.Sources[^1]);

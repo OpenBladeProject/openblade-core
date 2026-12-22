@@ -486,8 +486,11 @@ internal sealed partial class ExperimentalBladePort(
             5 when model.ThermalPolicy?.SupportsSilent != false => PerformancePreset.Silent,
             1 when model.ThermalPolicy?.SupportsTurbo == true => PerformancePreset.Turbo,
             2 when model.ThermalPolicy?.SupportsMaximumPower == true || model.ProductId == 0x02C5 => PerformancePreset.MaximumPower,
-            3 when model.ThermalPolicy?.SupportsBatterySaver == true => PerformancePreset.BatterySaver,
-            6 when model.ThermalPolicy?.SupportsBalancedDc == true => PerformancePreset.BatteryBalanced,
+            // Synapse uses raw 3 for low power on every product, and its cleanUpDevice
+            // leaves raw 6 behind when it exits on battery, even where the product lists
+            // neither. Read them without offering them, so an AC preset can leave them.
+            3 when model.ThermalPolicy is not null => PerformancePreset.BatterySaver,
+            6 when model.ThermalPolicy is not null => PerformancePreset.BatteryBalanced,
             3 when model.ProductId == 0x02C5 => PerformancePreset.BatterySaver,
             6 when model.ProductId == 0x02C5 => PerformancePreset.BatteryBalanced,
             // Products 671/669 map battery Balanced to raw 6 (AC Balanced is 0).

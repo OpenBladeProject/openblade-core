@@ -67,6 +67,8 @@ internal static class SourceReviewedBladeModels
     internal const string AmdCpuPowerLimit = "CpuPowerLimit";
     internal const string IntelCpuPowerLimits = "IntelCpuPowerLimits";
     internal const string FirmwareGamingGpuOverclock = "FirmwareGamingGpuOverclock";
+    internal const string BatterySaverPreset = "BatterySaverPreset";
+    internal const string ObservedBatteryPreset = "SynapseSourceObservedOnlyNoReviewedBatteryExit";
     internal const string ObservedVendorWrite = "SynapseSourceObservedOnlyNativeVendorWrite";
 
     // Pins are source provenance, not installed firmware admission. Their paths are
@@ -513,7 +515,8 @@ internal static class SourceReviewedBladeModels
             presets: [Fans(Balanced, 2200, 5300), Fans(Gaming, 2200, 5300)],
             batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0281-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
-            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
             pins: [
                 "mw/main.5004282c3189439ff4af.js;SHA256=DBB1861F2171BEE6647404B2F244C11F6FE8DB31C5E5A26385DBCB0670009F0B",
                 "mw/6737.f9665d55072e9fe17dc4.js;SHA256=7411D5E4A7CB9FA5C622D1FA5817719489C03F18B5E2CFC50BC8E5930DED743E",
@@ -527,7 +530,8 @@ internal static class SourceReviewedBladeModels
             presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
             batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0310-024a-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
-            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/2592"])],
             pins: [
                 "mw/main.30e350ef66c3ff698ff8.js;SHA256=5D56EF0E943B4B971A349FA231BF7783801E3A288C081916B9DE42B1342DC38C",
                 "mw/2592.605cc8eafaedc88c8ae1.js;SHA256=40D16BB7006F88CB897B4743EC353DCE5CF1A90EECEE4C3D8F3EBF335DCAD331",
@@ -542,7 +546,8 @@ internal static class SourceReviewedBladeModels
             presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
             batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0310-0252-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
-            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
             pins: [
                 "mw/main.cd8f226c513dc421bee3.js;SHA256=3A5C00C3E8738B8E2CD39117C2D8A1694480B50A07CB5F73202F27FFD65235B0",
                 "mw/6737.f320dffd35bf6cfdf490.js;SHA256=D0ECB95C809AE9546107BDD7D907F1C2E728099A05B2BA45E3540C565A7BC6DD",
@@ -557,7 +562,8 @@ internal static class SourceReviewedBladeModels
             presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
             batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0327-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
-            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
             pins: [
                 "mw/main.356e79d1301faa7dbf8d.js;SHA256=EE1FE1460BB473BC832418C632F7DB22B5BAB47390EE02EF1E81C08E71229B81",
                 "mw/6737.a1be95b8adda7b640abe.js;SHA256=D5B3402CD9115BEDB2309A224BE4FFD45E9A0ED6D1E5632BC0F7C38E7F6BE0AC",

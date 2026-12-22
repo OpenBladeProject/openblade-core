@@ -116,7 +116,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [MemberData(nameof(EarlyProducts))]
     public async Task EarlyUnsupportedRawMode_DoesNotBecomeTurboOrSilent(int product)
     {
-        foreach (byte mode in IsEarlyAcOnly(product) ? new byte[] { 1, 2, 3, 5, 6, 7 } : new byte[] { 1, 2, 3, 7 })
+        foreach (byte mode in IsEarlyAcOnly(product) ? new byte[] { 1, 2, 5, 7 } : new byte[] { 1, 2, 7 })
         {
             var session = new Session { Mode = mode };
             await using var port = Create(product, session);
