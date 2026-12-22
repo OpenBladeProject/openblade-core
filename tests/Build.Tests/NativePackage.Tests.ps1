@@ -437,7 +437,12 @@ try {
         }
 
         # Each later inconsistency stops the script at the named step and leaves nothing behind.
-        $add = { param([string]$Program, [string]$File, [string]$Text = 'x') { param($name, $localDev, $output) if ($name -ceq "OpenBlade.$Program" -and $localDev) { Write-Fixture (Join-Path $output $File) $Text } }.GetNewClosure() }
+        # A closure sees no function of this script when another script calls it, as CI does.
+        $add = {
+            param([string]$Program, [string]$File, [string]$Text = 'x')
+            $write = ${function:Write-Fixture}
+            { param($name, $localDev, $output) if ($name -ceq "OpenBlade.$Program" -and $localDev) { & $write (Join-Path $output $File) $Text } }.GetNewClosure()
+        }
         foreach ($refusal in @(
             @{ Expected = 'dotnet publish failed with exit code 7*Service.csproj'; Last = 'publish OpenBlade.Service localDev=True'; Case = @{ Exit = 'publish *Service.csproj*' } },
             @{ Expected = 'dotnet publish failed with exit code 7*Setup.csproj'; Last = 'publish OpenBlade.Setup localDev=True'; Case = @{ Exit = 'publish *Setup.csproj*' } },
