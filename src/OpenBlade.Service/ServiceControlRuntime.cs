@@ -305,6 +305,10 @@ public interface IServiceControlRuntime
     DiagnosticExperimentalSupport GetCachedExperimentalSupportDiagnostics() =>
         DiagnosticExperimentalSupport.NotDetected;
 
+    // The USB product of the selected model, such as "0233". Null until one is selected.
+    // Diagnostics only: every read and write keeps its own exact-device admission.
+    string? SelectedUsbProductId => null;
+
     Task<ControlOperationResult> ResumeExperimentalWritesAsync(
         Func<bool> stillControlsSession, CancellationToken token) => Task.FromResult(
             new ControlOperationResult(ControlOperationStatus.Blocked,
@@ -4900,6 +4904,9 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             operationGate.Release();
         }
     }
+
+    public string? SelectedUsbProductId =>
+        deviceProvider.LaptopControlRecoveryIdentity?.Split("|1532:") is [_, var product] ? product : null;
 
     public DiagnosticExperimentalSupport GetCachedExperimentalSupportDiagnostics()
     {

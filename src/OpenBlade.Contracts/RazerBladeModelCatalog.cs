@@ -102,6 +102,24 @@ public static class RazerBladeModelCatalog
         IReadOnlyList<RazerBladeModelInfo> models, string? modelNumber) =>
         FindAll(models, modelNumber) is [var model] ? model : null;
 
+    /// <summary>
+    /// The model with this number and USB product. Without a matching product, what
+    /// every model with the number has in common: the USB product is empty when it
+    /// differs, and the result is null when the name, year or support basis differs.
+    /// For names and diagnostics, never for choosing commands, drivers or an Fn profile.
+    /// </summary>
+    public static RazerBladeModelInfo? Describe(string? modelNumber, string? usbProductId = null)
+    {
+        IReadOnlyList<RazerBladeModelInfo> models = FindAll(Models, modelNumber);
+        return models.SingleOrDefault(model => string.Equals(
+            model.UsbProductId, usbProductId, StringComparison.OrdinalIgnoreCase)) ?? Describe(models);
+    }
+
+    internal static RazerBladeModelInfo? Describe(IReadOnlyList<RazerBladeModelInfo> models) =>
+        models.Count == 1 ? models[0]
+        : models.Select(model => model with { UsbProductId = string.Empty }).Distinct().ToArray() is [var common]
+            ? common : null;
+
     /// <summary>The support basis that every model with this number has.</summary>
     public static BladeSupportBasis FindSupportBasis(string? modelNumber) =>
         FindSupportBasis(FindAll(Models, modelNumber));

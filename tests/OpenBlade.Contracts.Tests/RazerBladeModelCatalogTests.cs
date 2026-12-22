@@ -167,6 +167,45 @@ public sealed class RazerBladeModelCatalogTests
         Assert.Equal(BladeSupportBasis.SourceReviewed, RazerBladeModelCatalog.FindSupportBasis("RZ09-02386EN2"));
     }
 
+    [Theory]
+    [InlineData("RZ09-0238", null, "")]
+    [InlineData("RZ09-02386EN2", null, "")]
+    [InlineData("RZ09-02386EN2", "0233", "0233")]
+    [InlineData("RZ09-02386EN2", "0240", "0240")]
+    [InlineData("RZ09-02386EN2", "0245", "")]
+    [InlineData("RZ09-0581", "0240", "02E0")]
+    public void Describe_KeepsTheUsbProductUnknownUntilItIsGiven(
+        string modelNumber, string? usbProductId, string expectedProductId)
+    {
+        RazerBladeModelInfo model = Assert.IsType<RazerBladeModelInfo>(
+            RazerBladeModelCatalog.Describe(modelNumber, usbProductId));
+
+        Assert.Equal(modelNumber[..9], model.ModelNumber);
+        Assert.Equal(expectedProductId, model.UsbProductId);
+        Assert.Equal("1532", model.UsbVendorId);
+        Assert.True(model.IsOfficiallySupported);
+        if (modelNumber.StartsWith("RZ09-0238", StringComparison.Ordinal))
+        {
+            Assert.Equal("Razer Blade 15 Advanced (2018)", model.DisplayName);
+            Assert.False(model.HasPhysicalValidation);
+        }
+    }
+
+    [Fact]
+    public void Describe_IsNullWhenLaptopsWithOneNumberDiffer()
+    {
+        RazerBladeModelInfo row = RazerBladeModelCatalog.Find("RZ09-0313")!;
+        RazerBladeModelInfo sibling = row with { UsbProductId = "024D" };
+
+        Assert.Equal(row with { UsbProductId = string.Empty }, RazerBladeModelCatalog.Describe([row, sibling]));
+        Assert.Null(RazerBladeModelCatalog.Describe([row, sibling with { ProductName = "Other" }]));
+        Assert.Null(RazerBladeModelCatalog.Describe([row, sibling with { ModelYear = 2000 }]));
+        Assert.Null(RazerBladeModelCatalog.Describe(
+            [row, sibling with { SupportBasis = BladeSupportBasis.PhysicallyValidated }]));
+        Assert.Null(RazerBladeModelCatalog.Describe("RZ09-9999", "0233"));
+        Assert.Null(RazerBladeModelCatalog.Describe(null, null));
+    }
+
     // Rows for this test only: what happens when two laptops share a number, and
     // when one of them has a longer number.
     [Theory]

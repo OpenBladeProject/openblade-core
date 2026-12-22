@@ -179,9 +179,10 @@ name `Blade`, and some model numbers start with another laptop's number
 (RZ09-0310 and RZ09-03102, RZ09-0313 and RZ09-03135). Selection therefore always
 needs the exact Windows name and the exact USB product together.
 
-RZ09-0238 covers two USB products. Service status carries only the model number, so
-features that look the laptop up by number, such as the default Fn layer, stay off
-for these two.
+RZ09-0238 covers two USB products. The service picks the laptop by its USB product
+and names it in exported diagnostics. Service status carries only the model number,
+so the app shows the name and number without a USB identity, and features that look
+the laptop up by number, such as the default Fn layer, stay off for these two.
 
 Four Blade Stealth 13 models also have Battery Saver (raw 3) in Synapse. It stays
 observed only: OpenBlade could enter it on battery and not leave it. The Razer Book 13

@@ -85,7 +85,7 @@ applicability is `NotEstablished` for every artifact. Preset changes,
 fan handback, lighting, the Fn layer, Gaming Mode and sleep behavior still need a
 test on this laptop.
 
-This laptop and the other RZ09-0238 share a model number, and OpenBlade's status
-reports only that number. Until it also reports the USB product, the default Fn
-layer does not start here, and the app shows the model number without a laptop
-name or USB identity.
+This laptop and the other RZ09-0238 share a model number, and the app's status
+carries only that number. The app therefore shows the laptop's name and number but
+no USB identity, and the default Fn layer does not start here. The service knows
+the USB product, so exported diagnostics name the exact laptop.

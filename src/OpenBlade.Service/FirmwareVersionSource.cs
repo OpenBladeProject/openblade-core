@@ -122,7 +122,7 @@ public sealed class WindowsFirmwareVersionSource : IFirmwareVersionSource
                 return Unavailable;
             }
 
-            return RazerBladeModelCatalog.Find(systemSku)?.ModelNumber
+            return RazerBladeModelCatalog.Describe(systemSku)?.ModelNumber
                 ?? systemSku;
         }
         catch (Exception exception) when (IsSafeMetadataFailure(exception))
