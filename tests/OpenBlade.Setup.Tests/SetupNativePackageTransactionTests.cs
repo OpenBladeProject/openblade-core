@@ -3,10 +3,11 @@ using OpenBlade.NativeCustody;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
+using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupCommandRunnerTests
+public sealed class SetupNativePackageTransactionTests
 {
     [Theory]
     [InlineData(true)]
