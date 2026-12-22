@@ -73,6 +73,29 @@ impl Pool {
     fn id(&mut self, id: u8) -> &mut Id {
         &mut self.ids[usize::from(id)]
     }
+
+    /// The next two free IDs of 1..=`last`, held.
+    fn reserve_pair(&mut self, last: u8) -> Option<[u8; 2]> {
+        let mut pair = [0; 2];
+        let mut found = 0;
+        // The last issued ID can lie beyond a shorter range.
+        let mut id = self.last % last;
+        for _ in FIRST..=last {
+            id = if id >= last { FIRST } else { id + 1 };
+            if self.id(id).state == State::Free {
+                pair[found] = id;
+                found += 1;
+                if found == pair.len() {
+                    for reserved in pair {
+                        self.id(reserved).state = State::Held;
+                    }
+                    self.last = id;
+                    return Some(pair);
+                }
+            }
+        }
+        None
+    }
 }
 
 /// The `last` from which `seed` starts the round, uniformly over 1..=254.
@@ -139,48 +162,25 @@ impl Transactions {
     /// Two free IDs, held until they are sent or released. `None` when fewer
     /// than two are free.
     pub(super) fn reserve_pair(&self) -> Option<[u8; 2]> {
-        self.reserve_pair_of(LAST, 2)
+        self.pool()?.reserve_pair(LAST)
     }
 
     /// Two free IDs of 1..=`last`, the model's own range, for one candidate
     /// of a functional discovery (`functional`). A candidate that does not
-    /// answer quarantines an ID, so probes draw only while they leave half of
-    /// the range free: however often discovery runs, they cannot take the
-    /// other half from the session that is finally opened.
+    /// answer quarantines one ID, so probes draw only while less than half of
+    /// the range is quarantined: however often discovery runs, probes leave
+    /// the other half to the session that is finally opened. An answered or
+    /// held ID returns to the round, so it does not count.
     pub(super) fn reserve_probe_pair(&self, last: u8) -> Option<[u8; 2]> {
         let last = last.min(LAST);
-        self.reserve_pair_of(last, usize::from(last / 2) + 2)
-    }
-
-    /// The next two free IDs of 1..=`last`. `None` unless `needed` of them,
-    /// at least two, are free.
-    fn reserve_pair_of(&self, last: u8, needed: usize) -> Option<[u8; 2]> {
         let mut pool = self.pool()?;
-        let free = (FIRST..=last)
-            .filter(|id| pool.id(*id).state == State::Free)
+        let quarantined = (FIRST..=last)
+            .filter(|id| pool.id(*id).state == State::Sent)
             .count();
-        if free < needed {
+        if quarantined >= usize::from(last / 2) {
             return None;
         }
-        let mut pair = [0; 2];
-        let mut found = 0;
-        // The last issued ID can lie beyond a shorter range.
-        let mut id = pool.last % last;
-        for _ in FIRST..=last {
-            id = if id >= last { FIRST } else { id + 1 };
-            if pool.id(id).state == State::Free {
-                pair[found] = id;
-                found += 1;
-                if found == pair.len() {
-                    for reserved in pair {
-                        pool.id(reserved).state = State::Held;
-                    }
-                    pool.last = id;
-                    return Some(pair);
-                }
-            }
-        }
-        None
+        pool.reserve_pair(last)
     }
 
     /// Called before a request bearing `id` is submitted. `false` when the

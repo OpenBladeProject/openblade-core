@@ -205,6 +205,22 @@ impl Laptop {
         }
     }
 
+    /// How many discoveries end as `expected` before the IDs are exhausted.
+    async fn discoveries(self: &Rc<Self>, expected: Result<(), Refusal>) -> usize {
+        let mut count = 0;
+        loop {
+            match self.outcome().await {
+                Err(Refusal::Exhausted) => return count,
+                outcome => assert_eq!(outcome, expected),
+            }
+            count += 1;
+        }
+    }
+
+    fn sent_ids(&self) -> Vec<u8> {
+        self.ids.borrow().iter().map(|(_, id)| *id).collect()
+    }
+
     /// The two getters of collection `index` with their replies, as traced.
     fn exchanges(&self, index: usize, replies: [&str; 2]) -> Vec<String> {
         let profile = self.contract.wire.query_profiles.selector;
@@ -1205,37 +1221,107 @@ async fn a_silent_candidate_leaves_the_opened_session_its_own_ids() {
 /// stops while half of the model's IDs are left for a session.
 #[tokio::test(start_paused = true)]
 async fn repeated_silence_never_takes_the_sessions_half_of_the_ids() {
-    for (model, last, burned) in [("RZ09-0508", 0x1F, 15), ("RZ09-0483", 254, 126)] {
-        let contract = row(model);
-        assert_eq!(contract.wire.last_transaction.min(254), last);
+    for contract in probed() {
+        let (last, burned) = match contract.wire.last_transaction {
+            0x1F => (0x1F, 15),
+            _ => (254, 127),
+        };
         let laptop = Rc::new(Laptop::new(contract, &[Answer::Silence]));
-        let mut asked = 0;
-        loop {
-            match laptop.outcome().await {
-                Err(Refusal::NoAnswer) => asked += 1,
-                outcome => {
-                    assert_eq!(outcome, Err(Refusal::Exhausted));
-                    break;
-                }
-            }
-        }
-        assert_eq!(asked, burned);
+        assert_eq!(laptop.discoveries(Err(Refusal::NoAnswer)).await, burned);
         assert_closed(&laptop.log());
-        let mut ids = laptop
-            .ids
-            .borrow()
-            .iter()
-            .map(|(_, id)| *id)
-            .collect::<Vec<_>>();
+        let mut ids = laptop.sent_ids();
         assert_eq!(ids.len(), burned);
         ids.sort_unstable();
         ids.dedup();
         assert_eq!(ids.len(), burned, "an unanswered ID was issued again");
         assert!(ids.iter().all(|id| (1..=last).contains(id)));
         // At least half of the range is left, and nothing beyond it is used.
-        let left = usize::from(last) - burned;
-        assert!(left * 2 >= usize::from(last));
+        assert!((usize::from(last) - burned) * 2 >= usize::from(last));
         assert_eq!(laptop.transactions.free(), 254 - burned);
+    }
+}
+
+/// Only unanswered IDs count against the probes' half. What an open session
+/// was answered or still holds returns to the round, so it does not refuse a
+/// discovery while a pair is free, and no probe is issued it.
+#[tokio::test(start_paused = true)]
+async fn a_sessions_answered_and_held_ids_do_not_refuse_discovery() {
+    for contract in probed().filter(|row| row.wire.last_transaction == 0x1F) {
+        // The session keeps `answered` IDs of the range, and holds `held`.
+        let laptop = |answers: &[Answer], answered: u8, held: u8| {
+            let laptop = Laptop::new(contract, answers);
+            let pool = &laptop.transactions;
+            let ids = (0..(answered + held).div_ceil(2))
+                .flat_map(|_| pool.reserve_pair().unwrap())
+                .collect::<Vec<_>>();
+            for id in ids {
+                if id <= answered {
+                    assert!(pool.sent(id));
+                    pool.answered(id, 0x07, id);
+                } else if id > answered + held {
+                    pool.release(id);
+                }
+            }
+            Rc::new(laptop)
+        };
+        for (answered, held) in [(15, 0), (0, 15), (20, 9)] {
+            let laptop = laptop(&[COHERENT], answered, held);
+            assert_eq!(laptop.outcome().await, Ok(()), "{answered} {held}");
+            assert!(laptop.sent_ids().iter().all(|id| *id > answered + held));
+        }
+        // Silence is still stopped at its half, wherever the session stands.
+        let quiet = laptop(&[Answer::Silence], 8, 6);
+        assert_eq!(quiet.discoveries(Err(Refusal::NoAnswer)).await, 15);
+        assert!(quiet.sent_ids().iter().all(|id| *id > 14));
+        // One free ID is not a pair.
+        let full = laptop(&[COHERENT], 20, 10);
+        assert_eq!(full.outcome().await, Err(Refusal::Exhausted));
+        assert_eq!(full.log(), ["c0 open", "c0 release"]);
+        assert!(full.sent_ids().is_empty());
+    }
+}
+
+/// The numbers `docs/windows-native-model-contracts.md` gives the Service:
+/// each discovery costs one ID per candidate that does not answer, and it
+/// needs an exchange timeout for each silent one.
+#[tokio::test(start_paused = true)]
+async fn a_discovery_costs_one_id_and_one_timeout_per_silent_candidate() {
+    let contract = row("RZ09-0508");
+    for (silent, discoveries) in [(1, 14), (2, 7), (3, 4)] {
+        let mut answers = vec![Answer::Silence; silent];
+        answers.push(COHERENT);
+        let laptop = Rc::new(Laptop::new(contract, &answers));
+        let found = laptop.discover().await.unwrap();
+        found.retire().await.unwrap();
+        // The other missing ID waits for a newer answer to its command.
+        assert_eq!(laptop.transactions.free(), 254 - 1 - silent);
+        assert_eq!(laptop.discoveries(Ok(())).await, discoveries - 1);
+
+        // The answering one, asked last, settles once and then still needs
+        // time for a whole exchange.
+        let enough = EXCHANGE_TIMEOUT * u32::try_from(silent).unwrap() + SETTLE + EXCHANGE;
+        for (time, expected) in [
+            (enough, None),
+            (enough - Duration::from_millis(1), Some(Refusal::TimedOut)),
+        ] {
+            let laptop = Rc::new(Laptop::new(contract, &answers));
+            let result = laptop.discover_within(time).await.unwrap();
+            let refusal = match result {
+                Ok(found) => {
+                    found.retire().await.unwrap();
+                    None
+                }
+                Err(refusal) => Some(refusal),
+            };
+            assert_eq!(refusal, expected, "{silent} {time:?}");
+        }
+        // Asked first, it needs no more.
+        answers.rotate_right(1);
+        let laptop = Rc::new(Laptop::new(contract, &answers));
+        let found = laptop.discover_within(enough).await.unwrap();
+        found.ok().unwrap().retire().await.unwrap();
+        // Two scans for each silent candidate and seven for the rest.
+        assert_eq!(laptop.scans.get(), 2 * silent + 7);
     }
 }
 

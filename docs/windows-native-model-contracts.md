@@ -85,13 +85,35 @@ therefore draw from the same pool, under these rules:
   costs one ID. The unsent one is free again once the candidate is closed.
 - A completed rejection (`05`) is an answer to its ID, which then returns to the
   round as after any other read.
-- Probes draw only while they leave half of the range free. On a model that
-  counts to `1F`, 15 silent probes in one process leave 16 IDs. Further
-  discovery is then refused as `Exhausted` until the Service restarts, and an
-  open session keeps its IDs.
+- Probes draw only while less than half of the range is quarantined and two IDs
+  are free. An ID that a session was answered, or still holds, returns to the
+  round and does not count.
 
-A Service that uses this must therefore keep the collection it found. Discovery
-for each job would spend an ID per silent candidate each time.
+A discovery therefore costs one ID for each candidate that does not answer. A
+model that counts to `1F` has 15 such IDs in one process, and the four that
+count to `FE` have 127. A discovery needs one in hand for each candidate it
+asks: beside one silent collection that is asked first, 14 discoveries succeed
+on a `1F` model. After that every discovery is refused as `Exhausted` until the
+Service restarts. Probes never take the other half of the range from the session.
+
+Each silent candidate also takes the whole 3 s. With `n` of them, the smallest
+caller limit that can finish is `n` x 3 s + 160 ms, plus the time of `2n + 7`
+host and HID scans and of the transfers. The 160 ms are one settle and the
+130 ms that native requires before it sends a getter. A shorter limit ends as
+`TimedOut` after it spent those IDs, and trying again with it cannot help. The
+3 s limit of the existing firmware jobs is too short for one silent candidate.
+
+### Rules for the Service that uses it
+
+Nothing calls `discover` yet. The stage that does follows these rules:
+
+- The Service keeps the collection it found. Discovery for each job would spend
+  the IDs of the silent candidates each time.
+- When it must open the collection again, and a fresh complete scan shows the
+  same candidate set, it asks the remembered collection only. It keeps the
+  earlier verdicts of the others, which costs no ID. Only a changed set runs a
+  full discovery.
+- It gives discovery a limit that allows for every candidate that may stay silent.
 
 ### Deviations from managed
 

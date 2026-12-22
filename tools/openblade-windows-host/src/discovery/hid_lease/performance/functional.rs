@@ -25,9 +25,9 @@
 //! - a candidate that does not answer the first getter is not sent the second.
 //!   It costs one ID, and the unsent one returns to the pool with its
 //!   retirement, before the next candidate is asked;
-//! - probes draw only while they leave half of the model's range free
+//! - probes draw only while less than half of the model's range is quarantined
 //!   (`Transactions::reserve_probe_pair`). After that discovery refuses with
-//!   `Exhausted` until the process restarts, and an open session keeps its IDs.
+//!   `Exhausted` until the process restarts, and a session keeps the rest.
 //!
 //! **What it grants.** A `Found` collection is evidence and an open handle. No
 //! worker, Service status, capability or writer reads it, and
@@ -68,7 +68,7 @@ pub(super) enum Refusal {
     /// The admission, the host, the candidates or an opened descriptor changed
     /// during discovery.
     Changed,
-    /// Another probe could take the IDs a session needs.
+    /// Half of the model's IDs are quarantined, or no pair of them is free.
     Exhausted,
     Canceled,
     /// The caller's time ended, or this host's own checks used up an exchange
