@@ -90,6 +90,14 @@ snap-tap-hook = []
 # RazerSnapTapDriverTransport and RazerSnapTapHookSession), over an injected
 # device file. Pure; no product feature selects it yet.
 snap-tap-driver = []
+# The current-user reads of the Windows Dynamic Lighting advisory: the present
+# LampArray interfaces through SetupAPI interface properties and one HKCU value.
+# Queries only; it opens no device.
+dynamic-lighting = [
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+    "windows-sys/Win32_Devices_HumanInterfaceDevice",
+    "windows-sys/Win32_Devices_Properties",
+]
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]

@@ -56,6 +56,9 @@ pub enum Event {
     /// One key-triggered lighting step failed, as the managed reactive loop
     /// reports its failures.
     LightingReactive(LightingReactiveNotice),
+    /// What the Windows Dynamic Lighting observation saw, or how it failed, as
+    /// the managed LampArray observation loop traces both.
+    DynamicLighting(DynamicLightingNotice),
     /// One special-key step failed, as the managed special-key pump reports
     /// its failures.
     SpecialKeys(SpecialKeysNotice),
@@ -192,6 +195,28 @@ pub enum LightingInputNotice {
     /// The Service publishes this frame role's ownership, but the role cannot
     /// render it. Recorded once while the reason lasts.
     FramesIneligible(LightingInputRole, FramesIneligibility),
+}
+
+/// One Windows Dynamic Lighting observation. Counts, Win32 codes and error
+/// kinds only: no notice names a device or carries a Service message.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum DynamicLightingNotice {
+    /// How many exact LampArrays are present. Recorded when it changes.
+    Observed { exact: u32 },
+    /// The present LampArrays could not be enumerated, with the Win32 error;
+    /// `None` when Windows returned something undefined.
+    ObservationFailed(Option<i32>),
+    /// No exact array was found and Windows did not identify one it has.
+    UnidentifiedArray,
+    /// The user's Dynamic Lighting setting could not be read, with the Win32
+    /// error; `None` when it holds another type.
+    SettingUnreadable(Option<i32>),
+    /// A report did not complete: the exchange or its Service verification
+    /// failed.
+    RequestFailed(io::ErrorKind),
+    /// The Service answered a report with this `ControlOperationStatus` other
+    /// than Stored.
+    NotRecorded(u8),
 }
 
 /// How a key-triggered lighting step failed. Win32 codes and error kinds only:

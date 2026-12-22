@@ -15,6 +15,8 @@ mod core_audio;
 #[cfg(feature = "default-render-output")]
 pub mod default_render_output;
 pub mod display;
+#[cfg(feature = "dynamic-lighting")]
+pub mod dynamic_lighting;
 #[cfg(feature = "fan-stop-admission")]
 pub mod fan_stop_admission;
 #[cfg(feature = "fan-stop-port")]
