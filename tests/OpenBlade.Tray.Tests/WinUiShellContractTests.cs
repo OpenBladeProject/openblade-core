@@ -1148,8 +1148,11 @@ public sealed class WinUiShellContractTests
         Assert.Contains("SessionAgentLauncher.TryStart()", app, StringComparison.Ordinal);
         Assert.Contains("TryStart(ActiveSessionAgent.Resolve, Process.Start)", launcher, StringComparison.Ordinal);
         Assert.Contains("UseShellExecute = false", launcher, StringComparison.Ordinal);
-        Assert.Contains("AppContext.BaseDirectory", agent, StringComparison.Ordinal);
-        Assert.Contains("WindowsNativeSelectedAgent.OpenProduct(", agent, StringComparison.Ordinal);
+        // SessionAgentLauncherTests drives the overload this passes them to.
+        Assert.Contains(
+            "AppContext.BaseDirectory, WindowsNativeEpochFiles.ProductRoot, WindowsRegistryReader.ReadLocalMachineString);",
+            agent,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("Environment.GetEnvironmentVariable", launcher, StringComparison.Ordinal);
         Assert.DoesNotContain("Environment.GetEnvironmentVariable", agent, StringComparison.Ordinal);
     }

@@ -1,5 +1,6 @@
 
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
@@ -14,8 +15,9 @@ internal enum ManagedBootstrapBoundary { IntentPublished, DirectoryCreated, Excl
 internal enum NativeFileBoundary { Created, Written, Flushed, Verified, Renamed, OwnerDirectoryCreated }
 
 // Absent: nothing has the store's name. Foreign: Setup did not create the entry
-// that has it. Present: everything else, including an unreadable entry.
-internal enum NativeStorePresence { Absent, Foreign, Present }
+// that has it. Unreadable: the entry exists, but its owner could not be read.
+// Present: everything else.
+internal enum NativeStorePresence { Absent, Foreign, Unreadable, Present }
 
 // Retained non-reparse NTFS files and namespaces for native package/epoch evidence.
 // Private fixtures explicitly use the current-token owner; product paths require privileged owners.
@@ -26,7 +28,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private const int PathCapacity = 512;
     private const int MaximumRecordBytes = 16384;
     // Win32 errors that report a missing entry or a missing parent.
-    private const int FileNotFound = 2, PathNotFound = 3;
+    private const int FileNotFound = 2, PathNotFound = 3, AccessDenied = 5;
     // Access rights shared by every open.
     private const uint ReadControl = 0x00020000, ListDirectory = 0x00000001, GenericRead = 0x80000000, DeleteAccess = 0x00010000;
     private const uint ReadAttributes = 0x00000080, Synchronize = 0x00100000, WriteDac = 0x00040000;
@@ -242,22 +244,47 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // never the store. It is reported as Foreign and left as it is.
     //
     // Only that and an explicit not-found keep the store's history out of a
-    // decision. A trusted-owned entry of any kind or DACL, and an entry that
-    // cannot be read, are Present: the caller opens it, and every check of
-    // that open applies. The entry's own descriptor is read, never a reparse
-    // target's, through a handle that no share mode denies.
-    internal static NativeStorePresence ObserveStore(string root)
+    // decision. A trusted-owned entry of any kind or DACL is Present: the
+    // caller opens it, and every check of that open applies. The entry's own
+    // descriptor is read, never a reparse target's, through a handle that no
+    // share mode denies.
+    //
+    // An entry that cannot be read is Unreadable. Custody and Setup treat it
+    // as Present, because it can be the store. The Tray does not have to: the
+    // service configuration tells it which backend runs. Only the Service's
+    // admission passes deniedOwner, which reads the owner of an entry that
+    // denies that read with the backup privilege.
+    internal static NativeStorePresence ObserveStore(string root, NativeStoreDeniedOwner? deniedOwner = null)
     {
-        using SafeFileHandle entry = CreateFile(root, AttributeAccess, FileShare.ReadWrite | FileShare.Delete, directory: true, out int error, out _);
-        if (entry.IsInvalid) { return error is FileNotFound or PathNotFound ? NativeStorePresence.Absent : NativeStorePresence.Present; }
-        var presence = ClassifyStore(new RawSecurityDescriptor(new HandleSecurity(entry, true).GetSecurityDescriptorBinaryForm(), 0));
+        NativeStorePresence presence;
+        using (SafeFileHandle entry = CreateFile(root, AttributeAccess, FileShare.ReadWrite | FileShare.Delete, directory: true, out int error, out _))
+        {
+            presence = !entry.IsInvalid ? ClassifyStore(new RawSecurityDescriptor(new HandleSecurity(entry, true).GetSecurityDescriptorBinaryForm(), 0))
+                : error is FileNotFound or PathNotFound ? NativeStorePresence.Absent
+                : error == AccessDenied && deniedOwner?.Read(root) is { } owner ? ClassifyOwner(owner)
+                : NativeStorePresence.Unreadable;
+        }
         if (presence == NativeStorePresence.Foreign)
-        { System.Diagnostics.Trace.TraceWarning("{0} was not created by OpenBlade Setup and is not used.", root); }
+        { Trace.TraceWarning("{0} was not created by OpenBlade Setup and is not used.", root); }
         return presence;
     }
 
     internal static NativeStorePresence ClassifyStore(RawSecurityDescriptor descriptor) =>
-        descriptor.Owner is { } owner && !IsTrustedOwner(owner) ? NativeStorePresence.Foreign : NativeStorePresence.Present;
+        ClassifyOwner(descriptor.Owner);
+
+    // A descriptor without an owner is never Foreign.
+    private static NativeStorePresence ClassifyOwner(SecurityIdentifier? owner) =>
+        owner is not null && !IsTrustedPrincipal(owner) ? NativeStorePresence.Foreign : NativeStorePresence.Present;
+
+    // The owner of the entry itself, never of a reparse target. The open asks
+    // for READ_CONTROL and attributes with backup intent, so it can read no
+    // content, and null means the owner is unknown.
+    internal static SecurityIdentifier? ReadOwner(string path)
+    {
+        using SafeFileHandle entry = CreateFile(path, AttributeAccess, FileShare.ReadWrite | FileShare.Delete, directory: true, out _, out _);
+        return entry.IsInvalid ? null
+            : new RawSecurityDescriptor(new HandleSecurity(entry, true, AccessControlSections.Owner).GetSecurityDescriptorBinaryForm(), 0).Owner;
+    }
 
     internal static bool IsPresentDirectory(string path) => ObserveDirectoryPresence(() => File.GetAttributes(path));
 
@@ -323,6 +350,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 break;
             case NativeStorePresence.Foreign:
                 throw new IOException("OpenBlade Setup did not create " + root + ". Remove it, then run Setup again.");
+            // The caller opens it next, and that open's checks decide.
+            case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
+            default: throw new UnreachableException();
         }
     }
 
@@ -541,12 +571,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     // SYSTEM, Administrators and TrustedInstaller: the only owners, and the
     // only principals with write access, that the product's trust mode admits.
-    private static bool IsTrustedOwner(SecurityIdentifier? sid) => sid?.Value is "S-1-5-18" or "S-1-5-32-544"
+    private static bool IsTrustedPrincipal(SecurityIdentifier? sid) => sid?.Value is "S-1-5-18" or "S-1-5-32-544"
         or "S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464";
 
     internal static void RequireSharedAncestor(RawSecurityDescriptor descriptor, bool programData)
     {
-        if (!IsTrustedOwner(descriptor.Owner) || descriptor.DiscretionaryAcl is null) { throw new UnauthorizedAccessException("Untrusted native root ancestry."); }
+        if (!IsTrustedPrincipal(descriptor.Owner) || descriptor.DiscretionaryAcl is null) { throw new UnauthorizedAccessException("Untrusted native root ancestry."); }
         // Only the fixed ProgramData creation ancestor admits ordinary WEA/WA
         // metadata grants. Private/product/token policies remain strict.
         int forbidden = (0x40000000 | 0x10000000 | 0x000D0156) & ~(programData ? 0x116 : 4);
@@ -554,7 +584,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         {
             if (entry is not CommonAce ace || ace.IsCallback) { throw new UnauthorizedAccessException("Unsupported ancestor ACE."); }
             if (ace.AceQualifier == AceQualifier.AccessAllowed && (ace.AceFlags & AceFlags.InheritOnly) == 0
-                && !IsTrustedOwner(ace.SecurityIdentifier) && (ace.AccessMask & forbidden) != 0) { throw new UnauthorizedAccessException("Native root ancestor permits unprivileged replacement."); }
+                && !IsTrustedPrincipal(ace.SecurityIdentifier) && (ace.AccessMask & forbidden) != 0) { throw new UnauthorizedAccessException("Native root ancestor permits unprivileged replacement."); }
         }
     }
 
@@ -650,6 +680,21 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         using var check = PinDirectory(path);
     }
 
+    // Finishes a CreateDirectoryOnce this same Setup run could not complete: a
+    // claim left without its folder, or neither. A folder without its claim,
+    // or a claim that is not empty, was not left by it and refuses.
+    internal void CompleteDirectoryOnce(string path)
+    {
+        RequireInRoot(path);
+        string claim = path + ".reserved";
+        if (!Present(claim)) { CreateDirectoryOnce(path); return; }
+        using var held = OpenFile(claim);
+        if (held.Length != 0) { throw new IOException("Native permanent reservation differs."); }
+        using var parent = PinDirectory(Path.GetDirectoryName(path)!);
+        if (!IsPresentDirectory(path)) { Directory.CreateDirectory(path); }
+        using var check = PinDirectory(path);
+    }
+
     internal FileStream AcquireWriter()
     {
         string path = Path.Combine(Root, "writer.lock");
@@ -680,21 +725,6 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         catch (FileNotFoundException) { return null; }
         catch (DirectoryNotFoundException) { return null; }
         using var file = new FileStream(OpenChecked(path, false, this, mutable: true), FileAccess.Read);
-    // Finishes a CreateDirectoryOnce this same Setup run could not complete: a
-    // claim left without its folder, or neither. A folder without its claim,
-    // or a claim that is not empty, was not left by it and refuses.
-    internal void CompleteDirectoryOnce(string path)
-    {
-        RequireInRoot(path);
-        string claim = path + ".reserved";
-        if (!Present(claim)) { CreateDirectoryOnce(path); return; }
-        using var held = OpenFile(claim);
-        if (held.Length != 0) { throw new IOException("Native permanent reservation differs."); }
-        using var parent = PinDirectory(Path.GetDirectoryName(path)!);
-        if (!IsPresentDirectory(path)) { Directory.CreateDirectory(path); }
-        using var check = PinDirectory(path);
-    }
-
         return ReadBounded(file, 16384);
     }
 
@@ -714,21 +744,32 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // the returned handle shares read only and opens before the check handle
     // closes. Each open is OpenChecked's, with its owner, DACL, path, link and
     // reparse checks.
+    // A failed call removes the file it created, so a full disk leaves no torn
+    // evidence behind. A power loss can.
     internal FileStream WriteHeldEvidence(string path, Action<Stream> write)
     {
         RequireInRoot(path);
         using var directory = PinDirectory(Path.GetDirectoryName(path)!);
         SafeFileHandle? alongside = null;
+        bool created = false;
         try
         {
             using (var destination = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read,
                 81920, FileOptions.WriteThrough))
             {
+                created = true;
                 write(destination);
                 destination.Flush(true);
                 alongside = OpenChecked(path, directory: false, this, alongsideWriter: true);
             }
             return new FileStream(OpenChecked(path, directory: false, this), FileAccess.Read);
+        }
+        catch (Exception failure) when (created)
+        {
+            alongside?.Dispose();
+            try { DeleteUnpublished(path); }
+            catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
+            throw;
         }
         finally { alongside?.Dispose(); }
     }
@@ -744,33 +785,22 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
 
     // Repeats OpenChecked's checks on a handle the caller already holds:
     // exact non-reparse path, a single-link file, and its owner and DACL.
-    // A failed call removes the file it created, so a full disk leaves no torn
-    // evidence behind. A power loss can.
     internal void VerifyHeldFile(FileStream file, string path)
     {
         RequireInRoot(path);
         RequireExactEntry(file.SafeFileHandle, path, directory: false);
         VerifyAccess(file.SafeFileHandle, directory: false, path, privateCustody: false, legacyCustody: false);
-        bool created = false;
     }
 
 
     internal DirectoryLease PinDirectory(string path)
     {
-                created = true;
         RequireInRoot(path);
         var lease = new DirectoryLease();
         try
         {
             PinAncestors(path, lease, this);
             return lease;
-        catch (Exception failure) when (created)
-        {
-            alongside?.Dispose();
-            try { DeleteUnpublished(path); }
-            catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
-            throw;
-        }
         }
         catch
         {
@@ -1582,7 +1612,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // access for any untrusted principal. Private-custody entries pass too.
     internal static void RequireProtectedEntry(RawSecurityDescriptor descriptor)
     {
-        if (!IsTrustedOwner(descriptor.Owner) || descriptor.DiscretionaryAcl is null)
+        if (!IsTrustedPrincipal(descriptor.Owner) || descriptor.DiscretionaryAcl is null)
         { throw new UnauthorizedAccessException("Native epoch owner or DACL is untrusted."); }
         const int writes = 0x40000000 | 0x10000000 | 0x000D0156;
         foreach (GenericAce entry in descriptor.DiscretionaryAcl)
@@ -1591,7 +1621,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 || ace.AceQualifier is not (AceQualifier.AccessAllowed or AceQualifier.AccessDenied))
             { throw new UnauthorizedAccessException("Unsupported native epoch ACL."); }
             if (ace.AceQualifier == AceQualifier.AccessAllowed && (ace.AceFlags & AceFlags.InheritOnly) == 0
-                && (ace.AccessMask & writes) != 0 && !IsTrustedOwner(ace.SecurityIdentifier))
+                && (ace.AccessMask & writes) != 0 && !IsTrustedPrincipal(ace.SecurityIdentifier))
             { throw new UnauthorizedAccessException("Native epoch permits unprivileged mutation."); }
         }
     }
@@ -1648,8 +1678,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
     }
 
-    private sealed class HandleSecurity(SafeFileHandle handle, bool directory) : ObjectSecurity<FileSystemRights>(
-        directory, ResourceType.FileObject, handle, AccessControlSections.Owner | AccessControlSections.Access)
+    private sealed class HandleSecurity(SafeFileHandle handle, bool directory,
+        AccessControlSections sections = AccessControlSections.Owner | AccessControlSections.Access) : ObjectSecurity<FileSystemRights>(
+        directory, ResourceType.FileObject, handle, sections)
     {
     }
 

@@ -1,3 +1,5 @@
+using System.Diagnostics;
+
 namespace OpenBlade.NativeCustody;
 
 // Cleanup keeps immutable package guards separate from replaceable selection.
@@ -26,7 +28,12 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     // refuses it when it opens the store, before Setup changes anything.
     internal static async Task<WindowsNativeInstalledSelection?> OpenProductAsync(INativePackageAuthenticator trust, string productRoot, CancellationToken token, IAuthenticatedNativePackage? incoming = null)
     {
-        if (WindowsNativeEpochFiles.ObserveStore(productRoot) != NativeStorePresence.Present) { return null; }
+        switch (WindowsNativeEpochFiles.ObserveStore(productRoot))
+        {
+            case NativeStorePresence.Absent or NativeStorePresence.Foreign: return null;
+            case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
+            default: throw new UnreachableException();
+        }
         var files = WindowsNativeEpochFiles.OpenProductForSetup(productRoot);
         try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
         catch { files.Dispose(); throw; }
@@ -176,6 +183,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         RequireCurrent();
         if (Record.Phase == NativeEpochPhase.Retired)
         {
+            if (neverStarted) { RequireNeverStarted(); }
             if (HasThermalNamespace()) { using var fresh = AcquireRetirementProof(Record); }
             return;
         }
@@ -183,7 +191,6 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         if (!package!.Service.HasStartupCustody)
         { throw new NativeRecoveryException(NativeRecoveryReason.LegacyLaunchEvidenceUnavailable, "Legacy native stopped state lacks original launch/drain evidence; history was preserved."); }
         using var attempts = Recover(NativeRecoveryReason.UnknownAttemptHistory,
-            if (neverStarted) { RequireNeverStarted(); }
             () => files.RetainDirectory(Path.Combine(directory, "attempts")));
         // Sharing/ACL/content failures all mean active or unknown custody.
         using var custody = AcquireRecoveryCustody(Path.Combine(directory, "attempts", "custody.lock"));
@@ -193,6 +200,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             return true;
         });
         RequireCurrent();
+        if (neverStarted) { RequireNeverStarted(); }
         using var originals = AcquireThermalPredecessors();
         // Only a thermal producer journals every firmware write it may have
         // submitted, so only its exit can hand an unretired owner to managed.
@@ -202,7 +210,6 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         if (neverStarted && (owner.References.Any(reference => reference.Epoch == Record.Epoch) || owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)))
         { throw StartedOrUnknown(); }
         originals.RequireDrained(files, owner, Record.Epoch);
-        if (neverStarted) { RequireNeverStarted(); }
         byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
             () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
         if (owner.Thermal.Handback is { IsEmpty: false } inherited && inherited.Epoch == Record.Epoch)
@@ -226,13 +233,6 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         if (owner.DriverMode.Finding == NativeDriverModeFinding.Owned)
         { System.Diagnostics.Trace.TraceWarning("Native generation {0} retired with keyboard Driver mode Owned; the record was preserved.", Record.Epoch); }
     }
-    private IDisposable AcquireRetirementProof(NativeEpochRecord proofRecord)
-    {
-        string directory = Path.Combine(files.Root, Record.Epoch);
-        var attempts = Recover(NativeRecoveryReason.UnknownAttemptHistory,
-            () => files.RetainDirectory(Path.Combine(directory, "attempts")));
-        FileStream? custody = null;
-        NativeOwnerCustody.OwnerLease? owner = null;
     // Setup records a submission before it asks Windows to start the epoch, and
     // the native launcher records its launch before it runs. Committed readiness
     // follows both.
@@ -245,6 +245,13 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     }
     private static NativeRecoveryException StartedOrUnknown() => new(NativeRecoveryReason.UnknownAttemptHistory,
         "Native startup may have been submitted for this epoch; it was not retired as never started.");
+    private IDisposable AcquireRetirementProof(NativeEpochRecord proofRecord)
+    {
+        string directory = Path.Combine(files.Root, Record.Epoch);
+        var attempts = Recover(NativeRecoveryReason.UnknownAttemptHistory,
+            () => files.RetainDirectory(Path.Combine(directory, "attempts")));
+        FileStream? custody = null;
+        NativeOwnerCustody.OwnerLease? owner = null;
         ThermalPredecessors? originals = null;
         try
         {
