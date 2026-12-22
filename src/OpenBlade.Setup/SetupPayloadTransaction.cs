@@ -434,11 +434,13 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         switch (state)
         {
             case TransactionState.Staged:
+                // Nothing was replaced, or it was moved back already. As below,
+                // a leftover folder is reported but does not change that.
+                state = TransactionState.RolledBack;
                 if (files.DirectoryExists(stagingDirectory))
                 {
                     DeleteTransactionDirectory(files, paths, stagingDirectory, ensureGuardianQuiescent);
                 }
-                state = TransactionState.RolledBack;
                 break;
 
             case TransactionState.BackupMoved:
@@ -464,7 +466,9 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
 
     public ValueTask DisposeAsync()
     {
-        if (state == TransactionState.Staged && files.DirectoryExists(stagingDirectory))
+        // Also after a rollback that could not delete it: a staging folder left
+        // behind stops the next Setup run.
+        if (state is TransactionState.Staged or TransactionState.RolledBack && files.DirectoryExists(stagingDirectory))
         {
             try
             {
