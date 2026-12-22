@@ -122,6 +122,11 @@ internal sealed class WindowsCandidatePackageReceipt
         {
             throw new InvalidDataException("Candidate Setup does not match the issued installation and request.");
         }
+        if (proof.KeepsRolesInNativeFolder)
+        {
+            throw new InvalidDataException(@"The candidate package keeps its native roles in payload\native, "
+                + "which this Setup does not install.");
+        }
     }
 
     internal WindowsCandidateReceiptStorage.DirectoryLease PinSourcePayload(string payload)

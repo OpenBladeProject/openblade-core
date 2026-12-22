@@ -48,6 +48,9 @@ mod pool_seed;
 mod profile_layer_lighting;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_blockers.rs"]
+mod temporary_charge_blockers;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -10372,7 +10375,10 @@ async fn tfc_v1_full_byte_guard_unknown_flags_and_noop_budget_are_fail_closed() 
         let response = r
             .request(battery_request(720, "setFullChargeOverride", json!(true)))
             .await;
-        assert_eq!(response["result"]["status"], 2, "{response}");
+        // A defined setting is named (managed's Failed); an undefined bit is
+        // not a readable byte.
+        let status = if flags < 16 { 3 } else { 2 };
+        assert_eq!(response["result"]["status"], status, "{response}");
         assert_eq!(r.port.state.lock().unwrap().writes, 0);
         r.stop().await;
     }

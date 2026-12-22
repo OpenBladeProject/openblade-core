@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using OpenBlade.Contracts;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup;
 
@@ -200,7 +201,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
 
         string payloadRoot = NormalizeRoot(payloadDirectory);
         IReadOnlyDictionary<string, PayloadEntry> sourceManifest =
-            BuildManifest(payloadRoot, files, cancellationToken);
+            BuildManifest(payloadRoot, files, cancellationToken, omitNativeFolder: true);
         ValidateProductionPayload(payloadRoot, sourceManifest, files);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -234,7 +235,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
 
             progressReporter.Report(SetupProgressCode.VerifyPayload);
             IReadOnlyDictionary<string, PayloadEntry> stagedManifest =
-                BuildManifest(staging, files, cancellationToken);
+                BuildManifest(staging, files, cancellationToken, omitNativeFolder: false);
             RequireExactManifest(sourceManifest, stagedManifest);
 
             var transaction = new SetupPayloadTransaction(
@@ -581,10 +582,13 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         }
     }
 
+    // The manifest is what Setup copies and verifies. A bundle's native folder is left
+    // out of the source; a staged tree is read whole, so nothing extra can hide in it.
     private static IReadOnlyDictionary<string, PayloadEntry> BuildManifest(
         string root,
         ISetupPayloadFileSystem files,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool omitNativeFolder)
     {
         if (!files.DirectoryExists(root))
         {
@@ -604,7 +608,12 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
             foreach (string childDirectory in files.EnumerateDirectories(directory))
             {
                 RejectReparsePoint(childDirectory, files);
-                _ = GetSafeRelativePath(root, childDirectory);
+                string relative = GetSafeRelativePath(root, childDirectory);
+                // Not entered, so nothing inside it is read or followed.
+                if (omitNativeFolder && relative.Equals(NativePayloadFolder.Name, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
                 pending.Push(childDirectory);
             }
 

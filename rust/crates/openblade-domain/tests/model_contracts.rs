@@ -158,6 +158,13 @@ fn power_flags(raw: u8) -> Option<u8> {
     battery::power_flags(&battery::temporary_query(1), &reply).ok()
 }
 
+/// The model rows and the protocol crate name the same bits.
+#[test]
+fn power_mode_bits_are_the_protocols() {
+    assert_eq!(MAXIMUM_FANS, battery::MAXIMUM_FANS);
+    assert_eq!(TEMPORARY_FULL_CHARGE, battery::TEMPORARY_FULL_CHARGE);
+}
+
 /// What a plan does over each recorded 07/8F byte. A byte the decoder rejects
 /// leaves the request without a confirmed one, which refuses it.
 fn by_power_mode_control(recorded: impl Fn(u8) -> bool, plan: impl Fn(u8) -> BytePlan) -> Value {

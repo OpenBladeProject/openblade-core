@@ -62,6 +62,10 @@ pub(super) struct Script {
 }
 
 impl Script {
+    pub(super) fn sent(&self) -> &[Frame] {
+        &self.sent
+    }
+
     pub(super) fn pair(selectors: [u8; 2]) -> Self {
         Self {
             identity: EXACT,

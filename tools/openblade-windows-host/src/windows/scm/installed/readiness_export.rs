@@ -198,11 +198,13 @@ async fn build(
             let metadata = sources.metadata.capture(&cancel)?;
             let hid_descriptors =
                 hid_descriptors::capture(sources.hid_descriptors.as_ref(), &status, &cancel)?;
+            let firmware_queries = sources.firmware_queries.snapshot();
             let archive = export::build(
                 export::Request {
                     status,
                     history,
                     metadata,
+                    firmware_queries,
                     hid_descriptors,
                     live_readings_enabled,
                 },
