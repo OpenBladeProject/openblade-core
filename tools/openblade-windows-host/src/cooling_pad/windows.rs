@@ -92,7 +92,8 @@ pub(crate) trait Interfaces {
 struct WindowsInterfaces<'a>(&'a AtomicBool);
 
 /// One scan, not canceled.
-const WINDOWS: WindowsInterfaces<'static> = WindowsInterfaces(&AtomicBool::new(false));
+static WINDOWS: WindowsInterfaces<'static> = WindowsInterfaces(&NEVER);
+static NEVER: AtomicBool = AtomicBool::new(false);
 
 impl Interfaces for WindowsInterfaces<'_> {
     fn paths(&self) -> io::Result<Vec<String>> {

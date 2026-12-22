@@ -13,16 +13,16 @@
 //! admitted path, until one of the ordinary exits.
 use super::*;
 use crate::cooling_pad::runtime::Connection;
+use std::time::Duration;
 
 /// Managed's replies, literally.
-pub(super) const ENTERED: &str =
-    "HyperBoost is active. Keep the supported cooling pad connected.";
+pub(super) const ENTERED: &str = "HyperBoost is active. Keep the supported cooling pad connected.";
 const CONNECT: &str = "Connect the supported cooling pad before enabling HyperBoost.";
 /// The exit found the pad again, or could not tell. Nobody asked for it.
 pub(super) const NOT_LEFT: &str = "The cooling pad is still connected.";
 /// How often an exit that was refused is tried again: managed's observation
 /// period.
-const RETRY: Duration = crate::windows::scm::installed::readiness::subscription::REFRESH_INTERVAL;
+const RETRY: Duration = crate::installed::readiness::subscription::REFRESH_INTERVAL;
 
 /// The owned session that entered with the pad, and when its exit may next be
 /// tried.
@@ -124,7 +124,7 @@ impl Runtime {
                         control_session: Some(session),
                     },
                     sid: &sid,
-                    request: &triggers::lifecycle_request(),
+                    request: &triggers::lifecycle::lifecycle_request(),
                     storage: &storage,
                     deadline,
                     bound: deadline + crate::service_frame::RECONCILE_MARGIN,

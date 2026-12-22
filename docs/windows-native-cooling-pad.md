@@ -31,8 +31,8 @@ pad settings at every start and per power or application profile.
 
 `CoolingPadNativeVectorsTests` records the managed codec, curves, filter,
 settings checks and state files into
-`rust/crates/openblade-protocol/tests/data/cooling-pad-vectors.json` and its
-neighbors, and the Rust tests replay them.
+`tools/openblade-windows-host/tests/data/cooling-pad-vectors.json`. The domain,
+protocol and host tests replay that one file.
 
 ## Ownership
 
@@ -126,13 +126,13 @@ itself and sends it nothing.
 | Activates the pad's user on a request | Activates the console user from the loop, and on a pad request. The profile and the outside-change choice apply once the user's store has been read for the status, which the startup reconciliation or the first request does |
 | Hands the pad back after the laptop's cleanup | Hands it back beside that cleanup |
 | Stop cancels the operation in progress | Stop closes the admission of its next write and queues the restoration behind it |
-| Writes the ownership directory with inheritable rights checked by effect | A rights entry that only children inherit is refused |
+| Accepts a state directory whose rights entry applies only to its children | Refuses it: such an entry gives no right to the directory itself |
 | Records pad queries in the firmware log | No firmware log. The pad's message names a failed command |
 | A failed interface is skipped in some scans | An unreadable interface makes the scan unknown |
 | An unbounded wait for the serial gate | A full queue refuses the operation |
 | A lease names a process ID and start time, checked by lookup | The Service holds the process handle |
 | Ticks in low power and refuses each write | No tick in low power |
-| A lock or a battery percentage notice does not end control | The same: only a change between battery and external power, another console user or a suspend does |
+| Every power or session notice changes the admission epoch, so a write admitted before a lock or a battery percentage notice is refused | A write is refused when the power kind, the console user or the suspend state changed |
 
 Without a laptop the native reader admits, the requests work and the saved
 profile is not followed, because no user store is read there.

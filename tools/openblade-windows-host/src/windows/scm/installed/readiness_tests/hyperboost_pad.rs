@@ -80,7 +80,10 @@ async fn an_entry_on_the_pad_path_needs_the_pad_at_every_setter() {
         if sent == 0 {
             assert_eq!(result["result"]["message"], CONNECT);
         }
-        rig.stop().await;
+        // Stop reports the entry the second setter's refusal left open.
+        let drained = rig.drain().await;
+        assert_eq!(drained.is_err(), sent > 0, "{drained:?}");
+        rig.source.lock().await.confirm_drained().unwrap();
     }
 }
 
@@ -132,6 +135,7 @@ async fn a_session_without_the_pad_does_not_end_when_the_pad_is_absent() {
     retried(&rig).await;
     assert_eq!(writes(&rig), before);
     assert!(owns(&rig));
+    assert_eq!(hyperboost(&rig, 4, false).await["result"]["status"], 1);
     rig.stop().await;
 }
 

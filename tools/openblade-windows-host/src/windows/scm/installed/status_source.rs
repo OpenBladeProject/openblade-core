@@ -1029,10 +1029,7 @@ impl StatusSource for GuardedStatus {
                 publish_reconciled(&publisher, &mailbox, status)?;
             }
             // Owned HyperBoost whose cooling pad left.
-            #[cfg(all(
-                feature = "service-hyperboost-v1",
-                feature = "service-cooling-pad-v1"
-            ))]
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
             {
                 let status = || publisher.borrow().active.clone();
                 if let Some(status) = runtime.leave_without_pad(&mailbox, status).await? {
