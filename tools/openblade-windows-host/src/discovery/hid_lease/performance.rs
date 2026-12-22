@@ -170,6 +170,30 @@ const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
 pub(crate) use openblade_domain::thermal_observation::ObservedPerformance;
 
+/// What one 0D/82 channel's (mode, fan) bytes name on RZ09-0581, a Custom
+/// mode without its levels: managed `ThermalModeProtocol.TryDecodeQuery` with
+/// the preset manual states.
+fn thermal_state(mode: u8, fan: u8) -> Option<ObservedPerformance> {
+    Some(match (mode, fan) {
+        (0, 0) => ObservedPerformance::BalancedAutomatic,
+        (2, 0) => ObservedPerformance::PerformanceAutomatic,
+        (5, 0) => ObservedPerformance::SilentAutomatic,
+        (5, 1) => ObservedPerformance::SilentManual,
+        (2, 1) => ObservedPerformance::PerformanceManual,
+        (3, 0) => ObservedPerformance::BatterySaverAutomatic,
+        (6, 0) => ObservedPerformance::BatteryBalancedAutomatic,
+        (3, 1) => ObservedPerformance::BatterySaverManual,
+        (6, 1) => ObservedPerformance::BatteryBalancedManual,
+        (0, 1) => ObservedPerformance::FixedMaximum,
+        (7, 0) => ObservedPerformance::HyperBoostObserved,
+        (4, 0 | 1) => ObservedPerformance::Custom {
+            manual: fan == 1,
+            levels: None,
+        },
+        _ => return None,
+    })
+}
+
 // Only a live service owner can supply this evidence. An epoch must change
 // across ownership, power, controller or lifecycle transitions, even if the
 // visible state returns to the same value. Absence of any proof means None.
@@ -751,23 +775,9 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             self.reader.queries.reject_thermal_pair();
             return None;
         }
-        match selectors[0] {
-            (0, 0) => Some(ObservedPerformance::BalancedAutomatic),
-            (2, 0) => Some(ObservedPerformance::PerformanceAutomatic),
-            (5, 0) => Some(ObservedPerformance::SilentAutomatic),
-            (5, 1) => Some(ObservedPerformance::SilentManual),
-            (2, 1) => Some(ObservedPerformance::PerformanceManual),
-            (3, 0) => Some(ObservedPerformance::BatterySaverAutomatic),
-            (6, 0) => Some(ObservedPerformance::BatteryBalancedAutomatic),
-            (3, 1) => Some(ObservedPerformance::BatterySaverManual),
-            (6, 1) => Some(ObservedPerformance::BatteryBalancedManual),
-            (0, 1) => Some(ObservedPerformance::FixedMaximum),
-            (7, 0) => Some(ObservedPerformance::HyperBoostObserved),
-            (4, fan @ (0 | 1)) if levels == LevelRead::Skip => Some(ObservedPerformance::Custom {
-                manual: fan == 1,
-                levels: None,
-            }),
-            (4, fan @ (0 | 1)) => {
+        let (mode, fan) = selectors[0];
+        match thermal_state(mode, fan)? {
+            ObservedPerformance::Custom { manual, .. } if levels != LevelRead::Skip => {
                 // Reserve only after a complete Custom selector pair. A new handle
                 // does not drain firmware replies, so it frees no ID either.
                 let [cpu_id, gpu_id] = match levels {
@@ -793,9 +803,9 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
                 #[cfg(feature = "service-diagnostics-export-v1")]
                 self.reader.queries.check_custom_levels(cpu, gpu);
                 self.checkpoint(authorize, admission, limit).ok()?;
-                ObservedPerformance::rz09_0581_custom(fan == 1, cpu, gpu)
+                ObservedPerformance::rz09_0581_custom(manual, cpu, gpu)
             }
-            _ => None,
+            state => Some(state),
         }
     }
 

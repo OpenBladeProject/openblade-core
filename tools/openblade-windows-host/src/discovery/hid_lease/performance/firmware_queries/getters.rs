@@ -2,6 +2,10 @@
 //! managed `FirmwareQueryDiagnostics.CanRecord` accepts, each with the typed
 //! decoder that stands for managed's payload validator. Setters, the 00/86
 //! layout query and any getter added later are absent until reviewed here.
+//!
+//! The requests, decoders and rejections are those of RZ09-0581, the only
+//! model the Reader admits. Another model needs its own catalog and its own
+//! rules, such as which Custom levels (`exchange`) and adapter powers it admits.
 
 use openblade_protocol::{
     ProtocolValidationFailure, RazerReport,
@@ -15,7 +19,7 @@ use openblade_protocol::{
     mcu_version::McuVersionQuery,
 };
 
-use super::super::{Frame, transactions::sent_request};
+use super::super::{Frame, thermal_state, transactions::sent_request};
 use super::{Ended, FailureKind, Fault, Outcome, Payload, Phase};
 
 /// Validates a reply report as managed's command specification does: whether
@@ -121,16 +125,17 @@ fn fan_rpm(
     FanRpmQuery::new(id, selector).decode(reply).map(|_| true)
 }
 
-/// Managed `ThermalModeProtocol.TryDecodeQuery` with the RZ09-0581 manual
-/// states. The Reader checks this vocabulary only once both channels are
-/// read, so the record checks it on each channel's own reply.
+/// The Reader checks `thermal_state` only once both channels are read and
+/// agree, so the record checks it on each channel's own reply, as managed does.
 fn thermal<const CHANNEL: u8>(
     request: &RazerReport,
     _: u8,
     reply: &[u8],
 ) -> Result<bool, ProtocolValidationFailure> {
     match request.validate_response(reply, Some(4))?.as_slice() {
-        [1, channel, 0 | 2..=6, 0 | 1] | [1, channel, 7, 0] if *channel == CHANNEL => Ok(true),
+        [1, channel, mode, fan] if *channel == CHANNEL && thermal_state(*mode, *fan).is_some() => {
+            Ok(true)
+        }
         _ => Err(ProtocolValidationFailure::PayloadValidator),
     }
 }
