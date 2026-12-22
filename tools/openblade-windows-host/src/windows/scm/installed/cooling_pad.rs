@@ -26,7 +26,9 @@ use std::{
     time::Duration,
 };
 
-use openblade_domain::{fan_curve::Temperatures, low_power_gate::Transition};
+use openblade_domain::{
+    fan_curve::Temperatures, low_power_gate::Transition, profile_set::CoolingPad,
+};
 use tokio::{
     sync::{Mutex, mpsc, watch},
     time::{Instant, MissedTickBehavior, interval, sleep, timeout_at},
@@ -200,15 +202,25 @@ fn temperature_source(gate: Arc<Gate>, requests: mpsc::Sender<Reading>) -> Tempe
     })
 }
 
-/// Managed `ActiveCoolingPadProfile` for the class `power` resolves: None
-/// while the source is not classified.
+/// Managed `ActiveCoolingPadProfile` for the class `power` resolves: the
+/// active application's settings, else that class's, and None while the source
+/// is not classified.
 pub(super) fn profile(layer: &ProfileLayer, power: i32) -> io::Result<Option<PadProfile>> {
     let Some(source) = super::thermal_storage::power_source(power) else {
         return Ok(None);
     };
-    let _ = layer;
-    // The saved profiles hold no cooling pad settings before schema 28.
-    Ok(Some((source, None)))
+    let settings = match layer.at(power)? {
+        Some(resolved) => match &resolved.profile.cooling_pad {
+            Some(CoolingPad::Typed(settings)) => Some((**settings).clone()),
+            // Saved profiles were validated; managed accepts no such document.
+            Some(CoolingPad::NotWellFormed) => {
+                return Err(io::Error::from(io::ErrorKind::InvalidData));
+            }
+            None => None,
+        },
+        None => None,
+    };
+    Ok(Some((source, settings)))
 }
 
 pub(super) struct Pad {

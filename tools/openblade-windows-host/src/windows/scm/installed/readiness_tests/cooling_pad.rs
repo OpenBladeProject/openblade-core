@@ -211,6 +211,51 @@ async fn the_status_carries_the_users_pad_policy() {
     rig.stop().await;
 }
 
+/// The active application's pad settings win over the power profile's, and
+/// an application without its own leaves the power profile's.
+#[tokio::test]
+async fn the_active_profile_names_its_pad_settings() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document("profiles.json");
+    let profiles = &mut document["profiles"];
+    profiles["battery"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    let game = profiles["applicationProfiles"][0].clone();
+    profiles["applicationProfiles"][0]["overrides"] =
+        json!({"battery": {"coolingPad": {"fanMode": 2, "fixedRpm": 1500}}});
+    let mut plain = game;
+    plain["id"] = json!("11111111-2222-3333-4444-666666666666");
+    plain["name"] = json!("Other");
+    plain["executablePath"] = json!(r"C:\Tools\Other.exe");
+    plain["overrides"] = json!({"battery": {"performance": 0}});
+    profiles["applicationProfiles"]
+        .as_array_mut()
+        .unwrap()
+        .push(plain);
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = Rig::new(files);
+    rig.get().await;
+    let policy = request("setThermalControlPolicy", json!({"policy": 0}));
+    assert_eq!(rig.request(policy).await["success"], true);
+    thermal_policy::on_battery(&rig, 3);
+    thermal_policy::observed(&rig, 2).await;
+    for (sequence, path, rpm) in [
+        (1, None, 900),
+        (2, Some(r"C:\Games\Game.exe"), 1500),
+        (3, Some(r"C:\Tools\Other.exe"), 900),
+    ] {
+        let report = json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": sequence, "executablePath": path});
+        rig.request(request("reportApplicationContext", report))
+            .await;
+        rig.get().await;
+        let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+        let (_, settings) = policy.profile.unwrap();
+        assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?}");
+    }
+    rig.stop().await;
+}
+
 /// The pad mirrors the frames the renderer wrote, and nothing once it ended.
 #[tokio::test]
 async fn the_mirror_shows_the_renderers_own_frames() {
