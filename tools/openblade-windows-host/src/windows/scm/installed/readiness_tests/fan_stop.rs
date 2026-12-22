@@ -339,6 +339,7 @@ async fn a_frame_managed_refuses_is_closed_without_a_change() {
         mode(1, json!(2)),
         mode(1, json!(-1)),
         mode(1, json!("stop")),
+        json!({"operation": "setFanStopMode", "version": 92, "requestId": id(1)}),
         settings(1, json!({"endMode": 2})),
         settings(1, json!({"secondsAboveLimit": 0})),
         settings(1, json!({"unknown": 0})),
@@ -675,3 +676,30 @@ async fn a_fenced_startup_refuses_non_fan_cleanup_and_admits_the_fan_handback() 
 
 #[path = "fan_stop_automation.rs"]
 mod automation;
+
+/// The frames of the two modes, shared with the managed codec's test
+/// (`IpcMessageCodecTests.FanStopModeFrames.cs`): the request it writes and
+/// the reply it reads.
+#[tokio::test]
+async fn the_mode_frames_managed_writes_are_answered_in_the_shape_it_reads() {
+    let frames: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/fixtures/fan-stop-mode-frames.json"
+    ))
+    .unwrap();
+    let rig = Rig::new(files_with(&json!({})));
+    rig.get().await;
+    for frame in frames.as_array().unwrap() {
+        let reply = exchange_as(&rig, &frame["request"], USER).await;
+        let (length, body) = reply.split_at(4);
+        assert_eq!(
+            u32::from_le_bytes(length.try_into().unwrap()) as usize,
+            body.len()
+        );
+        assert_eq!(
+            serde_json::from_slice::<Value>(body).unwrap(),
+            frame["reply"]
+        );
+    }
+    no_hardware(&rig);
+    rig.stop().await;
+}
