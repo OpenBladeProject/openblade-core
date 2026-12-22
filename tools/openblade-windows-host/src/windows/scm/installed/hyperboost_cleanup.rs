@@ -254,8 +254,10 @@ impl Permit for ExitPermit {
         // suspend or Stop from here on would leave the row unsettled, with
         // the zones possibly apart, so it waits for this job instead
         // (`CleanupScope::InFlight`). Before it, either ends the exit with
-        // nothing submitted, and the boundary makes its own. Owned Stop's
-        // exit has no boundary behind it and keeps its scope.
+        // nothing submitted, and the boundary makes its own, except a Stop
+        // while the low-power gate is set: `CleanupScope::OwnedStop` is
+        // refused there, so HyperBoost stays on and the Stop reports it.
+        // Owned Stop's exit has no boundary behind it and keeps its scope.
         let scope = self.cleanup.scope();
         if progress.is_intent() && scope.in_flight() != scope {
             self.in_flight.store(true, Ordering::Release);

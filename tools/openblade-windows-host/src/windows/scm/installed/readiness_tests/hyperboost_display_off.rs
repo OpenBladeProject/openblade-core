@@ -86,17 +86,6 @@ fn session(rig: &Rig, change: u32) {
         .store(change == LOCK, Ordering::Release);
     rig.custody.lifecycle.ingress(SESSION_CHANGE, change);
 }
-/// Runs `act` inside the exit, at its `at`th adapter reading from now.
-fn at_power_read(rig: &Rig, at: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
-    let custody = Arc::downgrade(&rig.custody);
-    let mut state = rig.port.state.lock().unwrap();
-    let read = state.power_reads + at;
-    state.on_power = Some(Arc::new(move |reads| {
-        if reads == read {
-            act(&custody.upgrade().unwrap());
-        }
-    }));
-}
 /// Later ticks, each after a notice that would run a waiting reconciliation,
 /// send no thermal frame of the exit's kind and no setter.
 async fn assert_quiet(rig: &Rig, case: &str) {

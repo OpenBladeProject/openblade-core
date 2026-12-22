@@ -343,14 +343,7 @@ impl Files for MemoryFiles {
                 .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
         }
         if name == "thermal-mutation.journal" {
-            let progress = bytes
-                .split(|b| *b == b'\n')
-                .rfind(|line| !line.is_empty())
-                .map(|line| {
-                    serde_json::from_slice::<Value>(line).unwrap()["progress"]
-                        .as_u64()
-                        .unwrap()
-                });
+            let progress = last_progress(bytes);
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
             if progress == Some(1) || progress == Some(60) || progress == Some(80) {
@@ -524,6 +517,13 @@ impl CustodialMemory {
     }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
+/// The progress of the journal's last row.
+fn last_progress(journal: &[u8]) -> Option<u64> {
+    let line = journal
+        .split(|byte| *byte == b'\n')
+        .rfind(|line| !line.is_empty())?;
+    serde_json::from_slice::<Value>(line).unwrap()["progress"].as_u64()
+}
 fn custody_admits(admitted: bool) -> io::Result<()> {
     admitted
         .then_some(())
@@ -553,6 +553,15 @@ impl Files for CustodialMemory {
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
+        let hook = self
+            .custody
+            .before_cleanup_row
+            .lock()
+            .unwrap()
+            .take_if(|(progress, _)| last_progress(bytes) == Some(*progress));
+        if let Some((_, act)) = hook {
+            act(&self.custody);
+        }
         custody_admits(
             name == CUSTODY_JOURNAL
                 && ReadCustody::authorize_cleanup(&*self.custody, scope).is_some(),
@@ -583,8 +592,14 @@ impl Files for CustodialMemory {
         self.files.discard_stage(name)
     }
 }
+/// What a test runs on the custody from inside a job.
+type CustodyHook = dyn Fn(&Custody) + Send + Sync;
 struct Custody {
     me: std::sync::Weak<Custody>,
+    // Runs once, as the first cleanup row of this progress reaches the
+    // custody and before its admission: after the permit's own
+    // authorization of that row (`CustodialMemory::replace_cleanup`).
+    before_cleanup_row: StdMutex<Option<(u64, Arc<CustodyHook>)>>,
     current_sid: StdMutex<String>,
     current_session: AtomicUsize,
     current_console: AtomicBool,
@@ -669,6 +684,7 @@ struct Custody {
 impl Custody {
     fn new(port: &Fixture) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
+            before_cleanup_row: StdMutex::default(),
             journal: StdMutex::new(None),
             journal_failures: StdMutex::default(),
             journal_reads: Default::default(),

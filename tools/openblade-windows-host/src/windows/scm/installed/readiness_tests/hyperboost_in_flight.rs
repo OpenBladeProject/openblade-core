@@ -7,31 +7,27 @@
 use super::*;
 
 /// A hook on the custody of the rig whose exit it runs inside.
-type Act = Arc<dyn Fn(&Custody) + Send + Sync>;
+type Act = Arc<CustodyHook>;
 /// Installs an `Act` at one point of the next exit.
 type Arm = fn(&Rig, Act);
 
-/// Runs `act` as the exit's `nth` setter is sent, after its intent row and
-/// before its acknowledgement.
-fn at_setter(rig: &Rig, nth: usize, act: Act) {
-    let custody = Arc::downgrade(&rig.custody);
-    let mut state = rig.port.state.lock().unwrap();
-    let setter = state.writes + nth;
-    state.before_write = Some(Arc::new(move |number| {
-        if number == setter {
-            act(&custody.upgrade().unwrap());
-        }
-    }));
-}
 /// Where a boundary reaches the exit once its first setter is admitted, in
-/// order: as setter 1 is sent, at setter 2's own adapter reading, and as
-/// setter 2 is sent, before the exit's readback.
-const IN_FLIGHT: [(&str, Arm); 3] = [
-    ("setter 1", |rig, act| at_setter(rig, 1, act)),
+/// order: between that admission and the setter's intent row, as setter 1 is
+/// sent, at setter 2's own adapter reading, and as setter 2 is sent, before
+/// the exit's readback.
+const IN_FLIGHT: [(&str, Arm); 4] = [
+    ("before setter 1's intent row", |rig, act| {
+        *rig.custody.before_cleanup_row.lock().unwrap() = Some((1, act));
+    }),
+    ("setter 1", |rig, act| {
+        at_setter(rig, 1, move |custody| act(custody));
+    }),
     ("between the setters", |rig, act| {
         at_power_read(rig, 3, move |custody| act(custody));
     }),
-    ("setter 2", |rig, act| at_setter(rig, 2, act)),
+    ("setter 2", |rig, act| {
+        at_setter(rig, 2, move |custody| act(custody));
+    }),
 ];
 fn clear_hooks(rig: &Rig) {
     let mut state = rig.port.state.lock().unwrap();
@@ -212,6 +208,41 @@ async fn an_exit_that_outlasts_its_share_of_the_drain_ends_there() {
     assert_eq!(writes(&rig), before + 1);
     assert_eq!(rows_after(&rig, rows), EXIT_ROWS[..2]);
     assert!(pending(&rig) && owns(&rig));
+}
+
+/// The exit's own deadline still ends it in flight: once the first setter's
+/// acknowledgement row lands past it, the second setter is not sent, and the
+/// first one's row stays unsettled.
+#[tokio::test]
+async fn an_exit_in_flight_ends_at_its_own_deadline() {
+    let rig = overtaken_rig().await;
+    let (rows, before) = (journal(&rig).len(), writes(&rig));
+    let paced = rig.files.paced_replace.clone();
+    at_setter(&rig, 1, move |_| {
+        // On the job's own paused clock.
+        let late = crate::service_frame::RECONCILE_BUDGET + Duration::from_millis(1);
+        *paced.lock().unwrap() = Some(("thermal-mutation.journal", late));
+    });
+    display(&rig, 0);
+    lighting_tick(&rig).await;
+    assert_eq!(writes(&rig), before + 1);
+    assert_eq!(rows_after(&rig, rows), EXIT_ROWS[..3]);
+    assert!(pending(&rig) && owns(&rig));
+}
+
+/// An exit in flight outlives a suspend for the suspend window, 1.5 s from
+/// its notice.
+#[test]
+fn an_exit_in_flight_has_the_suspend_window_from_the_notice() {
+    use crate::loaded_origin::lifetime::{Lifecycle, qpc};
+    let lifecycle = Lifecycle::default();
+    let generation = lifecycle.low_power().unwrap().generation;
+    let fence = || CleanupScope::InFlight { generation }.fence(&lifecycle);
+    lifecycle.ingress(POWER, SUSPEND);
+    qpc::advance(Duration::from_millis(1499));
+    assert!(fence().is_some());
+    qpc::advance(Duration::from_millis(1));
+    assert_eq!(fence(), None);
 }
 
 /// Only the notice is waited out. Everything else in the admission still

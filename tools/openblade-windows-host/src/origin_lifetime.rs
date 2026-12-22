@@ -521,8 +521,9 @@ pub(crate) fn power_kind(ac_line_status: u8) -> Option<u8> {
 /// gate supplier stamps with, so their signals order against each other.
 /// Tests use a strictly increasing counter at 10 MHz: back-to-back test
 /// notices never share a timestamp, and none reaches the two-second
-/// new-resume window unless it passes its own timestamps to `record`.
-mod qpc {
+/// new-resume window unless it passes its own timestamps to `record` or
+/// advances its own thread's clock (`advance`).
+pub(crate) mod qpc {
     use std::num::NonZeroU64;
     #[cfg(not(test))]
     #[allow(unsafe_code)]
@@ -550,7 +551,20 @@ mod qpc {
     #[cfg(test)]
     pub(super) fn now() -> i64 {
         static NEXT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 + ADVANCED.get()
+    }
+    #[cfg(test)]
+    thread_local!(static ADVANCED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) });
+    /// Moves the clock the calling test thread reads.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn advance(by: std::time::Duration) {
+        let ticks = by.as_nanos() * u128::from(frequency().get()) / 1_000_000_000;
+        ADVANCED.set(ADVANCED.get() + i64::try_from(ticks).unwrap());
     }
     #[cfg(test)]
     pub(super) const fn frequency() -> NonZeroU64 {

@@ -903,7 +903,10 @@ Native differs from managed here in these ways:
     exit keeps its admission across the low-power gate
     (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
     One that arrives earlier ends the exit with nothing submitted, and the
-    boundary makes its own.
+    boundary makes its own. The exception is a Stop while the low-power gate
+    is set, such as one inside a suspend's own exit. The Stop's cleanup scope
+    is not admitted then, so HyperBoost stays on, the ownership stays in the
+    journal and the Stop reports it.
     - The same job goes on (`CleanupScope::InFlight`), because only it knows
       which setters it has not sent. It sends each setter once, right after
       that setter's own intent row, and then reads back. A second job would
@@ -927,10 +930,13 @@ Native differs from managed here in these ways:
     in this process and after a restart, every thermal write is refused, an
     explicit HyperBoost off included, and the keyboard's Driver mode is not
     released at a suspend or Stop. The Stop fails with "Fan submission remains
-    unresolved at Stop."
+    unresolved at Stop.", or after lost origin trust with "Unexpected origin
+    loss cannot authorize owned fan cleanup."
   - An explicit exit and the battery boundary's exit run under the console
-    user's ordinary admission, on another path. A suspend or Stop between
-    their setters still ends them, with the same consequences.
+    user's ordinary admission, on another path, which pins the lifecycle
+    epoch. A suspend, a Stop, a lock or any other session change, or a
+    power-status notice between their setters still ends them, with the same
+    consequences.
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an

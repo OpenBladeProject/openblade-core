@@ -50,6 +50,33 @@ fn thermal_sent(rig: &Rig, from: usize) -> usize {
         .filter(|(class, ..)| !matches!(*class, 0 | LIGHTING))
         .count()
 }
+/// Runs `act` inside the exit, at its `at`th adapter reading from now.
+fn at_power_read(rig: &Rig, at: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
+    let custody = Arc::downgrade(&rig.custody);
+    let mut state = rig.port.state.lock().unwrap();
+    let read = state.power_reads + at;
+    state.on_power = Some(Arc::new(move |reads| {
+        if reads == read {
+            act(&custody.upgrade().unwrap());
+        }
+    }));
+}
+/// Runs `act` as the exit's `nth` setter is sent, after its intent row and
+/// before its acknowledgement.
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-policy-v1"
+))]
+fn at_setter(rig: &Rig, nth: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
+    let custody = Arc::downgrade(&rig.custody);
+    let mut state = rig.port.state.lock().unwrap();
+    let setter = state.writes + nth;
+    state.before_write = Some(Arc::new(move |number| {
+        if number == setter {
+            act(&custody.upgrade().unwrap());
+        }
+    }));
+}
 /// What a Stop that exited nothing left: no setter, no row, HyperBoost on
 /// and still owned.
 fn assert_left_owned(rig: &Rig, writes_before: usize, rows_before: usize) {
@@ -390,17 +417,9 @@ async fn a_cleanup_admission_lost_inside_the_exit_stops_before_the_next_setter()
     for (at, expected, submitted) in cases {
         let rig = owned_with_cleanup().await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
-        let custody = Arc::downgrade(&rig.custody);
-        {
-            let mut state = rig.port.state.lock().unwrap();
-            let read = state.power_reads + at;
-            state.on_power = Some(Arc::new(move |reads| {
-                if reads == read {
-                    let custody = custody.upgrade().unwrap();
-                    custody.controller.store(true, Ordering::Release);
-                }
-            }));
-        }
+        at_power_read(&rig, at, |custody| {
+            custody.controller.store(true, Ordering::Release);
+        });
         let error = stop(&rig).await.unwrap_err().to_string();
         assert!(error.contains(NOT_EXITED), "{at}: {error}");
         assert_eq!(error.contains("unresolved"), submitted > 0, "{at}: {error}");
@@ -796,44 +815,82 @@ mod beside_the_keyboard {
         assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
     }
 
-    /// A suspend's own exit that Stop overtakes finishes too: SCM STOP drops
-    /// the preparation while the exit's first or second setter is in flight,
-    /// and the drain waits for the job, which the revoked origin's owned-Stop
-    /// trust still admits. Each setter is sent once and the Stop succeeds.
-    /// The keyboard was released before the exit began.
+    /// Stops the origin the custody reads (`owned_for_stop`).
+    fn stop_origin(custody: &Custody) {
+        let origin = custody.origin_for_fan.lock().unwrap();
+        origin.as_ref().unwrap().stop();
+    }
+    /// `owned_with_keyboard`, whose custody reads the origin's lifetime as
+    /// `ReadLease` does.
+    async fn owned_for_stop() -> Rig {
+        let rig = owned_with_keyboard().await;
+        *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+        rig
+    }
+
+    /// A suspend's own exit that Stop overtakes finishes too, on the
+    /// revoked origin's owned-Stop trust: as setter 1 is sent, at setter 2's
+    /// own adapter reading, and as setter 2 is sent. Each setter is sent once
+    /// and the Stop succeeds. The keyboard was released before the exit
+    /// began. The Stop that also drops the exit's caller is the same path for
+    /// both scopes (`a_stop_that_drops_the_tick_still_waits_for_the_exit`).
     #[tokio::test]
     async fn a_stop_waits_for_a_suspend_exit_in_flight() {
-        for nth in [1, 2] {
-            let rig = owned_with_keyboard().await;
-            *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+        let points: [(&str, Arrange); 3] = [
+            ("setter 1", |rig| at_setter(rig, 1, stop_origin)),
+            ("between the setters", |rig| {
+                at_power_read(rig, 3, stop_origin);
+            }),
+            ("setter 2", |rig| at_setter(rig, 2, stop_origin)),
+        ];
+        for (point, arrange) in points {
+            let rig = owned_for_stop().await;
             let (rows, from) = (journal(&rig).len(), sent(&rig));
-            let release = Arc::new(AtomicBool::new(false));
-            let holding = {
-                let mut state = rig.port.state.lock().unwrap();
-                state.held_write = Some((state.writes + nth, release.clone()));
-                state.holding.clone()
-            };
+            arrange(&rig);
             suspend(&rig);
-            tokio::select! {
-                biased;
-                () = keyboard_tick(&rig) => panic!("the exit finished before its held setter"),
-                () = holding.notified() => {}
-            }
-            assert_eq!(keyboard(&rig), NORMAL, "{nth}");
-            rig.origin.stop();
-            let (drained, ()) = tokio::join!(rig.drain(), async {
-                tokio::time::sleep(Duration::from_millis(250)).await;
-                release.store(true, Ordering::Release);
-            });
-            drained.unwrap();
-            assert_eq!(mode_setters(&rig, from), BALANCED_PAIR.map(|p| p.to_vec()));
+            keyboard_tick(&rig).await;
+            assert!(rig.origin.verify().is_err(), "{point}");
+            assert_eq!(keyboard(&rig), NORMAL, "{point}");
+            rig.drain().await.unwrap();
+            assert_eq!(
+                mode_setters(&rig, from),
+                BALANCED_PAIR.map(|p| p.to_vec()),
+                "{point}"
+            );
             assert_eq!(
                 rows_after(&rig, rows),
                 [0, 1, 2, 3, 4, 5].map(|progress| (BALANCED, progress)),
-                "{nth}"
+                "{point}"
             );
-            assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2], "{nth}");
-            assert!(!owns(&rig) && !pending(&rig), "{nth}");
+            assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2], "{point}");
+            assert!(!owns(&rig) && !pending(&rig), "{point}");
+        }
+    }
+
+    /// A Stop that overtakes a suspend's exit before its first setter's
+    /// intent ends it with nothing submitted, and cannot make its own: the
+    /// low-power gate refuses `CleanupScope::OwnedStop`. HyperBoost stays on
+    /// and owned, and the Stop reports it.
+    #[tokio::test]
+    async fn a_stop_before_a_suspend_exits_first_setter_leaves_hyperboost_on() {
+        let points: [(usize, &[(i64, u64)]); 2] = [(1, &[]), (2, &[(BALANCED, 0), (BALANCED, 6)])];
+        for (at, expected) in points {
+            let rig = owned_for_stop().await;
+            let (rows, before) = (journal(&rig).len(), writes(&rig));
+            at_power_read(&rig, at, stop_origin);
+            suspend(&rig);
+            keyboard_tick(&rig).await;
+            assert!(rig.origin.verify().is_err(), "{at}");
+            let error = rig.drain().await.unwrap_err().to_string();
+            assert!(
+                error.contains(NOT_EXITED) && !error.contains("unresolved"),
+                "{at}: {error}"
+            );
+            assert_eq!(writes(&rig), before, "{at}");
+            assert_eq!(rows_after(&rig, rows), expected, "{at}");
+            assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{at}");
+            assert!(owns(&rig) && !pending(&rig), "{at}");
+            assert_eq!(keyboard(&rig), NORMAL, "{at}");
         }
     }
 
