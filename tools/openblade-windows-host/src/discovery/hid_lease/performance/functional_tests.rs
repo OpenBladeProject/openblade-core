@@ -1,3 +1,5 @@
+mod managed_replay;
+
 use super::{functional::*, *};
 use crate::discovery::{
     DiscoverySource, HostObservation, Interface, Platform, RegistrySource, RegistryText, ScanState,
@@ -26,6 +28,8 @@ enum Answer {
     Profile(u8),
     /// The first channel's selector to both getters.
     WrongChannel,
+    /// Channel byte 0 to both getters.
+    Zero,
     /// A correlated reply with this status.
     Status(u8),
     /// A coherent reply that Windows returns under this report ID and length.
@@ -416,6 +420,7 @@ impl Port for CollectionPort {
             Answer::Selectors(mode, fan) => good([profile, channel, mode, fan]),
             Answer::Profile(other) => good([other, channel, 0, 0]),
             Answer::WrongChannel => good([profile, 1, 0, 0]),
+            Answer::Zero => good([profile, 0, 0, 0]),
             Answer::Status(status) => reply(&request, status, &[profile, channel, 0, 0]),
             Answer::Length(length) => reply(&request, 2, &[profile, channel, 0, 0, 0][..length]),
             Answer::Framed(prefix, length) => {
