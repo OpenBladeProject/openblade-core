@@ -59,7 +59,9 @@ submitted, whether:
   lease (`CoolingPadControllerLease`).
 
 A write that may have reached the pad without confirmation pauses all pad
-writes until an explicit read succeeds. It is never sent again.
+writes until an explicit read succeeds. It is never sent again. A panic in an
+operation counts as such a write: control ends, nothing more is sent, the
+status asks for a read, and the thread serves the next request.
 
 ## Requests
 
@@ -106,8 +108,19 @@ and within the time the suspend or Stop has left. It is admitted for that exact
 suspend, or for a Stop that still owns its cleanup, and needs the console user
 and the power kind as every write does.
 
+The 2 s also pay for the operation in progress, which is not canceled: the
+restoration runs after it on the same thread. The handback before another
+user's activation has the same budget, and that activation waits for the pad no
+longer than it.
+
 If the restoration is refused, fails or runs out of time, the ownership record
-stays. The next start of control reads the pad and settles it.
+stays. How much was written decides what comes next:
+
+- A budget that ends before the restoration starts leaves the pad as it was, and
+  nothing is written.
+- A budget that ends between a set and its get ends the exchange there, as in
+  the managed Service. The session is not used again, the pad's state is
+  uncertain, and writes pause. The next start reads the pad before it writes.
 
 ## HyperBoost
 
@@ -121,8 +134,11 @@ itself and sends it nothing.
 | Managed | Native |
 | --- | --- |
 | Schedules with the wall clock and measures with a monotonic one | One monotonic clock, so a clock change moves no retry |
-| State files accept member names in any case and enums as strings | Only the form managed writes. Another form is refused and stays on disk |
-| A cancellation can end an exchange between its set and its get | It is seen after the exchange, so a submitted set always gets its reply read |
+| State files accept member names in any case and numbers written as strings | Only the form managed writes. Another form is refused and stays on disk |
+| A refused state directory or file ends a profile switch as a failure | It is an I/O fault, so the switch is tried again. Neither writes to the pad |
+| Every canceled or timed-out write is uncertain | A write canceled before its set, on a healthy session, is not: the pad never had it |
+| Without an exact collection the pad is absent, unless an input-only sibling was seen | Any path with the pad's IDs and no exact collection makes the observation fail. Only such paths are opened |
+| The Service holds the machine-wide pad lease from its first open until it ends | The lease is held while a session, or a request Windows has not finished, exists. Another OpenBlade process may take the pad between sessions, never during one |
 | Activates the pad's user on a request | Activates the console user from the loop, and on a pad request. The profile and the outside-change choice apply once the user's store has been read for the status, which the startup reconciliation or the first request does |
 | Hands the pad back after the laptop's cleanup | Hands it back beside that cleanup |
 | Stop cancels the operation in progress | Stop closes the admission of its next write and queues the restoration behind it |
