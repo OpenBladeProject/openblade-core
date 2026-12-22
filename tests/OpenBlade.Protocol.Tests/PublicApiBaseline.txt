@@ -287,6 +287,25 @@ type sealed class OpenBlade.Protocol.CoolingPadOperationException
   ctor (System.String message, System.Boolean submissionUnknown)
   method System.Boolean get_SubmissionUnknown()
   property System.Boolean SubmissionUnknown { get; }
+type struct OpenBlade.Protocol.DisplayModeReadout
+  interface System.IEquatable<OpenBlade.Protocol.DisplayModeReadout>
+  ctor (OpenBlade.Contracts.GpuModeReadout GpuMode, OpenBlade.Contracts.NativePanelModeReadout NativePanelMode, System.Boolean Complete)
+  method OpenBlade.Contracts.GpuModeReadout get_GpuMode()
+  method OpenBlade.Contracts.NativePanelModeReadout get_NativePanelMode()
+  method System.Boolean get_Complete()
+  method System.Void Deconstruct(out OpenBlade.Contracts.GpuModeReadout GpuMode, out OpenBlade.Contracts.NativePanelModeReadout NativePanelMode, out System.Boolean Complete)
+  method System.Void set_Complete(System.Boolean value)
+  method System.Void set_GpuMode(OpenBlade.Contracts.GpuModeReadout value)
+  method System.Void set_NativePanelMode(OpenBlade.Contracts.NativePanelModeReadout value)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method static System.Boolean op_Equality(OpenBlade.Protocol.DisplayModeReadout left, OpenBlade.Protocol.DisplayModeReadout right)
+  method static System.Boolean op_Inequality(OpenBlade.Protocol.DisplayModeReadout left, OpenBlade.Protocol.DisplayModeReadout right)
+  method virtual System.Boolean Equals(OpenBlade.Protocol.DisplayModeReadout other)
+  property OpenBlade.Contracts.GpuModeReadout GpuMode { get; init; }
+  property OpenBlade.Contracts.NativePanelModeReadout NativePanelMode { get; init; }
+  property System.Boolean Complete { get; init; }
 type enum OpenBlade.Protocol.DriverModeRestoreOutcome
   field System.Int32 value__
   field const OpenBlade.Protocol.DriverModeRestoreOutcome Failed = 4
@@ -504,6 +523,7 @@ type interface OpenBlade.Protocol.IBladeDevice
   method virtual System.Threading.Tasks.Task<OpenBlade.Contracts.ConfirmedDeviceState> ReadPerformanceFanStateAsync(System.Threading.CancellationToken cancellationToken)
   method virtual System.Threading.Tasks.Task<OpenBlade.Contracts.LightingRendererOwnershipState> ReadLightingRendererOwnershipAsync(System.Threading.CancellationToken cancellationToken)
   method virtual System.Threading.Tasks.Task<OpenBlade.Contracts.Rz090581CapabilityDiagnostics> ReadRz090581CapabilityDiagnosticsAsync(System.Threading.CancellationToken cancellationToken)
+  method virtual System.Threading.Tasks.Task<OpenBlade.Protocol.DisplayModeReadout> ReadDisplayModesAsync(System.Func<System.Boolean> mayContinue, System.Threading.CancellationToken cancellationToken)
   method virtual System.Threading.Tasks.Task<System.Nullable<OpenBlade.Contracts.FunctionKeyPrimaryMode>> ReadFunctionKeyPrimaryAsync(System.Threading.CancellationToken cancellationToken)
   method virtual System.Threading.Tasks.Task<System.Nullable<System.Boolean>> MaintainDriverModeAsync(System.Threading.CancellationToken cancellationToken)
   method virtual System.Threading.Tasks.Task<System.Nullable<System.Boolean>> ReadDriverModeAsync(System.Threading.CancellationToken cancellationToken)

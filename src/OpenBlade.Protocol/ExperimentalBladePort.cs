@@ -159,10 +159,11 @@ internal sealed partial class ExperimentalBladePort(
     internal void SetAdditionalWriteAdmission(Func<bool> admission) => additionalWriteAdmission = admission;
 
     public DeviceCapabilities Capabilities => WithKeyboardLayoutMetadata(
-        WithLocalDimmingAdmission(WithConfirmedExperimentalFanRange(
+        WithNativePanelModeAdmission(WithLocalDimmingAdmission(WithConfirmedExperimentalFanRange(
             WithStartupReadAdmission(CreateCapabilities(model, policy.WritesAllowed, HyperBoostSkuAdmission),
                 startupAnimationState),
             model, policy.ConfirmedFanRanges), model, policy.WritesAllowed, policy.MiniLedPanel),
+            model, policy.MiniLedPanel),
         blade18KeyboardLayoutId, blade14KeyboardEdition);
 
     internal static DeviceCapabilities WithKeyboardLayoutMetadata(
@@ -277,6 +278,8 @@ internal sealed partial class ExperimentalBladePort(
             // SetGPUValue on Gaming mode; no reviewed OpenBlade path writes them.
             FirmwareGamingGpuOverclockAccess = SupportsObservedFirmwareGamingGpuOverclock(model)
                 ? DeviceFeatureAccess.ObservedOnly : null,
+            GpuModeAccess = DisplayModeProtocol.Find(model.ProductId) is not null
+                ? DeviceFeatureAccess.ReadOnly : null,
             // Series 11 Synapse couples the 0x08 bit to Windows HDR, so it stays observed only.
             LocalDimming = model.ProductId == 0x02C5
                 ? new LocalDimmingCapabilities(DeviceFeatureAccess.ObservedOnly, SupportsClear: false)

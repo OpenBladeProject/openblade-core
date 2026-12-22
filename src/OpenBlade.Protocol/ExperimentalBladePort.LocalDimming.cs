@@ -40,11 +40,11 @@ internal sealed partial class ExperimentalBladePort
         && policy.MiniLedPanel == true
         && !policy.LocalDimmingReadUnavailable;
 
-    // Optional panel metadata, read once per exact device (factory) rather than
-    // on every port open. A successful reading is kept; a failed read is
-    // remembered and leaves an unread panel unknown, so the control is not
-    // offered, and it never replaces an earlier confirmed reading. It never
-    // guesses mini-LED. Every Clear still reads the panel afresh.
+    // Optional panel metadata. A port open asks at most once per exact device
+    // (factory): it keeps a successful reading and remembers a failed one, which
+    // leaves the control unoffered and never replaces a confirmed reading. On
+    // RZ09-0510 the bounded display mode read may still ask again and confirm the
+    // panel. Nothing guesses mini-LED, and every Clear reads the panel afresh.
     internal async Task InitializeLocalDimmingPanelAsync(CancellationToken cancellationToken)
     {
         if (!SupportsLocalDimmingClear(model) || policy.MiniLedPanelResolved)

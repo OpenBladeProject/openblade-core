@@ -23,6 +23,14 @@ public sealed class ExperimentalEvidenceCatalogTests
                     Assert.Equal("SynapseSourceBackedWithoutPhysicalValidation", feature.Basis);
                     Assert.Equal(OrdinaryThermalPowerAdmission.EvidenceSource, Assert.Single(feature.Sources));
                 }
+                else if (feature.Feature is "GpuModeReadout" or "NativePanelModeReadout" or "NativePanelModeReadoutOnMiniLedPanels")
+                {
+                    Assert.Equal("SynapseSourceBackedReadOnlyWithoutPhysicalValidation", feature.Basis);
+                    Assert.Equal("evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json", feature.Sources[^1]);
+                    Assert.True(feature.Sources.Count >= 5);
+                    Assert.All(feature.Sources.SkipLast(1), source => Assert.Matches(
+                        $"^https://apps\\.razer\\.com/synapse/products/{model.ProductId}/.+;SHA256=[0-9A-F]{{64}}$", source));
+                }
                 else if (feature.Feature == "FanStopAndGuardianAuto")
                 {
                     Assert.Equal("FirmwareSourceBackedWithoutPhysicalValidation", feature.Basis);

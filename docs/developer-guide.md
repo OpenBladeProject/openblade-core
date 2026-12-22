@@ -398,7 +398,7 @@ Current admissions:
   `Mini_LED_Supported`. OpenBlade reads `0D/8F` once per device to decide whether
   to offer Clear and keeps a successful reading; a failed read is remembered and
   leaves the control unoffered, and a later failure never withdraws an earlier
-  confirmed reading. Every Clear reads `0D/8F` again. A reply with a bit outside
+  confirmed reading. On RZ09-0510 the display mode read below may ask again. Every Clear reads `0D/8F` again. A reply with a bit outside
   the reviewed `0x07` mask is rejected. The Clear then reads `07/8F` through the
   shared decoder, writes `current & 0x04` once and requires an exact readback.
   A possible submission without that readback pauses experimental writes with a
@@ -420,6 +420,36 @@ Current admissions:
 
 Source pins are in
 [the observed-feature review](../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json).
+
+### GPU mode and native panel mode
+
+`DisplayModeProtocol` holds the exact-model table for these read-only queries,
+and the port refuses any query the table doesn't list for the model:
+
+| Query | Models | Purpose |
+| --- | --- | --- |
+| `0D/89` | All nine | GPU mode |
+| `0D/8A` | RZ09-0330, RZ09-0421, RZ09-0423, RZ09-0427, RZ09-0529 | Whether to name NVIDIA Control Panel. Synapse uses fixed values on the other four. |
+| `0D/8F` | RZ09-0484, RZ09-0510 | Bit `0x02` (mini-LED) admits the panel mode. A confirmed reading is kept, and RZ09-0510 shares it with local dimming. |
+| `0D/8E` | RZ09-0484 and RZ09-0510 with that bit, RZ09-0529 | Native panel mode |
+
+The service reads them at the end of an observation, once per verified device and
+once after resume. An unexpected reply makes that value unknown. After a failed
+or incomplete read, values it didn't read stay as they were while the service
+tries again, up to three attempts in separate observations. If the
+last attempt is still incomplete, every value it didn't read becomes unknown.
+None of this pauses writes.
+
+Each attempt is canceled after two seconds, including its device lock, session
+open and current exchange. A change waiting for the device is therefore held up
+by at most two seconds plus the time Windows takes to finish the canceled
+request. No new query starts once low power or shutdown begins, and that
+interrupted read doesn't count as an attempt.
+
+The setters `0D/09` and `0D/0E` are known but have no code path. Before adding one,
+answer the open questions in
+[the source review](../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json),
+above all how to recover when the display stays dark.
 
 ### RZ09-0581 lighting cadence result
 

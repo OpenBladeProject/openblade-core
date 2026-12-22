@@ -1831,7 +1831,8 @@ public partial class App
         }
         if (state is not ("read-failure" or "controller-blocked" or "battery" or "unsupported"
             or "direct-manual" or "battery-drift" or "keyboard" or "labs-lighting"
-            or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"))
+            or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"
+            or "display-modes" or "display-modes-gpu-only" or "display-modes-unknown"))
         {
             throw new InvalidOperationException("Unknown control availability snapshot state.");
         }
@@ -1845,6 +1846,8 @@ public partial class App
         bool directManual = state == "direct-manual";
         bool driftedBattery = state == "battery-drift";
         bool fullPower = directManual || driftedBattery || keyboard;
+        bool displayModes = state.StartsWith("display-modes", StringComparison.Ordinal);
+        bool displayModesKnown = displayModes && state != "display-modes-unknown";
         bool unsupported = state == "unsupported";
         bool controllerBlocked = state == "controller-blocked";
         bool blocked = state == "read-failure" || controllerBlocked || unsupported;
@@ -1891,6 +1894,9 @@ public partial class App
                         ? new HashSet<int> { 70, 80 }
                         : directManual ? new HashSet<int> { 80 } : new HashSet<int>(),
                     SupportsBatteryProtectionOff = driftedBattery,
+                    GpuModeAccess = displayModes ? DeviceFeatureAccess.ReadOnly : null,
+                    NativePanelModeAccess = displayModes && state != "display-modes-gpu-only"
+                        ? DeviceFeatureAccess.ReadOnly : null,
                 },
             blocked ? null : new ConfirmedDeviceState(
                 fullPower ? PerformancePreset.Balanced : PerformancePreset.BatterySaver,
@@ -1918,6 +1924,12 @@ public partial class App
                 ? FunctionKeyPrimaryMode.FunctionKeys : null,
             GamingModeEnabled = keyboard && (!oneShot || oneShotConfirmed) ? false : null,
             KeyboardDriverModeActive = keyboard && !hostFunctionRow ? true : null,
+            GpuMode = !displayModesKnown ? null
+                : state == "display-modes-gpu-only"
+                    ? new GpuModeReadout(FirmwareGpuMode.DedicatedGpuOnly, ChangesInNvidiaControlPanel: false)
+                    : new GpuModeReadout(FirmwareGpuMode.AdvancedOptimus, ChangesInNvidiaControlPanel: true),
+            NativePanelMode = displayModesKnown && state != "display-modes-gpu-only"
+                ? new NativePanelModeReadout(3840, 2400, 120) : null,
         };
         System.Reflection.MethodInfo applyStatus = typeof(MainViewModel).GetMethod(
             "ApplyStatus",

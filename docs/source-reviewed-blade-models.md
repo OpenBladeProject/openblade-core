@@ -6,6 +6,8 @@ The later [performance and fan review](source-reviewed-thermal-967.md) expands m
 
 The later [lighting review](source-reviewed-lighting.md) adds bounded lighting controls to these profiles. Lighting exclusions below describe the original admission.
 
+The later [GPU mode and panel mode review](experimental-blade-support.md#gpu-mode-and-panel-mode) adds read-only GPU mode on eight of these profiles and read-only panel mode on RZ09-0510 and RZ09-0529.
+
 OpenBlade officially supports the additional exact-model profiles below using reviewed
 Synapse definitions. Physical validation is a separate evidence status and remains
 pending for these implementations. Source review does not establish measured fan

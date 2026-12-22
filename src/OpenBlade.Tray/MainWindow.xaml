@@ -4651,6 +4651,75 @@
                                 </Grid>
                             </Border>
                         </Border>
+                        <Border x:Name="DisplayModesCard"
+                                Style="{StaticResource SettingsGroupStyle}"
+                                Margin="0,10,0,0"
+                                Visibility="{x:Bind ViewModel.ShowDisplayModes, Mode=OneWay}">
+                            <StackPanel>
+                                <Border x:Name="GpuModeRow"
+                                        Style="{StaticResource SettingsLastRowStyle}"
+                                        Visibility="{x:Bind ViewModel.ShowGpuMode, Mode=OneWay}">
+                                    <Grid ColumnSpacing="20">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock Text="{CustomResource MainWindow_DisplayGpuModeTitle.Text}"
+                                                       Style="{StaticResource CardTitleStyle}"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="{x:Bind ViewModel.GpuModeDescription, Mode=OneWay}"
+                                                       Style="{StaticResource SecondaryTextStyle}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="GpuModeValue"
+                                                   Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind ViewModel.GpuModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.HasGpuModeReading, Mode=OneWay}"
+                                                   Style="{StaticResource AppDataTextStyle}" />
+                                        <TextBlock x:Name="GpuModeUnknownValue"
+                                                   Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind ViewModel.GpuModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.IsGpuModeUnknown, Mode=OneWay}"
+                                                   Style="{StaticResource SecondaryTextStyle}" />
+                                    </Grid>
+                                </Border>
+                                <Border x:Name="PanelModeRow"
+                                        Style="{StaticResource SettingsLastNeutralSubcardStyle}"
+                                        Visibility="{x:Bind ViewModel.ShowNativePanelMode, Mode=OneWay}">
+                                    <Grid ColumnSpacing="20">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="*" />
+                                            <ColumnDefinition Width="Auto" />
+                                        </Grid.ColumnDefinitions>
+                                        <StackPanel Spacing="3"
+                                                    VerticalAlignment="Center">
+                                            <TextBlock Text="{CustomResource MainWindow_DisplayPanelModeTitle.Text}"
+                                                       Style="{StaticResource CardTitleStyle}"
+                                                       TextWrapping="Wrap" />
+                                            <TextBlock Text="{x:Bind ViewModel.NativePanelModeDescription, Mode=OneWay}"
+                                                       Style="{StaticResource SecondaryTextStyle}"
+                                                       TextWrapping="Wrap" />
+                                        </StackPanel>
+                                        <TextBlock x:Name="PanelModeValue"
+                                                   Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind ViewModel.NativePanelModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.HasNativePanelModeReading, Mode=OneWay}"
+                                                   Style="{StaticResource AppDataTextStyle}" />
+                                        <TextBlock x:Name="PanelModeUnknownValue"
+                                                   Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind ViewModel.NativePanelModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.IsNativePanelModeUnknown, Mode=OneWay}"
+                                                   Style="{StaticResource SecondaryTextStyle}" />
+                                    </Grid>
+                                </Border>
+                            </StackPanel>
+                        </Border>
                     </StackPanel>
                 </ScrollViewer>
 

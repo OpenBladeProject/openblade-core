@@ -3172,4 +3172,10 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
     <value>Active power profile</value>
   </data>
+  <data name="MainWindow_DisplayGpuModeTitle.Text" xml:space="preserve">
+    <value>GPU mode</value>
+  </data>
+  <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
+    <value>Panel mode</value>
+  </data>
 </root>

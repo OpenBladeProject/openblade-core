@@ -308,6 +308,27 @@ newer profiles accept an optional returned-state byte. Independent requested-sta
 readback remains required. This software tolerance does not establish firmware
 latency on every model.
 
+## GPU mode and panel mode
+
+The Display page shows these settings as the laptop reports them. The value can
+differ from the mode in use, for example before a restart.
+
+| Setting | Laptops | Values |
+| --- | --- | --- |
+| GPU mode | `RZ09-0330`, `RZ09-0421`, `RZ09-0423`, `RZ09-0427`, `RZ09-0484`, `RZ09-0508`, `RZ09-0509`, `RZ09-0510`, `RZ09-0529` | NVIDIA Optimus, Dedicated GPU only or Advanced Optimus |
+| Panel mode | `RZ09-0484` and `RZ09-0510` when the laptop reports a mini-LED display | 3840 × 2400 at 120 Hz or 1920 × 1200 at 240 Hz |
+| Panel mode | `RZ09-0529` | 3840 × 2400 at 240 Hz or 1920 × 1200 at 440 Hz |
+
+OpenBlade reads each value once when it connects to the laptop and again after
+sleep. **Unknown** means the laptop didn't return a value OpenBlade recognizes;
+other controls keep working. The page names NVIDIA Control Panel when Synapse
+sends owners of that laptop there to change the mode.
+
+OpenBlade can't change either setting. Synapse's commands are known, but how to
+recover if the display stays dark after a change is not. See the
+[source review](../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json)
+for the pinned Synapse files and open questions. Physical validation is pending.
+
 ## Synapse features shown without controls
 
 OpenBlade reports these Synapse features in diagnostics. Synapse changes them

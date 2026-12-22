@@ -3140,4 +3140,10 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
     <value>Активный профиль питания</value>
   </data>
+  <data name="MainWindow_DisplayGpuModeTitle.Text" xml:space="preserve">
+    <value>Режим GPU</value>
+  </data>
+  <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
+    <value>Режим экрана</value>
+  </data>
 </root>

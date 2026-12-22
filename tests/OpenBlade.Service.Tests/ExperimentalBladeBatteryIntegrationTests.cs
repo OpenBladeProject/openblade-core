@@ -591,6 +591,10 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         private byte[] request = [];
         internal byte Raw { get; set; }
         internal byte SkuHardwareConfiguration { get; set; }
+        // Replies of the read-only 0D/89, 0D/8A and 0D/8E queries, by command ID.
+        internal Dictionary<byte, byte[]> DisplayModeReplies { get; } = [];
+        // This getter never answers, so only cancellation or a deadline ends it.
+        internal (byte Class, byte Id)? SilentGetter { get; set; }
         internal byte PowerModeControl { get; set; }
         internal List<byte> PowerModeControlWrites { get; } = [];
         internal (byte Class, byte Id)? RejectedGetter { get; set; }
@@ -631,6 +635,18 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         private int maskReads;
         internal List<byte> CustomReadProfiles { get; } = [];
         private int lightingRows;
+        private static async Task<HidFeatureIoResult> WaitForCancellationAsync(
+            CancellationToken caller, CancellationToken deadline)
+        {
+            using var either = CancellationTokenSource.CreateLinkedTokenSource(caller, deadline);
+            await Task.Delay(Timeout.Infinite, either.Token).ContinueWith(static _ => { },
+                CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
+            return new(null, true, caller.IsCancellationRequested
+                ? HidFeatureTermination.CallerCanceled : HidFeatureTermination.DeadlineExpired)
+            {
+                NativeRetirement = Task.CompletedTask,
+            };
+        }
         public Task<HidFeatureIoResult> ExecuteAsync(OpenedHidHandle handle, uint code,
             byte[] buffer, CancellationToken caller, CancellationToken deadline)
         {
@@ -701,6 +717,10 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
                         false,
                         HidFeatureTermination.Completed));
                 }
+                if (SilentGetter == (request[7], request[8]))
+                {
+                    return WaitForCancellationAsync(caller, deadline);
+                }
                 bool rejectGetter = RejectedGetter is { } failed
                     && request[7] == failed.Class && request[8] == failed.Id
                     && ++matchingGetterCount > GetterFailureAfter;
@@ -719,6 +739,10 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
                 if (buffer[7] == 0x07 && buffer[8] == 0x92)
                 {
                     buffer[9] = Raw;
+                }
+                else if (buffer[7] == 0x0D && DisplayModeReplies.TryGetValue(buffer[8], out byte[]? displayModeReply))
+                {
+                    displayModeReply.CopyTo(buffer, 9);
                 }
                 else if (buffer[7] == 0x0D && buffer[8] == 0x8F)
                 {

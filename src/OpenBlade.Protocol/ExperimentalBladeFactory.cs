@@ -3,7 +3,7 @@ using OpenBlade.Contracts;
 namespace OpenBlade.Protocol;
 
 /// <summary>Exact-model, upstream-derived experimental controls.</summary>
-internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
+internal sealed partial class ExperimentalBladeFactory : IProductionBatteryPortFactory
 {
     // Laptops that report the same Windows product name are told apart by USB
     // product, which may arrive after the service starts. The model and the state
@@ -134,13 +134,13 @@ internal sealed class ExperimentalBladeFactory : IProductionBatteryPortFactory
     // result belongs to the identity that the latest session, including recovery's
     // own fresh session, admitted; a changed identity clears it before a new read.
     public DeviceCapabilities Capabilities => !modelSelected ? DeviceCapabilities.Unavailable() : ExperimentalBladePort.WithKeyboardLayoutMetadata(
-        ExperimentalBladePort.WithLocalDimmingAdmission(
+        ExperimentalBladePort.WithNativePanelModeAdmission(ExperimentalBladePort.WithLocalDimmingAdmission(
             ExperimentalBladePort.WithConfirmedExperimentalFanRange(
                 ExperimentalBladePort.WithStartupReadAdmission(
                     ExperimentalBladePort.CreateCapabilities(model, policy.WritesAllowed,
                         hyperBoostSkuAdmission), startupAnimationState),
                 model, policy.ConfirmedFanRanges),
-            model, policy.WritesAllowed, policy.MiniLedPanel),
+            model, policy.WritesAllowed, policy.MiniLedPanel), model, policy.MiniLedPanel),
         model.ProductId == 0x02A0 ? keyboardLayoutMetadata.Value : null,
         model.ProductId == 0x02C5 ? keyboardLayoutMetadata.Value : null);
 
