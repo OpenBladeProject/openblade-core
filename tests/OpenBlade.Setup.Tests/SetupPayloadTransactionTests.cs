@@ -643,6 +643,7 @@ public sealed class SetupPayloadTransactionTests
 
         Assert.Equal("activate move failed", failure.InnerExceptions[0].Message);
         Assert.Equal("restore move failed", failure.InnerExceptions[1].Message);
+        Assert.False(transaction.IsRolledBack);
         string backup = Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.rollback.*"));
         Assert.True(File.Exists(Path.Combine(backup, "old.bin")));
         Assert.True(transaction.IsActivated);
@@ -676,6 +677,7 @@ public sealed class SetupPayloadTransactionTests
         Assert.Equal(before, ReadManifest(tree.Install));
         Assert.False(transaction.IsActivated);
         await transaction.RollbackAsync(CancellationToken.None);
+        Assert.True(transaction.IsRolledBack);
         Assert.Empty(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
     }
 
@@ -767,6 +769,8 @@ public sealed class SetupPayloadTransactionTests
         Assert.Contains("was restored", failure.Message, StringComparison.OrdinalIgnoreCase);
         Assert.Equal(before, ReadManifest(tree.Install));
         Assert.False(transaction.IsActivated);
+        // The previous files are back; only the leftover folder is not deleted.
+        Assert.True(transaction.IsRolledBack);
         Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.failed.*"));
         await transaction.RollbackAsync(CancellationToken.None);
         Assert.Equal(before, ReadManifest(tree.Install));
@@ -910,6 +914,7 @@ public sealed class SetupPayloadTransactionTests
         await Assert.ThrowsAnyAsync<OperationCanceledException>(
             () => transaction.RollbackAsync(cancellation.Token));
         Assert.True(transaction.IsActivated);
+        Assert.False(transaction.IsRolledBack);
 
         await transaction.RollbackAsync(CancellationToken.None);
         Assert.Equal(before, ReadManifest(tree.Install));

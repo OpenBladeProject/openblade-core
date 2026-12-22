@@ -137,11 +137,18 @@ public sealed class SessionAgentLauncherTests : IDisposable
     {
         string sibling = CreateSibling(), root = Path.Combine(trayDirectory, "OpenBlade.NativeEpochs");
         Own(Directory.CreateDirectory(root));
-        Assert.True(Start(() => WindowsNativeSelectedAgent.OpenProduct(root, () => ManagedService)));
+        string? service = ManagedService;
+        List<(string Key, string Value)> reads = [];
+        // The composition the Tray uses, over this test's folders and registry.
+        bool StartInstalled() => SessionAgentLauncher.TryStart(
+            () => ActiveSessionAgent.Resolve(trayDirectory, root, (key, value) => { reads.Add((key, value)); return service; }),
+            Record);
+        Assert.True(StartInstalled());
         Assert.Equal(sibling, Assert.Single(starts).FileName);
+        Assert.Equal((@"SYSTEM\CurrentControlSet\Services\OpenBlade", "ImagePath"), Assert.Single(reads));
         starts.Clear();
-        string service = $"\"{Path.Combine(root, new string('a', 32), "app", "OpenBlade.Service.exe")}\"";
-        Assert.Throws<SessionAgentUnavailableException>(() => Start(() => WindowsNativeSelectedAgent.OpenProduct(root, () => service)));
+        service = $"\"{Path.Combine(root, new string('a', 32), "app", "OpenBlade.Service.exe")}\"";
+        Assert.Throws<SessionAgentUnavailableException>(() => StartInstalled());
         Assert.Empty(starts);
     }
 

@@ -1,4 +1,5 @@
 using System.Buffers.Binary;
+using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.Versioning;
 using System.Security.Cryptography;
@@ -39,7 +40,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
 
     // Null means that the managed backend is active. readServiceCommand
     // returns the OpenBlade service's configured command line, or null when
-    // the service does not exist; it is read only when a native store exists.
+    // the service does not exist; it is not read when nothing has the store's name.
     internal static WindowsNativeSelectedAgent? OpenProduct(Func<string?> readServiceCommand) =>
         OpenProduct(WindowsNativeEpochFiles.ProductRoot, readServiceCommand);
 
@@ -48,12 +49,15 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         switch (WindowsNativeEpochFiles.ObserveStore(productRoot))
         {
             case NativeStorePresence.Absent: return null;
-            // Any user can create an entry with this name, so one that Setup
-            // did not create must not stop the managed Agent.
-            case NativeStorePresence.Foreign:
+            // Any user can create an entry with this name and hide it from
+            // others, so neither may stop the managed Agent. Setup lets Users
+            // read the store it creates, and only administrators can point the
+            // service into it, so the service decides whether it is in use.
+            case NativeStorePresence.Foreign or NativeStorePresence.Unreadable:
                 RequireServiceOutside(productRoot, readServiceCommand());
                 return null;
-            default: return Open(WindowsNativeEpochFiles.OpenProductForReading(productRoot), readServiceCommand);
+            case NativeStorePresence.Present: return Open(WindowsNativeEpochFiles.OpenProductForReading(productRoot), readServiceCommand);
+            default: throw new UnreachableException();
         }
     }
 
@@ -73,7 +77,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
             if (record is null || record.Phase is NativeEpochPhase.Retired or NativeEpochPhase.Unresolved)
             {
                 // Setup restores the managed service when an install fails
-                // before native startup, and leaves the epoch Unresolved.
+                // before native startup, and retires the epoch first.
                 RequireServiceOutside(files.Root, service);
                 files.Dispose();
                 return null;

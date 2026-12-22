@@ -52,6 +52,17 @@ public sealed class SetupFailureDetailsTests
     }
 
     [Fact]
+    public void RestoredPreviousVersion_SaysSoOnceWithItsReason()
+    {
+        SetupProgressEvent failure = SetupFailureDetails.Create(
+            SetupProgressEvent.Create(SetupProgressCode.CopyFile, "payload.dll"),
+            new SetupPreviousVersionRestoredException(new IOException("File locked")));
+
+        Assert.Equal("Setup did not finish. The previous version of OpenBlade was restored. Reason: File locked", failure.Arguments[2]);
+        Assert.Equal("", failure.Arguments[3]);
+    }
+
+    [Fact]
     public void RecoverySummary_RetainsBackupGuidanceWithoutConflatingPrimaryAndSecondaryFailures()
     {
         const string backup = @"C:\Program Files\OpenBlade.rollback.0123456789abcdef0123456789abcdef";
