@@ -159,7 +159,7 @@ public sealed class SetupCommandRunner(
                 {
                     throw new InvalidOperationException(
                         "This installer cannot replace the installed version of OpenBlade. Nothing was changed. "
-                        + "To repair or update OpenBlade, use the installer of the installed version.");
+                        + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.");
                 }
                 if (priorLifecycle.Service.Existed && !transaction.HadExistingInstall)
                 {
@@ -423,7 +423,7 @@ public sealed class SetupCommandRunner(
         {
             throw new InvalidOperationException(
                 "This installer cannot remove the installed version of OpenBlade. Nothing was changed. "
-                + "Use Windows Installed apps to remove it.");
+                + "To remove OpenBlade, use the installer of the installed version.");
         }
         progress.Report(SetupProgressCode.RemoveShortcuts);
         await platform.RemoveTrayStartupAsync(cancellationToken);

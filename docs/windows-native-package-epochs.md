@@ -194,14 +194,25 @@ native images nowhere else, and the Tray applies the same rule.
 | --- | --- |
 | None, or no store on the computer | As before. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
-| Inside the store, running or stopped | Install and uninstall stop and say that this installer cannot replace or remove the installed version. |
-| Its configuration cannot be read, and a store exists | Setup stops with the read error, before any change. |
+| Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
+| Its configuration cannot be read, and a store exists | Setup stops before any change, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
 
 Uninstall refuses too. Removing the Service and the program files succeeds, but
 the epoch stays Committed and every managed Service is then refused, so the
 reported success would leave no version that can be installed except a native
-one. The native install registered its own Setup in Windows Installed apps, and
-that one retires the epoch.
+one. The native version's own installer or its entry in Windows Installed apps
+removes it and retires the epoch. The uninstall refusal names only that
+installer, because its reader may have come from Installed apps.
+
+The install refusal also names the way back: remove the installed version in
+Windows Installed apps, then run this installer. That works when this
+installer's managed Service trusts the signature of the native version. A
+release build trusts none yet, so its Service does not start after a
+local-development native version, removed or not.
+
+RunsFromStore looks for the store anywhere in the command line, not only in the
+image path. The Tray starts no Agent for a command that names the store in an
+argument either, and Setup must not disagree with it.
 
 The refusal comes after the check that ignores a superseded bundle's uninstall.
 Burn runs that uninstall after a native bundle replaced a managed one, and it
@@ -217,9 +228,10 @@ Service. A native Setup recovers from both.
 life through the real Setup: install over managed, repair, upgrade, failure at
 each step, handback, uninstall, and an ordinary or released Setup run over it.
 The folders are temporary, and `RehearsedComputer` scripts the service control
-manager, processes, sign-in tasks and registry. The test platform throws when a
-test reaches a part of Windows that it did not script, so no test asks about the
-computer it runs on. After each step the rehearsal asks both Services whether
+manager, processes, sign-in tasks and registry. A test platform without scripts
+works on private paths, finds nothing installed, and throws when a test asks the
+real service control manager, registry, PawnIO or native store for more. After
+each step the rehearsal asks both Services whether
 they may take control and requires the expected answer. A skipped test there is
 a known gap and names the code that causes it.
 

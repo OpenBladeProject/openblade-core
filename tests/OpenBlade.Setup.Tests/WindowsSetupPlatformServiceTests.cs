@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using OpenBlade.Contracts;
@@ -480,6 +481,30 @@ public sealed class WindowsSetupPlatformServiceTests
 
         static async Task RequireUnscriptedAsync(string part, Func<Task> reach) => Assert.Equal(
             $"This test reached {part} without a script for it.", (await Assert.ThrowsAsync<InvalidOperationException>(reach)).Message);
+    }
+
+    // The capture runs before any change, and its failure is all the user sees.
+    [Fact]
+    public async Task CaptureInstallLifecycle_SaysWhenTheServiceConfigurationCannotBeRead()
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Directory.CreateDirectory(tree.Paths.NativeStoreDirectory);
+        RecordingServiceControl serviceControl = new() { State = SetupServiceState.Running };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl, paths: tree.Paths);
+        var cause = new Win32Exception(5, "The OpenBlade service could not be opened.");
+        platform.ReadPredecessorService = _ => Task.FromException<SetupCandidateServiceObservation>(cause);
+
+        var reported = await Assert.ThrowsAsync<InvalidOperationException>(() => platform.CaptureInstallLifecycleStateAsync(CancellationToken.None));
+
+        Assert.Same(cause, reported.InnerException);
+        Assert.Equal("Setup could not read the settings of the installed OpenBlade service. Nothing was changed. Restart Windows, then try again.; "
+            + "The OpenBlade service could not be opened. (Win32 5, HRESULT 0x80004005)",
+            SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ReadInstallState), reported).Arguments[2]);
+        Assert.Empty(serviceControl.Operations);
+
+        // Closing Setup during the read is still a cancellation.
+        platform.ReadPredecessorService = _ => Task.FromException<SetupCandidateServiceObservation>(new OperationCanceledException());
+        await Assert.ThrowsAsync<OperationCanceledException>(() => platform.CaptureInstallLifecycleStateAsync(CancellationToken.None));
     }
 
     [Fact]

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
@@ -233,7 +234,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         // fixed managed Service, that Service is the predecessor, for example
         // after an earlier native install failed and Setup restored it.
         if (priorNativeSelection?.Record.Phase == NativeEpochPhase.Retired && state is not null
-            && IsManagedService(await ReadPredecessorService(cancellationToken)))
+            && IsManagedService(await ReadInstalledServiceAsync(cancellationToken)))
         {
             priorNativeSelection.Dispose();
             priorNativeSelection = null;
@@ -243,7 +244,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         {
             // Only the fixed managed predecessor may be restarted on this path.
             // Capture its exact SCM configuration before any transition mutation.
-            var observed = await ReadPredecessorService(cancellationToken);
+            var observed = await ReadInstalledServiceAsync(cancellationToken);
             managedPath = ManagedServicePath;
             if (!IsManagedService(observed))
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
@@ -277,7 +278,19 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // store there is no native Service, and the configuration is not read.
     private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
         WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) != NativeStorePresence.Absent
-        && WindowsNativeEpochFiles.RunsFromStore(paths.NativeStoreDirectory, (await ReadPredecessorService(cancellationToken)).CommandLine);
+        && WindowsNativeEpochFiles.RunsFromStore(paths.NativeStoreDirectory, (await ReadInstalledServiceAsync(cancellationToken)).CommandLine);
+
+    // For the capture, which runs before any change. A failure there is all
+    // that the user sees of this Setup.
+    private async Task<SetupCandidateServiceObservation> ReadInstalledServiceAsync(CancellationToken cancellationToken)
+    {
+        try { return await ReadPredecessorService(cancellationToken); }
+        catch (Win32Exception failure)
+        {
+            throw new InvalidOperationException("Setup could not read the settings of the installed OpenBlade service. Nothing was changed. "
+                + "Restart Windows, then try again.", failure);
+        }
+    }
 
     private string ManagedServicePath => Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
     private bool IsManagedService(SetupCandidateServiceObservation observed) =>
