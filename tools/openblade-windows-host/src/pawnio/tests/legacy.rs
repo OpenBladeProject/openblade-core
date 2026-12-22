@@ -77,6 +77,40 @@ fn any_other_configuration_keeps_the_current_checks_and_messages() {
             DEMAND_START,
         ),
         (1, 2, r"C:/Program Files/PawnIO/PawnIO.sys", DEMAND_START),
+        // The whole path must match: a longer name is another file, and so,
+        // to the kernel, is one Windows would trim.
+        (
+            1,
+            2,
+            r"\??\C:\Program Files\PawnIO\PawnIO.sys.bak",
+            DEMAND_START,
+        ),
+        (
+            1,
+            2,
+            r"\??\C:\Program Files\PawnIO\PawnIO.sys.x",
+            DEMAND_START,
+        ),
+        (
+            1,
+            2,
+            r"\??\C:\Program Files\PawnIO\PawnIO.sys.",
+            DEMAND_START,
+        ),
+        (
+            1,
+            2,
+            r"\??\C:\Program Files\PawnIO\PawnIO.sys ",
+            DEMAND_START,
+        ),
+        // Device prefixes the resolver does not strip.
+        (1, 2, r"\?\C:\Program Files\PawnIO\PawnIO.sys", DEMAND_START),
+        (
+            1,
+            2,
+            r"/??/C:/Program Files/PawnIO/PawnIO.sys",
+            DEMAND_START,
+        ),
         (
             1,
             2,
@@ -209,6 +243,20 @@ fn a_stopped_older_service_is_not_started_and_never_absent() {
             );
         }
     }
+}
+
+/// An unreadable device list does not prove that no device is present, and
+/// an unreadable status does not prove that the service runs or stopped.
+#[test]
+fn an_unreadable_device_list_or_status_is_refused() {
+    let mut machine = legacy();
+    machine.instances_unreadable = true;
+    assert_eq!(refusal(&machine), "The device list is unavailable.");
+    assert!(!machine.called("state"));
+
+    let mut machine = legacy();
+    machine.pawnio().state_unreadable = true;
+    assert_eq!(refusal(&machine), "The service status is unavailable.");
 }
 
 #[test]

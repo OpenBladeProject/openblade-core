@@ -18,6 +18,8 @@ type Calls = Rc<RefCell<Vec<String>>>;
 struct FakeService {
     configuration: Configuration,
     state: u32,
+    /// The state query fails.
+    state_unreadable: bool,
     calls: Calls,
 }
 
@@ -29,6 +31,9 @@ impl Service for FakeService {
 
     fn state(&self) -> io::Result<u32> {
         self.calls.borrow_mut().push("state".into());
+        if self.state_unreadable {
+            return Err(io::Error::other("The service status is unavailable."));
+        }
         Ok(self.state)
     }
 }
@@ -38,6 +43,8 @@ struct Fake {
     service: Option<FakeService>,
     registered: bool,
     instances: Vec<String>,
+    /// The device list query fails.
+    instances_unreadable: bool,
     located: HashMap<String, (u32, u32)>,
     bindings: HashMap<String, Binding>,
     status: u32,
@@ -60,10 +67,12 @@ impl Fake {
                     image_path: r"\SystemRoot\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys".into(),
                 },
                 state: 4,
+                state_unreadable: false,
                 calls: calls.clone(),
             }),
             registered: true,
             instances: vec!["0000".into()],
+            instances_unreadable: false,
             located: HashMap::from([(r"ROOT\PawnIO\0000".into(), (0, 7))]),
             bindings: HashMap::from([(
                 "0000".into(),
@@ -124,6 +133,9 @@ impl Machine for Fake {
     }
 
     fn instances(&self) -> io::Result<Vec<String>> {
+        if self.instances_unreadable {
+            return Err(io::Error::other("The device list is unavailable."));
+        }
         Ok(self.instances.clone())
     }
 
@@ -297,6 +309,13 @@ fn the_driver_image_resolves_only_to_the_driver_store_package() {
         r"D:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys",
         r"C:\Windows\System32\drivers\PawnIO.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\other.inf_amd64_0123abcd\PawnIO.sys",
+        // Windows would open these as the package's driver; the kernel would
+        // not load them as it.
+        r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd.\PawnIO.sys",
+        r"C:\Windows\System32\DriverStore.\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys",
+        r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys.",
+        r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys ",
+        r"\?\C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\Other.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\x\PawnIO.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\x\pawnio.inf_amd64_0123abcd\PawnIO.sys",
