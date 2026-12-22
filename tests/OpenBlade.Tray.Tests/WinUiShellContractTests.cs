@@ -73,7 +73,8 @@ public sealed class WinUiShellContractTests
         Assert.Equal("{StaticResource SettingsLastNeutralSubcardStyle}", Attribute(panel, "Style"));
         Assert.Equal("{x:Bind ViewModel.ShowGpuMode, Mode=OneWay}", Attribute(gpu, "Visibility"));
         Assert.Equal("{x:Bind ViewModel.ShowNativePanelMode, Mode=OneWay}", Attribute(panel, "Visibility"));
-        foreach ((XElement row, string value) in new[] { (gpu, "GpuMode"), (panel, "PanelMode") })
+        foreach ((XElement row, string value, string property) in new[]
+            { (gpu, "GpuMode", "GpuMode"), (panel, "PanelMode", "NativePanelMode") })
         {
             Assert.Contains(card, row.Ancestors());
             Assert.Null(Attribute(row, "Background"));
@@ -81,6 +82,12 @@ public sealed class WinUiShellContractTests
             XElement text = NamedElement(document, "TextBlock", value + "Value");
             Assert.Contains(row, text.Ancestors());
             Assert.Equal("{StaticResource AppDataTextStyle}", Attribute(text, "Style"));
+            Assert.Equal($"{{x:Bind ViewModel.Has{property}Reading, Mode=OneWay}}", Attribute(text, "Visibility"));
+            // An unread value looks like the unavailable brightness on the same page.
+            XElement unknown = NamedElement(document, "TextBlock", value + "UnknownValue");
+            Assert.Contains(row, unknown.Ancestors());
+            Assert.Equal("{StaticResource SecondaryTextStyle}", Attribute(unknown, "Style"));
+            Assert.Equal($"{{x:Bind ViewModel.Is{property}Unknown, Mode=OneWay}}", Attribute(unknown, "Visibility"));
         }
         // There is no setter, so the card holds text and layout only.
         Assert.All(card.Descendants().Where(element => !element.Name.LocalName.Contains('.')),

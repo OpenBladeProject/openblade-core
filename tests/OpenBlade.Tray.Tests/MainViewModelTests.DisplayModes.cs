@@ -39,6 +39,10 @@ public sealed partial class MainViewModelTests
         Assert.True(viewModel.ShowNativePanelMode);
         Assert.Equal("Unknown", viewModel.GpuModeText);
         Assert.Equal("Unknown", viewModel.NativePanelModeText);
+        Assert.True(viewModel.IsGpuModeUnknown);
+        Assert.True(viewModel.IsNativePanelModeUnknown);
+        Assert.False(viewModel.HasGpuModeReading);
+        Assert.False(viewModel.HasNativePanelModeReading);
         Assert.Equal("OpenBlade doesn’t have a reading for this setting.", viewModel.GpuModeDescription);
         Assert.Equal(viewModel.GpuModeDescription, viewModel.NativePanelModeDescription);
 
@@ -51,6 +55,12 @@ public sealed partial class MainViewModelTests
         Assert.EndsWith("Change it in NVIDIA Control Panel.", viewModel.GpuModeDescription, StringComparison.Ordinal);
         Assert.Equal("3840 × 2400, 120 Hz", viewModel.NativePanelModeText);
         Assert.EndsWith("OpenBlade can’t change it.", viewModel.NativePanelModeDescription, StringComparison.Ordinal);
+        Assert.True(viewModel.HasGpuModeReading);
+        Assert.True(viewModel.HasNativePanelModeReading);
+        Assert.Contains(nameof(MainViewModel.HasGpuModeReading), changed);
+        Assert.Contains(nameof(MainViewModel.IsGpuModeUnknown), changed);
+        Assert.Contains(nameof(MainViewModel.HasNativePanelModeReading), changed);
+        Assert.Contains(nameof(MainViewModel.IsNativePanelModeUnknown), changed);
         Assert.Contains(nameof(MainViewModel.GpuModeText), changed);
         Assert.Contains(nameof(MainViewModel.GpuModeDescription), changed);
         Assert.Contains(nameof(MainViewModel.NativePanelModeText), changed);

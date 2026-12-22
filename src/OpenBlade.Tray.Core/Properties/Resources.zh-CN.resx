@@ -1968,6 +1968,6 @@
     <value>笔记本电脑报告的模式，可能与当前使用的模式不同。OpenBlade 无法更改此设置。</value>
   </data>
   <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
-    <value>OpenBlade 尚未读取到此设置。</value>
+    <value>OpenBlade 没有此设置的读数。</value>
   </data>
 </root>

@@ -5062,7 +5062,14 @@
                                                    Grid.Column="1"
                                                    VerticalAlignment="Center"
                                                    Text="{x:Bind ViewModel.GpuModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.HasGpuModeReading, Mode=OneWay}"
                                                    Style="{StaticResource AppDataTextStyle}" />
+                                        <TextBlock x:Name="GpuModeUnknownValue"
+                                                   Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind ViewModel.GpuModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.IsGpuModeUnknown, Mode=OneWay}"
+                                                   Style="{StaticResource SecondaryTextStyle}" />
                                     </Grid>
                                 </Border>
                                 <Border x:Name="PanelModeRow"
@@ -5086,7 +5093,14 @@
                                                    Grid.Column="1"
                                                    VerticalAlignment="Center"
                                                    Text="{x:Bind ViewModel.NativePanelModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.HasNativePanelModeReading, Mode=OneWay}"
                                                    Style="{StaticResource AppDataTextStyle}" />
+                                        <TextBlock x:Name="PanelModeUnknownValue"
+                                                   Grid.Column="1"
+                                                   VerticalAlignment="Center"
+                                                   Text="{x:Bind ViewModel.NativePanelModeText, Mode=OneWay}"
+                                                   Visibility="{x:Bind ViewModel.IsNativePanelModeUnknown, Mode=OneWay}"
+                                                   Style="{StaticResource SecondaryTextStyle}" />
                                     </Grid>
                                 </Border>
                             </StackPanel>

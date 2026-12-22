@@ -8,6 +8,10 @@ public sealed partial class MainViewModel
     // never calls them active, and an unread value is unknown rather than a default.
     public bool ShowGpuMode => latestStatus?.Capabilities?.GpuModeAccess == DeviceFeatureAccess.ReadOnly;
 
+    public bool HasGpuModeReading => latestStatus?.GpuMode is not null;
+
+    public bool IsGpuModeUnknown => !HasGpuModeReading;
+
     public string GpuModeText => latestStatus?.GpuMode?.Mode switch
     {
         FirmwareGpuMode.NvidiaOptimus => TrayText.Get("NVIDIA Optimus"),
@@ -28,6 +32,10 @@ public sealed partial class MainViewModel
     public bool ShowNativePanelMode =>
         latestStatus?.Capabilities?.NativePanelModeAccess == DeviceFeatureAccess.ReadOnly;
 
+    public bool HasNativePanelModeReading => latestStatus?.NativePanelMode is not null;
+
+    public bool IsNativePanelModeUnknown => !HasNativePanelModeReading;
+
     public string NativePanelModeText => latestStatus?.NativePanelMode is { } mode
         ? TrayText.Format("{0} × {1}, {2} Hz", mode.WidthPixels, mode.HeightPixels, mode.RefreshRateHertz)
         : TrayText.Get("Unknown");
@@ -45,9 +53,13 @@ public sealed partial class MainViewModel
     {
         NotifyComputed(nameof(ShowDisplayModes), ShowDisplayModes);
         NotifyComputed(nameof(ShowGpuMode), ShowGpuMode);
+        NotifyComputed(nameof(HasGpuModeReading), HasGpuModeReading);
+        NotifyComputed(nameof(IsGpuModeUnknown), IsGpuModeUnknown);
         NotifyComputed(nameof(GpuModeText), GpuModeText);
         NotifyComputed(nameof(GpuModeDescription), GpuModeDescription);
         NotifyComputed(nameof(ShowNativePanelMode), ShowNativePanelMode);
+        NotifyComputed(nameof(HasNativePanelModeReading), HasNativePanelModeReading);
+        NotifyComputed(nameof(IsNativePanelModeUnknown), IsNativePanelModeUnknown);
         NotifyComputed(nameof(NativePanelModeText), NativePanelModeText);
         NotifyComputed(nameof(NativePanelModeDescription), NativePanelModeDescription);
     }
