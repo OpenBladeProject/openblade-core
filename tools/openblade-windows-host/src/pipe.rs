@@ -56,6 +56,21 @@ fn session_pipe_path(prefix: &str, sid: &str, session: u32, suffix: &str) -> Str
     format!(r"\\.\pipe\{prefix}.{hash}{suffix}")
 }
 
+fn descriptor(sddl: &str) -> io::Result<LocalAllocation> {
+    let sddl: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
+    let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
+    // SAFETY: SDDL is NUL-terminated and the out pointer remains valid for the call.
+    check(unsafe {
+        ConvertStringSecurityDescriptorToSecurityDescriptorW(
+            sddl.as_ptr(),
+            SDDL_REVISION_1,
+            &mut descriptor,
+            null_mut(),
+        )
+    })?;
+    Ok(LocalAllocation(descriptor))
+}
+
 pub struct Endpoint {
     path: String,
     instances: u32,
@@ -69,24 +84,11 @@ impl Endpoint {
         // Protected one-SID DACL and explicit owner match the managed session pipe.
         // Generic write also permits this SID to create instances; caller SID,
         // session and authentication-LUID admission remain independently required.
-        let sddl: Vec<u16> = format!("O:{0}D:P(A;;GA;;;{0})", identity.sid)
-            .encode_utf16()
-            .chain([0])
-            .collect();
-        let mut descriptor: PSECURITY_DESCRIPTOR = null_mut();
-        // SAFETY: SDDL is NUL-terminated and the out pointer remains valid for the call.
-        check(unsafe {
-            ConvertStringSecurityDescriptorToSecurityDescriptorW(
-                sddl.as_ptr(),
-                SDDL_REVISION_1,
-                &mut descriptor,
-                null_mut(),
-            )
-        })?;
+        let descriptor = descriptor(&format!("O:{0}D:P(A;;GA;;;{0})", identity.sid))?;
         Ok(Self {
             path,
             instances,
-            descriptor: LocalAllocation(descriptor),
+            descriptor,
             identity: Arc::new(identity),
         })
     }
@@ -397,10 +399,10 @@ mod tests {
         let endpoint = Endpoint::new(private_name("Security"), SESSION_INSTANCES).unwrap();
         let claim = endpoint.claim().unwrap();
         let wanted = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
-        let (mut descriptor, mut text) = (null_mut(), null_mut());
-        // SAFETY: the claim is a live handle, every out pointer is writable, and
-        // both allocations are owned as soon as they exist.
-        let sddl = unsafe {
+        let mut held = null_mut();
+        // SAFETY: the claim is a live handle, the out pointer is writable, and
+        // the allocation is owned as soon as it exists.
+        let held = unsafe {
             let result = GetSecurityInfo(
                 claim.as_raw_handle(),
                 SE_KERNEL_OBJECT,
@@ -409,25 +411,35 @@ mod tests {
                 null_mut(),
                 null_mut(),
                 null_mut(),
-                &mut descriptor,
+                &mut held,
             );
             assert_eq!(result, 0);
-            let descriptor = LocalAllocation(descriptor);
-            check(ConvertSecurityDescriptorToStringSecurityDescriptorW(
-                descriptor.0,
-                SDDL_REVISION_1,
-                wanted,
-                &mut text,
-                null_mut(),
-            ))
-            .unwrap();
-            let text = LocalAllocation(text.cast());
-            let start: *const u16 = text.0.cast();
-            let length = (0..).find(|&at| *start.add(at) == 0).unwrap();
-            String::from_utf16(std::slice::from_raw_parts(start, length)).unwrap()
+            LocalAllocation(held)
         };
+        let sddl = |descriptor: &LocalAllocation| {
+            let mut text = null_mut();
+            // SAFETY: the descriptor is live, the out pointer is writable, and
+            // the NUL-terminated text is owned as soon as it exists.
+            unsafe {
+                check(ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                    descriptor.0,
+                    SDDL_REVISION_1,
+                    wanted,
+                    &mut text,
+                    null_mut(),
+                ))
+                .unwrap();
+                let text = LocalAllocation(text.cast());
+                let start: *const u16 = text.0.cast();
+                let length = (0..).find(|&at| *start.add(at) == 0).unwrap();
+                String::from_utf16(std::slice::from_raw_parts(start, length)).unwrap()
+            }
+        };
+        // Windows writes some accounts by alias, such as LA for the built-in
+        // Administrator, so it writes both sides.
         let sid = &endpoint.identity.sid;
-        assert_eq!(sddl, format!("O:{sid}D:P(A;;FA;;;{sid})"));
+        let expected = descriptor(&format!("O:{sid}D:P(A;;FA;;;{sid})")).unwrap();
+        assert_eq!(sddl(&held), sddl(&expected));
     }
 
     /// The Tray retries its connect while the Agent starts, so a client can
