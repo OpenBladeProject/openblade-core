@@ -59,18 +59,18 @@ mod unclassified_external;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
-use crate::installed::readiness::thermal_native::in_flight_proof;
-use crate::origin_lifetime::InFlight;
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
 use crate::installed::readiness::thermal_mutation::{Pad, Probes};
+use crate::installed::readiness::thermal_native::in_flight_proof;
 use crate::installed::readiness::thermal_storage::{Files, Storage};
 use crate::installed::readiness::{
     mailbox_read::{CleanupScope, MailboxSource, MutationFactories, ReadCustody, ReadSource},
     status_source::{StatusOrigin, injected_mutation_source},
     thermal_mutation::{Fresh, Runtime, Settle},
 };
+use crate::origin_lifetime::in_flight::InFlight;
 use std::{
     collections::BTreeMap,
     sync::{

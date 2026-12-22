@@ -6,7 +6,7 @@ use super::{mailbox_read::ReadCustody, thermal_storage::Files};
 use crate::discovery::performance::ReadAdmission;
 use crate::{
     loaded_origin::Origin,
-    origin_lifetime::{InFlight, Lifecycle},
+    origin_lifetime::{Lifecycle, in_flight::InFlight},
     windows_protected_path::{self as paths, Policy},
 };
 use openblade_domain::low_power_gate::WriteScope;
