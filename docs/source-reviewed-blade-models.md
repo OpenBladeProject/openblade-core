@@ -19,7 +19,7 @@ source-reviewed models and their different feature sets.
 
 | Laptop | Exact Windows product name | USB identity | Synapse product | Initial controls |
 | --- | --- | --- | --- | --- |
-| Blade 18 (2025), RZ09-0529 | `Blade 18 - RZ09-0529` | `1532:02C7` | 711 | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom Low/Medium/High, Automatic fans, GPU core and memory clock offsets, bounded charge limits, experimental temporary full charge; no Maximum Fans |
+| Blade 18 (2025), RZ09-0529 | `Blade 18 - RZ09-0529` | `1532:02C7` | 711 | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom CPU and GPU Low/Medium/High/Boost, Automatic fans, GPU core and memory clock offsets, bounded charge limits, experimental temporary full charge; no Maximum Fans |
 | Blade 14 (2024), RZ09-0508 | `Blade 14 - RZ09-0508` | `1532:02B6` | 694 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, bounded charge limits, experimental temporary full charge |
 | Blade 16 (2024), RZ09-0510 | `Blade 16 - RZ09-0510` | `1532:02B7` | 695 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, [HyperBoost](experimental-hyperboost-evidence.md#blade-16-2024-exact-synapse-definitions), bounded charge limits, experimental temporary full charge |
 | Blade 18 (2024), RZ09-0509 | `Blade 18 - RZ09-0509` | `1532:02B8` | 696 | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic fans, Maximum Fans, bounded charge limits, experimental temporary full charge |
@@ -29,9 +29,15 @@ AC, except Battery Saver on Blade 18 (2025), which is a battery mode. Turbo is
 firmware mode 1; Maximum Power on product 711 is mode 2. Those modes remain
 distinct. Battery Balanced uses mode 6. Custom CPU and GPU levels include Low (0), Medium (1) and High (2).
 Blade 14 (2024) and Blade 16 (2024) additionally support CPU Boost (3), established
-by their exact-model CPU selector and direct thermal setter path. The two Blade 18
-models remain bounded to CPU levels 0–2; their native overclocking UI labelled
-Boost does not establish firmware level 3.
+by their exact-model CPU selector and direct thermal setter path. Blade 18 (2025)
+supports level 3 for the CPU and the GPU in every combination: its own performance
+page lists Max as value 3 for both and sends it through the same level setter.
+Blade 18 (2024) remains bounded to CPU levels 0–2; its native overclocking UI
+labelled Boost does not establish firmware level 3.
+
+CPU level 4 is Synapse's overclocking level. OpenBlade never writes it, but
+replaces it when Synapse left it stored, as Synapse's own CPU level setter does
+([review](../evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json)).
 
 Charge protection offers 50, 55, 60, 65, 70, 75 and 80 percent. The application's
 100% selection disables protection; it does not admit enabled thresholds from

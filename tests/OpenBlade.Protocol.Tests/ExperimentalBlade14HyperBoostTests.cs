@@ -175,7 +175,7 @@ public sealed partial class ExperimentalThermalExpansionTests
         {
             ThermalPolicy = new SourceReviewedThermalPolicy("synthetic", EvidenceSources: [],
                 Presets: [new(PerformancePreset.Balanced, null), new(PerformancePreset.Custom, null)],
-                SupportsMaximumFans: false, SupportsCpuBoost: false, SupportsOrdinaryExternalPower: false,
+                SupportsMaximumFans: false, SupportsCpuBoost: false, SupportsGpuBoost: false, SupportsOrdinaryExternalPower: false,
                 Lighting: SourceReviewedLighting.None, KeyboardEffects: null, SupportsGpuWattageSelector: false,
                 SupportsHostGamingMode: false, ObservedFeatures: []),
         };

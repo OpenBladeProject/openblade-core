@@ -29,6 +29,7 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
     [InlineData(26, false)]
     [InlineData(27, true)]
     [InlineData(28, true)]
+    [InlineData(29, true)]
     public void ProfilesPreserveIndependentAuthorityForPowerAndApplicationProfiles(
         int schema, bool controlsKeyboardEffect)
     {
@@ -192,7 +193,7 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
         Assert.False(migrated.Recovered);
         Assert.False(migrated.Preferences.LastKnownLighting!.ControlsKeyboardEffect);
         Assert.Equal(baseline, migrated.Preferences.LastKnownLighting);
-        Assert.Equal(28, JsonNode.Parse(await File.ReadAllTextAsync(markerPath))!["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(29, JsonNode.Parse(await File.ReadAllTextAsync(markerPath))!["schemaVersion"]!.GetValue<int>());
     }
 
     public void Dispose()

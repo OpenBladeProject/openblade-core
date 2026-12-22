@@ -4903,6 +4903,36 @@ public sealed partial class MainViewModelTests
     }
 
     [Fact]
+    public async Task CustomGpuBoost_IsShownAndSelectableWhenTheLaptopReportsIt()
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot baseline = CreateStatus(verified: true, blocked: false);
+        CustomPerformanceLevel[] all = Enum.GetValues<CustomPerformanceLevel>();
+        var boost = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.Boost);
+        client.Publish(baseline with
+        {
+            Capabilities = baseline.Capabilities! with
+            {
+                CustomPerformance = new CustomPerformanceCapabilities(
+                    (from cpu in all from gpu in all select new CustomPerformanceCombination(cpu, gpu)).ToHashSet()),
+            },
+            ConfirmedState = baseline.ConfirmedState! with
+            {
+                Performance = PerformancePreset.Custom,
+                CustomPerformance = boost,
+            },
+        });
+        await WaitUntilAsync(() => viewModel.CurrentCustomPerformanceSettings == boost);
+
+        Assert.Equal(all, viewModel.AvailableCustomGpuLevels);
+        Assert.Equal(all, viewModel.AvailableCustomCpuLevels);
+        Assert.True(viewModel.SetCustomPerformanceCommand.CanExecute(
+            new CustomPerformanceSettings(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost)));
+    }
+
+    [Fact]
     public async Task ExperimentalCustomMaximumFans_UsesCapabilityAndPreservesLevels()
     {
         var client = new FakeServiceClient();

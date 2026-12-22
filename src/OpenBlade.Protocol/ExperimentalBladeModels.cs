@@ -43,6 +43,7 @@ internal static class ExperimentalBladeModels
             IReadOnlyList<string> sources = thermal.EvidenceSources;
             return [
                 new(!thermal.SupportsCustom ? "ThermalPresetsOnlyBalancedGamingCreator"
+                    : thermal.SupportsGpuBoost ? "PerformanceAndCustomLevels0To3"
                     : thermal.SupportsCpuBoost ? "PerformanceAndCustomCpu0To3Gpu0To2" : "PerformanceAndCustomLevels0To2",
                     "SynapseSourceBackedWithoutPhysicalValidation", sources),
                 // Products 581 and 587 select the same Wattage device class; its

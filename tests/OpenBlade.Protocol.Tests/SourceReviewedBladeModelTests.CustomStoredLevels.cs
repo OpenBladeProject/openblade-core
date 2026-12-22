@@ -1,0 +1,152 @@
+using OpenBlade.Contracts;
+
+namespace OpenBlade.Protocol.Tests;
+
+public sealed partial class SourceReviewedBladeModelTests
+{
+    // Every model on this path that offers Custom, whichever Synapse generation it came from.
+    public static TheoryData<int> CustomProducts => [.. ExperimentalBladeModels.All
+        .Where(model => ExperimentalBladePort.CreateCustomCapabilities(model).AllowedCombinations.Count > 0)
+        .Select(model => (int)model.ProductId)];
+
+    [Fact]
+    public void CustomGpuBoost_IsOfferedOnlyOnRz090529WithEveryPair()
+    {
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
+        {
+            IReadOnlySet<CustomPerformanceCombination> allowed =
+                ExperimentalBladePort.CreateCustomCapabilities(model).AllowedCombinations;
+            Assert.Equal(model.ProductId == 0x02C7, allowed.Any(item => item.Gpu == CustomPerformanceLevel.Boost));
+        }
+
+        Assert.Equal(16, ExperimentalBladePort.CreateCustomCapabilities(Model(0x02C7)).AllowedCombinations.Count);
+        Assert.Contains(ExperimentalBladeModels.FeatureEvidenceFor(Model(0x02C7)),
+            item => item.Feature == "PerformanceAndCustomLevels0To3");
+    }
+
+    // Synapse offers Max for the CPU and the GPU on this model, so either can be stored
+    // while another preset is active.
+    [Theory]
+    [InlineData(3, 3)]
+    [InlineData(3, 0)]
+    [InlineData(0, 3)]
+    public async Task Rz090529_SynapseMaxLevelsDoNotBlockEnteringCustom(byte cpu, byte gpu)
+    {
+        var session = new Session { Mode = 2, Cpu = cpu, Gpu = gpu };
+        await using var port = Create(0x02C7, session);
+
+        await port.SetCustomPerformanceAsync(CustomPerformanceSettings.Default, default);
+
+        Assert.Equal((4, 1, 2), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu));
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
+    [Fact]
+    public async Task Rz090529_BoostLevelsAreReadSetAndLeft()
+    {
+        var session = new Session { Mode = 4, Cpu = 3, Gpu = 3 };
+        await using var port = Create(0x02C7, session);
+        var boost = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.Boost);
+        Assert.Equal(boost, (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance);
+
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+        Assert.Equal((byte)0, session.Mode);
+
+        (session.Cpu, session.Gpu) = (0, 0);
+        await port.SetCustomPerformanceAsync(boost, default);
+        Assert.Equal((4, 3, 3), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu));
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
+    [Theory]
+    [InlineData(0x02B8)]
+    [InlineData(0x02B7)]
+    public async Task OtherModels_StillRefuseAStoredOrRequestedGpuBoost(int product)
+    {
+        var session = new Session { Mode = 0, Gpu = 3 };
+        await using var port = Create(product, session);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetCustomPerformanceAsync(CustomPerformanceSettings.Default, default));
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetCustomPerformanceAsync(
+            new(CustomPerformanceLevel.High, CustomPerformanceLevel.Boost), default));
+
+        Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0D && command.CommandId < 0x80);
+    }
+
+    // Synapse stores CPU level 4 while its overclocking option is on and replaces it with
+    // the requested level directly. The first level write must replace it, on every model.
+    [Theory]
+    [MemberData(nameof(CustomProducts))]
+    public async Task StoredSynapseOverclockLevel_IsReplacedWhenEnteringCustom(int product)
+    {
+        var session = new Session { Mode = 0, Cpu = 4, Gpu = 2, EchoThermalAck = product == 0x029D };
+        await using var port = Create(product, session);
+        var requested = new CustomPerformanceSettings(CustomPerformanceLevel.High, CustomPerformanceLevel.Low);
+
+        await port.SetCustomPerformanceAsync(requested, default);
+
+        Assert.Equal((4, 2, 0), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu));
+        byte[][] levels = [.. session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId == 0x07)
+            .Select(command => command.Arguments.ToArray())];
+        Assert.Equal((byte)1, levels[0][1]);
+        Assert.All(levels, level => Assert.InRange(level[2], (byte)0, (byte)3));
+        Assert.Equal(requested, (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance);
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
+    [Theory]
+    [MemberData(nameof(CustomProducts))]
+    public async Task ActiveSynapseOverclockLevel_CanBeReplacedOrLeftButIsNeverReportedAsALevel(int product)
+    {
+        var session = new Session { Mode = 4, Cpu = 4, Gpu = 1, EchoThermalAck = product == 0x029D };
+        await using var port = Create(product, session);
+        RazerProtocolException unread = await Assert.ThrowsAsync<RazerProtocolException>(() =>
+            port.QueryPerformanceFanStateAsync(default));
+        Assert.Equal(DeviceStateQuery.CustomPerformanceCombination, unread.StateQuery);
+
+        await port.SetCustomPerformanceAsync(
+            new(CustomPerformanceLevel.Medium, CustomPerformanceLevel.Medium), default);
+        Assert.Equal((4, 1, 1), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu));
+
+        session.Cpu = 4;
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+        Assert.Equal((0, 4), ((int)session.Mode, (int)session.Cpu));
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
+    [Theory]
+    [InlineData(5, 1)]
+    [InlineData(4, 4)]
+    [InlineData(255, 1)]
+    public async Task UnknownStoredLevels_StillStopCustomBeforeAnyWrite(byte cpu, byte gpu)
+    {
+        var session = new Session { Mode = 0, Cpu = cpu, Gpu = gpu };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x02C7));
+        await using var port = Create(0x02C7, session, policy);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetCustomPerformanceAsync(CustomPerformanceSettings.Default, default));
+
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        Assert.True(policy.WritesAllowed);
+        Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0D && command.CommandId < 0x80);
+    }
+
+    [Fact]
+    public async Task StoredSynapseOverclockLevel_ThatTheLaptopKeepsPausesWritesWithoutReplay()
+    {
+        var session = new Session { Mode = 0, Cpu = 4, Gpu = 2 };
+        session.BeforeSubmission = command => session.IgnoreWrites = command is { ClassId: 0x0D, CommandId: 0x07 };
+        var policy = new ExperimentalFeaturesPolicy(Model(0x02C7));
+        await using var port = Create(0x02C7, session, policy);
+
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetCustomPerformanceAsync(CustomPerformanceSettings.Default, default));
+
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.False(policy.WritesAllowed);
+        Assert.Single(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x07);
+    }
+}

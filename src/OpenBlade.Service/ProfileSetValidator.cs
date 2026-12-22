@@ -125,7 +125,7 @@ public sealed class ProfileValidationPolicy
         // from a temporarily unavailable model. It never supplies write authority.
         new CustomPerformanceCapabilities(
             (from cpu in Enum.GetValues<CustomPerformanceLevel>()
-             from gpu in new[] { CustomPerformanceLevel.Low, CustomPerformanceLevel.Medium, CustomPerformanceLevel.High }
+             from gpu in Enum.GetValues<CustomPerformanceLevel>()
              select new CustomPerformanceCombination(cpu, gpu)).ToHashSet())
         {
             SupportsMaximumFans = true,
@@ -516,6 +516,7 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
                 // settings. They never admit any new combination or fan flag;
                 // hardware setters separately require explicit device support.
                 : profile.CustomPerformance.Cpu == CustomPerformanceLevel.Boost
+                    || profile.CustomPerformance.Gpu == CustomPerformanceLevel.Boost
                     || profile.CustomPerformance is { Cpu: CustomPerformanceLevel.High, Gpu: CustomPerformanceLevel.High }
                     || profile.CustomPerformance.MaximumFans))
         {

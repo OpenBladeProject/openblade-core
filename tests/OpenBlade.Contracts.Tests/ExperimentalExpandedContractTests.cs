@@ -9,6 +9,7 @@ public sealed class ExperimentalExpandedContractTests
     [Theory]
     [InlineData(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High, false)]
     [InlineData(CustomPerformanceLevel.High, CustomPerformanceLevel.High, false)]
+    [InlineData(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost, false)]
     [InlineData(CustomPerformanceLevel.Medium, CustomPerformanceLevel.High, true)]
     public async Task LegacyReadOnlyProjection_HidesUnrepresentableConfirmedCustomState(
         CustomPerformanceLevel cpu, CustomPerformanceLevel gpu, bool maximumFans)
@@ -36,6 +37,7 @@ public sealed class ExperimentalExpandedContractTests
             {
                 new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High),
                 new(CustomPerformanceLevel.High, CustomPerformanceLevel.High),
+                new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost),
                 new(CustomPerformanceLevel.Medium, CustomPerformanceLevel.High),
             })
             { SupportsMaximumFans = true },
@@ -78,10 +80,12 @@ public sealed class ExperimentalExpandedContractTests
         Assert.Equal(custom, status.DesiredState.CustomPerformance);
     }
 
-    [Fact]
-    public async Task CpuBoostAndMaximumFans_RoundTripThroughTypedProfileRequest()
+    [Theory]
+    [InlineData(CustomPerformanceLevel.High)]
+    [InlineData(CustomPerformanceLevel.Boost)]
+    public async Task BoostAndMaximumFans_RoundTripThroughTypedProfileRequest(CustomPerformanceLevel gpu)
     {
-        var custom = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High)
+        var custom = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, gpu)
         { MaximumFans = true };
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
         profiles = profiles with

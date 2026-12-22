@@ -74,12 +74,13 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Empty(capabilities.OneShotLaptopControls);
         Assert.Equal(new[] { 50, 55, 60, 65, 70, 75, 80, 100 }, capabilities.ChargeLimits.Order());
         CustomPerformanceCapabilities custom = Assert.IsType<CustomPerformanceCapabilities>(capabilities.CustomPerformance);
-        bool cpuBoost = product is 0x02B6 or 0x02B7;
-        Assert.Equal(cpuBoost ? 12 : 9, custom.AllowedCombinations.Count);
+        bool cpuBoost = product is 0x02B6 or 0x02B7 or 0x02C7;
+        bool gpuBoost = product == 0x02C7;
+        Assert.Equal(gpuBoost ? 16 : cpuBoost ? 12 : 9, custom.AllowedCombinations.Count);
         Assert.All(custom.AllowedCombinations, pair =>
         {
             Assert.InRange((int)pair.Cpu, 0, cpuBoost ? 3 : 2);
-            Assert.InRange((int)pair.Gpu, 0, 2);
+            Assert.InRange((int)pair.Gpu, 0, gpuBoost ? 3 : 2);
         });
         Assert.Equal(product != 0x02C7, custom.SupportsMaximumFans);
         Assert.Contains(ExperimentalBladeModels.FeatureEvidenceFor(model),
@@ -148,7 +149,7 @@ public sealed partial class SourceReviewedBladeModelTests
         var session = new Session { Mode = 4, Cpu = 2, Gpu = 2 };
         await using var port = Create(product, session);
         var requested = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High);
-        if (product is 0x02B6 or 0x02B7)
+        if (product is 0x02B6 or 0x02B7 or 0x02C7)
         {
             await port.SetCustomPerformanceAsync(requested, default);
             RazerCommandSpec setter = Assert.Single(session.Commands, command => command.CommandId == 0x07);

@@ -45,8 +45,7 @@ public sealed record CustomPerformanceCombination(
     CustomPerformanceLevel Gpu)
 {
     public bool IsWellFormed =>
-        Enum.IsDefined(Cpu)
-        && Gpu is CustomPerformanceLevel.Low or CustomPerformanceLevel.Medium or CustomPerformanceLevel.High;
+        Enum.IsDefined(Cpu) && Enum.IsDefined(Gpu);
 }
 
 public sealed record CustomPerformanceCapabilities(

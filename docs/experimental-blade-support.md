@@ -73,13 +73,14 @@ temperature holds 5000 RPM. Physical curve validation remains pending; see the
 
 | Laptop | Model number | Controls |
 | --- | --- | --- |
-| Blade 18 (2025) | `RZ09-0529` | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom Low/Medium/High, Automatic, fixed fans and curves, GPU core and memory clock offsets, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
+| Blade 18 (2025) | `RZ09-0529` | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom CPU and GPU Low/Medium/High/Boost, Automatic, fixed fans and curves, GPU core and memory clock offsets, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
 | Blade 14 (2024) | `RZ09-0508` | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic, fixed fans and curves, Maximum Fans, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
 | Blade 16 (2024) | `RZ09-0510` | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic, fixed fans and curves, Maximum Fans, HyperBoost with or without the cooling pad, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
 | Blade 18 (2024) | `RZ09-0509` | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic, fixed fans and curves, Maximum Fans, charge limits 50–80% in 5% steps or protection off, experimental temporary full charge |
 
-All four offer Custom CPU/GPU Low, Medium and High. Only Blade 14 (2024)
-and Blade 16 (2024) additionally offer CPU Boost.
+All four offer Custom CPU/GPU Low, Medium and High. Blade 14 (2024) and
+Blade 16 (2024) also offer CPU Boost. Blade 18 (2025) offers Boost for both the
+CPU and the GPU; Synapse calls this level Max.
 
 All four offer Balanced on battery. The other listed presets require confirmed
 full-power AC, except Battery Saver on Blade 18 (2025), which is a battery mode.
@@ -233,7 +234,8 @@ Battery Saver and Battery Balanced on battery power.
   level controls. On Blade 18, entering Custom returns fans to Automatic; the
   saved fan setting remains available when returning to an admitted preset.
   Blade 16 (2023) and Blade 14 (2023) preserve readable fixed fans when entering
-  Custom or changing CPU/GPU levels.
+  Custom or changing CPU/GPU levels. If CPU overclocking was left on in Synapse,
+  entering Custom in OpenBlade replaces it with the CPU level you choose.
 - RZ09-0328 uses single-zone RGB lighting; Wave and logo controls are not
   supported. The newer models offer brightness, built-in effects, and logo
   lighting. Static RGB on both Blade 14 models, Blade 16 (2023), and Blade 18 (2023) is one color

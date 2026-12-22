@@ -20,7 +20,8 @@ public static class OpenBladeIpc
     // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
     // Protocol 92 adds cooling-pad settings to power and application profiles.
     // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
-    public const int ProtocolVersion = 93;
+    // Protocol 94 admits GPU Boost in Custom levels and combinations; fields and types are unchanged.
+    public const int ProtocolVersion = 94;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -1135,6 +1136,7 @@ public static class IpcMessageCodec
     private static bool IsProtocol51CustomState(CustomPerformanceSettings? settings) =>
         settings is null || !settings.MaximumFans
             && settings.Cpu != CustomPerformanceLevel.Boost
+            && settings.Gpu != CustomPerformanceLevel.Boost
             && !(settings.Cpu == CustomPerformanceLevel.High
                 && settings.Gpu == CustomPerformanceLevel.High);
 
@@ -1280,6 +1282,7 @@ public static class IpcMessageCodec
         }
         HashSet<CustomPerformanceCombination> allowed = capabilities.AllowedCombinations
             .Where(combination => combination.Cpu != CustomPerformanceLevel.Boost
+                && combination.Gpu != CustomPerformanceLevel.Boost
                 && !(combination.Cpu == CustomPerformanceLevel.High
                     && combination.Gpu == CustomPerformanceLevel.High))
             .ToHashSet();

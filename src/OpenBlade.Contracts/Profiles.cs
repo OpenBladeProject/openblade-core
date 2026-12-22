@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace OpenBlade.Contracts;
 
 public enum PerformancePreset
@@ -187,8 +189,27 @@ public sealed record CustomPerformanceSettings
     private static bool IsWellFormed(
         CustomPerformanceLevel cpu,
         CustomPerformanceLevel gpu) =>
-        Enum.IsDefined(cpu)
-        && gpu is CustomPerformanceLevel.Low or CustomPerformanceLevel.Medium or CustomPerformanceLevel.High;
+        Enum.IsDefined(cpu) && Enum.IsDefined(gpu);
+
+    /// <summary>Whether a saved document holds GPU Boost, which profile schema 29 and export schema 20 add.</summary>
+    public static bool ContainsGpuBoost(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(property =>
+            string.Equals(property.Name, "customPerformance", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.Object
+                && property.Value.EnumerateObject().Any(level =>
+                    string.Equals(level.Name, "gpu", StringComparison.OrdinalIgnoreCase) && IsBoost(level.Value))
+            || ContainsGpuBoost(property.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(ContainsGpuBoost),
+        _ => false,
+    };
+
+    private static bool IsBoost(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Number => value.TryGetInt32(out int number) && number == (int)CustomPerformanceLevel.Boost,
+        JsonValueKind.String => string.Equals(value.GetString(), nameof(CustomPerformanceLevel.Boost), StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
 }
 
 public enum FanMode
