@@ -40,6 +40,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/live-reading-native-frames.json" Link="live-reading-native-frames.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-contract.json" Link="diagnostic-export-contract.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-vectors.json" Link="diagnostic-export-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/firmware-query-vectors.json" Link="firmware-query-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-native.json" Link="diagnostic-export-native.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-native-private.json" Link="diagnostic-export-native-private.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/gpu-clock-offset-vectors.json" Link="gpu-clock-offset-vectors.json" CopyToOutputDirectory="PreserveNewest" />
