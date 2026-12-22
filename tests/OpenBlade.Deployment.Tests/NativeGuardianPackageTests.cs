@@ -158,8 +158,10 @@ public sealed class NativeGuardianPackageTests
     private static NativeEpochReservation Fail(WindowsNativeEpochFiles files, WindowsNativePackage package, Guid request, NativeEpochBoundary boundary)
     {
         var reservation = new NativeEpochReservation();
-        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
-        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation));
+        // Only the injected stop counts: a publication that ran out of time on a
+        // busy computer also throws an IOException, and leaves fewer files.
+        Assert.Equal("prepare failed", Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
+        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation)).Message);
         return reservation;
     }
 
