@@ -134,7 +134,7 @@ fn require_launch_budget(
     origin: &[u8],
     image: &std::path::Path,
     read_only_mailbox: bool,
-) -> io::Result<()> {
+) -> io::Result<bool> {
     use std::collections::BTreeMap;
     if names.len() > MAXIMUM_ATTEMPT_ENTRIES {
         return Err(attempt_refusal(AttemptRefusal::HistoryOverLimit));
@@ -206,10 +206,12 @@ fn require_launch_budget(
     }
     // An unmatched older launch is retained. This is not a drain certificate;
     // recovery still refuses it, including after a later original's clean stop.
+    // The caller learns whether any is left: a later process may write only
+    // after every earlier one drained (`InstalledPackage::earlier_launches_drained`).
     if launches.len() == MAXIMUM_ATTEMPTS {
         return Err(attempt_refusal(AttemptRefusal::BudgetExhausted));
     }
-    Ok(())
+    Ok(launches.keys().all(|name| drains.contains_key(name)))
 }
 
 fn publish_metadata_drain(
@@ -1680,7 +1682,16 @@ pub(crate) struct InstalledPackage {
     agent_identity: Vec<u8>,
     committed_phase_retained: bool,
     service_custody: Option<File>,
-    service_attempt: Option<(File, String)>,
+    service_attempt: Option<ServiceAttempt>,
+}
+/// This process's launch in its generation's attempt history.
+struct ServiceAttempt {
+    /// The attempts directory, under the retained service custody.
+    attempts: File,
+    /// The digest of this process's launch record.
+    launch: String,
+    /// Whether every earlier launch of this generation has its drain record.
+    earlier_launches_drained: bool,
 }
 impl InstalledPackage {
     // This fixed metadata-only entry contract is committed by the signed service
@@ -1783,7 +1794,7 @@ impl InstalledPackage {
                 entry.and_then(|entry| entry.file_name().into_string().map_err(|_| deny()))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        require_launch_budget(
+        let earlier_launches_drained = require_launch_budget(
             names,
             |name| {
                 let mut record = paths::open_relative(
@@ -1811,8 +1822,24 @@ impl InstalledPackage {
             ),
         )?;
         create_attempt_record(&attempts, &format!("launch-{pid}-{created}.bin"), &bytes)?;
-        self.service_attempt = Some((attempts, digest(&bytes)));
+        self.service_attempt = Some(ServiceAttempt {
+            attempts,
+            launch: digest(&bytes),
+            earlier_launches_drained,
+        });
         Ok(())
+    }
+    /// Whether every earlier process of this generation left its drain
+    /// record, as this process's attempt found the history under the custody
+    /// it still holds. Without an attempt nothing is known.
+    pub(crate) fn earlier_launches_drained(&self) -> io::Result<bool> {
+        if self.service_custody.is_none() {
+            return Err(deny());
+        }
+        self.service_attempt
+            .as_ref()
+            .map(|attempt| attempt.earlier_launches_drained)
+            .ok_or_else(deny)
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
         if matches!(
@@ -1825,7 +1852,9 @@ impl InstalledPackage {
         ) {
             return Err(deny());
         }
-        let (attempts, launch) = self.service_attempt.as_ref().ok_or_else(deny)?;
+        let ServiceAttempt {
+            attempts, launch, ..
+        } = self.service_attempt.as_ref().ok_or_else(deny)?;
         if self.service_custody.is_none() {
             return Err(deny());
         }
@@ -1834,7 +1863,9 @@ impl InstalledPackage {
         })
     }
     pub(crate) fn record_transport_drain(&self, pid: u32, created: u64) -> io::Result<()> {
-        let (attempts, launch) = self.service_attempt.as_ref().ok_or_else(deny)?;
+        let ServiceAttempt {
+            attempts, launch, ..
+        } = self.service_attempt.as_ref().ok_or_else(deny)?;
         if self.service_custody.is_none()
             || !matches!(
                 startup_policy(&self.service_identity)?,

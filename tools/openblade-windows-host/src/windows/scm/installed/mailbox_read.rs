@@ -1,4 +1,6 @@
 //! Concrete read-only transfer. No firmware owner history or mutation authority.
+#[cfg(feature = "service-thermal-mutation-v1")]
+use super::ownership::durable::continuity::{CleanEnd, Unclean, clean_end};
 use super::{Observation, Snapshot, subscription::Publication};
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
@@ -74,6 +76,8 @@ pub(super) mod fan_stop_supply;
 ))]
 #[path = "query_backoff.rs"]
 mod query_backoff;
+#[path = "read_run.rs"]
+mod read_run;
 
 /// Managed `FanStopThermalPolicy.MaximumSampleAge`, the domain's
 /// `thermal::MAXIMUM_SAMPLE_AGE` in 100 ns ticks: how long after its start
@@ -103,8 +107,10 @@ struct ReadLease {
     resources: Mutex<Option<Resources>>,
     proof: ReadAdmission,
     retirement_name: String,
+    // The proof that the processes before this one left a clean end, or why
+    // this one stays recovery-only and never opens an owner run.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    recovery_only: bool,
+    clean_end: Result<CleanEnd, Unclean>,
     // 0 acquired, 1 revoked/quarantined, 2 successfully retired.
     state: AtomicU8,
 }
@@ -221,7 +227,8 @@ pub(super) trait ReadCustody: Send + Sync {
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         Err(ActivationFailure::KnownUnpublished(deny()))
     }
-    /// Whether this custody only recovers an earlier owner's record: it
+    /// Whether this custody found an unclean end before it and only recovers
+    /// what earlier owners recorded (`continuity::clean_end`): it
     /// refuses mutation activation for its whole life (`ReadLease`).
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn recovery_only(&self) -> bool {
@@ -788,60 +795,30 @@ impl ReadLease {
             return Err(deny());
         }
         held.push(original);
-        // Create-once per original incoming epoch. An exited/crashed native
-        // process cannot adopt the same transfer or manufacture a new read run.
-        let acquisition = encode(
-            "OpenBlade.NativeMailboxRead.v1",
-            &[
-                &digest(&mapping),
-                &origin.epoch,
-                &origin.pid.to_string(),
-                &origin.created.to_string(),
-            ],
-        );
-        let acquisition_name = format!("read-acquired-{}.bin", origin.epoch);
-        let retirement_name = format!("read-retired-{}.bin", origin.epoch);
+        // One read run per process, each create-new (`read_run`). An observing
+        // composition has one read run per generation: its second process
+        // finds the first run's record and is refused here.
+        let run = read_run::Run {
+            epoch: &origin.epoch,
+            pid: origin.pid,
+            created: origin.created,
+        };
+        let acquisition = run.acquisition(&mapping);
+        let names = run.first();
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let (recovery_only, retirement_name) = match record(&root, &acquisition_name, &mut held) {
-            Ok(prior) => {
-                let fields = lines(&prior, "OpenBlade.NativeMailboxRead.v1", 4)?;
-                if fields[0] != digest(&mapping)
-                    || fields[1] != origin.epoch
-                    || fields[2]
-                        .parse::<u32>()
-                        .ok()
-                        .filter(|p| *p != 0)
-                        .is_none_or(|p| p.to_string() != fields[2])
-                    || fields[3]
-                        .parse::<u64>()
-                        .ok()
-                        .filter(|p| *p != 0)
-                        .is_none_or(|p| p.to_string() != fields[3])
-                    || (fields[2] == origin.pid.to_string()
-                        && fields[3] == origin.created.to_string())
-                {
-                    return Err(deny());
-                }
-                // Actual exclusion and writer handles are already held. Reopening
-                // read-only does not retire the prior owner or reuse its budget.
-                // This process can never activate a writer from this acquisition.
-                let suffix = format!("{}-{}-{}", origin.epoch, origin.pid, origin.created);
-                let retirement_name = format!("read-recovery-retired-{suffix}.bin");
-                create_attempt_record(
-                    &root,
-                    &format!("read-recovery-acquired-{suffix}.bin"),
-                    &acquisition,
-                )?;
-                (true, retirement_name)
-            }
-            Err(error) if matches!(error.raw_os_error(), Some(2 | 3)) => {
-                create_attempt_record(&root, &acquisition_name, &acquisition)?;
-                (false, retirement_name)
-            }
+        let names = match record(&root, &names.acquired, &mut held) {
+            // The exclusion and owner writer handles are already held, so the
+            // process of that first run is gone, whatever it left.
+            Ok(first) => run.later(&first, &mapping)?,
+            Err(error) if matches!(error.raw_os_error(), Some(2 | 3)) => names,
             Err(error) => return Err(error),
         };
-        #[cfg(not(feature = "service-thermal-mutation-v1"))]
-        create_attempt_record(&root, &acquisition_name, &acquisition)?;
+        // Whether this process may ever write is decided here, once, from
+        // what the processes before it left (`continuity`), and never from
+        // the read run it records next.
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        let clean_end = clean_end(origin.earlier_launches_drained()?, &owner);
+        create_attempt_record(&root, &names.acquired, &acquisition)?;
         let proof = ReadAdmission {
             lifecycle: 1,
             generation: Sha256::digest(&acquisition).into(),
@@ -858,9 +835,9 @@ impl ReadLease {
                 _build: build,
             })),
             proof,
-            retirement_name,
+            retirement_name: names.retired,
             #[cfg(feature = "service-thermal-mutation-v1")]
-            recovery_only,
+            clean_end,
             state: AtomicU8::new(0),
         }))
     }
@@ -917,14 +894,12 @@ impl ReadLease {
         create_attempt_record(
             &held.root,
             &self.retirement_name,
-            &encode(
-                "OpenBlade.NativeMailboxReadRetired.v1",
-                &[
-                    &self.origin.epoch,
-                    &self.origin.pid.to_string(),
-                    &self.origin.created.to_string(),
-                ],
-            ),
+            &read_run::Run {
+                epoch: &self.origin.epoch,
+                pid: self.origin.pid,
+                created: self.origin.created,
+            }
+            .retirement(),
         )?;
         self.state.store(2, Ordering::Release);
         resources.take();
@@ -1071,7 +1046,7 @@ impl ReadCustody for ReadLease {
     }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn recovery_only(&self) -> bool {
-        self.recovery_only
+        self.clean_end.is_err()
     }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn driver_mode_record_read(&self) -> io::Result<Option<DriverModeRecord>> {
@@ -1087,7 +1062,7 @@ impl ReadCustody for ReadLease {
     // well; the recovery-only check names the reason here.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn driver_mode_record_owner(&self) -> io::Result<String> {
-        if self.recovery_only {
+        if self.clean_end.is_err() {
             return Err(deny());
         }
         self.resources
@@ -1104,7 +1079,7 @@ impl ReadCustody for ReadLease {
         expected: Option<&DriverModeRecord>,
         next: &DriverModeRecord,
     ) -> io::Result<()> {
-        if self.recovery_only {
+        if self.clean_end.is_err() {
             return Err(deny());
         }
         self.authorize().ok_or_else(deny)?;
@@ -1123,7 +1098,7 @@ impl ReadCustody for ReadLease {
         expected: Option<&DriverModeRecord>,
         next: &DriverModeRecord,
     ) -> io::Result<()> {
-        if self.recovery_only {
+        if self.clean_end.is_err() {
             return Err(deny());
         }
         self.authorize_cleanup(scope).ok_or_else(deny)?;
@@ -1149,7 +1124,7 @@ impl ReadCustody for ReadLease {
     // well; the recovery-only check names the reason here.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     fn laptop_pending_replace(&self, expected: Option<&[u8]>, next: &[u8]) -> io::Result<()> {
-        if self.recovery_only {
+        if self.clean_end.is_err() {
             return Err(deny());
         }
         self.verify_integrity()?;
@@ -1164,16 +1139,18 @@ impl ReadCustody for ReadLease {
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         use ActivationFailure::{KnownUnpublished, Uncertain};
-        if self.recovery_only {
-            return Err(KnownUnpublished(deny()));
-        }
+        // Only a process that found a clean end before it opens a run.
+        let clean_end = self
+            .clean_end
+            .as_ref()
+            .map_err(|_| KnownUnpublished(deny()))?;
         self.authorize().ok_or_else(|| KnownUnpublished(deny()))?;
         let mut held = self.resources.lock().map_err(|_| Uncertain(deny()))?;
         let resources = held.as_mut().ok_or_else(|| Uncertain(deny()))?;
         let nonce = digest(&self.proof.generation);
         resources
             ._owner
-            .activate_first(&self.origin, nonce)
+            .activate_first(&self.origin, nonce, clean_end)
             .map_err(|e| {
                 if resources._owner.activation_started() {
                     Uncertain(e)

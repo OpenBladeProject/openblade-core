@@ -213,6 +213,18 @@ impl Origin {
         self.verify()?;
         self.package.lock().map_err(|_| deny())?.mailbox_mapping()
     }
+    /// Whether every earlier process of this generation left its drain
+    /// record (`InstalledPackage::earlier_launches_drained`): the attempt
+    /// evidence of restart continuity. It was read once, when this process
+    /// recorded its own launch, under the attempt custody it holds until it
+    /// ends, so no other process can have changed it since.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn earlier_launches_drained(&self) -> io::Result<bool> {
+        self.package
+            .lock()
+            .map_err(|_| deny())?
+            .earlier_launches_drained()
+    }
     pub(crate) fn confirm_transport_drain(&self) -> io::Result<()> {
         self.package
             .lock()

@@ -588,11 +588,22 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
             false,
         )
     };
+    // The caller learns whether every earlier launch drained: an undrained
+    // one stays undrained whatever a later process does.
+    let mut early = records.clone();
+    assert!(check(&early).unwrap());
+    let first = add_launch(&mut early, 5001);
+    assert!(!check(&early).unwrap());
+    let second = add_launch(&mut early, 5002);
+    drain(&mut early, &second, 5002);
+    assert!(!check(&early).unwrap());
+    drain(&mut early, &first, 5001);
+    assert!(check(&early).unwrap());
     for pid in 1..MAXIMUM_ATTEMPTS {
         let launch = add_launch(&mut records, pid);
         drain(&mut records, &launch, pid);
     }
-    check(&records).unwrap();
+    assert!(check(&records).unwrap());
     let last = add_launch(&mut records, MAXIMUM_ATTEMPTS);
     let error = check(&records).unwrap_err();
     assert_eq!(

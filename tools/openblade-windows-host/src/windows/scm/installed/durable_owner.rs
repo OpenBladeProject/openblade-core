@@ -3,7 +3,9 @@
 #![allow(dead_code)]
 use super::{Authority, AuthorityEpoch, OwnerLease, Ownership};
 use crate::discovery::performance::Admission;
-use crate::native_owner_record::{Phase, Record, deny, digest, hex, require_transition};
+use crate::native_owner_record::{
+    MAXIMUM_RECORDS, Phase, RUN_RECORDS, Record, Runs, deny, digest, hex, require_transition,
+};
 use crate::{
     loaded_origin::Origin,
     windows_protected_path::{self as paths, Policy},
@@ -28,6 +30,10 @@ use windows_sys::{
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "thermal_history_store.rs"]
 mod thermal_history_store;
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[path = "owner_continuity.rs"]
+pub(in crate::installed) mod continuity;
 
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "driver_mode_record_store.rs"]
@@ -77,6 +83,7 @@ pub(in crate::installed) struct Store {
     lock: File,
     path: PathBuf,
     last: Option<Record>,
+    runs: Runs,
     activated_here: bool,
     activation_started: bool,
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -122,6 +129,7 @@ impl Store {
             lock,
             path,
             last: None,
+            runs: Runs::default(),
             activated_here: false,
             activation_started: false,
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -145,9 +153,9 @@ impl Store {
             if name.to_str().is_some_and(separately_validated) {
                 continue;
             }
-            // Preserve the old 4096-entry owner budget including writer.lock;
+            // The owner budget as NativeOwnerCustody.cs counts it, writer.lock aside;
             // thermal namespace growth never consumes/refills owner capacity.
-            if entries.len() == 4096 {
+            if entries.len() as u64 == MAXIMUM_RECORDS + 1 {
                 return Err(deny());
             }
             entries.push(name);
@@ -181,6 +189,7 @@ impl Store {
             {
                 return Err(deny());
             }
+            self.runs.admit(&record)?;
             #[cfg(feature = "service-thermal-mutation-v1")]
             if record.phase == Phase::Active
                 && self
@@ -218,6 +227,7 @@ impl Store {
             lock,
             path,
             last: None,
+            runs: Runs::default(),
             activated_here: false,
             activation_started: false,
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -241,11 +251,13 @@ impl Store {
         self.activation_started
     }
     // Only authenticated ReadLease custody calls this after actual reader drain.
+    // It opens a run only with the proof of a clean end before this process.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn activate_first(
         &mut self,
         origin: &Origin,
         nonce: String,
+        _clean: &continuity::CleanEnd,
     ) -> io::Result<()> {
         origin.verify()?;
         let artifact = origin.mutation_artifact()?;
@@ -277,6 +289,12 @@ impl Store {
             }
             reservation.sequence = prior.sequence.checked_add(1).ok_or_else(deny)?;
             reservation.predecessor = digest(&prior.bytes());
+            // What `publish` would refuse is refused here, before anything
+            // counts as a started activation.
+            require_transition(prior, &reservation)?;
+        }
+        if !self.run_fits() || self.reserved_before(&reservation) {
+            return Err(deny());
         }
         Record::parse(&reservation.bytes())?;
         self.activation_started = true;
@@ -284,6 +302,20 @@ impl Store {
         self.advance(Phase::Active)?;
         self.activated_here = true;
         Ok(())
+    }
+    /// Whether a whole run still fits in the history's bound. A run that
+    /// did not would leave a history neither reader could load or retire.
+    fn run_fits(&self) -> bool {
+        self.last
+            .as_ref()
+            .is_none_or(|last| last.sequence <= MAXIMUM_RECORDS - RUN_RECORDS)
+    }
+    /// Whether `reservation` names a run or an owner this history already
+    /// holds: a process opens one run of a generation, and a nonce names one
+    /// Active owner.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn reserved_before(&self, reservation: &Record) -> bool {
+        self.runs.opened(reservation) || self.active_records.contains_key(&reservation.nonce)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn retire_active(&mut self) -> io::Result<()> {
@@ -301,7 +333,9 @@ impl Store {
         let prior = self.last.as_ref().ok_or_else(deny)?;
         // The first native generation has no predecessor certificate: actual
         // coordinated managed handoff is still required and cannot be guessed.
-        if prior.phase != Phase::Retired {
+        // This path carries no proof of a clean end (`continuity`), so it keeps
+        // one run for each generation.
+        if prior.phase != Phase::Retired || prior.epoch == origin.epoch {
             return Err(deny());
         }
         let next = Record {
@@ -514,6 +548,12 @@ impl Store {
         if next.phase == Phase::Active && self.active_records.contains_key(&next.nonce) {
             return Err(deny());
         }
+        // As the Active nonce above: nothing is written that the loader would
+        // then refuse. `activate_bound` refuses it first, so no caller reaches
+        // this today.
+        if next.phase == Phase::Reserved && self.runs.opened(&next) {
+            return Err(deny());
+        }
         self.check(&self.root, Policy::ROOT)?;
         if let Some(prior) = &self.last {
             require_transition(prior, &next)?;
@@ -537,6 +577,7 @@ impl Store {
         {
             return Err(deny());
         }
+        self.runs.admit(&next)?;
         self.last = Some(next);
         Ok(())
     }
