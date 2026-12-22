@@ -26,9 +26,15 @@ pub(crate) fn is_rooted(path: &str) -> bool {
     path.starts_with(separator) || drive(path)
 }
 
-/// `Path.IsPathFullyQualified`, which also counts a separator followed by
-/// `?` (`\?\`, `/??/`) as a device prefix.
-pub(crate) use openblade_domain::fan_stop::admission::driver::is_path_fully_qualified as is_fully_qualified;
+/// `Path.IsPathFullyQualified`: a drive with a separator, or a separator
+/// followed by another (a UNC or device path) or by `?` (`\??\`, `/?/`).
+pub(crate) fn is_fully_qualified(path: &str) -> bool {
+    let mut characters = path.chars();
+    match (characters.next(), characters.next()) {
+        (Some(first), Some(second)) if separator(first) => second == '?' || separator(second),
+        _ => drive(path) && path[2..].starts_with(separator),
+    }
+}
 
 /// `Path.Combine(root, child)`: the child when it is rooted.
 pub(crate) fn combine(root: &str, child: &str) -> String {
