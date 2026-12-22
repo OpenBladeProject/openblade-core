@@ -9,7 +9,7 @@ From the repository root with the usual Windows .NET, MSVC and pinned Rust build
 ```powershell
 dotnet test tests/OpenBlade.Contracts.Tests/OpenBlade.Contracts.Tests.csproj --filter 'FullyQualifiedName~WindowsReplay|FullyQualifiedName~RustStatusCli' -p:NuGetAudit=false
 dotnet test tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj --filter 'FullyQualifiedName~WindowsReplay' -p:NuGetAudit=false
-dotnet test tests/OpenBlade.Protocol.Tests/OpenBlade.Protocol.Tests.csproj --filter FullyQualifiedName~WindowsRustModelEvidenceInventory -p:NuGetAudit=false
+dotnet test tests/OpenBlade.Protocol.Tests/OpenBlade.Protocol.Tests.csproj --filter 'FullyQualifiedName~WindowsRustModelEvidenceInventory|FullyQualifiedName~WindowsModelCommandTrace' -p:NuGetAudit=false
 dotnet test tests/OpenBlade.Session.Tests/OpenBlade.Session.Tests.csproj --filter 'FullyQualifiedName~WindowsReplay' -p:NuGetAudit=false
 pwsh -NoProfile -File tests/Build.Tests/WindowsReplayPublishInventory.Tests.ps1
 ```
@@ -34,6 +34,7 @@ The existing affected-project CI runs the test projects and the publish contract
 | [session.json](../tests/OpenBlade.Session.Tests/WindowsReplay/v1/session.json) | Every display, GPU apps, THX audio, and battery report request, with numeric fields, version and frame rejection, and an audio response with the older optional-field shape. |
 | [Display query responses](../tests/OpenBlade.Session.Tests/WindowsReplay/v1/session-display-query.json) | Synthetic available and unavailable snapshots verified through the managed Session Display codec. |
 | [Model evidence](../tests/OpenBlade.Protocol.Tests/Fixtures/windows-rust-model-evidence-inventory.json) | Every catalog profile, production feature-evidence rows for the source-reviewed profiles, the SKU prefixes of distinct products that share a catalog model number, and separate physical-evidence pointers for the two physically validated models. |
+| [Model command traces](../tests/OpenBlade.Protocol.Tests/Fixtures/WindowsModelCommandTraces/) | Ordered feature reports, acknowledgement rules, refusals and recovery for the 23 source-reviewed models. See [Model command traces](#model-command-traces). |
 | [Inventory](windows-backend-replay-inventory.json) | Windows publish entry points, helper modes, persistence owners, and the phase responsible for remaining parity. |
 
 The JSON fixtures are independent of .NET. Preserve integer precision and the distinction between absent and null. In a wire vector, serialize `input` to UTF-8 JSON with the discriminator first where present. `json` is a literal body used for duplicate keys. Prepend the signed 32-bit little-endian payload length in bytes. `declaredLength` supplies a prefix with no payload. Compare successful re-encodings as JSON objects, preserving array order and numeric values. `output` is the expected canonical body when the input is a request. Failure categories describe the point of rejection and do not freeze localized or exception text. Session request vectors without `failure` use the same object for input and output. The persistence vectors use the raw JSON object on disk and assert state after reconstruction of the store.
@@ -46,6 +47,77 @@ python -m json.tool tests/OpenBlade.Contracts.Tests/WindowsReplay/v1/service.jso
 ```
 
 Phase 2 should load these files directly in Rust tests. Replay the v92 cached read and subscription with the full v92 status body and replay the v51 compatibility read with the existing CLI fixtures. Check the active/background/cancelled scenarios and malformed envelope cases against the separate development endpoint. Existing service named-pipe tests retain authority for Windows ACL, Identification QoS, persistent slots, bounded subscriptions and authentication order. The v51 one-shot vectors pass through the production connection loop. Windows security tokens, service lifecycle timing and subscriber reconnect require separate validation. Implement and verify those on the development pipe in Phase 2.
+
+## Model command traces
+
+[WindowsModelCommandTraces](../tests/OpenBlade.Protocol.Tests/Fixtures/WindowsModelCommandTraces/) holds the ordered feature reports that the managed backend sends to each of the 23 source-reviewed models. `WindowsModelCommandTraceTests` drives the real `ExperimentalBladePort` and `ExperimentalBladeFactory` over a scripted keyboard controller in memory. It opens no device. The traces are the oracle for a native port of these models. They record what managed code sends and how it reacts, not how a laptop behaves, and they claim no physical validation.
+
+A normal test run compares with the frozen files. After a reviewed change to the managed backend, rewrite them and review the diff:
+
+```powershell
+$env:OPENBLADE_REGENERATE_MODEL_COMMAND_TRACES = '1'
+dotnet test tests/OpenBlade.Protocol.Tests/OpenBlade.Protocol.Tests.csproj --filter FullyQualifiedName~WindowsModelCommandTrace -p:NuGetAudit=false
+Remove-Item Env:OPENBLADE_REGENERATE_MODEL_COMMAND_TRACES
+```
+
+| Area file | Contents |
+| --- | --- |
+| `discovery.txt` | Factory discovery over no, one, two and three collections, the functional probe, optional metadata, access denial, descriptor changes, gate contention, cancellation and the transaction ID cycle. |
+| `state.txt` | Every read with each register value that a model decodes or rejects. |
+| `presets.txt`, `custom.txt`, `fans.txt`, `hyperboost.txt` | Thermal writes by starting mode, stored state and power source. |
+| `battery.txt` | Charge limits, temporary full charge and Clear local dimming. |
+| `lighting.txt` | Brightness, logo, zone and keyboard effects that the firmware renders. |
+| `frames.txt` | Effects that the host renders: the first frame, frames after 50 ms and 1 s, uniform frames, key input, replacement and restoration. |
+| `admission.txt` | Each kind of write after the host, service, recovery or power admission is lost, and the one-shot and host-managed controls. |
+| `acknowledgements.txt` | For each setter of each kind of write, the reply shapes that managed code accepts and those that leave the write uncertain. |
+| `recovery.txt` | One uncertain submission for each kind of write, the refused repeat on a new session and the read-only resume. |
+
+### Trace format
+
+The files are LF text without a byte order mark. Version 1 starts with `openblade-model-command-traces 1` and `area <name>`. A blank line and `case <name>` start each case. A case has one entry for each group of models with the same outcome and the same trace:
+
+```text
+case limit 80 to 60
+for 029F 029D 02B6 02B7 02B8 028C 028A 028B = ok #780b88b954
+  G 07/92 00 > D0
+  S 07/12 BC > =
+  G 07/92 00 > BC
+```
+
+- `for` lists USB product IDs in catalog order. A model without an entry is outside the case, and another area records it.
+- The text after `=` is the outcome. An entry without `#` had no I/O.
+- `#` names the trace: the first 10 hexadecimal digits of the SHA-256 of its lines, each with its two-space indent and LF. A trace is printed at its first use in the file, and later entries only name it.
+
+| Trace line | Meaning |
+| --- | --- |
+| `G 0D/82 01010000 > 01010004` | Feature report with class, command, argument bytes and reply bytes. `G` queries and `S` sets. |
+| `> =` | Successful reply that echoes the arguments. |
+| `> -` | Successful reply with no argument bytes. |
+| `> !05` | Reply with that status byte. |
+| `> .` | Managed code reads no reply to this report. |
+| `> lost`, `> refused` | The reply never arrives, or Windows refuses the request. |
+| `S@FF` | Transaction ID, printed only when it is not the next one of the model's cycle. |
+| `c0 ...` | Discovery only: the collection that is opened, asked, closed or released. |
+| `wait 250ms` | Managed code waits before the next confirmation read. |
+| `time +50ms` | The scenario advances the lighting clock. |
+| `do <step>`, `got <outcome>` | Step of a longer scenario and its outcome. |
+
+The arguments of a matrix row (`03/0B`) are its four address bytes and then its RGB colors. `801020*16` is the same color 16 times.
+
+An outcome is `ok` with an optional value, or one of these:
+
+| Outcome | Managed result |
+| --- | --- |
+| `unavailable` | `CapabilityUnavailableException`. No setter was sent. |
+| `argument-invalid` | The request itself is not valid. |
+| `not-applied`, `indeterminate` | `BladeWriteException` with that submission state. `cause`, `phase` and `maximum-fans-cleared` add its typed detail. |
+| `rejected`, `read-failed`, `protocol-failed` | A read whose content, transport or payload was not accepted. |
+| `failed` | Discovery failure kind and phase. |
+| `canceled` | Canceled by the caller. |
+
+`paused=<scope>` follows when writes are paused, `session-ended` when the session needs a new open, and `owner=<state>` gives the lighting renderer state. `recovery.txt` prints `paused` without the scope because the factory does not expose it. `acknowledgements.txt` lists accepted and uncertain reply shapes instead of a trace. Exception messages are not part of the oracle.
+
+A native replay should drive its port with the replies in the trace and require the same requests in the same order, the same transaction IDs and the same outcome. A case name describes the simulated starting state. Raw modes appear as `mode<n>` because their preset names differ between models. Power sources pair the Windows state with the `07/8C` reply: `full` 1111, `limited` 0711, `unclassified` 1010, `rejected` not supported, `battery` 0011, and `disagreeing` for Windows on battery with 1111. Read `TraceFirmware` in `WindowsModelCommandTraceHost.cs` for the other registers.
 
 ## Remaining parity by phase
 
