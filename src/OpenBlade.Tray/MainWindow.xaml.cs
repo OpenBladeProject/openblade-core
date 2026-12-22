@@ -717,10 +717,6 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    public PerformancePreset SilentPreset { get; } = PerformancePreset.Silent;
-
-    public PerformancePreset BalancedPreset { get; } = PerformancePreset.Balanced;
-
     public PerformancePreset PerformancePreset { get; } =
         OpenBlade.Contracts.PerformancePreset.Performance;
 

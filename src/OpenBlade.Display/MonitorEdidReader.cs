@@ -5,13 +5,6 @@ namespace OpenBlade.Display;
 
 internal static class MonitorEdidReader
 {
-    internal static bool TryReadVerticalRange(string monitorDevicePath, out EdidVerticalRange range)
-    {
-        range = default;
-        return TryRead(monitorDevicePath, out byte[] edid) &&
-            EdidVerticalRangeParser.TryParse(edid, out range);
-    }
-
     internal static bool TryRead(string monitorDevicePath, out byte[] edid)
     {
         edid = [];

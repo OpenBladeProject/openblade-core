@@ -507,26 +507,6 @@ internal sealed class Rz090528BrightnessLightingPort : IProductionLightingPort, 
         }
     }
 
-    internal async Task SetLogoCandidateStateAsync(
-        LogoLightingMode mode,
-        CancellationToken cancellationToken)
-    {
-        if (!Enum.IsDefined(mode))
-        {
-            throw new ArgumentOutOfRangeException(nameof(mode));
-        }
-
-        await EnterAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await SetLogoCoreAsync(mode, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            operationGate.Release();
-        }
-    }
-
     public async Task<LightingLowPowerOffResult> TurnOffForLowPowerAsync(
         Func<bool> stillSuspending,
         CancellationToken cancellationToken)
