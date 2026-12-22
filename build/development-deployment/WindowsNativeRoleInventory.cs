@@ -5,10 +5,20 @@ using System.Security.Cryptography;
 
 namespace OpenBlade.Deployment;
 
+// The order is the digest order of the inventory.
 internal enum WindowsNativeRole
 {
     Service,
     SessionAgent,
+    FanStopGuardian,
+}
+
+// The value is the version in the inventory's header. Each version lists the first roles of
+// WindowsNativeRole, no more and no fewer.
+internal enum WindowsNativeInventoryVersion
+{
+    ServiceAndAgent = 1,
+    WithFanStopGuardian = 2,
 }
 
 internal enum WindowsNativeInventoryAuthority
@@ -42,53 +52,72 @@ internal sealed record WindowsNativeInventorySnapshot(
 internal sealed class WindowsNativeRoleInventory
 {
     internal const string ResourceName = "OpenBlade.WindowsNativeRoleInventory.bin";
-    internal const string ResourcePath = @"payload\" + ResourceName;
     internal const int MaximumRoleImageBytes = 64 * 1024 * 1024;
     private const int RevisionBytes = 20;
     private const int BuildBytes = RevisionBytes + (4 * sizeof(ushort));
     private const int DigestBytes = SHA256.HashSizeInBytes;
-    private static ReadOnlySpan<byte> Header => "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8;
 
-    internal static int ResourceSize => Header.Length + BuildBytes + (2 * DigestBytes);
+    // Production authors and reads this version only. Callers that admit another one must name it.
+    internal const WindowsNativeInventoryVersion AdmittedVersion = WindowsNativeInventoryVersion.ServiceAndAgent;
 
-    private readonly string serviceSha256;
-    private readonly string sessionAgentSha256;
+    private readonly ImmutableArray<string> sha256ByRole;
 
-    private WindowsNativeRoleInventory(ReadOnlySpan<byte> service, ReadOnlySpan<byte> sessionAgent)
+    private WindowsNativeRoleInventory(ImmutableArray<string> sha256ByRole) => this.sha256ByRole = sha256ByRole;
+
+    internal static int ResourceSize(WindowsNativeInventoryVersion version) =>
+        Header(version).Length + BuildBytes + (RoleCount(version) * DigestBytes);
+
+    private static ReadOnlySpan<byte> Header(WindowsNativeInventoryVersion version) => version switch
     {
-        serviceSha256 = Convert.ToHexStringLower(service);
-        sessionAgentSha256 = Convert.ToHexStringLower(sessionAgent);
-    }
+        WindowsNativeInventoryVersion.ServiceAndAgent => "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8,
+        WindowsNativeInventoryVersion.WithFanStopGuardian => "OpenBlade.WindowsNativeRoles\0v2\0win-x64\0"u8,
+        _ => throw new ArgumentOutOfRangeException(nameof(version)),
+    };
+
+    private static int RoleCount(WindowsNativeInventoryVersion version) => version switch
+    {
+        WindowsNativeInventoryVersion.ServiceAndAgent => 2,
+        WindowsNativeInventoryVersion.WithFanStopGuardian => 3,
+        _ => throw new ArgumentOutOfRangeException(nameof(version)),
+    };
 
     internal static string FileName(WindowsNativeRole role) => role switch
     {
         WindowsNativeRole.Service => "openblade-windows-service-candidate.exe",
         WindowsNativeRole.SessionAgent => "openblade-windows-agent-candidate.exe",
+        WindowsNativeRole.FanStopGuardian => "openblade-fan-stop-guardian.exe",
         _ => throw new ArgumentOutOfRangeException(nameof(role)),
     };
-
-    internal static string PayloadPath(WindowsNativeRole role) => @"payload\" + FileName(role);
 
     internal static string InstalledFileName(WindowsNativeRole role) => role switch
     {
         WindowsNativeRole.Service => "OpenBlade.Service.exe",
         WindowsNativeRole.SessionAgent => "OpenBlade.SessionAgent.exe",
+        WindowsNativeRole.FanStopGuardian => "OpenBlade.FanStop.Guardian.exe",
         _ => throw new ArgumentOutOfRangeException(nameof(role)),
     };
 
-    // Build output alone is not a trust decision. Take both roles from one controlled x64 build.
+    // Build output alone is not a trust decision. Take every role from one controlled x64 build.
     internal static ImmutableArray<byte> CreateResource(
-        WindowsNativeBuildIdentity build, Func<string, ImmutableArray<byte>> readBuildOutput)
+        WindowsNativeBuildIdentity build, Func<string, ImmutableArray<byte>> readBuildOutput,
+        WindowsNativeInventoryVersion version = AdmittedVersion)
     {
-        byte[] identity = EncodeBuild(build);
-        byte[] service = HashNativeImage(readBuildOutput(FileName(WindowsNativeRole.Service)));
-        byte[] agent = HashNativeImage(readBuildOutput(FileName(WindowsNativeRole.SessionAgent)));
-        if (CryptographicOperations.FixedTimeEquals(service, agent))
+        var resource = ImmutableArray.CreateBuilder<byte>(ResourceSize(version));
+        resource.AddRange(Header(version));
+        resource.AddRange(EncodeBuild(build));
+        var distinct = new HashSet<string>(StringComparer.Ordinal);
+        for (int role = 0; role < RoleCount(version); role++)
         {
-            throw new InvalidDataException("The native Service and Session Agent outputs must be distinct.");
+            byte[] digest = HashNativeImage(readBuildOutput(FileName((WindowsNativeRole)role)));
+            if (!distinct.Add(Convert.ToHexStringLower(digest)))
+            {
+                throw new InvalidDataException("The native role outputs must be distinct.");
+            }
+
+            resource.AddRange(digest);
         }
 
-        return [.. Header, .. identity, .. service, .. agent];
+        return resource.MoveToImmutable();
     }
 
     // The caller supplies the selected release from existing signed-release verification.
@@ -145,7 +174,8 @@ internal sealed class WindowsNativeRoleInventory
         WindowsNativePayloadIdentity identity, ImmutableArray<WindowsNativeInventoryEntry> entries)
     {
         if (entries.IsDefaultOrEmpty || entries.Length != 1
-            || !string.Equals(entries[0].FilePath, ResourcePath, StringComparison.Ordinal)
+            || (entries[0].FilePath != WindowsNativePayloadPaths.Separate.Inventory
+                && entries[0].FilePath != WindowsNativePayloadPaths.SharedAuthored.Inventory)
             || !string.Equals(entries[0].OwnerPackageId, "OpenBladeSetup", StringComparison.Ordinal)
             || !string.Equals(entries[0].AttachedContainerId, "WixAttachedContainer", StringComparison.Ordinal))
         {
@@ -153,7 +183,7 @@ internal sealed class WindowsNativeRoleInventory
         }
 
         ReadOnlySpan<byte> resource = entries[0].Resource.AsSpan();
-        if (resource.Length != ResourceSize)
+        if (resource.Length != ResourceSize(AdmittedVersion))
         {
             throw new InvalidDataException("The attached Setup inventory has an invalid size.");
         }
@@ -181,37 +211,44 @@ internal sealed class WindowsNativeRoleInventory
             throw new InvalidDataException("The native inventory has no trust for the selected product payload.");
         }
 
-        return Decode(build, authenticated.Resource.AsSpan());
+        return Decode(build, authenticated.Resource.AsSpan(), AdmittedVersion);
     }
 
-    internal static WindowsNativeRoleInventory DecodeForBuild(WindowsNativeBuildIdentity build, ReadOnlySpan<byte> resource)
-        => Decode(EncodeBuild(build), resource);
+    // The caller states the version it admits. The resource never selects its own reader, so an
+    // inventory with more or fewer roles is refused and its extra role cannot go unnoticed.
+    internal static WindowsNativeRoleInventory DecodeForBuild(WindowsNativeBuildIdentity build, ReadOnlySpan<byte> resource,
+        WindowsNativeInventoryVersion version = AdmittedVersion) => Decode(EncodeBuild(build), resource, version);
 
-    private static WindowsNativeRoleInventory Decode(ReadOnlySpan<byte> build, ReadOnlySpan<byte> resource)
+    private static WindowsNativeRoleInventory Decode(ReadOnlySpan<byte> build, ReadOnlySpan<byte> resource,
+        WindowsNativeInventoryVersion version)
     {
-        if (resource.Length != ResourceSize
-            || !resource.StartsWith(Header)
-            || !resource.Slice(Header.Length, BuildBytes).SequenceEqual(build))
+        ReadOnlySpan<byte> header = Header(version);
+        if (resource.Length != ResourceSize(version)
+            || !resource.StartsWith(header)
+            || !resource.Slice(header.Length, BuildBytes).SequenceEqual(build))
         {
             throw new InvalidDataException("The authenticated native inventory does not match the selected Windows x64 build.");
         }
 
-        ReadOnlySpan<byte> service = resource.Slice(Header.Length + BuildBytes, DigestBytes);
-        ReadOnlySpan<byte> agent = resource[^DigestBytes..];
-        if (CryptographicOperations.FixedTimeEquals(service, agent))
+        var digests = ImmutableArray.CreateBuilder<string>(RoleCount(version));
+        for (var rest = resource[(header.Length + BuildBytes)..]; !rest.IsEmpty; rest = rest[DigestBytes..])
         {
-            throw new InvalidDataException("The authenticated native inventory does not identify two distinct roles.");
+            string digest = Convert.ToHexStringLower(rest[..DigestBytes]);
+            if (digests.Contains(digest))
+            {
+                throw new InvalidDataException("The authenticated native inventory does not identify distinct roles.");
+            }
+
+            digests.Add(digest);
         }
 
-        return new(service, agent);
+        return new(digests.MoveToImmutable());
     }
 
-    internal string GetExpectedSha256(WindowsNativeRole role) => role switch
-    {
-        WindowsNativeRole.Service => serviceSha256,
-        WindowsNativeRole.SessionAgent => sessionAgentSha256,
-        _ => throw new ArgumentOutOfRangeException(nameof(role)),
-    };
+    internal string GetExpectedSha256(WindowsNativeRole role) =>
+        (uint)role < (uint)sha256ByRole.Length
+            ? sha256ByRole[(int)role]
+            : throw new ArgumentOutOfRangeException(nameof(role), role, "The inventory does not list this role.");
 
     internal void VerifyCandidate(WindowsNativeRole role, ImmutableArray<byte> image)
     {

@@ -26,6 +26,55 @@ revision, four little-endian unsigned 16-bit version components, and two
 revision and product version, under their fixed Cargo names. The PE check
 cannot infer an executable's behavior or correct a mislabeled build input.
 
+## Inventory versions
+
+The header names the version, and the version fixes the roles and their order.
+
+| Version | Digests, in order | Size | Use |
+| --- | --- | --- | --- |
+| `v1` | Service, Session Agent | 132 bytes | The only version production writes and reads |
+| `v2` | Service, Session Agent, Fan Stop guardian | 164 bytes | Codec and tests only |
+
+A reader is told which version to accept and refuses every other one. It does
+not choose a version from the bytes, so an extra role cannot pass unnoticed.
+All digests in one inventory must differ. Admitting the guardian also needs
+the package record, the epoch and the Rust reader to change, so the bundle
+reader still refuses a `v2` inventory and a guardian image.
+
+## Payload layouts
+
+`WindowsNativePayloadPaths` holds the paths. New bundles use the separate
+layout:
+
+| File | Path in the bundle |
+| --- | --- |
+| Inventory | `payload\native\OpenBlade.WindowsNativeRoleInventory.bin` |
+| Service | `payload\native\openblade-windows-service-candidate.exe` |
+| Session Agent | `payload\native\openblade-windows-agent-candidate.exe` |
+
+The folder holds these files and nothing else. The managed payload keeps its
+own `OpenBlade.Service.exe` and `OpenBlade.SessionAgent.exe`. The native images
+take those names only in the `app` folder of an installed epoch.
+
+Bundles made earlier use a shared layout, in which the native images have the
+paths of the managed executables. The offline fixture bundles have the Cargo
+names directly under `payload`. Both stay readable with the same checks as
+before.
+
+Any path in `payload\native` selects the separate layout for the whole bundle.
+The reader then refuses:
+
+- a missing inventory or role, also when it is present at its shared path;
+- a second copy of a role or inventory name anywhere in the bundle;
+- any other file in the folder, a nested folder, or different letter case;
+- a path that is absolute, uses `/`, or contains `..`.
+
+Reading the managed files of such a bundle applies the same rules, leaves the
+native files out of the result, and does not extract them. A reader from before
+this layout refuses the bundle, because the inventory is not at the path it
+knows. Setup still copies the whole payload, including this folder, so
+packaging must not use the layout until Setup excludes the folder.
+
 ## Phase 9l offline package reader
 
 The reader accepts the selected standard LocalDev release from the existing
@@ -35,10 +84,10 @@ read-sharing handle that denies write and delete sharing. The existing installer
 verifier checks the size and SHA-256 through that handle. The adapter then
 reads from the same handle after it is rewound.
 
-The fixed location for a future inventory is
-`WixAttachedContainer\payload\OpenBlade.WindowsNativeRoleInventory.bin`,
-owned by the `OpenBladeSetup` chain package. The reader requires one exact
-match and validates the embedded Windows x64 build and distinct role digests.
+The inventory has one fixed location in `WixAttachedContainer` for each
+[payload layout](#payload-layouts) and belongs to the `OpenBladeSetup` chain
+package. The reader requires one exact match and validates the embedded
+Windows x64 build and distinct role digests.
 The adapter must inspect the complete logical declarations and physical
 container membership for duplicate or aliased entries, establish unique
 ownership, and bound the resource read to its fixed size. It takes the
@@ -76,7 +125,7 @@ the selected commit. The encoder uses that commit ID, its four-part product
 file version, and the final executable bytes. WiX builds a scratch bundle
 using plain-text placeholders for its bootstrapper application and primary
 chain executable. The fixed `OpenBladeSetup` package owns the inventory and
-both role payloads under `WixAttachedContainer\payload`.
+both role payloads under `WixAttachedContainer\payload\native`.
 
 The test holds a read-sharing guard on the bundle during WiX's path-based
 extraction and checks the manifest declarations, exact inventory bytes and
