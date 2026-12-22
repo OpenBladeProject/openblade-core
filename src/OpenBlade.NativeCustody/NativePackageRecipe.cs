@@ -25,10 +25,10 @@ internal sealed class NativePackageRecipe
     private const string PackageV3 = "OpenBlade.NativePackage.v3", EpochV2 = "OpenBlade.NativeEpoch.v2";
     private const int NameField = 10;
 
-    private static readonly NativePackageImage service = new("OpenBlade.Service.exe", "service", 8);
-    private static readonly NativePackageImage agent = new("OpenBlade.SessionAgent.exe", "agent", 9);
+    private static readonly NativePackageImage ServiceImage = new("OpenBlade.Service.exe", "service", 8);
+    private static readonly NativePackageImage AgentImage = new("OpenBlade.SessionAgent.exe", "agent", 9);
     // After every field of the two-role record, so those keep their positions.
-    private static readonly NativePackageImage guardian = new("OpenBlade.FanStop.Guardian.exe", GuardianRole, 12);
+    private static readonly NativePackageImage GuardianImage = new("OpenBlade.FanStop.Guardian.exe", GuardianRole, 12);
 
     private static NativePackageRecipe ServiceAndAgent { get; } = new()
     {
@@ -38,7 +38,7 @@ internal sealed class NativePackageRecipe
         EpochHeader = "OpenBlade.NativeEpoch.v1",
         EpochLines = 12,
         InventoryVersion = 1,
-        Images = [service, agent],
+        Images = [ServiceImage, AgentImage],
     };
 
     private static NativePackageRecipe WithGuardian { get; } = new()
@@ -49,7 +49,7 @@ internal sealed class NativePackageRecipe
         EpochHeader = EpochV2,
         EpochLines = 13,
         InventoryVersion = 2,
-        Images = [service, agent, guardian],
+        Images = [ServiceImage, AgentImage, GuardianImage],
     };
 
     internal required string Name { get; init; }
