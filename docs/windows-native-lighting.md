@@ -1406,8 +1406,10 @@ activation.
 - Nothing else reads it. No lighting request, frame, renderer, suppression,
   ownership or restore depends on it, and the lighting ownership policy stays
   the only thing that restores lighting.
-  `readiness_tests/lighting_advisory.rs` compares the same lighting requests
-  under each advisory and scans the lighting sources for a reader.
+  Two tests compare the same lighting under each advisory: the requests
+  (`readiness_tests/lighting_advisory.rs`), and the origin tick's keepalive,
+  suppression, yield, restore and correction with the animated stream
+  (`readiness_tests/lighting_restore.rs`).
 
 Managed's replies, publications and advisories over reports, user switches,
 lost sessions and a lost laptop are recorded by
@@ -1423,8 +1425,11 @@ Differences from managed:
   reporting connection still controls the session. Native reads the console
   session's signed-in user when a report arrives and at each publication while
   an observation of the verified laptop is held.
-- A caller that lost the control session is closed without a reply, as for
-  every native mutation, where managed answers Blocked.
+- A caller outside the control session is closed without a reply, as for every
+  native mutation. Managed's `ServiceRequestAccessPolicy` refuses it before the
+  runtime with a failure response, "Session automation reports require the
+  active local interactive Windows session." Managed answers Blocked only when
+  the session is lost after that check.
 
 Nothing here is physically validated.
 

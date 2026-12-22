@@ -48,8 +48,9 @@ and the classifier.
   guess. A report the Service answers with anything but Stored waits for the
   next 30 s observation, as in managed.
 - A reconnect, an unreadable status, or a session that no longer controls the
-  laptop ends the observation at once and forgets the published advisory. What
-  was observed for an earlier connection or model is dropped, not sent.
+  laptop ends the observation at once. The first two also forget the published
+  advisory. What was observed for an earlier connection or model is dropped,
+  not sent.
 - Losing the Agent's origin ends the role.
 
 ## Reading LampArrays without WinRT
@@ -73,11 +74,14 @@ selector string.
 
 - **An exact array counts as connected when Windows has its interface present
   and active.** Managed also needs `FromIdAsync` to open it and `IsConnected` to
-  be true. While an array is present but cannot be opened, managed retries
-  every 5 s and reports nothing; native reports May control. An array that is
-  present with `IsConnected` false gives no advisory in managed and May control
-  natively. Both err toward telling the user that Windows can override the
-  lighting.
+  be true. With the switch on and one exact array present, native reports May
+  control where managed:
+  - reports nothing and retries after 5 s, if the open throws;
+  - reports Off, if the open returns null;
+  - reports nothing, if `IsConnected` is false.
+
+  In each case native tells the user that Windows can override the lighting,
+  where managed says nothing or Off.
 - An array that Windows does not identify fails an observation that found no
   exact one, as an array managed could not open does.
 - The observation's diagnostics carry the number of exact arrays. The lamp
