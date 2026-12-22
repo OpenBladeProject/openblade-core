@@ -1,7 +1,8 @@
 //! The Windows Dynamic Lighting advisory through the installed dispatcher:
 //! managed's replies and published advisories, replayed from
 //! `tests/data/dynamic-lighting-service-vectors.json`, and that nothing reads
-//! the advisory but status. The rig's firmware versions name a listed laptop,
+//! the advisory but status (the origin tick's part of that is
+//! `lighting_restore.rs`). The rig's firmware versions name a listed laptop,
 //! since the exact RZ09-0581, the only laptop native admits, has no
 //! LampArray.
 use super::lighting_policy::{foreign_status, inactive_status, published, reply, request, written};
@@ -9,20 +10,25 @@ use super::*;
 
 const VECTORS: &str =
     include_str!("../../../../../tests/data/dynamic-lighting-service-vectors.json");
-const ADVISORY: &str = "windowsDynamicLightingAdvisory";
+pub(super) const ADVISORY: &str = "windowsDynamicLightingAdvisory";
 const OTHER: &str = "S-1-5-21-111-222-333-1002";
 /// `SERVICE_CONTROL_SESSIONCHANGE` and `WTS_CONSOLE_CONNECT`.
 const SESSION_CHANGE: u32 = 14;
 const CONSOLE_CONNECT: u32 = 1;
 
 /// The console session's user as Windows names it.
-type Console = Rc<RefCell<Option<&'static str>>>;
+pub(super) type Console = Rc<RefCell<Option<&'static str>>>;
 
 /// A rig whose laptop is `model`, verified, with a Static renderer, and whose
 /// console user the first lifecycle tick activated.
 async fn verified(model: &str) -> (Rig, Console) {
     let files = MemoryFiles::default();
     files.profiles(1);
+    verified_with(files, model).await
+}
+
+/// `verified` over saved `files`.
+pub(super) async fn verified_with(files: MemoryFiles, model: &str) -> (Rig, Console) {
     let rig = Rig::new(files);
     let console: Console = Rc::new(RefCell::new(Some(SID)));
     let read = console.clone();
@@ -71,7 +77,7 @@ async fn activate(rig: &Rig, console: &Console, user: &'static str) {
     tick(rig).await;
 }
 
-fn report(n: u8, model: &str, advisory: i64) -> Value {
+pub(super) fn report(n: u8, model: &str, advisory: i64) -> Value {
     request(
         n,
         "reportWindowsDynamicLightingAdvisory",
@@ -283,28 +289,4 @@ async fn lighting_does_the_same_whatever_the_advisory_says() {
     }
     assert_eq!(seen[0], seen[1]);
     assert_eq!(seen[0], seen[2]);
-}
-
-/// The advisory is advice: no lighting, ownership or restore source names it,
-/// but for the slot it is kept in and the request that records it.
-#[test]
-fn no_lighting_source_reads_the_advisory() {
-    for (name, source, allowed) in [
-        ("controls", include_str!("../lighting_controls.rs"), 0),
-        ("hosted", include_str!("../lighting_hosted.rs"), 0),
-        ("input", include_str!("../lighting_input.rs"), 0),
-        ("lifecycle", include_str!("../lighting_lifecycle.rs"), 0),
-        // The field, its comment and the module's two lines.
-        ("mutation", include_str!("../lighting_mutation.rs"), 4),
-        ("restore", include_str!("../lighting_restore.rs"), 0),
-        ("storage", include_str!("../lighting_storage.rs"), 0),
-        ("stream", include_str!("../lighting_stream.rs"), 0),
-        ("suppression", include_str!("../lighting_suppression.rs"), 0),
-    ] {
-        let named = source
-            .lines()
-            .filter(|line| line.to_ascii_lowercase().contains("advisory"))
-            .count();
-        assert_eq!(named, allowed, "{name}");
-    }
 }

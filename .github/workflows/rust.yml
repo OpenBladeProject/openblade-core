@@ -924,9 +924,11 @@ jobs:
           # The special-key binding capability (slice S11): managed's ReadWrite
           # access and slot set beside the lighting composition, alone and
           # beside the widest lighting and writer set. It adds no request, so
-          # the lanes pin the record, the package refusal and the export.
+          # the lanes pin the record, the package refusal and the export. The
+          # widest set also has the Dynamic Lighting advisory, whose lane there
+          # is the one that runs it beside the lighting restore.
           $specialKeys = @('openblade-windows-service-candidate', 'service-special-key-bindings-v1')
-          $specialKeysWide = @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1')
+          $specialKeysWide = @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-dynamic-lighting-v1')
           # One-shot laptop controls on RZ09-0581 over the scripted mutation
           # lane, alone, with the export, which records each executed
           # request, and beside keyboard lighting, which shares the recipe's
@@ -1321,6 +1323,7 @@ jobs:
               ($specialKeys + 'native_package'),
               ($specialKeysWide + 'diagnostic_export'),
               ($specialKeysWide + 'service_status::capability'),
+              ($specialKeysWide + 'lighting_advisory'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),
