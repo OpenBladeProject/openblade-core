@@ -116,8 +116,8 @@ Users read, takes no writer or custody lock, and writes nothing.
 | Store and service configuration | Session Agent |
 | --- | --- |
 | No ProgramData\OpenBlade.NativeEpochs | The one beside the Tray. Nothing else is read. |
-| An entry with that name that Setup did not create, and the service is outside it | The one beside the Tray. The entry is not opened further. |
-| No selection, Retired or Unresolved, and the service is outside the store | The one beside the Tray. Setup restores the managed service when an install stops before native startup, and leaves that epoch Unresolved. |
+| An entry with that name that Setup did not create or the Tray cannot read, and the service is outside it | The one beside the Tray. The entry is not opened further. |
+| No selection, Retired or Unresolved, and the service is outside the store | The one beside the Tray. When an install stops before native startup, Setup retires its epoch and restores the managed service. It is Unresolved when Setup could not finish that. |
 | Committed, and the service runs the epoch's Service image | The epoch's Agent. |
 | Provisional, a frontier ahead of the selection, or a service that names another backend | None: the installation is changing or was interrupted. |
 | Any record, folder or image that is missing, malformed, untrusted or a reparse point | None. |
@@ -141,7 +141,9 @@ Decisions that differ from the managed Tray or need a reason:
 - Any user can create an entry with the store's name in ProgramData. Only its
   owner tells it apart: Setup creates the store owned by Administrators, and a
   standard user cannot assign that owner. ObserveStore applies this one rule for
-  the Tray, the managed Service's admission and Setup. See
+  the Tray, the managed Service's admission and Setup. An entry whose owner the
+  Tray cannot read is treated the same here, because Setup lets Users read its
+  store and only administrators configure the service. See
   [store presence](windows-native-origin-status.md#store-presence).
 - Launch keeps the managed process settings: no shell, no verb and no arguments,
   so the Agent has the Tray's user and integrity. Only the path and working
@@ -172,6 +174,62 @@ binds readiness to this provisional commitment. Missing incoming origin/launch
 binding denies. After attempted native activation, errors preserve unresolved
 state and bypass the managed runner's automatic restoration/fallback sequence.
 The default managed path keeps its previous behavior.
+
+### Failure before native startup
+
+A managed-to-native install that fails, or is canceled, before Setup submits the
+native start gives the user the working managed version back. Setup does this in
+order:
+
+1. SetupNativePackageTransaction.RollbackAsync marks the epoch Unresolved.
+2. It rolls the payload back. IsActivated stays true until the payload itself
+   reports that the previous files are in place (IsRolledBack). A leftover
+   folder that cannot be deleted after that is reported, but does not make the
+   outcome unknown.
+3. It releases the epoch's writer and calls WindowsNativeUnstartedEpoch, which
+   takes the writer again and decides from the files alone.
+4. SetupCommandRunner restores the managed Service and its registrations.
+
+Step 3 closes the epoch by where Begin stopped:
+
+| What is on disk | Rule |
+| --- | --- |
+| Nothing reserved | Nothing to close. |
+| A frontier that names this epoch | RetireNeverStarted, below. |
+| preparation.bin, which records the managed mailbox transfer | Left as it is, after custody confirms that this transfer cancels it. The managed Service then resolves it at its start as canceled-before-native-use. |
+| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. |
+
+RetireNeverStarted is the retirement Setup already uses for recovery, with the
+same Retired record, so an older build reads the store as before. Under the
+writer and the attempt custody lock it first requires no submission.bin, no
+Committed record, nothing in attempts but custody.lock, and no owner record that
+names the epoch. The in-memory possibleNativeActivation flag only skips the
+attempt; it never replaces this check.
+
+Setup keeps the epoch fenced, restores neither the Service nor its
+registrations, and reports that repair is needed when the payload outcome is
+unknown, a kept entry is torn or different, there is any sign of a start, or a
+record cannot be published. Custody accepts nothing new.
+
+Each interruption leaves a state that an earlier rule already covers. Up to the
+frontier it is one of Begin's own abandoned preparations, which stays fenced
+(see [what a later Begin does with it](windows-native-origin-status.md)). From
+the frontier on, the next Setup run finishes the publication and retires the
+epoch. After Retired, the managed Service is admitted.
+
+Setup reports "The previous version of OpenBlade was restored" with the reason
+for the failure, or "Repair is needed". On the next run, a Retired selection is
+history when Windows still runs the fixed managed Service: that Service is the
+predecessor, so another failure restores it again.
+
+Limits:
+
+- A crash, unlike a failure, before the frontier leaves the fence. A later
+  managed install does not lift it.
+- A failed write of a held evidence file removes the file, so a full disk does
+  not leave a torn one. A power loss can.
+- A managed Service build without a native trust domain refuses every retained
+  epoch, including a Retired one.
 
 No production constructor selects this wrapper yet. The next integrated stage
 must connect immutable generation layout to SCM/Agent launch, eagerly acquire
