@@ -786,6 +786,17 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The local dimming request writes nothing on this model, but no packaging
+    // stage has admitted a Service that answers it. Refuse its feature and its
+    // capability marker by name.
+    const LOCAL_DIMMING: &str = "service-local-dimming-clear-v1";
+    if has(LOCAL_DIMMING)
+        || value
+            .split(',')
+            .any(|capability| capability == LOCAL_DIMMING)
+    {
+        return Err(deny());
+    }
     // Fan Stop is served with its guardian unavailable: it stores settings
     // and refuses Stop. No packaging stage has admitted it, so refuse its
     // feature and its capability marker by name, before the profiles it

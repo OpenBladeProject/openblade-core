@@ -130,7 +130,7 @@ mod tests {
     }
 
     // One valid request per variant: each decodes wherever it is compiled.
-    fn variants() -> [StatusRequest; 40] {
+    fn variants() -> [StatusRequest; 41] {
         let id = || ID.to_owned();
         let version = PROTOCOL_VERSION;
         [
@@ -356,6 +356,10 @@ mod tests {
                 value: serde_json::json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}}),
                 lifetime: 1,
             },
+            StatusRequest::ClearLocalDimming {
+                version,
+                request_id: id(),
+            },
         ]
     }
 
@@ -400,9 +404,6 @@ mod tests {
         assert_eq!(operations.len(), 53);
         assert!(operations.contains("reportSessionPowerTransition"));
         assert!(operations.contains("updateProfiles"));
-        // Main's protocol 87 and 88 operations, which no native composition serves.
-        assert!(operations.contains("reportWindowsDynamicLightingAdvisory"));
-        assert!(operations.contains("clearLocalDimming"));
         for served in StatusRequest::OPERATIONS {
             assert!(operations.contains(served), "{served}");
         }
@@ -421,12 +422,12 @@ mod tests {
         }
     }
 
-    /// The eight operations whose managed reply on RZ09-0581 is a constant
+    /// The seven operations whose managed reply on RZ09-0581 is a constant
     /// refusal with no write and no persisted change, so native's typed
     /// unsupported reply stands for them (docs/windows-rust-development-service.md,
     /// "Retired managed operations"). Serving one needs the classification
     /// reviewed again, not only this list edited.
-    const RETIRED_PARITY: [&str; 8] = [
+    const RETIRED_PARITY: [&str; 7] = [
         "setExperimentalFeatures",
         "resumeExperimentalWrites",
         "observeCpuTuning",
@@ -434,12 +435,11 @@ mod tests {
         "restoreCpuTuning",
         "validatePadlessHyperBoostLifecycle",
         "validateThermalExternalDrift",
-        "clearLocalDimming",
     ];
 
     #[test]
     fn retired_managed_operations_stay_unserved_in_every_composition() {
-        assert_eq!(RETIRED_PARITY.into_iter().collect::<BTreeSet<_>>().len(), 8);
+        assert_eq!(RETIRED_PARITY.into_iter().collect::<BTreeSet<_>>().len(), 7);
         for operation in RETIRED_PARITY {
             assert!(managed_operations().contains(operation), "{operation}");
             assert!(!StatusRequest::serves(operation), "{operation}");

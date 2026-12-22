@@ -756,9 +756,12 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     let expected = format!("{expected},service-lifecycle-shutdown-v1");
     #[cfg(feature = "service-session-power-relay-v1")]
     let expected = format!("{expected},service-session-power-relay-v1");
-    // And the firmware compatibility override, last (build.rs).
+    // And the firmware compatibility override after them (build.rs).
     #[cfg(feature = "service-firmware-override-v1")]
     let expected = format!("{expected},service-firmware-override-v1");
+    // The local dimming refusal, last.
+    #[cfg(feature = "service-local-dimming-clear-v1")]
+    let expected = format!("{expected},service-local-dimming-clear-v1");
     assert_eq!(fields[8], expected);
 }
 

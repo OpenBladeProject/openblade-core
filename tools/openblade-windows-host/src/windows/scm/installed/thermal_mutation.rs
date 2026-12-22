@@ -290,6 +290,9 @@ mod firmware_override;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[path = "gpu_tuning_mutation.rs"]
 mod gpu_tuning;
+#[cfg(feature = "service-local-dimming-clear-v1")]
+#[path = "local_dimming_mutation.rs"]
+mod local_dimming;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 #[path = "low_power_cleanup.rs"]
 mod low_power;
