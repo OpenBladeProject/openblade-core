@@ -110,9 +110,9 @@ internal static class WindowsNativeInventoryBurnExtractor
 
             // Enumerate both physical tables before asking FDI to expand even the manifest.
             var ux = BurnFixtureCabinet.Open(snapshot, layout.Stub, layout.UxSize, ux: true,
-                MaxUxExpanded, MaxUxExpanded, cancellationToken, authoredUx: authored);
+                MaxUxExpanded, MaxUxExpanded, cancellationToken, authored: authored);
             var attached = BurnFixtureCabinet.Open(snapshot, layout.AttachedOffset, layout.AttachedSize, ux: false,
-                MaxAttachedExpanded, MaxAttachedMember, cancellationToken);
+                MaxAttachedExpanded, MaxAttachedMember, cancellationToken, authored);
             int manifestLength = ux.SizeOf("0");
             if (manifestLength > MaxManifest)
             {

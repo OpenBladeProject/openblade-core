@@ -32,7 +32,7 @@ internal static class BundleLimits
         {
             // Without its size limits, the reader still checks the whole file table.
             var cabinet = BurnFixtureCabinet.Open(bundle, checked((int)offset), (int)length, ux: false,
-                int.MaxValue, int.MaxValue, CancellationToken.None);
+                int.MaxValue, int.MaxValue, CancellationToken.None, authored: true);
             var sizes = Enumerable.Range(0, cabinet.Count)
                 .Select(index => (long)cabinet.SizeOf("a" + index.ToString(CultureInfo.InvariantCulture))).ToArray();
             limits.Add(new(Expanded, sizes.Sum(), WindowsNativeInventoryBurnExtractor.MaxAttachedExpanded));

@@ -44,7 +44,8 @@ reader still refuses a `v2` inventory and a guardian image in `payload\native`.
 ## Payload layouts
 
 `WindowsNativePayloadPaths` holds the paths. New bundles use the separate
-layout:
+layout, which `build/Publish-NativePackage.ps1` writes; see
+[building a native package](../../docs/windows-native-package-build.md):
 
 | File | Path in the bundle |
 | --- | --- |
@@ -68,6 +69,12 @@ The reader then refuses:
 - a second copy of a role or inventory name anywhere in the bundle;
 - any other file in the folder, a nested folder, or different letter case;
 - a path that is absolute, uses `/`, or contains `..`.
+
+WiX stores equal payload files once, and two managed runtime configurations are
+equal. In a bundle from the product authoring, the reader therefore accepts a cabinet
+member that names exactly the range of an earlier member, and more than one
+cabinet folder. Ranges may not overlap in another way, each name still has its own
+hash in the manifest, and shared bytes count toward the expanded limit each time.
 
 Reading the managed files of such a bundle checks the same declarations and
 leaves the native files out of the result. It does not decode the inventory or
@@ -127,7 +134,7 @@ its path-based `burn extract` command to expand the bootstrapper and payload
 containers, then checks the expanded files and manifest against the published
 build. A product adapter still needs evidence that it reads the verified
 snapshot, preserves physical member multiplicity, and bounds extraction
-before materializing data. The pinned product authoring has no inventory entry.
+before materializing data. `Publish.ps1` bundles have no inventory entry.
 Phase 9l exercises the reader in the offline deployment test project with an
 inert byte fixture and an injected adapter.
 

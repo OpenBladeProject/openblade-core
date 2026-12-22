@@ -23,6 +23,8 @@ public sealed class NativeInventoryToolTests : IDisposable
         ["OpenBlade.Service.dll"] = "library"u8.ToArray(),
         ["OpenBlade.Service.deps.json"] = "{}"u8.ToArray(),
         ["OpenBlade.Service.runtimeconfig.json"] = "{ }"u8.ToArray(),
+        // Equal files share one copy in the cabinet.
+        ["OpenBlade.Tray.runtimeconfig.json"] = "{ }"u8.ToArray(),
         ["Notice.txt"] = "notice"u8.ToArray(),
     };
 
@@ -46,11 +48,18 @@ public sealed class NativeInventoryToolTests : IDisposable
 
     public void Dispose() => Directory.Delete(root, recursive: true);
 
-    [Fact]
-    public void WritesTheNativeFolderAndReadsItBackFromTheBundle()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void WritesTheNativeFolderAndReadsItBackFromTheBundle(bool signed)
     {
         JsonElement written = Accept("write", Images);
         BuildInstaller();
+        if (signed)
+        {
+            Put(Installer, WindowsNativeInventoryBurnExtractorTests.WithCertificateTables(File.ReadAllBytes(Installer)));
+        }
+
         JsonElement verified = Accept("verify", Installer);
 
         Assert.Equal([InventoryName, AgentName, ServiceName],
@@ -66,14 +75,14 @@ public sealed class NativeInventoryToolTests : IDisposable
         }
 
         Assert.Equal(new FileInfo(Installer).Length, verified.GetProperty("size").GetInt64());
-        // Setup and the four managed files that carry or steer code.
-        Assert.Equal(5, verified.GetProperty("managedFiles").GetInt32());
+        // Setup and the five managed files that carry or steer code.
+        Assert.Equal(6, verified.GetProperty("managedFiles").GetInt32());
         long[] sizes = [.. Directory.GetFiles(Bundle, "*", SearchOption.AllDirectories).Select(path => new FileInfo(path).Length), 1];
         Assert.Equal(sizes.Length, Limit(verified, "files in the cabinet"));
         Assert.Equal(sizes.Sum(), Limit(verified, "expanded bytes"));
         Assert.Equal(sizes.Max(), Limit(verified, "bytes of the largest file"));
         Assert.Equal(Math.Max(Service.Length, Agent.Length), Limit(verified, "bytes of the largest role image"));
-        Assert.InRange(Limit(verified, "cabinet bytes"), sizes.Sum(), new FileInfo(Installer).Length);
+        Assert.InRange(Limit(verified, "cabinet bytes"), sizes.Sum() - 3, new FileInfo(Installer).Length);
     }
 
     [Fact]
@@ -105,7 +114,7 @@ public sealed class NativeInventoryToolTests : IDisposable
     [InlineData(@"payload\native\extra.bin", @"does not hold the staged payload\native\extra.bin")]
     [InlineData(@"payload\OpenBlade.Service.exe", "OpenBlade.Service.exe in the bundle differs")]
     [InlineData("OpenBlade.Setup.exe", "OpenBlade.Setup.exe in the bundle differs")]
-    [InlineData(@"payload\added.txt", "holds 10 files; 10 were staged")]
+    [InlineData(@"payload\added.txt", "holds 11 files; 11 were staged")]
     public void VerifyRefusesAStagedFileThatTheBundleDoesNotHold(string file, string expected)
     {
         _ = Accept("write", Images);
@@ -117,7 +126,7 @@ public sealed class NativeInventoryToolTests : IDisposable
     [Theory]
     [InlineData(@"payload\native\" + AgentName, @"payload\native\" + AgentName + " is in the bundle but was not staged")]
     [InlineData(@"payload\OpenBlade.Service.dll", "OpenBlade.Service.dll in the bundle differs")]
-    [InlineData(@"payload\Notice.txt", "holds 10 files; 8 were staged")]
+    [InlineData(@"payload\Notice.txt", "holds 11 files; 9 were staged")]
     public void VerifyRefusesABundleFileThatWasNotStaged(string file, string expected)
     {
         _ = Accept("write", Images);
@@ -163,7 +172,7 @@ public sealed class NativeInventoryToolTests : IDisposable
         }
 
         BuildInstaller(managed: many);
-        Assert.Contains("refuse this bundle: files in the cabinet: 518, at most 512.", Refuse("verify", Installer), StringComparison.Ordinal);
+        Assert.Contains("refuse this bundle: files in the cabinet: 519, at most 512.", Refuse("verify", Installer), StringComparison.Ordinal);
 
         File.WriteAllBytes(Installer, bundle);
         using (FileStream role = File.OpenWrite(Path.Combine(Native, AgentName)))

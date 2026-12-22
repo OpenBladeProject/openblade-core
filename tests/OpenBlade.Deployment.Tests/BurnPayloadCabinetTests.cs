@@ -1,0 +1,109 @@
+using System.Text;
+using static OpenBlade.Deployment.Tests.WindowsNativeInventoryBurnExtractorTests;
+
+namespace OpenBlade.Deployment.Tests;
+
+// A complete managed payload has equal files, such as two runtime configurations, and WiX
+// stores those once. These cabinets have the folders and shared ranges that WiX writes.
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed class BurnPayloadCabinetTests
+{
+    private const int Limit = 1024 * 1024;
+    private static readonly byte[] Large = [.. Enumerable.Range(0, 40000).Select(value => (byte)(value % 251))];
+
+    [Fact]
+    public void ReadsFilesThatShareOneStoredCopy()
+    {
+        (string Name, byte[] Bytes)[] members =
+        [
+            ("a0", Large), ("a1", "config"u8.ToArray()), ("a2", "between"u8.ToArray()),
+            ("a3", "config"u8.ToArray()), ("a4", "last"u8.ToArray()), ("a5", "config"u8.ToArray()),
+        ];
+        byte[] bytes = WixPayloadCabinet(members);
+        Assert.Equal(3, bytes[26]);
+        var cabinet = Open(bytes);
+
+        Assert.Equal(members.Length, cabinet.Count);
+        foreach (var (name, expected) in members)
+        {
+            Assert.Equal(expected.Length, cabinet.SizeOf(name));
+            Assert.Equal(expected, cabinet.Extract(name, CancellationToken.None));
+        }
+    }
+
+    [Fact]
+    public void SharedCopiesCountTowardTheExpandedLimit()
+    {
+        byte[] bytes = WixPayloadCabinet(("a0", Large), ("a1", "x"u8.ToArray()), ("a2", Large), ("a3", Large));
+        _ = Open(bytes, maximum: (3 * Large.Length) + 1);
+        Assert.Contains("expanded size is invalid", Refuse(bytes, maximum: 3 * Large.Length), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    // Entries are folder, offset, size. The folders hold "firstsame" and "second".
+    [InlineData("0 0 5, 0 5 4, 1 0 6", null)]
+    [InlineData("0 0 5, 0 5 4, 1 0 6, 0 5 4", null)]
+    [InlineData("0 0 5, 0 5 4, 0 0 5, 1 0 6", null)]
+    [InlineData("0 0 5, 0 5 4, 1 0 6, 0 5 3", "overlap")]
+    [InlineData("0 0 5, 0 5 4, 1 0 6, 0 4 4", "overlap")]
+    [InlineData("0 0 5, 0 5 4, 1 0 6, 1 5 4", "overlap")]
+    [InlineData("0 0 5, 0 4 4, 1 0 6", "overlap")]
+    [InlineData("0 0 5, 0 6 3, 1 0 6", "overlap")]
+    [InlineData("0 0 5, 0 5 4, 1 1 5", "overlap")]
+    [InlineData("0 0 5, 0 5 4, 2 0 6", "overlap")]
+    [InlineData("1 0 6, 0 0 5, 0 5 4", "overlap")]
+    [InlineData("0 0 5, 0 5 4", "does not end at the folder data")]
+    [InlineData("0 0 5, 1 0 6", "do not cover")]
+    [InlineData("0 0 5, 0 5 4, 1 0 5", "do not cover")]
+    public void EachStoredByteBelongsToAMemberAndOnlyWholeMembersAreShared(string layout, string? refusal)
+    {
+        CabinetEntry[] entries = [.. layout.Split(", ").Select((entry, index) =>
+        {
+            int[] values = [.. entry.Split(' ').Select(int.Parse)];
+            return new CabinetEntry("a" + index, values[0], values[1], values[2]);
+        })];
+        byte[] bytes = Cabinet(entries, ["firstsame"u8.ToArray(), "second"u8.ToArray()]);
+        if (refusal is null)
+        {
+            Assert.Equal(entries.Length, Open(bytes).Count);
+            // Only an authored bundle comes from WiX with a whole payload.
+            Assert.Contains("header", Refuse(bytes, authored: false), StringComparison.Ordinal);
+        }
+        else
+        {
+            Assert.Contains(refusal, Refuse(bytes), StringComparison.Ordinal);
+        }
+    }
+
+    [Fact]
+    public void AFixtureCabinetCannotShareACopy()
+    {
+        byte[] bytes = Cabinet([new("a0", 0, 0, 5), new("a1", 0, 0, 5)], ["first"u8.ToArray()]);
+        Assert.Equal(2, Open(bytes).Count);
+        Assert.Contains("overlap", Refuse(bytes, authored: false), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void MoreFoldersThanMembersAreRefused()
+    {
+        byte[] bytes = Cabinet([new("a0", 0, 0, 5)], ["first"u8.ToArray(), "second"u8.ToArray()]);
+        Assert.Contains("header", Refuse(bytes), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AUserInterfaceCabinetKeepsItsOwnRule()
+    {
+        // The bootstrapper's cabinet may repeat only the file directly before.
+        byte[] manifest = Encoding.UTF8.GetBytes("manifest");
+        CabinetEntry[] adjacent = [new("0", 0, 0, 8), new("u0", 0, 8, 1), new("u1", 0, 8, 1)];
+        CabinetEntry[] apart = [new("0", 0, 0, 8), new("u0", 0, 8, 1), new("u1", 0, 9, 1), new("u2", 0, 8, 1)];
+        Assert.Equal(3, Open(Cabinet(adjacent, [[.. manifest, 1]]), ux: true).Count);
+        Assert.Contains("overlap", Refuse(Cabinet(apart, [[.. manifest, 1, 2]]), ux: true), StringComparison.Ordinal);
+    }
+
+    private static BurnFixtureCabinet Open(byte[] cabinet, int maximum = Limit, bool authored = true, bool ux = false) =>
+        BurnFixtureCabinet.Open(new MemoryStream(cabinet), 0, cabinet.Length, ux, maximum, maximum, CancellationToken.None, authored);
+
+    private static string Refuse(byte[] cabinet, int maximum = Limit, bool authored = true, bool ux = false) =>
+        Assert.Throws<InvalidDataException>(() => Open(cabinet, maximum, authored, ux)).Message;
+}
