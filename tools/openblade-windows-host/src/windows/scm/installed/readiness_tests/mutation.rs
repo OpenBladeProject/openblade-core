@@ -50,6 +50,8 @@ mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_release.rs"]
 mod tfc_release;
+#[path = "thermal_notices.rs"]
+mod thermal_notices;
 #[path = "thermal_presets.rs"]
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
@@ -57,6 +59,8 @@ mod unclassified_external;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
+use crate::installed::readiness::thermal_native::in_flight_proof;
+use crate::origin_lifetime::InFlight;
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
@@ -712,6 +716,13 @@ impl Custody {
             notice_during_authorize: StdMutex::new(None),
         })
     }
+    /// The recipe state of a capture, after a power sample, as
+    /// `Identity::pin` and `CleanupGuard::capture` take it.
+    fn in_flight(&self) -> io::Result<InFlight> {
+        Fresh::power_generation(self);
+        let in_flight = self.lifecycle.in_flight();
+        Ok(in_flight.ok_or(io::ErrorKind::PermissionDenied)?)
+    }
     /// Whether this lease may write the Driver-mode record: it activated
     /// mutation and is not recovery-only, as the owner Store requires.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -1127,22 +1138,42 @@ impl Settle for SettleFresh {
 }
 /// Test model of `WindowsGuard::capture`'s epoch pin: a write capture whose
 /// request and owned-Stop admissions both refuse once a power or session
-/// notice advances the lifecycle epoch it captured at. Its settle renewal is
+/// notice advances the lifecycle epoch it captured at, unless its recipe is
+/// in flight and passes the notice (`InFlight`). Its settle renewal is
 /// the custody's (`Custody::capture_settle`).
 struct PinnedFresh {
     custody: Arc<Custody>,
     epoch: u64,
+    in_flight: InFlight,
 }
 impl PinnedFresh {
     fn new(custody: Arc<Custody>) -> io::Result<Self> {
+        let in_flight = custody.in_flight()?;
         let epoch = custody
             .lifecycle
             .active()
             .ok_or(io::ErrorKind::PermissionDenied)?;
-        Ok(Self { custody, epoch })
+        Ok(Self {
+            custody,
+            epoch,
+            in_flight,
+        })
     }
     fn current(&self) -> bool {
         self.custody.lifecycle.active() == Some(self.epoch)
+            || self.in_flight.carries(&self.custody.lifecycle)
+    }
+    /// The custody's admission under the pin, as `WindowsGuard::admit_for`
+    /// orders them.
+    fn admit(&self, custody: impl FnOnce() -> Option<ReadAdmission>) -> Option<ReadAdmission> {
+        let admission = self.current().then(custody)??;
+        let lifecycle = &self.custody.lifecycle;
+        Some(in_flight_proof(
+            admission,
+            self.epoch,
+            &self.in_flight,
+            lifecycle,
+        ))
     }
 }
 #[cfg(feature = "service-lighting-v1")]
@@ -1183,12 +1214,13 @@ impl Fresh for PinnedFresh {
         Fresh::verify_health(self.custody.as_ref())
     }
     fn authorize(&self) -> Option<ReadAdmission> {
-        self.current()
-            .then(|| Fresh::authorize(self.custody.as_ref()))?
+        self.admit(|| Fresh::authorize(self.custody.as_ref()))
+    }
+    fn enter_flight(&self) {
+        self.in_flight.enter();
     }
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
-        self.current()
-            .then(|| Fresh::authorize_owned_stop(self.custody.as_ref()))?
+        self.admit(|| Fresh::authorize_owned_stop(self.custody.as_ref()))
     }
     #[cfg(feature = "service-lighting-v1")]
     fn authorize_frame(&self) -> Option<ReadAdmission> {
@@ -1256,6 +1288,7 @@ struct CleanupFresh {
     passed: Arc<dyn ReadCustody>,
     scope: CleanupScope,
     epoch: u64,
+    in_flight: InFlight,
 }
 #[cfg(feature = "service-fan-mutation-v2")]
 impl CleanupFresh {
@@ -1265,6 +1298,7 @@ impl CleanupFresh {
         scope: CleanupScope,
     ) -> io::Result<Arc<dyn Cleanup>> {
         Fresh::verify_health(custody.as_ref())?;
+        let in_flight = custody.in_flight()?;
         let epoch = custody
             .lifecycle
             .fence_for(scope.write_scope())
@@ -1274,6 +1308,7 @@ impl CleanupFresh {
             passed,
             scope,
             epoch,
+            in_flight,
         };
         // As `CleanupGuard::capture`: a refusal whose cause is fatal is
         // reported as fatal by the health check after it.
@@ -1288,7 +1323,10 @@ impl CleanupFresh {
         admit_cleanup(
             || Fresh::verify_health(c.as_ref()).is_ok(),
             || Some(true),
-            || c.lifecycle.fence_for(self.scope.write_scope()) == Some(self.epoch),
+            || {
+                c.lifecycle.fence_for(self.scope.write_scope()) == Some(self.epoch)
+                    || self.in_flight.carries(&c.lifecycle)
+            },
             || {
                 if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
                     Err(Denial::Admission)
@@ -1300,6 +1338,7 @@ impl CleanupFresh {
             },
             || self.passed.authorize_cleanup(self.scope),
         )
+        .map(|admission| in_flight_proof(admission, self.epoch, &self.in_flight, &c.lifecycle))
     }
 }
 #[cfg(feature = "service-fan-mutation-v2")]
@@ -1315,6 +1354,9 @@ impl Cleanup for CleanupFresh {
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.admit().ok()
+    }
+    fn enter_flight(&self) {
+        self.in_flight.enter();
     }
 }
 struct Origin(Arc<crate::loaded_origin::lifetime::Lifetime>, Arc<Custody>);

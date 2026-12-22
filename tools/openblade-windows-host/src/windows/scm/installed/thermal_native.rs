@@ -6,6 +6,7 @@ use super::{mailbox_read::ReadCustody, thermal_storage::Files};
 use crate::discovery::performance::ReadAdmission;
 use crate::{
     loaded_origin::Origin,
+    origin_lifetime::{InFlight, Lifecycle},
     windows_protected_path::{self as paths, Policy},
 };
 use openblade_domain::low_power_gate::WriteScope;
@@ -91,6 +92,14 @@ impl Identity {
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
         })
+    }
+    /// The ordinary lifecycle epoch a capture of this identity pins, and the
+    /// state of the recipe it may admit (`Lifecycle::in_flight`).
+    fn pin(&self) -> io::Result<(u64, InFlight)> {
+        self.power_generation();
+        let lifecycle = &self.origin.lifecycle;
+        let in_flight = lifecycle.in_flight().ok_or_else(deny)?;
+        Ok((lifecycle.active().ok_or_else(deny)?, in_flight))
     }
     /// The same identity with a fresh competing-controller admission.
     fn renewed(&self) -> Self {
@@ -356,12 +365,15 @@ impl Denial {
 }
 /// A request's read and write admission: its identity at the ordinary
 /// lifecycle epoch it pins. Every `authorize` compares that epoch again, so
-/// the low-power gate, which admits no ordinary epoch, refuses it. A guard
-/// without an epoch cannot be built; storage takes a `StorageGuard`.
+/// the low-power gate, which admits no ordinary epoch, refuses it. Only a
+/// thermal recipe in flight passes a later epoch, and never that gate
+/// (`InFlight`). A guard without an epoch cannot be built; storage takes a
+/// `StorageGuard`.
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 pub(super) struct WindowsGuard {
     identity: Identity,
     lifecycle: u64,
+    in_flight: InFlight,
 }
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 impl WindowsGuard {
@@ -378,10 +390,11 @@ impl WindowsGuard {
         session: u32,
     ) -> io::Result<Arc<Self>> {
         let identity = Identity::new(origin, custody, sid, session)?;
-        let lifecycle = identity.origin.lifecycle.active().ok_or_else(deny)?;
+        let (lifecycle, in_flight) = identity.pin()?;
         let guard = Arc::new(Self {
             identity,
             lifecycle,
+            in_flight,
         });
         let proof = guard.admit_for(false);
         guard.verify_health()?;
@@ -403,10 +416,11 @@ impl WindowsGuard {
     ) -> io::Result<Self> {
         let mut identity = Identity::new(origin, custody, sid, session)?;
         identity.gates = Gates::lighting(beside_controller);
-        let lifecycle = identity.origin.lifecycle.active().ok_or_else(deny)?;
+        let (lifecycle, in_flight) = identity.pin()?;
         let guard = Self {
             identity,
             lifecycle,
+            in_flight,
         };
         let proof = guard.admit_for(false);
         guard.verify_health()?;
@@ -446,6 +460,9 @@ impl WindowsGuard {
     pub(super) fn authentication(&self) -> (u32, i32) {
         self.identity.authentication
     }
+    pub(super) fn enter_flight(&self) {
+        self.in_flight.enter();
+    }
     pub(super) fn verify_health(&self) -> io::Result<()> {
         self.identity.verify_health()
     }
@@ -484,10 +501,11 @@ impl WindowsGuard {
         }
         self.verify_health()?;
         identity.origin.verify_owned_stop()?;
-        let lifecycle = identity.origin.lifecycle.active().ok_or_else(deny)?;
+        let (lifecycle, in_flight) = identity.pin()?;
         let guard = SettleGuard(Self {
             identity: identity.renewed(),
             lifecycle,
+            in_flight,
         });
         let proof = guard.authorize_owned_stop();
         guard.verify_health()?;
@@ -526,14 +544,17 @@ impl WindowsGuard {
         // Only the Service's low-power cleanup (`CleanupGuard`) may pin
         // `WriteScope::LowPowerCleanup`.
         let identity = &self.identity;
+        let lifecycle = &identity.origin.lifecycle;
         identity.admits(stop, || {
-            identity.origin.lifecycle.epoch_for(WriteScope::Ordinary) == Some(self.lifecycle)
+            lifecycle.epoch_for(WriteScope::Ordinary) == Some(self.lifecycle)
+                || self.in_flight.carries(lifecycle)
         })?;
         if stop {
             identity.custody.authorize_owned_stop()
         } else {
             identity.custody.authorize()
         }
+        .map(|admission| in_flight_proof(admission, self.lifecycle, &self.in_flight, lifecycle))
         .ok_or(Denial::Admission)
     }
 }
@@ -571,6 +592,7 @@ pub(super) struct CleanupGuard {
     custody: Arc<dyn ReadCustody>,
     scope: CleanupScope,
     lifecycle: u64,
+    in_flight: InFlight,
     controllers:
         Mutex<openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission>,
 }
@@ -581,7 +603,9 @@ impl CleanupGuard {
     /// the ordinary epoch for Stop and shutdown, and the exact suspend
     /// generation for low power. The gate admits neither while the other
     /// holds, so a Stop capture refuses while suspending and a low-power
-    /// capture refuses once resumed.
+    /// capture refuses once resumed. A Stop or shutdown handback in flight
+    /// passes the notices a request does (`InFlight`), such as the logoff of
+    /// a system shutdown; a low-power fence has no epoch to pass.
     pub(super) fn capture(
         origin: Arc<Origin>,
         custody: Arc<dyn ReadCustody>,
@@ -591,6 +615,10 @@ impl CleanupGuard {
             super::thermal_mutation::fatal_admission("lifecycle state lock poisoned")
         })?;
         origin.mutation_artifact()?;
+        origin
+            .lifecycle
+            .observe_power_kind(crate::origin_lifetime::sample_power_kind());
+        let in_flight = origin.lifecycle.in_flight().ok_or_else(deny)?;
         let lifecycle = origin
             .lifecycle
             .fence_for(scope.write_scope())
@@ -600,6 +628,7 @@ impl CleanupGuard {
             custody,
             scope,
             lifecycle,
+            in_flight,
             controllers: Mutex::new(
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
@@ -611,6 +640,9 @@ impl CleanupGuard {
     }
     pub(super) fn scope(&self) -> CleanupScope {
         self.scope
+    }
+    pub(super) fn enter_flight(&self) {
+        self.in_flight.enter();
     }
     pub(super) fn on_battery(&self) -> Option<bool> {
         windows_on_battery()
@@ -645,10 +677,40 @@ impl CleanupGuard {
                     self.origin.committed().ok()
                 }
             },
-            || self.origin.lifecycle.fence_for(self.scope.write_scope()) == Some(self.lifecycle),
+            || {
+                self.origin.lifecycle.fence_for(self.scope.write_scope()) == Some(self.lifecycle)
+                    || self.in_flight.carries(&self.origin.lifecycle)
+            },
             || power_and_controllers(&self.controllers),
             || self.custody.authorize_cleanup(self.scope),
         )
+        .map(|admission| {
+            in_flight_proof(
+                admission,
+                self.lifecycle,
+                &self.in_flight,
+                &self.origin.lifecycle,
+            )
+        })
+    }
+}
+/// A custody admission as the capture's proof names it: the custody reads
+/// the current epoch, and a recipe in flight keeps the one it pinned, so its
+/// Reader, journal rows and result compare one proof. The custody's
+/// generation stays as read. The test models (`PinnedFresh`, `CleanupFresh`)
+/// run the same function.
+pub(super) fn in_flight_proof(
+    admission: ReadAdmission,
+    pinned: u64,
+    in_flight: &InFlight,
+    lifecycle: &Lifecycle,
+) -> ReadAdmission {
+    if !in_flight.carries(lifecycle) {
+        return admission;
+    }
+    ReadAdmission {
+        lifecycle: pinned,
+        ..admission
     }
 }
 /// The Service's cleanup admission over its suppliers, in order
