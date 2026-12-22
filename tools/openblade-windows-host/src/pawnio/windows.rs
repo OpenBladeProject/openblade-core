@@ -11,6 +11,7 @@ use super::{Binding, Configuration, DEVICES, Machine, SERVICE, Service, UNINSTAL
 use std::{
     io,
     mem::{MaybeUninit, size_of},
+    os::windows::fs::MetadataExt,
     ptr::{null, null_mut},
 };
 use windows_sys::Win32::{
@@ -21,6 +22,7 @@ use windows_sys::Win32::{
         ERROR_FILE_NOT_FOUND, ERROR_INSUFFICIENT_BUFFER, ERROR_MORE_DATA, ERROR_NO_MORE_ITEMS,
         ERROR_PATH_NOT_FOUND, ERROR_SERVICE_DOES_NOT_EXIST, ERROR_SUCCESS, GetLastError,
     },
+    Storage::FileSystem::FILE_ATTRIBUTE_DIRECTORY,
     System::{
         Registry::{
             HKEY, HKEY_LOCAL_MACHINE, KEY_READ, KEY_WOW64_64KEY, RegCloseKey, RegEnumKeyExW,
@@ -32,6 +34,7 @@ use windows_sys::Win32::{
             SERVICE_QUERY_CONFIG, SERVICE_QUERY_STATUS, SERVICE_STATUS,
         },
     },
+    UI::Shell::{FOLDERID_ProgramFiles, FOLDERID_Windows},
 };
 
 /// `QueryServiceConfigW`'s documented maximum response.
@@ -233,6 +236,14 @@ fn value(key: &Key, name: &str) -> io::Result<Option<(u32, Vec<u8>)>> {
     Ok(Some((kind, data)))
 }
 
+/// A known folder, resolved without process environment variables.
+fn folder(id: &windows_sys::core::GUID) -> io::Result<String> {
+    crate::service_install_identity::known_folder(id)?
+        .into_os_string()
+        .into_string()
+        .map_err(|_| io::Error::other("A Windows known folder is not valid Unicode."))
+}
+
 /// The production reads.
 pub(crate) struct Windows;
 
@@ -240,12 +251,11 @@ impl Machine for Windows {
     type Service = OpenedService;
 
     fn windows(&self) -> io::Result<String> {
-        crate::service_install_identity::known_folder(
-            &windows_sys::Win32::UI::Shell::FOLDERID_Windows,
-        )?
-        .into_os_string()
-        .into_string()
-        .map_err(|_| io::Error::other("The Windows directory is not valid Unicode."))
+        folder(&FOLDERID_Windows)
+    }
+
+    fn program_files(&self) -> io::Result<String> {
+        folder(&FOLDERID_ProgramFiles)
     }
 
     fn service(&self) -> io::Result<Option<OpenedService>> {
@@ -340,6 +350,18 @@ impl Machine for Windows {
         crate::driver_trust::windows::verify_catalog_members(
             catalog,
             &[driver],
+            &[crate::driver_trust::MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER],
+        )
+    }
+
+    fn file_exists(&self, path: &str) -> bool {
+        std::fs::symlink_metadata(path)
+            .is_ok_and(|metadata| metadata.file_attributes() & FILE_ATTRIBUTE_DIRECTORY == 0)
+    }
+
+    fn verify_embedded_signature(&self, driver: &str) -> io::Result<String> {
+        crate::driver_trust::windows::verify_embedded_signature(
+            driver,
             &[crate::driver_trust::MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER],
         )
     }

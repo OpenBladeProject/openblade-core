@@ -4539,7 +4539,11 @@ through the readers the Service's live readings use.
   the Ready exchange within 10 s, never a temperature. A sample is one
   exchange within 1 s, aged from its own request
   (`Supervisor::sample_fresh`, which the Service's reader also uses).
-  Nothing is cached.
+  Nothing is cached. The admission also takes the layout of PawnIO setups
+  before 2.1.0, as managed's guardian does through the same helper (see
+  [Installed CPU temperature](windows-rust-development-service.md#installed-cpu-temperature)).
+  PawnIO is only this read: the fan duty goes through InpOut, whose own file
+  pin is unchanged.
 - GPU: NVML behind the workload and D-state reads (`gpu_sampler`), through
   `ReadAsync`, or `ReadForFanStopAsync` in the Custom end mode. The sampler
   takes managed `ReadCoreAsync`'s three flags as its reader:
@@ -4587,7 +4591,7 @@ library module linked by a binary's tests would not see that binary's
 - the NVML loader's Windows side, its process-wide gate and its `load`,
   which returns no library there;
 - WinVerifyTrust and the trust cache (`driver_trust::windows`);
-- the PawnIO machine: its SCM, registry and device-node reads;
+- the PawnIO machine: its SCM, registry, driver-file and device-node reads;
 - the Windows GPU probes and the NVML calls behind them;
 - the production sources that compose these: `Temperatures::installed`
   and the Service's installed CPU reader and GPU sampler.

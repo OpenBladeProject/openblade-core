@@ -37,6 +37,9 @@ pub(crate) const MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER: &str = "CN=Microsof
 /// Managed `TRUST_E_NOSIGNATURE`.
 pub(crate) const TRUST_E_NOSIGNATURE: i32 = 0x800B_0100_u32 as i32;
 
+/// Managed `WindowsDriverApiTrust.MaximumEmbeddedSignatures`.
+const MAXIMUM_EMBEDDED_SIGNATURES: u32 = 4;
+
 /// A validator's own rejection: its managed reason code and message
 /// (`WindowsRazerDriverApiDiscovery.Reject`).
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,6 +123,32 @@ pub(crate) fn validate_publishers<'a>(publishers: &[&'a str]) -> std::io::Result
 /// Managed `MatchesExpectedPublisher`: an exact, ordinal subject match.
 pub(crate) fn matches_publisher(subject: &str, expected: &[&str]) -> bool {
     expected.contains(&subject)
+}
+
+/// Managed `RequireSignatureFrom`: one of a file's first four embedded
+/// signatures is trusted and its verified signer is one of `publishers`.
+/// `query` gives the signature's WinVerifyTrust status by index, zero being
+/// the primary one, and on success the subject of the signer in that
+/// verification's provider state. Each signature covers the whole file, so one
+/// match suffices; an untrusted or unrelated signature neither satisfies nor
+/// hides it.
+#[cfg_attr(not(feature = "service-live-readings-v1"), allow(dead_code))]
+pub(crate) fn require_signature_from(
+    publishers: &[&str],
+    mut query: impl FnMut(u32) -> std::io::Result<(i32, Option<String>)>,
+) -> std::io::Result<()> {
+    let mut statuses = Vec::new();
+    for index in 0..MAXIMUM_EMBEDDED_SIGNATURES {
+        let (status, publisher) = query(index)?;
+        if status == 0 && publisher.is_some_and(|subject| matches_publisher(&subject, publishers)) {
+            return Ok(());
+        }
+        statuses.push(format!("0x{:08X}", status as u32));
+    }
+    Err(std::io::Error::other(format!(
+        "Windows found no trusted embedded driver signature from the required publisher ({}).",
+        statuses.join(", ")
+    )))
 }
 
 /// A publisher identity match for a vendor whose code-signing subject
