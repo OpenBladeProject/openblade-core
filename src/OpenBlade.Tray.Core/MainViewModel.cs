@@ -2303,7 +2303,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     FirmwareCompatibility: FirmwareCompatibilityStatus.ModelScoped,
                     UnsupportedLaptop: false,
                 }
-                && RazerBladeModelCatalog.Find(modelNumber)?.SupportBasis == BladeSupportBasis.SourceReviewed)
+                && RazerBladeModelCatalog.FindSupportBasis(modelNumber) == BladeSupportBasis.SourceReviewed)
             {
                 return new(false, []);
             }

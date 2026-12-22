@@ -32,7 +32,7 @@ public sealed record DiagnosticExperimentalSupport(
         ? "NotEstablished" : "Supported";
 
     public BladeSupportBasis SupportBasis => Detected
-        ? RazerBladeModelCatalog.Find(ModelNumber)?.SupportBasis ?? BladeSupportBasis.NotEstablished
+        ? RazerBladeModelCatalog.FindSupportBasis(ModelNumber)
         : BladeSupportBasis.NotEstablished;
 
     public string PhysicalValidation => SupportBasis switch

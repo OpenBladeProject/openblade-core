@@ -81,27 +81,40 @@ public static class RazerBladeModelCatalog
     // "Blade 15 Studio Edition - Late 2019"
     // (evidence/source-reviewed-blades/2026-12-17-rz09-0313-bios-firmware.json).
     // Other RZ09-0313x SKUs, including RZ09-03138, keep the RZ09-0313 match.
+    // A row whose model number is at least this long takes precedence. When only
+    // one of the laptops sharing a number is admitted, list the other SKUs here.
     private static readonly string[] DistinctProductSkuPrefixes = ["RZ09-03135"];
 
     public static IReadOnlyList<RazerBladeModelInfo> All { get; } = Array.AsReadOnly(Models);
 
-    public static RazerBladeModelInfo? Find(string? modelNumber)
+    /// <summary>
+    /// The model a SKU or model number names. Null when none matches, or when
+    /// several USB products share the number: a caller that knows the USB product
+    /// must use it, and any other caller must not guess.
+    /// </summary>
+    public static RazerBladeModelInfo? Find(string? modelNumber) =>
+        FindAll(Models, modelNumber) is [var model] ? model : null;
+
+    /// <summary>The support basis that every model with this number has.</summary>
+    public static BladeSupportBasis FindSupportBasis(string? modelNumber) =>
+        FindSupportBasis(FindAll(Models, modelNumber));
+
+    internal static BladeSupportBasis FindSupportBasis(IReadOnlyList<RazerBladeModelInfo> models) =>
+        models.Select(model => model.SupportBasis).Distinct().ToArray() is [var basis]
+            ? basis : BladeSupportBasis.NotEstablished;
+
+    // The most specific model number wins, so RZ09-03102 can have its own row
+    // beside RZ09-0310. Rows with the same number are all returned.
+    internal static IReadOnlyList<RazerBladeModelInfo> FindAll(
+        IReadOnlyList<RazerBladeModelInfo> models, string? modelNumber)
     {
-        if (string.IsNullOrWhiteSpace(modelNumber))
-        {
-            return null;
-        }
-
-        string candidate = modelNumber.Trim();
-        if (DistinctProductSkuPrefixes.Any(prefix => candidate.StartsWith(
-            prefix,
-            StringComparison.OrdinalIgnoreCase)))
-        {
-            return null;
-        }
-
-        return Models.FirstOrDefault(model => candidate.StartsWith(
-            model.ModelNumber,
-            StringComparison.OrdinalIgnoreCase));
+        string candidate = modelNumber?.Trim() ?? string.Empty;
+        RazerBladeModelInfo[] matches = [.. models.Where(model => candidate.StartsWith(
+            model.ModelNumber, StringComparison.OrdinalIgnoreCase))];
+        int length = matches.Select(model => model.ModelNumber.Length).DefaultIfEmpty().Max();
+        return DistinctProductSkuPrefixes.Any(prefix => prefix.Length > length
+                && candidate.StartsWith(prefix, StringComparison.OrdinalIgnoreCase))
+            ? []
+            : [.. matches.Where(model => model.ModelNumber.Length == length)];
     }
 }

@@ -2778,6 +2778,7 @@ type static class OpenBlade.Contracts.RazerBladeModelCatalog
   field const System.String OpenBladeTargetModelNumber = "RZ09-0581"
   field const System.String Rz090484ModelNumber = "RZ09-0484"
   field const System.String Rz090528ModelNumber = "RZ09-0528"
+  method static OpenBlade.Contracts.BladeSupportBasis FindSupportBasis(System.String modelNumber)
   method static OpenBlade.Contracts.RazerBladeModelInfo Find(System.String modelNumber)
   method static System.Collections.Generic.IReadOnlyList<OpenBlade.Contracts.RazerBladeModelInfo> get_All()
   property System.Collections.Generic.IReadOnlyList<OpenBlade.Contracts.RazerBladeModelInfo> All { get; }
