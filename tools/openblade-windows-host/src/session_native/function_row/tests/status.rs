@@ -190,11 +190,36 @@ fn an_unchanged_status_is_written_once() {
         supervisor.step(now, false).unwrap();
         assert_eq!(written.take(), [State::Armed], "{confirmed}");
     }
+    // A reconnect alone is no evaluation either; the next one reads Paused.
+    publish_status(&rig.admission, &StatusUpdate::Reconnecting, || Ok(())).unwrap();
+    supervisor.step(now, false).unwrap();
+    assert_eq!(written.take(), []);
+    set(&guard, Ownership::Clear, Some(true));
+    supervisor.step(now, false).unwrap();
+    assert_eq!(written.take(), [State::Paused]);
     // An expired status is no evaluation, as managed has no expiry here.
     supervisor
         .step(now + Duration::from_secs(120), false)
         .unwrap();
     assert_eq!(written.take(), []);
+}
+
+/// The handoff check of a run that does not own the row reads the guard again
+/// after its backoff. What it finds is published without a new status.
+#[test]
+fn what_the_handoff_check_finds_is_published() {
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    let (guard, supervisor) = announced(&rig, Ownership::DriverHolds);
+    let written = Written::default();
+    let mut supervisor = supervisor.publishing(written.publisher(ignore));
+    supervisor.step(now, false).unwrap();
+    supervisor.step(now, false).unwrap();
+    assert_eq!(written.take(), [State::WaitingForRelease]);
+    set(&guard, Ownership::DriverRecoveryRequired, None);
+    supervisor.step(now + 2 * RETRY, false).unwrap();
+    assert_eq!(written.take(), [State::RecoveryRequired]);
 }
 
 /// The Razer-driver owner writes the file while its backend is selected. The
