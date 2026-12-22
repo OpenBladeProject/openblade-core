@@ -955,6 +955,10 @@ jobs:
           # as stored intent with no native recipe.
           $fanCurve = @('openblade-windows-service-candidate', 'service-fan-curve-v1')
           $fanCurveWide = @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1')
+          # The cooling pad alone, and with owned HyperBoost, whose entry and
+          # exit read it, beside the fan curve that shares its temperatures.
+          $coolingPad = @('openblade-windows-service-candidate', 'service-cooling-pad-v1')
+          $coolingPadWide = @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1')
           # One run per filter, so a filter that matches no test fails the step.
           foreach ($run in @(
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::object_tests'),
@@ -1364,6 +1368,16 @@ jobs:
               ($fanCurveWide + 'convergence_loop'),
               ($fanCurveWide + 'live_readings::tests'),
               ($fanCurveWide + 'profiles::'),
+              # The pad's transport, state files, control, requests and
+              # lifecycle, over a model pad.
+              ($coolingPad + 'cooling_pad'),
+              ($coolingPad + 'native_package'),
+              ($coolingPad + 'unserved'),
+              ($coolingPad + 'thermal_policy'),
+              ($coolingPad + 'profiles::'),
+              ($coolingPadWide + 'hyperboost'),
+              ($coolingPadWide + 'curve_loop'),
+              ($coolingPadWide + 'cooling_pad'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'capability_tests'),
               # The fold of every `writesBlocked` owner, and that no write reads it.
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'writes_blocked'),
@@ -1605,6 +1619,8 @@ jobs:
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-firmware-override-v1'),
               # The manual fan curve loop alone and beside every writer.
               @('openblade-windows-service-candidate', 'service-fan-curve-v1'),
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1'),
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1'),
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1'),
               # The Fan Stop startup fence beside every writer it holds.
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),

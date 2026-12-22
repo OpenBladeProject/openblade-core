@@ -1,0 +1,138 @@
+# Native cooling pad
+
+The Razer Laptop Cooling Pad (RC21-0230, USB `1532:0F43`) is an accessory with
+its own HID interface. The managed Service controls it in
+`CoolingPadControlRuntime`. The native Service candidate has the same backend
+when it is built with `service-cooling-pad-v1`: the five pad operations, the
+control loop, the automatic curves, the saved state and
+`status.coolingPad`.
+
+The feature is off by default. Its build records the marker
+`service-cooling-pad-v1`, and both package readers
+(`native_package::capabilities` and `NativeArtifact.Inspect`) refuse an image
+that carries the feature or the marker until a packaging stage admits it. No
+stage selects it. Pad support stays source-backed experimental, as it is in the
+managed Service: nothing here was checked on a pad, and the status says
+`experimental: true`.
+
+The managed reference is main at `455b4823` (PR #1090), which applies the saved
+pad settings at every start and per power or application profile.
+
+## Modules
+
+| Part | Where |
+| --- | --- |
+| Settings, validation, curves, filtering and the control decisions | `rust/crates/openblade-domain/src/cooling_pad.rs` and `cooling_pad/` (feature `cooling-pad`). `cooling_pad::Settings` is managed `CoolingPadSettings`, and saved profiles use the same type. |
+| Report codec | `rust/crates/openblade-protocol/src/cooling_pad.rs` (feature `cooling-pad`) |
+| Names of the processes that may also write to the pad | `openblade-platform-windows`, `controller_presence::cooling_pad` (feature `cooling-pad-controllers`) |
+| Exchange, device, state files, runtime, worker thread, Windows transport | `tools/openblade-windows-host/src/cooling_pad.rs` and `cooling_pad/` |
+| Requests and the status member | `src/service_status/cooling_pad.rs` |
+| Service composition: admission, loop, requests, Stop and suspend | `src/windows/scm/installed/cooling_pad.rs` and `cooling_pad_host.rs` |
+
+`CoolingPadNativeVectorsTests` records the managed codec, curves, filter,
+settings checks and state files into
+`rust/crates/openblade-protocol/tests/data/cooling-pad-vectors.json` and its
+neighbors, and the Rust tests replay them.
+
+## Ownership
+
+One thread (`cooling_pad::worker`) owns the pad's handle, runtime and state
+files. It runs one operation at a time from a bounded queue, which is managed's
+serial gate. The laptop's control HID stays with its own owner: the pad thread
+never opens it, and the laptop's locks are never held for the pad.
+
+Discovery reads the paths of the present HID interfaces and opens only those
+that carry `VID_1532&PID_0F43`. A pad is admitted only with the exact product,
+version `0200`, interface 0, usage `000C/0001` and 91-byte feature report.
+Two such collections are ambiguous, and an interface that cannot be read makes
+the result unknown. Neither is a disconnect.
+
+Every write asks again, on the pad's thread and directly before it is
+submitted, whether:
+
+- the Service still holds its verified origin and is not stopping;
+- Windows is awake;
+- the console user is the user who controls the pad;
+- Windows power is of the kind the published status reports, and has not
+  changed since the operation was admitted;
+- no other controller of the pad runs, and OpenBlade holds the machine-wide pad
+  lease (`CoolingPadControllerLease`).
+
+A write that may have reached the pad without confirmation pauses all pad
+writes until an explicit read succeeds. It is never sent again.
+
+## Requests
+
+`setCoolingPadSettings`, `readCoolingPadStatus`, `releaseCoolingPadControl`,
+`setCoolingPadDemandLease` and `removeCoolingPadDemandLease` are served to the
+active interactive console session only. Any other caller gets managed's
+refusal. A build without the feature refuses the operations as before.
+
+A demand lease belongs to its client process. The Service keeps a handle to
+that process, so a lease ends when the process does, and a later process with
+the same ID does not inherit it.
+
+## The loop
+
+The loop runs every 50 ms while Windows is awake, as
+`ServiceCoolingPadLoop` does. It
+
+1. ends control once for each suspend it has not seen, also one that a resume
+   already followed;
+2. looks for a new console user every 500 ms. Another user gets the pad only
+   after control ended and the pad had its own configuration back;
+3. runs managed `MaintainAsync`, then `FollowProfileAsync` with the profile of
+   the user's status.
+
+The user's status carries what the pad follows: the class and pad settings of
+the effective profile, the "If settings change outside OpenBlade" choice, whose
+upgrade notice must have been seen, and the lighting ownership choice. They are
+read from the user's store with the thermal policy, and never leave the
+Service.
+
+Temperatures come from the laptop's CPU and GPU workers, only for the sources
+the curve uses. The pad's thread waits for a reading for at most 2 s. Without
+one the pad keeps its last confirmed speed.
+
+The keyboard mirror shows the frames OpenBlade wrote to the keyboard whole. It
+sends nothing to the keyboard and ends with the keyboard's renderer.
+
+## Suspend and Stop
+
+Both end control first, so no later step of the loop can write, and then restore
+the configuration the pad had before OpenBlade changed it. The restoration runs
+on the pad's thread beside the laptop's own cleanup, with managed's 2 s budget
+and within the time the suspend or Stop has left. It is admitted for that exact
+suspend, or for a Stop that still owns its cleanup, and needs the console user
+and the power kind as every write does.
+
+If the restoration is refused, fails or runs out of time, the ownership record
+stays. The next start of control reads the pad and settles it.
+
+## HyperBoost
+
+With `service-hyperboost-v1` in the same build, owned HyperBoost may start with
+the pad connected and ends once when the pad leaves
+([thermal mutations](windows-native-thermal-mutation.md)). It observes the pad
+itself and sends it nothing.
+
+## Deviations from the managed Service
+
+| Managed | Native |
+| --- | --- |
+| Schedules with the wall clock and measures with a monotonic one | One monotonic clock, so a clock change moves no retry |
+| State files accept member names in any case and enums as strings | Only the form managed writes. Another form is refused and stays on disk |
+| A cancellation can end an exchange between its set and its get | It is seen after the exchange, so a submitted set always gets its reply read |
+| Activates the pad's user on a request | Activates the console user from the loop, and on a pad request. The profile and the outside-change choice apply once the user's store has been read for the status, which the startup reconciliation or the first request does |
+| Hands the pad back after the laptop's cleanup | Hands it back beside that cleanup |
+| Stop cancels the operation in progress | Stop closes the admission of its next write and queues the restoration behind it |
+| Writes the ownership directory with inheritable rights checked by effect | A rights entry that only children inherit is refused |
+| Records pad queries in the firmware log | No firmware log. The pad's message names a failed command |
+| A failed interface is skipped in some scans | An unreadable interface makes the scan unknown |
+| An unbounded wait for the serial gate | A full queue refuses the operation |
+| A lease names a process ID and start time, checked by lookup | The Service holds the process handle |
+| Ticks in low power and refuses each write | No tick in low power |
+| A lock or a battery percentage notice does not end control | The same: only a change between battery and external power, another console user or a suspend does |
+
+Without a laptop the native reader admits, the requests work and the saved
+profile is not followed, because no user store is read there.

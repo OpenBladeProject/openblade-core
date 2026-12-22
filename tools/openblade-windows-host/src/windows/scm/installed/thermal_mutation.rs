@@ -767,6 +767,12 @@ pub(super) struct Runtime {
     // no pad.
     #[cfg(feature = "service-cooling-pad-v1")]
     cooling_pad: Rc<std::cell::OnceCell<Rc<super::cooling_pad::Pad>>>,
+    // The owned HyperBoost session that entered with the pad.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
+    pad_session: Rc<RefCell<Option<hyperboost::pad::Session>>>,
     // Confirmed thermal drift, shared with the reader that observes it
     // (`thermal_drift`).
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1162,6 +1168,11 @@ impl Runtime {
             low_power_prepared: Rc::default(),
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad: Rc::default(),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-cooling-pad-v1"
+            ))]
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1575,6 +1586,11 @@ impl Runtime {
             low_power_prepared: Rc::new(low_power_prepared),
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad: Rc::default(),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-cooling-pad-v1"
+            ))]
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]

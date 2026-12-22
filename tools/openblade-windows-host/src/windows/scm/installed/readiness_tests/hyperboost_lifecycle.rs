@@ -10,6 +10,9 @@ use super::*;
 
 #[path = "hyperboost_cleanup.rs"]
 mod cleanup;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "hyperboost_pad.rs"]
+mod pad;
 
 const SELECTOR_HYPERBOOST: u8 = 7;
 const SELECTOR_BALANCED: u8 = 0;

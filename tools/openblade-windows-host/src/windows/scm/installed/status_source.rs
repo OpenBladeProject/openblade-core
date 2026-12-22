@@ -1028,6 +1028,17 @@ impl StatusSource for GuardedStatus {
             if let Some(status) = runtime.reconcile_lifecycle(&mailbox, status).await? {
                 publish_reconciled(&publisher, &mailbox, status)?;
             }
+            // Owned HyperBoost whose cooling pad left.
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-cooling-pad-v1"
+            ))]
+            {
+                let status = || publisher.borrow().active.clone();
+                if let Some(status) = runtime.leave_without_pad(&mailbox, status).await? {
+                    publish_reconciled(&publisher, &mailbox, status)?;
+                }
+            }
             // Then the convergence loop, which may ask for its own periodic
             // read (D5): outside any ObserveState, so it requests no live
             // reading.

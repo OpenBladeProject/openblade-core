@@ -2805,8 +2805,9 @@ protocol 80. The branch v90 `service.json`
 and `service-runtime.json` are frozen under `tests/data/ipc90`, and the
 development host closes every request in them without a reply.
 
-`lightingKept` is a member of `status.coolingPad`. The native Service has no
-cooling-pad backend and publishes no `coolingPad`, so a managed reader gets
+`lightingKept` is a member of `status.coolingPad`. A native Service without
+`service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md))
+publishes no `coolingPad`, so a managed reader gets
 its default cooling-pad status, with `lightingKept` false. A status that
 native carries verbatim from a managed peer keeps the member as that peer
 wrote it: the managed `*-v91.frames` fixtures and the two
@@ -2833,8 +2834,8 @@ admits:
 
 | Managed commits | Behavior | Why no native port |
 |---|---|---|
-| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | The native Service has no cooling-pad backend |
-| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop has no pad outcome |
+| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | Ported since, behind `service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md)) |
+| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop reports no failed pad cleanup, only a pad thread that does not end |
 
 ### Pending parity with main a8aea95f
 
@@ -2863,8 +2864,9 @@ no backend for it:
   false. Managed sets it only on RZ09-0370, which native does not admit.
 - `confirmedState.localDimmingActive` is absent and decodes as null
   (unknown). The native Service has no local-dimming read.
-- `coolingPad` is absent. The native Service has no cooling-pad backend, so it
-  publishes neither the protocol 85 Auto mode and its profile nor protocol
+- `coolingPad` is absent in a build without `service-cooling-pad-v1`
+  ([Native cooling pad](windows-native-cooling-pad.md)), which then publishes
+  neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
 - `reportWindowsDynamicLightingAdvisory` and `clearLocalDimming` get managed's
   unsupported reply in every composition.
@@ -2883,7 +2885,7 @@ managed vector:
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | HyperBoost exit reporting |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | HyperBoost exit, Custom capability |
 | d379614f, 677608a4, 4570d54c, 5b2b549d | SnapTap driver keyboard admission, rearm and retry | Agent function row |
-| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
+| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | ported since, behind `service-cooling-pad-v1` |
 | 5dec9093, a1728389 | Windows Dynamic Lighting advisory | no native backend |
 | 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |

@@ -89,11 +89,14 @@ pub(crate) trait Interfaces {
     fn describe(&self, path: &str) -> io::Result<HidDescriptor>;
 }
 
-pub(crate) struct WindowsInterfaces;
+struct WindowsInterfaces<'a>(&'a AtomicBool);
 
-impl Interfaces for WindowsInterfaces {
+/// One scan, not canceled.
+const WINDOWS: WindowsInterfaces<'static> = WindowsInterfaces(&AtomicBool::new(false));
+
+impl Interfaces for WindowsInterfaces<'_> {
     fn paths(&self) -> io::Result<Vec<String>> {
-        crate::discovery::windows::hid_paths(&AtomicBool::new(false))
+        crate::discovery::windows::hid_paths(self.0)
     }
 
     fn describe(&self, path: &str) -> io::Result<HidDescriptor> {
@@ -137,6 +140,14 @@ pub(crate) fn observe(interfaces: &impl Interfaces) -> Connection {
         1 => Connection::PresentExact,
         _ => Connection::Ambiguous,
     }
+}
+
+/// `observe` for a reader outside the pad's thread, abandoned once
+/// `cancelled` is set. It opens the pad's interfaces with no access.
+#[cfg(feature = "service-hyperboost-v1")]
+#[cfg_attr(test, allow(dead_code))] // Tests inject the observation.
+pub(crate) fn observe_host(cancelled: &AtomicBool) -> Connection {
+    observe(&WindowsInterfaces(cancelled))
 }
 
 /// `ExactControlPaths`: the one exact control collection among the pad's
@@ -327,10 +338,10 @@ impl Provider for WindowsProvider {
         };
         let refused =
             |kind: Kind| Fault::refused(format!("Cooling-pad control is unavailable: {kind:?}."));
-        let Some(path) = exact_control_path(&WindowsInterfaces) else {
+        let Some(path) = exact_control_path(&WINDOWS) else {
             return Err(refused(Kind::ConflictDetectionFailed));
         };
-        match check(&WindowsInterfaces, &path, controllers::read) {
+        match check(&WINDOWS, &path, controllers::read) {
             Guard::Clear => {}
             Guard::Conflict => return Err(refused(Kind::ConflictBlocked)),
             Guard::DetectionFailed => return Err(refused(Kind::ConflictDetectionFailed)),
@@ -354,7 +365,7 @@ impl Provider for WindowsProvider {
             parked: self.parked.clone(),
         };
         let guard: Box<dyn FnMut() -> Guard> =
-            Box::new(move || check(&WindowsInterfaces, &path, controllers::read));
+            Box::new(move || check(&WINDOWS, &path, controllers::read));
         Ok(Some(Device::new(
             WindowsSession(Exchange::new(channel, guard)),
             identity,
@@ -362,7 +373,7 @@ impl Provider for WindowsProvider {
     }
 
     fn observe(&mut self) -> Connection {
-        observe(&WindowsInterfaces)
+        observe(&WINDOWS)
     }
 }
 

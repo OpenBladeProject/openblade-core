@@ -640,14 +640,14 @@ gate:
 | shared | Exact device, controller, custody, quarantine, fresh 07/8C class with Windows agreement, pending journal, GPU fence | The shared thermal refusal |
 | native only | Managed's ownership journal neither absent nor Relinquished, or unreadable | Blocked, the journal-pending reply below |
 | 6965-7002 | Already in the requested state | Applied, `HyperBoost is already active.` or `HyperBoost is already off.`, before the GPU fence and with nothing prepared |
-| 7004-7023 | Pad path selection | A connected pad refuses: native admits the pad-less path only |
+| 7004-7023 | Pad path selection | The exact pad selects the pad path, in a build with `service-cooling-pad-v1`. Without it a connected pad refuses |
 | 7024-7032 | Fresh confirmed state | Holds for every reading the Reader decodes |
 | 7134-7140, first for an unclassified external reading | Managed resolves ExternalUnknown's intent and then refuses the source; native's saved layer has no destination for that class | Blocked, `HyperBoost requires a confirmed external power source.` |
 | 7121-7132 | Entry only: admitted saved intent at the class, no outstanding owned fan change, a saved aggregate, no GPU clock effect without a composed lane | The fan handback reply, or Blocked, managed's intent text. An exit refuses the fan change first, with its own reply, and otherwise skips the restore (above) |
 | 7134-7140 | `PowerSourcePolicy.IsExternal` | Blocked, `HyperBoost requires a confirmed external power source.` |
-| 7142-7159 | Fresh pad absence | Blocked, managed's pad-absence text |
+| 7142-7159 | Fresh pad absence, or the exact pad | Blocked, managed's pad-absence text, for a failed or ambiguous observation |
 | port 914-922 | Entry base: Silent, Balanced, Performance or Custom with Automatic fans, or manual (Maximum) fans | Blocked, managed's precondition text |
-| 6806-6812 | Per-command revalidation before each enable setter | Pad absence again, and the journal before every setter of either direction |
+| 6806-6812 | Per-command revalidation before each enable setter | The same pad path again, and the journal before every setter of either direction |
 
 Each gate has a concrete source reason: managed's own check at that line, or,
 for the journal, managed's ownership of its own recovery
@@ -655,13 +655,31 @@ for the journal, managed's ownership of its own recovery
 transition: entry goes directly from every admitted base, and exit goes
 directly to the saved destination.
 
-The cooling pad (1532:0F43) is observed read-only by the present HID
-interfaces' hardware IDs, without opening any interface
-(`discovery::hardware_id_present`). Absence needs a complete scan with every
-row and ID list readable. A pad, a failed or incomplete scan, or a pad that
-appears before either enable setter refuses. Native never writes an accessory
-command or assumes a pad. The pad-present path is not admitted: it needs the
-pad's interface contract, which is not reviewed for native use.
+The cooling pad (1532:0F43) is observed read-only. How depends on the build:
+
+- With `service-cooling-pad-v1`, native makes managed's own observation
+  (`cooling_pad::windows::observe`): the exact control collection must be
+  present once. Such a pad selects managed's pad path, which writes the same
+  pair on RZ09-0581, and every enable setter must find it again. The reply is
+  managed's `HyperBoost is active. Keep the supported cooling pad connected.`
+  An ambiguous or unreadable pad refuses.
+- Without it, the pad is matched by the present HID interfaces' hardware IDs,
+  without opening any interface (`discovery::hardware_id_present`). That does
+  not establish the exact accessory, so a pad refuses the entry.
+
+In both, absence needs a complete scan with every row readable, and a pad that
+appears before either enable setter of a pad-less entry refuses. HyperBoost
+never writes an accessory command or assumes a pad.
+
+While native owns a session that entered with the pad, a confirmed absence of
+the pad runs one exit to the saved intent, as managed's observation does
+(`hyperboost::pad`). The pad's own loop reports the absence, and the exit
+observes it once more before it writes; a failed observation is no absence. An
+exit that was refused before that observation is tried again every 2 s. Managed
+journals the path a session entered on. The native thermal history has no such
+field, so native keeps it in memory: after a Service restart an owned session
+stays on without the pad, on this model's other admitted path, until an ordinary
+exit ends it.
 
 Journal decision. Native keeps its own row family and hands back to managed
 through the existing handback (option b), rather than writing managed's
@@ -1034,7 +1052,8 @@ A package is still blocked by the following:
 - The status carries a writable HyperBoost only where the composition has
   the probes: `service-hyperboost-v1` beside the lifecycle triggers (the
   [capability record](windows-rust-development-service.md#capability-record)).
-  With a pad connected native still refuses the entry the record admits.
+  With a pad connected, a build without `service-cooling-pad-v1` still
+  refuses the entry the record admits.
 - `validatePadlessHyperBoostLifecycle`, managed's developer validation
   request, is not served.
 - A result carries no `HyperBoostRestoredPerformance`.
