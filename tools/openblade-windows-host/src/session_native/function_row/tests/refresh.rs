@@ -231,18 +231,22 @@ fn a_reset_cancels_the_running_press_and_drops_the_queued_ones() {
 #[test]
 fn a_suspend_or_resume_resets_the_input_and_drops_earlier_presses() {
     let presses = Presses::over(admitted());
-    let recorder = Recorder::default();
+    let recorder = super::Recorder::default();
     presses.admission.attach(Box::new(recorder.clone()));
-    let resets = presses.admission.fn_resets();
-    let before = *resets.borrow();
+    // What the Razer-driver worker's own Fn source follows.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    let mut resets = presses.admission.fn_resets();
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    resets.mark_unchanged();
     recorder.1.lock().unwrap().clear();
     presses.press();
     assert!(!presses.canceled());
     presses.press();
     // Returns while the cycle still runs, as Windows waits for the callback.
     presses.admission.reset_input();
-    assert_eq!(*resets.borrow(), before + 1);
-    assert_eq!(*recorder.1.lock().unwrap(), [Layer::FnReset]);
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    assert!(resets.has_changed().unwrap());
+    assert_eq!(*recorder.1.lock().unwrap(), [super::Layer::FnReset]);
     presses.finish.send(REFUSED).unwrap();
     assert!(presses.canceled());
     assert!(presses.idle());
