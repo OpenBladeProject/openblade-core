@@ -247,7 +247,8 @@ fn main() {
         } else if role == "agent" && !agent.is_empty() {
             &agent
         } else if role == "guardian" && has("service-fan-stop-guardian-host-v1") {
-            // The guardian composition. No package reader admits its role.
+            // The guardian composition, the only one the package readers take
+            // for its role. Production admits no package that carries it yet.
             "service-fan-stop-guardian-host-v1"
         } else {
             "none"

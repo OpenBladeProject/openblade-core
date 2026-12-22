@@ -22,10 +22,12 @@ use windows_sys::{
 
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const DOMAIN: &[u8] = b"OpenBlade-Local-Dev-Deployment-Manifest-v1\0";
-const ROLES: &[u8] = b"OpenBlade.WindowsNativeRoles\0v1\0win-x64\0";
 #[path = "native_package/identity_bound.rs"]
 mod identity_bound;
 use identity_bound::MAX_IDENTITY_BYTES;
+#[path = "native_package/recipe.rs"]
+mod recipe;
+use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
 /// Largest base64 artifact record a package carries: up to 8193 bytes of
 /// record, which the managed encoder also refuses to exceed. An identity at
 /// `MAX_IDENTITY_BYTES` plus its size, digest and imports fits. The package's
@@ -306,10 +308,17 @@ struct Epoch {
     agent: String,
     readiness: String,
     owner: String,
+    /// The Fan Stop guardian's artifact, which only a package that carries it names.
+    guardian: Option<String>,
 }
 impl Epoch {
     fn parse(bytes: &[u8]) -> io::Result<Self> {
-        let f = lines(bytes, "OpenBlade.NativeEpoch.v1", 11)?;
+        Self::parse_admitting(bytes, GUARDIAN_ADMITTED)
+    }
+    fn parse_admitting(bytes: &[u8], guardian: bool) -> io::Result<Self> {
+        let recipe = Recipe::of_epoch(bytes, guardian).ok_or_else(deny)?;
+        let f = lines(bytes, recipe.epoch_header, recipe.epoch_fields)?;
+        let guardian = recipe.has_guardian().then(|| f[11]);
         let ordinal = f[3].parse::<u64>().map_err(|_| deny())?;
         if !matches!(f[0], "Provisional" | "Committed" | "Unresolved" | "Retired")
             || !is_hex(f[1], 32)
@@ -326,6 +335,10 @@ impl Epoch {
             || !is_hex(f[9], 64)
             || !is_hex(f[10], 64)
             || (f[0] == "Committed") == (f[9] == ZERO)
+            // A guardian joins only the Service and Agent of its own build.
+            || guardian.is_some_and(|id| {
+                !artifact_id(id, GUARDIAN) || id[..64] != f[7][..64] || id[..64] != f[8][..64]
+            })
         {
             return Err(deny());
         }
@@ -341,7 +354,17 @@ impl Epoch {
             agent: f[8].into(),
             readiness: f[9].into(),
             owner: f[10].into(),
+            guardian: guardian.map(Into::into),
         })
+    }
+    fn recipe(&self) -> &'static Recipe {
+        Recipe::with_guardian(self.guardian.is_some())
+    }
+    /// The artifact each role image must be, in the recipe's order.
+    fn artifacts(&self) -> impl Iterator<Item = &str> {
+        [self.service.as_str(), &self.agent]
+            .into_iter()
+            .chain(self.guardian.as_deref())
     }
     fn same_origin(&self, other: &Self) -> bool {
         self.id == other.id
@@ -353,6 +376,7 @@ impl Epoch {
             && self.service == other.service
             && self.agent == other.agent
             && self.owner == other.owner
+            && self.guardian == other.guardian
     }
 }
 fn artifact_id(id: &str, role: &str) -> bool {
@@ -402,21 +426,89 @@ struct Enrollment {
 fn decode64(value: &str) -> io::Result<Vec<u8>> {
     decode64_bounded(value, 4096)
 }
-/// A package record's fields, with the Service and Agent artifact records it
-/// carries decoded. Both production readers parse through this after checking
-/// the bytes against the epoch's package digest.
+/// A package record's fields, with the artifact record of each role image it
+/// carries decoded, in the recipe's order. Both production readers parse
+/// through this after checking the bytes against the epoch's package digest.
 struct PackageRecord<'a> {
+    recipe: &'static Recipe,
     fields: Vec<&'a str>,
-    service: Vec<u8>,
-    agent: Vec<u8>,
+    artifacts: Vec<Vec<u8>>,
 }
 fn package_record(bytes: &[u8]) -> io::Result<PackageRecord<'_>> {
-    let fields = lines(bytes, "OpenBlade.NativePackage.v2", 12)?;
+    package_record_admitting(bytes, GUARDIAN_ADMITTED)
+}
+fn package_record_admitting(bytes: &[u8], guardian: bool) -> io::Result<PackageRecord<'_>> {
+    let recipe = Recipe::of_package(bytes, guardian).ok_or_else(deny)?;
+    let fields = lines(bytes, recipe.package_header, recipe.package_fields)?;
+    if fields[10] != recipe.name {
+        return Err(deny());
+    }
     Ok(PackageRecord {
-        service: decode64_bounded(fields[8], MAX_ARTIFACT_RECORD_BASE64)?,
-        agent: decode64_bounded(fields[9], MAX_ARTIFACT_RECORD_BASE64)?,
+        artifacts: recipe
+            .images
+            .iter()
+            .map(|image| decode64_bounded(fields[image.record_field], MAX_ARTIFACT_RECORD_BASE64))
+            .collect::<io::Result<_>>()?,
+        recipe,
         fields,
     })
+}
+/// The digest roles.bin lists for each role image, in the recipe's order.
+fn role_digests(inventory: &[u8], recipe: &Recipe, release: &Release) -> io::Result<Vec<[u8; 32]>> {
+    let build = inventory
+        .strip_prefix(recipe.inventory_header)
+        .filter(|rest| rest.len() == 28 + 32 * recipe.images.len())
+        .ok_or_else(deny)?;
+    if hex(&build[..20]) != release.source_revision {
+        return Err(deny());
+    }
+    let version: Vec<_> = release
+        .version
+        .split('.')
+        .map(|s| s.parse::<u16>().map_err(|_| deny()))
+        .collect::<io::Result<_>>()?;
+    for (i, v) in version.iter().enumerate() {
+        if build[20 + i * 2..22 + i * 2] != v.to_le_bytes() {
+            return Err(deny());
+        }
+    }
+    let digests = build[28..].as_chunks().0.to_vec();
+    if (1..digests.len()).any(|i| digests[i..].contains(&digests[i - 1])) {
+        return Err(deny());
+    }
+    Ok(digests)
+}
+/// Each role image is the one its artifact record, the inventory and the
+/// epoch name, and all of them come from one package version.
+fn require_role_images(
+    package: &PackageRecord<'_>,
+    images: &[Vec<u8>],
+    digests: &[[u8; 32]],
+    epoch: &Epoch,
+    release: &Release,
+) -> io::Result<()> {
+    let recipe = package.recipe;
+    if recipe != epoch.recipe()
+        || images.len() != recipe.images.len()
+        || digests.len() != images.len()
+        || epoch.artifacts().count() != images.len()
+    {
+        return Err(deny());
+    }
+    for (((role, record), (image, listed)), artifact) in recipe
+        .images
+        .iter()
+        .zip(&package.artifacts)
+        .zip(images.iter().zip(digests))
+        .zip(epoch.artifacts())
+    {
+        if inspect_artifact(record, image, role.role, release)? != artifact
+            || listed[..] != Sha256::digest(image)[..]
+        {
+            return Err(deny());
+        }
+    }
+    Ok(())
 }
 fn decode64_bounded(value: &str, maximum: usize) -> io::Result<Vec<u8>> {
     if value.is_empty() || !value.len().is_multiple_of(4) || value.len() > maximum {
@@ -680,9 +772,24 @@ fn compiled_record(image: &[u8]) -> io::Result<&[u8]> {
     result.ok_or_else(deny)
 }
 
+const GUARDIAN_HOST: &str = "service-fan-stop-guardian-host-v1";
+const GUARDIAN_FEATURES: &str =
+    "driver-api-trust,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1";
+
 // This contract is authenticated transitively by signed package -> exact PE ->
 // .obid. Neither an incoming image nor a policy label grants old-epoch rights.
 fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Result<()> {
+    if role == GUARDIAN {
+        // The one build this role has: Cargo's feature closure of the host
+        // feature, and the capability build.rs records for it. The other two
+        // roles refuse the guardian's features below, so its image fits
+        // neither of their slots.
+        return if schema == 2 && features == GUARDIAN_FEATURES && value == GUARDIAN_HOST {
+            Ok(())
+        } else {
+            Err(deny())
+        };
+    }
     let features: Vec<_> = features.split(',').collect();
     let has = |name| features.contains(&name);
     let metadata = has("service-metadata-only-v1");
@@ -1453,10 +1560,10 @@ fn inspect_artifact(
     ordered.sort_unstable();
     ordered.dedup();
     if features != ordered
-        || !features.contains(&if role == "service" {
-            "installed-service-candidate"
-        } else {
-            "native-agent-entry-compile-check"
+        || !features.contains(&match role {
+            "service" => "installed-service-candidate",
+            GUARDIAN => GUARDIAN_HOST,
+            _ => "native-agent-entry-compile-check",
         })
     {
         return Err(deny());
@@ -1993,7 +2100,10 @@ impl InstalledPackage {
                 self.commitment = Sha256::digest(&self.selection).into();
                 self.startup_owner = None;
             }
-            app_names(self.service_path.parent().ok_or_else(deny)?)?;
+            app_names(
+                self.service_path.parent().ok_or_else(deny)?,
+                self.epoch.recipe(),
+            )?;
             if let Some(owner) = &mut self.startup_owner {
                 owner
                     .check_live()
@@ -2045,14 +2155,14 @@ fn retain_bytes(parent: &File, name: &str, max: u64, held: &mut Vec<File>) -> io
     held.push(file);
     Ok(bytes)
 }
-fn app_names(app_path: &std::path::Path) -> io::Result<()> {
+fn app_names(app_path: &std::path::Path, recipe: &Recipe) -> io::Result<()> {
     let mut names = std::fs::read_dir(app_path)?
         .map(|e| e.map(|e| e.file_name()))
         .collect::<io::Result<Vec<_>>>()?;
     names.sort();
-    if names
-        != ["OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe"].map(std::ffi::OsString::from)
-    {
+    let mut expected: Vec<_> = recipe.images.iter().map(|image| image.file).collect();
+    expected.sort_unstable();
+    if names != expected {
         return Err(deny());
     }
     Ok(())
@@ -2174,11 +2284,8 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     if digest(&package) != epoch.package {
         return Err(deny());
     }
-    let PackageRecord {
-        fields: f,
-        service: service_record,
-        agent: agent_record,
-    } = package_record(&package)?;
+    let package = package_record(&package)?;
+    let (f, recipe) = (&package.fields, package.recipe);
     let manifest = retain_bytes(&generation, "release.json", 4096, &mut held)?;
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
@@ -2191,28 +2298,14 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         || f[4] != digest(&manifest)
         || f[5] != digest(&signature)
         || f[6] != release.signing_key_id
-        || f[10] != "two-executables-static-crt-system-imports-v2"
     {
         return Err(deny());
     }
     let inventory = retain_bytes(&generation, "roles.bin", 4096, &mut held)?;
-    if digest(&inventory) != f[7]
-        || inventory.len() != ROLES.len() + 28 + 64
-        || !inventory.starts_with(ROLES)
-        || hex(&inventory[ROLES.len()..ROLES.len() + 20]) != release.source_revision
-    {
+    if digest(&inventory) != f[7] {
         return Err(deny());
     }
-    let version: Vec<_> = release
-        .version
-        .split('.')
-        .map(|s| s.parse::<u16>().map_err(|_| deny()))
-        .collect::<io::Result<_>>()?;
-    for (i, v) in version.iter().enumerate() {
-        if inventory[ROLES.len() + 20 + i * 2..ROLES.len() + 22 + i * 2] != v.to_le_bytes() {
-            return Err(deny());
-        }
-    }
+    let digests = role_digests(&inventory, recipe, &release)?;
     let mut original = open_file(&generation, "package.exe", false)?;
     if original.metadata()?.len() != release.installer_size {
         return Err(deny());
@@ -2241,21 +2334,15 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     // Protected projection custody is part of the privileged installer TCB. The
     // original signed package remains independently verifiable, not a live HMAC.
     let app_path = root_path.join(&epoch.id).join("app");
-    app_names(&app_path)?;
-    let service = retain_bytes(&app, "OpenBlade.Service.exe", 64 * 1024 * 1024, &mut held)?;
-    let agent = retain_bytes(
-        &app,
-        "OpenBlade.SessionAgent.exe",
-        64 * 1024 * 1024,
-        &mut held,
-    )?;
-    if inspect_artifact(&service_record, &service, "service", &release)? != epoch.service
-        || inspect_artifact(&agent_record, &agent, "agent", &release)? != epoch.agent
-        || inventory[inventory.len() - 64..inventory.len() - 32] != Sha256::digest(&service)[..]
-        || inventory[inventory.len() - 32..] != Sha256::digest(&agent)[..]
-    {
-        return Err(deny());
-    }
+    app_names(&app_path, recipe)?;
+    let images = recipe
+        .images
+        .iter()
+        .map(|image| retain_bytes(&app, image.file, 64 * 1024 * 1024, &mut held))
+        .collect::<io::Result<Vec<_>>>()?;
+    require_role_images(&package, &images, &digests, &epoch, &release)?;
+    // Every recipe lists the Service and the Session Agent first.
+    let (service, agent) = (&images[0], &images[1]);
     held.push(root_record);
     let mut result = InstalledPackage {
         root,
@@ -2269,8 +2356,8 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         commitment: Sha256::digest(&selection).into(),
         denied: false,
         promotion: Promotion::default(),
-        service_identity: compiled_record(&service)?.to_vec(),
-        agent_identity: compiled_record(&agent)?.to_vec(),
+        service_identity: compiled_record(service)?.to_vec(),
+        agent_identity: compiled_record(agent)?.to_vec(),
         committed_phase_retained: epoch.phase == "Committed",
         epoch,
         startup_owner,
@@ -2343,9 +2430,9 @@ pub(crate) fn historical_battery_producer(
         return Err(deny());
     }
     let PackageRecord {
+        recipe,
         fields: f,
-        service: service_record,
-        ..
+        artifacts,
     } = package_record(&package)?;
     let manifest = retain_bytes(&generation, "release.json", 4096, &mut held)?;
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
@@ -2359,7 +2446,7 @@ pub(crate) fn historical_battery_producer(
         || f[4] != digest(&manifest)
         || f[5] != digest(&signature)
         || f[6] != release.signing_key_id
-        || f[10] != "two-executables-static-crt-system-imports-v2"
+        || recipe != origin.recipe()
     {
         return Err(deny());
     }
@@ -2389,7 +2476,7 @@ pub(crate) fn historical_battery_producer(
     paths::verify_security(&app, Policy::Directory { extra_rights: 0 })?;
     let service = retain_bytes(&app, "OpenBlade.Service.exe", 64 * 1024 * 1024, &mut held)?;
     let policy = startup_policy(compiled_record(&service)?)?;
-    if inspect_artifact(&service_record, &service, "service", &release)? != artifact
+    if inspect_artifact(&artifacts[0], &service, "service", &release)? != artifact
         || !matches!(
             policy,
             "service-battery-policy-v1" | "service-temporary-charge-v1"

@@ -2686,7 +2686,7 @@ fn package_carries_both_roles_at_the_identity_bound() {
     );
     let parsed = package_record(&package).unwrap();
     assert_eq!(parsed.fields.len(), 12);
-    for (record, case) in [(&parsed.service, service), (&parsed.agent, agent)] {
+    for (record, case) in parsed.artifacts.iter().zip([service, agent]) {
         // Each record is beyond decode64's 3072-byte reach.
         assert!(record.len() > 3072);
         assert_eq!(*record, large(case, "record"));
@@ -2708,14 +2708,9 @@ fn package_artifact_fields_are_bounded_at_the_shared_base64_bound() {
     let package = package_with(&at, "AAAA");
     let parsed = package_record(&package).unwrap();
     // The managed NativeArtifact.MaximumRecordBytes: the encoder's limit.
-    assert_eq!(parsed.service.len(), 8193);
-    assert_eq!(
-        package_record(&package_with("AAAA", &at))
-            .unwrap()
-            .agent
-            .len(),
-        8193
-    );
+    assert_eq!(parsed.artifacts[0].len(), 8193);
+    let package = package_with("AAAA", &at);
+    assert_eq!(package_record(&package).unwrap().artifacts[1].len(), 8193);
     assert!(package_record(&package_with(&over, "AAAA")).is_err());
     assert!(package_record(&package_with("AAAA", &over)).is_err());
 }
@@ -2926,7 +2921,7 @@ mod guardian_identity {
     include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));
 
     #[test]
-    fn the_guardian_identity_is_read_like_the_other_roles_and_admitted_as_none() {
+    fn the_guardian_identity_fits_its_own_role_and_neither_of_the_others() {
         let include = r#"include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));"#;
         assert!(include_str!("../fan_stop_guardian_main.rs").contains(include));
         let image = bound_image(&NATIVE_ARTIFACT_IDENTITY);
@@ -2940,13 +2935,19 @@ mod guardian_identity {
         assert_eq!(f[7], "service-fan-stop-guardian-host-v1");
         assert!(f[4].split(',').any(|feature| feature == f[7]));
         assert!(startup_policy(&NATIVE_ARTIFACT_IDENTITY).is_err());
-        for role in ["service", "agent", "guardian"] {
+        for role in ["service", "agent"] {
             assert!(capabilities(2, role, f[4], f[7]).is_err(), "{role}");
         }
-        // The role itself is unknown, whatever the record claims: the same
-        // empty composition is a valid Agent.
-        let agent = "native-agent-entry-compile-check";
-        assert!(capabilities(2, "agent", agent, "none").is_ok());
-        assert!(capabilities(2, "guardian", agent, "none").is_err());
+        // Cargo adds this crate's own dev-only feature to a test build, and
+        // with it the image is not the one build the role takes.
+        assert!(capabilities(2, GUARDIAN, f[4], f[7]).is_err());
+        let features = f[4].replace("fan-stop-client-test-support,", "");
+        assert_eq!(features, GUARDIAN_FEATURES);
+        assert!(capabilities(2, GUARDIAN, &features, f[7]).is_ok());
     }
 }
+
+/// Packages that carry the Fan Stop guardian: the readers with the guardian
+/// admitted, and production, which refuses every one of them.
+#[path = "guardian_role_tests.rs"]
+mod guardian_role;
