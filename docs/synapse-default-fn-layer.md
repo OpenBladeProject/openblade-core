@@ -9,7 +9,7 @@ physical validation was used. Tracking: issue #593.
 
 ## What every product shares
 
-Each of the 24 admitted products:
+Each of the 25 admitted products:
 
 - maps report `4` to `razerKeyReportID` and report `5` to
   `hardwareEventReportID`, declares category `SYSTEM`, and supplies no
@@ -32,7 +32,7 @@ while the set contains `0x0A` or `0x0B`.
 
 | Products | Models | Fn+P / R / T | Fn+Delete → Insert | Not implemented |
 | --- | --- | --- | --- | --- |
-| 564–623, 633 | RZ09-0287, -0301, -0300, -0314, -0330, -0328, -0351, -0369, -0406 | No | No | — |
+| 564–623, 633 | RZ09-0287, -0301, -0300, -0313, -0314, -0330, -0328, -0351, -0369, -0406 | No | No | — |
 | 624, 630 | RZ09-0370, -0409 | No | Yes | — |
 | 650–652, 669, 671, 672 | RZ09-0421, -0423, -0427, -0482, -0483, -0484 | Yes | Yes | — |
 | 694–696 | RZ09-0508, -0510, -0509 | Yes | Yes | Fn+B |

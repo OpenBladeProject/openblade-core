@@ -370,3 +370,50 @@ fn the_hook_latch_matches_managed() {
         assert_eq!(json!(results), row["expect"], "{}", row["name"]);
     }
 }
+
+/// The guide's product count and its per-product table name exactly the
+/// catalog's profiles.
+#[test]
+fn the_guide_lists_the_catalog() {
+    let guide = include_str!("../../../../docs/synapse-default-fn-layer.md");
+    let count = format!("Each of the {} admitted products:", PROFILES.len());
+    assert!(guide.contains(&count), "{count}");
+    let mut listed = 0;
+    for row in guide.lines().filter(|line| line.contains("| RZ09-")) {
+        let mut cells = row.split('|').skip(1);
+        let products: Vec<(u16, u16)> = cells
+            .next()
+            .expect("products")
+            .split(',')
+            .map(|range| {
+                let (first, last) = range.split_once('\u{2013}').unwrap_or((range, range));
+                (first.trim().parse().unwrap(), last.trim().parse().unwrap())
+            })
+            .collect();
+        let mut models: Vec<&str> = cells
+            .next()
+            .expect("models")
+            .split(',')
+            .map(|model| {
+                model
+                    .trim()
+                    .trim_start_matches("RZ09")
+                    .trim_start_matches('-')
+            })
+            .collect();
+        let mut expected: Vec<&str> = PROFILES
+            .iter()
+            .filter(|profile| {
+                products
+                    .iter()
+                    .any(|(first, last)| (first..=last).contains(&&profile.synapse_product_id))
+            })
+            .map(|profile| &profile.model_number["RZ09-".len()..])
+            .collect();
+        models.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(models, expected, "{row}");
+        listed += models.len();
+    }
+    assert_eq!(listed, PROFILES.len());
+}
