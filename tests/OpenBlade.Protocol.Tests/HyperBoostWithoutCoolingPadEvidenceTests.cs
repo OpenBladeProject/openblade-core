@@ -68,17 +68,23 @@ public sealed class HyperBoostWithoutCoolingPadEvidenceTests
         Assert.NotNull(manifest.Gates.CrashRecoveryValidated.Evidence);
     }
 
-    [Fact]
-    public void ReviewedLoadPlanHash_MatchesPinnedFixtureBytes()
+    [Theory]
+    [InlineData(
+        "Rz09_0581_02e0_4_00_PadAbsentHyperBoostNoLoadPlan.json",
+        "2E4837EA0E9B81814FC551954031B5C5BF60A8E3CF593EEA9443684B62B09F33")]
+    [InlineData(
+        "Rz09_0581_02e0_4_00_PadAbsentHyperBoostExternalLoadPlan.json",
+        "2D1BBA887F0DC952EEABB39BC3E670A2CE3DA338EC05E46646B1E9F64D780086")]
+    [InlineData(
+        "Rz09_0581_02e0_4_00_PadAbsentHyperBoostAdapterTransitionPlan.json",
+        "95E2333A19118480E6D8193933B7548587BF5C40D151C99BFE81E06D421C7537")]
+    public void PlanHash_MatchesPinnedFixtureBytes(string fileName, string expectedSha256)
     {
-        string path = Path.Combine(
-            AppContext.BaseDirectory,
-            "Fixtures",
-            "Rz09_0581_02e0_4_00_PadAbsentHyperBoostExternalLoadPlan.json");
+        string path = Path.Combine(AppContext.BaseDirectory, "Fixtures", fileName);
 
         Assert.True(File.Exists(path), $"Pinned plan was not copied: {path}");
         Assert.Equal(
-            "2D1BBA887F0DC952EEABB39BC3E670A2CE3DA338EC05E46646B1E9F64D780086",
+            expectedSha256,
             Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
     }
 
