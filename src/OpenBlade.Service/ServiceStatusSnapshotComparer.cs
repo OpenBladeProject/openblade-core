@@ -74,6 +74,8 @@ internal static class ServiceStatusSnapshotComparer
             == right.DisplayBrightnessHidAvailability
         && left.KeyboardLightingControlMode == right.KeyboardLightingControlMode
         && left.WindowsDynamicLightingAdvisory == right.WindowsDynamicLightingAdvisory
+        && left.GpuMode == right.GpuMode
+        && left.NativePanelMode == right.NativePanelMode
         && left.LightingRendererOwnership == right.LightingRendererOwnership
         && (left.LightingSuppressions ?? []).SequenceEqual(
             right.LightingSuppressions ?? [])
@@ -107,6 +109,8 @@ internal static class ServiceStatusSnapshotComparer
             && left.IntelCpuPowerLimit == right.IntelCpuPowerLimit
             && left.FirmwareGamingGpuOverclockAccess == right.FirmwareGamingGpuOverclockAccess
             && left.LocalDimming == right.LocalDimming
+            && left.GpuModeAccess == right.GpuModeAccess
+            && left.NativePanelModeAccess == right.NativePanelModeAccess
             && left.CpuVoltageOptimizer == right.CpuVoltageOptimizer
             && left.GpuOverclock == right.GpuOverclock
             && left.HyperBoostAccess == right.HyperBoostAccess

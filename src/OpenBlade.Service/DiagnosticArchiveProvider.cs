@@ -548,6 +548,10 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
             capabilities.LocalDimming is not null;
         result["display.localDimming.clear"] =
             capabilities.LocalDimming?.SupportsClear == true;
+        result["display.gpuMode.read"] =
+            capabilities.GpuModeAccess == DeviceFeatureAccess.ReadOnly;
+        result["display.nativePanelMode.read"] =
+            capabilities.NativePanelModeAccess == DeviceFeatureAccess.ReadOnly;
         result["performance.cpuVoltageOptimizer.observed"] =
             capabilities.CpuVoltageOptimizer?.IsWellFormed == true;
         result["performance.cpuVoltageOptimizer.write"] =
@@ -652,6 +656,13 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
                 status.FunctionKeyPrimary?.ToString() ?? "Unavailable",
             ["laptop.keyboardDriverModeActive"] =
                 status.KeyboardDriverModeActive?.ToString() ?? "Unavailable",
+            // Firmware-reported and possibly stored rather than running.
+            ["laptop.gpuMode"] = status.GpuMode is { } gpuMode
+                ? $"{gpuMode.Mode} (NvidiaControlPanelGuidance={gpuMode.ChangesInNvidiaControlPanel})"
+                : "Unavailable",
+            ["laptop.nativePanelMode"] = status.NativePanelMode is { } panelMode
+                ? $"{panelMode.WidthPixels}x{panelMode.HeightPixels}@{panelMode.RefreshRateHertz}"
+                : "Unavailable",
             ["power.source"] = status.ActivePowerSource.ToString(),
             ["liveReadings.enabled"] = liveReadingsEnabled.ToString(),
             ["liveReadings.available"] = HasAnyLiveReading(status.LiveReadings).ToString(),

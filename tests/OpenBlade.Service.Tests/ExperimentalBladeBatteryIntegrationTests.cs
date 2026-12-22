@@ -590,6 +590,8 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         private byte[] request = [];
         internal byte Raw { get; set; }
         internal byte SkuHardwareConfiguration { get; set; }
+        // Replies of the read-only 0D/89, 0D/8A, 0D/8B and 0D/8E queries, by command ID.
+        internal Dictionary<byte, byte[]> DisplayModeReplies { get; } = [];
         internal byte PowerModeControl { get; set; }
         internal List<byte> PowerModeControlWrites { get; } = [];
         internal (byte Class, byte Id)? RejectedGetter { get; set; }
@@ -718,6 +720,10 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
                 if (buffer[7] == 0x07 && buffer[8] == 0x92)
                 {
                     buffer[9] = Raw;
+                }
+                else if (buffer[7] == 0x0D && DisplayModeReplies.TryGetValue(buffer[8], out byte[]? displayModeReply))
+                {
+                    displayModeReply.CopyTo(buffer, 9);
                 }
                 else if (buffer[7] == 0x0D && buffer[8] == 0x8F)
                 {

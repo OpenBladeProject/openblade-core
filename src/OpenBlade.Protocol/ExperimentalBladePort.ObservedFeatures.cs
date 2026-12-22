@@ -76,7 +76,7 @@ internal sealed partial class ExperimentalBladePort
     // Feature evidence for the ObservedOnly features above and the mini-LED Clear.
     internal static IReadOnlyList<ExperimentalFeatureEvidence> ObservedFeatureEvidence(ExperimentalBladeModel model)
     {
-        List<ExperimentalFeatureEvidence> features = [];
+        List<ExperimentalFeatureEvidence> features = [.. DisplayModeFeatureEvidence(model)];
         if (SupportsObservedAmdCpuPowerLimit(model))
         {
             features.Add(new("CpuPowerLimit", "SynapseSourceObservedOnlyNativeVendorWrite",

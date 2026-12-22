@@ -33605,6 +33605,24 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             return Task.CompletedTask;
         }
 
+        public int DisplayModeReadCalls { get; private set; }
+
+        public DisplayModeReadout DisplayModes { get; set; }
+
+        public Exception? DisplayModeFailure { get; set; }
+
+        public Action? DuringDisplayModeRead { get; set; }
+
+        public Task<DisplayModeReadout> ReadDisplayModesAsync(CancellationToken cancellationToken)
+        {
+            DisplayModeReadCalls++;
+            DuringDisplayModeRead?.Invoke();
+            cancellationToken.ThrowIfCancellationRequested();
+            return DisplayModeFailure is null
+                ? Task.FromResult(DisplayModes)
+                : Task.FromException<DisplayModeReadout>(DisplayModeFailure);
+        }
+
         public int LocalDimmingClearCalls { get; private set; }
 
         public Exception? LocalDimmingClearFailure { get; set; }

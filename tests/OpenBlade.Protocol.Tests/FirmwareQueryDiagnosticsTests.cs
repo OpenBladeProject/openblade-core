@@ -26,6 +26,9 @@ public sealed class FirmwareQueryDiagnosticsTests
     [InlineData(0x0D, 0x87, "000100")]
     [InlineData(0x0D, 0x87, "010200")]
     [InlineData(0x0D, 0x88, "010100")]
+    [InlineData(0x0D, 0x89, "0000")]
+    [InlineData(0x0D, 0x8A, "0000")]
+    [InlineData(0x0D, 0x8B, "0000")]
     [InlineData(0x0D, 0x8E, "00")]
     [InlineData(0x0D, 0x8F, "00")]
     [InlineData(0x0F, 0x98, "00")]
@@ -45,6 +48,10 @@ public sealed class FirmwareQueryDiagnosticsTests
     [InlineData(0x0D, 0x87, "020100")]
     [InlineData(0x0D, 0x81, "010500")]
     [InlineData(0x0D, 0x88, "000100")]
+    [InlineData(0x0D, 0x89, "0001")]
+    [InlineData(0x0D, 0x8A, "00")]
+    [InlineData(0x0D, 0x09, "0001")]
+    [InlineData(0x0D, 0x0E, "01")]
     [InlineData(0xFF, 0xFF, "00")]
     public void Record_ExcludesSerialWritesAndUnknownRequests(int commandClass, int commandId, string request)
     {
