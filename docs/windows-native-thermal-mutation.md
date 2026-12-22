@@ -2729,10 +2729,9 @@ Two debt drops were left by the low-power slice:
   settles and a later class is not applied after resume. This is the
   unfinished form of the deferral after a possibly submitted step above.
   It is kept: owing that class again would re-run a step whose
-  submission is unknown, and the store stays fenced until read-only
-  reconciliation settles the row. Once it has, a lifecycle power-kind
-  change or lease expiry owes every class again, as does the next changed
-  report.
+  submission is unknown, and the store stays fenced until the handback, so
+  a lifecycle power-kind change, a lease expiry or a later changed report
+  owes every class again but writes nothing.
 - A fencing notice that does not move the gate generation, such as a
   repeated resume or a power-status change inside a step, refuses that
   step's write admission as lost admission rather than a deferral. Such a
@@ -3030,9 +3029,8 @@ budget is the debt's own, as a report's is:
   (`PACE`) after them, and epoch moves within that time only mark the cause
   due, so a burst of notices takes one retry and cannot use up the debt's
   budget before an adapter classifies.
-- A fenced store stays fenced across those retries until read-only
-  reconciliation settles its row, so a possibly submitted step never runs
-  again.
+- A fenced store stays fenced across those retries until the handback, so a
+  possibly submitted step never runs again.
 
 A boundary, low power, or a gap of at least 5 s since the last tick
 (`SLEPT`) renews the lease instead of expiring it. Windows `Instant` counts

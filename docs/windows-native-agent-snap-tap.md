@@ -124,9 +124,6 @@ Native paths:
 
 ## Not part of this stage
 
-- The function row's driver selection through the one driver helper: its
-  key transfer, its context in the worker and the product switch. See the
-  slices below.
 - Physical validation of the native hook and of the driver backend: callback
   and SendInput order, typematic takeover, session and desktop transitions,
   the driver subscription, its cleanup and the helper and worker lifetimes.
