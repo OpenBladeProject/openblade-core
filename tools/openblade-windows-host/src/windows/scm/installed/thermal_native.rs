@@ -554,13 +554,14 @@ impl SettleGuard {
 /// The Service's owned-cleanup admission (`thermal_mutation::Cleanup`): the
 /// keyboard Normal release, the owned fan Automatic handback and the owned
 /// HyperBoost exit at Stop, at shutdown and at a confirmed low-power
-/// boundary (the fans at Stop and shutdown only). It names no console user,
+/// boundary (the fans at Stop and shutdown only), and the HyperBoost exit
+/// alone at a console display-off. It names no console user,
 /// SID or logon, because the cleanup is the Service's own and must run with
 /// nobody signed in or the session locked (managed
 /// `ReleaseDriverModeCoreAsync` and `FreshLightingCleanupAdmission`). Every
 /// other check of the console admission stays and runs fresh on each
 /// `authorize`: origin and package trust for the scope (owned-stop trust for
-/// Stop and shutdown, ordinary trust for low power), the lifecycle epoch the
+/// Stop and shutdown, ordinary trust for the others), the lifecycle fence the
 /// scope pinned, a known AC line status, fresh competing-controller absence,
 /// and the exact original mailbox custody and generation through
 /// `ReadCustody::authorize_cleanup`, which names the admitted device.
@@ -577,11 +578,11 @@ pub(super) struct CleanupGuard {
 #[cfg(feature = "service-fan-mutation-v2")]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Cleanup; only the native factory builds the guard.
 impl CleanupGuard {
-    /// Pins the lifecycle fence `scope` is admitted at (`Lifecycle::fence_for`):
-    /// the ordinary epoch for Stop and shutdown, and the exact suspend
-    /// generation for low power. The gate admits neither while the other
-    /// holds, so a Stop capture refuses while suspending and a low-power
-    /// capture refuses once resumed.
+    /// Pins the lifecycle fence `scope` is admitted at (`CleanupScope::fence`):
+    /// the ordinary epoch for Stop and shutdown, the exact suspend
+    /// generation for low power, and the exact clear one for a display-off.
+    /// The gate admits a low-power capture only while suspending and the
+    /// others only while clear.
     pub(super) fn capture(
         origin: Arc<Origin>,
         custody: Arc<dyn ReadCustody>,
@@ -591,10 +592,7 @@ impl CleanupGuard {
             super::thermal_mutation::fatal_admission("lifecycle state lock poisoned")
         })?;
         origin.mutation_artifact()?;
-        let lifecycle = origin
-            .lifecycle
-            .fence_for(scope.write_scope())
-            .ok_or_else(deny)?;
+        let lifecycle = scope.fence(&origin.lifecycle).ok_or_else(deny)?;
         let guard = Arc::new(Self {
             origin,
             custody,
@@ -645,7 +643,7 @@ impl CleanupGuard {
                     self.origin.committed().ok()
                 }
             },
-            || self.origin.lifecycle.fence_for(self.scope.write_scope()) == Some(self.lifecycle),
+            || self.scope.fence(&self.origin.lifecycle) == Some(self.lifecycle),
             || power_and_controllers(&self.controllers),
             || self.custody.authorize_cleanup(self.scope),
         )

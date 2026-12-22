@@ -911,6 +911,8 @@ impl Storage {
             sid: owner.user_sid,
             caller_pid: owner.caller_pid,
             session: owner.session,
+            #[cfg(feature = "service-lighting-policy-v1")]
+            owner: owner.owner,
         })
     }
     /// Settles native HyperBoost ownership with no firmware write, after an
@@ -2128,6 +2130,10 @@ pub(super) struct HyperBoostOwner {
     pub(super) sid: String,
     pub(super) caller_pid: u32,
     pub(super) session: u32,
+    /// The generation that entered: its rows' `owner`, which no other
+    /// process writes.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    pub(super) owner: String,
 }
 /// The journal fields of one performance row but its progress
 /// (`Storage::record`).

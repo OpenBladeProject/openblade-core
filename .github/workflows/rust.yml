@@ -1297,6 +1297,9 @@ jobs:
               ($specialKeys + 'native_package'),
               ($specialKeysWide + 'diagnostic_export'),
               ($specialKeysWide + 'service_status::capability'),
+              # The display-off HyperBoost exit beside the Fan Stop fence that
+              # refuses it and every other writer.
+              ($specialKeysWide + 'display_off'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),
               ($oneShot + 'laptop_control_guard'),

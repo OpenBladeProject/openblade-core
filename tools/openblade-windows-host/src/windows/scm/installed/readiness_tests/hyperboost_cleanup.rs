@@ -1194,3 +1194,7 @@ mod under_a_stalled_observer {
         }
     }
 }
+
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "hyperboost_display_off.rs"]
+mod display_off;

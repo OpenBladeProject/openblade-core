@@ -1,15 +1,16 @@
 //! The Service's own exit of owned HyperBoost at the coordinated Stop or
-//! shutdown and at a confirmed suspend (managed
-//! `RestoreOwnedHyperBoostForLifecycleCoreAsync`, called from
-//! `PrepareForShutdownAsync` and `PrepareForLowPowerCoreAsync`), under the
-//! Service's cleanup admission (`Cleanup`).
+//! shutdown, at a confirmed suspend and at a console display-off
+//! (`display_off`; managed `RestoreOwnedHyperBoostForLifecycleCoreAsync`,
+//! called from `PrepareForShutdownAsync`, `PrepareForLowPowerCoreAsync` and
+//! `PrepareOwnedHyperBoostForDisplayOffAsync`), under the Service's cleanup
+//! admission (`Cleanup`).
 //!
-//! Neither boundary admits an ordinary write. SCM STOP and SHUTDOWN revoke
-//! the loaded origin before the drain (`scm_host::installed_notice`), and
-//! the low-power gate fences the ordinary epoch, so no console capture
-//! authorizes there. The exit therefore holds the admission the keyboard
-//! release and the fan handback hold, and like them it fixes what it may
-//! write (`ExitPermit`):
+//! None of them can count on an ordinary write. SCM STOP and SHUTDOWN revoke
+//! the loaded origin before the drain (`scm_host::installed_notice`), the
+//! low-power gate fences the ordinary epoch, and a display-off often finds
+//! the console session locked, so no console capture authorizes there. The
+//! exit therefore holds the admission the keyboard release and the fan
+//! handback hold, and like them it fixes what it may write (`ExitPermit`):
 //!
 //! - Only managed's unowned exit, the `hyperboost-restore-balanced` pair
 //!   (`RESTORE_BASE`), from a fresh reading of HyperBoost that the durable
@@ -19,7 +20,8 @@
 //!   and leave saved settings for the next active reconciliation. Managed
 //!   restores the saved intent there (`restoreUserIntent: true`); native
 //!   leaves Balanced as OpenBlade's own and the session that entered owes
-//!   its reconciliation, which the tick after the resume runs. After a Stop
+//!   its reconciliation, which the tick after the resume runs, or after a
+//!   display-off the next one that finds the session unlocked. After a Stop
 //!   the next start's activation applies the saved intent.
 //! - Every other admission of an explicit exit stays: the cleanup admission
 //!   fresh before every row and exchange (origin and package trust, the
@@ -44,6 +46,10 @@
 //! than that store's made is refused, and a Stop reports it.
 use super::*;
 use crate::installed::readiness::thermal_storage::Row;
+
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "hyperboost_display_off.rs"]
+mod display_off;
 
 /// The journal step name of a cleanup exit (`triggers::step_id`).
 const CLEANUP_STEP: &str = "hyperboost-cleanup";
@@ -258,14 +264,29 @@ impl Runtime {
         scope: CleanupScope,
         deadline: Instant,
     ) -> io::Result<CleanupExit> {
+        if self.hyperboost.get().is_none() {
+            return Ok(CleanupExit::NotOwned);
+        }
+        let Ok(_serial) = tokio::time::timeout_at(deadline, self.gate.lock()).await else {
+            return Ok(CleanupExit::Exhausted);
+        };
+        self.exit_owned_hyperboost_held(mailbox, scope, deadline)
+            .await
+    }
+
+    /// `exit_owned_hyperboost_for` under a mutation gate the caller holds, as
+    /// the origin tick does at a display-off.
+    async fn exit_owned_hyperboost_held(
+        &self,
+        mailbox: &MailboxSource,
+        scope: CleanupScope,
+        deadline: Instant,
+    ) -> io::Result<CleanupExit> {
         let Some(probes) = self.hyperboost.get().cloned() else {
             return Ok(CleanupExit::NotOwned);
         };
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(CleanupExit::NotOwned);
-        };
-        let Ok(_serial) = tokio::time::timeout_at(deadline, self.gate.lock()).await else {
-            return Ok(CleanupExit::Exhausted);
         };
         // Join active work before reading ownership, as the fan handback
         // does: a job an earlier caller dropped may still journal rows.
@@ -308,8 +329,8 @@ impl Runtime {
         })
     }
 
-    /// `exit_owned_hyperboost_for` once the history shows an owned entry,
-    /// under the held gate. `contradicted` only settles the journal.
+    /// `exit_owned_hyperboost_held` once the history shows an owned entry.
+    /// `contradicted` only settles the journal.
     async fn exit_recorded_hyperboost(
         &self,
         reader: &super::super::super::mailbox_read::ReadSource,
@@ -349,6 +370,10 @@ impl Runtime {
         });
         if contradicted {
             return self.settle_exited_cleanup(&permit, deadline);
+        }
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if !display_off::admits_entry(scope, &entered.owner, &permit.owner) {
+            return Ok(CleanupExit::NotOwned);
         }
         let result = reader
             .mutate_cleanup_in(permit.clone(), scope, deadline)

@@ -440,8 +440,8 @@ impl Settle for SettleGuard {
 /// (`fan::FanHandbackPermit`, the owner's own Automatic cleanup stages after a
 /// fresh read of its manual state), with owned HyperBoost and the
 /// lifecycle triggers, its exit (`hyperboost::cleanup`, managed's Balanced
-/// restore after a fresh read of HyperBoost the journal says native owns)
-/// and, with the keyboard owner and lighting restore, the standby lighting
+/// restore after a fresh read of HyperBoost the journal says native owns; at
+/// a display-off the only job its scope admits) and, with the keyboard owner and lighting restore, the standby lighting
 /// Off (`lighting::StandbyPermit`, the 03/03 brightness zero after a fresh
 /// 03/83 read, at a suspend only). None resolves or applies saved intent.
 /// `cleanup_guard_tests` pins the files that may name one.

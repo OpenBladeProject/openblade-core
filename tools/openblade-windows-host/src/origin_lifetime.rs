@@ -326,6 +326,25 @@ impl Lifecycle {
             WriteScope::LowPowerCleanup { generation } => generation | CLEANUP_GENERATION,
         })
     }
+    /// What a display-off's HyperBoost exit pins
+    /// (`CleanupScope::DisplayOff`): the clear, even gate generation it was
+    /// captured at, or `None` once a suspend or a new resume moved it. A lock
+    /// that arrives beside the display-off, as an idle timeout's does, moves
+    /// only the epoch and leaves the exit admitted: fencing on it would stop
+    /// a submitted recipe between its two setters. A suspend sets the gate,
+    /// whose own cleanup exits then. The generation is even and a low-power
+    /// fence's is odd, so neither equals the other, and
+    /// `CLEANUP_GENERATION` keeps both apart from every epoch.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn display_off_fence(&self, generation: u64) -> Option<u64> {
+        let state = self.state.lock().ok()?;
+        (state.epoch != 0 && !state.gate.is_active() && state.gate.generation() == generation)
+            .then_some(generation | CLEANUP_GENERATION)
+    }
     /// The epoch an ordinary operation pins, or `None` in low power.
     pub(crate) fn active(&self) -> Option<u64> {
         self.epoch_for(WriteScope::Ordinary)
@@ -504,6 +523,52 @@ mod lifecycle_tests {
         assert_eq!(lifecycle.active(), None);
         lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, 18);
         assert_eq!(lifecycle.active(), None);
+    }
+    /// A display-off exit's fence is the clear gate generation it was
+    /// captured at: a lock, an unlock or a power-status notice moves the
+    /// epoch, which fences every ordinary write, and leaves the exit
+    /// admitted. A suspend refuses it and the resume does not bring it back.
+    /// A set gate names no fence, so a suspend's generation never does.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn a_display_off_hyperboost_exit_fences_on_the_clear_generation_only() {
+        use windows_sys::Win32::System::Services::{
+            SERVICE_CONTROL_POWEREVENT, SERVICE_CONTROL_SESSIONCHANGE,
+        };
+        let lifecycle = Lifecycle::default();
+        let generation = lifecycle.low_power().unwrap().generation;
+        let fence = lifecycle.display_off_fence(generation);
+        assert_eq!(fence, Some(generation | CLEANUP_GENERATION));
+        assert_ne!(fence, lifecycle.fence_for(WriteScope::Ordinary));
+        assert_eq!(lifecycle.display_off_fence(generation + 2), None);
+        for (control, event) in [
+            (SERVICE_CONTROL_SESSIONCHANGE, 7),
+            (SERVICE_CONTROL_SESSIONCHANGE, 8),
+            (SERVICE_CONTROL_POWEREVENT, 10),
+        ] {
+            let ordinary = lifecycle.fence_for(WriteScope::Ordinary);
+            lifecycle.ingress(control, event);
+            assert_ne!(lifecycle.fence_for(WriteScope::Ordinary), ordinary);
+            assert_eq!(lifecycle.display_off_fence(generation), fence);
+        }
+        lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, 4);
+        let suspended = lifecycle.low_power().unwrap().generation;
+        assert_eq!(lifecycle.display_off_fence(generation), None);
+        assert_eq!(lifecycle.display_off_fence(suspended), None);
+        let low_power = lifecycle.fence_for(WriteScope::LowPowerCleanup {
+            generation: suspended,
+        });
+        lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, 18);
+        assert_eq!(lifecycle.display_off_fence(generation), None);
+        let resumed = lifecycle.low_power().unwrap().generation;
+        let after = lifecycle.display_off_fence(resumed);
+        assert!(after.is_some() && after != fence && after != low_power);
+        lifecycle.state.lock().unwrap().epoch = 0;
+        assert_eq!(lifecycle.display_off_fence(resumed), None);
     }
     /// A low-power cleanup's fence is its suspend generation: a lock or
     /// unlock during the suspend moves the epoch, which fences owned Stop,

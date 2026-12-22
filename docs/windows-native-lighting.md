@@ -740,7 +740,9 @@ Off. `LastKnownLighting` remembers the unsuppressed lighting.
 The console display is read by the origin tick (`observe_console_display`,
 with `service-profile-triggers-v1`): each off or on transition is recorded
 whatever the policy, and outside the low-power gate it requests the
-display-off reason for the console user, as managed's lifecycle loop does. A
+display-off reason for the console user, as managed's lifecycle loop does. Owned
+HyperBoost exits first at a display-off
+([Owned HyperBoost](windows-native-thermal-mutation.md#owned-hyperboost-service-hyperboost-v1)). A
 user activation on the lifecycle tick clears the reasons and what they owe,
 and a saved profile removes the reasons its policy at the last classified power
 no longer enables.

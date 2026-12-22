@@ -652,6 +652,13 @@ impl Runtime {
         if self.lighting_low_power() {
             return Ok(());
         }
+        // Managed exits owned HyperBoost before it suppresses the lighting
+        // and suppresses whatever that exit returned
+        // (`ServiceLifecycleRefreshLoop` 139-141). It needs no console user.
+        #[cfg(feature = "service-hyperboost-v1")]
+        if !on {
+            self.exit_hyperboost_at_display_off(mailbox).await?;
+        }
         let Some((sid, session)) = self.console.get().and_then(|read| read()) else {
             return Ok(());
         };

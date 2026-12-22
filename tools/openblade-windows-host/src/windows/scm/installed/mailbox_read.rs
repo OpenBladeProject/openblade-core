@@ -138,17 +138,37 @@ pub(super) enum CleanupScope {
     /// DisplayOn or suspend.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     LowPower { generation: u64 },
+    /// The exit of HyperBoost this process entered at one console
+    /// display-off (`hyperboost::display_off`), and nothing else: live origin
+    /// trust while the low-power gate stays clear at that even generation
+    /// (`Lifecycle::display_off_fence`). It is no gate signal and no
+    /// `WriteScope`. A suspend ends it; a lock or unlock does not.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    DisplayOff { generation: u64 },
 }
 
 #[cfg(feature = "service-fan-mutation-v2")]
 impl CleanupScope {
-    /// The lifecycle write scope this cleanup pins its epoch under.
-    pub(super) fn write_scope(self) -> openblade_domain::low_power_gate::WriteScope {
+    /// The lifecycle fence this cleanup pins at its capture and compares at
+    /// each authorization, or `None` while `lifecycle` refuses the scope.
+    pub(super) fn fence(self, lifecycle: &crate::origin_lifetime::Lifecycle) -> Option<u64> {
         use openblade_domain::low_power_gate::WriteScope;
         match self {
-            Self::OwnedStop => WriteScope::Ordinary,
+            Self::OwnedStop => lifecycle.fence_for(WriteScope::Ordinary),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
-            Self::LowPower { generation } => WriteScope::LowPowerCleanup { generation },
+            Self::LowPower { generation } => {
+                lifecycle.fence_for(WriteScope::LowPowerCleanup { generation })
+            }
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-lighting-policy-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            Self::DisplayOff { generation } => lifecycle.display_off_fence(generation),
         }
     }
 }
@@ -170,14 +190,20 @@ pub(super) trait ReadCustody: Send + Sync {
     fn authorize_frame(&self) -> Option<ReadAdmission> {
         None
     }
-    /// The owned cleanup admission of `scope`: the owned-Stop one, and the
-    /// low-power one only where a custody admits it itself.
+    /// The owned cleanup admission of `scope`: the owned-Stop one, and any
+    /// other only where a custody admits it itself.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
         match scope {
             CleanupScope::OwnedStop => self.authorize_owned_stop(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             CleanupScope::LowPower { .. } => None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-lighting-policy-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            CleanupScope::DisplayOff { .. } => None,
         }
     }
     /// The low-power gate's generation (`Lifecycle::resume_generation`). It
@@ -601,12 +627,19 @@ pub(super) fn authorize_original_frame(
         ..proof
     })
 }
-/// `ReadLease`'s low-power cleanup admission: `authorize_original` at the
-/// suspend generation's lifecycle fence (`Lifecycle::fence_for`) instead of
-/// the ordinary epoch, with the same live origin trust, original custody and
-/// generation. No fence refuses before origin trust is read, so a resumed
-/// generation never latches the custody unavailable.
-#[cfg(feature = "service-keyboard-driver-mode-v1")]
+/// `ReadLease`'s low-power and display-off cleanup admission:
+/// `authorize_original` at the scope's gate generation (`CleanupScope::fence`)
+/// instead of the ordinary epoch, with the same live origin trust, original
+/// custody and generation. No fence refuses before origin trust is read, so an
+/// ended generation never latches the custody unavailable.
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    )
+))]
 fn low_power_admission(
     state: &AtomicU8,
     committed: io::Result<bool>,
@@ -963,22 +996,28 @@ impl ReadCustody for ReadLease {
             },
         )
     }
-    /// The low-power scope is `authorize` at that suspend generation's own
-    /// fence (`Lifecycle::fence_for`, through `low_power_admission`) instead
-    /// of the ordinary epoch, so a lock or unlock during the suspend leaves
-    /// it admitted: the same live origin trust, original custody and
-    /// generation.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    /// The low-power and display-off scopes are `authorize` at their own gate
+    /// generation's fence (`CleanupScope::fence`, through
+    /// `low_power_admission`) instead of the ordinary epoch, so a lock or
+    /// unlock leaves them admitted: the same live origin trust, original
+    /// custody and generation.
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        let CleanupScope::LowPower { generation } = scope else {
+        if scope == CleanupScope::OwnedStop {
             return self.authorize_owned_stop();
-        };
-        let write = openblade_domain::low_power_gate::WriteScope::LowPowerCleanup { generation };
+        }
         low_power_admission(
             &self.state,
             self.origin.committed(),
             || self.origin.mailbox_mapping().map(drop),
-            self.origin.lifecycle.fence_for(write),
+            scope.fence(&self.origin.lifecycle),
             self.proof,
         )
     }
@@ -3180,7 +3219,9 @@ impl ReadSource {
     }
     /// One owned cleanup job under `scope`: the permit's admission must be
     /// the custody's cleanup admission of that scope, so a low-power job
-    /// runs only while its suspend generation is current.
+    /// runs only while its suspend generation is current. The display-off
+    /// scope admits only the HyperBoost exit, which writes managed's Balanced
+    /// restore and nothing else (`Permit::restores_only`).
     pub(super) async fn mutate_cleanup_in(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3204,6 +3245,14 @@ impl ReadSource {
         // fan write in this process makes the fans owned, and the fence
         // refuses that write.
         if self.fan_stop_fenced() && !permit.is_fan() {
+            return Err(deny());
+        }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if matches!(scope, CleanupScope::DisplayOff { .. }) && !permit.restores_only() {
             return Err(deny());
         }
         #[cfg(any(
@@ -3615,10 +3664,17 @@ mod tests {
         assert!(authorize_original(&state, Ok(true), || Ok(()), proof).is_none());
     }
 
-    /// The low-power admission carries the generation's fence, not the
+    /// A generation cleanup's admission carries its own fence, not the
     /// proof's epoch; without a fence it refuses before origin trust, so a
     /// lost origin is not latched; with one it is `authorize_original`.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     #[test]
     fn the_low_power_admission_carries_the_generation_fence() {
         let state = AtomicU8::new(0);

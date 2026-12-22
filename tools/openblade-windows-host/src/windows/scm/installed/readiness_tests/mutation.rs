@@ -797,13 +797,20 @@ impl ReadCustody for Custody {
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
-    // `ReadLease`'s low-power scope: `authorize` at the suspend generation's
-    // lifecycle fence (`Lifecycle::fence_for`).
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    // `ReadLease`'s low-power and display-off scopes: `authorize` at the
+    // scope's own gate generation (`CleanupScope::fence`).
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        let CleanupScope::LowPower { generation } = scope else {
+        if scope == CleanupScope::OwnedStop {
             return ReadCustody::authorize_owned_stop(self);
-        };
+        }
         if !self.live.load(Ordering::Acquire) || self.authority_for_fan.load(Ordering::Acquire) != 0
         {
             return None;
@@ -811,9 +818,8 @@ impl ReadCustody for Custody {
         if let Some(origin) = &*self.origin_for_fan.lock().unwrap() {
             origin.verify().ok()?;
         }
-        let write = openblade_domain::low_power_gate::WriteScope::LowPowerCleanup { generation };
         Some(ReadAdmission {
-            lifecycle: self.lifecycle.fence_for(write)?,
+            lifecycle: scope.fence(&self.lifecycle)?,
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
@@ -1265,9 +1271,8 @@ impl CleanupFresh {
         scope: CleanupScope,
     ) -> io::Result<Arc<dyn Cleanup>> {
         Fresh::verify_health(custody.as_ref())?;
-        let epoch = custody
-            .lifecycle
-            .fence_for(scope.write_scope())
+        let epoch = scope
+            .fence(&custody.lifecycle)
             .ok_or(io::ErrorKind::PermissionDenied)?;
         let fresh = Self {
             custody,
@@ -1288,7 +1293,7 @@ impl CleanupFresh {
         admit_cleanup(
             || Fresh::verify_health(c.as_ref()).is_ok(),
             || Some(true),
-            || c.lifecycle.fence_for(self.scope.write_scope()) == Some(self.epoch),
+            || self.scope.fence(&c.lifecycle) == Some(self.epoch),
             || {
                 if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
                     Err(Denial::Admission)
