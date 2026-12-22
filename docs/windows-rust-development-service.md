@@ -1695,16 +1695,6 @@ admission. The save needs no lifecycle, power or controller admission. See
 for the deviations. Both package readers refuse the feature and its marker by
 name.
 
-#### Local dimming Clear
-
-A Service built with `service-local-dimming-clear-v1` serves
-`clearLocalDimming` with managed's constant refusal on exact RZ09-0581, whose
-local dimming is observed only. It reads and writes nothing and the status still
-offers no Clear. Managed admits the Clear on RZ09-0510 and RZ09-0509 alone, which
-no native Service opens, so no native Clear write exists. See
-[Local dimming Clear](windows-native-thermal-mutation.md#local-dimming-clear-service-local-dimming-clear-v1).
-Both package readers refuse the feature and its marker by name.
-
 #### Disconnected requests
 
 A client that disconnects cancels no mutation request, as managed runs every
@@ -2019,14 +2009,13 @@ the v92 codec.
 
 #### Retired managed operations
 
-On the exact RZ09-0581 managed answers seven operations with a constant
+On the exact RZ09-0581 managed answers eight operations with a constant
 refusal that reads no device, writes nothing and persists nothing. Native keeps
 them in the unsupported list above. Nothing sends them on that model: the Tray
 has no sender for `setExperimentalFeatures`, offers a resume only for an
-experimental device and hides CPU tuning without a CPU capability, and the two
-validation operations come only from FirmwareSmoke. `clearLocalDimming`, which
-managed also answers with a constant refusal there, is served by the
-[local dimming feature](#local-dimming-clear) and is unsupported without it.
+experimental device, hides CPU tuning without a CPU capability and the
+local-dimming Clear without `supportsClear`, and the two validation operations
+come only from FirmwareSmoke.
 
 | Operation | Why managed refuses on RZ09-0581 |
 |---|---|
@@ -2034,6 +2023,14 @@ managed also answers with a constant refusal there, is served by the
 | `resumeExperimentalWrites` | Needs the experimental backend; the production factory builds this model, so it is always Blocked |
 | `observeCpuTuning`, `setCpuTuning`, `restoreCpuTuning` | The model has no CPU capability, so each is Blocked at admission (the AMD tuning journals belong to other models) |
 | `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the managed assembly markers default to false and only developer builds set them (`build/Publish.ps1` for LocalDev, `build/Build-PadlessHyperBoostLifecycleValidation.ps1`) |
+| `clearLocalDimming` | Managed offers the Clear only on RZ09-0510 (`02B7`) and RZ09-0509 (`02B8`), and there only with a mini-LED panel. Here local dimming is observed only and `localDimming.supportsClear` is false, so it is Blocked |
+
+The stage that serves RZ09-0510 or RZ09-0509 must port the whole Clear: the
+`0D/8F` panel query, the `07/8F` read before the write, the `07/0F` write, its
+durable journal and its independent readback. Only managed's rules are native
+today (`openblade_protocol::local_dimming`: the two models, the panel decoder
+and the plan for one Power Mode Control byte), and nothing calls them.
+`local-dimming-vectors.json` pins them to managed.
 
 Differences from managed that stay, because the refusal is not observable to a
 shipped client:
@@ -2042,17 +2039,18 @@ shipped client:
   `success: true` with a constant Blocked result, or an access failure for the
   validation and experimental-recovery requests from an unauthorized caller.
 - The native refusal takes no per-operation access policy and no user
-  configuration activation.
+  configuration activation, and for `clearLocalDimming` it skips managed's
+  controller refresh and lighting-renderer yield.
 - Native has no validation-marker feature and serves neither validation
   operation. Native has no experimental backend, so its status never reports
   an experimental device or paused experimental writes.
 
 Tripwires fail when a premise of this classification changes:
 `unserved::tests::retired_managed_operations_stay_unserved_in_every_composition`
-(the seven stay unserved), `the_record_keeps_the_premises_of_the_retired_refusals`
+(the eight stay unserved), `the_record_keeps_the_premises_of_the_retired_refusals`
 (no `supportsClear`, no CPU capability),
 `status_never_reports_an_experimental_device_or_paused_experimental_writes` and
-`no_native_validation_marker_feature_exists`. Serving one of the seven needs
+`no_native_validation_marker_feature_exists`. Serving one of the eight needs
 this table reviewed against managed first.
 
 Native does not publish `status.firmwareCompatibility`. It decodes as `Unknown`,
@@ -2875,9 +2873,9 @@ no backend for it:
 - `coolingPad` is absent. The native Service has no cooling-pad backend, so it
   publishes neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
-- `reportWindowsDynamicLightingAdvisory` and `clearLocalDimming` get managed's
-  unsupported reply without `service-lighting-policy-v1` and
-  `service-local-dimming-clear-v1` respectively.
+- `reportWindowsDynamicLightingAdvisory` gets managed's unsupported reply
+  without `service-lighting-policy-v1`, and `clearLocalDimming` in every
+  composition ([Retired managed operations](#retired-managed-operations)).
 
 Managed changes from main a8aea95f with no native port. Their rerecorded
 vectors are unchanged, so no native replay fails, but no vector exercises the
@@ -2895,7 +2893,7 @@ managed vector:
 | d379614f, 677608a4, 4570d54c, 5b2b549d | SnapTap driver keyboard admission, rearm and retry | Agent function row |
 | 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
 | 5dec9093, a1728389 | Windows Dynamic Lighting advisory | no native backend |
-| 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend; the local dimming rules and managed's RZ09-0581 refusal are native ([Local dimming Clear](windows-native-thermal-mutation.md#local-dimming-clear-service-local-dimming-clear-v1)) |
+| 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |
 
 Ported from main a8aea95f and pinned by a managed vector:

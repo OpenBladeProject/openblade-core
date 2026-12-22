@@ -1454,6 +1454,7 @@ unapplied intent:
 | Fan clear on unclassified external power whose owned handback is not confirmed | Blocked, `Fan control could not be handed back to firmware. <cause>` |
 | GPU clock tuning, Battery Saver or Battery Balanced requested on unclassified external power | Failed, `The requested intent was rejected: This request needs classified power or includes native overclocking; ordinary external presence does not admit it.` |
 | Unclassified 07/8C reading without fresh Windows AC presence, or with confirmed HyperBoost; or a battery reading under Windows AC or unknown power | Blocked, `Hardware application was not confirmed. The external power adapter could not be classified; overrides and control writes are blocked.` |
+| Temporary full charge change while local dimming, CPU boost or maximum fan speed is on in the Power Mode Control byte | Failed, `Temporary full charge write was not applied: OpenBlade won't change temporary full charge because it would also change other laptop settings that are on (<settings>).` A cancel starts `Temporary full charge cancellation write` |
 | Fan mode the power source does not admit, or a saved override and fan mode managed's combination check rejects | Failed, `The requested intent was rejected: <managed text>` |
 
 The Stored text is managed's `DeferredPerformanceIntentMessage`. Native
@@ -1463,6 +1464,21 @@ writes every native destination, as managed's fan return does. A build
 without `service-fan-mutation-v2` has no native fan request, so it keeps the
 older instruction to submit a new performance request after selecting
 Automatic fans.
+
+The temporary full charge refusal comes from the protocol crate's `battery`
+module, the one place that defines the Power Mode Control bits, guards the
+full-charge write and names the settings that block it.
+`temporary-full-charge-refusal-vectors.json` pins the text and the reply to
+managed for every byte that blocks. Either read of the operation can refuse, and
+neither submits anything. The automatic cancel on battery power publishes the
+same text in the status message, as managed does. Two differences remain:
+
+- Managed reports a change that is already in effect as unchanged, whatever else
+  is on. Native's journal admits only a baseline of `00` or `04`, so it refuses
+  that request too, with the same text.
+- After a refused automatic cancel managed tries again at the next power change.
+  Native ends the charge's ownership, as after any other refused cancel, so
+  the user cancels the charge once the other setting is off.
 
 ### Apply on fan handback
 
@@ -5552,81 +5568,6 @@ closed connection for a malformed value. The shared preference-save fault
 matrix (`profile_storage_tests.rs`, `preference_saves`) runs over the save:
 a failed write at every point, a stranded stage, a preserved aggregate and the
 restart that reads what is durable.
-
-## Local dimming Clear (`service-local-dimming-clear-v1`)
-
-A Service built with `service-local-dimming-clear-v1` serves
-`clearLocalDimming` with the reply managed gives on exact RZ09-0581, the only
-model a native Service opens: Blocked, "Local dimming can't be turned off right
-now." It does not turn local dimming off, and no native code can write that bit.
-
-Managed offers the Clear on RZ09-0510 (`02B7`) and RZ09-0509 (`02B8`) only, and
-there only when the fresh `0D/8F` reply reports a mini-LED panel
-(`ExperimentalBladePort.SupportsLocalDimmingClear`,
-`LocalDimmingProtocol.TryDecodeMiniLedPanel`). On RZ09-0581 local dimming is
-`ObservedOnly`, because Synapse sets bit `0x08` to follow Windows HDR
-([developer guide](developer-guide.md#power-mode-control-and-local-dimming)). So
-no reviewed evidence gives this model a Clear, and native adds none.
-
-What is native:
-
-- **The rules** (`openblade-protocol` `local_dimming`): the two models that
-  admit the Clear, the mini-LED panel decoder and the plan for one Power Mode
-  Control byte. The plan keeps a temporary full charge (`0x04`), refuses while
-  `0x01` or `0x02` is set with managed's texts that name the setting, refuses
-  undefined bits, and reports a byte without `0x08` as already clear. It takes
-  its defined-bit check from the shared `07/8F` decoder (`battery`). Nothing in
-  the Service calls the plan, and the module builds no report.
-- **The request.** It waits for the operation gate, stops on retained fatal
-  evidence and replies. It takes no observation first and opens no port. It
-  reads no power, journal or saved file, and it leaves no journal row, saved
-  value, publication or diagnostic history entry.
-- **The closed gate.** `local_dimming_mutation::CLEAR_NOT_ADMITTED` fails the
-  build when the model the Service opens admits the Clear. Opening RZ09-0510 or
-  RZ09-0509 therefore requires the device sequence first: the panel read, the
-  read before the write, the durable intent, one `07/0F` submission, the
-  independent `07/8F` readback, and a pause with read-only recovery when the
-  outcome is unknown. None of that is ported, because nothing native opens
-  could run or test it.
-
-The status is unchanged. The capability record keeps
-`localDimming.supportsClear` false and `confirmedState.localDimmingActive` stays
-absent, so the Tray, which shows its Clear row only when both are true, shows
-no row, as with managed. The diagnostics report local dimming as observed only.
-
-**With a temporary full charge.** Both use the same byte. A Clear request
-changes neither bit. The full-charge write keeps the shared guard
-(`battery::temporary_write_admitted`), which refuses while `0x08`, `0x01` or
-`0x02` is set, so a full charge is neither started nor ended while Synapse has
-local dimming on. **In low power** the reply is the same constant refusal, and
-nothing is read or written.
-
-Deviations from managed, each with its reason:
-
-1. Managed refreshes its competing-controller scan before the refusal and yields
-   keyboard lighting if a controller appeared. The reply does not depend on it,
-   and native's periodic passes own both.
-2. A caller outside the control session gets no reply and the connection closes,
-   as for every native mutation; managed replies with the access failure.
-3. Before the first status is published the reply is Blocked, "Status is not
-   initialized.", as for every native mutation, where managed's
-   `EnsureInitialized` throws.
-4. Retained fatal admission evidence ends the exchange, as for every native
-   mutation.
-
-The feature implies `service-thermal-mutation-v1` and adds the capability marker
-`service-local-dimming-clear-v1` last. Both package readers refuse the feature
-and the marker by name ("The local dimming request is not admitted for
-packaging."). Without the feature the request gets the typed unsupported reply.
-
-`local-dimming-vectors.json` is recorded from managed
-(`ServiceControlRuntimeTests.NativeLocalDimmingVectors`): the Clear admission of
-every catalog model, every one-byte panel payload and two wrong lengths, the
-plan for all 256 bytes, and the runtime's reply when ready, with a temporary
-full charge, in low power, with writes paused and with an unverified device.
-`rust/crates/openblade-protocol/src/local_dimming/tests.rs` and
-`readiness_tests/local_dimming.rs` replay them. This is software evidence; no
-physical validation is claimed.
 
 ## Submission, ambiguity and finite transport lifetime
 
