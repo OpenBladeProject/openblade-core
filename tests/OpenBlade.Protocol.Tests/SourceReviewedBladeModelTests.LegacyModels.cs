@@ -4,13 +4,13 @@ namespace OpenBlade.Protocol.Tests;
 
 public sealed partial class SourceReviewedBladeModelTests
 {
-    private static readonly int[] LegacyAdvancedProductIds = [0x0234, 0x024B, 0x024C, 0x0245, 0x0253];
+    private static readonly int[] LegacyAdvancedProductIds = [0x0234, 0x024B, 0x024C, 0x0245, 0x0253, 0x024D, 0x0256];
 
     private static bool IsLegacyAdvanced(int product) => LegacyAdvancedProductIds.Contains(product);
 
     public static TheoryData<int> LegacyProducts => new() { 0x024B, 0x024C, 0x0234, 0x0245, 0x0246, 0x0253, 0x0268, 0x026F };
-    public static TheoryData<int> LegacyAdvancedProducts => new() { 0x024B, 0x024C, 0x0234, 0x0245, 0x0253 };
-    public static TheoryData<int> LegacyBaseProducts => new() { 0x0246, 0x0268, 0x026F };
+    public static TheoryData<int> LegacyAdvancedProducts => new() { 0x024B, 0x024C, 0x0234, 0x0245, 0x0253, 0x024D, 0x0256 };
+    public static TheoryData<int> LegacyBaseProducts => new() { 0x0246, 0x0268, 0x026F, 0x023A, 0x027A };
 
     [Theory]
     [MemberData(nameof(LegacyProducts))]
@@ -325,13 +325,18 @@ public sealed partial class SourceReviewedBladeModelTests
     }
 
     [Fact]
-    public async Task GamingAndCreator_DoNotBroadenPreviouslyAdmittedModels()
+    public async Task GamingAndCreator_StayOffModelsWithoutThem()
     {
-        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ProductId is not (0x0246 or 0x0268 or 0x026F or 0x0255)))
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model =>
+            model.ProductId is not (0x0246 or 0x0268 or 0x026F or 0x0255 or 0x023A or 0x027A)))
         {
             var session = new Session();
             await using var port = Create(model.ProductId, session);
-            await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetPerformanceAsync(PerformancePreset.Gaming, default));
+            // These have Gaming but no Creator.
+            if (model.ProductId is not (0x0233 or 0x0239 or 0x023B or 0x0240 or 0x024A or 0x0252 or 0x0259))
+            {
+                await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetPerformanceAsync(PerformancePreset.Gaming, default));
+            }
             await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetPerformanceAsync(PerformancePreset.Creator, default));
             Assert.Empty(session.Commands);
         }

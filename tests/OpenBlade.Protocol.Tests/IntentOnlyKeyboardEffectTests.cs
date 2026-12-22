@@ -7,14 +7,21 @@ namespace OpenBlade.Protocol.Tests;
 // RZ09-0409 (1532:0276): Synapse product 630's wired LED-matrix encoder; RZ09-0406
 // (1532:0279) and RZ09-0313 (1532:024B): products 633 and 587, each with its own
 // catalog and the same normalized encoder; RZ09-0313's review adds pinned OpenRazer
-// as corroboration. All
+// as corroboration. The products added on 2026-12-22 each have their own review. All
 // reviews give the same arguments and no wired effect getter, so OpenBlade applies
 // its own selection without effect readback, admitted for each exact product only.
 public sealed class IntentOnlyKeyboardEffectTests
 {
-    private static readonly int[] IntentOnlyProducts = [0x0270, 0x0276, 0x0279, 0x024B];
+    // One lighting zone: Synapse offers Static, Breathing and Spectrum there, but no Wave.
+    private static readonly int[] ProductsWithoutWave = [0x0239, 0x023B, 0x024A, 0x0252, 0x0259, 0x027A];
+    private static readonly int[] IntentOnlyProducts =
+    [
+        0x0270, 0x0276, 0x0279, 0x024B, 0x0233, 0x023A, 0x0240, 0x024D, 0x0256, 0x026D, 0x026E, 0x02E1,
+        .. ProductsWithoutWave,
+    ];
 
-    public static TheoryData<int> Products => new() { 0x0270, 0x0276, 0x0279, 0x024B };
+    public static TheoryData<int> Products => [.. IntentOnlyProducts];
+    public static TheoryData<int> WithoutWave => [.. ProductsWithoutWave];
 
     private static ExperimentalBladeModel Model(int product) =>
         ExperimentalBladeModels.All.Single(model => model.ProductId == product);
@@ -29,27 +36,28 @@ public sealed class IntentOnlyKeyboardEffectTests
     public void Capabilities_AdmitBuiltInEffectsWithoutEffectReadback(int product)
     {
         DeviceCapabilities capabilities = ExperimentalBladePort.CreateCapabilities(Model(product), true);
+        bool wave = !ProductsWithoutWave.Contains(product);
 
-        Assert.Equal(
-            new HashSet<LightingEffect>
-            {
-                LightingEffect.Off, LightingEffect.Static, LightingEffect.Breathing,
-                LightingEffect.Spectrum, LightingEffect.Wave,
-            },
-            capabilities.LightingEffects);
+        LightingEffect[] expected =
+        [
+            LightingEffect.Off, LightingEffect.Static, LightingEffect.Breathing, LightingEffect.Spectrum,
+            .. wave ? new[] { LightingEffect.Wave } : [],
+        ];
+        Assert.Equal(expected.Order(), capabilities.LightingEffects.Order());
         Assert.True(capabilities.KeyboardEffectReadbackUnavailable);
         Assert.True(capabilities.SupportsIndependentLightingControls);
-        Assert.True(capabilities.SupportsWaveDirectionSelection);
+        Assert.Equal(wave, capabilities.SupportsWaveDirectionSelection);
+        Assert.Equal(wave, capabilities.ObservedLightingEffects.Contains(LightingEffect.Wave));
         Assert.Equal(Enum.GetValues<BreathingColorMode>(), capabilities.SupportedBreathingColorModes!.Order());
         Assert.False(capabilities.SupportsUniformLightingFrames);
         Assert.Null(capabilities.KeyboardLightingLayoutId);
         // No reviewed source admits a firmware Fn toggle for any of these exact models.
         Assert.Empty(capabilities.OneShotLaptopControls);
-        // Product 587 alone establishes host-managed Gaming Mode; it is not a lighting control.
-        Assert.Equal(product == 0x024B ? [OneShotLaptopControl.GamingMode] : Array.Empty<OneShotLaptopControl>(),
+        // Host-managed Gaming Mode is reviewed per product; it is not a lighting control.
+        Assert.Equal(product is not (0x0270 or 0x0276 or 0x0279 or 0x02E1) ? [OneShotLaptopControl.GamingMode] : Array.Empty<OneShotLaptopControl>(),
             capabilities.HostManagedLaptopControls.ToArray());
         // Host-drawn effects stay observed: they need a restore destination.
-        Assert.Contains(LightingEffect.Fire, capabilities.ObservedLightingEffects);
+        Assert.Contains(wave ? LightingEffect.Fire : LightingEffect.AudioMeter, capabilities.ObservedLightingEffects);
         Assert.DoesNotContain(LightingEffect.Fire, capabilities.LightingEffects);
 
         DeviceCapabilities disabled = ExperimentalBladePort.CreateCapabilities(Model(product), false);
@@ -63,12 +71,12 @@ public sealed class IntentOnlyKeyboardEffectTests
     {
         ExperimentalFeatureEvidence evidence = Assert.Single(ExperimentalBladeModels.FeatureEvidenceFor(Model(product)),
             feature => feature.Feature == "KeyboardBuiltInEffectsWithoutEffectReadback");
-        string modelNumber = Model(product).ModelNumber.ToLowerInvariant();
-        Assert.Matches($@"^evidence/source-reviewed-blades/2026-12-\d{{2}}-{modelNumber}-keyboard-effects\.json$",
+        // Laptops that share a Razer number have the USB product in the file name.
+        string modelNumber = Model(product).ModelNumber.ToLowerInvariant()[..9];
+        Assert.Matches($@"^evidence/source-reviewed-blades/2026-12-\d{{2}}-{modelNumber}(-{product:x4})?-keyboard-effects\.json$",
             evidence.Sources[0]);
-        string synapseProduct = product switch { 0x0270 => "624", 0x0279 => "633", 0x024B => "587", _ => "630" };
         Assert.All(evidence.Sources.Skip(1), source =>
-            Assert.StartsWith($"https://apps.razer.com/synapse/products/{synapseProduct}/", source));
+            Assert.StartsWith($"https://apps.razer.com/synapse/products/{product}/", source));
     }
 
     [Theory]
@@ -108,7 +116,10 @@ public sealed class IntentOnlyKeyboardEffectTests
             {
                 foreach ((LightingSettings settings, byte[] arguments) in effects)
                 {
-                    data.Add(product, settings, arguments);
+                    if (settings.Effect != LightingEffect.Wave || !ProductsWithoutWave.Contains(product))
+                    {
+                        data.Add(product, settings, arguments);
+                    }
                 }
             }
             return data;
@@ -226,6 +237,23 @@ public sealed class IntentOnlyKeyboardEffectTests
         await Assert.ThrowsAsync<CapabilityUnavailableException>(() =>
             port.SetLightingAsync(LightingSettingsFactory.Fire(50), default));
         Assert.Empty(session.Commands);
+    }
+
+    [Theory]
+    [MemberData(nameof(WithoutWave))]
+    public async Task Wave_IsRefusedBeforeAnyCommandWhereTheProductHasNone(int product)
+    {
+        var session = new Session();
+        var policy = new ExperimentalFeaturesPolicy(Model(product));
+        await using ExperimentalBladePort port = Create(session, policy, product);
+
+        foreach (LightingDirection direction in new[] { LightingDirection.Leftward, LightingDirection.Rightward })
+        {
+            await Assert.ThrowsAsync<CapabilityUnavailableException>(() =>
+                port.SetLightingAsync(LightingSettingsFactory.Wave(direction, 50), default));
+        }
+        Assert.Empty(session.Commands);
+        Assert.True(policy.WritesAllowed);
     }
 
     [Theory]

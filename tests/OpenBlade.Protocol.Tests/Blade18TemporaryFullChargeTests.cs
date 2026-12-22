@@ -541,14 +541,14 @@ public sealed class Rz090529TemporaryFullChargeTests : SourceReviewedTemporaryFu
 {
     protected override ushort ProductId => 0x02C7;
 
-    // Products 694, 695, 696, 709 and 711 each pin their own rzDevice25 and 6737 helpers;
+    // Products 694, 695, 696, 709, 711 and 737 each pin their own rzDevice25 and 6737 helpers;
     // no other source-reviewed model inherits the contract.
     [Fact]
     public void Admission_IsLimitedToProductsWithReviewedHelpers()
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
-            bool admitted = model.ProductId is 0x02A0 or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C5 or 0x02C7;
+            bool admitted = model.ProductId is 0x02A0 or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C5 or 0x02C7 or 0x02E1;
             Assert.Equal(admitted, ExperimentalBladePort.CreateCapabilities(model, enabled: true).SupportsTemporaryFullCharge);
             Assert.False(ExperimentalBladePort.CreateCapabilities(model, enabled: false).SupportsTemporaryFullCharge);
         }
@@ -568,6 +568,10 @@ public sealed class Rz090529TemporaryFullChargeTests : SourceReviewedTemporaryFu
             "https://apps.razer.com/synapse/products/711/mw/rzDevice25.c8da1ead63e6cf002d32.js;SHA256=02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9",
             "https://apps.razer.com/synapse/products/711/mw/6737.c63928b0e4fd1b7673b4.js;SHA256=3EF16C0BEB5E8399CDEE51E9995A717E029CDF2125324735440B68A34D2D7B88",
             "https://apps.razer.com/synapse/products/711/mw/main.1f8e0c604f19af3ea24c.js;SHA256=C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E");
+        AssertEvidence(0x02E1,
+            "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js;SHA256=C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99",
+            "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js;SHA256=4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68",
+            "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js;SHA256=3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C");
         AssertEvidence(0x02C5,
             "https://apps.razer.com/synapse/products/709/mw/rzDevice25.d532642d8de7a9cfcf5d.js;SHA256=9109826D790FEB8597BBFC115231066CA66E2C480ED9769BB85F3F91188AAD0A",
             "https://apps.razer.com/synapse/products/709/mw/6737.d34a3f9a638030f35c6a.js;SHA256=4758FB7E2D8296564FB9CE971F6DCE3D580ED5407EEF07A69E1C362A04FF28C0",
@@ -615,7 +619,7 @@ public sealed class Rz090529TemporaryFullChargeTests : SourceReviewedTemporaryFu
     [Fact]
     public void Admission_UsesEachModelsReviewedStatusOnlySetAckContract()
     {
-        foreach (ushort product in new ushort[] { 0x02B6, 0x02B7, 0x02B8, 0x02C5, 0x02C7 })
+        foreach (ushort product in new ushort[] { 0x02B6, 0x02B7, 0x02B8, 0x02C5, 0x02C7, 0x02E1 })
         {
             ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == product);
             Assert.True(ExperimentalBladePort.UsesSourceBackedSetAckContract(model));
@@ -650,4 +654,9 @@ public sealed class Rz090510TemporaryFullChargeTests : SourceReviewedTemporaryFu
 public sealed class Rz090509TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
 {
     protected override ushort ProductId => 0x02B8;
+}
+
+public sealed class Rz090582TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
+{
+    protected override ushort ProductId => 0x02E1;
 }

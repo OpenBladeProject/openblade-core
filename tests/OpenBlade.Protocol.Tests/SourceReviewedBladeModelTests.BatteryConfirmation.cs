@@ -8,7 +8,7 @@ public sealed partial class SourceReviewedBladeModelTests
     // These models admit temporary full charge, so a policy write first reads 07/8F
     // after the 07/92 baseline and refuses while the override is active.
     private static byte[] BatteryCommands(int product, params byte[] commands) =>
-        product is 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7 ? [commands[0], 0x8F, .. commands[1..]] : commands;
+        product is 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7 or 0x02E1 ? [commands[0], 0x8F, .. commands[1..]] : commands;
 
     [Theory]
     [MemberData(nameof(Products))]

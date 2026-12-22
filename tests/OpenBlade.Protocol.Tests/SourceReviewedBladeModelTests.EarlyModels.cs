@@ -9,7 +9,7 @@ public sealed partial class SourceReviewedBladeModelTests
     private static bool IsEarlyAcOnly(int product) => EarlyAcOnlyProductIds.Contains(product);
 
     public static TheoryData<int> EarlyProducts => new() { 0x0270, 0x0276, 0x0279, 0x028C, 0x028A, 0x028B };
-    public static TheoryData<int> EarlyBatteryProducts => new() { 0x028C, 0x028A, 0x028B };
+    public static TheoryData<int> EarlyBatteryProducts => new() { 0x028C, 0x028A, 0x028B, 0x029E, 0x02E1 };
 
     [Theory]
     [MemberData(nameof(EarlyProducts))]
