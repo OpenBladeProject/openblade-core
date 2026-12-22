@@ -513,14 +513,32 @@ Remaining:
      helper's relay waits for its thread up to one such exchange's connect
      budget and stop grace and a second more (3.25 s). A thread that
      outlives that is retired and starts no further exchange; one already
-     running still ends within its own budgets. A panel step is such an
-     exchange: one not yet submitted sees the stop through the route's
-     cancellation and submits nothing, and one in flight runs to the
-     route's step limit (eight seconds), so a stop can retire the relay
-     while it finishes. The worker's sixteen-second reply wait covers that
-     limit. The Agent pushes no status while it serves a request, so a long
-     step can lapse the worker's lease, which leaves the row unready until
-     the next status.
+     running still ends within its own budgets.
+   - Panel step bound: a relayed step waits at most four seconds for the
+     display operation gate (`RELAYED_GATE_WAIT`), polling it on the
+     step's own thread, and a stop ends that wait at once; past either it
+     answers `NotApplied` with nothing recorded or submitted, and it takes
+     no turn later. Its write and reply read then run within the
+     brightness worker's own limits, so the whole step ends within
+     `RELAYED_STEP_LIMIT` (about twelve seconds), which a compile-time check
+     keeps under the worker's sixteen-second reply wait. The Windows hook's
+     step still waits for the gate as managed's does. After a stop, a step
+     not yet submitted submits nothing; one already in its write runs out
+     those limits, about eight seconds, which can outlast the relay's
+     3.25 s wait, so a stop can retire the relay while that step finishes.
+     The Agent pushes no status while it serves a request, so a step longer
+     than the one-second lease lapses the worker's lease: until the next
+     status, new presses of the function row pass through as plain keys,
+     and a held key's release still goes out.
+   - Retirement: the coordinator drops a helper's relay with the helper.
+     At the Agent's stop it first waits up to four seconds for the helper
+     (`RETIRE_WAIT`), so dropping the relay can add up to 3.25 s to that
+     wait, about 7.3 s in all, past the role's six-second retirement bound
+     (`RETIRE`). When the bound passes first, the role reports that the
+     coordinator did not retire, even if the helper ended in time, and
+     returns without joining the coordinator's thread; the relay's thread
+     still stops within its own bounds. This is a known gap, not yet
+     fixed.
 
    The worker's function row (`keyboard_driver::row`), which
    `WorkerMachine::function_row` now builds in a build with the function
