@@ -6,6 +6,9 @@
 use super::*;
 use crate::discovery::performance::mutation::Permit;
 
+#[path = "hyperboost_in_flight.rs"]
+mod in_flight;
+
 /// `WTS_SESSION_LOCK`.
 const LOCK: u32 = 7;
 /// What the exit's own rows are once it settled.
@@ -250,12 +253,13 @@ async fn a_lock_inside_the_exit_leaves_it_admitted() {
 }
 
 /// The admission is read again at every step, so what ends it inside the
-/// exit stops the next setter: a competing controller, and a suspend, which
-/// sets the gate and moves its generation. At the first adapter reading
-/// nothing was resolved; at the first setter's own reading the Prepared row
-/// retires as known not submitted; at the second setter's the first was
-/// acknowledged, so its row stays unsettled and fences the store. Nothing
-/// retries any of them at a later tick or display-off.
+/// exit stops the next setter: a competing controller, and before the first
+/// setter a suspend, which sets the gate and moves its generation. At the
+/// first adapter reading nothing was resolved; at the first setter's own
+/// reading the Prepared row retires as known not submitted; at the second
+/// setter's the first was acknowledged, so its row stays unsettled and fences
+/// the store. A suspend there waits for the exit instead (`in_flight`).
+/// Nothing retries any of them at a later tick or display-off.
 #[tokio::test]
 async fn an_admission_lost_inside_the_exit_stops_before_the_next_setter() {
     type Rows = &'static [(i64, u64)];
@@ -275,6 +279,9 @@ async fn an_admission_lost_inside_the_exit_stops_before_the_next_setter() {
     ];
     for (loss, act) in losses {
         for (at, expected, submitted) in points {
+            if (loss, at) == ("suspend", 3) {
+                continue;
+            }
             let case = format!("{loss} {at}");
             let rig = owned_with_display().await;
             let (rows, before) = (journal(&rig).len(), writes(&rig));
@@ -683,6 +690,8 @@ async fn the_display_off_scope_admits_only_the_restore() {
     for (scope, restores, reached) in [
         (CleanupScope::DisplayOff { generation }, false, 0),
         (CleanupScope::DisplayOff { generation }, true, 1),
+        // What an exit in flight holds starts no job, not even its own kind.
+        (CleanupScope::InFlight { generation }, true, 0),
         (CleanupScope::OwnedStop, false, 1),
     ] {
         let probe = Arc::new(Probe {

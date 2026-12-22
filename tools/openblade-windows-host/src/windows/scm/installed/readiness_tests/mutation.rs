@@ -816,7 +816,12 @@ impl ReadCustody for Custody {
             return None;
         }
         if let Some(origin) = &*self.origin_for_fan.lock().unwrap() {
-            origin.verify().ok()?;
+            if scope.is_in_flight() {
+                use crate::loaded_origin::lifetime::through_stop;
+                through_stop(origin.verify(), || origin.verify_owned_stop()).ok()?;
+            } else {
+                origin.verify().ok()?;
+            }
         }
         Some(ReadAdmission {
             lifecycle: scope.fence(&self.lifecycle)?,
@@ -1282,18 +1287,18 @@ impl CleanupFresh {
         };
         // As `CleanupGuard::capture`: a refusal whose cause is fatal is
         // reported as fatal by the health check after it.
-        let proof = fresh.admit();
+        let proof = fresh.admit(scope);
         Fresh::verify_health(fresh.custody.as_ref())?;
         proof.map_err(Denial::error)?;
         Ok(Arc::new(fresh))
     }
-    fn admit(&self) -> Result<ReadAdmission, Denial> {
+    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
         let c = &self.custody;
         c.stall_owned_stop();
         admit_cleanup(
             || Fresh::verify_health(c.as_ref()).is_ok(),
             || Some(true),
-            || self.scope.fence(&c.lifecycle) == Some(self.epoch),
+            || scope.fence(&c.lifecycle) == Some(self.epoch),
             || {
                 if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
                     Err(Denial::Admission)
@@ -1303,7 +1308,7 @@ impl CleanupFresh {
                     Ok(())
                 }
             },
-            || self.passed.authorize_cleanup(self.scope),
+            || self.passed.authorize_cleanup(scope),
         )
     }
 }
@@ -1319,7 +1324,14 @@ impl Cleanup for CleanupFresh {
         Fresh::verify_health(self.custody.as_ref())
     }
     fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit().ok()
+        self.admit(self.scope).ok()
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.admit(self.scope.in_flight()).ok()
     }
 }
 struct Origin(Arc<crate::loaded_origin::lifetime::Lifetime>, Arc<Custody>);

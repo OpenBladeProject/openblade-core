@@ -37,6 +37,17 @@
 //!   (`Pace::covers_before_rows`), so one that cannot fit writes nothing.
 //! - Nothing is replayed. A setter that may have been submitted leaves its
 //!   row unsettled, which fences every later write, this exit included.
+//! - A suspend or Stop that arrives once the first setter's intent is being
+//!   journaled does not end the exit (`CleanupScope::InFlight`): managed's
+//!   running exit keeps its admission across the low-power gate
+//!   (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971),
+//!   and the boundary waits for it. The same job goes on, since only it knows
+//!   which setters it has not sent: each is sent once, right after its own
+//!   intent row, and a second job would have to adopt an unsettled row.
+//!   Every other check above still runs at each step, on live or owned-Stop
+//!   origin trust. It ends by its own deadline, the suspend window
+//!   (`Lifecycle::in_flight_fence`) or its share of the Stop drain
+//!   (`Runtime::join_hyperboost_exit`), whichever is first.
 //!
 //! The rows are journaled for the session that entered, which the owning
 //! entry row names (`Storage::hyperboost_owner`): the Service has no caller
@@ -105,8 +116,22 @@ struct ExitPermit {
     accepted: AtomicBool,
     /// A fresh reading found firmware already out of HyperBoost.
     exited: AtomicBool,
+    /// The first setter's intent is being journaled or already is
+    /// (`Permit::in_flight`), and what ends the exit from then on.
+    in_flight: AtomicBool,
+    ended: AtomicBool,
 }
 impl ExitPermit {
+    /// The scope the exit is admitted under now: from its first setter's
+    /// intent on, the in-flight form of the one it was captured for.
+    fn scope(&self) -> CleanupScope {
+        let scope = self.cleanup.scope();
+        if self.in_flight.load(Ordering::Acquire) {
+            scope.in_flight()
+        } else {
+            scope
+        }
+    }
     fn row(&self) -> Row<'_> {
         Row {
             request: &self.request,
@@ -120,7 +145,7 @@ impl ExitPermit {
     }
     fn append(&self, progress: Progress) -> io::Result<()> {
         self.storage
-            .record_cleanup(self.cleanup.scope(), self.row(), progress)
+            .record_cleanup(self.scope(), self.row(), progress)
             .inspect_err(|error| remember_failure(&self.fatal, error))
     }
 }
@@ -131,10 +156,20 @@ impl Permit for ExitPermit {
             .verify_health()
             .inspect_err(|error| remember_failure(&self.fatal, error))
             .ok()?;
-        (self.cleanup.authorize() == Some(self.proof)).then_some(self.proof)
+        let admission = if self.in_flight.load(Ordering::Acquire) {
+            self.cleanup.authorize_in_flight()
+        } else {
+            self.cleanup.authorize()
+        };
+        (admission == Some(self.proof)).then_some(self.proof)
     }
     fn cleanup(&self) -> bool {
         true
+    }
+    fn in_flight(&self) -> Option<&AtomicBool> {
+        self.in_flight
+            .load(Ordering::Acquire)
+            .then_some(&self.ended)
     }
     fn windows_on_battery(&self) -> Option<bool> {
         self.cleanup.on_battery()
@@ -215,6 +250,16 @@ impl Permit for ExitPermit {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
         self.authorize().ok_or(io::ErrorKind::PermissionDenied)?;
+        // Admitted under the boundary's own scope for the last time: a
+        // suspend or Stop from here on would leave the row unsettled, with
+        // the zones possibly apart, so it waits for this job instead
+        // (`CleanupScope::InFlight`). Before it, either ends the exit with
+        // nothing submitted, and the boundary makes its own. Owned Stop's
+        // exit has no boundary behind it and keeps its scope.
+        let scope = self.cleanup.scope();
+        if progress.is_intent() && scope.in_flight() != scope {
+            self.in_flight.store(true, Ordering::Release);
+        }
         self.append(progress)?;
         // A journaled intent precedes its setter: until a reading confirms
         // it, the Balanced it may leave is OpenBlade's own write
@@ -376,6 +421,8 @@ impl Runtime {
             fatal: self.fatal.clone(),
             accepted: AtomicBool::new(false),
             exited: AtomicBool::new(false),
+            in_flight: AtomicBool::new(false),
+            ended: AtomicBool::new(false),
         });
         if contradicted {
             return self.settle_exited_cleanup(&permit, deadline);
@@ -467,6 +514,22 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => Err(error),
             Err(_) => Ok(CleanupExit::NotOwned),
         }
+    }
+
+    /// Stop's wait for an exit a display-off or a suspend started and Stop
+    /// overtook, before the keyboard's release and within
+    /// `drain_plan::EXIT_IN_FLIGHT`. SCM STOP dropped its caller, so its
+    /// journal row is its only result.
+    pub(in super::super::super) async fn join_hyperboost_exit(
+        &self,
+        mailbox: &MailboxSource,
+    ) -> io::Result<()> {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return Ok(());
+        };
+        reader
+            .join_owned_exit(super::super::super::drain_plan::EXIT_IN_FLIGHT)
+            .await
     }
 
     /// Owned Stop's exit of owned HyperBoost, paced to `deadline`, what is

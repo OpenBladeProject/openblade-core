@@ -142,17 +142,64 @@ pub(super) enum CleanupScope {
     /// display-off (`hyperboost::display_off`), and nothing else: live origin
     /// trust while the low-power gate stays clear at that even generation
     /// (`Lifecycle::display_off_fence`). It is no gate signal and no
-    /// `WriteScope`. A suspend ends it; a lock or unlock does not.
+    /// `WriteScope`. A suspend ends it until the exit is `InFlight`; a lock or
+    /// unlock never does.
     #[cfg(all(
         feature = "service-hyperboost-v1",
         feature = "service-lighting-policy-v1",
         feature = "service-profile-triggers-v1"
     ))]
     DisplayOff { generation: u64 },
+    /// The rest of one HyperBoost exit that a `LowPower` or `DisplayOff`
+    /// scope admitted at `generation`, once its first setter's intent is
+    /// journaled (`in_flight`): the boundary that overtakes it, a suspend
+    /// within its window (`Lifecycle::in_flight_fence`) or Stop, whose
+    /// owned-Stop origin trust it then takes (`through_stop`), waits for it
+    /// instead of ending it between its setters. No job starts under it
+    /// (`ReadSource::mutate_cleanup_in`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[cfg_attr(
+        not(any(
+            feature = "service-keyboard-driver-mode-v1",
+            feature = "service-lighting-policy-v1"
+        )),
+        allow(dead_code)
+    )]
+    InFlight { generation: u64 },
 }
 
 #[cfg(feature = "service-fan-mutation-v2")]
 impl CleanupScope {
+    /// This scope once its exit is in flight. Owned Stop's own exit stays
+    /// what it is: no later boundary waits for it.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn in_flight(self) -> Self {
+        #[cfg(feature = "service-keyboard-driver-mode-v1")]
+        if let Self::LowPower { generation } = self {
+            return Self::InFlight { generation };
+        }
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if let Self::DisplayOff { generation } = self {
+            return Self::InFlight { generation };
+        }
+        self
+    }
+    pub(super) const fn is_in_flight(self) -> bool {
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if matches!(self, Self::InFlight { .. }) {
+            return true;
+        }
+        false
+    }
     /// The lifecycle fence this cleanup pins at its capture and compares at
     /// each authorization, or `None` while `lifecycle` refuses the scope.
     pub(super) fn fence(self, lifecycle: &crate::origin_lifetime::Lifecycle) -> Option<u64> {
@@ -169,6 +216,13 @@ impl CleanupScope {
                 feature = "service-profile-triggers-v1"
             ))]
             Self::DisplayOff { generation } => lifecycle.display_off_fence(generation),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            Self::InFlight { generation } => {
+                lifecycle.in_flight_fence(generation, super::drain_plan::LOW_POWER_WINDOW)
+            }
         }
     }
 }
@@ -204,6 +258,11 @@ pub(super) trait ReadCustody: Send + Sync {
                 feature = "service-profile-triggers-v1"
             ))]
             CleanupScope::DisplayOff { .. } => None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            CleanupScope::InFlight { .. } => None,
         }
     }
     /// The low-power gate's generation (`Lifecycle::resume_generation`). It
@@ -1000,7 +1059,9 @@ impl ReadCustody for ReadLease {
     /// generation's fence (`CleanupScope::fence`, through
     /// `low_power_admission`) instead of the ordinary epoch, so a lock or
     /// unlock leaves them admitted: the same live origin trust, original
-    /// custody and generation.
+    /// custody and generation. An exit in flight keeps them after Stop
+    /// revoked the origin, on the owned-Stop trust that `authorize_owned_stop`
+    /// reads (`CleanupScope::InFlight`).
     #[cfg(any(
         feature = "service-keyboard-driver-mode-v1",
         all(
@@ -1012,6 +1073,23 @@ impl ReadCustody for ReadLease {
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
         if scope == CleanupScope::OwnedStop {
             return self.authorize_owned_stop();
+        }
+        if scope.is_in_flight() {
+            use crate::loaded_origin::lifetime::through_stop;
+            return low_power_admission(
+                &self.state,
+                through_stop(self.origin.committed(), || {
+                    self.origin.owned_stop_committed()
+                }),
+                || {
+                    through_stop(self.origin.mailbox_mapping(), || {
+                        self.origin.owned_stop_mapping()
+                    })
+                    .map(drop)
+                },
+                scope.fence(&self.origin.lifecycle),
+                self.proof,
+            );
         }
         low_power_admission(
             &self.state,
@@ -3255,6 +3333,15 @@ impl ReadSource {
         if matches!(scope, CleanupScope::DisplayOff { .. }) && !permit.restores_only() {
             return Err(deny());
         }
+        // An exit in flight is the rest of a job already running: it admits
+        // no job of its own.
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if scope.is_in_flight() {
+            return Err(deny());
+        }
         #[cfg(any(
             feature = "service-live-readings-v1",
             feature = "service-fan-stop-guardian-client-v1"
@@ -3316,6 +3403,37 @@ impl ReadSource {
         self.live.mutating();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         self.fan_stop_supply.clear();
+    }
+    /// Joins an owned HyperBoost exit that Stop overtook, for at most
+    /// `share`, and then ends it (`Permit::in_flight`), whatever ended the
+    /// join. An exit not in flight is cancelled as any other job is. Returns
+    /// at once when the last registered job is not such an exit.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) async fn join_owned_exit(&self, share: std::time::Duration) -> io::Result<()> {
+        use crate::discovery::performance::mutation::Permit;
+        struct End(Arc<dyn Permit>);
+        impl Drop for End {
+            fn drop(&mut self) {
+                if let Some(ended) = self.0.in_flight() {
+                    ended.store(true, Ordering::Release);
+                }
+            }
+        }
+        let exit = self
+            .mutation
+            .borrow()
+            .as_ref()
+            .map(|(_, exit)| exit.clone());
+        let Some(exit) = exit.filter(|exit| exit.cleanup() && exit.restores_only()) else {
+            return Ok(());
+        };
+        let _end = End(exit);
+        tokio::time::timeout(share, self.drain_active())
+            .await
+            .unwrap_or(Ok(()))
     }
     /// Joins active mutation work and stops the reader. The next read restarts
     /// it (`stop_reader`), so the caller may return without a mutation.

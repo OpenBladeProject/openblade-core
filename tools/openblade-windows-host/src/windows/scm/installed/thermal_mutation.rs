@@ -449,6 +449,13 @@ impl Settle for SettleGuard {
 pub(super) trait Cleanup: Send + Sync {
     fn scope(&self) -> CleanupScope;
     fn authorize(&self) -> Option<ReadAdmission>;
+    /// `authorize` for the rest of a HyperBoost exit in flight
+    /// (`CleanupScope::in_flight`), which only the exit's permit asks.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn authorize_in_flight(&self) -> Option<ReadAdmission>;
     /// The fresh Windows power kind, as `Fresh::on_battery` reads it.
     fn on_battery(&self) -> Option<bool>;
     fn verify_health(&self) -> io::Result<()>;
@@ -460,6 +467,13 @@ impl Cleanup for CleanupGuard {
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.authorize()
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.authorize_in_flight()
     }
     fn on_battery(&self) -> Option<bool> {
         self.on_battery()

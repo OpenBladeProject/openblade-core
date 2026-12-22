@@ -10,8 +10,9 @@
 //!   own, `CleanupScope::DisplayOff`: every fresh check of that admission
 //!   (origin and package trust, known Windows power, competing-controller
 //!   absence, the original custody) and none of the console user. The scope
-//!   ends at a suspend and admits only this exit's fixed restore
-//!   (`ReadSource::mutate_cleanup_in`).
+//!   admits only this exit's fixed restore (`ReadSource::mutate_cleanup_in`)
+//!   and ends at a suspend, until the exit's first setter
+//!   (`CleanupScope::InFlight`).
 //! - **Ownership.** Only an entry this process made is exited
 //!   (`admits_entry`). Managed does not own a session its journal names after
 //!   an ordinary start either (`ownsHyperBoost`).

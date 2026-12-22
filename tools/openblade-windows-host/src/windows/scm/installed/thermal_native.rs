@@ -5,7 +5,7 @@ use super::mailbox_read::CleanupScope;
 use super::{mailbox_read::ReadCustody, thermal_storage::Files};
 use crate::discovery::performance::ReadAdmission;
 use crate::{
-    loaded_origin::Origin,
+    loaded_origin::{Origin, lifetime::through_stop},
     windows_protected_path::{self as paths, Policy},
 };
 use openblade_domain::low_power_gate::WriteScope;
@@ -602,7 +602,7 @@ impl CleanupGuard {
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
         });
-        let proof = guard.admit();
+        let proof = guard.admit(scope);
         guard.verify_health()?;
         proof.map_err(Denial::error)?;
         Ok(guard)
@@ -623,15 +623,27 @@ impl CleanupGuard {
         })
     }
     pub(super) fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit().ok()
+        self.admit(self.scope).ok()
     }
-    /// `authorize` with the reason for a refusal.
-    fn admit(&self) -> Result<ReadAdmission, Denial> {
-        let stop = self.scope == CleanupScope::OwnedStop;
+    /// `authorize` for an exit in flight (`CleanupScope::in_flight`): every
+    /// check runs, against the same pinned fence.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.admit(self.scope.in_flight()).ok()
+    }
+    /// The admission of `scope`, this guard's own or its in-flight form, with
+    /// the reason for a refusal.
+    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
+        let stop = scope == CleanupScope::OwnedStop;
         admit_cleanup(
             || {
                 if stop {
                     self.origin.verify_owned_stop().is_ok()
+                } else if scope.is_in_flight() {
+                    through_stop(self.origin.verify(), || self.origin.verify_owned_stop()).is_ok()
                 } else {
                     self.origin.verify().is_ok()
                 }
@@ -639,13 +651,18 @@ impl CleanupGuard {
             || {
                 if stop {
                     self.origin.owned_stop_committed().ok()
+                } else if scope.is_in_flight() {
+                    through_stop(self.origin.committed(), || {
+                        self.origin.owned_stop_committed()
+                    })
+                    .ok()
                 } else {
                     self.origin.committed().ok()
                 }
             },
-            || self.scope.fence(&self.origin.lifecycle) == Some(self.lifecycle),
+            || scope.fence(&self.origin.lifecycle) == Some(self.lifecycle),
             || power_and_controllers(&self.controllers),
-            || self.custody.authorize_cleanup(self.scope),
+            || self.custody.authorize_cleanup(scope),
         )
     }
 }

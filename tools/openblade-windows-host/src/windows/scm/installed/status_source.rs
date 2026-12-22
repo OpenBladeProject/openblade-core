@@ -2207,6 +2207,21 @@ impl StatusSource for GuardedStatus {
                         )
                         .await;
                 }
+                // An owned HyperBoost exit this Stop overtook between its
+                // setters finishes first, as managed's running exit does
+                // before its shutdown takes the operation gate. The keyboard
+                // release and the fan handback would otherwise find its row
+                // unsettled and refuse.
+                #[cfg(all(
+                    feature = "service-hyperboost-v1",
+                    feature = "service-profile-triggers-v1"
+                ))]
+                {
+                    let exit = runtime.join_hyperboost_exit(&self.mailbox).await;
+                    if result.is_ok() {
+                        result = exit;
+                    }
+                }
                 #[cfg(feature = "service-keyboard-driver-mode-v1")]
                 {
                     let keyboard = if self.origin.admit_owned_stop().is_ok() {

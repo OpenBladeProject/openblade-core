@@ -621,7 +621,7 @@ mod beside_the_keyboard {
 
     /// The serving loop's keyboard step, which prepares a new suspend
     /// generation first (`GuardedStatus::maintain_driver_mode`).
-    async fn keyboard_tick(rig: &Rig) {
+    pub(super) async fn keyboard_tick(rig: &Rig) {
         rig.held(
             HeldClock::CatchUp,
             Box::pin(async {
@@ -633,11 +633,11 @@ mod beside_the_keyboard {
         )
         .await
     }
-    fn keyboard(rig: &Rig) -> u8 {
+    pub(super) fn keyboard(rig: &Rig) -> u8 {
         rig.port.state.lock().unwrap().device_mode
     }
     /// `owned_with_cleanup` whose keyboard the owner then claimed.
-    async fn owned_with_keyboard() -> Rig {
+    pub(super) async fn owned_with_keyboard() -> Rig {
         let rig = owned_with_cleanup().await;
         let observed = rig
             .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
@@ -660,7 +660,7 @@ mod beside_the_keyboard {
                 .position(|(class, command, ..)| (*class, *command) == (13, 2)),
         )
     }
-    fn prepared(rig: &Rig) -> (Option<Release>, Option<Exit>) {
+    pub(super) fn prepared(rig: &Rig) -> (Option<Release>, Option<Exit>) {
         (
             rig.runtime.low_power_outcome_for_tests(),
             rig.runtime.low_power_hyperboost_for_tests(),
@@ -705,6 +705,47 @@ mod beside_the_keyboard {
         assert!(!rig.storage.outstanding_fan());
         assert_eq!(keyboard(&rig), DRIVER);
         assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
+    }
+
+    /// A suspend's own exit that Stop overtakes finishes too: SCM STOP drops
+    /// the preparation while the exit's first or second setter is in flight,
+    /// and the drain waits for the job, which the revoked origin's owned-Stop
+    /// trust still admits. Each setter is sent once and the Stop succeeds.
+    /// The keyboard was released before the exit began.
+    #[tokio::test]
+    async fn a_stop_waits_for_a_suspend_exit_in_flight() {
+        for nth in [1, 2] {
+            let rig = owned_with_keyboard().await;
+            *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+            let (rows, from) = (journal(&rig).len(), sent(&rig));
+            let release = Arc::new(AtomicBool::new(false));
+            let holding = {
+                let mut state = rig.port.state.lock().unwrap();
+                state.held_write = Some((state.writes + nth, release.clone()));
+                state.holding.clone()
+            };
+            suspend(&rig);
+            tokio::select! {
+                biased;
+                () = keyboard_tick(&rig) => panic!("the exit finished before its held setter"),
+                () = holding.notified() => {}
+            }
+            assert_eq!(keyboard(&rig), NORMAL, "{nth}");
+            rig.origin.stop();
+            let (drained, ()) = tokio::join!(rig.drain(), async {
+                tokio::time::sleep(Duration::from_millis(250)).await;
+                release.store(true, Ordering::Release);
+            });
+            drained.unwrap();
+            assert_eq!(mode_setters(&rig, from), BALANCED_PAIR.map(|p| p.to_vec()));
+            assert_eq!(
+                rows_after(&rig, rows),
+                [0, 1, 2, 3, 4, 5].map(|progress| (BALANCED, progress)),
+                "{nth}"
+            );
+            assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2], "{nth}");
+            assert!(!owns(&rig) && !pending(&rig), "{nth}");
+        }
     }
 
     /// No HyperBoost failure skips the keyboard release at Stop: an exit

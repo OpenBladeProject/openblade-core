@@ -894,6 +894,39 @@ Native differs from managed here in these ways:
   - A setter that may have been submitted leaves its row unsettled, which
     fences every write. Nothing is replayed, by this exit, a later suspend or
     the next process.
+  - A suspend or Stop that reaches a suspend or display-off exit once its
+    first setter's intent is being written waits for it, as managed's running
+    exit keeps its admission across the low-power gate
+    (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
+    One that arrives earlier ends the exit with nothing submitted, and the
+    boundary makes its own.
+    - The same job goes on (`CleanupScope::InFlight`), because only it knows
+      which setters it has not sent. It sends each setter once, right after
+      that setter's own intent row, and then reads back. A second job would
+      have to adopt an unsettled row. No job can start under this scope.
+    - Every step still needs the rest of the admission: package, process and
+      SCM trust, competing-controller absence, a known Windows power kind and
+      the original custody. After Stop revokes the origin, the owned-Stop form
+      of the same trust answers (`through_stop`). Lost trust answers neither.
+    - It ends by the first of three bounds: its own deadline, the 1.5 s suspend
+      window from the notice (`Lifecycle::in_flight_fence`), and at Stop its
+      share of the drain (`drain_plan::EXIT_IN_FLIGHT`, 1.4 s). Stop waits
+      before the keyboard's release, in the fans' share: an exit runs only
+      with no owned fan change, so that Stop has no handback to make.
+    - A suspend preparation that waited has what is left of its window for the
+      keyboard.
+  - An exit that something else ends after its first setter leaves its row
+    unsettled: a competing controller, an unclassified or unknown power
+    source, lost origin trust or custody, a resume or second suspend, or a
+    bound above. One setter leaves the zones apart, one in Balanced and one in
+    HyperBoost; two leave both in Balanced, unconfirmed. Until the handback,
+    in this process and after a restart, every thermal write is refused, an
+    explicit HyperBoost off included, and the keyboard's Driver mode is not
+    released at a suspend or Stop. The Stop fails with "Fan submission remains
+    unresolved at Stop."
+  - An explicit exit and the battery boundary's exit run under the console
+    user's ordinary admission, on another path. A suspend or Stop between
+    their setters still ends them, with the same consequences.
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an
@@ -919,16 +952,15 @@ Native differs from managed here in these ways:
     check of the cleanup admission (live origin and package trust, a known
     Windows power kind, competing-controller absence, the original custody).
     It is admitted only while the low-power gate stays clear at the generation
-    the exit was captured at (`Lifecycle::display_off_fence`). It is not a gate
+    the exit was captured at (`Lifecycle::display_off_fence`), up to its first
+    setter (`CleanupScope::InFlight` above). It is not a gate
     signal and not a `WriteScope`, and the cleanup lane refuses every permit
     under it but this exit's fixed restore, so no keyboard, fan or lighting
     write can take it.
   - A lock or unlock notice that lands inside the exit moves the lifecycle
     epoch and leaves the exit admitted; an idle display-off and its lock
     arrive together, and fencing on the epoch would stop a recipe between its
-    two setters. A suspend inside it ends the admission before the next row.
-    If the first setter was already sent, its row stays unsettled and fences
-    the store, as for any write a suspend interrupts.
+    two setters. A suspend or Stop inside it is handled as described above.
   - The exit runs before the display-off lighting suppression, which has a
     deadline of its own and follows whatever the exit returned. While the gate
     is set neither runs; the suspend's own preparation exits then.
