@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="docs/images/openblade-showcase.webp" width="100%" alt="OpenBlade — Dashboard and Lighting">
+  <a href="https://openblade.sh/#features"><img src="docs/images/openblade-showcase.webp" width="100%" alt="Explore the OpenBlade gallery: Dashboard, Telemetry and Lighting"></a>
   <h1>Control your Razer Blade without Synapse</h1>
   <p>Set your fan speed, charging limit and keyboard lighting from the Windows tray.<br>
   OpenBlade is free and open source. No account needed.</p>
   <p><a href="https://github.com/OpenBladeProject/openblade-core/releases/latest/download/OpenBlade-Setup.exe"><img src="docs/images/download.svg" alt="Download for Windows" width="240"></a></p>
-  <p><a href="#supported-laptops">Check your model</a> &nbsp; · &nbsp; <a href="https://openblade.sh/">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">What’s new</a></p>
+  <p><a href="#supported-laptops">Check your model</a> &nbsp; · &nbsp; <a href="docs/README.md">User guide</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">What’s new</a></p>
   <p>English &nbsp; · &nbsp; <a href="README.zh-CN.md">简体中文</a> &nbsp; · &nbsp; <a href="README.ru-RU.md">Русский</a></p>
 </div>
 

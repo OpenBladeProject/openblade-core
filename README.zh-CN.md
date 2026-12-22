@@ -1,10 +1,10 @@
 <div align="center">
-  <img src="docs/images/openblade-showcase.webp" width="100%" alt="OpenBlade 仪表盘和灯光设置">
+  <a href="https://openblade.sh/zh-CN/#features"><img src="docs/images/openblade-showcase.webp" width="100%" alt="查看 OpenBlade 截图：仪表板、遥测和灯光"></a>
   <h1>无需 Synapse，轻松管理 Razer Blade</h1>
   <p>在 Windows 系统托盘中就能调节风扇转速、充电上限和键盘灯光。<br>
   OpenBlade 免费开源，无需注册账户。</p>
   <p><a href="https://github.com/OpenBladeProject/openblade-core/releases/latest/download/OpenBlade-Setup.exe"><img src="docs/images/download.zh-CN.svg" alt="下载 Windows 版" width="212"></a></p>
-  <p><a href="#supported-laptops">查看支持的型号</a> &nbsp; · &nbsp; <a href="https://openblade.sh/zh-CN/">使用指南</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">更新内容</a></p>
+  <p><a href="#supported-laptops">查看支持的型号</a> &nbsp; · &nbsp; <a href="docs/zh-CN/README.md">使用指南</a> &nbsp; · &nbsp; <a href="CHANGELOG.md">更新内容</a></p>
   <p><a href="README.md">English</a> &nbsp; · &nbsp; 简体中文 &nbsp; · &nbsp; <a href="README.ru-RU.md">Русский</a></p>
 </div>
 

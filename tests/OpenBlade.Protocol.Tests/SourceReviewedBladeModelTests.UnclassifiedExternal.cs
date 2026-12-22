@@ -39,7 +39,7 @@ public sealed partial class SourceReviewedBladeModelTests
         foreach (bool curve in new[] { false, true })
         {
             yield return [0x02A0, PerformancePreset.Balanced, 2200, 3800, curve];
-            yield return [0x02A0, PerformancePreset.Silent, 3700, 5300, curve];
+            yield return [0x02A0, PerformancePreset.Silent, 2200, 5300, curve];
         }
     }
 

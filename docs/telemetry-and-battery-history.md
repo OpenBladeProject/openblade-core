@@ -1,14 +1,29 @@
 # Telemetry and battery history
 
-Open **Telemetry** and turn on **Enable telemetry** to compare battery power,
-CPU/GPU temperatures and fan speed. Telemetry is off by default; the switch is
-saved for your Windows user. Turning it off stops history collection and finishes
-an active CSV recording. Existing CSV files remain available when you turn it
-back on. Dashboard live readings use their own preference.
-Temperature, power and fan speed use separate scales with a shared time axis.
-Use the **Metrics and colors** gear to choose visible sensors and their colors; these
-preferences are saved for your Windows user. Missing readings and pauses remain
-gaps. Line patterns help distinguish paired sensors alongside their colors.
+[OpenBlade user guide](README.md) · [简体中文](zh-CN/README.md#history) · [Русский](ru-RU/README.md#history)
+
+| What do you want to know? | Where to start |
+| --- | --- |
+| How much power am I using right now? | Check the live readings on **Dashboard**. |
+| Did my fans speed up when the CPU got hotter? | Open **Telemetry** and turn on **Enable telemetry**. |
+| What happened during a game? | [Record a session and replay it](#record-and-replay). |
+| How much did the battery drain overnight? | [Load the Windows battery report](#windows-battery-report). |
+
+## Read the chart
+
+Move the pointer over a peak to compare temperature, power and fan speed at
+that moment. Each has its own scale. Gaps mean readings were unavailable or
+collection paused. Choose **Metrics and colors** to pick sensors and colors.
+
+Click to pin a reading. **Previous sample** and **Next sample** move one
+reading at a time. Choose **Follow latest** to return to live readings.
+
+Telemetry starts off. OpenBlade remembers your choice for your Windows user.
+Turning it off stops history collection and finishes an active recording.
+It keeps your CSV files. Dashboard live readings have a separate setting.
+
+<details>
+<summary><strong>Zoom, compare readings and check statistics</strong></summary>
 
 Hover over a chart to inspect the nearest original sample. The vertical
 crosshair, on-chart value callouts and **At sample** column show the same original
@@ -44,25 +59,31 @@ The page identifies live data, stale data and local CSV replay. Power-source and
 active-profile changes appear below the chart. Available sensors depend on the
 laptop and the current control state.
 
+</details>
+
 ## Record and replay
 
-Choose **Record CSV** and select a local destination to start recording. The
-existing observation loop requests the telemetry sensors while the live view is
-open or a recording is active. Explicit recording works when the normal
-live-readings preference is off and continues when the window is hidden. Exiting
-the Tray finalizes the recording; closing only its window keeps it running.
+1. Choose **Record CSV**, pick a local file, then start the game. You can
+   close the window while you play. Exiting the tray app ends the recording.
+2. Choose **Stop recording** to finish saving the CSV.
+3. Choose **Open CSV replay** and select your file. **Return to live** takes
+   you back to your current readings.
 
-The recording action becomes **Stop recording** while a CSV is active. Choose it
-to drain accepted readings and finalize the CSV.
-Recordings are bounded to 24 hours and 86,400 readings, with bounded queue and
-file limits. During recording the writer uses a `.partial` file beside the
-destination and publishes the completed CSV atomically. A finalization failure
-shows the recoverable partial path and allows a new recording.
+Replay uses the original times and power sources. It stays separate from
+live history. OpenBlade keeps recordings on your computer.
 
-Choose **Open CSV replay** to inspect an OpenBlade recording. Replay preserves
-its recorded source and timestamps, marks the view as local replay, and leaves
-live history separate. **Return to live** resumes the live view. Recordings stay
-on the selected computer; OpenBlade does not upload them.
+<details>
+<summary><strong>Recording limits and unfinished files</strong></summary>
+
+The app requests sensor readings while the live view is open or a recording
+is active. Recording works even when normal live readings are off.
+
+Recordings are limited to 24 hours and 86,400 readings. Queue and file size
+limits also apply. OpenBlade writes a `.partial` file beside the destination
+until it finishes saving. If it can’t finish, it shows where to find the
+partial file. You can start a new recording.
+
+</details>
 
 ## Windows battery report
 

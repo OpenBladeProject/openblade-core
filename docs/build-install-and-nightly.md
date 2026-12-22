@@ -2,6 +2,8 @@
 
 English | [简体中文](zh-CN/build-install-and-nightly.md) | [Русский](ru-RU/build-install-and-nightly.md)
 
+**Installing OpenBlade on your laptop?** Follow the [three setup steps](README.md) instead. The instructions below are for building and publishing OpenBlade.
+
 This document covers production publishing, installation, recovery, and the
 Nightly release workflow. For ordinary source builds, use the commands in the
 [developer guide](developer-guide.md#build-and-test).

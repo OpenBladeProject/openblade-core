@@ -4,11 +4,16 @@
 
 [English](../keyboard-lighting-file-format.md) | 简体中文 | [Русский](../ru-RU/keyboard-lighting-file-format.md)
 
+[使用指南](README.md#lighting)
+
+## 导入灯光预设
+
+打开**灯光 → 键盘 → 导入预设**。查看并应用灯效，然后将它保存到当前电源配置方案。也可以从**实验室 → 导入灯光预设**进入此页面。
+
+## 文件格式
+
 OpenBlade 键盘灯光文件是扩展名为 `.oblight` 的 UTF-8 JSON 文档。
 版本 1 用于保存可在设备间分享的键盘灯效预设，灯效须受当前 Blade 型号及其固件支持。
-
-打开侧栏中的**实验室**，选择**导入灯光预设**即可跳转到**灯光 → 键盘**。
-选择**导入预设**，查看并应用文件中的灯效，然后在**灯光**页面将灯效保存到当前电源配置。
 
 媒体类型为 `application/vnd.openblade.keyboard-lighting+json`。
 

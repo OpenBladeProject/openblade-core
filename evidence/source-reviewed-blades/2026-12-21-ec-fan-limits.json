@@ -1,0 +1,270 @@
+{
+  "schemaVersion": 1,
+  "reviewedOn": "2026-12-21",
+  "scope": "Manual fan limits in exact-model EC images, compared with Synapse placeholder ranges. Offline review only; no device was read or written.",
+  "physicalValidation": "Pending",
+  "selectors": {
+    "0": "Balanced",
+    "1": "Gaming or Turbo",
+    "2": "Creator or Maximum Power",
+    "4": "Custom",
+    "5": "Silent",
+    "6": "Balanced on battery"
+  },
+  "tableLayout": {
+    "bases": [
+      "0x3B000",
+      "0x3C000",
+      "0x3D000",
+      "0x3E000"
+    ],
+    "recordBytes": 512,
+    "recordsPerBase": 8,
+    "extensionPointer": "little-endian 16-bit at record +3, 0x01A8 in every record",
+    "offsets": {
+      "nds32": {
+        "images": [
+          "KI8110",
+          "SO6100",
+          "KI8100",
+          "KI890",
+          "CH580",
+          "DI780",
+          "CH551"
+        ],
+        "minimum": "extension +0x21",
+        "maximum": "extension +0x26"
+      },
+      "riscv": {
+        "images": [
+          "PI4110 1.03",
+          "PI480 1.03",
+          "PI480 1.06"
+        ],
+        "minimum": "extension +4",
+        "default": "extension +6",
+        "maximum": "extension +9",
+        "loaderStores": {
+          "PI4110 1.03": "minimum 0x90A4, default 0x908E, maximum 0x90D0",
+          "PI480 1.03": "minimum 0x120C4, default 0x120AE, maximum 0x120F0",
+          "PI480 1.06": "minimum 0x121E0, default 0x121CA, maximum 0x1220C"
+        },
+        "manualClamp": "PI4110 1.03 at 0x8DFC and 0x8E60 bounds each fan target with the same two registers"
+      }
+    },
+    "unit": "100 RPM",
+    "agreement": "All four board groups agree for every selector listed."
+  },
+  "firmwareFields": {
+    "0x80555": "minimum, bank 0 index DC",
+    "0x80557": "default, bank 0 index DE",
+    "0x8055A": "maximum, bank 0 index DF",
+    "registerMap": "Decoded with the pinned bank maps in tools/firmware/profiles for every image listed."
+  },
+  "synapse": {
+    "claim": "At startup, each preset is selected and 0D/83 replaces the declared minimum, default and maximum when all three are nonzero.",
+    "product711": {
+      "file": "6737.c63928b0e4fd1b7673b4.js",
+      "sha256": "304AF7C64B5063795619BB3145A23A979047967BBF9E0AE10C75F3CD170389D3"
+    },
+    "alsoConfirmedProducts": [
+      582,
+      587,
+      588,
+      595,
+      598,
+      624,
+      650,
+      651,
+      652,
+      672,
+      694,
+      695,
+      696
+    ]
+  },
+  "crossCheck": [
+    "RZ09-0421 Balanced and RZ09-0423 Balanced equal their Synapse declarations.",
+    "An RZ09-0409 owner export (issue 1032) reported 3400, 4100 and 5200 RPM from 0D/83, equal to its Synapse declaration."
+  ],
+  "gaps": [
+    "No reviewed EC image: RZ09-0287, 0314, 0313, 0301, 0300, 0351, 0369, 0370, 0409, 0406, 0328 and 0508. Their Synapse bounds are unchanged.",
+    "The MCU path from bank 0 DC/DE/DF to the 0D/83 reply was not disassembled.",
+    "Active persistent tables can replace factory tables.",
+    "Loader instructions were read in every image. The manual clamp was not reviewed in CH580, DI780 and CH551, which load the same registers."
+  ],
+  "models": [
+    {
+      "model": "RZ09-0529",
+      "usbIdentity": "1532:02C7",
+      "ec": "KI8110 EC 1.06",
+      "ecSha256": "1CEE6E614BFB086946F691CBC551863D6F697495159D23EDE505DF49FA47752D",
+      "factoryRpmBySelector": {
+        "0": "1600-4600",
+        "1": "1600-4600",
+        "2": "1600-4600",
+        "3": "1600-4600",
+        "4": "1600-4600",
+        "5": "1600-4600",
+        "6": "1600-4600",
+        "7": "1600-4600"
+      },
+      "minimumLoad": "0x271F6/0x271FE",
+      "maximumLoad": "0x27222/0x2722A",
+      "manualClampFirstFan": "0x269BE..0x26A30"
+    },
+    {
+      "model": "RZ09-0510",
+      "usbIdentity": "1532:02B7",
+      "ec": "SO6100 EC 1.02",
+      "ecSha256": "D2BA85D82E76B594C448EAAA578DF0EC2817AF5AF509D548A54A51A3845E4D43",
+      "factoryRpmBySelector": {
+        "0": "2000-4800",
+        "1": "2000-4800",
+        "2": "4000-5300",
+        "3": "2000-5300",
+        "4": "2000-4800",
+        "5": "2000-4800",
+        "6": "2000-4800",
+        "7": "2000-4800"
+      },
+      "minimumLoad": "0x154D8/0x154E0",
+      "maximumLoad": "0x15504/0x1550C",
+      "manualClampFirstFan": "0x14CEE..0x14D42"
+    },
+    {
+      "model": "RZ09-0509",
+      "usbIdentity": "1532:02B8",
+      "ec": "KI8100 EC 1.02",
+      "ecSha256": "1D53C56D56581331C480BD12CB240B5657ACC6AD5877711FFEA2E4B8D7A073B1",
+      "factoryRpmBySelector": {
+        "0": "2200-3800",
+        "1": "2900-4500",
+        "2": "2200-4300",
+        "3": "1700-4300",
+        "4": "2400-4400",
+        "5": "2200-3800",
+        "6": "2200-3800",
+        "7": "2400-5000"
+      },
+      "minimumLoad": "0x26A8C/0x26A94",
+      "maximumLoad": "0x26AB8/0x26AC0",
+      "manualClampFirstFan": "0x2625E..0x262B2"
+    },
+    {
+      "model": "RZ09-0484",
+      "usbIdentity": "1532:02A0",
+      "ec": "KI890 EC 1.07",
+      "ecSha256": "A1D2E6EBE7DE811661D0D61FD9E4AE108F8103FD8D65B1AF72996FAA1BEADDE2",
+      "factoryRpmBySelector": {
+        "0": "2200-3800",
+        "1": "2900-4300",
+        "2": "2200-4300",
+        "3": "1700-4300",
+        "4": "2400-4400",
+        "5": "2200-3800",
+        "6": "2400-5000",
+        "7": "2400-5000"
+      },
+      "minimumLoad": "0x15B64/0x15B6C",
+      "maximumLoad": "0x15B90/0x15B98",
+      "manualClampFirstFan": "0x15348..0x1539C"
+    },
+    {
+      "model": "RZ09-0530",
+      "usbIdentity": "1532:02C5",
+      "ec": "PI4110 EC 1.03",
+      "ecSha256": "AECACCA42102C17F4B2731A2AB28EBD92E154D0D997A708E41E7E36D56FC2224",
+      "factoryRpmBySelector": {
+        "0": "2300-5700",
+        "1": "2300-5700",
+        "2": "2300-5700",
+        "3": "2300-5700",
+        "4": "2300-5700",
+        "5": "2300-5700",
+        "6": "2300-5700",
+        "7": "2300-5700"
+      }
+    },
+    {
+      "model": "RZ09-0427",
+      "usbIdentity": "1532:028C",
+      "ec": "PI480 EC 1.03",
+      "ecSha256": "312343A3CEBD56FCB97CEFCFC103B17BD481098E4122F2B6680AB46E93FC0B9F",
+      "factoryRpmBySelector": {
+        "0": "3300-5400",
+        "1": "3300-5400",
+        "2": "3300-5400",
+        "3": "3300-5400",
+        "4": "3500-5400",
+        "5": "3000-5400",
+        "6": "3000-5400",
+        "7": "3000-5400"
+      }
+    },
+    {
+      "model": "RZ09-0427",
+      "usbIdentity": "1532:028C",
+      "ec": "PI480 EC 1.06",
+      "ecSha256": "2482E6DED196B6378E92AD857CC07B2F9DB0B9AA392996172D09548F6CF6EF86",
+      "factoryRpmBySelector": {
+        "0": "3300-5400",
+        "1": "3300-5400",
+        "2": "3300-5400",
+        "3": "3300-5400",
+        "4": "3500-5400",
+        "5": "3000-5400",
+        "6": "3000-5400",
+        "7": "3000-5400"
+      }
+    },
+    {
+      "model": "RZ09-0421",
+      "usbIdentity": "1532:028A",
+      "ec": "CH580 EC 1.03",
+      "ecSha256": "F96A009F65C49E89C76BB0874587472BEACE315A6CC616BC8DA1BDE845CB9C1B",
+      "factoryRpmBySelector": {
+        "0": "3400-5200",
+        "1": "4000-5300",
+        "2": "4000-5300",
+        "3": "2000-5300",
+        "4": "3900-5200",
+        "5": "2400-5000",
+        "6": "2400-5000",
+        "7": "2400-5000"
+      }
+    },
+    {
+      "model": "RZ09-0423",
+      "usbIdentity": "1532:028B",
+      "ec": "DI780 EC 1.05",
+      "ecSha256": "ADA7830BCCA91F0201D108386A4C4EFDE39197BD31719F810DB4481FD0E58DEA",
+      "factoryRpmBySelector": {
+        "0": "2200-3800",
+        "1": "2900-4300",
+        "2": "2200-4300",
+        "3": "1700-4300",
+        "4": "2400-4400",
+        "5": "2200-3800",
+        "6": "2400-5000",
+        "7": "2400-5000"
+      }
+    },
+    {
+      "model": "RZ09-0330",
+      "usbIdentity": "1532:0253",
+      "ec": "CH551 EC 1.01",
+      "ecSha256": "0487BD1357B6AC6C2C18B8E514B6A1098CB8E198B534E588045770A8C7140689",
+      "factoryRpmBySelector": {
+        "0": "3700-5300",
+        "1": "4000-5300",
+        "2": "4000-5300",
+        "3": "2000-5300",
+        "4": "4000-5300",
+        "5": "2400-5000",
+        "6": "2400-5000",
+        "7": "2400-5000"
+      }
+    }
+  ]
+}

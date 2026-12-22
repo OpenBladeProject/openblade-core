@@ -4,6 +4,8 @@
 
 English | [简体中文](zh-CN/experimental-blade-support.md) | [Русский](ru-RU/experimental-blade-support.md)
 
+[User guide](README.md) · [Find your model](../README.md#supported-laptops) · [Available controls](#available-controls) · [If controls pause](#if-controls-pause)
+
 These twenty-three laptop families are officially supported using reviewed exact-model
 Synapse and upstream sources. OpenBlade recognizes them automatically in both
 stable and pre-release builds. Physical validation is tracked separately for each
@@ -214,7 +216,7 @@ Battery Saver and Battery Balanced on battery power.
 
 - Fixed fan targets cover 2,000–5,000 RPM on the Blade 16 (2023), and
   2,200–5,000 RPM on the Blade 14 (2023). The Blade 18 (2023) offers one
-  2,200–3,800 RPM control for both fans in Balanced, and 3,700–5,300 RPM in Silent.
+  2,200–3,800 RPM control for both fans in Balanced, and 2,200–5,300 RPM in Silent; its firmware holds both at 3,800 RPM or less.
   Fan curves run in Balanced or Silent and preserve the separate fan target requests. Missing
   temperature readings hold the maximum target. [Source recovery](blade18-source-feature-recovery.md#temperature-source-recovery)
   has not established a standalone Blade 18 CPU-temperature provider; variable

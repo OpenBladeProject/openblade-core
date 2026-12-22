@@ -38,7 +38,7 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Equal(new FanSpeedRange(2200, 3800, 100), caps.FanSpeedRange);
         Assert.Equal(new FanSpeedRange(2200, 3800, 100),
             caps.GetFanSpeedRange(PerformancePreset.Balanced));
-        Assert.Equal(new FanSpeedRange(3700, 5300, 100),
+        Assert.Equal(new FanSpeedRange(2200, 5300, 100),
             caps.GetFanSpeedRange(PerformancePreset.Silent));
         Assert.Null(caps.GetFanSpeedRange(PerformancePreset.Performance));
         Assert.True(caps.FanModes.SetEquals(
@@ -48,8 +48,11 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Null(ExperimentalBladePort.CreateCapabilities(Model(0x02A0), false).FanSpeedRange);
     }
 
-    [Fact]
-    public async Task Blade18SilentFixedFans_UseModeFiveAndSilentRange()
+    // KI890 EC 1.07 limits Silent to 2200-3800 RPM; 5300 keeps older saved settings valid.
+    [Theory]
+    [InlineData(2200)]
+    [InlineData(5300)]
+    public async Task Blade18SilentFixedFans_UseModeFiveAndSilentRange(int speedRpm)
     {
         var session = new Session
         {
@@ -60,13 +63,13 @@ public sealed partial class ExperimentalThermalExpansionTests
         await using var port = Create(0x02A0, session);
 
         await port.SetFanControlAsync(
-            new FanControlSettings(FanMode.Fixed, 5300, ManualFanCurve.Default),
+            new FanControlSettings(FanMode.Fixed, speedRpm, ManualFanCurve.Default),
             CancellationToken.None);
 
         Assert.Equal(5, session.Mode);
         Assert.Equal(1, session.Fan);
-        Assert.Equal(53, session.FirstTarget);
-        Assert.Equal(53, session.SecondTarget);
+        Assert.Equal(speedRpm / 100, session.FirstTarget);
+        Assert.Equal(speedRpm / 100, session.SecondTarget);
         Assert.All(session.Writes.Where(command => command.CommandId == 2),
             command => Assert.Equal(new byte[] { 5, 1 }, command.Arguments.ToArray()[2..]));
     }
