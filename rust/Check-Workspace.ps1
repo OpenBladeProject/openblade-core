@@ -292,8 +292,9 @@ try {
             # thermal-convergence adds only pure ledger rules over
             # thermal-history. fan-stop uses the same three reviewed roots as
             # thermal-history for its reservation and journal codecs. fan-curve is pure
-            # std floating point with no dependency of its own.
-            if ($domainFeatures -cne 'driver-mode-history=,fan-curve=,fan-stop=dep:serde+dep:serde_json+dep:sha2,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
+            # std floating point with no dependency of its own. cooling-pad, the cooling
+            # pad's settings, curves and Auto control, is pure std code over fan-curve.
+            if ($domainFeatures -cne 'cooling-pad=fan-curve,driver-mode-history=,fan-curve=,fan-stop=dep:serde+dep:serde_json+dep:sha2,hyperboost=hyperboost-exit,hyperboost-exit=,profile-set=,thermal-convergence=thermal-history,thermal-history=dep:serde+dep:serde_json+dep:sha2') {
                 throw "Unreviewed openblade-domain features: $domainFeatures"
             }
         }
@@ -315,8 +316,10 @@ try {
             # the special-keys role's own low-level hook, snap-tap-hook, the SnapTap Agent
             # role's hook surface, snap-tap-driver, the pure RzCommon hook codec and session
             # ordering, and tray-message, the Session Agent's registered Tray window
-            # messages, need nothing beyond the base set.
-            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,default-fn-layer=lighting-reactive-input+windows-sys/Win32_Devices_DeviceAndDriverInstallation,default-render-output=windows-sys/Win32_System_Com_StructuredStorage,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,key-input=,lighting-input=,lighting-reactive-input=windows-sys/Win32_System_Power+windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu,snap-tap-driver=,snap-tap-hook=,special-key-hook=,tray-message=') {
+            # messages, need nothing beyond the base set. cooling-pad-controllers, the
+            # cooling pad's own controller check, adds only the read-only service queries
+            # controller-process-compile-check already admits.
+            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,cooling-pad-controllers=controller-process-compile-check,default-fn-layer=lighting-reactive-input+windows-sys/Win32_Devices_DeviceAndDriverInstallation,default-render-output=windows-sys/Win32_System_Com_StructuredStorage,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,key-input=,lighting-input=,lighting-reactive-input=windows-sys/Win32_System_Power+windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu,snap-tap-driver=,snap-tap-hook=,special-key-hook=,tray-message=') {
                 throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }
