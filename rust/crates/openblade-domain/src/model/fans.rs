@@ -91,10 +91,9 @@ impl Fans {
         (range.minimum <= range.maximum).then_some(range)
     }
 
-    /// Whether a preset takes a manual fan mode on a source. A curve needs more
-    /// than a Fixed target on battery.
-    #[must_use]
-    pub fn manual(&self, preset: Preset, source: PowerSource, curve: bool) -> bool {
+    /// The preset and source part of `ModelContract::admits_manual_fans`, which
+    /// also asks about maximum fans.
+    pub(super) fn manual(&self, preset: Preset, source: PowerSource, curve: bool) -> bool {
         if self.range(preset).is_none() {
             return false;
         }

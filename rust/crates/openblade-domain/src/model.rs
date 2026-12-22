@@ -14,6 +14,7 @@
 pub mod fans;
 pub mod features;
 pub mod lighting;
+pub mod maximum_fans;
 pub mod power;
 pub mod served;
 pub mod thermal;

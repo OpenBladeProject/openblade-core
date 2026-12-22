@@ -183,8 +183,9 @@ impl Power {
     }
 
     /// Plans starting or canceling temporary full charge over a confirmed charge
-    /// policy and the confirmed 07/8F byte `flags`. It starts on external power
-    /// and over an enabled limit only. Canceling needs neither.
+    /// policy and the confirmed 07/8F byte `flags`. Both need an enabled limit,
+    /// as in the managed Service: with none, a set bit has no confirmed meaning.
+    /// Only starting needs external power.
     #[must_use]
     pub fn plan_temporary_full_charge(
         &self,
@@ -199,7 +200,7 @@ impl Power {
             return BytePlan::Refused;
         }
         match plan_power_mode(flags, TEMPORARY_FULL_CHARGE, on) {
-            BytePlan::Write(_) if on && charging == Charging::Unlimited => BytePlan::Refused,
+            BytePlan::Write(_) if charging == Charging::Unlimited => BytePlan::Refused,
             plan => plan,
         }
     }

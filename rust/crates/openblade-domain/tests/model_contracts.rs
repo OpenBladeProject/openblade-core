@@ -19,12 +19,13 @@ use openblade_domain::{
             BreathingColors, BreathingMode, Effect, EffectRequest, FrameSelection, Keyboard,
             Setter, WaveDirection,
         },
+        maximum_fans::Request,
         power::{
             BytePlan, Charging, FullChargeReading, LocalDimming, MAXIMUM_FANS,
             TEMPORARY_FULL_CHARGE, TemporaryFullCharge,
         },
         served::{Area, NATIVE_SERVED, serves},
-        thermal::{Mode, PowerSource, Preset, Readback},
+        thermal::{Mode, PowerSource, Preset, Readback, Reading},
         wire::Acknowledgement,
     },
     thermal_mutation::{self, Destination},
@@ -608,7 +609,7 @@ fn thermal(row: &ModelContract, members: &mut Members) {
             let admitted = thermal
                 .presets
                 .iter()
-                .filter(|(preset, _)| row.fans.manual(*preset, source, curve))
+                .filter(|(preset, _)| row.admits_manual_fans(*preset, source, curve, Some(0)))
                 .map(|(preset, _)| {
                     let range = row.fans.range(*preset).expect("manual range");
                     let target = if curve { range.maximum } else { range.minimum };
@@ -629,6 +630,7 @@ fn thermal(row: &ModelContract, members: &mut Members) {
             .collect();
         members.set(&format!("fansAutomatic{name}"), text(automatic));
     }
+    members.set("fansByPowerModeControl", fans_by_power_mode_control(row));
     members.set("maximumFans", maximum_fans(row));
     let refused = [([0, 0], [5, 0]), ([0, 0], [0, 1])].map(|(first, second)| {
         thermal
@@ -697,42 +699,87 @@ fn thermal(row: &ModelContract, members: &mut Members) {
     );
 }
 
+/// The presets that take one manual fan mode on every source.
+fn manual_entries(row: &ModelContract, curve: bool, flags: Option<u8>) -> Vec<bool> {
+    row.thermal
+        .presets
+        .iter()
+        .flat_map(|(preset, _)| {
+            SOURCES.map(|(source, _)| row.admits_manual_fans(*preset, source, curve, flags))
+        })
+        .collect()
+}
+
+fn fans_by_power_mode_control(row: &ModelContract) -> String {
+    // An Automatic fan write takes no 07/8F byte.
+    let mut outcomes = vec![
+        "Automatic/02=Same".to_owned(),
+        "Automatic/04=Same".to_owned(),
+    ];
+    for (mode, curve) in [("Fixed", false), ("ManualCurve", true)] {
+        let usual = manual_entries(row, curve, Some(0));
+        for raw in [0x02, 0x04, 0x10] {
+            let entries = manual_entries(row, curve, power_flags(raw));
+            let outcome = if entries == usual {
+                "Same"
+            } else {
+                assert!(!entries.contains(&true), "{} {raw:02X}", row.model);
+                "Refused"
+            };
+            outcomes.push(format!("{mode}/{raw:02X}={outcome}"));
+        }
+    }
+    outcomes.join(" ")
+}
+
 fn maximum_fans(row: &ModelContract) -> Value {
-    let plan = |on, source| {
-        by_power_mode_control(
-            |_| true,
-            |flags| row.thermal.plan_maximum_fans(on, flags, source),
-        )
+    // An unconfirmed state or byte leaves nothing to plan over.
+    let plan = |request, [mode, fan]: [u8; 2], flags: Option<u8>, source| {
+        row.thermal
+            .decode([mode, fan], [mode, fan], source)
+            .zip(flags)
+            .map_or(BytePlan::Refused, |(current, flags)| {
+                row.plan_maximum_fans(request, current, flags, source)
+            })
     };
-    if !row.thermal.custom.is_some_and(|custom| custom.maximum_fans) {
-        let refused = by_power_mode_control(|_| true, |_| BytePlan::Refused);
-        for (source, _) in SOURCES {
-            for on in [true, false] {
-                assert_eq!(plan(on, source), refused);
-            }
-        }
-        return Value::Null;
-    }
+    let supported = row.thermal.custom.is_some_and(|custom| custom.maximum_fans);
+    // What the recorder asks for: the battery preset, where the model has one.
+    let battery_target = [Preset::BatteryBalanced, Preset::Silent]
+        .into_iter()
+        .find(|preset| row.thermal.presets.iter().any(|(own, _)| own == preset))
+        .unwrap_or(Preset::Silent);
+    let request = |name, source| match name {
+        "on" => Request::On,
+        "off" => Request::Off,
+        _ if source == PowerSource::Battery => Request::BeforePreset(battery_target),
+        _ => Request::BeforePreset(Preset::Silent),
+    };
     let mut outcomes = Members(Map::new());
-    for (source, name) in SOURCES {
-        outcomes.set(&format!("on/{name}"), plan(true, source));
-        // Managed takes no Custom request on battery. A change to the battery
-        // preset is what turns the fans off there.
-        let off = if source == PowerSource::Battery {
-            "leave"
-        } else {
-            "off"
-        };
-        if source != PowerSource::Battery
-            || row
-                .thermal
-                .selector(Preset::BatteryBalanced, source)
-                .is_some()
-        {
-            outcomes.set(&format!("{off}/{name}"), plan(false, source));
+    for name in ["on", "off", "leave"] {
+        for (source, source_name) in SOURCES {
+            let over = by_power_mode_control(
+                |_| true,
+                |flags| plan(request(name, source), [4, 0], Some(flags), source),
+            );
+            outcomes.set(&format!("{name}/{source_name}"), over);
+        }
+        for state in [[4, 1], [0, 0], [0, 1], [5, 0], [5, 1], [7, 0], [7, 1]] {
+            let mut plans = Vec::new();
+            for (source, source_name) in SOURCES {
+                for raw in [0x00, 0x02, 0x06] {
+                    let plan = plan(request(name, source), state, power_flags(raw), source);
+                    assert!(supported || plan == BytePlan::Refused, "{}", row.model);
+                    plans.push(format!("{source_name}/{raw:02X}={}", outcome(plan)));
+                }
+            }
+            outcomes.set(&format!("{name}/{}/{}", state[0], state[1]), text(plans));
         }
     }
-    outcomes.into()
+    if supported {
+        outcomes.into()
+    } else {
+        Value::Null
+    }
 }
 
 fn fan_metadata(row: &ModelContract) -> Value {
@@ -782,7 +829,14 @@ fn power(row: &ModelContract, members: &mut Members) {
                         continue;
                     }
                     let outcome = by_power_mode_control(
-                        |raw| !validated || (raw & 4 != 0) != on,
+                        |raw| {
+                            if validated {
+                                (raw & 4 != 0) != on
+                            } else {
+                                // The Service refuses this cancel, not the port.
+                                on || charging != Charging::Unlimited || raw != 0x04
+                            }
+                        },
                         |flags| {
                             row.power
                                 .plan_temporary_full_charge(on, charging, flags, source)
@@ -853,9 +907,13 @@ fn charge_limit(row: &ModelContract) -> Value {
         };
         format!("{raw:02X}={state}")
     });
-    let repeated = [(Charging::Limited(70), 0xC6), (Charging::Unlimited, 0x50)]
-        .map(|(request, current)| outcome(plan(request, current, 0)))
-        .join(" ");
+    let repeated = [
+        (Charging::Limited(70), 0xC6, 0x00),
+        (Charging::Unlimited, 0x50, 0x00),
+        (Charging::Limited(70), 0xC6, 0x04),
+    ]
+    .map(|(request, current, raw)| outcome(plan(request, current, raw)))
+    .join(" ");
     let unreadable = [(0x00, false), (0x04, true)].map(|(last, last_seen_active)| {
         let plan = row.power.plan_charge_limit(
             Charging::Limited(60),
@@ -1340,7 +1398,45 @@ fn the_validated_rows_hold_the_service_s_battery_rules() {
                 .plan_charge_limit(limited, 0xC6, FullChargeReading::Inactive),
             BytePlan::InEffect
         );
+        assert_eq!(
+            row.power
+                .plan_charge_limit(limited, 0xC6, FullChargeReading::Active),
+            BytePlan::InEffect
+        );
     }
+}
+
+/// The managed port would cancel temporary full charge without an enabled limit.
+/// The managed Service sends nothing, and the rows follow it.
+#[test]
+fn temporary_full_charge_changes_only_over_an_enabled_limit() {
+    let mut models = 0;
+    for row in &ALL {
+        if row.power.temporary_full_charge == TemporaryFullCharge::NotEstablished {
+            continue;
+        }
+        models += 1;
+        for (source, _) in SOURCES {
+            for (on, flags) in [(true, 0x00), (false, 0x04)] {
+                let plan = |charging| {
+                    row.power
+                        .plan_temporary_full_charge(on, charging, flags, source)
+                };
+                assert_eq!(plan(Charging::Unlimited), BytePlan::Refused);
+                assert_eq!(
+                    plan(Charging::Limited(70)),
+                    if on && source == PowerSource::Battery {
+                        BytePlan::Refused
+                    } else {
+                        BytePlan::Write(if on { TEMPORARY_FULL_CHARGE } else { 0 })
+                    },
+                    "{} {on} {source:?}",
+                    row.model
+                );
+            }
+        }
+    }
+    assert_eq!(models, 5);
 }
 
 /// The protocol crate holds the one decoder of the shared byte, and this crate
@@ -1361,14 +1457,38 @@ fn the_power_mode_rules_agree_with_the_one_decoder_on_every_byte() {
         for row in &ALL {
             for (source, _) in SOURCES {
                 for on in [true, false] {
-                    let fans = row.thermal.plan_maximum_fans(on, raw, source);
                     let charge = row.power.plan_temporary_full_charge(
                         on,
                         Charging::Limited(70),
                         raw,
                         source,
                     );
-                    for (plan, bit) in [(fans, MAXIMUM_FANS), (charge, TEMPORARY_FULL_CHARGE)] {
+                    let mut plans = vec![(on, charge, TEMPORARY_FULL_CHARGE)];
+                    for mode in [
+                        Mode::Preset(Preset::Custom),
+                        Mode::Preset(Preset::Balanced),
+                        Mode::HyperBoost,
+                    ] {
+                        for manual_fans in [false, true] {
+                            let current = Reading { mode, manual_fans };
+                            // Custom is no preset change: it has its own requests.
+                            let custom = Request::BeforePreset(Preset::Custom);
+                            assert_eq!(
+                                row.plan_maximum_fans(custom, current, raw, source),
+                                BytePlan::Refused
+                            );
+                            for request in [
+                                Request::On,
+                                Request::Off,
+                                Request::BeforePreset(Preset::Silent),
+                                Request::BeforePreset(Preset::BatteryBalanced),
+                            ] {
+                                let plan = row.plan_maximum_fans(request, current, raw, source);
+                                plans.push((request == Request::On, plan, MAXIMUM_FANS));
+                            }
+                        }
+                    }
+                    for (on, plan, bit) in plans {
                         let BytePlan::Write(target) = plan else {
                             continue;
                         };
@@ -1405,6 +1525,13 @@ fn no_model_plans_over_a_charge_policy_it_cannot_decode() {
 #[test]
 fn the_rz09_0581_row_equals_the_native_lighting_constants() {
     let row = rz09_0581();
+    // The validated backends own their effects, so no row names a command.
+    for row in &ALL[..2] {
+        assert_eq!(row.lighting.keyboard, Keyboard::Validated);
+        for (request, name) in REQUESTS {
+            assert_eq!(row.lighting.setter(request), None, "{} {name}", row.model);
+        }
+    }
     assert_eq!(
         argument(lighting::BrightnessQuery::new(1).request(), 0),
         row.lighting.keyboard.brightness_storage()
