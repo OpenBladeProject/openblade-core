@@ -2893,8 +2893,9 @@ Wire members the native Service does not publish at protocol 93. Each decodes
 as its managed default, which is the honest state for a native build that has
 no backend for it:
 
-- `status.windowsDynamicLightingAdvisory` is absent and decodes as `Unknown`.
-  The native Service has no Windows Dynamic Lighting advisory.
+- `status.windowsDynamicLightingAdvisory` is absent and decodes as `Unknown`
+  without `service-dynamic-lighting-v1`; with it the Service publishes the
+  [advisory](windows-native-lighting.md#windows-dynamic-lighting-advisory).
 - `capabilities` is the [capability record](#capability-record). It omits
   main's `intelCpuPowerLimit` and `firmwareGamingGpuOverclockAccess`, which
   decode as null.
@@ -2905,8 +2906,9 @@ no backend for it:
 - `coolingPad` is absent. The native Service has no cooling-pad backend, so it
   publishes neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
-- `reportWindowsDynamicLightingAdvisory` and `clearLocalDimming` get managed's
-  unsupported reply in every composition.
+- `clearLocalDimming` gets managed's unsupported reply in every composition, and
+  `reportWindowsDynamicLightingAdvisory` does without
+  `service-lighting-policy-v1`.
 
 Managed changes from main a8aea95f that the refresh did not port. Their
 rerecorded vectors are unchanged, so no native replay fails, but no vector
@@ -2924,7 +2926,7 @@ supervisor.
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
 | 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
-| 5dec9093, a1728389 | Windows Dynamic Lighting advisory | no native backend |
+| 5dec9093, a1728389 | Windows Dynamic Lighting advisory | `service-dynamic-lighting-v1` and `agent-dynamic-lighting-v1`, not admitted for packaging |
 | 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |
 
