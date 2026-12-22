@@ -296,15 +296,16 @@ jobs:
 
       # The manual fan curve (target selection, interpolation, range clamping and
       # the temperature filter) against the vectors the managed Service tests
-      # record through the real calculator and filter. It is pure.
-      - name: Test and lint the domain fan-curve feature
+      # record through the real calculator and filter, and the cooling pad's
+      # settings and curves against the managed pad's. They are pure.
+      - name: Test and lint the domain fan-curve and cooling-pad features
         if: ${{ !matrix.part }}
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
-          foreach ($selection in @(@('--lib', '--', 'fan_curve::'), @('--test', 'fan_curve_vectors'))) {
+          foreach ($selection in @(@('--lib', '--', 'fan_curve::'), @('--test', 'fan_curve_vectors'), @('--test', 'cooling_pad_vectors'))) {
             $PSNativeCommandUseErrorActionPreference = $false
-            $fanCurveOutput = cargo test --locked -p openblade-domain --features fan-curve --target ${{ matrix.target }} @selection
+            $fanCurveOutput = cargo test --locked -p openblade-domain --features fan-curve,cooling-pad --target ${{ matrix.target }} @selection
             $fanCurveExit = $LASTEXITCODE
             $PSNativeCommandUseErrorActionPreference = $true
             $fanCurveOutput
@@ -315,7 +316,7 @@ jobs:
               throw "No $selection tests ran in the domain fan-curve build."
             }
           }
-          foreach ($features in @('fan-curve', 'fan-curve,profile-set', 'fan-curve,thermal-convergence,profile-set')) {
+          foreach ($features in @('fan-curve', 'cooling-pad', 'fan-curve,profile-set', 'fan-curve,thermal-convergence,profile-set')) {
             cargo clippy --locked -p openblade-domain --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
 

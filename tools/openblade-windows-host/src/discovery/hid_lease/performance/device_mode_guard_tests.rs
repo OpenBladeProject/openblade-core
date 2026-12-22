@@ -23,6 +23,9 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
     // Service's power read.
     ("rust/crates/openblade-protocol/src/adapter_power.rs", 1),
     ("rust/crates/openblade-protocol/src/battery.rs", 4),
+    // The accessory cooling pad's codec, all of it behind `cooling-pad`,
+    // through one builder. It is another USB device's report set.
+    ("rust/crates/openblade-protocol/src/cooling_pad.rs", 1),
     (
         "rust/crates/openblade-protocol/src/custom_performance.rs",
         2,

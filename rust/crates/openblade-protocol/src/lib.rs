@@ -5,6 +5,8 @@
 
 pub mod adapter_power;
 pub mod battery;
+#[cfg(any(test, feature = "cooling-pad"))]
+pub mod cooling_pad;
 pub mod custom_performance;
 pub mod device_mode;
 pub mod fan;
