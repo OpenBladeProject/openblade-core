@@ -121,6 +121,7 @@ public static class PawnIoRuntimeAdmission
 
     private static PawnIoInstallation InspectLegacy(nint service, string driver, CancellationToken cancellationToken)
     {
+        RequireLegacyDriverFile(driver);
         FileVersionInfo info = FileVersionInfo.GetVersionInfo(driver);
         Version version = new(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
         TraceObservation("VerifyLegacySignature", $"DriverPath={driver}; FileVersion={version}");
@@ -136,6 +137,12 @@ public static class PawnIoRuntimeAdmission
         bool started = status.CurrentState == 4;
         TraceObservation("AdmittedLegacy", $"FileVersion={version}; ServiceState={status.CurrentState}; Started={started}; ContentIdentity={identity}");
         return new(version, started, identity);
+    }
+
+    internal static void RequireLegacyDriverFile(string driver)
+    {
+        if (!File.Exists(driver))
+        { throw new InvalidDataException($"The PawnIO service is registered, but its driver file is missing: {driver}. Uninstall or reinstall PawnIO, then run setup again."); }
     }
 
     internal static void VerifyLegacyBinding(string[] instances, DeviceNodeLocator locate, CancellationToken cancellationToken)

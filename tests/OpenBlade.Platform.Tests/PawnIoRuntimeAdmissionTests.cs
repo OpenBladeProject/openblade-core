@@ -385,6 +385,15 @@ public sealed class PawnIoRuntimeAdmissionTests
     }
 
     [Fact]
+    public void MissingLegacyDriverFileExplainsTheRepair()
+    {
+        string missing = Path.Combine(Path.GetTempPath(), Guid.NewGuid().ToString("N"), "PawnIO.sys");
+        string message = Assert.Throws<InvalidDataException>(() => PawnIoRuntimeAdmission.RequireLegacyDriverFile(missing)).Message;
+        Assert.Contains("driver file is missing", message);
+        Assert.Contains(missing, message);
+    }
+
+    [Fact]
     public void LegacyServiceIgnoresDisconnectedDevicesButRejectsALiveOrUnknownDevice()
     {
         uint status = 0x0D;

@@ -48,8 +48,10 @@ status. Runtime requires the trusted driver to be running and the actual signed
 module/API operation to succeed. OpenBlade uninstall preserves shared PawnIO.
 
 PawnIO setups before 2.1.0 used another layout: an auto-start kernel service
-bound to `C:\Program Files\PawnIO\PawnIO.sys`, with no `Root\PawnIO` device or
-DriverStore package ([issue #1089](https://github.com/OpenBladeProject/openblade-core/issues/1089)).
+bound to `C:\Program Files\PawnIO\PawnIO.sys`
+([issue #1089](https://github.com/OpenBladeProject/openblade-core/issues/1089)).
+Upstream's 2.0.0 driver creates its own device, without a `Root\PawnIO` device or
+DriverStore package. The issue's log stops before either would be checked.
 That exact layout is also reused. It has no package catalog, so setup and the
 helper require a Microsoft hardware-compatibility signature embedded in the
 driver, as its primary or a nested signature, and refuse a live PnP device

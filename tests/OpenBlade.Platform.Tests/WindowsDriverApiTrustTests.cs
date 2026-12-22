@@ -48,8 +48,12 @@ public sealed class WindowsDriverApiTrustTests
 
         Assert.Equal(WindowsDriverApiTrust.VerifyAuthenticodeFile(systemFile, microsoft),
             WindowsDriverApiTrust.VerifyEmbeddedSignature(systemFile, microsoft));
-        Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.VerifyEmbeddedSignature(
+        var rejected = Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.VerifyEmbeddedSignature(
             systemFile, [WindowsDriverApiTrust.MicrosoftHardwareCompatibilityPublisher]));
+        // An index past the last signature must report none. If Windows ignored the
+        // requested index, every query would repeat the primary signature's success.
+        Assert.Contains("0x00000000", rejected.Message);
+        Assert.Contains("0x800B0100", rejected.Message);
 
         using var unsigned = new TemporaryFile("not a signed driver"u8.ToArray(), ".sys");
         Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.VerifyEmbeddedSignature(unsigned.Path, microsoft));
