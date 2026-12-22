@@ -45,14 +45,15 @@ adapters and battery power. Profiles switch automatically even when the window i
 ## Supported laptops
 
 OpenBlade runs on **Windows 11 x64, version 24H2 or later**. It supports select
-Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
+Blade 14, 15, 16, 17, 18, Pro 17 and Stealth 13 models. Available controls vary by model.
 
 <details>
-<summary><strong>See all 25 supported models by year</strong></summary>
+<summary><strong>See all 39 supported models by year</strong></summary>
 
 | Laptop | Model number |
 | --- | --- |
 | Razer Blade 16 (2026) | `RZ09-0581` |
+| Razer Blade 18 (2026) | `RZ09-0582` |
 | Razer Blade 16 (2025) | `RZ09-0528` |
 | Razer Blade 18 (2025) | `RZ09-0529` |
 | Razer Blade 14 (2025) | `RZ09-0530` |
@@ -62,6 +63,7 @@ Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
 | Razer Blade 16 (2023) | `RZ09-0483` |
 | Razer Blade 14 (2023) | `RZ09-0482` |
 | Razer Blade 18 (2023) | `RZ09-0484` |
+| Razer Blade 15 (2023) | `RZ09-0485` |
 | Razer Blade 14 (2022) | `RZ09-0427` |
 | Razer Blade 15 (2022) | `RZ09-0421` |
 | Razer Blade 17 (2022) | `RZ09-0423` |
@@ -69,14 +71,26 @@ Blade 14, 15, 16, 17, 18 and Pro 17 models. Available controls vary by model.
 | Razer Blade 17 (Mid 2021) | `RZ09-0406` |
 | Razer Blade 15 Advanced (Mid 2021) | `RZ09-0409` |
 | Razer Blade 15 Base (Early 2021) | `RZ09-0369` |
+| Razer Blade 15 Base (Mid 2021) | `RZ09-0410` |
+| Razer Blade 15 Advanced (Early 2021) | `RZ09-0367` |
+| Razer Blade Pro 17 (Early 2021) | `RZ09-0368` |
 | Razer Blade 15 Base (Early 2020) | `RZ09-0328` |
 | Razer Blade 15 Advanced (Early 2020) | `RZ09-0330` |
 | Razer Blade 15 Base (Late 2020) | `RZ09-0351` |
+| Razer Blade Pro 17 (Early 2020) | `RZ09-0329` |
+| Razer Blade Stealth 13 (Early 2020) | `RZ09-03102` |
+| Razer Blade Stealth 13 (Late 2020) | `RZ09-0327` |
 | Razer Blade 15 Advanced (Mid 2019) | `RZ09-0301` |
 | Razer Blade 15 Advanced (Late 2019) | `RZ09-0313` |
 | Razer Blade 15 Base (2019) | `RZ09-0300` |
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17 (Late 2019) | `RZ09-0314` |
+| Razer Blade 15 Advanced (Early 2019) | `RZ09-0288` |
+| Razer Blade 15 Studio Edition (Late 2019) | `RZ09-03135` |
+| Razer Blade Stealth 13 (Early 2019) | `RZ09-0281` |
+| Razer Blade Stealth 13 (Late 2019) | `RZ09-0310` |
+| Razer Blade 15 Advanced (2018, black or Mercury White) | `RZ09-0238` |
+| Razer Blade 15 Base (2018) | `RZ09-0270` |
 
 See [features and testing by model](docs/experimental-blade-support.md).
 

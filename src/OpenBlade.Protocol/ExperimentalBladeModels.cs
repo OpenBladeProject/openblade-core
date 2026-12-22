@@ -42,10 +42,11 @@ internal static class ExperimentalBladeModels
         {
             IReadOnlyList<string> sources = thermal.EvidenceSources;
             return [
-                new(!thermal.SupportsCustom ? "ThermalPresetsOnlyBalancedGamingCreator"
+                new(!thermal.SupportsCustom ? thermal.SupportsCreator
+                        ? "ThermalPresetsOnlyBalancedGamingCreator" : "ThermalPresetsOnlyBalancedGaming"
                     : thermal.SupportsCpuBoost ? "PerformanceAndCustomCpu0To3Gpu0To2" : "PerformanceAndCustomLevels0To2",
                     "SynapseSourceBackedWithoutPhysicalValidation", sources),
-                // Products 581 and 587 select the same Wattage device class; its
+                // Products 581, 587 and 589 select the same Wattage device class; its
                 // GPU "wattage" selector forwards the bounded 0D/07 levels unchanged.
                 .. (thermal.SupportsGpuWattageSelector
                     ? new ExperimentalFeatureEvidence[] { new("CustomGpuWattageLevels0To2",
@@ -57,8 +58,8 @@ internal static class ExperimentalBladeModels
                         "SynapseSourceBackedWithoutPhysicalValidation", sources) }
                     : []),
                 // RZ09-0370's review adds pinned OpenRazer and OpenRGB and
-                // RZ09-0313's adds pinned OpenRazer; RZ09-0409's and RZ09-0406's
-                // rest on their exact Synapse 630 and 633 sources alone.
+                // RZ09-0313's adds pinned OpenRazer. The others, except RZ09-0582's,
+                // rest on their exact Synapse sources alone.
                 .. (thermal.KeyboardEffects is { } effects
                     ? new ExperimentalFeatureEvidence[] { new("KeyboardBuiltInEffectsWithoutEffectReadback",
                         effects.UpstreamCorroborated ? "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation"
@@ -301,17 +302,20 @@ internal static class ExperimentalBladeModels
     }
 
     // The mw main sets isNvidiaOverclockUISupported (711 at byte 175107, 709 at
-    // byte 169200); the UI chunk (711 892, 709 2915) carries the offset envelope.
+    // byte 169200, 737 at byte 65200); the UI chunk (711 892, 709 2915, 737 7934)
+    // carries the offset envelope.
     private static IEnumerable<ExperimentalFeatureEvidence> GpuClockOffsetEvidenceFor(ExperimentalBladeModel model) =>
         !ExperimentalBladePort.SupportsExperimentalGpuClockOffsets(model) ? [] :
         [new("GpuClockOffsets", "SynapseSourceBackedNvmlWithoutPhysicalValidation",
             model.ThermalPolicy is { } thermal
-                ? [thermal.Pin("mw/main"), thermal.Pin("ui/static/js/892"), thermal.Pin("ui/static/js/main")]
+                ? [thermal.Pin("mw/main"), thermal.Pin(model.ProductId == 0x02E1 ? "ui/static/js/7934" : "ui/static/js/892"),
+                    thermal.Pin("ui/static/js/main")]
                 : ["https://apps.razer.com/synapse/products/709/mw/main.bb0dd1873a58a987c63a.js;SHA256=CC8E0EFD2B37F1ED5AF6C8CC8C3AB1327B9502927DC05F20EE7465486AB006F1",
                     "https://apps.razer.com/synapse/products/709/ui/static/js/2915.4e513855.chunk.js;SHA256=6D6106090CDC8D26F527F0265C07DBB4035EC57FBD0BDC41F0EDB1A205ADCEB2",
                     "https://apps.razer.com/synapse/products/709/ui/static/js/main.fd91712e.js;SHA256=338D8F51C9A1179D3B2436F77FD44B3D393C3CC987D0EC73928E1F636BF3A9B7"])];
 
-    // Exact product 694, 695, 696, 709 and 711 command and middleware pins; see
+    // Exact product 694, 695, 696, 709, 711 and 737 command and middleware pins; see
+    // evidence/source-reviewed-blades/2026-12-22-rz09-0582.json,
     // evidence/source-reviewed-blades/2026-12-22-temporary-full-charge-rz09-0508-0509-0510.json
     // and evidence/source-reviewed-blades/2026-11-19-temporary-full-charge-rz09-0529-0530.json.
     private static IEnumerable<ExperimentalFeatureEvidence> TemporaryFullChargeEvidenceFor(ExperimentalBladeModel model) =>
@@ -321,7 +325,7 @@ internal static class ExperimentalBladeModels
                 "https://apps.razer.com/synapse/products/709/mw/rzDevice25.d532642d8de7a9cfcf5d.js;SHA256=9109826D790FEB8597BBFC115231066CA66E2C480ED9769BB85F3F91188AAD0A",
                 "https://apps.razer.com/synapse/products/709/mw/6737.d34a3f9a638030f35c6a.js;SHA256=4758FB7E2D8296564FB9CE971F6DCE3D580ED5407EEF07A69E1C362A04FF28C0",
                 "https://apps.razer.com/synapse/products/709/mw/main.bb0dd1873a58a987c63a.js;SHA256=CC8E0EFD2B37F1ED5AF6C8CC8C3AB1327B9502927DC05F20EE7465486AB006F1"])],
-            { ProductId: 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7, ThermalPolicy: { } thermal } => [new("TemporaryFullCharge", "SynapseSourceBackedWithoutPhysicalValidation",
+            { ProductId: 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7 or 0x02E1, ThermalPolicy: { } thermal } => [new("TemporaryFullCharge", "SynapseSourceBackedWithoutPhysicalValidation",
                 [thermal.Pin("mw/rzDevice25"), thermal.Pin("mw/6737"), thermal.Pin("mw/main")])],
             _ => [],
         };
@@ -439,9 +443,9 @@ internal static class ExperimentalBladeModels
             new ExpectedHostIdentity("Razer", model.ProductName, model.ModelNumber,
                 Array.Empty<string>(), FirmwareAdmissionScope.ModelScoped));
 
-    // Windows product names that Razer also gave to laptops without a row here,
-    // such as 1532:0233 and 1532:020F ("Blade") or 1532:0205 ("Blade Stealth").
-    // The name identifies no model until its exact USB product is present.
+    // Windows product names that Razer gave to several laptops. Some have rows here;
+    // others, such as 1532:020F and 1532:0224 ("Blade") or 1532:0205 ("Blade Stealth"),
+    // do not. The name identifies no model until its exact USB product is present.
     internal static IReadOnlySet<string> NamesSharedByOtherLaptops { get; } =
         new HashSet<string>(StringComparer.Ordinal) { "Blade", "Blade Stealth" };
 

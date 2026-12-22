@@ -90,13 +90,18 @@ public sealed class ExperimentalEvidenceCatalogTests
                 }
                 else if (feature.Feature == "GpuClockOffsets")
                 {
-                    Assert.Contains(model.ProductId, new ushort[] { 0x02C5, 0x02C7 });
+                    Assert.Contains(model.ProductId, new ushort[] { 0x02C5, 0x02C7, 0x02E1 });
                     Assert.Equal("SynapseSourceBackedNvmlWithoutPhysicalValidation", feature.Basis);
                     Assert.Equal("Pending", snapshot.PhysicalValidation);
                     // The mw main sets isNvidiaOverclockUISupported; the UI chunk
                     // carries the offset envelope. Further pinned files may follow.
-                    string product = $"https://apps.razer.com/synapse/products/{(model.ProductId == 0x02C7 ? 711 : 709)}/";
-                    string envelopeChunk = model.ProductId == 0x02C7 ? "892.12b29c32.chunk.js" : "2915.4e513855.chunk.js";
+                    string product = $"https://apps.razer.com/synapse/products/{model.ProductId}/";
+                    string envelopeChunk = model.ProductId switch
+                    {
+                        0x02C7 => "892.12b29c32.chunk.js",
+                        0x02E1 => "7934.25938d65.chunk.js",
+                        _ => "2915.4e513855.chunk.js",
+                    };
                     Assert.Single(feature.Sources, source => source.StartsWith($"{product}mw/main.", StringComparison.Ordinal));
                     Assert.Single(feature.Sources, source => source.StartsWith(
                         $"{product}ui/static/js/{envelopeChunk};", StringComparison.Ordinal));
@@ -145,7 +150,7 @@ public sealed class ExperimentalEvidenceCatalogTests
                     Assert.Equal("evidence/source-reviewed-blades/2026-11-13-rz09-0529-keyboard-frames.json", feature.Sources[1]);
                 }
                 else if (feature.Feature is "CpuPowerLimit" or "IntelCpuPowerLimits" or "FirmwareGamingGpuOverclock"
-                    or "LocalDimmingClearOnMiniLedPanels" or "LocalDimmingFollowsWindowsHdr")
+                    or "LocalDimmingClearOnMiniLedPanels" or "LocalDimmingFollowsWindowsHdr" or "BatterySaverPreset")
                 {
                     Assert.StartsWith("SynapseSource", feature.Basis);
                     Assert.Equal(ExperimentalBladePort.ObservedFeaturesReview, feature.Sources[^1]);
@@ -199,24 +204,38 @@ public sealed class ExperimentalEvidenceCatalogTests
                     // No such model has a keyboard MCU image; each effect review is
                     // its own local record plus that exact product's Synapse sources.
                     // RZ09-0370's review adds pinned OpenRazer and OpenRGB;
-                    // RZ09-0313's adds pinned OpenRazer.
-                    (string basis, string record, string synapseProduct) = model.ProductId switch
+                    // RZ09-0313's and RZ09-0582's add pinned OpenRazer.
+                    (bool upstream, string record) = model.ProductId switch
                     {
-                        0x0270 => ("SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
-                            "evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", "624"),
-                        0x0276 => ("SynapseSourceBackedWithoutPhysicalValidation",
-                            "evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", "630"),
-                        0x0279 => ("SynapseSourceBackedWithoutPhysicalValidation",
-                            "evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", "633"),
-                        0x024B => ("SynapseAndUpstreamSourceBackedWithoutPhysicalValidation",
-                            "evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json", "587"),
+                        0x0270 => (true, "2026-12-03-rz09-0370"),
+                        0x0276 => (false, "2026-12-02-rz09-0409"),
+                        0x0279 => (false, "2026-12-05-rz09-0406"),
+                        0x024B => (true, "2026-12-17-rz09-0313"),
+                        0x0233 => (false, "2026-12-22-rz09-0238-0233"),
+                        0x0239 => (false, "2026-12-22-rz09-0281"),
+                        0x023A => (false, "2026-12-22-rz09-0288"),
+                        0x023B => (false, "2026-12-22-rz09-0270"),
+                        0x0240 => (false, "2026-12-22-rz09-0238-0240"),
+                        0x024A => (false, "2026-12-22-rz09-0310-024a"),
+                        0x024D => (false, "2026-12-22-rz09-0313-024d"),
+                        0x0252 => (false, "2026-12-22-rz09-0310-0252"),
+                        0x0256 => (false, "2026-12-22-rz09-0329"),
+                        0x0259 => (false, "2026-12-22-rz09-0327"),
+                        0x026D => (false, "2026-12-22-rz09-0367"),
+                        0x026E => (false, "2026-12-22-rz09-0368"),
+                        0x027A => (false, "2026-12-22-rz09-0410"),
+                        0x029E => (false, "2026-12-22-rz09-0485"),
+                        0x02E1 => (true, "2026-12-22-rz09-0582"),
                         _ => throw new Xunit.Sdk.XunitException($"Unexpected intent-only effect model {model.ModelNumber}."),
                     };
+                    string basis = upstream ? "SynapseAndUpstreamSourceBackedWithoutPhysicalValidation"
+                        : "SynapseSourceBackedWithoutPhysicalValidation";
+                    record = $"evidence/source-reviewed-blades/{record}-keyboard-effects.json";
                     Assert.Equal(basis, feature.Basis);
                     Assert.Equal(record, feature.Sources[0]);
                     Assert.All(feature.Sources.Skip(1), source =>
                     {
-                        Assert.StartsWith($"https://apps.razer.com/synapse/products/{synapseProduct}/", source);
+                        Assert.StartsWith($"https://apps.razer.com/synapse/products/{model.ProductId}/", source);
                         Assert.Matches(@";SHA256=[0-9A-F]{64}$", source);
                     });
                     Assert.Equal("Pending", snapshot.PhysicalValidation);

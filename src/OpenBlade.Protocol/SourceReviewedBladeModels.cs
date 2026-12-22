@@ -15,8 +15,11 @@ internal enum SourceReviewedLighting
 /// <summary>An admitted preset. Without a reviewed manual range its fans stay Automatic.</summary>
 internal sealed record SourceReviewedPreset(PerformancePreset Preset, FanSpeedRange? ManualFans);
 
-/// <summary>Built-in keyboard effects through the 03/0A setter, which has no effect getter.</summary>
-internal sealed record SourceReviewedKeyboardEffects(string Review, bool UpstreamCorroborated);
+/// <summary>
+/// Built-in keyboard effects through the 03/0A setter, which has no effect getter. Every row
+/// offers Off, Static, Breathing and Spectrum; <c>Wave</c> only where its product lists it.
+/// </summary>
+internal sealed record SourceReviewedKeyboardEffects(string Review, bool UpstreamCorroborated, bool Wave);
 
 /// <summary>A Synapse feature that only an unreviewed native vendor DLL writes.</summary>
 internal sealed record ObservedVendorFeature(string Feature, string Basis, ImmutableArray<string> Sources);
@@ -64,6 +67,8 @@ internal static class SourceReviewedBladeModels
     internal const string AmdCpuPowerLimit = "CpuPowerLimit";
     internal const string IntelCpuPowerLimits = "IntelCpuPowerLimits";
     internal const string FirmwareGamingGpuOverclock = "FirmwareGamingGpuOverclock";
+    internal const string BatterySaverPreset = "BatterySaverPreset";
+    internal const string ObservedBatteryPreset = "SynapseSourceObservedOnlyNoReviewedBatteryExit";
     internal const string ObservedVendorWrite = "SynapseSourceObservedOnlyNativeVendorWrite";
 
     // Pins are source provenance, not installed firmware admission. Their paths are
@@ -131,7 +136,7 @@ internal static class SourceReviewedBladeModels
         Row("RZ09-0370", "Blade 14 - RZ09-0370", 0x0270,
             presets: [Fans(Balanced, 3300, 5400), AutomaticFans(Custom)],
             batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
-            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", UpstreamCorroborated: true),
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", UpstreamCorroborated: true, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
                 "mw/6737.6b47e5cb8059a1bdacfb.js;SHA256=C36EFB8BD1F15DC65F8C235895EFA5F20A59D71D45BC6D22BF92D88C9C8D79F7",
@@ -211,7 +216,7 @@ internal static class SourceReviewedBladeModels
         Row("RZ09-0313", "Blade 15 Advanced Model - Late 2019", 0x024B,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
             batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
-            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json", UpstreamCorroborated: true),
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json", UpstreamCorroborated: true, Wave: true),
             gpuWattageSelector: true, hostGamingMode: true, observed: [],
             pins: [
                 "mw/main.44e05d7f0ebbdb40eb9a.js;SHA256=2E5B0655443D22022A1A5C846FF4B0FA0E8A8F3013B62E8B6F0CB95431D91070",
@@ -242,7 +247,7 @@ internal static class SourceReviewedBladeModels
         Row("RZ09-0409", "Blade 15 Advanced Model (Mid 2021) - RZ09-0409", 0x0276,
             presets: [Fans(Balanced, 3400, 5200), AutomaticFans(Custom)],
             batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
-            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", UpstreamCorroborated: false),
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
                 "mw/main.6098ef0f83a9cd1c24a9.js;SHA256=57D83A4D3928BE973205AF873268D65662A1833452165EA8199F816D27BAB51B",
@@ -259,7 +264,7 @@ internal static class SourceReviewedBladeModels
         Row("RZ09-0406", "Blade 17 (Mid 2021) - RZ09-0406", 0x0279,
             presets: [Fans(Balanced, 2300, 4300), AutomaticFans(Custom)],
             batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
-            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", UpstreamCorroborated: false),
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
                 "mw/main.e2f29f1598d49b9bac9f.js;SHA256=D944932507690059898A27D31E2AC2F10343CC7794A9E665125D5C438115B694",
@@ -347,6 +352,244 @@ internal static class SourceReviewedBladeModels
                 "ui/static/js/main.6ce6c0b6.js;SHA256=B4BEB1A616F01AE0F9DD29741B6AE6A66ED794CD2E109C92E57D9BBF232FDF1F",
                 "mw/rzDevice25LedMatrix.e2382008c1993f0aa740.js;SHA256=A679866CD21F4F47E645C495F5026C3083A2E163E98F64898FC869C2EC995EAF",
                 "mw/rzDevice25LedMatrixBlade.a4db46356fdb831037e2.js;SHA256=B43A923BCF590E180CBF7E1F8143CD9F3E4F96FE1045E690E924D3CE7D13EB9C"]),
+        // Synapse product 589 (024D). Its number starts with RZ09-0313, which is another laptop.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0313-024d.json.
+        Row("RZ09-03135", "Blade 15 Studio Edition - Late 2019", 0x024D,
+            presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0313-024d-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: true, hostGamingMode: true, observed: [],
+            pins: [
+                "mw/main.30dcecbbaa19a9ab1dd9.js;SHA256=4EEC2A9EFB256EE4A0130C2EA9903DF0FF51210FCB2E3CFF2FFBBDB6A3F52137",
+                "mw/6737.ac322f4982296e47aa97.js;SHA256=CF8D8DA0684F32C9208E9AEBD9A5B610AA51DA95FC5E18721DDFE2778AE6C534",
+                "mw/rzDevice25.2f4c2229099165213748.js;SHA256=BFB282580D94B4CFF50B2EF443866BC3D3DDF0DC3C87DFE24BDB876532B129D8",
+                "mw/rzDevice25LedMatrixBlade.ac6a301d2a93e9d45062.js;SHA256=AB6FC9D365469E1F85E7F3BEF052E98B9FFB0887F7301D93A0B80440A08D7596",
+                "mw/rzDevice25LedMatrixBladeWattage.98a2429460bdc13baed2.js;SHA256=9220223748C2036290A281CD3DA986AC6F4CABB71212B81F862A3693052CC416",
+                "ui/static/js/main.a3fcff28.js;SHA256=B21B6E8298642B1B905CE20BC53211343098158755223DF53291068560668086",
+                "mw/rzDevice25LedMatrix.c9e9eb7b012d7aee48c6.js;SHA256=3C4C7ADFC1452159D750861A11492385F5C5B80C63BA6AF72C039E35C4E531B2"]),
+        // Synapse product 598 (0256).
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0329.json.
+        Row("RZ09-0329", "Blade Pro 17 (Early 2020) - RZ09-0329", 0x0256,
+            presets: [Fans(Balanced, 2300, 4300), AutomaticFans(Custom)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0329-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [],
+            pins: [
+                "mw/main.d8f95cef75fd6288058a.js;SHA256=0A4DA521E8076B8ECE8B42E99D02A97BC6A2F1E47160185FCE9F91AC9F63DE14",
+                "mw/6737.6a021b45692ed1a3759c.js;SHA256=7C52E9C79AFFE30193C8FFDFBEAB46086AA0264ECC4741D8DB35E27298B8F339",
+                "mw/rzDevice25.2eca3f873a9ba3ab187e.js;SHA256=2716D33DC086D32C9BC2B51311823A04FD362A60D4CDF8EE2E99721EAECE36B4",
+                "mw/rzDevice25LedMatrixBlade.a8dabaddd1f246a1dc7d.js;SHA256=1BE3E8B36F02D4106B592A89B62F42EE7649435ADDD0C98CF7593869757057C2",
+                "mw/rzDevice25LedMatrixBladeWattage.c29148e97406afbd8573.js;SHA256=D6AAD74025E9CBE995D0C2B3FDFF291FA62F429F5095D4BBF131B45185FB54CA",
+                "ui/static/js/main.bdbaccaa.js;SHA256=706B2794219CCB47FD8B2209DBF1091D910D36AB1D040FFDA80B19C7050A82F4",
+                "mw/rzDevice25LedMatrix.ebaa5bde2ef79443538b.js;SHA256=1ACABC4DEF324C03BDAC785AB2A11816830E6D493729764DD1292103CA53BB9B"]),
+        // Synapse product 622 (026E). Its own page offers CPU level 3.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0368.json.
+        Row("RZ09-0368", "Blade Pro 17 (Early 2021) - RZ09-0368", 0x026E,
+            presets: [Fans(Balanced, 2300, 4300), AutomaticFans(Custom)],
+            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0368-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [],
+            pins: [
+                "mw/main.619d8cb8a613ec152d0f.js;SHA256=FB74465411778BDF97CDFC55160F83CA75BCB2B6FB436A3A256D275996E5285A",
+                "mw/6737.5651831bf82aeb7fe96e.js;SHA256=245D4043C100EEF64150F4C2893AF497F5DED5D502FC4908B3581DB18ACE3BD7",
+                "mw/rzDevice25.4a0cc0f4101d96c4ddad.js;SHA256=232CB416E7C9FD40E496B3AECD83E8B87C81E95E3BEF56FE501C8ABB8EB51C53",
+                "mw/rzDevice25LedMatrixBlade.63e6a3f7c21a9ef60bc5.js;SHA256=70CAF69B5582079A276B1081C4B90138BDE4456E6A97BC9E91C09B154F54247E",
+                "mw/rzDevice25LedMatrixBladeWattage.5120994f538ba49b9e3f.js;SHA256=5E4D40969AAA9A29A5B089C067D4E325AE52DA549FA30AEE0DC539F92B6EB019",
+                "ui/static/js/main.02b887a8.js;SHA256=9E91AE6797DA9D112D302415D72741A64AE02FE8BA50172CA6810D658C8D1A88",
+                "mw/rzDevice25LedMatrix.c32323a35e72b3805d43.js;SHA256=DAEFFA9D8D41A599213C805EA5A50420E9E1ADE7C50C25CA7AF069FEA189B713"]),
+        // Synapse product 621 (026D). Its own page offers CPU level 3. The BIOS name
+        // field cuts the Windows name at 47 characters.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0367.json.
+        Row("RZ09-0367", "Blade 15 Advanced Model (Early 2021) - RZ09-036", 0x026D,
+            presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
+            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0367-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [],
+            pins: [
+                "mw/main.6d37c4cd7b3d03b70ccc.js;SHA256=26FAB82770498D70F90A687EE1180C4C9F36C9ECAB84FC5E8F1760D23F372CCA",
+                "mw/6737.6eaec2982e011c8275b0.js;SHA256=E9BB15C7CC106B00A29E2B6B2C7C7C5B14AA3AC34C249DF880EF3D78E2E3FE81",
+                "mw/rzDevice25.606c8b814078cbc58a0d.js;SHA256=46BB274D92DFE87BA4289FE8B709B150D17B793E9E5EB1F4A5143952DFA435AE",
+                "mw/rzDevice25LedMatrixBlade.3b6e470976d8f61c0c27.js;SHA256=BE6286F13680752F226CFBC2DDA2A7EF84DADBA603130D757F34C7AD1CD4630D",
+                "mw/rzDevice25LedMatrixBladeWattage.f44a44fbb3a4a490130a.js;SHA256=D6C10DEFA455FDEACDDB47EA2B8C584A9FE002856255FCEAB83091FDE3C6CD8C",
+                "ui/static/js/main.51c2c213.js;SHA256=66FFA58D4A289FD2C18A5CE598757FC4CBE69200E55EB8D1B8EFD8D259650E09",
+                "mw/rzDevice25LedMatrix.6b7acc8f0840579c2872.js;SHA256=07325EB933694295AF681BE9A9747F8809A2DD36905C00F0FA178A91F961D759",
+                "mw/3159.fb0bd1540ca4a5ff240a.js;SHA256=4E8BA251BE1EE68AF940C8210575E18E1943988F9548ADD2430AA8D4E7AFEE76",
+                "mw/3689.882d42e3aeceb8cbdeed.js;SHA256=6D463EF9FF5E09AB78113744BF3F9908684A2866ED9FB356F548898792DBA8E0"]),
+        // Synapse product 634 (027A). Its effect list has no Wave.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0410.json.
+        Row("RZ09-0410", "Blade 15 Base Model (Mid 2021) - RZ09-0410", 0x027A,
+            presets: [Fans(Balanced, 4200, 5400), Fans(Gaming, 4800, 5400), Fans(Creator, 4800, 5400)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0410-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
+            pins: [
+                "mw/main.2bedd828341858a41b68.js;SHA256=7B67A14C811A37183815677F62F91BCCC8799696BAD217567D6A5F297788CFF2",
+                "mw/6737.60d2c8e0bc5876eb646d.js;SHA256=89878F7580358A3B14314BC982922C37F06E094E782DF3AACAFA90B759D0F74F",
+                "mw/rzDevice25.af39a0ba2c0d04864021.js;SHA256=63B7C54954312AEAFA84E6DBAA891A8D0A3763868D7723076A5B91D1F44112C2",
+                "mw/rzDevice25LedMatrixBlade.16d0364174bc5a8dc758.js;SHA256=3582D0C525D595911412D2AAAFD833F31E1A38BD2D7609A83E5C9206F2643C17",
+                "ui/static/js/main.2b542406.js;SHA256=B1C0F877D2E9184F7D3A6E6C72242242B818F98A1AFF2BB12FB918BA92828507",
+                "mw/rzDevice25LedMatrix.8ce408f832ae47af6458.js;SHA256=05A9D6D6721BEB4728BAE4DA318563CDC33244FD1F247D1834102A23BC6BA2E7"]),
+        // Synapse product 670 (029E). Synapse allows Maximum Fans only with CPU Boost and
+        // GPU High. The shared path has no such check, so the row leaves Maximum Fans out.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0485.json.
+        Row("RZ09-0485", "Blade 15 - RZ09-0485", 0x029E,
+            presets: [Fans(Balanced, 3400, 5200), Fans(Silent, 3400, 5200), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
+            batteryProtection: true, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0485-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [],
+            pins: [
+                "mw/main.c149a5fa238f9c261366.js;SHA256=20BA9D89D7162DA93D94CE5E045D3EB47FA9CD19D9B3D23BB06F234C687A99C0",
+                "mw/6737.f2a06cfc2e5de8e0406d.js;SHA256=B3FC03270628BDD8ECF1CABD26750B5BBEEE93756675BFFCF9EC8F57D26C95E9",
+                "mw/rzDevice25.8ace62110aa66f6cfb67.js;SHA256=62204D2B04FE2B3E58B074DF9E5197729EA8F071ACC718F6CEB1046A4D9490AB",
+                "mw/rzDevice25LedMatrixBlade.87c6e96d5459d86ccb39.js;SHA256=D218708DFE4F5BB649A262C04B7B582186406A9A8466CEE1202651D0EAB09EB6",
+                "ui/static/js/main.cec3b0a0.js;SHA256=DA5BDC9B229C9D30F58C470DD4F043ABC2A17277C8254196F4DE71F53B356A74",
+                "mw/rzDevice25LedMatrix.5787282559941084f6fd.js;SHA256=BE5670AF258B21B7C8A9676831D79885345D017CE98CE89EF5341A660F8253E3"]),
+        // Synapse product 570 (023A).
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0288.json.
+        Row("RZ09-0288", "Blade", 0x023A,
+            presets: [Fans(Balanced, 3700, 5300), Fans(Gaming, 4000, 5300), Fans(Creator, 4000, 5300)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0288-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
+            pins: [
+                "mw/main.571f8a68c20c3b6f2250.js;SHA256=4B06F1B70903FAD732D290F8FD676AB787D5552F49B01A1B8C2E7C835452E0DE",
+                "mw/6737.d5ebfc426308f239bca4.js;SHA256=97EB9226997983AA257FC60903E969F63B244B3456BEFA9E169D4C2324176BBB",
+                "mw/rzDevice25.e7f66a40f46ba7c309a0.js;SHA256=19820C6B8B69AF7CF1150F3797976E8AC3E1636FEF980E30753764A595966469",
+                "mw/rzDevice25LedMatrixBlade.d0a9c1bb1d70558d7fcb.js;SHA256=2C22B621F1B6E6070934DCFF07E52C1F46A8BD2DEEC9A3765479D81AC2229C83",
+                "mw/rzDevice25LedMatrix.37b56c1269240e3049d8.js;SHA256=7CEC4D1D3424090453044116148D1DF8B6B7101BC10E4F87A76E10B616CDF24D",
+                "ui/static/js/main.bfd421f4.js;SHA256=9A38A666599D7B270D114732F291656A3657C596F609DC1F1601F957F8DFAE78"]),
+        // Synapse product 571 (023B). One lighting zone and no Wave.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0270.json.
+        Row("RZ09-0270", "Blade", 0x023B,
+            presets: [Fans(Balanced, 3700, 5300), Fans(Gaming, 4000, 5300)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0270-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
+            pins: [
+                "mw/main.aa680b33252e97be9ed0.js;SHA256=8B2669EDDA4D9C3C84F6885071D8353094C12C59F4BA2C269A53C7A12E67A567",
+                "mw/6737.976e8ced3d5267b5a8ac.js;SHA256=2627E2FE51A66B0A019165D5C106DF2215CC35C62E9F754B45E95A51805D6E6C",
+                "mw/rzDevice25.cd55ef3975c900b12c6e.js;SHA256=62F29B303305AF62F98751BB761B3496C1DC9CC3C8E710FADD85F81928F45A43",
+                "mw/rzDevice25LedMatrixBladeWattage.05aaac6a9680269f2369.js;SHA256=1FD9A5EB4F17CD6393B49E36CB917E45E1DCD546BDC57F12844C716EAC9BF943",
+                "mw/rzDevice25LedMatrix.6d16112708760e6ea090.js;SHA256=265DD85EC16FD1DC97A8E388FB21E60AE406B32269DE38E9ED6295CB8A942255",
+                "mw/rzDevice25LedMatrixBlade.1e612bea0045bfa56615.js;SHA256=72B524A14F8CFFAEA0813FA5AB8E6209C8F07E7CC222F011E932657F52F88095",
+                "ui/static/js/main.60b959ce.js;SHA256=B500B8831D4A2E8883374F6C34F915D6D8A090260AEF263EC28657E3DB5B6B0D"]),
+        // Synapse products 563 (0233) and 576 (0240) share the number RZ09-0238. Synapse
+        // declares 3500-5700 and 4500-5700 RPM, but EC 1.03 stops manual targets at 5000 and
+        // raises them to 4000 (selector 0) or 4500 (selector 1) on some boards. The link from
+        // raw mode to EC selector is not proven, so both rows use the narrower ranges.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0238-0233.json.
+        Row("RZ09-0238", "Blade", 0x0233,
+            presets: [Fans(Balanced, 4000, 5000), Fans(Gaming, 4500, 5000)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0238-0233-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
+            pins: [
+                "mw/main.6c17e2157d6e568227cb.js;SHA256=4B67201A53F99A933E077B9DEF9AC6AF5EE6CC7DAB46F3E26CBC9C5B0BC8153D",
+                "mw/6737.599bb87353ac625d1ca4.js;SHA256=057FF3CC34122348499A6EBE3CC50F161883A56B8734C0A1BC4E2F0CACB060F8",
+                "mw/rzDevice25.dd8879a691271495297b.js;SHA256=955B52197821FA6276021422D17707A1C348E8183225BDD75C4E9870A115397A",
+                "mw/rzDevice25LedMatrixBladeWattage.d688d8ee51acbaf04b30.js;SHA256=DA17A5690E8EBF11BDE9199B114D9927B71C6F9719BBAEF548D06764BD96157D",
+                "mw/rzDevice25LedMatrix.1f71d4fdc9990ac528d6.js;SHA256=BEDF605D5BF5A393C0B40881F2539C7F36EC69FD06616E229531BAC61A0CF9F0",
+                "mw/rzDevice25LedMatrixBlade.6d0104c11c15c0f721f4.js;SHA256=DD92DBC899FF0A9E5347AAF82CEDD93316C01D429653DF3F1A63B0ABBA40E21A",
+                "ui/static/js/main.b9417f9f.js;SHA256=9FEBC6234E3981668F3F528D8EAE1EED5D77EB97265A5132E5237B7512D4BE3A"]),
+        // The Mercury White version. Synapse hides its logo control.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0238-0240.json.
+        Row("RZ09-0238", "Blade", 0x0240,
+            presets: [Fans(Balanced, 4000, 5000), Fans(Gaming, 4500, 5000)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0238-0240-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
+            pins: [
+                "mw/main.ddccf1c3f57d5df07fe0.js;SHA256=8EB356157279C60CE9E9A072D9503232863ED996B6356374A1D2E28C20F19B41",
+                "mw/6737.87935c1318ecfc0bd94f.js;SHA256=B62AC4E4B4F6D8FC4E232204124E81080DE9BE0861DAF8897D8CBD4201C4E061",
+                "mw/rzDevice25.78545fb8a52c311c0bcb.js;SHA256=AF09E1337DD87545B759F670872DF5906E498AE71C340A35BFCB99E35D57FDB7",
+                "mw/rzDevice25LedMatrixBladeWattage.9dd86c81ef88532df417.js;SHA256=99E70BD333BA57B3876B73977A6F83B7B26D1A2CFF0F09FEE759E4285FCA0DE9",
+                "mw/rzDevice25LedMatrix.3d07eee9b1448ebad088.js;SHA256=34BB2AF846D6468D44A03F94B20EDEE595C535E5C9A16621FC2B59F1D62CC282",
+                "mw/rzDevice25LedMatrixBlade.474f22bf117a6483a2bc.js;SHA256=1C52ED2187CF700C753C9B3EC3BD67E7C12604AA875800F076D58FF18F845439",
+                "ui/static/js/main.8f150d2d.js;SHA256=68B4610F4621B56FD44AB0289BAEFA21568B67AC3098A47E78902B5F78E139F2"]),
+        // Synapse product 569 (0239). Synapse calls raw mode 1 "Creator" here. OpenBlade's
+        // Creator is raw mode 2, so the row uses the raw 1 preset, Gaming.
+        // Battery Saver (raw 3) stays out of the Stealth rows: OpenBlade could enter it on
+        // battery but not leave it.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0281.json.
+        Row("RZ09-0281", "Blade Stealth", 0x0239,
+            presets: [Fans(Balanced, 2200, 5300), Fans(Gaming, 2200, 5300)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0281-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
+            pins: [
+                "mw/main.5004282c3189439ff4af.js;SHA256=DBB1861F2171BEE6647404B2F244C11F6FE8DB31C5E5A26385DBCB0670009F0B",
+                "mw/6737.f9665d55072e9fe17dc4.js;SHA256=7411D5E4A7CB9FA5C622D1FA5817719489C03F18B5E2CFC50BC8E5930DED743E",
+                "mw/rzDevice25.6599aa953a3cca939ca6.js;SHA256=AD1B37D5A85DCDF3A07F364BE426B5AE5127D6C0079ABE9989C4079BB1460D17",
+                "mw/rzDevice25LedMatrix.558aa1db8bbb7b2ed4ae.js;SHA256=33ED85DA2ACFA9212E5F1B9EA251F47F1E40FB509C374209F8E4F685B199BBA2",
+                "mw/rzDevice25LedMatrixBlade.99d6f8e613a60e3300ad.js;SHA256=8CA03BF71EECA4D39BA30ACB380185B3C6C398400A1F10C5A8F9020B303EFC25",
+                "ui/static/js/main.a75d5ee4.js;SHA256=D70277CE3D307A37177E3D3DB52D5BA6567E43F754AFC439A76104EFB1D6C2FF"]),
+        // Synapse product 586 (024A).
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0310-024a.json.
+        Row("RZ09-0310", "Razer Blade Stealth 13 Late 2019", 0x024A,
+            presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0310-024a-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/2592"])],
+            pins: [
+                "mw/main.30e350ef66c3ff698ff8.js;SHA256=5D56EF0E943B4B971A349FA231BF7783801E3A288C081916B9DE42B1342DC38C",
+                "mw/2592.605cc8eafaedc88c8ae1.js;SHA256=40D16BB7006F88CB897B4743EC353DCE5CF1A90EECEE4C3D8F3EBF335DCAD331",
+                "mw/rzDevice25.91d957d6befe0588b356.js;SHA256=40D2C1D61B09334AD66FC80C5F59D2BC4B5449FB455B338AA683211C47B0D84F",
+                "mw/rzDevice25LedMatrix.17c85f8e0863bff8ea19.js;SHA256=9765F738BD4895205D2A78FA0C8BFC6F909ED0AA7E2EEA0389D25B041C8263BD",
+                "mw/rzDevice25LedMatrixBlade.a44d52899cb2cec79e3d.js;SHA256=3AF8FC3067D527816F5640D2B2553A5BE7D4407AC0AA1839D0A2B52F559A89AF",
+                "mw/rzDevice25LedMatrixBladeWattage.bbffd5c6a694773e3b59.js;SHA256=1AAA87769217D9BE58FA6F11CBC09066F9E702404C599E66BBAA6B5508ECE5B8",
+                "ui/static/js/main.3923fc82.js;SHA256=368081EA9CEFE43A48D28A551244A999F2E27D0438E5D2D430A13D27163BDE65"]),
+        // Synapse product 594 (0252). Its number starts with RZ09-0310, which is another laptop.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0310-0252.json.
+        Row("RZ09-03102", "Blade Stealth 13 (Early 2020) - RZ09-0310", 0x0252,
+            presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0310-0252-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
+            pins: [
+                "mw/main.cd8f226c513dc421bee3.js;SHA256=3A5C00C3E8738B8E2CD39117C2D8A1694480B50A07CB5F73202F27FFD65235B0",
+                "mw/6737.f320dffd35bf6cfdf490.js;SHA256=D0ECB95C809AE9546107BDD7D907F1C2E728099A05B2BA45E3540C565A7BC6DD",
+                "mw/rzDevice25.6d3744d4ae8bc91fb66d.js;SHA256=F20ADA167808CA4192D27AFE2E5C786D537F92BDE98059AE81730FF5F34E79E3",
+                "mw/rzDevice25LedMatrix.4ed4a5ee5c3c63c070d3.js;SHA256=6F981FB7BCEB261D8F158F656C091427305128FEA1D9A9A811B992C3D9DD3BB0",
+                "mw/rzDevice25LedMatrixBlade.22418a92b61ee5e5cbe9.js;SHA256=3EEC2B4725BAA9BA996DE2D0C9616B28F6B29110A70E38A4E13C4CC8AC74A555",
+                "ui/static/js/main.d4c64eef.js;SHA256=DFFD8FC9AF2AD9C3D10F12FCC08936740A8C78215B42D0258CA8FECD1338FDDB"]),
+        // Synapse product 601 (0259). Synapse declares up to 5600 RPM; the row stops at the
+        // shared 5500 RPM limit.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0327.json.
+        Row("RZ09-0327", "Blade Stealth 13 (Late 2020) - RZ09-0327", 0x0259,
+            presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
+            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0327-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
+            gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
+                new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
+            pins: [
+                "mw/main.356e79d1301faa7dbf8d.js;SHA256=EE1FE1460BB473BC832418C632F7DB22B5BAB47390EE02EF1E81C08E71229B81",
+                "mw/6737.a1be95b8adda7b640abe.js;SHA256=D5B3402CD9115BEDB2309A224BE4FFD45E9A0ED6D1E5632BC0F7C38E7F6BE0AC",
+                "mw/rzDevice25.76a9619b03622d936dd5.js;SHA256=596B3E967B5023AAB7A1BCC46A5034C488863C43E01997BB3E76E981F8751269",
+                "mw/rzDevice25LedMatrix.c7eb3801cd0f36758701.js;SHA256=1B9B17E63011C12C82CBE5B117C9F1F560F37A57BECE75CF7B7D654B529C7620",
+                "mw/rzDevice25LedMatrixBlade.b69eec50729ba4a239fc.js;SHA256=8D82F2FA5EA9A3140626E124B51E5760DE6FE7906B02310419D74300469877B7",
+                "ui/static/js/main.2c4cd0fb.js;SHA256=054978D71C748526D3B1DB9859BA1072342A3A5206407DE6A6278A85E46C6A29"]),
+        // Synapse product 737 (02E1). The page also shows Custom level 3 for the CPU and GPU;
+        // the row admits levels 0-2, as on RZ09-0529.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0582.json.
+        Row("RZ09-0582", "Blade 18 - RZ09-0582", 0x02E1,
+            presets: [Fans(Balanced, 3400, 5200), Fans(Silent, 3400, 3800), Fans(Turbo, 3300, 5400), Fans(MaximumPower, 3300, 5400),
+                Fans(Custom, 4000, 5300), Fans(BatteryBalanced, 3400, 5200), AutomaticFans(BatterySaver)],
+            batteryProtection: true, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0582-keyboard-effects.json", UpstreamCorroborated: true, Wave: true),
+            gpuWattageSelector: false, hostGamingMode: false, observed: [new(IntelCpuPowerLimits, ObservedVendorWrite, ["mw/main", "ui/static/js/7934"])],
+            pins: [
+                "mw/6737.fd73d47a440529775da0.js;SHA256=4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68",
+                "mw/main.f1fb6a3ef6248bea1114.js;SHA256=3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C",
+                "mw/rzDevice25.9aa2eada1e54a4c94cc6.js;SHA256=C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99",
+                "ui/static/js/7934.25938d65.chunk.js;SHA256=39443A44A291CE5C1C8D4FFDC93817BE22C67116F0A80A70032F1A15A0408B68",
+                "ui/static/js/main.1516f62d.js;SHA256=D3AF8FF79B7BF33516201FAA211FD89A2805B540EE7AC171CF0C6A51E05885FC",
+                "mw/rzDevice25LedMatrix.65b985f3be480a3502d4.js;SHA256=D8575B29AD2E443791C5610618D59B15684A0E4DAD0EB409CC886871E0C69C4C",
+                "mw/rzDevice25LedMatrixBlade.746eebe7488d4aac04f5.js;SHA256=AEDE59A1182642F12BEFAB5D43F257C0186C91E3DFCD41DAA299FE6D30E30E6F",
+                "mw/rzDevice25LedMatrixBlade2.b4c051296e29f34f1193.js;SHA256=C4E4D528CF40F898F6C58526A2C1424283AC3391945C321AD02A620D09E6EDE6",
+                "mw/rzDevice25LedMatrixBladeWattage.18e04bc15c35336fcb7a.js;SHA256=6DC56F9AF3539FB7320946AC051A030E67FA6714EA5BC1FB87B396E926F52E2F"]),
     ];
 
     private static SourceReviewedPreset Fans(PerformancePreset preset, int minimumRpm, int maximumRpm) =>

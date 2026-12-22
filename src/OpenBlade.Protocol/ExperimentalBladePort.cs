@@ -280,8 +280,8 @@ internal sealed partial class ExperimentalBladePort(
                 ? DeviceFeatureAccess.ObservedOnly : null,
             GpuModeAccess = DisplayModeProtocol.Find(model.ProductId) is not null
                 ? DeviceFeatureAccess.ReadOnly : null,
-            // Series 11 Synapse couples the 0x08 bit to Windows HDR, so it stays observed only.
-            LocalDimming = model.ProductId == 0x02C5
+            // Synapse couples the 0x08 bit to Windows HDR on these two, so it stays observed only.
+            LocalDimming = model.ProductId is 0x02C5 or 0x02E1
                 ? new LocalDimmingCapabilities(DeviceFeatureAccess.ObservedOnly, SupportsClear: false)
                 : null,
             CpuVoltageOptimizer = model.ProductId is 0x02B6 or 0x029D or 0x02C5
@@ -299,13 +299,13 @@ internal sealed partial class ExperimentalBladePort(
                 : null,
         };
 
-    // Synapse sets isNvidiaOverclockUISupported for products 709 (RZ09-0530) and 711
-    // (RZ09-0529). Their pinned UI chunks (709 2915, 711 892) bound core -1000..400
+    // Synapse sets isNvidiaOverclockUISupported for products 709 (RZ09-0530), 711
+    // (RZ09-0529) and 737 (RZ09-0582). Their pinned UI chunks (709 2915, 711 892, 737 7934) bound core -1000..400
     // and memory -1000..3000 in 1 MHz steps, the same policy envelope as the
     // validated backends. The write goes through the NVIDIA API, never HID, so the
     // driver-reported range remains an independent per-write gate.
     internal static bool SupportsExperimentalGpuClockOffsets(ExperimentalBladeModel model) =>
-        model.ProductId is 0x02C7 or 0x02C5;
+        model.ProductId is 0x02C7 or 0x02C5 or 0x02E1;
 
     internal static GpuOverclockCapabilities CreateGpuOverclockCapabilities() =>
         new(new DeviceNumericRange(-1000, 400, 1),
@@ -486,8 +486,11 @@ internal sealed partial class ExperimentalBladePort(
             5 when model.ThermalPolicy?.SupportsSilent != false => PerformancePreset.Silent,
             1 when model.ThermalPolicy?.SupportsTurbo == true => PerformancePreset.Turbo,
             2 when model.ThermalPolicy?.SupportsMaximumPower == true || model.ProductId == 0x02C5 => PerformancePreset.MaximumPower,
-            3 when model.ThermalPolicy?.SupportsBatterySaver == true => PerformancePreset.BatterySaver,
-            6 when model.ThermalPolicy?.SupportsBalancedDc == true => PerformancePreset.BatteryBalanced,
+            // Synapse uses raw 3 for low power on every product, and its cleanUpDevice
+            // leaves raw 6 behind when it exits on battery, even where the product lists
+            // neither. Read them without offering them, so an AC preset can leave them.
+            3 when model.ThermalPolicy is not null => PerformancePreset.BatterySaver,
+            6 when model.ThermalPolicy is not null => PerformancePreset.BatteryBalanced,
             3 when model.ProductId == 0x02C5 => PerformancePreset.BatterySaver,
             6 when model.ProductId == 0x02C5 => PerformancePreset.BatteryBalanced,
             // Products 671/669 map battery Balanced to raw 6 (AC Balanced is 0).

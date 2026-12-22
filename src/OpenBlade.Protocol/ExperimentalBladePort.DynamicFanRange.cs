@@ -7,7 +7,7 @@ internal sealed partial class ExperimentalBladePort
     internal static bool UsesDynamicExperimentalFanRange(ExperimentalBladeModel model) =>
         model.ThermalPolicy?.Presets.Any(item => item.ManualFans is not null) ?? model.ProductId is 0x0255 or 0x02C5;
 
-    private static bool SupportsDynamicBatteryFixedFans(ExperimentalBladeModel model) => model.ProductId is 0x02C7 or 0x02C5;
+    private static bool SupportsDynamicBatteryFixedFans(ExperimentalBladeModel model) => model.ProductId is 0x02C7 or 0x02C5 or 0x02E1;
 
     internal static DeviceCapabilities WithConfirmedExperimentalFanRange(
         DeviceCapabilities capabilities, ExperimentalBladeModel selectedModel,

@@ -70,20 +70,23 @@ internal sealed partial class ExperimentalBladePort
         return result;
     }
 
-    // Raw 6 (DC Balanced) can remain after a battery HyperBoost exit until a typed
-    // AC set. Synapse enters Custom from any mode with the same per-fan mode-4
-    // writes and, off battery, then sets the CPU/GPU levels; it neither reads nor
-    // leaves the current mode first (product 671 mw-6737 bytes 1,398,696 and
-    // 1,398,993; 669 bytes 1,558,801 and 1,559,098; 695 bytes 1,893,039 and
-    // 1,893,371). The earlier AC-preset list had no firmware reason to exclude
-    // raw 6. Admit it only off battery and only on these three mode-7 models;
-    // every other Custom precondition (fan baseline, Maximum Fans flags, stored
-    // levels, readback) still applies. The scope is the models whose HyperBoost
-    // battery exit leaves raw 6; other Battery Balanced models keep the refusal
-    // until their own Custom entry is reviewed.
-    private bool AdmitsCustomFromDcBalanced(PerformancePreset? baseline) =>
-        baseline == PerformancePreset.BatteryBalanced
-        && model.ProductId is 0x029F or 0x029D or 0x02B7
+    // A battery mode (raw 3 or 6) can still be active when the charger returns.
+    // Synapse enters Custom from any mode with the same per-fan mode-4 writes and,
+    // off battery, then sets the CPU/GPU levels; it neither reads nor leaves the
+    // current mode first. CustomEntryReview lists each product's own file and offset.
+    // Admit it only off battery; every other Custom precondition (fan baseline,
+    // Maximum Fans flags, stored levels, readback) still applies. RZ09-0313 (024B)
+    // keeps the refusal until its own file is reviewed for this.
+    internal const string CustomEntryReview =
+        "evidence/source-reviewed-blades/2026-12-22-custom-entry-from-battery-modes.json";
+
+    internal static bool SupportsCustomFromBatteryMode(ExperimentalBladeModel model) =>
+        model.ProductId is 0x029F or 0x029D or 0x02C5
+        || model.ThermalPolicy?.SupportsCustom == true && model.ProductId != 0x024B;
+
+    private bool AdmitsCustomFromBatteryMode(PerformancePreset? baseline) =>
+        baseline is PerformancePreset.BatteryBalanced or PerformancePreset.BatterySaver
+        && SupportsCustomFromBatteryMode(model)
         && ExternalPowerPresent();
 
     public async Task SetCustomPerformanceAsync(CustomPerformanceSettings value, CancellationToken cancellationToken)
@@ -112,7 +115,7 @@ internal sealed partial class ExperimentalBladePort
                     or PerformancePreset.Performance or PerformancePreset.Custom
                     or PerformancePreset.Turbo or PerformancePreset.MaximumPower
                     or PerformancePreset.Gaming or PerformancePreset.Creator)
-                    && !AdmitsCustomFromDcBalanced(baseline.Performance))
+                    && !AdmitsCustomFromBatteryMode(baseline.Performance))
             {
                 throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
                     GetExperimentalFanRangesByPerformancePreset(model).Count > 0 && baseline.Fans != FanMode.Automatic
