@@ -107,6 +107,33 @@ async fn a_temporary_fixed_override_ends_at_the_unplug_through_the_battery_prese
     rig.stop().await;
 }
 
+/// Manual fans set outside OpenBlade, under manual fans the battery profile
+/// saves: the unplug takes them over with their targets and leaves the
+/// preset, as managed's latent performance intent has no power condition,
+/// while an explicit preset is applied, as managed defers one on external
+/// power alone.
+#[tokio::test]
+async fn only_a_reconciliation_leaves_the_preset_under_foreign_manual_fans() {
+    for explicit in [false, true] {
+        let rig = plugged_in(FIXED).await;
+        moved(&rig, 0, 1);
+        observe(&rig, 1).await;
+        let from = sent(&rig);
+        unplug(&rig);
+        if explicit {
+            let reply = rig.set(4, value(4, 1)).await;
+            assert_eq!(reply["result"]["status"], 1, "{reply}");
+            assert_eq!(setters(&rig, from), pair(6, 0));
+            assert_eq!(device(&rig), ([6; 2], [0; 2]));
+        } else {
+            tick(&rig).await;
+            assert_eq!(setters(&rig, from), target(37));
+            assert_eq!(device(&rig), ([0; 2], [1; 2]));
+        }
+        rig.stop().await;
+    }
+}
+
 /// The low-power gate writes nothing to manual fans on battery, as managed
 /// leaves ordinary manual fans to firmware's own sleep handling; Stop after
 /// the resume still owns them, under the Service's cleanup admission.

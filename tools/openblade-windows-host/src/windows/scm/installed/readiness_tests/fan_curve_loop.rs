@@ -319,6 +319,50 @@ async fn battery_hands_the_curve_fans_back_and_external_power_reenters_the_curve
     rig.stop().await;
 }
 
+/// A curve waiting on battery is no manual fan intent there: a return to
+/// Automatic over manual fans set outside OpenBlade keeps their selector and
+/// carries no preset, as managed's `previousManual` reads the resolved state.
+#[tokio::test]
+async fn a_waiting_curve_carries_no_preset_into_a_return_on_battery() {
+    let (rig, _script) = entered().await;
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(device(&rig), ([3; 2], [0; 2]));
+    moved(&rig, 6, 1);
+    observe(&rig, 2).await;
+    let mut automatic = curve();
+    automatic["mode"] = json!(0);
+    let reply = rig.request(fan_override(102, Some(0), automatic)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device(&rig), ([6; 2], [0; 2]));
+    rig.stop().await;
+}
+
+/// A curve kept until the power source changes is over at the unplug: the
+/// first status on battery no longer reports it, before any reading retires
+/// it.
+#[tokio::test]
+async fn a_temporary_curve_is_not_reported_as_waiting_on_battery() {
+    let (rig, _script) = entered().await;
+    let mut request = fan_override(103, Some(2), curve());
+    request["value"]["lifetime"] = json!(0);
+    let reply = rig.request(request).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let status = rig.get().await;
+    assert_eq!(status["status"]["fanControlOverride"], curve(), "{status}");
+    unplug(&rig);
+    let status = rig.get().await;
+    assert_eq!(status["status"]["fanOverride"], Value::Null, "{status}");
+    assert_eq!(
+        status["status"]["fanControlOverride"],
+        Value::Null,
+        "{status}"
+    );
+    tick(&rig).await;
+    assert_eq!(device(&rig), ([3; 2], [0; 2]));
+    rig.stop().await;
+}
+
 /// The low-power gate stops the loop before any sample; Stop closes it, and
 /// the drain hands the owned curve fans back with the saved intent kept.
 #[tokio::test]

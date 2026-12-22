@@ -152,26 +152,42 @@ async fn an_automatic_request_over_foreign_manual_fans_keeps_the_battery_selecto
 /// setter, and the reply names the owner's own preset.
 #[tokio::test]
 async fn an_automatic_battery_reading_releases_the_owner_without_a_setter() {
-    let r = battery_rig(BATTERY_BALANCED, 0).await;
-    let out = r.request(fan_request(317, Some(1), 3700)).await;
-    assert_eq!(out["result"]["status"], 1, "{out}");
-    {
-        let mut state = r.port.state.lock().unwrap();
-        state.selectors = [BATTERY_SAVER; 2];
-        state.fans = [0; 2];
+    for (selector, name, preset, saved) in [
+        (BATTERY_BALANCED, "Battery Balanced", BATTERY_SAVER, None),
+        (BATTERY_SAVER, "Battery Saver", BATTERY_BALANCED, Some(4)),
+    ] {
+        let r = battery_rig(selector, 0).await;
+        if let Some(preset) = saved {
+            let out = r.set(213, value(preset, 1)).await;
+            assert_eq!(out["result"]["status"], 1, "{out}");
+            r.port.state.lock().unwrap().selectors = [selector; 2];
+        }
+        let before = writes(&r);
+        let out = r.request(fan_request(317, Some(1), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        {
+            let mut state = r.port.state.lock().unwrap();
+            state.selectors = [preset; 2];
+            state.fans = [0; 2];
+        }
+        let out = r.request(fan_request(318, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        let message = out["result"]["message"].as_str().unwrap();
+        let returned = if preset == BATTERY_SAVER {
+            "Battery Saver"
+        } else {
+            "Battery Balanced"
+        };
+        assert!(
+            message.contains(&format!(
+                "OpenBlade's earlier fan change under {name} was released without a fan setter: firmware already reports Automatic fans under {returned}."
+            )),
+            "{message}"
+        );
+        assert_eq!(writes(&r), before + 4);
+        assert_eq!(*progress(&r, 317).last().unwrap(), 51);
+        r.stop().await;
     }
-    let out = r.request(fan_request(318, Some(0), 3700)).await;
-    assert_eq!(out["result"]["status"], 1, "{out}");
-    let message = out["result"]["message"].as_str().unwrap();
-    assert!(
-        message.contains(
-            "OpenBlade's earlier fan change under Battery Balanced was released without a fan setter: firmware already reports Automatic fans under Battery Saver."
-        ),
-        "{message}"
-    );
-    assert_eq!(writes(&r), 4);
-    assert_eq!(*progress(&r, 317).last().unwrap(), 51);
-    r.stop().await;
 }
 
 /// Managed enters no manual fans on battery under an ordinary selector other
@@ -288,6 +304,31 @@ async fn a_source_change_before_a_setter_stops_the_battery_recipe() {
                     assert_eq!(writes(&r), setter - 1, "{case}");
                 }
             }
+        }
+    }
+}
+
+/// The adapter's class alone is enough, with Windows on battery throughout:
+/// a recipe selected for one side never sends a setter on the other, even
+/// where both sides save the same fans and hold the same selector.
+#[tokio::test]
+async fn a_class_change_windows_does_not_see_stops_the_recipe_either_way() {
+    for (from, to) in [(ON_BATTERY, FULL), (FULL, ON_BATTERY)] {
+        for setter in 1..=4 {
+            let case = format!("{from} to {to} before setter {setter}");
+            let r = battery_rig(BALANCED, 0).await;
+            {
+                let mut state = r.port.state.lock().unwrap();
+                state.windows_on_battery = Some(Some(true));
+                state.actual = from;
+                state.change_power = Some((state.power_reads + 1 + setter, to));
+            }
+            let out = r.request(fan_request(319, Some(1), 3700)).await;
+            assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+            assert_eq!(writes(&r), setter - 1, "{case}");
+            assert_eq!(r.storage.pending(), setter > 1, "{case}");
+            r.origin.stop();
+            assert_eq!(r.source.lock().await.drain().await.is_err(), setter > 1);
         }
     }
 }

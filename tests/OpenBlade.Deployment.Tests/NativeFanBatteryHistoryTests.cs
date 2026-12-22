@@ -89,9 +89,9 @@ public sealed class NativeFanBatteryHistoryTests
     {
         var rows = new JsonArray();
         void Add(string name, JsonObject fan) => rows.Add(new JsonObject { ["name"] = name, ["fan"] = fan });
-        JsonObject Custom(int source)
+        JsonObject Custom(int selector, int source)
         {
-            var fan = Fan(0, entry: false, 4, source);
+            var fan = Fan(0, entry: false, selector, source);
             fan["custom"] = new JsonArray(1, 1);
             fan["ids"] = NativeFanCurveHistoryTests.Pairs(5, 6);
             return fan;
@@ -100,7 +100,8 @@ public sealed class NativeFanBatteryHistoryTests
         Add("return to Performance on battery", Fan(0, entry: false, 2, 1));
         Add("return to Silent on battery", Fan(0, entry: false, 5, 1));
         Add("targets under Silent on battery", Fan(1, entry: false, 5, 1));
-        Add("return to Custom on battery", Custom(1));
+        Add("return to Custom on battery", Custom(4, 1));
+        Add("return to Battery Saver with Custom levels on battery", Custom(3, 1));
         Add("targets under an unknown selector on battery", Fan(1, entry: false, 1, 1));
         Add("entry under HyperBoost on battery", Fan(1, entry: true, 7, 1));
         Add("curve entry on battery", Curve(entry: true, 3, 1));
