@@ -19,6 +19,23 @@ internal static class WindowsRegistryReader
             ? (byte[])value.Clone()
             : null;
 
+    /// <summary>
+    /// Reads a machine value, or null when the key or value does not exist. Unlike
+    /// the presentation reads above, an unreadable value throws.
+    /// </summary>
+    internal static string? ReadLocalMachineString(
+        string registryPath,
+        string valueName)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(registryPath);
+        ArgumentException.ThrowIfNullOrWhiteSpace(valueName);
+
+        using RegistryKey? key = Registry.LocalMachine.OpenSubKey(
+            registryPath,
+            writable: false);
+        return key?.GetValue(valueName) as string;
+    }
+
     private static object? ReadCurrentUserValue(
         string registryPath,
         string valueName)

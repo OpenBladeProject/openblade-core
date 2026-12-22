@@ -111,7 +111,7 @@ fn guarded_over(files: MemoryFiles) -> Guarded {
 }
 
 fn mode(n: u8, mode: i32) -> Value {
-    json!({"operation": "setFanStopMode", "version": 92, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "mode": mode})
+    json!({"operation": "setFanStopMode", "version": 93, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "mode": mode})
 }
 
 impl Guarded {
@@ -194,7 +194,7 @@ impl Guarded {
     /// ObserveState with no live readings as readiness creates it: whether
     /// it read the device.
     async fn observes(&self) -> bool {
-        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":92,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
+        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":93,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
         let mut source = self.rig.source.lock().await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let observation =
@@ -1319,6 +1319,54 @@ async fn a_stop_delegates_the_hardware_until_the_owner_s_release() {
     guarded.rig.stop().await;
 }
 
+/// A client that leaves cancels neither a Stop nor an Auto (managed runs a
+/// request on the server's token): the owner still confirms the stopped fans
+/// and the hardware stays delegated, and the Auto still ends in the release.
+#[tokio::test]
+async fn a_disconnected_stop_or_auto_runs_on_to_the_owner_s_answer() {
+    let guarded = guarded();
+    fresh_observe(&guarded.rig).await;
+    let payload = serde_json::to_vec(&mode(1, 1)).unwrap();
+    let served = super::disconnect::serve_disconnected(
+        &guarded.rig,
+        payload,
+        async {
+            while guarded.starts() == 0 {
+                tokio::task::yield_now().await;
+            }
+        },
+        || guarded.client.stopped(power::USB_C),
+    )
+    .await;
+    assert!(!matches!(served, Err(ExchangeError::Runtime(_))));
+    assert_eq!((guarded.starts(), guarded.autos()), (1, 0));
+    let hold = guarded.hold();
+    assert!(hold.delegated() && !hold.fenced());
+    let fan_stop = guarded.fan_stop().await;
+    assert_eq!(fan_stop["state"], 2, "{fan_stop}");
+
+    let payload = serde_json::to_vec(&mode(2, 0)).unwrap();
+    let served = super::disconnect::serve_disconnected(
+        &guarded.rig,
+        payload,
+        async {
+            while guarded.autos() == 0 {
+                tokio::task::yield_now().await;
+            }
+        },
+        || guarded.client.complete(EndReason::CallerRequest),
+    )
+    .await;
+    assert!(!matches!(served, Err(ExchangeError::Runtime(_))));
+    assert_eq!((guarded.starts(), guarded.autos()), (1, 1));
+    let hold = guarded.hold();
+    assert!(!hold.blocks(), "the owner's release ends the delegation");
+    let fan_stop = guarded.fan_stop().await;
+    assert_eq!(fan_stop["state"], 3, "{fan_stop}");
+    assert_eq!(fan_stop["message"], RETURNED);
+    guarded.rig.stop().await;
+}
+
 /// A start the client did not submit releases the delegation, and nothing
 /// stays paused.
 #[tokio::test]
@@ -1875,7 +1923,7 @@ mod lighting {
 
     async fn set(rig: &Rig, n: u8, settings: &str) -> Value {
         let request = format!(
-            r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
+            r#"{{"operation":"setLightingOverride","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
         )
         .into_bytes();
         rig.request_payload("setLightingOverride", request, USER, SID)

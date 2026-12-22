@@ -470,7 +470,7 @@ async fn a_profile_save_restores_the_lighting_it_released() {
     }
     let drawn = frames(&rig);
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 0, "{saved}");
     assert_eq!(suppressions(&rig).await, json!([]));
@@ -497,7 +497,7 @@ async fn a_profile_save_restore_under_a_latched_doubt_writes_nothing() {
     let before = setters(&rig);
     rig.runtime.latch_lighting_for_tests();
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     let (status, message) = reply(&saved);
     assert_eq!(status, 0, "{saved}");
@@ -599,7 +599,7 @@ const NOT_SUPPORTED: &str = "Lighting value is not supported by the verified cap
 const UNCLASSIFIED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; lighting power policy writes are blocked.";
 
 fn save_request(n: u8, profiles: &Value) -> Value {
-    json!({"operation":"updateProfiles","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
+    json!({"operation":"updateProfiles","version":93,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
 }
 
 /// The saved profiles with the display-off policy turned off at every class.
@@ -802,7 +802,7 @@ async fn a_fenced_startup_pauses_every_lighting_writer_whatever_the_doubt() {
                 "enable" => override_policy(4, true),
                 "save" => save_request(5, &without_display_policy(&rig)),
                 _ => {
-                    json!({"operation":"stepKeyboardBrightness","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
+                    json!({"operation":"stepKeyboardBrightness","version":93,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
                 }
             };
             let answered = rig.request(request).await;

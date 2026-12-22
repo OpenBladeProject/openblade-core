@@ -33,7 +33,7 @@ use super::{
     server,
     wire::{
         Direction, DriverMode, FRAME_MAX, Frame, Malformed, Nonce, Operation, Outcome, Panel,
-        Reader, Request, RowStatus, ToWorker, Usage,
+        Published, Reader, Request, RowStatus, ToWorker, Usage,
     },
 };
 
@@ -58,7 +58,13 @@ fn admitted(device: Device) -> RowStatus {
         keyboard_brightness: true,
         display_usage: true,
         panel_step: true,
+        host_row: false,
     }
+}
+
+/// `status` with no Fn reset so far.
+fn published(status: Option<RowStatus>) -> Published {
+    Published { resets: 0, status }
 }
 
 const ALL_OPERATIONS: [Operation; 9] = [
@@ -139,7 +145,7 @@ fn statuses() -> Vec<Option<RowStatus>> {
                 DriverMode::Inactive,
                 DriverMode::Active,
             ] {
-                for bits in 0..8 {
+                for bits in 0..16 {
                     all.push(Some(RowStatus {
                         device,
                         primary,
@@ -147,6 +153,7 @@ fn statuses() -> Vec<Option<RowStatus>> {
                         keyboard_brightness: bits & 1 != 0,
                         display_usage: bits & 2 != 0,
                         panel_step: bits & 4 != 0,
+                        host_row: bits & 8 != 0,
                     }));
                 }
             }
@@ -159,10 +166,12 @@ fn statuses() -> Vec<Option<RowStatus>> {
 fn every_message_round_trips_with_its_nonce() {
     let mut messages = vec![ToWorker::Hello];
     for status in statuses() {
-        messages.push(ToWorker::Status {
-            sequence: 0x0102_0304,
-            status,
-        });
+        for resets in [0, 0x0506_0708, u32::MAX] {
+            messages.push(ToWorker::Status {
+                sequence: 0x0102_0304,
+                published: Published { resets, status },
+            });
+        }
     }
     for outcome in outcomes() {
         messages.push(ToWorker::Reply {
@@ -213,11 +222,11 @@ async fn a_frame_outside_the_closed_set_is_malformed() {
         bytes[index] = value;
         bytes
     };
-    // Version (the first, before the panel step), kind, device and both
-    // operation bytes.
+    // Version (the one before the Fn resets, and a later one), kind, device
+    // and both operation bytes.
     for (index, value) in [
-        (1, 1),
-        (1, 3),
+        (1, 2),
+        (1, 4),
         (2, 0x82),
         (23, 0),
         (23, 4),
@@ -279,10 +288,19 @@ async fn a_frame_outside_the_closed_set_is_malformed() {
     );
     let status = ToWorker::Status {
         sequence: 1,
-        status: Some(admitted(Device::Rz09_0581)),
+        published: published(Some(admitted(Device::Rz09_0581))),
     }
     .encode(&NONCE);
-    for (index, value) in [(23, 4), (24, 3), (25, 3), (26, 2), (27, 2), (28, 2)] {
+    // Device, primary mode, Driver mode, and each undefined flag.
+    for (index, value) in [
+        (27, 4),
+        (28, 3),
+        (29, 3),
+        (30, 1 << 4),
+        (30, 1 << 5),
+        (30, 1 << 6),
+        (30, 1 << 7),
+    ] {
         let mut bytes = status.as_bytes().to_vec();
         bytes[index] = value;
         assert_eq!(
@@ -539,8 +557,12 @@ impl Service {
 }
 
 impl Port for Service {
-    fn status(&self) -> Option<RowStatus> {
-        self.status
+    fn published(&self) -> Published {
+        published(self.status)
+    }
+
+    async fn reset(&mut self) {
+        std::future::pending().await
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
@@ -656,7 +678,7 @@ async fn a_request_is_relayed_once_with_its_outcome() {
             (
                 ToWorker::Status {
                     sequence: 1,
-                    status: Some(admitted(Device::Rz09_0581))
+                    published: published(Some(admitted(Device::Rz09_0581)))
                 },
                 NONCE
             )
@@ -954,15 +976,19 @@ async fn a_keyboard_step_in_doubt_latches_and_a_certain_answer_does_not() {
 struct Withdrawing<'a>(&'a mut Service, bool);
 
 impl Port for Withdrawing<'_> {
-    fn status(&self) -> Option<RowStatus> {
-        if self.1 {
-            self.0.status.map(|status| RowStatus {
-                device: Device::Rz09_0528,
-                ..status
-            })
-        } else {
-            self.0.status()
-        }
+    fn published(&self) -> Published {
+        published(self.0.status.map(|status| RowStatus {
+            device: if self.1 {
+                Device::Rz09_0528
+            } else {
+                status.device
+            },
+            ..status
+        }))
+    }
+
+    async fn reset(&mut self) {
+        std::future::pending().await
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
@@ -1334,8 +1360,12 @@ impl Slow {
 }
 
 impl Port for Slow {
-    fn status(&self) -> Option<RowStatus> {
-        self.service.status()
+    fn published(&self) -> Published {
+        self.service.published()
+    }
+
+    async fn reset(&mut self) {
+        std::future::pending().await
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {
@@ -1606,7 +1636,7 @@ async fn a_request_gets_its_own_reply() {
     agent
         .push(ToWorker::Status {
             sequence: 1,
-            status: Some(admitted(Device::Rz09_0581)),
+            published: published(Some(admitted(Device::Rz09_0581))),
         })
         .await;
     agent
@@ -1640,7 +1670,7 @@ async fn a_lost_channel_mid_request_is_uncertain_and_never_replayed() {
     agent
         .push(ToWorker::Status {
             sequence: 1,
-            status: Some(admitted(Device::Rz09_0581)),
+            published: published(Some(admitted(Device::Rz09_0581))),
         })
         .await;
     let pending = request(&client, PRESS);
@@ -1712,7 +1742,7 @@ async fn a_reply_with_a_stale_nonce_or_another_number_is_uncertain() {
 async fn an_unsolicited_or_replayed_frame_ends_the_connection() {
     let status = |sequence| ToWorker::Status {
         sequence,
-        status: Some(admitted(Device::Rz09_0581)),
+        published: published(Some(admitted(Device::Rz09_0581))),
     };
     let reply = ToWorker::Reply {
         sequence: 1,
@@ -1747,7 +1777,7 @@ async fn a_status_ages_out_after_its_lease() {
     agent
         .push(ToWorker::Status {
             sequence: 1,
-            status: Some(admitted(Device::Rz09_0528)),
+            published: published(Some(admitted(Device::Rz09_0528))),
         })
         .await;
     // Let the connection take it.
@@ -1759,7 +1789,7 @@ async fn a_status_ages_out_after_its_lease() {
     agent
         .push(ToWorker::Status {
             sequence: 2,
-            status: None,
+            published: published(None),
         })
         .await;
     tokio::time::sleep(Duration::from_millis(1)).await;
@@ -1862,7 +1892,7 @@ async fn a_status_holds_its_lease_on_a_connection_months_old() {
         agent
             .push(ToWorker::Status {
                 sequence,
-                status: Some(admitted(Device::Rz09_0581)),
+                published: published(Some(admitted(Device::Rz09_0581))),
             })
             .await;
         tokio::time::sleep(Duration::from_millis(1)).await;
@@ -2240,6 +2270,241 @@ fn the_worker_accepts_only_its_supervisors_agent() {
     }
 }
 
+// ---- The Fn resets ----
+
+/// A Service whose Agent resets its Fn input: `resets` counts them, and one
+/// more happens while each request runs.
+struct Resetting {
+    status: Option<RowStatus>,
+    resets: watch::Receiver<u32>,
+    during: Option<watch::Sender<u32>>,
+}
+
+impl Port for Resetting {
+    fn published(&self) -> Published {
+        Published {
+            resets: *self.resets.borrow(),
+            status: self.status,
+        }
+    }
+
+    async fn reset(&mut self) {
+        if self.resets.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    async fn send(&mut self, _: Operation) -> Outcome {
+        if let Some(resets) = &self.during {
+            resets.send_modify(|resets| *resets += 1);
+        }
+        Outcome::Answered(APPLIED)
+    }
+
+    async fn step(&mut self, _: Direction, _: bool) -> Panel {
+        Panel::Changed(60)
+    }
+}
+
+/// The count pushed next, and whether a status came with it.
+async fn pushed(worker: &mut Worker) -> (u32, u32, bool) {
+    match worker.next().await {
+        (
+            ToWorker::Status {
+                sequence,
+                published,
+            },
+            NONCE,
+        ) => (sequence, published.resets, published.status.is_some()),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Serves `port` with no periodic push after the first, so every other
+/// status in `script` is one a reset caused.
+async fn pushing<F: Future<Output = ()>>(mut port: Resetting, script: impl FnOnce(Worker) -> F) {
+    let (agent, worker) = pair();
+    let mut endpoint = Endpoint::default();
+    let (served, ()) = tokio::join!(
+        endpoint.serve(
+            agent,
+            NONCE,
+            &mut port,
+            std::future::pending(),
+            Duration::from_secs(3600),
+            |_| {}
+        ),
+        script(worker)
+    );
+    assert_eq!(served, (End::Closed, Reset::NotOwed));
+}
+
+#[tokio::test]
+async fn a_reset_is_pushed_at_once_and_a_run_of_them_by_its_count() {
+    let (count, resets) = watch::channel(7);
+    let port = Resetting {
+        status: Some(admitted(Device::Rz09_0484)),
+        resets,
+        during: None,
+    };
+    pushing(port, async move |mut worker| {
+        worker.greeted().await;
+        // The resets before this connection are in its first status.
+        assert_eq!(pushed(&mut worker).await, (1, 7, true));
+        count.send_replace(8);
+        assert_eq!(pushed(&mut worker).await, (2, 8, true));
+        // The worker sees that some were missed, never how many it was sent.
+        count.send_replace(9);
+        count.send_replace(10);
+        assert_eq!(pushed(&mut worker).await, (3, 10, true));
+        // The count goes round.
+        count.send_replace(u32::MAX);
+        assert_eq!(pushed(&mut worker).await, (4, u32::MAX, true));
+        count.send_replace(0);
+        assert_eq!(pushed(&mut worker).await, (5, 0, true));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_reset_with_no_status_left_is_still_pushed() {
+    let (count, resets) = watch::channel(0);
+    let port = Resetting {
+        status: None,
+        resets,
+        during: None,
+    };
+    pushing(port, async move |mut worker| {
+        worker.greeted().await;
+        assert_eq!(pushed(&mut worker).await, (1, 0, false));
+        count.send_replace(1);
+        assert_eq!(pushed(&mut worker).await, (2, 1, false));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn a_reset_during_a_request_follows_its_reply_before_the_next_request() {
+    let (count, resets) = watch::channel(0);
+    let port = Resetting {
+        status: Some(admitted(Device::Rz09_0581)),
+        resets,
+        during: Some(count),
+    };
+    pushing(port, async move |mut worker| {
+        let nonce = worker.greeted().await;
+        assert_eq!(pushed(&mut worker).await, (1, 0, true));
+        // Both requests wait in the pipe before the first is answered.
+        worker.send(&nonce, 1, Device::Rz09_0581, STEP).await;
+        worker.send(&nonce, 2, Device::Rz09_0581, STEP).await;
+        for sequence in [1, 2] {
+            let (reply, _) = worker.next().await;
+            assert_eq!(
+                reply,
+                ToWorker::Reply {
+                    sequence,
+                    outcome: Outcome::Answered(APPLIED)
+                }
+            );
+            assert_eq!(pushed(&mut worker).await, (sequence + 1, sequence, true));
+        }
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_worker_keeps_the_count_of_a_status_of_none_and_after_the_lease() {
+    let (_client, shared, _task, mut agent) = connected().await;
+    assert_eq!(shared.resets(), 0);
+    for (sequence, resets, status) in [
+        (1, 3, Some(admitted(Device::Rz09_0581))),
+        (2, 4, None),
+        (3, 4, Some(admitted(Device::Rz09_0581))),
+    ] {
+        agent
+            .push(ToWorker::Status {
+                sequence,
+                published: Published { resets, status },
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(shared.resets(), resets, "{sequence}");
+        assert_eq!(shared.latest(), status, "{sequence}");
+    }
+    tokio::time::sleep(LEASE).await;
+    assert_eq!(shared.status(tokio::time::Instant::now().into_std()), None);
+    assert_eq!(shared.resets(), 4);
+}
+
+/// Each count off the wire against the count before it: a moved one releases
+/// the worker's shared Fn, also when it wrapped, was one of a run or came
+/// without a status, and a repeated one leaves the held Fn alone.
+#[tokio::test(start_paused = true)]
+async fn only_a_moved_count_releases_the_worker_s_shared_fn() {
+    use crate::session_native::keyboard_driver::row::observer::{Lease, report_key};
+    use openblade_platform_windows::reactive_input::{Event, Hid, Report};
+
+    let (_client, shared, _task, mut agent) = connected().await;
+    let device = Device::Rz09_0581;
+    let lease = Lease::new(
+        std::sync::Arc::clone(&shared),
+        device,
+        std::sync::Arc::new(Instant::now),
+    );
+    let (key, generation) = report_key(&lease);
+    let some = Some(admitted(device));
+    for (sequence, resets, status, held) in [
+        (1, 0, some, true),
+        (2, u32::MAX - 2, some, false),
+        (3, u32::MAX - 2, some, true),
+        (4, u32::MAX, some, false),
+        (5, u32::MAX, None, true),
+        (6, 0, None, false),
+        (7, 0, some, true),
+        (8, 1, some, false),
+    ] {
+        key.observe(
+            generation,
+            &Event::Hid(Hid {
+                device,
+                handle: 1,
+                report: Report::new(&[0x04, 0x0A, 0x00]),
+            }),
+        );
+        agent
+            .push(ToWorker::Status {
+                sequence,
+                published: Published { resets, status },
+            })
+            .await;
+        tokio::time::sleep(Duration::from_millis(1)).await;
+        assert_eq!(key.read(), Some(held), "{sequence}");
+    }
+}
+
+/// No reader pairs a status with the Fn from before its reset.
+#[test]
+fn a_reset_is_heard_before_its_status_is_readable() {
+    let epoch = Instant::now();
+    let shared = std::sync::Arc::new(Shared::new(epoch));
+    let heard = std::sync::Arc::new(Mutex::new(Vec::new()));
+    let (record, weak) = (
+        std::sync::Arc::clone(&heard),
+        std::sync::Arc::downgrade(&shared),
+    );
+    shared.on_reset(Box::new(move || {
+        let shared = weak.upgrade().unwrap();
+        record
+            .lock()
+            .unwrap()
+            .push((shared.resets(), shared.latest()));
+    }));
+    let status = Some(admitted(Device::Rz09_0581));
+    shared.publish(Published { resets: 1, status }, epoch + LEASE);
+    assert_eq!(*heard.lock().unwrap(), [(1, None)]);
+    assert_eq!(shared.latest(), status);
+}
+
 // ---- Panel steps and the owed release ----
 
 /// A Service whose admission becomes `then` after its first send.
@@ -2250,12 +2515,16 @@ struct Shifting<'a> {
 }
 
 impl Port for Shifting<'_> {
-    fn status(&self) -> Option<RowStatus> {
-        if self.shifted {
+    fn published(&self) -> Published {
+        published(if self.shifted {
             self.then
         } else {
-            self.service.status()
-        }
+            self.service.status
+        })
+    }
+
+    async fn reset(&mut self) {
+        std::future::pending().await
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {

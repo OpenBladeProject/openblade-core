@@ -1,11 +1,11 @@
 //! Managed `WindowsPowerModeAutomationCoordinator` and its loop over the managed
-//! v92 status fixture and a scripted supplier. No test reaches Windows; the
+//! v93 status fixture and a scripted supplier. No test reaches Windows; the
 //! retry delay runs on the paused clock.
 use super::*;
 use serde_json::{Value, json};
 use std::{cell::RefCell, collections::VecDeque, rc::Rc};
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
 
 /// Managed `WindowsPowerModeAssociations` member names by `PerformancePreset`.
 pub(super) const PRESETS: [&str; 10] = [

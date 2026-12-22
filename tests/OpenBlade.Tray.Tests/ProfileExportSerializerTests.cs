@@ -29,6 +29,22 @@ public sealed class ProfileExportSerializerTests
     }
 
     [Fact]
+    public void CoolingPadSettingsRoundTripInTheCurrentExportOnly()
+    {
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
+        ProfileSet source = defaults with { Battery = defaults.Battery with { CoolingPad = pad } };
+        string json = ProfileExportSerializer.Serialize(source, "1.0.0", DateTimeOffset.UtcNow);
+        Assert.Equal(pad, ProfileExportSerializer.Deserialize(json).Battery.CoolingPad);
+        JsonNode document = JsonNode.Parse(json)!;
+        document["schemaVersion"] = 18;
+        Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
+        document["schemaVersion"] = 19;
+        document["profiles"]!["battery"]!["coolingPad"]!["fixedRpm"] = 100_000;
+        Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
+    }
+
+    [Fact]
     public void CurrentSchema_RoundTripsPartialIndependentLightingWithoutChangingEffectWrapper()
     {
         ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
@@ -38,7 +54,7 @@ public sealed class ProfileExportSerializerTests
         };
         ProfileSet source = defaults with { PluggedIn = defaults.PluggedIn with { Lighting = lighting } };
         string json = ProfileExportSerializer.Serialize(source, "1.0.0", DateTimeOffset.UtcNow);
-        Assert.Equal(18, JsonNode.Parse(json)!["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(19, JsonNode.Parse(json)!["schemaVersion"]!.GetValue<int>());
         Assert.Equal(lighting, ProfileExportSerializer.Deserialize(json).PluggedIn.Lighting);
     }
 

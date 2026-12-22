@@ -362,6 +362,12 @@ impl Runtime {
         if activation {
             self.lighting_activated();
         }
+        // Another user never inherits the last user's Dynamic Lighting
+        // observation; the same user keeps it.
+        #[cfg(feature = "service-dynamic-lighting-v1")]
+        if let Some((sid, _)) = &activated {
+            self.forget_advisory(sid);
+        }
         // The last gate boundary, for the resume window of a later power
         // change (`Pending::resume`).
         let boundary = if causes.boundary {

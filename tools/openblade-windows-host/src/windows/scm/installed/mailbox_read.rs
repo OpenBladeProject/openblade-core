@@ -1482,6 +1482,10 @@ type FenceFn = Rc<dyn Fn() -> Option<WriteFence>>;
 /// The public machine facts the runtime decides at each status (`retain_public`).
 #[cfg(feature = "service-lighting-policy-v1")]
 type PublicFn = Rc<dyn Fn(Snapshot) -> Snapshot>;
+/// The Windows Dynamic Lighting advisory for the model a status verifies
+/// (`retain_advisory`).
+#[cfg(feature = "service-dynamic-lighting-v1")]
+type AdvisoryFn = Rc<dyn Fn(Option<&str>) -> Option<openblade_domain::dynamic_lighting::Advisory>>;
 #[cfg(feature = "service-thermal-mutation-v1")]
 type MutationLane = (Worker<ReadAdmission>, PermitRef);
 
@@ -1579,6 +1583,9 @@ pub(super) struct ReadSource {
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
     public: Rc<std::cell::OnceCell<PublicFn>>,
+    // The Agent's Dynamic Lighting observation (`with_advisory`).
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    advisory: Rc<std::cell::OnceCell<AdvisoryFn>>,
     // Managed `PerformanceShortcutPreview`, published with every active
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
@@ -1686,6 +1693,11 @@ impl ReadSource {
             ..self
         }
     }
+    /// Names the laptop `model` in the firmware versions, as the capture does.
+    #[cfg(all(test, feature = "service-dynamic-lighting-v1"))]
+    pub(super) fn identify_laptop_for_tests(&self, model: &str) {
+        self.firmware.identify_for_tests(model);
+    }
     #[cfg(all(test, feature = "service-live-readings-v1"))]
     fn with_gpu_for_tests(self, factory: gpu_temperature::Factory) -> Self {
         Self {
@@ -1745,6 +1757,8 @@ impl ReadSource {
             journal_verdict: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            advisory: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
             shortcut_preview: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1976,6 +1990,12 @@ impl ReadSource {
             let firmware = self.firmware.poll(now);
             next.active = next.active.with_firmware_versions(firmware.clone());
             next.inactive = next.inactive.with_firmware_versions(firmware);
+            // The advisory is for the model those versions name.
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            {
+                next.active = self.with_advisory(next.active);
+                next.inactive = self.with_advisory(next.inactive);
+            }
         }
         if serde_json::to_vec(&next.active)? == serde_json::to_vec(&current.active)?
             && serde_json::to_vec(&next.inactive)? == serde_json::to_vec(&current.inactive)?
@@ -2000,6 +2020,8 @@ impl ReadSource {
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
+    /// - The Windows Dynamic Lighting advisory of the verified model
+    ///   (`with_advisory`).
     ///
     /// A publication that derives `writesBlocked` derives it before this
     /// step, which can only add a block.
@@ -2009,7 +2031,19 @@ impl ReadSource {
             .with_observation(self.verification.transient());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        #[cfg(feature = "service-dynamic-lighting-v1")]
+        let value = self.with_advisory(value);
         value
+    }
+    /// `value` with the advisory its verified model has now, Unknown without
+    /// one or for an unverified laptop.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    fn with_advisory(&self, value: Snapshot) -> Snapshot {
+        let advisory = self
+            .advisory
+            .get()
+            .and_then(|advisory| advisory(value.verified_model_number()));
+        value.with_dynamic_lighting_advisory(advisory)
     }
     /// Whether this source's confirmed read verifies the exact device now
     /// (`device_verification`): reads are admitted, under the device proof
@@ -2788,6 +2822,15 @@ impl ReadSource {
         assert!(
             self.public.set(public).is_ok(),
             "the public projection is installed once"
+        );
+    }
+    /// The runtime's Windows Dynamic Lighting advisory, installed once as it is
+    /// composed (`Runtime::retain_public_status`).
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    pub(super) fn retain_advisory(&self, advisory: AdvisoryFn) {
+        assert!(
+            self.advisory.set(advisory).is_ok(),
+            "the advisory is installed once"
         );
     }
     /// `value` with the public machine facts the runtime decides now. Every

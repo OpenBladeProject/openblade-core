@@ -719,7 +719,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         Assert.Equal(terminal, File.ReadAllBytes(ManagedMailboxRecovery.PathFor(files, first, "terminal")));
     }
 
-    private static void RetiredOwner(WindowsNativeEpochFiles epochs, string epoch, string installation, string service)
+    internal static void RetiredOwner(WindowsNativeEpochFiles epochs, string epoch, string installation, string service)
     {
         string previous = new('0', 64); string[] phases = ["Reserved", "Active", "Retiring", "Retired"];
         for (int i = 0; i < phases.Length; i++)

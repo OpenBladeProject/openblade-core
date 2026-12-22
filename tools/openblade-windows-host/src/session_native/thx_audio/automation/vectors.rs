@@ -22,7 +22,7 @@ use std::{
 };
 
 const VECTORS: &str = include_str!("../../../../tests/data/thx-audio-automation-vectors.json");
-const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v93.frames");
 const ID: &str = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
 pub(super) fn vectors() -> Value {
@@ -78,7 +78,7 @@ async fn step(vectors: &Value, coordinator: &Coordinator, step: &Value) {
     }
 }
 
-/// The v92 fixture status with the recorded members.
+/// The v93 fixture status with the recorded members.
 pub(super) fn snapshot(wire: &Value) -> crate::service_status::Snapshot {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
     let mut frame: Value = serde_json::from_slice(&FRAMES[4 + request + 4..]).unwrap();

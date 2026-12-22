@@ -475,7 +475,7 @@ impl Drop for Cancellation {
     }
 }
 
-/// One listener and one serialized request; no queue or spawned connection
+/// One serialized request and at most one waiting client; no spawned connection
 /// task. The claimed first instance stays held while the endpoint drains.
 #[cfg_attr(
     test,
@@ -488,14 +488,11 @@ pub(super) async fn run(
     super::verify_origin(&origin)?;
     let endpoint = Endpoint::current_user_gpu().map_err(diagnostics::listener)?;
     let _claim = endpoint.claim().map_err(diagnostics::claim)?;
+    let listener = endpoint.listener();
     run_connections(
         &mut stop,
         &mut WindowsSupplier,
-        || async {
-            let pipe = endpoint.next_listener().await?;
-            pipe.connect().await?;
-            Ok(pipe)
-        },
+        || listener.accept(),
         |pipe| endpoint.identity.authorize(pipe),
         || origin.verify(),
     )

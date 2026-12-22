@@ -2436,7 +2436,7 @@ public sealed class CapabilityPresentationTests
             XElement root = NamedElement(document, "StackPanel", layout);
             XElement[] buttons = root.Descendants().Where(element =>
                 Attribute(element, "Click") == "OnProfileSettingClick").ToArray();
-            Assert.Equal(21, buttons.Length);
+            Assert.Equal(22, buttons.Length);
             Assert.All(buttons, button =>
             {
                 Assert.Equal("Button", button.Name.LocalName);
@@ -2626,13 +2626,14 @@ public sealed class CapabilityPresentationTests
                 && Attribute(element, "ContentTemplate")
                     == "{StaticResource CompactProfileValuePresentationTemplate}")
             .ToArray();
-        Assert.Equal(63, comparisonValues.Length);
-        Assert.Equal(21, compactValues.Length);
+        Assert.Equal(66, comparisonValues.Length);
+        Assert.Equal(22, compactValues.Length);
         string[] expectedProperties =
         [
             "PowerMode",
             "WindowsPowerMode",
             "GpuTuning",
+            "CoolingPad",
             "Fans",
             "BatteryProtection",
             "LightingEffect",

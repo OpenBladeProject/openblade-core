@@ -49,7 +49,8 @@ pub(super) fn resolve(fields: DisplayAutomationFields<'_>, source: u8) -> Option
     })
 }
 
-/// The first enabled application profile with this ID.
+/// The first enabled application profile with this ID, a GUID (managed `Guid`
+/// equality), whose text is ASCII.
 fn active_profile<'a>(applications: &'a Value, id: &str) -> Option<&'a Value> {
     for profile in applications.as_array()? {
         let matches = profile

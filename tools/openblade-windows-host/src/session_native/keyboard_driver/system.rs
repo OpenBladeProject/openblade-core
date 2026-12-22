@@ -12,11 +12,14 @@ use std::{
 };
 
 use openblade_domain::function_row::Device;
-use openblade_platform_windows::snap_tap::driver::{
-    delivery::{Feed, Integrity, Message, Monitor, Sink},
-    native::{MutationGate, NativeIo},
-    protocol::Purpose,
-    transport::Transport,
+use openblade_platform_windows::{
+    key_input::desktop_receives_input,
+    snap_tap::driver::{
+        delivery::{Feed, Integrity, Message, Monitor, Sink},
+        native::{MutationGate, NativeIo},
+        protocol::Purpose,
+        transport::Transport,
+    },
 };
 use windows_sys::Win32::{
     Foundation::{HANDLE, HWND, LPARAM},
@@ -26,10 +29,8 @@ use windows_sys::Win32::{
     },
     System::{
         LibraryLoader::GetModuleHandleW,
-        StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_IO},
         Threading::{
-            GetCurrentProcess, GetCurrentThreadId, OpenProcess, OpenProcessToken,
-            PROCESS_QUERY_LIMITED_INFORMATION,
+            GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
         },
     },
     UI::{
@@ -98,28 +99,8 @@ impl Desktop for WindowsDesktop {
         unsafe { GetAsyncKeyState(key) }
     }
 
-    /// Managed `WindowsInputDesktop.ReceivesInput`: this thread's own desktop
-    /// receives the input. Fails closed.
     fn receives_input(&self) -> bool {
-        // SAFETY: this thread's desktop handle, which is not opened and so
-        // not closed.
-        let desktop = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
-        if desktop.is_null() {
-            return false;
-        }
-        let mut receiving = 0i32;
-        let mut needed = 0u32;
-        // SAFETY: a writable BOOL of the stated size.
-        (unsafe {
-            GetUserObjectInformationW(
-                desktop,
-                UOI_IO,
-                (&raw mut receiving).cast(),
-                size_of::<i32>() as u32,
-                &mut needed,
-            )
-        }) != 0
-            && receiving != 0
+        desktop_receives_input()
     }
 }
 
@@ -166,15 +147,6 @@ impl run::Machine for SupervisorMachine {
         active_console()
     }
 }
-
-/// Whether the Agent's coordinator launches this worker with the function
-/// row (`coordinator::transfer_gate`). Not yet: the worker builds its
-/// context (`row`) over the Agent's relay, but the RZ09-0484's admission
-/// and Fn source are not ported and the product switch is not made
-/// (`docs/windows-native-agent-snap-tap.md`, driver slice 7). Until then a
-/// function-row launch waits, so the row's uncertain exit never holds it in
-/// recovery.
-pub(crate) const ROW_CONTEXT: bool = false;
 
 #[cfg(not(feature = "agent-function-row-v1"))]
 mod no_row {

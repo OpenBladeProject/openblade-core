@@ -79,6 +79,99 @@ public sealed partial class MainViewModelTests
         Assert.Equal(audio, viewModel.Profiles.PluggedIn.ThxAudio);
     }
 
+    [Fact]
+    public async Task ProfilePersistence_CoolingPadSettingsAreSavedToAndRemovedFromTheActiveProfile()
+    {
+        ApplicationProfileDefinition game = PersistenceApplication("game");
+        ServiceStatusSnapshot status = PersistenceStatus(game);
+        var running = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900, AllowDemandApi = true };
+        status = status with { CoolingPad = new() { Connected = true, Active = true, Requested = running, ConfirmedTargetRpm = 900 } };
+        var client = new GatedProfileServiceClient(status);
+        client.AllowFirstSave.TrySetResult();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        await WaitUntilAsync(() => viewModel.SaveCoolingPadProfileCommand.CanExecute(null));
+        Assert.True(viewModel.ShowCoolingPadProfile);
+        Assert.False(viewModel.HasActiveCoolingPadProfile);
+        Assert.Equal("This power profile uses the settings saved on this page.", viewModel.ActiveCoolingPadProfileStatus);
+        // Read here while the status pump raises more changes.
+        var changed = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        viewModel.PropertyChanged += (_, args) => changed.Enqueue(args.PropertyName);
+
+        viewModel.SaveCoolingPadProfileCommand.Execute(null);
+        await WaitUntilAsync(() => viewModel.HasActiveCoolingPadProfile
+            && changed.Contains(nameof(MainViewModel.ActiveCoolingPadProfileStatus)));
+        Assert.Equal(running.ToProfileEntry(), viewModel.Profiles.ForPowerSource(viewModel.ActivePowerSource).CoolingPad);
+        Assert.False(viewModel.Profiles.PluggedIn.CoolingPad!.AllowDemandApi);
+        Assert.Null(viewModel.Profiles.Battery.CoolingPad);
+        Assert.Contains(nameof(MainViewModel.HasActiveCoolingPadProfile), changed);
+        Assert.Contains(nameof(MainViewModel.ActiveCoolingPadProfileStatus), changed);
+        Assert.Contains("900", viewModel.PluggedInProfilePresentation.CoolingPad.Text, StringComparison.Ordinal);
+        Assert.False(viewModel.SaveCoolingPadProfileCommand.CanExecute(null));
+        Assert.Equal("The settings shown here are saved in this power profile.", viewModel.ActiveCoolingPadProfileStatus);
+
+        // A later change on the page is running now but is not in the profile.
+        client.PublishCurrentStatus(status with
+        {
+            Revision = status.Revision + 10,
+            Profiles = viewModel.Profiles,
+            CoolingPad = status.CoolingPad with { Requested = running with { FixedRpm = 1500 } },
+        });
+        await WaitUntilAsync(() => viewModel.SaveCoolingPadProfileCommand.CanExecute(null));
+        Assert.Contains("until the profile changes", viewModel.ActiveCoolingPadProfileStatus, StringComparison.Ordinal);
+
+        // An active application's own settings must not be saved as the power profile's.
+        client.PublishCurrentStatus(status with
+        {
+            Revision = status.Revision + 20,
+            ActiveApplicationProfileId = game.Id,
+            Profiles = viewModel.Profiles with
+            {
+                ApplicationProfiles = [game with { Overrides = new() { PluggedIn = new() { CoolingPad = running.ToProfileEntry()! with { FixedRpm = 2400 } } } }],
+            },
+            CoolingPad = status.CoolingPad with { Requested = running with { FixedRpm = 2400 } },
+        });
+        await WaitUntilAsync(() => viewModel.ActiveCoolingPadProfileStatus.Contains("application profile", StringComparison.Ordinal));
+        Assert.False(viewModel.SaveCoolingPadProfileCommand.CanExecute(null));
+
+        viewModel.ClearCoolingPadProfileCommand.Execute(null);
+        await WaitUntilAsync(() => !viewModel.HasActiveCoolingPadProfile);
+        Assert.Null(viewModel.Profiles.PluggedIn.CoolingPad);
+        Assert.Equal(2, client.SavedCandidates.Count);
+    }
+
+    [Fact]
+    public async Task CoolingPadProfile_FollowsThePowerSourceAndHidesWithoutAPad()
+    {
+        var running = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        ServiceStatusSnapshot status = PersistenceStatus();
+        status = status with
+        {
+            CoolingPad = new() { Connected = true, Active = true, Requested = running, ConfirmedTargetRpm = 900 },
+            Profiles = status.Profiles with { PluggedIn = status.Profiles.PluggedIn with { CoolingPad = running } },
+        };
+        var client = new GatedProfileServiceClient(status);
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        await WaitUntilAsync(() => viewModel.HasActiveCoolingPadProfile);
+        // Read here while the status pump raises more changes.
+        var changed = new System.Collections.Concurrent.ConcurrentQueue<string?>();
+        viewModel.PropertyChanged += (_, args) => changed.Enqueue(args.PropertyName);
+
+        client.PublishCurrentStatus(status with { Revision = status.Revision + 1, ActivePowerSource = PowerSource.Battery });
+        await WaitUntilAsync(() => viewModel.ActivePowerSource == PowerSource.Battery);
+        await WaitUntilAsync(() => changed.Contains(nameof(MainViewModel.HasActiveCoolingPadProfile)));
+        Assert.False(viewModel.HasActiveCoolingPadProfile);
+
+        client.PublishCurrentStatus(status with
+        {
+            Revision = status.Revision + 2,
+            CoolingPad = new() { Connection = CoolingPadConnectionState.Absent, Requested = running },
+        });
+        await WaitUntilAsync(() => !viewModel.ShowCoolingPadProfile
+            && changed.Contains(nameof(MainViewModel.ShowCoolingPadProfile)));
+    }
+
     [Theory]
     [InlineData(ControlOperationStatus.Blocked)]
     [InlineData(ControlOperationStatus.Failed)]

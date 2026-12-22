@@ -64,7 +64,7 @@ impl Rig {
     async fn gpu_clock(&self, n: u8, enabled: bool, core: i32, memory: i32, lifetime: u8) -> Value {
         let response = self
             .request(json!({
-                "operation":"setGpuClockTuning","version":92,
+                "operation":"setGpuClockTuning","version":93,
                 "requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),
                 "value":{"enabled":enabled,"offsets":{"coreMegahertz":core,"memoryMegahertz":memory}},
                 "lifetime":lifetime
@@ -363,7 +363,7 @@ async fn a_disconnect_after_the_submission_still_commits() {
     let (release, hold) = mpsc::channel();
     fake.with(|d| d.hold = Some(hold));
     let payload = serde_json::to_vec(&json!({
-        "operation":"setGpuClockTuning","version":92,
+        "operation":"setGpuClockTuning","version":93,
         "requestId":"aaaaaaaa-bbbb-cccc-eeee-000000000001",
         "value":tuning(true, 125, 500),"lifetime":1
     }))
@@ -560,7 +560,7 @@ async fn the_request_publishes_what_the_next_status_read_carries() {
 #[test]
 fn a_malformed_value_or_lifetime_is_refused_by_the_codec() {
     use crate::service_status::StatusRequest;
-    let request = |value: Value, lifetime: Value| json!({"operation":"setGpuClockTuning","version":92,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","value":value,"lifetime":lifetime});
+    let request = |value: Value, lifetime: Value| json!({"operation":"setGpuClockTuning","version":93,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","value":value,"lifetime":lifetime});
     for (case, rejected) in [
         ("lifetime 2", request(tuning(true, 125, 500), json!(2))),
         ("lifetime -1", request(tuning(true, 125, 500), json!(-1))),

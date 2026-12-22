@@ -8,7 +8,7 @@ use openblade_domain::profile_set::{
 };
 
 const STORED: &str = "Profiles stored without automatic hardware application.";
-const VECTORS: &str = include_str!("../../../../../tests/data/profile-set-vectors-v27.json");
+const VECTORS: &str = include_str!("../../../../../tests/data/profile-set-vectors-v28.json");
 const NAMES: [&str; 3] = [
     "profiles.json",
     "battery-preferences.json",
@@ -22,7 +22,7 @@ fn saved(files: &MemoryFiles) -> Value {
 
 fn update_request(n: u8, profiles: &Value) -> Value {
     json!({
-        "operation": "updateProfiles", "version": 92,
+        "operation": "updateProfiles", "version": 93,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "profiles": profiles,
     })
@@ -30,7 +30,7 @@ fn update_request(n: u8, profiles: &Value) -> Value {
 
 fn result(status: u8, message: &str, n: u8) -> Value {
     json!({
-        "frame": "response", "version": 92,
+        "frame": "response", "version": 93,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "success": true, "error": null, "status": null,
         "result": {"status": status, "message": message},
@@ -146,7 +146,7 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     assert_eq!(response, result(0, STORED, 1));
     let [profile, stored_preferences, marker] = documents(&files);
     assert_eq!(profile, expected_profile_document(&profiles, &prior_set));
-    assert!(profile.starts_with(b"{\r\n  \"schemaVersion\": 27,\r\n  \"profiles\": {\r\n"));
+    assert!(profile.starts_with(b"{\r\n  \"schemaVersion\": 28,\r\n  \"profiles\": {\r\n"));
     assert!(
         String::from_utf8(profile.clone())
             .unwrap()
@@ -157,7 +157,7 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     assert_eq!(
         marker,
         preferences::commit_marker(
-            27,
+            28,
             &crate::configuration::digest_hex(&profile),
             &crate::configuration::digest_hex(&stored_preferences),
         )
@@ -210,6 +210,49 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
         "240 Hz \u{e9}<&>"
     );
     rig.stop().await;
+}
+
+/// The native Service controls no cooling pad, but reads, keeps, publishes and
+/// writes back the pad settings a profile holds.
+#[tokio::test]
+async fn installed_update_profiles_keeps_cooling_pad_settings_through_edits_and_a_reopen() {
+    let entry = json!({"fanMode":3,"fixedRpm":1500,"allowDemandApi":false,"temperatureSource":2,"autoProfile":1,"cpuCurve":[{"temperatureCelsius":40,"rpm":700},{"temperatureCelsius":90,"rpm":3200}],"gpuCurve":[{"temperatureCelsius":40,"rpm":500},{"temperatureCelsius":90,"rpm":3200}],"lightingMode":5,"brightnessPercent":55,"color":{"r":12,"g":200,"b":255},"secondaryColor":null,"waveDirection":2});
+    let held = |profiles: &Value| {
+        [
+            profiles["battery"]["coolingPad"].clone(),
+            profiles["applicationProfiles"][0]["overrides"]["usbC"]["coolingPad"].clone(),
+        ]
+    };
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    let mut profiles = saved(&files);
+    profiles["battery"]["coolingPad"] = entry.clone();
+    profiles["applicationProfiles"][0]["overrides"]["usbC"] = json!({"coolingPad": entry});
+    let expected = [entry.clone(), entry];
+    assert_eq!(
+        rig.request(update_request(1, &profiles)).await,
+        result(0, STORED, 1)
+    );
+    let published = rig.get().await["status"]["profiles"].clone();
+    assert_eq!(held(&published), expected);
+
+    // The Tray edits the published set and sends it back.
+    let mut edited = published;
+    edited["batteryPolicy"]["chargeLimitPercent"] = json!(75);
+    assert_eq!(
+        rig.request(update_request(2, &edited)).await,
+        result(0, STORED, 2)
+    );
+    assert_eq!(held(&saved(&files)), expected);
+    no_hardware(&rig);
+    rig.stop().await;
+
+    let reopened = Storage::open(Box::new(files), SID).unwrap();
+    let profiles = reopened.profiles().unwrap().unwrap();
+    assert_eq!(held(&profiles), expected);
+    assert_eq!(profiles["batteryPolicy"]["chargeLimitPercent"], 75);
 }
 
 #[tokio::test]
@@ -434,7 +477,7 @@ async fn installed_update_profiles_serialises_concurrent_requests() {
     assert_eq!(
         marker,
         preferences::commit_marker(
-            27,
+            28,
             &crate::configuration::digest_hex(&profile),
             &crate::configuration::digest_hex(&stored_preferences),
         )
@@ -583,7 +626,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
     let text = |value: Option<&Json>| value.and_then(Json::text).map(str::to_owned);
     let seed = profile_set::json::write(
         &Json::Object(vec![
-            ("schemaVersion".into(), Json::int(27)),
+            ("schemaVersion".into(), Json::int(28)),
             ("profiles".into(), base.clone()),
         ]),
         true,
@@ -600,7 +643,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let files = MemoryFiles::default();
         files.profiles(1);
         let marker = json!({
-            "schemaVersion": 27,
+            "schemaVersion": 28,
             "profileSha256": crate::configuration::digest_hex(&seed),
             "preferencesSha256": crate::configuration::digest_hex(&files.bytes.lock().unwrap()[NAMES[1]]),
         });
@@ -616,7 +659,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let payload = profile_set::json::write(
             &Json::Object(vec![
                 ("operation".into(), Json::string("updateProfiles")),
-                ("version".into(), Json::int(92)),
+                ("version".into(), Json::int(93)),
                 (
                     "requestId".into(),
                     Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),
@@ -748,6 +791,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // The lighting ownership and restore after it.
     #[cfg(feature = "service-lighting-restore-v1")]
     let expected = format!("{expected},service-lighting-restore-v1");
+    // The Windows Dynamic Lighting advisory after it.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    let expected = format!("{expected},service-dynamic-lighting-v1");
     // The special-key binding capability after it.
     #[cfg(feature = "service-special-key-bindings-v1")]
     let expected = format!("{expected},service-special-key-bindings-v1");

@@ -24,7 +24,8 @@ public sealed partial class ServiceControlRuntime
             // Epochs admit this finite command. Only a Windows AC/DC event advances the pad's
             // power epoch. Periodic classification runs every 15 s outside the pad's gate and would
             // otherwise cancel any command it overlaps, sometimes after a partial write.
-            return await coolingPadControl.ApplyAsync(settings, Allowed, token, continuedOwnership: StillOwns).ConfigureAwait(false);
+            return await coolingPadControl.ApplyAsync(settings, Allowed, token, continuedOwnership: StillOwns,
+                profile: ActiveCoolingPadProfile()).ConfigureAwait(false);
         }
         finally { PublishCoolingPadStatus(); }
     }
@@ -78,7 +79,7 @@ public sealed partial class ServiceControlRuntime
         long sessionEpoch = Interlocked.Read(ref sessionAdmissionEpoch);
         long powerEpoch = Interlocked.Read(ref coolingPadPowerEpoch);
         // The pad follows "If settings change outside OpenBlade" for changes found while it is
-        // controlled and for resuming control after a handback.
+        // controlled. Every start applies the user's settings whichever choice is saved.
         bool restoreOutsideChanges = CoolingPadRestoresOutsideChanges();
         BatteryAutomationPreferences current = preferences;
         bool restoreOutsideLighting = current.AlwaysOverrideExternalLightingChanges;
@@ -89,14 +90,16 @@ public sealed partial class ServiceControlRuntime
                     && powerEpoch == Interlocked.Read(ref coolingPadPowerEpoch)
                     && CoolingPadWriteAdmission(user, allowLowPower: false), token, restoreOutsideChanges,
                 restoreOutsideLighting).ConfigureAwait(false);
-            if (user is not null && restoreOutsideChanges && !coolingPadControl.Status.Active)
+            // Profiles are published before activation finishes, so an incomplete activation
+            // never pairs this user with the previous user's profiles.
+            if (user is not null && !activeUserActivationIncomplete)
             {
                 // Same admission as a user's Apply, bound to the active session. Shutdown
                 // has already handed the pad back and must not be undone.
                 Func<bool>? controlsSession = activeUserStillControlsSession;
                 bool StillOwns() => Volatile.Read(ref fanStopShutdownStarted) == 0
                     && CoolingPadSessionContinues(user, () => controlsSession?.Invoke() == true);
-                await coolingPadControl.ResumeSavedControlAsync(user,
+                await coolingPadControl.FollowSavedControlAsync(user, ActiveCoolingPadProfile(),
                     () => sessionEpoch == Interlocked.Read(ref sessionAdmissionEpoch)
                         && powerEpoch == Interlocked.Read(ref coolingPadPowerEpoch)
                         && StillOwns() && CoolingPadWriteAdmission(user, allowLowPower: false),
@@ -104,6 +107,21 @@ public sealed partial class ServiceControlRuntime
             }
         }
         finally { PublishCoolingPadStatus(); }
+    }
+
+    // The active application's pad settings, then the active power profile's. Null while the
+    // power source is unknown, so a running pad keeps its settings until one is confirmed.
+    private CoolingPadProfileIntent? ActiveCoolingPadProfile()
+    {
+        ServiceStatusSnapshot current = GetStatus();
+        if (current.ActivePowerSource is not (PowerSource.PluggedIn or PowerSource.UsbC or PowerSource.Battery)
+            || current.Profiles is not { } profiles)
+        { return null; }
+        CoolingPadSettings? settings = profiles.ApplicationProfiles?
+            .FirstOrDefault(profile => profile.Enabled && profile.Id == current.ActiveApplicationProfileId)?
+            .Overrides.ForPowerSource(current.ActivePowerSource)?.CoolingPad
+            ?? profiles.ForPowerSource(current.ActivePowerSource).CoolingPad;
+        return new(current.ActivePowerSource, settings);
     }
 
     // "Restore them" restores; "Notify me" leaves the pad to the change. The pad has no
@@ -160,7 +178,7 @@ public sealed partial class ServiceControlRuntime
     private async Task PrepareCoolingPadForUserTransitionAsync(string previousUser, string newUser,
         Func<bool> stillControlsNewSession, CancellationToken token)
     {
-        coolingPadControl.Revoke();
+        coolingPadControl.RevokeUntilNextStart();
         long sessionEpoch = Interlocked.Read(ref sessionAdmissionEpoch);
         long powerEpoch = Interlocked.Read(ref coolingPadPowerEpoch);
         int ownSessionAdmissions = Volatile.Read(ref pendingSessionAdmissions);
@@ -192,8 +210,10 @@ public sealed partial class ServiceControlRuntime
     private async Task<ControlOperationResult?> ReleaseCoolingPadForLifecycleAsync(
         bool allowLowPower, CancellationToken token, Func<bool>? stillAuthorized = null)
     {
-        if (!coolingPadControl.Status.Active && !coolingPadControl.Status.RecoveryRequired) { return null; }
-        coolingPadControl.Revoke();
+        // Waking or the next service start applies the user's settings again.
+        coolingPadControl.RevokeUntilNextStart();
+        // An apply still running has saved its journal but not reported it in the status yet.
+        if (!coolingPadControl.Status.RecoveryRequired && !coolingPadControl.RetainsOwnership) { return null; }
         using var budget = new CancellationTokenSource(TimeSpan.FromSeconds(2));
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(token, budget.Token);
         try

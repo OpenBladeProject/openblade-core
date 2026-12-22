@@ -16,7 +16,7 @@ mod vendor_json;
 pub(crate) mod windows;
 
 use super::{
-    profiles,
+    admission, profiles,
     wire::{
         self, ApplicationMode, Availability, Endpoint, EnhancementKind, Mutation, PRESET_IDS,
         State, Status,
@@ -536,10 +536,34 @@ pub(crate) fn arguments(arguments: &[std::ffi::OsString]) -> Option<(String, u32
         .then(|| (pipe.to_owned(), parent))
 }
 
+/// The image check of managed `WindowsThxAudioHelperParentVerifier`: both
+/// readable and equal as `OrdinalIgnoreCase` compares their full paths. The
+/// install folder may hold letters outside ASCII.
+fn same_image(parent: Option<&str>, own: Option<&str>) -> bool {
+    parent
+        .zip(own)
+        .is_some_and(|(parent, own)| admission::windows::runs_from(parent, own))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::ffi::OsString;
+
+    #[test]
+    fn the_parent_image_compares_as_managed_ordinal_ignore_case() {
+        let own = Some("C:\\Apps\\\u{dc}bung\\OpenBlade.exe");
+        assert!(same_image(own, own));
+        assert!(same_image(Some("c:\\apps\\\u{fc}bung\\openblade.EXE"), own));
+        assert!(!same_image(Some("C:\\Apps\\Ubung\\OpenBlade.exe"), own));
+        // A dotless i is no ASCII letter.
+        assert!(!same_image(
+            Some("C:\\B\u{131}n\\a.exe"),
+            Some("C:\\Bin\\a.exe")
+        ));
+        assert!(!same_image(None, own));
+        assert!(!same_image(own, None));
+    }
 
     fn args(values: &[&str]) -> Vec<OsString> {
         values.iter().map(OsString::from).collect()

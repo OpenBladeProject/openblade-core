@@ -8,7 +8,8 @@ namespace OpenBlade.SessionAgent.Tests;
 // The native driver worker's function-row context is pinned against the managed
 // FunctionRowDriverContext, its action guard and stop outcome, the driver Fn reads of
 // WindowsReactiveKeyboardSource, and the Windows hook's WindowsFunctionRowOwnershipTracker,
-// whose claim the Razer-driver coordinator waits for. Every row runs the real managed
+// whose claim the Razer-driver coordinator waits for, and the RZ09-0484's own Fn source,
+// SynapseFnLayerInputState. Every row runs the real managed
 // class or its static decision. openblade-windows-host replays the same file. Fields are
 // space-separated; a described failure is the rest of its line.
 public sealed class FunctionRowDriverContextNativeVectorTests
@@ -44,6 +45,7 @@ public sealed class FunctionRowDriverContextNativeVectorTests
         RecordReads(text);
         await RecordDescribeAsync(text);
         RecordTracker(text);
+        RecordBlade18Input(text);
         return text.ToString();
     }
 
@@ -236,6 +238,46 @@ public sealed class FunctionRowDriverContextNativeVectorTests
             bool? state = WindowsReactiveKeyboardSource.ReadDriverFunctionKeyState(On(code[1]), Device(code[0]), code,
                 static c => Tristate(c[2]), static c => Tristate(c[3]));
             text.Append(CultureInfo.InvariantCulture, $"fnstate {code} {Tristate(state)}\n");
+        }
+    }
+
+    // "blade18 <ops> <trace>": SynapseFnLayerInputState for the RZ09-0484's keyboard. Ops: a
+    // and A are a report 4 with Fn released and held from one collection, b and B from a
+    // second one, o another report ID from the first; x is Reset, i Invalidate, r a
+    // ReadAdmitted whose place still holds and n one whose place does not. Every op traces
+    // Fn after it: what r and n returned, and Read after any other.
+    private static void RecordBlade18Input(StringBuilder text)
+    {
+        SynapseDefaultFnLayerProfile profile = SynapseDefaultFnLayerCatalog.Find("RZ09-0484")!;
+        var device = new SynapseFnLayerDevice(profile);
+        foreach (string ops in Sequences("aAbBoxirn", 4).Where(static ops => ops[^1] is 'r' or 'n'))
+        {
+            var state = new SynapseFnLayerInputState();
+            var trace = new StringBuilder();
+            foreach (char op in ops)
+            {
+                bool? read = null;
+                switch (op)
+                {
+                    case 'x':
+                        state.Reset();
+                        break;
+                    case 'i':
+                        state.Invalidate();
+                        break;
+                    case 'r' or 'n':
+                        read = state.ReadAdmitted(_ => op == 'r');
+                        break;
+                    default:
+                        byte[] report = new byte[16];
+                        report[0] = op == 'o' ? (byte)5 : SynapseRazerKeyReport.ReportId;
+                        report[1] = op is 'A' or 'B' ? (byte)0x0A : (byte)0;
+                        state.ObserveHid(device, op is 'b' or 'B' ? 2 : 1, report, admitted: true);
+                        break;
+                }
+                trace.Append(Tristate(op is 'r' or 'n' ? read : state.Read()));
+            }
+            text.Append(CultureInfo.InvariantCulture, $"blade18 {ops} {trace}\n");
         }
     }
 

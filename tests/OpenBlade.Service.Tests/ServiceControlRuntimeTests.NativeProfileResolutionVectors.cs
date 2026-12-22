@@ -437,6 +437,9 @@ public sealed partial class ServiceControlRuntimeTests
 
         ServiceStatusSnapshot before = runtime.GetStatus();
         Assert.True(before.DeviceVerified && !before.WritesBlocked, name);
+        // EnsureProfilesFitStatusFrameAsync measures a set that grew with the rule
+        // that was active before it, and refuses one that disables or drops that
+        // rule. A row that does either makes the set smaller as well.
         ControlOperationResult result = await runtime.UpdateProfilesAsync(
             ReadNativeResolutionProfiles(defaults, vector["update"], validator, name),
             CancellationToken.None);

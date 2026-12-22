@@ -1421,6 +1421,11 @@ impl StatusSource for GuardedStatus {
             }
             #[cfg(feature = "service-lighting-policy-v1")]
             if let Some(policy) = super::thermal_mutation::LightingPolicyRequest::of(&request) {
+                #[cfg(feature = "service-dynamic-lighting-v1")]
+                let advisory = matches!(
+                    policy,
+                    super::thermal_mutation::LightingPolicyRequest::Advisory { .. }
+                );
                 let view = || publisher.borrow().active.lighting_view();
                 let (outcome, changed) = runtime
                     .lighting_policy(&mailbox, caller, &sid, policy, &view)
@@ -1431,6 +1436,17 @@ impl StatusSource for GuardedStatus {
                 let mut status = publisher.borrow().active.clone();
                 if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                     status = reader.current_policy(status)?;
+                }
+                // Managed publishes a recorded observation only when it
+                // changes the status, whose message it leaves alone.
+                #[cfg(feature = "service-dynamic-lighting-v1")]
+                if advisory {
+                    let unchanged = status.dynamic_lighting_advisory()
+                        == publisher.borrow().active.dynamic_lighting_advisory();
+                    if unchanged {
+                        return Ok((outcome, None));
+                    }
+                    return Ok((outcome, Some(publish_next(&publisher, status)?)));
                 }
                 let status = publish_next(
                     &publisher,

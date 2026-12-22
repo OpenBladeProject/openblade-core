@@ -464,13 +464,14 @@ struct CandidateHint {
 }
 
 /// One bounded HID scan: every interface by its case-folded path, with its
-/// PnP facts, or none when unreadable or contradicted by a duplicate.
+/// PnP facts, or none when unreadable or contradicted by a duplicate, and its
+/// position in the order Windows lists them.
 struct Scan {
     state: ScanState,
     interface_count: usize,
     unreadable_interfaces: usize,
     duplicate_interfaces: usize,
-    interfaces: HashMap<String, (String, Option<pnp::Facts>)>,
+    interfaces: HashMap<String, (usize, String, Option<pnp::Facts>)>,
 }
 
 fn scan(
@@ -505,12 +506,12 @@ fn scan(
         }
         match interfaces.entry(interface.path.to_ascii_uppercase()) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert((interface.path, facts));
+                entry.insert((interface_count, interface.path, facts));
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 duplicate_interfaces += 1;
-                if entry.get().1 != facts {
-                    entry.get_mut().1 = None;
+                if entry.get().2 != facts {
+                    entry.get_mut().2 = None;
                 }
             }
         }
@@ -555,7 +556,7 @@ fn discover_hid(
             missing_usage_hint: 0,
             wrong_usage_hint: 0,
         };
-        for (path, facts) in interfaces.into_values() {
+        for (_, path, facts) in interfaces.into_values() {
             let Some(facts) = facts.filter(|facts| facts.device() == Some(expected_id)) else {
                 continue;
             };
@@ -614,7 +615,7 @@ fn discover_role(
         return Err(role_refused("HID inventory is incomplete"));
     }
     let mut hints = Vec::new();
-    for (path, facts) in scan.interfaces.into_values() {
+    for (_, path, facts) in scan.interfaces.into_values() {
         let Some(facts) = facts.filter(|facts| facts.device() == Some(expected_id)) else {
             continue;
         };

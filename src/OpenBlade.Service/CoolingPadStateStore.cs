@@ -14,6 +14,11 @@ internal sealed record CoolingPadOwnershipRecord(
 internal sealed record CoolingPadSettingsDocument(int SchemaVersion, CoolingPadSettings Settings);
 // A separate file, so a service that predates resumption never reads an unknown member.
 internal sealed record CoolingPadResumeDocument(int SchemaVersion);
+// Present only while every Apply and Release under the retained ownership record was confirmed. A
+// missing file, as after an interrupted one or an older service, means "read first". Curve, fixed
+// target and keyboard-sync updates between them do not clear it: they come up to every second,
+// stay within the applied mode, and a start reads the pad and confirms what it writes.
+internal sealed record CoolingPadSettledDocument(int SchemaVersion);
 
 /// <summary>Machine-owned atomic state. An unreadable record never means that ownership is absent.</summary>
 internal sealed class CoolingPadStateStore(string? directory = null, Action<string>? storageVerifier = null)
@@ -23,6 +28,7 @@ internal sealed class CoolingPadStateStore(string? directory = null, Action<stri
     private readonly Dictionary<string, CoolingPadSettings> memorySettings = new(StringComparer.Ordinal);
     private readonly HashSet<string> memoryResume = new(StringComparer.Ordinal);
     private CoolingPadOwnershipRecord? memoryOwnership;
+    private bool memorySettled;
 
     internal async Task<CoolingPadSettings> LoadSettingsAsync(string owner, CancellationToken token)
     {
@@ -42,7 +48,7 @@ internal sealed class CoolingPadStateStore(string? directory = null, Action<stri
         memorySettings[owner] = settings;
     }
 
-    /// <summary>Whether the owner's last Apply left OpenBlade controlling the pad and no Release followed.</summary>
+    /// <summary>Whether the owner's last Apply managed the pad and the user has not released control since.</summary>
     internal async Task<bool> LoadResumeIntentAsync(string owner, CancellationToken token) => directory is null
         ? memoryResume.Contains(owner)
         : await ReadAsync<CoolingPadResumeDocument>(ResumePathForOwner(owner), token).ConfigureAwait(false) is not null;
@@ -62,6 +68,37 @@ internal sealed class CoolingPadStateStore(string? directory = null, Action<stri
             File.Delete(path);
         }
         memoryResume.Remove(owner);
+    }
+
+    /// <summary>Whether the retained ownership record has no unconfirmed submission.</summary>
+    internal async Task<bool> LoadSettledAsync(CancellationToken token)
+    {
+        if (directory is null) { return memorySettled; }
+        try { return await ReadAsync<CoolingPadSettledDocument>(SettledPath, token).ConfigureAwait(false) is not null; }
+        catch (Exception exception) when (exception is InvalidDataException or JsonException)
+        {
+            // A damaged marker proves nothing, which is the safe answer: read first.
+            DiagnosticTrace.TraceException(nameof(CoolingPadStateStore), nameof(LoadSettledAsync), exception);
+            return false;
+        }
+    }
+
+    internal async Task SaveSettledAsync(bool settled, CancellationToken token)
+    {
+        if (settled)
+        {
+            await WriteAsync(SettledPath, new CoolingPadSettledDocument(1), token).ConfigureAwait(false);
+        }
+        else
+        {
+            token.ThrowIfCancellationRequested();
+            if (SettledPath is { } path && PrepareDirectory(create: false))
+            {
+                ValidateFileIfPresent(path);
+                File.Delete(path);
+            }
+        }
+        memorySettled = settled;
     }
 
     internal async Task<CoolingPadOwnershipRecord?> LoadOwnershipAsync(CancellationToken token)
@@ -92,6 +129,7 @@ internal sealed class CoolingPadStateStore(string? directory = null, Action<stri
     }
 
     private string? OwnershipPath => directory is null ? null : Path.Combine(directory, "ownership.json");
+    private string? SettledPath => directory is null ? null : Path.Combine(directory, "settled.json");
     private string? PathForOwner(string owner) => directory is null ? null : Path.Combine(directory,
         "settings-" + Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(owner))) + ".json");
     private string? ResumePathForOwner(string owner) => directory is null ? null : Path.Combine(directory,

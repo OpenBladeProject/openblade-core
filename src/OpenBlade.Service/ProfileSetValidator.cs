@@ -402,6 +402,7 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         ValidateDisplay(profile.Display, name);
         ValidateLaptopBehavior(profile.LaptopBehavior, name);
         ValidateThxAudio(profile.ThxAudio, name);
+        ValidateCoolingPad(profile.CoolingPad, name);
         if (!profile.BatteryProtectionEnabled.HasValue)
         {
             throw Invalid($"The {name} profile battery protection setting is missing.");
@@ -786,6 +787,14 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         if (!ThxAudioProfileSettings.IsWellFormed(settings))
         {
             throw Invalid($"The {name} THX audio settings are invalid.");
+        }
+    }
+
+    private static void ValidateCoolingPad(CoolingPadSettings? settings, string name)
+    {
+        if (!CoolingPadSettings.IsProfileEntry(settings))
+        {
+            throw Invalid($"The {name} cooling pad settings are invalid.");
         }
     }
 

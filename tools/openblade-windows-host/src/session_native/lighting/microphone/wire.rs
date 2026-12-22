@@ -1,4 +1,4 @@
-//! The managed v92 request of the microphone mute role. Members are written
+//! The managed v93 request of the microphone mute role. Members are written
 //! in managed order: the operation, the body, then the version and request id
 //! every request carries (pinned by `IpcMessageCodecTests`).
 use std::io;

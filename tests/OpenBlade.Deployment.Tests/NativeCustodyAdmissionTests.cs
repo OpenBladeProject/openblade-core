@@ -389,7 +389,7 @@ public sealed partial class ManagedMailboxCorrectionTests
         }
     }
 
-    private static void CreateJunction(string junction, string target)
+    internal static void CreateJunction(string junction, string target)
     {
         using var mklink = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("cmd.exe")
         {

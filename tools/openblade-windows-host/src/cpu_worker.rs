@@ -62,16 +62,6 @@ pub struct Diagnostics {
     pub exit_unconfirmed: bool,
 }
 
-/// Evidence that this worker generation completed the Ready exchange.
-#[derive(Debug)]
-pub struct Readiness(WorkerGeneration);
-
-impl Readiness {
-    pub(crate) fn is_active(&self) -> bool {
-        self.0.active()
-    }
-}
-
 #[derive(Debug)]
 struct WorkerGeneration {
     stop: watch::Receiver<Option<Instant>>,
@@ -91,33 +81,11 @@ impl WorkerGeneration {
 #[derive(Debug)]
 pub struct Sample {
     celsius: u8,
-    #[cfg(windows)]
-    generation: WorkerGeneration,
     requested_at: Instant,
     received_at: Instant,
 }
 
 impl Sample {
-    #[cfg(windows)]
-    pub(crate) fn for_entry(
-        &self,
-        ready: &Readiness,
-        start: Instant,
-        completed: Instant,
-        at: Instant,
-        max_age: Duration,
-    ) -> Option<(u8, Instant)> {
-        if !self.generation.exit.same_channel(&ready.0.exit)
-            || !self.generation.stop.same_channel(&ready.0.stop)
-            || !self.generation.active()
-            || self.received_at > completed
-        {
-            return None;
-        }
-        self.celsius_for(start, at, max_age)
-            .map(|celsius| (celsius, self.requested_at))
-    }
-
     /// Times use the same monotonic clock. Age starts at the request, even when
     /// the response spent most of that age in flight.
     pub fn celsius_for(
@@ -218,17 +186,14 @@ where
     /// Initialize without taking a reading. The factory only attaches a
     /// nonblocking private adapter; process launch is outside this contract.
     pub async fn prepare(&mut self, attach: impl FnOnce() -> io::Result<PrivateChild<S>>) -> bool {
-        self.prepare_readiness(attach).await.is_some()
-    }
-
-    pub async fn prepare_readiness(
-        &mut self,
-        attach: impl FnOnce() -> io::Result<PrivateChild<S>>,
-    ) -> Option<Readiness> {
         let deadline = Instant::now() + STARTUP_TIMEOUT;
-        self.ready(attach, deadline, Failure::Unavailable).await?;
-        let ready = Readiness(self.lease.as_ref()?.generation());
-        ready.is_active().then_some(ready)
+        self.ready(attach, deadline, Failure::Unavailable)
+            .await
+            .is_some()
+            && self
+                .lease
+                .as_ref()
+                .is_some_and(|lease| lease.generation().active())
     }
 
     pub async fn sample(
@@ -303,8 +268,6 @@ where
                 }
                 return Some(Sample {
                     celsius: value.rounded_celsius(),
-                    #[cfg(windows)]
-                    generation,
                     requested_at,
                     received_at,
                 });

@@ -19,10 +19,10 @@ fn the_pinned_fixture_loads_the_reviewed_maps() {
     assert_eq!(holes, CANVAS_HOLES);
     // Layout bytes 0, 1, 5 and 11 select the ANSI canvas table.
     for id in [0, 1, 5, 11] {
-        assert_eq!(usize::from(maps.selector[id]), maps.canvas);
+        assert_eq!(maps.tables[usize::from(maps.selector[id])], maps.canvas);
+        assert_ne!(maps.selector[8], maps.selector[id]);
     }
-    assert_ne!(usize::from(maps.selector[8]), maps.canvas);
-    assert!(verify(&fixture()).is_some());
+    assert!(verify(&fixture(), &SOURCE).is_some());
 }
 
 /// Changed fixture bytes fail the pin, even ones that leave the document's
@@ -32,8 +32,8 @@ fn changed_fixture_bytes_fail_the_pin() {
     let at = FIXTURE.iter().position(|&b| b == b'{').unwrap() + 1;
     let mut bytes = FIXTURE.to_vec();
     bytes.insert(at, b' ');
-    assert!(verify(&serde_json::from_slice(&bytes).unwrap()).is_some());
-    assert!(load(&bytes).is_none());
+    assert!(verify(&serde_json::from_slice(&bytes).unwrap(), &SOURCE).is_some());
+    assert!(load(&bytes, &SOURCE).is_none());
 }
 
 /// Each reviewed identity managed requires refuses the maps when it
@@ -121,6 +121,6 @@ fn every_changed_source_identity_is_refused() {
     for (name, edit) in edits {
         let mut root = fixture();
         edit(&mut root);
-        assert!(verify(&root).is_none(), "{name}");
+        assert!(verify(&root, &SOURCE).is_none(), "{name}");
     }
 }

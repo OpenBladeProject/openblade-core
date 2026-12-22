@@ -12,6 +12,7 @@ build/Export-RazerBrightnessDriverPackage.ps1 text eol=lf
 src/OpenBlade.Contracts/Fixtures/Blade18KeyboardLightingLayout.json text eol=crlf
 src/OpenBlade.Contracts/Fixtures/Blade14KeyboardLightingLayout.json text eol=crlf
 tests/Fixtures/Parity/**/*.json text eol=lf
+tests/OpenBlade.Protocol.Tests/Fixtures/WindowsModelCommandTraces/*.txt text eol=lf
 
 # Legacy sanitized evidence is hash-bound. Preserve the imported Git blob bytes.
 evidence/legacy-captures/**/*.json text eol=lf

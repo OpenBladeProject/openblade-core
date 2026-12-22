@@ -120,6 +120,7 @@ fn main() {
         ("agent-lighting-input-v1", "session-lighting-input-v1"),
         ("agent-lighting-reactive-v1", "session-lighting-reactive-v1"),
         ("agent-microphone-mute-v1", "session-microphone-mute-v1"),
+        ("agent-dynamic-lighting-v1", "session-dynamic-lighting-v1"),
         ("agent-special-keys-v1", "session-special-keys-v1"),
         ("agent-snap-tap-windows-v1", "session-snap-tap-windows-v1"),
         ("agent-snap-tap-driver-v1", "session-snap-tap-driver-v1"),
@@ -145,6 +146,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-dynamic-lighting-v1")
         || has("agent-special-keys-v1")
         || has("agent-snap-tap-windows-v1")
     {
@@ -158,6 +160,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-dynamic-lighting-v1")
         || has("agent-special-keys-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
@@ -170,6 +173,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-dynamic-lighting-v1")
         || has("agent-special-keys-v1")
         || has("agent-function-row-v1")
     {
@@ -205,9 +209,10 @@ fn main() {
     for (role, name) in [
         ("service", "service_identity.rs"),
         ("agent", "agent_identity.rs"),
+        ("guardian", "guardian_identity.rs"),
     ] {
         // A fresh publisher-supplied nonce is mandatory for each rebuilt output.
-        // Role separates the two artifacts emitted by one build invocation.
+        // Role separates the artifacts emitted by one build invocation.
         let id = if nonce.is_empty() {
             "unbound".into()
         } else {
@@ -244,6 +249,9 @@ fn main() {
             }
         } else if role == "agent" && !agent.is_empty() {
             &agent
+        } else if role == "guardian" && has("service-fan-stop-guardian-host-v1") {
+            // The guardian composition. No package reader admits its role.
+            "service-fan-stop-guardian-host-v1"
         } else {
             "none"
         };
@@ -354,6 +362,12 @@ fn main() {
         // Nor the lighting ownership and restore (slice L4e), under the same rule.
         let capabilities = if role == "service" && has("service-lighting-restore-v1") {
             format!("{capabilities},service-lighting-restore-v1")
+        } else {
+            capabilities
+        };
+        // Nor the Windows Dynamic Lighting advisory, under the same rule.
+        let capabilities = if role == "service" && has("service-dynamic-lighting-v1") {
+            format!("{capabilities},service-dynamic-lighting-v1")
         } else {
             capabilities
         };

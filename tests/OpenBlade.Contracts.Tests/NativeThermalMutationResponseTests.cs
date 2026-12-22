@@ -8,7 +8,7 @@ namespace OpenBlade.Contracts.Tests;
 public sealed class NativeThermalMutationResponseTests
 {
     [NativeThermalEdgeFact]
-    public async Task ActualNativeMutationResponsesUseManagedV92CodecAndOutcomes()
+    public async Task ActualNativeMutationResponsesUseManagedV93CodecAndOutcomes()
     {
         // The evidence runner extracts actual emitted Rust test replies into a
         // held, hashed private input. There is deliberately no product fallback.
@@ -143,7 +143,7 @@ public sealed class NativeThermalMutationResponseTests
         Assert.True(sawUnsupported, "An unserved managed operation gets managed's unsupported-operation failure.");
         Assert.True(decodeErrors.Count == 0, string.Join(Environment.NewLine, decodeErrors));
         Assert.True(sawPartialCustom, "Actual CustomManual observation must retain known selectors and unknown settings.");
-        using var requestedFrame = FrameJson("""{"operation":"setPerformanceOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":5,"lifetime":1,"customPerformance":null,"gpuClockTuning":null}}""");
+        using var requestedFrame = FrameJson("""{"operation":"setPerformanceOverride","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":{"value":5,"lifetime":1,"customPerformance":null,"gpuClockTuning":null}}""");
         await Assert.ThrowsAsync<InvalidDataException>(() => IpcMessageCodec.ReadRequestAsync(requestedFrame, CancellationToken.None));
         Assert.True(sawConfirmedPreset, "Actual status retains confirmed hardware separately from the result-only reply without renewing write authority.");
         Assert.True(sawUnblockedRead, "A fresh settled read of the verified device clears writesBlocked, as managed reports it.");

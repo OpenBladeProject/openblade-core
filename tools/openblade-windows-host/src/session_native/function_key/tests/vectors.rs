@@ -69,6 +69,7 @@ fn the_observer_reads_every_managed_sequence_as_managed_does() {
                     "invalidate" => Event::Reset(Reset::PacketFailed),
                     report => Event::Hid(Hid {
                         device,
+                        handle: 1,
                         report: Report::new(&hex(report)),
                     }),
                 };
