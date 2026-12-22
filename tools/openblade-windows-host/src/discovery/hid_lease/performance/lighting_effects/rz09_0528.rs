@@ -142,8 +142,12 @@ impl Renderer {
 
     /// Managed `GetNextFrameDelay` of an effect that keeps rendering. `None`
     /// for one that holds its frame: Static, the session-frame effects, a
-    /// single-frame Sequence and a Sequence that played to its end.
+    /// single-frame Sequence and a Sequence that played to its end. `None` too
+    /// for a negative time, which managed refuses.
     fn next_delay(&self, elapsed: i64) -> Option<i64> {
+        if elapsed < 0 {
+            return None;
+        }
         match self.picture.effect {
             Effect::Static | Effect::AmbientAwareness | Effect::AudioMeter => None,
             Effect::Reactive { fade, .. } => Some(host::delay(&self.pulses, elapsed, fade)),

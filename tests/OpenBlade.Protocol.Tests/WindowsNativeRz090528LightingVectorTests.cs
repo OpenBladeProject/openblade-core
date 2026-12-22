@@ -374,6 +374,7 @@ public sealed class WindowsNativeRz090528LightingVectorTests
     {
         TimeSpan elapsed = TimeSpan.FromTicks(tick);
         Assert.Throws<ArgumentOutOfRangeException>(() => effect.RenderFrame(TimeSpan.FromTicks(-1)));
+        Assert.Throws<ArgumentOutOfRangeException>(() => effect.GetNextFrameDelay(TimeSpan.FromTicks(-1)));
         Rz090528MatrixFrame frame = effect.RenderFrame(elapsed);
         TimeSpan? delay = effect.GetNextFrameDelay(elapsed);
         steps.Add(new JsonObject { ["render"] = new JsonArray(tick, delay?.Ticks, Digest(frame)) });

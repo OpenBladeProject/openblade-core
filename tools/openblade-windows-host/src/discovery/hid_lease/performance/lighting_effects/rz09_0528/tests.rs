@@ -127,7 +127,6 @@ fn effects_draw_managed_frames() {
     for row in rows {
         let name = &row["name"];
         let mut renderer = renderer(row);
-        assert!(renderer.render(-1).is_none(), "{name}");
         let mut last = None;
         for step in row["steps"].as_array().unwrap() {
             if let Some([tick, delay, expect]) = step["render"].as_array().map(Vec::as_slice) {
@@ -159,6 +158,11 @@ fn effects_draw_managed_frames() {
                     "{name} hole {hole}"
                 );
             }
+        }
+        // Managed refuses a time before the start, whatever the effect holds.
+        for tick in [-1, i64::MIN] {
+            assert!(renderer.render(tick).is_none(), "{name} at {tick}");
+            assert_eq!(renderer.next_delay(tick), None, "{name} at {tick}");
         }
         if let Some(expect) = row["canvas"].as_str() {
             assert_eq!(hex(&canvas(&last.unwrap())), expect, "{name}");
