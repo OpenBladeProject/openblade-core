@@ -11,16 +11,22 @@ use openblade_domain::cooling_pad::Settings;
 use std::{
     io,
     panic::{AssertUnwindSafe, catch_unwind},
-    sync::Arc,
-    thread::{Builder, JoinHandle},
+    sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering::SeqCst},
+    },
+    thread::Builder,
 };
-use tokio::sync::{
-    mpsc::{self, error::TrySendError},
-    oneshot,
+use tokio::{
+    sync::{
+        mpsc::{self, error::TrySendError},
+        oneshot,
+    },
+    time::{Instant, timeout_at},
 };
 
-/// Operations waiting for the thread. The maintenance loop has at most one,
-/// and each of the Service's connections at most one.
+/// Operations waiting for the thread: far more than the Service's own steps
+/// and the few requests it lets wait at once.
 const QUEUE: usize = 32;
 
 /// The active user's part of one maintenance tick: the saved settings to
@@ -124,18 +130,27 @@ fn run<P: Provider>(
     }
 }
 
+/// Runs one operation. The runtime stays valid if it panics, which leaves its
+/// state as an uncertain write does.
+fn run_guarded<P: Provider>(
+    runtime: &mut Runtime<P>,
+    operation: Operation,
+    cancel: &Cancel,
+) -> Result<Option<Reply>, Fault> {
+    catch_unwind(AssertUnwindSafe(|| run(runtime, operation, cancel)))
+        .unwrap_or_else(|_| Err(runtime.recover_from_panic()))
+}
+
 struct Job {
     operation: Operation,
     cancel: Cancel,
     reply: oneshot::Sender<Result<Option<Reply>, Fault>>,
+    claimed: Claim,
 }
 
-pub(crate) struct Worker {
-    /// None once the worker was stopped.
-    jobs: Option<mpsc::Sender<Job>>,
-    shared: Arc<Shared>,
-    thread: Option<JoinHandle<()>>,
-}
+/// Set once, by whichever comes first: the thread that begins the operation,
+/// or the caller that no longer waits for it to begin.
+type Claim = Arc<AtomicBool>;
 
 /// An operation in progress. Dropping it changes nothing: only Stop drops one,
 /// and Stop revokes control, so the operation ends at its next admission. A
@@ -144,20 +159,77 @@ pub(crate) struct Worker {
 pub(crate) struct Pending {
     /// Or why the operation was not queued.
     reply: Result<oneshot::Receiver<Result<Option<Reply>, Fault>>, Fault>,
+    claimed: Claim,
 }
 
 impl Pending {
     pub(crate) async fn reply(self) -> Result<Option<Reply>, Fault> {
         self.reply?.await.unwrap_or_else(|_| Err(stopped()))
     }
+
+    #[cfg(test)]
+    pub(crate) fn refused(&self) -> Option<&Fault> {
+        self.reply.as_ref().err()
+    }
+
+    /// The reply, awaited until `until` at most. An operation that has not
+    /// begun by then never does. One that has goes on, for a cancellation
+    /// could leave the pad uncertain.
+    pub(crate) async fn reply_by(self, until: Instant) -> Result<Option<Reply>, Fault> {
+        let mut reply = self.reply?;
+        if let Ok(ended) = timeout_at(until, &mut reply).await {
+            return ended.unwrap_or_else(|_| Err(stopped()));
+        }
+        if !self.claimed.swap(true, SeqCst) {
+            return Err(busy());
+        }
+        // It may have ended just now.
+        reply.try_recv().unwrap_or_else(|_| Err(unanswered()))
+    }
+}
+
+pub(crate) fn busy() -> Fault {
+    Fault::refused("Cooling pad control is busy. Try again.")
 }
 
 fn stopped() -> Fault {
-    Fault::Other("Cooling pad control has stopped.".to_owned())
+    Fault::refused("Cooling pad control has stopped.")
 }
 
-fn busy() -> Fault {
-    Fault::Other("Cooling pad control is busy. Try again.".to_owned())
+fn unanswered() -> Fault {
+    Fault::uncertain(
+        "The cooling pad has not finished this request in time, and it may still take effect. Read its configuration before continuing.",
+    )
+}
+
+/// The service handback a Stop owes, and its budget.
+type Handback = Option<(Operation, Cancel)>;
+
+/// The way to the thread.
+struct Lane {
+    jobs: mpsc::Sender<Job>,
+    /// Beside the queue, so a full one never refuses it.
+    handback: oneshot::Sender<Handback>,
+}
+
+/// The end of the thread, which has closed the pad's handle.
+#[must_use]
+pub(crate) struct Ended(Option<oneshot::Receiver<()>>);
+
+impl Ended {
+    pub(crate) async fn wait(self) {
+        if let Some(ended) = self.0 {
+            // Never sent: the thread drops its side last.
+            let _ = ended.await;
+        }
+    }
+}
+
+pub(crate) struct Worker {
+    /// None once the worker was stopped.
+    lane: Option<Lane>,
+    shared: Arc<Shared>,
+    ended: Option<oneshot::Receiver<()>>,
 }
 
 impl Worker {
@@ -168,27 +240,38 @@ impl Worker {
         build: impl FnOnce(Arc<Shared>) -> Runtime<P> + Send + 'static,
     ) -> io::Result<Self> {
         let (jobs, mut queue) = mpsc::channel::<Job>(QUEUE);
+        let (handback, mut owed) = oneshot::channel::<Handback>();
+        let (running, ended) = oneshot::channel::<()>();
         let owned = shared.clone();
-        let thread = Builder::new()
+        Builder::new()
             .name("openblade-cooling-pad".to_owned())
             .spawn(move || {
+                // Dropped after the runtime and its handle.
+                let _running = running;
                 let mut runtime = build(owned);
                 while let Some(job) = queue.blocking_recv() {
-                    let operation =
-                        AssertUnwindSafe(|| run(&mut runtime, job.operation, &job.cancel));
-                    // The runtime stays valid: a panic leaves its state as an
-                    // uncertain write does.
-                    let ended = catch_unwind(operation)
-                        .unwrap_or_else(|_| Err(runtime.recover_from_panic()));
-                    // The caller may have gone.
+                    // What still waits at Stop does not run. In either case
+                    // the caller may have gone.
+                    let ended = if queue.is_closed() {
+                        Err(stopped())
+                    } else if job.claimed.swap(true, SeqCst) {
+                        continue;
+                    } else {
+                        run_guarded(&mut runtime, job.operation, &job.cancel)
+                    };
                     let _ = job.reply.send(ended);
+                }
+                if let Ok(Some((operation, cancel))) = owed.try_recv() {
+                    // Its outcome is the saved record: a restoration that did
+                    // not run or did not end is owed at the next start.
+                    let _ = run_guarded(&mut runtime, operation, &cancel);
                 }
                 runtime.drain();
             })?;
         Ok(Self {
-            jobs: Some(jobs),
+            lane: Some(Lane { jobs, handback }),
             shared,
-            thread: Some(thread),
+            ended: Some(ended),
         })
     }
 
@@ -201,13 +284,15 @@ impl Worker {
     /// before it whenever its reply is awaited. A full queue refuses it.
     pub(crate) fn submit(&self, operation: Operation, cancel: Cancel) -> Pending {
         let (reply, ended) = oneshot::channel();
+        let claimed = Claim::default();
         let job = Job {
             operation,
             cancel,
             reply,
+            claimed: claimed.clone(),
         };
-        let queued = match &self.jobs {
-            Some(jobs) => jobs.try_send(job).map_err(|refused| match refused {
+        let queued = match &self.lane {
+            Some(lane) => lane.jobs.try_send(job).map_err(|refused| match refused {
                 TrySendError::Full(_) => busy(),
                 TrySendError::Closed(_) => stopped(),
             }),
@@ -215,19 +300,20 @@ impl Worker {
         };
         Pending {
             reply: queued.map(|()| ended),
+            claimed,
         }
     }
 
-    /// Ends control and closes the pad without a write once the operation in
-    /// progress has ended. No later operation is accepted.
-    pub(crate) fn stop(&mut self) {
+    /// Ends control. The thread finishes the operation in progress, whose next
+    /// write is refused, answers what still waits as stopped, runs `handback`
+    /// and closes the pad. No later operation is accepted.
+    pub(crate) fn stop(&mut self, handback: Handback) -> Ended {
         self.shared.revoke();
-        self.jobs = None;
-    }
-
-    /// Whether the thread has ended, which has closed the pad's handle.
-    pub(crate) fn ended(&self) -> bool {
-        self.thread.as_ref().is_none_or(JoinHandle::is_finished)
+        if let Some(lane) = self.lane.take() {
+            // Before the queue closes, so the thread finds it there.
+            let _ = lane.handback.send(handback);
+        }
+        Ended(self.ended.take())
     }
 }
 

@@ -19,7 +19,7 @@ use std::{
     io,
     rc::Rc,
     sync::{
-        Arc,
+        Arc, Mutex as StdMutex, PoisonError,
         atomic::{AtomicBool, Ordering::SeqCst},
         mpsc::{RecvTimeoutError, SyncSender, sync_channel},
     },
@@ -30,16 +30,17 @@ use openblade_domain::{
     fan_curve::Temperatures, low_power_gate::Transition, profile_set::CoolingPad,
 };
 use tokio::{
-    sync::{Mutex, mpsc, watch},
+    sync::{Mutex, Semaphore, mpsc, watch},
     time::{Instant, MissedTickBehavior, interval, sleep, timeout_at},
 };
 
 use super::{
-    ExchangeError, Logon, Publication, StatusSource,
+    ExchangeError, Logon, Publication, RECIPE_BUDGET, StatusSource,
     mailbox_read::MailboxSource,
     project_private_status, refresh_caller,
+    thermal_mutation::Runtime as Laptop,
     thermal_storage::ProfileLayer,
-    windows::{Caller, Stream},
+    windows::{Caller, MAX_CONNECTIONS, Stream},
 };
 use crate::{
     cooling_pad::{
@@ -50,7 +51,7 @@ use crate::{
             Status, Temperature,
         },
         store::Store,
-        worker::{Follow, Operation, Pending, Worker},
+        worker::{Ended, Follow, Operation, Pending, Worker, busy},
     },
     service_frame::{encode, write_payload},
     service_status::{
@@ -64,21 +65,32 @@ mod host;
 
 /// Managed `ServiceCoolingPadLoop`'s period.
 const TICK: Duration = Duration::from_millis(50);
-/// How often the loop looks for another console user. Every write reads the
-/// console user again itself.
-const USER_CHECK: Duration = Duration::from_millis(500);
+/// How long one reading of the console user answers for. The checks of one tick
+/// and the write they admit share it; a later write reads it again.
+const CONSOLE_USER: Duration = Duration::from_millis(25);
 /// Managed's budget for each handback.
 const HANDBACK: Duration = Duration::from_secs(2);
+/// How long the loop waits for one maintenance, so a pad that does not answer
+/// holds up neither the published status nor the next suspend.
+const MAINTENANCE: Duration = Duration::from_secs(2);
+/// How many pad requests may wait at once. The other connections stay free for
+/// the laptop's requests while the pad does not answer.
+const REQUESTS: usize = MAX_CONNECTIONS / 2;
 /// How long one temperature reading may take, as for the laptop's own curve.
 const SAMPLE_BUDGET: Duration = Duration::from_secs(2);
-/// The pause before a busy temperature worker is asked again.
-const SAMPLE_RETRY: Duration = Duration::from_millis(20);
+/// The pause before a busy temperature worker is asked again. The laptop's own
+/// curve asks once a second, and the pad must not take its place there.
+const SAMPLE_RETRY: Duration = Duration::from_secs(1);
+/// How often the pad's thread looks whether its reading is still wanted.
+const SAMPLE_POLL: Duration = Duration::from_millis(20);
 
 /// Managed `InteractiveSessionAuthority`'s refusal.
 const INACTIVE: &str = "Cooling pad control requires the active local interactive Windows session.";
 const UNAVAILABLE: &str = "Cooling pad control is unavailable in this Service.";
 const NO_CLIENT: &str = "The cooling pad client process identity is unavailable.";
-const THREAD_RUNNING: &str = "The cooling pad did not stop before the drain deadline.";
+/// Recorded once for a saved profile whose pad settings are not valid.
+#[cfg(feature = "service-diagnostics-export-v1")]
+pub(super) const PROFILE_REFUSED: &str = "The cooling pad settings of a saved profile are invalid. The pad uses the settings of its own page.";
 
 /// A user's SID and Windows session.
 pub(super) type User = (String, u32);
@@ -111,9 +123,32 @@ struct Gate {
     host: Arc<dyn Host>,
     /// Whether the published status reports battery power.
     battery: AtomicBool,
+    /// The latest reading of the console user (`CONSOLE_USER`).
+    console: StdMutex<Option<(std::time::Instant, Option<User>)>>,
 }
 
 impl Gate {
+    fn new(host: Arc<dyn Host>) -> Arc<Self> {
+        Arc::new(Self {
+            host,
+            battery: AtomicBool::new(false),
+            console: StdMutex::default(),
+        })
+    }
+
+    fn console_user(&self) -> Option<User> {
+        let mut latest = self.console.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((at, user)) = &*latest
+            && at.elapsed() < CONSOLE_USER
+        {
+            return user.clone();
+        }
+        let at = std::time::Instant::now();
+        let user = self.host.console_user();
+        *latest = Some((at, user.clone()));
+        user
+    }
+
     fn awake(&self) -> bool {
         self.host.trusted(false)
             && self
@@ -123,7 +158,7 @@ impl Gate {
     }
 
     fn controls(&self, user: &User) -> bool {
-        self.host.console_user().as_ref() == Some(user)
+        self.console_user().as_ref() == Some(user)
     }
 
     fn power(&self, generation: Option<u64>) -> bool {
@@ -188,7 +223,7 @@ fn temperature_source(gate: Arc<Gate>, requests: mpsc::Sender<Reading>) -> Tempe
             return Temperatures::default();
         }
         loop {
-            match answer.recv_timeout(SAMPLE_RETRY) {
+            match answer.recv_timeout(SAMPLE_POLL) {
                 Ok(temperatures) => return temperatures,
                 Err(RecvTimeoutError::Disconnected) => return Temperatures::default(),
                 // A suspend's handback waits for this thread.
@@ -204,17 +239,22 @@ fn temperature_source(gate: Arc<Gate>, requests: mpsc::Sender<Reading>) -> Tempe
 
 /// Managed `ActiveCoolingPadProfile` for the class `power` resolves: the
 /// active application's settings, else that class's, and None while the source
-/// is not classified.
-pub(super) fn profile(layer: &ProfileLayer, power: i32) -> io::Result<Option<PadProfile>> {
+/// is not classified. Settings that are not valid are none, so an accessory's
+/// saved entry never fails a laptop request; `laptop` records them once.
+pub(super) fn profile(
+    layer: &ProfileLayer,
+    power: i32,
+    laptop: &Laptop,
+) -> io::Result<Option<PadProfile>> {
     let Some(source) = super::thermal_storage::power_source(power) else {
         return Ok(None);
     };
     let settings = match layer.at(power)? {
         Some(resolved) => match &resolved.profile.cooling_pad {
             Some(CoolingPad::Typed(settings)) => Some((**settings).clone()),
-            // Saved profiles were validated; managed accepts no such document.
             Some(CoolingPad::NotWellFormed) => {
-                return Err(io::Error::from(io::ErrorKind::InvalidData));
+                laptop.refuse_pad_profile();
+                None
             }
             None => None,
         },
@@ -238,6 +278,12 @@ pub(super) struct Pad {
     policy: RefCell<Option<UserPolicy>>,
     /// The last suspend whose revocation ran.
     suspended: Cell<u64>,
+    /// Whether the active user's settings are still to be loaded.
+    unloaded: Cell<bool>,
+    /// A place for each request that may wait (`REQUESTS`).
+    requests: Semaphore,
+    /// Whether an invalid profile entry was recorded.
+    profile_refused: Cell<bool>,
 }
 
 impl Pad {
@@ -263,10 +309,7 @@ impl Pad {
         store: impl FnOnce() -> Store + Send + 'static,
         mirror: Tap,
     ) -> io::Result<Self> {
-        let gate = Arc::new(Gate {
-            host,
-            battery: AtomicBool::new(false),
-        });
+        let gate = Gate::new(host);
         let (requests, readings) = mpsc::channel(1);
         let shared = Arc::<Shared>::default();
         let temperatures = {
@@ -294,7 +337,15 @@ impl Pad {
             activation: Mutex::default(),
             policy: RefCell::default(),
             suspended: Cell::new(0),
+            unloaded: Cell::new(false),
+            requests: Semaphore::new(REQUESTS),
+            profile_refused: Cell::new(false),
         })
+    }
+
+    /// Whether this is the first refusal of a saved profile's pad settings.
+    pub(super) fn refuse_profile(&self) -> bool {
+        !self.profile_refused.replace(true)
     }
 
     pub(super) fn shared(&self) -> &Arc<Shared> {
@@ -313,7 +364,7 @@ impl Pad {
     async fn activate(&self, user: &User) {
         let _serial = self.activation.lock().await;
         let previous = self.active.borrow().clone();
-        if previous.as_ref() == Some(user) {
+        if previous.as_ref() == Some(user) && !self.unloaded.get() {
             return;
         }
         let until = Instant::now() + HANDBACK;
@@ -330,7 +381,10 @@ impl Pad {
         self.policy.replace(None);
         let load = Operation::SetUser(user.0.clone());
         let load = self.submit(load, Cancel::default());
-        let _ = timeout_at(until, load.reply()).await;
+        let loaded = timeout_at(until, load.reply()).await;
+        // A full queue refused it: the next tick asks again.
+        self.unloaded
+            .set(matches!(loaded, Ok(Err(fault)) if fault == busy()));
     }
 
     /// Ends control once for each suspend, also one that a resume followed
@@ -350,18 +404,16 @@ impl Pad {
     }
 
     /// Managed `ReleaseCoolingPadForLifecycleAsync`, after control ended.
-    fn hand_back(&self, suspend: Option<u64>, budget: Cancel) -> Option<Pending> {
+    fn handback(&self, suspend: Option<u64>) -> Option<Operation> {
         // An apply still running has saved its record and not reported it.
         if !self.shared.status().recovery_required && !self.shared.retains_ownership() {
             return None;
         }
         let user = self.active.borrow().clone()?;
-        let admission = self.gate.hands_back(&user, suspend);
-        let release = Operation::Release {
+        Some(Operation::Release {
             user: None,
-            admission,
-        };
-        Some(self.submit(release, budget))
+            admission: self.gate.hands_back(&user, suspend),
+        })
     }
 
     /// The pad's part of preparing suspend `generation`, within what is left
@@ -369,22 +421,22 @@ impl Pad {
     pub(super) async fn prepare_suspend(&self, generation: u64, end: Instant) {
         self.see_suspend();
         let until = end.min(Instant::now() + HANDBACK);
-        if let Some(handback) = self.hand_back(Some(generation), Cancel::until(until.into_std())) {
+        if let Some(handback) = self.handback(Some(generation)) {
+            let handback = self.submit(handback, Cancel::until(until.into_std()));
             let _ = timeout_at(until, handback.reply()).await;
         }
     }
 
     /// Stop's first step: control ends and the handback starts beside the
     /// laptop's own cleanup, which never waits for the pad.
-    pub(super) fn begin_stop(self: Rc<Self>, deadline: Instant) -> Stopping {
+    pub(super) fn begin_stop(&self, deadline: Instant) -> Stopping {
         self.shared.revoke_until_next_start();
         let until = deadline.min(Instant::now() + HANDBACK);
-        let handback = self.hand_back(None, Cancel::until(until.into_std()));
+        let budget = Cancel::until(until.into_std());
+        let handback = self.handback(None).map(|handback| (handback, budget));
         Stopping {
-            pad: self,
-            handback,
+            ended: self.worker.borrow_mut().stop(handback),
             until,
-            deadline,
         }
     }
 }
@@ -392,28 +444,21 @@ impl Pad {
 /// The pad's Stop in progress.
 #[must_use]
 pub(super) struct Stopping {
-    pad: Rc<Pad>,
-    handback: Option<Pending>,
+    ended: Ended,
     until: Instant,
-    deadline: Instant,
 }
 
 impl Stopping {
-    /// Ends the pad's thread, which closes its handle. The handback's outcome
-    /// changes nothing here: the saved restoration state is retained for the
-    /// next start. A thread held in one native call is reported.
-    pub(super) async fn finish(self) -> io::Result<()> {
-        if let Some(handback) = self.handback {
-            let _ = timeout_at(self.until, handback.reply()).await;
-        }
-        self.pad.worker.borrow_mut().stop();
-        while !self.pad.worker.borrow().ended() {
-            if Instant::now() >= self.deadline {
-                return Err(io::Error::new(io::ErrorKind::TimedOut, THREAD_RUNNING));
-            }
-            sleep(Duration::from_millis(5)).await;
-        }
-        Ok(())
+    /// Waits until the pad's thread has handed the pad back and closed its
+    /// handle, or the handback's budget ends. The outcome fails nothing, as in
+    /// managed: the saved record owes what was not restored to the next start.
+    ///
+    /// A thread held in one native call is left to it. It can write nothing
+    /// after that call: control has ended, and each write of the handback asks
+    /// `Gate::hands_back` first, which refuses once the origin is revoked. The
+    /// process takes the thread and its handle with it.
+    pub(super) async fn finish(self) {
+        let _ = timeout_at(self.until, self.ended.wait()).await;
     }
 }
 
@@ -441,19 +486,14 @@ impl Port {
     async fn ticks(&self) -> io::Result<()> {
         let mut ticks = interval(TICK);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
-        let mut user_check = Instant::now();
         let mut seen = None;
         let mut published = None;
         loop {
             ticks.tick().await;
             self.pad.see_suspend();
             if self.pad.gate.awake() {
-                if Instant::now() >= user_check {
-                    user_check = Instant::now() + USER_CHECK;
-                    let user = self.pad.gate.host.console_user();
-                    if let Some(user) = user {
-                        self.pad.activate(&user).await;
-                    }
+                if let Some(user) = self.pad.gate.console_user() {
+                    self.pad.activate(&user).await;
                 }
                 self.maintain(&mut seen).await;
             }
@@ -503,7 +543,10 @@ impl Port {
             follow,
         };
         // A failure is in the pad's own message.
-        let _ = pad.submit(maintain, Cancel::default()).reply().await;
+        let _ = pad
+            .submit(maintain, Cancel::default())
+            .reply_by(Instant::now() + MAINTENANCE)
+            .await;
     }
 
     /// The latest publication, whose power source every later write is
@@ -552,9 +595,17 @@ impl Port {
         }
     }
 
-    /// One request of `user`, whose client is process `pid`.
-    async fn answer(&self, request: &StatusRequest, user: &User, pid: Option<u32>) -> Reply {
+    /// One request of `user`, whose client is process `pid`. It has the time
+    /// of a laptop control request; an error is a request without an outcome.
+    async fn answer(
+        &self,
+        request: &StatusRequest,
+        user: &User,
+        pid: Option<u32>,
+    ) -> Result<Reply, Fault> {
+        let until = Instant::now() + RECIPE_BUDGET;
         let pad = &self.pad;
+        let _place = pad.requests.try_acquire().map_err(|_| busy())?;
         pad.activate(user).await;
         let latest = self.latest();
         let client = || pid.and_then(|pid| Some((pid, pad.gate.host.client(pid)?)));
@@ -573,7 +624,7 @@ impl Port {
                             .cooling_pad_policy(&user.0)
                             .and_then(|policy| intent(policy.profile)),
                     },
-                    Err(error) => return blocked(error.to_string()),
+                    Err(error) => return Ok(blocked(error.to_string())),
                 }
             }
             StatusRequest::ReleaseCoolingPadControl { .. } => Operation::Release {
@@ -587,7 +638,7 @@ impl Port {
                 ..
             } => {
                 let (Some((pid, client)), Some(id)) = (client(), lease(lease_id)) else {
-                    return blocked(NO_CLIENT);
+                    return Ok(blocked(NO_CLIENT));
                 };
                 let (gate, holder, alive) = (pad.gate.clone(), user.clone(), client.alive.clone());
                 Operation::SetLease(Demand {
@@ -600,7 +651,7 @@ impl Port {
             }
             StatusRequest::RemoveCoolingPadDemandLease { lease_id, .. } => {
                 let (Some((pid, client)), Some(id)) = (client(), lease(lease_id)) else {
-                    return blocked(NO_CLIENT);
+                    return Ok(blocked(NO_CLIENT));
                 };
                 Operation::RemoveLease {
                     id,
@@ -611,11 +662,11 @@ impl Port {
                 user: user.0.clone(),
             },
         };
-        match pad.submit(operation, Cancel::default()).reply().await {
-            Ok(Some(reply)) => reply,
-            Ok(None) => blocked(UNAVAILABLE),
-            Err(fault) => failed(&fault),
-        }
+        let served = pad
+            .submit(operation, Cancel::default())
+            .reply_by(until)
+            .await?;
+        Ok(served.unwrap_or_else(|| blocked(UNAVAILABLE)))
     }
 }
 
@@ -638,9 +689,17 @@ fn blocked(message: impl Into<String>) -> Reply {
     }
 }
 
-fn failed(fault: &Fault) -> Reply {
+/// The outcome of a request that has none of its own. One that was refused
+/// before it began changed nothing.
+fn unserved(fault: &Fault) -> Reply {
+    use crate::cooling_pad::runtime::Outcome;
+    let refused = matches!(fault, Fault::Operation { unknown: false, .. });
     Reply {
-        outcome: crate::cooling_pad::runtime::Outcome::Failed,
+        outcome: if refused {
+            Outcome::Blocked
+        } else {
+            Outcome::Failed
+        },
         message: fault.message().to_owned(),
     }
 }
@@ -670,10 +729,16 @@ pub(super) async fn serve(
                 port.publish(&mut None).map_err(Runtime)?;
                 source.lock().await.verify_origin().map_err(Runtime)?;
                 if matches!(request, StatusRequest::ReadCoolingPadStatus { .. }) {
-                    let latest = port.publisher.borrow().active.clone();
-                    let status = project_private_status(stream, caller, &latest)?;
-                    StatusResponse::success(request, status)
+                    if let Err(fault) = &reply {
+                        // The published status is not what was asked for.
+                        StatusResponse::failure(request, fault.message(), None)
+                    } else {
+                        let latest = port.publisher.borrow().active.clone();
+                        let status = project_private_status(stream, caller, &latest)?;
+                        StatusResponse::success(request, status)
+                    }
                 } else {
+                    let reply = reply.unwrap_or_else(|fault| unserved(&fault));
                     let outcome = super::thermal_mutation::Outcome {
                         status: reply.outcome as u8,
                         message: reply.message,

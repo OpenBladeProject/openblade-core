@@ -315,6 +315,27 @@ async fn an_uncertain_frame_latches_and_a_refused_one_stops_the_stream() {
     rig.stop().await;
 }
 
+/// The cooling pad mirrors the frames the keyboard took: a refused one is not
+/// counted as one.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[tokio::test]
+async fn a_frame_that_was_not_written_is_not_mirrored() {
+    let rig = Rig::new(MemoryFiles::default());
+    let mirror = rig.runtime.mirror_tap();
+    let sequence = || mirror.latest().unwrap().sequence;
+    lit(&rig, [0x40, 1, 0]);
+    assert_eq!(set(&rig, 1, SPECTRUM).await.0, 1);
+    let first = sequence();
+    rig.runtime.stream_frame(due(&rig).0).await.unwrap();
+    assert_eq!(sequence(), first + 1);
+    rig.port.state.lock().unwrap().matrix_refuse = Some(3);
+    rig.runtime.stream_frame(due(&rig).0).await.unwrap();
+    assert!(mirror.latest().is_none(), "the renderer ended");
+    assert_eq!(set(&rig, 2, SPECTRUM).await.0, 1);
+    assert_eq!(sequence(), first + 2);
+    rig.stop().await;
+}
+
 /// While a request or the origin tick holds the operation gate, the frame
 /// is skipped and tried again one interval later: a visible pause, which
 /// managed's stream (outside its operation gate) does not have.

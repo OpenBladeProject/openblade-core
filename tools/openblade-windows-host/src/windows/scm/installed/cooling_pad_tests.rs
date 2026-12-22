@@ -29,6 +29,8 @@ pub(in super::super) struct Script {
     pub(in super::super) power: Option<u64>,
     pub(in super::super) battery: Option<bool>,
     pub(in super::super) client: Option<(u64, Arc<AtomicBool>)>,
+    /// How often the console user was read.
+    console_reads: usize,
 }
 
 /// A scripted Windows and origin.
@@ -52,6 +54,7 @@ impl World {
             power: Some(1),
             battery: Some(false),
             client: Some((9, Arc::new(AtomicBool::new(true)))),
+            console_reads: 0,
         })))
     }
 
@@ -73,7 +76,9 @@ impl Host for World {
         self.script().low_power
     }
     fn console_user(&self) -> Option<User> {
-        self.script().user.clone()
+        let mut script = self.script();
+        script.console_reads += 1;
+        script.user.clone()
     }
     fn power_generation(&self) -> Option<u64> {
         self.script().power
@@ -179,7 +184,18 @@ impl Bench {
         request["requestId"] = json!("11111111-2222-3333-4444-555555555555");
         let request = serde_json::from_value(request).unwrap();
         let user = (sid.to_owned(), SESSION);
-        self.port.answer(&request, &user, Some(pid)).await
+        let served = self.port.answer(&request, &user, Some(pid)).await;
+        served.unwrap_or_else(|fault| unserved(&fault))
+    }
+
+    /// Holds the pad's thread in its next command until the sender is dropped.
+    async fn hold(&self) -> std::sync::mpsc::Sender<()> {
+        let release = held(&self.pad);
+        let read = Operation::Read {
+            user: USER.to_owned(),
+        };
+        drop(self.port.pad.submit(read, Cancel::default()));
+        release.entered().await
     }
 
     async fn apply(&self, rpm: i32) {
@@ -213,6 +229,40 @@ impl Bench {
             waited = tokio::time::timeout(Duration::from_secs(10), until) => waited.unwrap(),
         }
     }
+}
+
+/// What a timer of the paused clock may add to its time.
+const TIMER: Duration = Duration::from_millis(1);
+
+/// The next command of `pad` waits.
+pub(in super::super) struct Held {
+    release: std::sync::mpsc::Sender<()>,
+    entries: std::sync::mpsc::Receiver<()>,
+}
+
+pub(in super::super) fn held(pad: &Handle) -> Held {
+    let (release, wait) = std::sync::mpsc::channel::<()>();
+    let (entered, entries) = std::sync::mpsc::channel();
+    pad.pad().hook = Some(Box::new(move |_| {
+        let _ = entered.send(());
+        let _ = wait.recv();
+    }));
+    Held { release, entries }
+}
+
+impl Held {
+    /// Once a command arrived; it ends when the result is dropped.
+    pub(in super::super) async fn entered(self) -> std::sync::mpsc::Sender<()> {
+        while self.entries.try_recv().is_err() {
+            tokio::task::yield_now().await;
+        }
+        self.release
+    }
+}
+
+/// Until the console user is read again (`CONSOLE_USER`).
+fn read_again() {
+    std::thread::sleep(CONSOLE_USER);
 }
 
 fn publication(active: Snapshot) -> Arc<Publication> {
@@ -260,12 +310,7 @@ type Change = fn(&mut Script);
 #[test]
 fn every_admission_condition_closes_the_write_alone() {
     let user = (USER.to_owned(), SESSION);
-    let gate = |world: &World| {
-        Arc::new(Gate {
-            host: Arc::new(world.clone()),
-            battery: AtomicBool::new(false),
-        })
-    };
+    let gate = |world: &World| Gate::new(Arc::new(world.clone()));
     // What changed, and whether control itself continues.
     let changes: [(Change, bool); 10] = [
         (|script| script.trusted = false, false),
@@ -285,6 +330,7 @@ fn every_admission_condition_closes_the_write_alone() {
         let (writes, continues) = (gate.writes(&user), gate.continues(&user));
         assert!(writes() && continues());
         change(&mut world.script());
+        read_again();
         assert!(!writes(), "{index}");
         assert_eq!(continues(), continued, "{index}");
     }
@@ -304,10 +350,7 @@ fn every_admission_condition_closes_the_write_alone() {
 fn a_handback_belongs_to_its_exact_suspend_or_to_stop() {
     let user = (USER.to_owned(), SESSION);
     let world = World::new(USER, SESSION);
-    let gate = Arc::new(Gate {
-        host: Arc::new(world.clone()),
-        battery: AtomicBool::new(false),
-    });
+    let gate = Gate::new(Arc::new(world.clone()));
     let suspend = gate.hands_back(&user, Some(3));
     let stop = gate.hands_back(&user, None);
     for (generation, admitted) in [(1, false), (2, false), (3, true), (4, false), (5, false)] {
@@ -331,13 +374,11 @@ fn a_handback_belongs_to_its_exact_suspend_or_to_stop() {
     for change in changes {
         let world = World::new(USER, SESSION);
         world.script().owns_stop = true;
-        let gate = Arc::new(Gate {
-            host: Arc::new(world.clone()),
-            battery: AtomicBool::new(false),
-        });
+        let gate = Gate::new(Arc::new(world.clone()));
         let stop = gate.hands_back(&user, None);
         assert!(stop());
         change(&mut world.script());
+        read_again();
         assert!(!stop());
     }
 }
@@ -432,7 +473,7 @@ async fn a_start_applies_the_saved_settings() {
     first.world.script().owns_stop = true;
     let deadline = Instant::now() + Duration::from_secs(2);
     let port = first.port.clone();
-    port.pad.begin_stop(deadline).finish().await.unwrap();
+    port.pad.begin_stop(deadline).finish().await;
     assert!(first.disk.ownership().is_none());
     first.pad.pad().fans[1] = [1, 30];
     let second = Bench::over(first.pad.clone(), first.disk.clone());
@@ -478,21 +519,17 @@ async fn another_users_choices_are_forgotten() {
 
 /// Neither the handback nor the new user's load holds up a request or the
 /// loop behind an operation in progress; both still run in their order.
-#[tokio::test(start_paused = true)]
+#[tokio::test]
 async fn another_user_waits_for_the_pad_no_longer_than_its_handback() {
     let bench = Bench::new();
     bench.apply(900).await;
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let (entered, entries) = std::sync::mpsc::channel();
-    bench.pad.pad().hook = Some(Box::new(move |_| {
-        let _ = entered.send(());
-        let _ = held.recv();
-    }));
+    let held = held(&bench.pad);
     let read = |user: &str| Operation::Read {
         user: user.to_owned(),
     };
     let first = bench.port.pad.submit(read(USER), Cancel::default());
-    entries.recv().unwrap();
+    let release = held.entered().await;
+    tokio::time::pause();
     let other = (OTHER.to_owned(), SESSION);
     tokio::time::timeout(HANDBACK * 2, bench.port.pad.activate(&other))
         .await
@@ -505,31 +542,76 @@ async fn another_user_waits_for_the_pad_no_longer_than_its_handback() {
     assert!(last.reply().await.is_ok());
 }
 
+/// A queue that was full when the user changed loses neither the change nor the
+/// new user's settings.
+#[tokio::test]
+async fn another_users_settings_load_once_the_queue_has_room() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    let read = || Operation::Read {
+        user: USER.to_owned(),
+    };
+    while bench
+        .port
+        .pad
+        .submit(read(), Cancel::default())
+        .refused()
+        .is_none()
+    {}
+    let other = (OTHER.to_owned(), SESSION);
+    bench.port.pad.activate(&other).await;
+    bench.world.script().user = Some(other);
+    read_again();
+    assert_eq!(bench.pad_status().requested, fixed(900));
+    drop(release);
+    bench
+        .run_until(|bench| bench.pad_status().requested == Settings::default())
+        .await;
+}
+
 /// Stop closes the next write of an operation it finds in progress.
 #[tokio::test]
 async fn stop_ends_control_before_the_operation_in_progress_does() {
     let bench = Bench::new();
     bench.apply(900).await;
     bench.world.script().owns_stop = true;
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let (entered, entries) = std::sync::mpsc::channel();
-    bench.pad.pad().hook = Some(Box::new(move |_| {
-        let _ = entered.send(());
-        let _ = held.recv();
-    }));
-    let request = Operation::Read {
-        user: USER.to_owned(),
-    };
-    let read = bench.port.pad.submit(request, Cancel::default());
-    entries.recv().unwrap();
+    let release = bench.hold().await;
     assert!(bench.pad_status().active);
     let deadline = Instant::now() + Duration::from_secs(5);
-    let stopping = bench.port.pad.clone().begin_stop(deadline);
+    let stopping = bench.port.pad.begin_stop(deadline);
     assert!(!bench.pad_status().active);
     drop(release);
-    assert!(read.reply().await.is_ok());
-    stopping.finish().await.unwrap();
+    stopping.finish().await;
     assert!(bench.disk.ownership().is_none());
+}
+
+/// Once the origin is revoked, a handback in progress sends nothing after the
+/// command it is in.
+#[tokio::test]
+async fn a_handback_writes_nothing_after_the_origin_is_revoked() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    bench.world.script().owns_stop = true;
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (entered, entries) = std::sync::mpsc::channel();
+    bench.pad.pad().hook = Some(Box::new(move |(_, id)| {
+        // Sets only: the reads before the first one pass.
+        if id & 0x80 == 0 {
+            let _ = entered.send(());
+            let _ = held.recv();
+        }
+    }));
+    let writes = bench.pad.pad().writes.len();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stopping = bench.port.pad.begin_stop(deadline);
+    entries.recv_timeout(Duration::from_secs(5)).unwrap();
+    // What `Origin::revoke` leaves `Native::trusted` to say.
+    bench.world.script().owns_stop = false;
+    drop(release);
+    stopping.finish().await;
+    assert_eq!(bench.pad.pad().writes.len(), writes + 1);
+    assert!(bench.disk.ownership().is_some());
 }
 
 #[tokio::test]
@@ -572,27 +654,105 @@ async fn a_suspend_the_loop_never_saw_still_restarts_control() {
     assert_eq!(bench.pad.pad().writes.len(), after);
 }
 
+/// Stop leaves a thread that does not end to its call: no longer than the
+/// handback's own budget, and with nothing written afterwards.
 #[tokio::test]
-async fn stop_reports_a_pad_thread_that_does_not_end() {
+async fn stop_waits_for_a_held_pad_thread_no_longer_than_its_handback() {
     let bench = Bench::new();
+    bench.apply(900).await;
+    let release = bench.hold().await;
     bench.world.script().owns_stop = true;
-    let (release, held) = std::sync::mpsc::channel::<()>();
-    let (entered, entries) = std::sync::mpsc::channel();
-    bench.pad.pad().hook = Some(Box::new(move |_| {
-        let _ = entered.send(());
-        let _ = held.recv();
-    }));
-    let request = Operation::Read {
-        user: USER.to_owned(),
-    };
-    let read = bench.port.pad.submit(request, Cancel::default());
-    entries.recv().unwrap();
-    let deadline = Instant::now() + Duration::from_millis(50);
-    let stopping = bench.port.pad.clone().begin_stop(deadline);
-    let error = stopping.finish().await.unwrap_err();
-    assert_eq!(error.kind(), io::ErrorKind::TimedOut);
+    let writes = bench.pad.pad().writes.len();
+    tokio::time::pause();
+    let began = Instant::now();
+    let stopping = bench.port.pad.begin_stop(began + HANDBACK * 3);
+    let ended = tokio::time::timeout(HANDBACK * 2, stopping.finish()).await;
+    ended.expect("the Stop waits for the pad");
+    let waited = began.elapsed();
+    assert!(
+        (HANDBACK..=HANDBACK + TIMER).contains(&waited),
+        "{waited:?}"
+    );
+    bench.world.script().owns_stop = false;
     drop(release);
-    assert!(read.reply().await.is_ok());
+    // The thread takes its state files with it.
+    let closed = std::time::Instant::now();
+    while bench.disk.shared() {
+        assert!(closed.elapsed() < Duration::from_secs(10));
+        std::thread::sleep(Duration::from_millis(1));
+    }
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+    assert!(bench.disk.ownership().is_some());
+}
+
+/// A pad that does not answer keeps no request past its time, and keeps few
+/// enough of them that the laptop's still get a connection.
+#[tokio::test]
+async fn a_held_pad_answers_each_request_in_time() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let writes = bench.pad.pad().writes.len();
+    let release = bench.hold().await;
+    tokio::time::pause();
+    let began = Instant::now();
+    let answered = std::cell::RefCell::new(Vec::new());
+    let mut requests: Vec<_> = (0..=REQUESTS)
+        .map(|_| {
+            Box::pin(async {
+                let reply = bench.ask(settings_request(1200)).await;
+                answered.borrow_mut().push((reply, began.elapsed()));
+            })
+        })
+        .collect();
+    std::future::poll_fn(|context| {
+        requests.retain_mut(|request| request.as_mut().poll(context).is_pending());
+        if requests.is_empty() {
+            std::task::Poll::Ready(())
+        } else {
+            std::task::Poll::Pending
+        }
+    })
+    .await;
+    for (index, (reply, at)) in answered.borrow().iter().enumerate() {
+        // The one too many at once, the others at their bound.
+        let expected = [Duration::ZERO, RECIPE_BUDGET][usize::from(index > 0)];
+        assert!(
+            (expected..=expected + TIMER).contains(at),
+            "{index}: {at:?}"
+        );
+        assert_eq!(reply.outcome, Outcome::Blocked);
+        assert_eq!(reply.message, busy().message());
+    }
+    // None of them runs later either.
+    tokio::time::resume();
+    drop(release);
+    let read = bench
+        .ask(json!({"operation": "readCoolingPadStatus"}))
+        .await;
+    assert_ne!(read.outcome, Outcome::Failed, "{}", read.message);
+    assert_eq!(bench.pad.pad().writes.len(), writes);
+}
+
+/// A maintenance the pad does not end holds up neither the loop's status nor
+/// what it sees next.
+#[tokio::test]
+async fn a_held_pad_does_not_stop_the_loop() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    tokio::time::pause();
+    bench
+        .run(async {
+            sleep(MAINTENANCE / 2).await;
+            bench.world.script().low_power = transition(1);
+            sleep(MAINTENANCE).await;
+        })
+        .await;
+    assert!(
+        !bench.pad_status().active,
+        "the loop did not see the suspend"
+    );
+    drop(release);
 }
 
 #[tokio::test]
@@ -632,6 +792,42 @@ async fn the_loop_answers_the_pads_thread() {
     // Without a laptop reader there is no sample, which is no reading.
     bench.port.read_temperatures(readings).await;
     assert_eq!(answer.try_recv(), Ok(Temperatures::default()));
+}
+
+/// One reading of the console user answers for a whole tick, and low power
+/// needs none.
+#[tokio::test]
+async fn the_loop_reads_the_console_user_once_a_tick() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let reads = |bench: &Bench| bench.world.script().console_reads;
+    let (before, began) = (reads(&bench), std::time::Instant::now());
+    bench.run_for(TICK * 10).await;
+    let ticks = began.elapsed().as_nanos().div_ceil(TICK.as_nanos()) as usize + 1;
+    let read = reads(&bench) - before;
+    assert!((2..=ticks).contains(&read), "{read} in {ticks} ticks");
+    bench.world.script().low_power = transition(1);
+    bench.run_for(TICK * 2).await;
+    let before = reads(&bench);
+    bench.run_for(TICK * 4).await;
+    assert_eq!(reads(&bench), before);
+}
+
+/// A lease needs its holder at the console as well as its running client.
+#[tokio::test]
+async fn a_lease_needs_its_holder_at_the_console() {
+    let bench = Bench::new();
+    let mut allowed = settings_request(900);
+    allowed["settings"]["allowDemandApi"] = json!(true);
+    bench.ask(allowed).await;
+    bench.world.script().user = None;
+    read_again();
+    let refused = bench.ask(lease_request(1500)).await;
+    assert_eq!(refused.outcome, Outcome::Blocked, "{}", refused.message);
+    bench.world.script().user = Some((USER.into(), SESSION));
+    read_again();
+    let held = bench.ask(lease_request(1500)).await;
+    assert_ne!(held.outcome, Outcome::Blocked, "{}", held.message);
 }
 
 #[test]

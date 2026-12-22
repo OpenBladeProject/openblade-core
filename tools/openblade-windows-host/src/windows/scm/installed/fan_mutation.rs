@@ -1914,8 +1914,11 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
-            let projected = projected
-                .with_cooling_pad_profile(super::super::cooling_pad::profile(&layer, class)?);
+            let projected = projected.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                &layer,
+                class,
+                &policy_runtime,
+            )?);
             policy_runtime.project_saved_members(
                 projected,
                 &store,
@@ -2230,8 +2233,9 @@ impl Runtime {
             }
             #[cfg(feature = "service-cooling-pad-v1")]
             {
-                base = base
-                    .with_cooling_pad_profile(super::super::cooling_pad::profile(&layer, power)?);
+                base = base.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                    &layer, power, self,
+                )?);
             }
             base = base
                 .thermal_profiles(permit.storage.profiles()?)?

@@ -293,6 +293,11 @@ impl Disk {
         self.0.lock().unwrap()
     }
 
+    /// Whether a runtime still holds these files.
+    pub(crate) fn shared(&self) -> bool {
+        Arc::strong_count(&self.0) > 1
+    }
+
     pub(crate) fn has(&self, start: &str) -> bool {
         self.state()
             .files

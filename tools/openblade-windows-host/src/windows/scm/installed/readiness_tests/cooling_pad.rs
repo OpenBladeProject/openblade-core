@@ -6,7 +6,7 @@ use crate::{
         mirror::Tap,
         pad_model::{Disk, Handle},
     },
-    installed::readiness::cooling_pad::tests::{World, composed},
+    installed::readiness::cooling_pad::tests::{World, composed, held},
 };
 use openblade_domain::low_power_gate::Transition;
 use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
@@ -129,6 +129,82 @@ async fn an_operation_is_published_and_stop_hands_the_pad_back() {
     bench.rig.stop().await;
     assert!(bench.disk.ownership().is_none());
     assert_eq!(bench.rig.port.state.lock().unwrap().writes, laptop);
+}
+
+/// Reads the pad and leaves its thread in that read until the sender is
+/// dropped. The connection has gone.
+async fn hold(bench: &Padded) -> std::sync::mpsc::Sender<()> {
+    let held = held(&bench.pad);
+    tokio::select! {
+        reply = bench.rig.request(read()) => panic!("the pad answered: {reply}"),
+        release = held.entered() => release,
+    }
+}
+
+/// A pad thread that does not end takes nothing from the laptop's Stop: the
+/// reader retires at once, the drain succeeds within its bound, and the origin
+/// the pad's handback needs is revoked last.
+#[tokio::test]
+async fn a_held_pad_thread_leaves_the_laptops_stop_alone() {
+    use crate::installed::readiness::SOURCE_DRAIN_TIMEOUT;
+    keep_real_clock();
+    let bench = padded().await;
+    let rig = &bench.rig;
+    rig.request(fixed(900)).await;
+    let release = hold(&bench).await;
+    bench.world.script().owns_stop = true;
+    let began = tokio::time::Instant::now();
+    let drain = async {
+        let mut source = rig.source.lock().await;
+        source.drain_by(began + SOURCE_DRAIN_TIMEOUT).await
+    };
+    let retired = async {
+        while !rig.custody.retired.load(Ordering::Acquire) {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        assert!(!rig.custody.origin_revoked.load(Ordering::Acquire));
+        began.elapsed()
+    };
+    let (drained, retired) = tokio::join!(drain, retired);
+    drained.unwrap();
+    // The pad's own wait is two seconds from the start.
+    assert!(retired < Duration::from_secs(2), "{retired:?}");
+    assert!(began.elapsed() < SOURCE_DRAIN_TIMEOUT);
+    assert!(rig.custody.origin_revoked.load(Ordering::Acquire));
+    rig.source.lock().await.confirm_drained().unwrap();
+    drop(release);
+}
+
+/// A pad that does not answer holds up its own request only.
+#[tokio::test]
+async fn a_held_pad_thread_leaves_the_laptops_requests_served() {
+    let bench = padded().await;
+    let rig = &bench.rig;
+    let release = hold(&bench).await;
+    let laptop = async {
+        assert_eq!(rig.get().await["success"], true);
+        rig.set(1, value(1, 1)).await
+    };
+    let reply = tokio::select! {
+        reply = rig.request(fixed(900)) => panic!("the pad answered: {reply}"),
+        reply = laptop => reply,
+    };
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    drop(release);
+    rig.stop().await;
+}
+
+/// A read the pad did not finish is no read: the published status is not
+/// handed out as one.
+#[tokio::test]
+async fn a_read_without_an_answer_fails() {
+    let bench = padded().await;
+    let release = hold(&bench).await;
+    let reply = bench.rig.request(read()).await;
+    assert_eq!(reply["success"], false, "{reply}");
+    assert_eq!(reply["error"], "Cooling pad control is busy. Try again.");
+    drop(release);
+    bench.rig.stop().await;
 }
 
 /// A Stop that no longer owns its cleanup writes nothing to the pad and
@@ -274,6 +350,43 @@ async fn a_fan_request_publishes_the_pad_profile() {
     let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
     let (_, settings) = policy.profile.unwrap();
     assert_eq!(settings.unwrap().fixed_rpm, 900);
+    rig.stop().await;
+}
+
+/// A saved entry that is not valid is no entry: the laptop's request is served
+/// and the pad follows no profile. It is recorded once.
+#[tokio::test]
+async fn an_invalid_pad_entry_fails_no_laptop_request() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["coolingPad"] = json!({"fanMode": 99});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = fan_rig_files(6, 0, files);
+    let world = World::new(SID, USER.session);
+    let composed = composed(&world, &Handle::default(), &Disk::default(), Tap::default());
+    rig.runtime
+        .compose_cooling_pad(composed, &MailboxSource::Reader(rig.reader.clone()));
+    thermal_policy::on_battery(&rig, 6);
+    rig.get().await;
+    for (request, rpm) in [(1, 3700), (2, 3800)] {
+        let reply = rig.request(fan_request(request, Some(0), rpm)).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        rig.get().await;
+        let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+        let battery = openblade_domain::profile_set::PowerSource::Battery;
+        assert_eq!(policy.profile, Some((battery, None)));
+    }
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    {
+        let refused = crate::installed::readiness::cooling_pad::PROFILE_REFUSED;
+        let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
+        let recorded = results
+            .iter()
+            .filter(|result| result.detail.as_deref() == Some(refused));
+        assert_eq!(recorded.count(), 1);
+    }
     rig.stop().await;
 }
 

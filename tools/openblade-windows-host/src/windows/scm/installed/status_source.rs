@@ -2175,8 +2175,8 @@ impl StatusSource for GuardedStatus {
                 runtime.stop_fan_curve();
             }
             // The cooling pad is handed back on its own thread while the
-            // laptop's cleanup below runs, and its end is awaited after it:
-            // the accessory never takes the laptop's time.
+            // laptop's cleanup below runs, and its end is awaited last: the
+            // accessory never takes the laptop's time.
             #[cfg(feature = "service-cooling-pad-v1")]
             let pad = self
                 .mutation
@@ -2290,13 +2290,6 @@ impl StatusSource for GuardedStatus {
                     }
                 }
             }
-            #[cfg(feature = "service-cooling-pad-v1")]
-            if let Some(pad) = pad {
-                let drained = pad.finish().await;
-                if result.is_ok() {
-                    result = drained;
-                }
-            }
             #[cfg(feature = "service-mailbox-observation-v1")]
             {
                 let drained = self.mailbox.stop().await;
@@ -2307,6 +2300,12 @@ impl StatusSource for GuardedStatus {
             let observer = retire_observer(&mut self.inner.refresh, deadline).await;
             if result.is_ok() {
                 result = observer;
+            }
+            // Only the origin's revocation waits for the pad: its handback
+            // needs the origin. It fails no Stop (`Stopping::finish`).
+            #[cfg(feature = "service-cooling-pad-v1")]
+            if let Some(pad) = pad {
+                pad.finish().await;
             }
             self.origin.revoke();
             result

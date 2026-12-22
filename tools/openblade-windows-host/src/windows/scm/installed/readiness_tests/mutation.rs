@@ -640,6 +640,8 @@ struct Custody {
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
+    // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
+    origin_revoked: AtomicBool,
     // One SCM notice delivered inside a later fresh authorization, after the
     // caller read its epoch: the race a second power notice can win. It
     // lands in the authorization after `notice_skip` others have passed.
@@ -710,6 +712,7 @@ impl Custody {
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
+            origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
             refuse_at: AtomicUsize::new(0),
             notice_during_authorize: StdMutex::new(None),
@@ -1331,7 +1334,11 @@ impl StatusOrigin for Origin {
     fn verify(&self) -> io::Result<()> {
         self.0.verify()
     }
+    fn normal_stop(&self) {
+        self.0.stop();
+    }
     fn revoke(&self) {
+        self.1.origin_revoked.store(true, Ordering::Release);
         self.0.stop();
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {

@@ -4,11 +4,7 @@ use crate::cooling_pad::{
     store::Store,
 };
 use openblade_domain::{cooling_pad::FanMode, fan_curve::Temperatures};
-use std::{
-    rc::Rc,
-    sync::mpsc as channel,
-    time::{Duration, Instant},
-};
+use std::{rc::Rc, sync::mpsc as channel, time::Duration};
 
 fn worker(pad: &Handle) -> Worker {
     let pad = pad.clone();
@@ -43,19 +39,24 @@ fn apply(rpm: i32) -> Operation {
     }
 }
 
+/// Within a bound, so a thread that never answers fails its test.
 fn block_on<T>(future: impl Future<Output = T>) -> T {
+    let bounded = async { tokio::time::timeout(Duration::from_secs(10), future).await };
     tokio::runtime::Builder::new_current_thread()
+        .enable_all()
         .build()
         .unwrap()
-        .block_on(future)
+        .block_on(bounded)
+        .unwrap()
 }
 
-fn wait(until: impl Fn() -> bool) {
-    let deadline = Instant::now() + Duration::from_secs(10);
-    while !until() {
-        assert!(Instant::now() < deadline);
-        std::thread::sleep(Duration::from_millis(1));
-    }
+/// The handback of a Stop that still owns its cleanup.
+fn handback() -> Handback {
+    let release = Operation::Release {
+        user: None,
+        admission: yes(),
+    };
+    Some((release, Cancel::default()))
 }
 
 /// Holds the thread inside its first fan write until the sender is dropped.
@@ -80,11 +81,7 @@ fn operations_run_in_the_order_they_were_queued() {
     let first = worker.submit(apply(900), Cancel::default());
     entered.recv().unwrap();
     let second = worker.submit(apply(1000), Cancel::default());
-    let handback = Operation::Release {
-        user: None,
-        admission: yes(),
-    };
-    let last = worker.submit(handback, Cancel::default());
+    let last = worker.submit(handback().unwrap().0, Cancel::default());
     drop(release);
     block_on(async {
         for pending in [last, second, first] {
@@ -98,29 +95,22 @@ fn operations_run_in_the_order_they_were_queued() {
         [(0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x01)]
     );
     assert_eq!(pad.pad().fans[1], [1, 20]);
-    worker.stop();
-    wait(|| worker.ended());
+    block_on(worker.stop(None).wait());
 }
 
 #[test]
 fn stop_can_restore_after_an_operation_whose_caller_has_gone() {
     let pad = Handle::default();
-    let worker = worker(&pad);
+    let mut worker = worker(&pad);
     let (release, entered) = hold(&pad);
     let pending = worker.submit(apply(900), Cancel::default());
     entered.recv().unwrap();
     // Stop: the connection has gone, control ends, and the handback follows
     // the write in progress.
     drop(pending);
-    worker.shared().revoke_until_next_start();
-    let handback = Operation::Release {
-        user: None,
-        admission: yes(),
-    };
-    let handback = worker.submit(handback, Cancel::default());
+    let ended = worker.stop(handback());
     drop(release);
-    let reply = block_on(handback.reply()).unwrap().unwrap();
-    assert_eq!(reply.outcome, super::super::runtime::Outcome::Applied);
+    block_on(ended.wait());
     assert!(!worker.shared().retains_ownership());
     // The fan record that ran before and its speed, after the 900 RPM.
     assert_eq!(pad.pad().writes, [(0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x01)]);
@@ -150,12 +140,73 @@ fn a_stopped_worker_accepts_nothing_and_closes_the_pad() {
     let mut worker = worker(&pad);
     block_on(worker.submit(apply(900), Cancel::default()).reply()).unwrap();
     assert!(worker.shared().status().active);
-    worker.stop();
+    let ended = worker.stop(None);
     assert!(!worker.shared().status().active);
     let late = worker.submit(apply(1000), Cancel::default());
     assert_eq!(block_on(late.reply()), Err(stopped()));
-    wait(|| worker.ended());
+    block_on(ended.wait());
     assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
+    // A second Stop has nothing to wait for.
+    block_on(worker.stop(None).wait());
+}
+
+/// A full queue at Stop: nothing in it runs, and the handback is not lost.
+#[test]
+fn stop_answers_what_waits_and_still_hands_the_pad_back() {
+    let pad = Handle::default();
+    let mut worker = worker(&pad);
+    let (release, entered) = hold(&pad);
+    let first = worker.submit(apply(900), Cancel::default());
+    entered.recv().unwrap();
+    let queued: Vec<Pending> = (0..QUEUE)
+        .map(|_| worker.submit(apply(1000), Cancel::default()))
+        .collect();
+    let ended = worker.stop(handback());
+    drop(release);
+    block_on(async {
+        ended.wait().await;
+        first.reply().await.unwrap();
+        for pending in queued {
+            assert_eq!(pending.reply().await, Err(stopped()));
+        }
+    });
+    // The 900 RPM in progress, then the restoration: no 1000 RPM.
+    assert_eq!(pad.pad().writes, [(0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x01)]);
+    assert!(!worker.shared().retains_ownership());
+}
+
+/// An operation its caller no longer waits for never begins. One that has
+/// begun goes on, and the answer says so.
+#[test]
+fn a_late_answer_tells_what_never_ran_from_what_still_runs() {
+    let pad = Handle::default();
+    let worker = worker(&pad);
+    let (release, entered) = hold(&pad);
+    let running = worker.submit(apply(900), Cancel::default());
+    entered.recv().unwrap();
+    let waiting = worker.submit(apply(1000), Cancel::default());
+    let soon = || tokio::time::Instant::now() + Duration::from_millis(20);
+    assert_eq!(
+        block_on(async { waiting.reply_by(soon()).await }),
+        Err(busy())
+    );
+    let late = block_on(async { running.reply_by(soon()).await });
+    assert_eq!(late, Err(unanswered()));
+    assert!(matches!(
+        unanswered(),
+        Fault::Operation { unknown: true, .. }
+    ));
+    drop(release);
+    // In order behind both: the 900 RPM took effect and the 1000 did not.
+    let read = Operation::Read {
+        user: USER.to_owned(),
+    };
+    let read = worker.submit(read, Cancel::default());
+    let reply = block_on(async { read.reply_by(soon() + Duration::from_secs(9)).await });
+    assert!(reply.unwrap().is_some());
+    assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
+    assert_eq!(pad.pad().fans[1], [1, 18]);
+    assert!(worker.shared().status().active);
 }
 
 #[test]
@@ -225,11 +276,8 @@ fn a_panic_ends_control_and_waits_for_a_read() {
     assert!(!status.active && status.recovery_required && status.writes_paused);
     assert_eq!(status.message, fault.message());
     // Nothing was sent after the panic, and nothing is until a read.
-    let handback = || Operation::Release {
-        user: None,
-        admission: yes(),
-    };
-    for operation in [apply(1100), handback()] {
+    let release = || handback().unwrap().0;
+    for operation in [apply(1100), release()] {
         let reply = block_on(worker.submit(operation, Cancel::default()).reply());
         let reply = reply.unwrap().unwrap();
         assert_eq!(reply.outcome, super::super::runtime::Outcome::Blocked);
@@ -239,7 +287,7 @@ fn a_panic_ends_control_and_waits_for_a_read() {
     let read = worker.submit(Operation::Read { user }, Cancel::default());
     block_on(read.reply()).unwrap();
     assert_eq!(pad.pad().opened, 2);
-    let reply = block_on(worker.submit(handback(), Cancel::default()).reply());
+    let reply = block_on(worker.submit(release(), Cancel::default()).reply());
     let reply = reply.unwrap().unwrap();
     assert_eq!(reply.outcome, super::super::runtime::Outcome::Applied);
     assert!(!worker.shared().retains_ownership());

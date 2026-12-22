@@ -1694,6 +1694,21 @@ impl Runtime {
     pub(super) fn cooling_pad(&self) -> Option<Rc<super::cooling_pad::Pad>> {
         self.cooling_pad.get().cloned()
     }
+    /// A saved profile's pad settings are not valid. The first is recorded.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn refuse_pad_profile(&self) {
+        let first = self
+            .cooling_pad
+            .get()
+            .is_some_and(|pad| pad.refuse_profile());
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        if first {
+            self.diagnostic_history
+                .record_summary("Failed", super::cooling_pad::PROFILE_REFUSED);
+        }
+        #[cfg(not(feature = "service-diagnostics-export-v1"))]
+        let _ = first;
+    }
     /// The foreground application `sid` reported in `session` while its
     /// lease holds, and none otherwise.
     fn foreground(&self, sid: &str, session: u32) -> Foreground {
@@ -1797,8 +1812,8 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
             #[cfg(feature = "service-cooling-pad-v1")]
-            let projected =
-                projected.with_cooling_pad_profile(super::cooling_pad::profile(&layer, class)?);
+            let projected = projected
+                .with_cooling_pad_profile(super::cooling_pad::profile(&layer, class, &runtime)?);
             runtime.project_saved_members(
                 projected,
                 &store,

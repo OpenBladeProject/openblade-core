@@ -67,8 +67,10 @@ mod tests {
         let state = Lifetime::default();
         state.stop();
         assert!(expected_stop(&state.verify().unwrap_err()));
+        assert!(state.verify_owned_stop().is_ok());
         state.lose_trust();
         state.stop();
+        assert!(state.verify_owned_stop().is_err());
         assert!(!expected_stop(&state.verify().unwrap_err()));
         assert!(!expected_stop(&io::Error::new(
             io::ErrorKind::Interrupted,
