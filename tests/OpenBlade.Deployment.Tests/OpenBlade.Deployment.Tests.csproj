@@ -44,6 +44,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/native-verification-v1.json" Link="native-verification-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-package-v1.json" Link="native-package-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-package-v3.json" Link="native-package-v3.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/native-package-built-v1.json" Link="native-package-built-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-identity-bound-v1.json" Link="native-identity-bound-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

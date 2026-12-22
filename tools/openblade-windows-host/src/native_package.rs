@@ -468,6 +468,28 @@ fn committed_package_admitting<'a>(
     }
     Ok(package)
 }
+/// A package record names the installation of its epoch and exactly the signed
+/// release read beside it: manifest, signature, key and installer.
+fn require_release_binding(
+    f: &[&str],
+    installation: &str,
+    release: &Release,
+    manifest: &[u8],
+    signature: &[u8],
+) -> io::Result<()> {
+    if f[0] != "LocalDev"
+        || f[1] != installation
+        || f[1] != release.installation_id.replace('-', "")
+        || f[2] != release.installer_sha256
+        || f[3] != release.installer_size.to_string()
+        || f[4] != digest(manifest)
+        || f[5] != digest(signature)
+        || f[6] != release.signing_key_id
+    {
+        return Err(deny());
+    }
+    Ok(())
+}
 /// The digest roles.bin lists for each role image, in the recipe's order.
 fn role_digests(inventory: &[u8], recipe: &Recipe, release: &Release) -> io::Result<Vec<[u8; 32]>> {
     let build = inventory
@@ -2309,17 +2331,7 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
     let release = authenticate_bound_projection(&projection, f[11], &manifest, &signature)?;
-    if f[0] != "LocalDev"
-        || f[1] != epoch.installation
-        || f[1] != release.installation_id.replace('-', "")
-        || f[2] != release.installer_sha256
-        || f[3] != release.installer_size.to_string()
-        || f[4] != digest(&manifest)
-        || f[5] != digest(&signature)
-        || f[6] != release.signing_key_id
-    {
-        return Err(deny());
-    }
+    require_release_binding(f, &epoch.installation, &release, &manifest, &signature)?;
     let inventory = retain_bytes(&generation, "roles.bin", 4096, &mut held)?;
     if digest(&inventory) != f[7] {
         return Err(deny());
@@ -2457,17 +2469,7 @@ pub(crate) fn historical_battery_producer(
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
     let release = authenticate_bound_projection(&projection, f[11], &manifest, &signature)?;
-    if f[0] != "LocalDev"
-        || f[1] != origin.installation
-        || f[1] != release.installation_id.replace('-', "")
-        || f[2] != release.installer_sha256
-        || f[3] != release.installer_size.to_string()
-        || f[4] != digest(&manifest)
-        || f[5] != digest(&signature)
-        || f[6] != release.signing_key_id
-    {
-        return Err(deny());
-    }
+    require_release_binding(&f, &origin.installation, &release, &manifest, &signature)?;
     let mut original = open_file(&generation, "package.exe", false)?;
     if original.metadata()?.len() != release.installer_size {
         return Err(deny());
