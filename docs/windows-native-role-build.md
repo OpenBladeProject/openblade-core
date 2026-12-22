@@ -33,8 +33,13 @@ the list names implied features as well: when a manifest change makes a feature
 imply another one, the build stops until that feature is reviewed into the list.
 
 Adding a feature here is a release decision. Both package readers must already
-accept it with its capability. The script refuses fixture, scratch and test
+accept the image it gives. The script refuses fixture, scratch and test
 support features, which the readers themselves accept by name.
+
+The Session Agent is built without `agent-gpu-v1`. Both readers accept that
+feature by name, but its image imports `pdh.dll` and `dxgi.dll`, which their
+import lists do not admit. Once those imports are reviewed into both lists, add
+`agent-gpu-v1` to the features and `session-gpu-apps-v1` to the capabilities.
 
 ## Output
 

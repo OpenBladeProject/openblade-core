@@ -38,7 +38,6 @@
         "agent-display-profile-apply-v1",
         "agent-display-query-v1",
         "agent-display-refresh-write-v1",
-        "agent-gpu-v1",
         "native-agent-entry-compile-check"
       ],
       "capabilities": [
@@ -48,8 +47,7 @@
         "session-display-hdr-write-partial-v1",
         "session-display-refresh-write-partial-v1",
         "session-display-color-write-partial-v1",
-        "session-display-profile-apply-partial-v1",
-        "session-gpu-apps-v1"
+        "session-display-profile-apply-partial-v1"
       ]
     }
   ]
