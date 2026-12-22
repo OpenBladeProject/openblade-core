@@ -43,7 +43,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
     internal static WindowsNativeSelectedAgent? OpenProduct(Func<string?> readServiceCommand)
     {
         if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return null; }
-        return Open(WindowsNativeEpochFiles.OpenProductForReading(), readServiceCommand);
+        return Open(WindowsNativeEpochFiles.OpenProductForReading(WindowsNativeEpochFiles.ProductRoot), readServiceCommand);
     }
 
     // Owns files: the returned value holds them, and every other outcome

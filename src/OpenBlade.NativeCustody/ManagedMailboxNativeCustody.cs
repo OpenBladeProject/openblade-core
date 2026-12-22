@@ -33,9 +33,13 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
     internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust)
     {
         WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return new(trust); }
-        return new(WindowsNativeEpochFiles.OpenProduct(), trust);
+        return Acquire(trust, WindowsNativeEpochFiles.ProductRoot);
     }
+    // An entry Setup did not create holds no native history, so it is the same
+    // as none. A store that is damaged or unreadable still refuses.
+    internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust, string productRoot) =>
+        WindowsNativeEpochFiles.ObserveStore(productRoot) == NativeStorePresence.Present
+            ? new(WindowsNativeEpochFiles.OpenProduct(productRoot), trust) : new(trust);
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
 #endif
