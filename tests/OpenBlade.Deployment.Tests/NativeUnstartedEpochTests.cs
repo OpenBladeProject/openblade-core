@@ -152,7 +152,9 @@ public sealed class NativeUnstartedEpochTests
     [InlineData("unknown-attempt")]
     [InlineData("committed")]
     [InlineData("committed-only")]
+    [InlineData("attempt-stage")]
     [InlineData("owner-only")]
+    [InlineData("reservation-only")]
     [InlineData("custody-held")]
     public async Task AnySignOfANativeStartKeepsTheFence(string evidence)
     {
@@ -169,6 +171,12 @@ public sealed class NativeUnstartedEpochTests
             if (evidence == "torn-submission") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
             if (evidence == "unknown-attempt") { files.Publish(Path.Combine(directory, "attempts", "unknown.bin"), [1]); }
             if (evidence == "owner-only") { ManagedMailboxCorrectionTests.RetiredOwner(files, epoch.Record.Epoch, package.Installation, package.Service.Id); }
+            if (evidence == "attempt-stage") { files.Publish(Path.Combine(directory, "attempts", WindowsNativeAttemptHistory.StageName), [1]); }
+            if (evidence == "reservation-only")
+            {
+                files.Publish(Path.Combine(files.Root, "owner", "owner-00000000000000000001.bin"), NativeCanonical.Lines("OpenBlade.NativeOwner.v1", "Reserved", "1",
+                    new string('0', 64), package.Installation, epoch.Record.Epoch, package.Service.Id, "17:1", new string('d', 64)));
+            }
             if (evidence is "committed" or "committed-only") { epoch.CommitAfterBoundReadiness(new string('e', 64)); }
             else { epoch.MarkUnresolved(); }
         }

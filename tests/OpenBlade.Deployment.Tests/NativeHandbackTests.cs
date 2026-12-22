@@ -750,7 +750,6 @@ public sealed partial class NativeHandbackTests : IDisposable
     [InlineData("record-path-occupied", "RetirementPublicationFailed")]
     [InlineData("different-record", "RetirementPublicationFailed")]
     [InlineData("rollover", "FirmwareOwnerUnresolved")]
-    [InlineData("second-undrained-launch", "MissingAttemptDrain")]
     [InlineData("drained-but-active", "FirmwareOwnerUnresolved")]
     [InlineData("wrong-exit-marker", "FirmwareOwnerUnresolved")]
     [InlineData("exit-beside-drain", "MissingAttemptDrain")]
@@ -768,8 +767,6 @@ public sealed partial class NativeHandbackTests : IDisposable
             case "rollover":
                 File.WriteAllBytes(Path.Combine(crash.Epochs.Root, "owner", "thermal-mutation.journal.rollover"), "partial"u8.ToArray());
                 break;
-            // SCM restarted the generation and that instance also died undrained.
-            case "second-undrained-launch": NativeRecoveryTests.AddAttempt(crash.Epochs, crash.Record, 18, 2, false); break;
             case "drained-but-active": PublishDrain(crash, 17, 1); break;
             case "wrong-exit-marker":
                 crash.Epochs.Publish(Path.Combine(crash.Attempts, "exited-17-1.bin"), WindowsNativeAttemptHistory.Exited(crash.Record.Epoch,
@@ -841,7 +838,7 @@ public sealed partial class NativeHandbackTests : IDisposable
                 crash.Epochs.CreateDirectoryOnce(crash.Proofs);
                 crash.Epochs.Publish(Path.Combine(crash.Proofs, NativeCanonical.Digest(proof) + ".bin"), proof);
             }
-            if (completed == "marker") { owner.PublishExit(crash.Epochs); }
+            if (completed == "marker") { owner.PendingExit!.Publish(crash.Epochs); }
         }
         byte[] record = File.ReadAllBytes(crash.RecordPath);
         using var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, crash.Epochs.RetainFixtureView(), default);

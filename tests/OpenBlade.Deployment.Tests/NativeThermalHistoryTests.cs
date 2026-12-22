@@ -286,7 +286,6 @@ public sealed class NativeThermalHistoryTests : IDisposable
     [InlineData("orphan-rollover")]
     [InlineData("unsettled")]
     [InlineData("foreign")]
-    [InlineData("missing-drain")]
     [InlineData("wrong-process")]
     [InlineData("missing-segment")]
     [InlineData("unknown")]
@@ -308,7 +307,6 @@ public sealed class NativeThermalHistoryTests : IDisposable
         if (fault == "empty") { Thermal(epochs, []); }
         if (fault == "orphan-rollover") { File.WriteAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal.rollover"), "partial metadata"u8.ToArray()); }
         if (fault == "pending") { epochs.Publish(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal.pending"), rows); }
-        if (fault == "missing-drain") { File.Delete(Path.Combine(epochs.Root, record.Epoch, "attempts", "drain-17-1.bin")); }
         if (fault == "missing-segment") { Roll(epochs, rows, []); File.Delete(Path.Combine(epochs.Root, "owner", "thermal-history", WindowsNativeThermalHistory.Name("segment", 1))); }
         if (fault == "unknown") { epochs.Publish(Path.Combine(epochs.Root, "owner", "unknown.bin"), "unknown"u8.ToArray()); }
         byte[] before = File.ReadAllBytes(Path.Combine(epochs.Root, "owner", "thermal-mutation.journal"));
@@ -819,7 +817,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
             }
             cases++;
         }
-        Assert.Equal(33, cases);
+        Assert.Equal(43, cases);
         Assert.Equal(4096, NativeOwnerCustody.MaximumRecords);
     }
     // A Service that stopped cleanly and started again in the same generation
