@@ -5,6 +5,14 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- Power profiles and application profiles can now include Razer Laptop Cooling Pad fan and lighting settings. Save them from the Cooling pad page, or copy them into an application under Applications. A profile without its own pad settings uses the ones saved on the Cooling pad page. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
+
+### Changed
+
+- OpenBlade now always applies your cooling pad settings when Windows starts, when the laptop wakes and when you reconnect the pad, instead of leaving the pad on its own settings. Before, this needed **Restore them** and did not happen after reconnecting. **Release control** still leaves the pad alone until you choose a setting again. If an earlier version had stopped controlling the pad, choose a pad setting once after updating. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
+
 ### Fixed
 
 - Manual fan speeds can now go lower on seven laptops, which used to stop at about 3300 to 4000 RPM. The new minimum is 2000 RPM on Blade 18 (2025, RZ09-0529) and Blade 16 (2024, RZ09-0510), 2200 RPM on Blade 18 (2024, RZ09-0509) or 2900 RPM in Turbo, and 2300 RPM on Blade 14 (2025, RZ09-0530). In Silent it is 3000 RPM on Blade 14 (2022, RZ09-0427), 2400 RPM on Blade 15 (2022, RZ09-0421) and 2200 RPM on Blade 18 (2023, RZ09-0484). Some modes on RZ09-0529, RZ09-0510 and RZ09-0530 also allow higher speeds, up to 5500 RPM on RZ09-0530. ([#1088](https://github.com/OpenBladeProject/openblade-core/pull/1088))

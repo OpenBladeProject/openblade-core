@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace OpenBlade.Contracts;
 
 public enum CoolingPadTemperatureSource { Cpu, Gpu, Both }
@@ -35,6 +37,46 @@ public sealed record CoolingPadSettings
         && Enum.IsDefined(value.WaveDirection) && Enum.IsDefined(value.AutoProfile) && ValidRpm(value.FixedRpm)
         && value.BrightnessPercent is >= 0 and <= 100 && value.Color is not null
         && ValidCurve(value.CpuCurve) && ValidCurve(value.GpuCurve);
+
+    /// <summary>Whether these settings control the fan or lighting instead of keeping the pad's own.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
+    public bool ManagesPad => FanMode != CoolingPadFanMode.Keep || LightingMode != CoolingPadLightingMode.Keep;
+
+    /// <summary>
+    /// The form a power or application profile stores. App cooling requests are the user's own
+    /// permission and stay on the cooling pad page. Null when the settings control nothing.
+    /// </summary>
+    public CoolingPadSettings? ToProfileEntry() => ManagesPad ? this with { AllowDemandApi = false } : null;
+
+    /// <summary>Null means the profile uses the settings saved on the cooling pad page.</summary>
+    public static bool IsProfileEntry(CoolingPadSettings? value) =>
+        value is null || IsWellFormed(value) && value.ManagesPad && !value.AllowDemandApi;
+
+    /// <summary>Whether a profile document carries cooling pad settings, wherever they appear.</summary>
+    public static bool ContainsProfileEntry(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(property =>
+            string.Equals(property.Name, "coolingPad", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind != JsonValueKind.Null
+            || ContainsProfileEntry(property.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(ContainsProfileEntry),
+        _ => false,
+    };
+
+    // The curves are lists, so the generated comparison would see two equal settings as different.
+    public bool Equals(CoolingPadSettings? other) => ReferenceEquals(this, other)
+        || other is not null
+        && FanMode == other.FanMode && FixedRpm == other.FixedRpm && AllowDemandApi == other.AllowDemandApi
+        && TemperatureSource == other.TemperatureSource && AutoProfile == other.AutoProfile
+        && LightingMode == other.LightingMode && BrightnessPercent == other.BrightnessPercent
+        && Color == other.Color && SecondaryColor == other.SecondaryColor && WaveDirection == other.WaveDirection
+        && SameCurve(CpuCurve, other.CpuCurve) && SameCurve(GpuCurve, other.GpuCurve);
+
+    public override int GetHashCode() => HashCode.Combine(FanMode, FixedRpm, TemperatureSource, AutoProfile,
+        LightingMode, BrightnessPercent, Color, SecondaryColor);
+
+    private static bool SameCurve(IReadOnlyList<CoolingPadCurvePoint>? first, IReadOnlyList<CoolingPadCurvePoint>? second) =>
+        ReferenceEquals(first, second) || first is not null && second is not null && first.SequenceEqual(second);
 
     public static bool ValidRpm(int rpm) => rpm is >= MinimumRpm and <= MaximumRpm && rpm % RpmStep == 0;
 

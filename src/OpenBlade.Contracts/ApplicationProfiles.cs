@@ -26,6 +26,9 @@ public sealed record ApplicationPowerProfileOverride
 
     public GamingModeKeyPolicy? GamingModeKeyPolicy { get; init; }
 
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CoolingPadSettings? CoolingPad { get; init; }
+
     public bool IsConfigured => Performance.HasValue
         || CustomPerformance is not null
         || GpuClockTuning is not null
@@ -34,7 +37,8 @@ public sealed record ApplicationPowerProfileOverride
         || Lighting is not null
         || Display?.IsConfigured == true
         || GamingModeEnabled.HasValue
-        || GamingModeKeyPolicy is not null;
+        || GamingModeKeyPolicy is not null
+        || CoolingPad is not null;
 }
 
 public sealed record ApplicationProfileOverrideSet

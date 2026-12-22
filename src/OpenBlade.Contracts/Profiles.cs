@@ -564,6 +564,11 @@ public sealed record PowerProfile(
     // by the exact-model Session Agent backend.
     public ThxAudioProfileSettings? ThxAudio { get; init; }
 
+    // Null uses the settings saved on the cooling pad page. A profile changes a
+    // pad only while the user has OpenBlade controlling it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CoolingPadSettings? CoolingPad { get; init; }
+
     // Retained only to deserialize profile schemas that stored Windows power
     // mode by power source. Current schemas clear this after migrating the
     // value into ProfileSet.WindowsPowerModes.

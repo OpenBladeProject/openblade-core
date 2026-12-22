@@ -56,6 +56,25 @@ public sealed partial class IpcMessageCodecTests
         Assert.False(projected["capabilities"]!.AsObject().ContainsKey("supportsFanStop"));
     }
 
+    [Fact]
+    public async Task CoolingPadProfileSettingsRoundTripAndProtocol51OmitsThem()
+    {
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        ServiceStatusSnapshot status = CreateStatus();
+        status = status with { Profiles = status.Profiles with { PluggedIn = status.Profiles.PluggedIn with { CoolingPad = pad } } };
+        Assert.Equal(pad, (await RoundTripStatusAsync(status)).Profiles.PluggedIn.CoolingPad);
+        using MemoryStream stream = new();
+        await IpcMessageCodec.WriteProtocol51ReadOnlyServerFrameAsync(stream,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, status), default);
+        JsonObject projected = FramedJsonObject(stream)["status"]!["profiles"]!["pluggedIn"]!.AsObject();
+        Assert.False(projected.ContainsKey("coolingPad"));
+        ServiceStatusSnapshot invalid = status with
+        {
+            Profiles = status.Profiles with { Battery = status.Profiles.Battery with { CoolingPad = pad with { AllowDemandApi = true } } },
+        };
+        await Assert.ThrowsAnyAsync<Exception>(() => RoundTripStatusAsync(invalid));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

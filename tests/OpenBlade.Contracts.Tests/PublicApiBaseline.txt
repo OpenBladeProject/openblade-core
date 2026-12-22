@@ -84,6 +84,7 @@ type sealed class OpenBlade.Contracts.ApplicationPowerProfileOverride
   interface System.IEquatable<OpenBlade.Contracts.ApplicationPowerProfileOverride>
   ctor ()
   method OpenBlade.Contracts.ApplicationPowerProfileOverride <Clone>$()
+  method OpenBlade.Contracts.CoolingPadSettings get_CoolingPad()
   method OpenBlade.Contracts.CustomPerformanceSettings get_CustomPerformance()
   method OpenBlade.Contracts.DisplayProfileSettings get_Display()
   method OpenBlade.Contracts.FanControlSettings get_FanControl()
@@ -94,6 +95,7 @@ type sealed class OpenBlade.Contracts.ApplicationPowerProfileOverride
   method System.Nullable<OpenBlade.Contracts.FanMode> get_Fans()
   method System.Nullable<OpenBlade.Contracts.PerformancePreset> get_Performance()
   method System.Nullable<System.Boolean> get_GamingModeEnabled()
+  method System.Void set_CoolingPad(OpenBlade.Contracts.CoolingPadSettings value)
   method System.Void set_CustomPerformance(OpenBlade.Contracts.CustomPerformanceSettings value)
   method System.Void set_Display(OpenBlade.Contracts.DisplayProfileSettings value)
   method System.Void set_FanControl(OpenBlade.Contracts.FanControlSettings value)
@@ -109,6 +111,7 @@ type sealed class OpenBlade.Contracts.ApplicationPowerProfileOverride
   method static System.Boolean op_Equality(OpenBlade.Contracts.ApplicationPowerProfileOverride left, OpenBlade.Contracts.ApplicationPowerProfileOverride right)
   method static System.Boolean op_Inequality(OpenBlade.Contracts.ApplicationPowerProfileOverride left, OpenBlade.Contracts.ApplicationPowerProfileOverride right)
   method virtual System.Boolean Equals(OpenBlade.Contracts.ApplicationPowerProfileOverride other)
+  property OpenBlade.Contracts.CoolingPadSettings CoolingPad { get; init; }
   property OpenBlade.Contracts.CustomPerformanceSettings CustomPerformance { get; init; }
   property OpenBlade.Contracts.DisplayProfileSettings Display { get; init; }
   property OpenBlade.Contracts.FanControlSettings FanControl { get; init; }
@@ -566,9 +569,11 @@ type sealed class OpenBlade.Contracts.CoolingPadSettings
   method OpenBlade.Contracts.CoolingPadFanMode get_FanMode()
   method OpenBlade.Contracts.CoolingPadLightingMode get_LightingMode()
   method OpenBlade.Contracts.CoolingPadSettings <Clone>$()
+  method OpenBlade.Contracts.CoolingPadSettings ToProfileEntry()
   method OpenBlade.Contracts.CoolingPadTemperatureSource get_TemperatureSource()
   method OpenBlade.Contracts.CoolingPadWaveDirection get_WaveDirection()
   method System.Boolean get_AllowDemandApi()
+  method System.Boolean get_ManagesPad()
   method System.Collections.Generic.IReadOnlyList<OpenBlade.Contracts.CoolingPadCurvePoint> get_CpuCurve()
   method System.Collections.Generic.IReadOnlyList<OpenBlade.Contracts.CoolingPadCurvePoint> get_GpuCurve()
   method System.Int32 get_BrightnessPercent()
@@ -589,6 +594,8 @@ type sealed class OpenBlade.Contracts.CoolingPadSettings
   method override System.Int32 GetHashCode()
   method override System.String ToString()
   method static OpenBlade.Contracts.CoolingPadSettings get_Default()
+  method static System.Boolean ContainsProfileEntry(System.Text.Json.JsonElement element)
+  method static System.Boolean IsProfileEntry(OpenBlade.Contracts.CoolingPadSettings value)
   method static System.Boolean IsWellFormed(OpenBlade.Contracts.CoolingPadSettings value)
   method static System.Boolean ValidRpm(System.Int32 rpm)
   method static System.Boolean op_Equality(OpenBlade.Contracts.CoolingPadSettings left, OpenBlade.Contracts.CoolingPadSettings right)
@@ -603,6 +610,7 @@ type sealed class OpenBlade.Contracts.CoolingPadSettings
   property OpenBlade.Contracts.CoolingPadTemperatureSource TemperatureSource { get; init; }
   property OpenBlade.Contracts.CoolingPadWaveDirection WaveDirection { get; init; }
   property System.Boolean AllowDemandApi { get; init; }
+  property System.Boolean ManagesPad { get; }
   property System.Collections.Generic.IReadOnlyList<OpenBlade.Contracts.CoolingPadCurvePoint> CpuCurve { get; init; }
   property System.Collections.Generic.IReadOnlyList<OpenBlade.Contracts.CoolingPadCurvePoint> GpuCurve { get; init; }
   property System.Int32 BrightnessPercent { get; init; }
@@ -2582,6 +2590,7 @@ type enum OpenBlade.Contracts.PerformanceShortcutSource
 type sealed class OpenBlade.Contracts.PowerProfile
   interface System.IEquatable<OpenBlade.Contracts.PowerProfile>
   ctor (OpenBlade.Contracts.PerformancePreset Performance, OpenBlade.Contracts.FanMode Fans, OpenBlade.Contracts.LightingSettings Lighting, OpenBlade.Contracts.DisplayProfileSettings Display = null)
+  method OpenBlade.Contracts.CoolingPadSettings get_CoolingPad()
   method OpenBlade.Contracts.CustomPerformanceSettings get_CustomPerformance()
   method OpenBlade.Contracts.DisplayProfileSettings get_Display()
   method OpenBlade.Contracts.FanControlSettings get_FanControl()
@@ -2601,6 +2610,7 @@ type sealed class OpenBlade.Contracts.PowerProfile
   method System.Nullable<System.Boolean> get_BatteryProtectionEnabled()
   method System.Void Deconstruct(out OpenBlade.Contracts.PerformancePreset Performance, out OpenBlade.Contracts.FanMode Fans, out OpenBlade.Contracts.LightingSettings Lighting, out OpenBlade.Contracts.DisplayProfileSettings Display)
   method System.Void set_BatteryProtectionEnabled(System.Nullable<System.Boolean> value)
+  method System.Void set_CoolingPad(OpenBlade.Contracts.CoolingPadSettings value)
   method System.Void set_CustomPerformance(OpenBlade.Contracts.CustomPerformanceSettings value)
   method System.Void set_Display(OpenBlade.Contracts.DisplayProfileSettings value)
   method System.Void set_FanControl(OpenBlade.Contracts.FanControlSettings value)
@@ -2619,6 +2629,7 @@ type sealed class OpenBlade.Contracts.PowerProfile
   method static System.Boolean op_Equality(OpenBlade.Contracts.PowerProfile left, OpenBlade.Contracts.PowerProfile right)
   method static System.Boolean op_Inequality(OpenBlade.Contracts.PowerProfile left, OpenBlade.Contracts.PowerProfile right)
   method virtual System.Boolean Equals(OpenBlade.Contracts.PowerProfile other)
+  property OpenBlade.Contracts.CoolingPadSettings CoolingPad { get; init; }
   property OpenBlade.Contracts.CustomPerformanceSettings CustomPerformance { get; init; }
   property OpenBlade.Contracts.DisplayProfileSettings Display { get; init; }
   property OpenBlade.Contracts.FanControlSettings FanControl { get; init; }

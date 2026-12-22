@@ -603,7 +603,7 @@ public sealed class CoolingPadViewModelTests
         // and, after an unconfirmed change, the explicit check that replaces it.
         string[] buttons = section.Descendants().Where(e => e.Name.LocalName == "Button" && e.Attribute("Command") is not null)
             .Select(e => (string)e.Attribute(x + "Name")!).ToArray();
-        Assert.Equal(new[] { "CoolingPadRelease", "CoolingPadCheck" }, buttons);
+        Assert.Equal(new[] { "CoolingPadRelease", "CoolingPadCheck", "CoolingPadProfileSave", "CoolingPadProfileClear" }, buttons);
         Assert.Equal("{x:Bind ViewModel.CoolingPad.ShowRelease, Mode=OneWay}", (string?)Named("CoolingPadRelease").Attribute("Visibility"));
         Assert.Equal("{x:Bind ViewModel.CoolingPad.NeedsCheck, Mode=OneWay}", (string?)Named("CoolingPadCheck").Attribute("Visibility"));
         Assert.Equal("{x:Bind ViewModel.CoolingPad.RefreshCommand}", (string?)Named("CoolingPadCheck").Attribute("Command"));

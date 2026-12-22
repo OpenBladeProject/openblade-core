@@ -3205,4 +3205,28 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_ProgressRingDownloadingUpdate.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Downloading the OpenBlade update</value>
   </data>
+  <data name="Applications_CoolingPad" xml:space="preserve">
+    <value>Cooling pad</value>
+  </data>
+  <data name="Applications_CopyCoolingPad" xml:space="preserve">
+    <value>Copy the current cooling pad settings</value>
+  </data>
+  <data name="Applications_KeepCoolingPad" xml:space="preserve">
+    <value>Keep this application's saved cooling pad settings</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
+    <value>Remove from profile</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
+    <value>Cooling pad</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
+    <value>Cooling pad</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileSectionText.Text" xml:space="preserve">
+    <value>Profiles</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
+    <value>Active power profile</value>
+  </data>
 </root>
