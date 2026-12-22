@@ -163,7 +163,8 @@ request goes with its client. The Tray's connect deadline is 2 s,
 and a canceled brightness write can hold the endpoint longer than that; its
 next query now waits within its own 8 s deadline. A further client still finds
 the pipe busy, as with managed. The pipes allow three instances where managed
-allows two, because the native claim holds one.
+allows two, because the
+[sign-in lease](../docs/windows-native-agent-sign-in-lease.md) holds one.
 
 The installed Agent's `agent-display-color-write-v1` build answers manual
 setColorProfile with the managed transaction. `color_profile::write` reads the
@@ -668,6 +669,9 @@ See the [packaging contract](../docs/rust-boundaries.md#dormant-windows-packagin
 for provenance, notices and upgrade behavior, and the [active product contract](../docs/rust-boundaries.md#active-codec-and-selected-profile-merge-stage-7)
 for mandatory loading. Installed and developer payloads carry the native DLL,
 provenance and notices.
+
+`build/Build-NativeRoles.ps1` builds the native Service and Session Agent images
+the same way; see [building the native role images](../docs/windows-native-role-build.md).
 
 Run the pure comparison against a trusted, explicitly built Windows DLL:
 

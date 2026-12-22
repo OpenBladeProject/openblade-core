@@ -166,9 +166,9 @@ internal static class WindowsNativeRecoveryState
     private static bool Image(FileStream file, NativeArtifact artifact) =>
         file.Length == artifact.Size && Digest(file) == artifact.Sha256;
 
-    private static string Digest(FileStream file) => Convert.ToHexStringLower(SHA256.HashData(file));
+    internal static string Digest(FileStream file) => Convert.ToHexStringLower(SHA256.HashData(file));
 
-    private static string PackageDigest(IAuthenticatedNativePackage package)
+    internal static string PackageDigest(IAuthenticatedNativePackage package)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         using (var sink = new HashingStream(hash)) { package.CopyPackageTo(sink); }

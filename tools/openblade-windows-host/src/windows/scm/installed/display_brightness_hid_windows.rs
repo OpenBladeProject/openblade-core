@@ -1,11 +1,10 @@
 //! Managed `WindowsRazerDisplayBrightnessHidTransport`'s Windows half
 //! (src/OpenBlade.Service/WindowsRazerDisplayBrightnessHidTransport.cs:175-776)
-//! for the exact RZ09-0581 stack only: `RZCONTROL\VID_1532&PID_02E0&MI_00`
-//! on RzCommon under its USB MI_02 interface, and the virtual Consumer
-//! Control collection `RZVIRTUAL\VID_1532&PID_02E0&MI_00&COL03` on
-//! RzDev_02e0 under its USB MI_01 interface, each bound to its installed,
-//! catalog-trusted package (`driver_trust::package`). The native Service
-//! admits no other model, so no other model's stack is listed.
+//! for the one `Stack` it was built with: the model's control interface on
+//! RzCommon under its USB MI_02 interface, and its virtual Consumer Control
+//! collection under its USB MI_01 interface, each bound to its installed,
+//! catalog-trusted package (`driver_trust::package`). What admits a device is
+//! the stack's (`display_brightness_stack.rs`); this file only reads.
 //!
 //! Resolution and validation only read SetupAPI, configuration manager and
 //! registry state. The write opens the exact interface for GENERIC_WRITE,
@@ -48,21 +47,12 @@ use super::hid::{
     Device, Log, Reached, SUBMIT_INPUT_IOCTL, Search, Usage, WriteResult, WriteStatus,
     control_buffer, message, written,
 };
+use super::stack::Stack;
 use crate::driver_trust::package::{self, Package};
 
 /// Managed `ControlInterfaceGuid` and `HidClassGuid`.
 const CONTROL_INTERFACE: GUID = GUID::from_u128(0xe3be005d_d130_4910_88ff_09ae02f680e9);
 const HID_CLASS: GUID = GUID::from_u128(0x745a17a0_74d3_11d0_b6fe_00a0c90f57da);
-const CONTROL_SERVICE: &str = "RzCommon";
-/// Managed spells the control package's hardware ID this way.
-const CONTROL_HARDWARE_ID: &str = r"RAZER\DeviceContol";
-/// Managed `Rz09_0581Stack`.
-const CONTROL_PREFIX: &str = r"RZCONTROL\VID_1532&PID_02E0&MI_00\";
-const CONTROL_ANCESTOR: &str = r"USB\VID_1532&PID_02E0&MI_02\";
-const CONSUMER_PREFIX: &str = r"RZVIRTUAL\VID_1532&PID_02E0&MI_00&COL03\";
-const CONSUMER_ANCESTOR: &str = r"USB\VID_1532&PID_02E0&MI_01\";
-const CONSUMER_SERVICE: &str = "RzDev_02e0";
-const CONSUMER_HARDWARE_ID: &str = r"RZVIRTUAL\VID_1532&PID_02E0&MI_00&COL03";
 const MAXIMUM_ANCESTORS: usize = 16;
 /// The devices and interfaces one enumeration reads.
 const MAXIMUM_ENTRIES: u32 = 4096;
@@ -84,23 +74,24 @@ fn last_error() -> u32 {
 /// The production device: SetupAPI, configuration manager, the installed
 /// packages and the RzCommon IOCTL.
 pub(super) struct Windows {
+    stack: &'static Stack,
     log: Arc<Log>,
 }
 
 impl Windows {
-    /// A device whose package captures `log` records.
-    pub(super) fn new(log: Arc<Log>) -> Self {
-        Self { log }
+    /// `stack`'s devices, whose package captures `log` records.
+    pub(super) fn new(stack: &'static Stack, log: Arc<Log>) -> Self {
+        Self { stack, log }
     }
 }
 
 impl Device for Windows {
     fn resolve(&mut self) -> io::Result<(Option<String>, WriteResult)> {
-        resolve_path(&self.log)
+        resolve_path(self.stack, &self.log)
     }
 
     fn write(&mut self, path: &str, usage: Usage) -> io::Result<WriteResult> {
-        write_usage(path, usage, &self.log)
+        write_usage(self.stack, path, usage, &self.log)
     }
 }
 
@@ -323,38 +314,24 @@ fn has_exact_ancestor(instance: u32, prefix: &str) -> Result<bool, String> {
     Ok(false)
 }
 
-/// Managed `IsExactControlDevice`: Ok(true) admits it; Err carries the
-/// identity failure, Ok(false) none.
+/// Managed `IsExactControlDevice` (`Stack::control`).
 fn is_exact_control_device(
+    stack: &Stack,
     set: &DeviceSet,
     device: &SP_DEVINFO_DATA,
     log: &Log,
 ) -> Result<bool, String> {
     let instance = instance_id(device.DevInst)?;
-    if !starts_with_ordinal_ignoring_case(&instance, CONTROL_PREFIX) {
-        return Ok(false);
-    }
-    let service = set.service(device).map_err(|error| message(&error))?;
-    if !same_ordinal_ignoring_case(&service, CONTROL_SERVICE) {
-        return Err(format!(
-            "The exact Razer control device uses unexpected service '{service}'."
-        ));
-    }
-    if !has_exact_ancestor(device.DevInst, CONTROL_ANCESTOR)? {
-        return Err("The Razer control interface has no admitted physical-device ancestor.".into());
-    }
-    let package = package(log, &instance, CONTROL_SERVICE, CONTROL_HARDWARE_ID);
-    if package.trusted() {
-        return Ok(true);
-    }
-    Err(package
-        .failure()
-        .unwrap_or("The Razer control driver installed package is missing or not trusted.")
-        .to_owned())
+    stack.control(
+        &instance,
+        || set.service(device).map_err(|error| message(&error)),
+        |prefix| has_exact_ancestor(device.DevInst, prefix),
+        |service, hardware_id| package(log, &instance, service, hardware_id),
+    )
 }
 
-/// Managed `ResolveDevicePath(stack)` for the one stack.
-fn resolve_path(log: &Log) -> io::Result<(Option<String>, WriteResult)> {
+/// Managed `ResolveDevicePath(stack)`.
+fn resolve_path(stack: &Stack, log: &Log) -> io::Result<(Option<String>, WriteResult)> {
     let set = DeviceSet::open(&CONTROL_INTERFACE, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)?;
     let mut search = Search::default();
     for index in 0..MAXIMUM_ENTRIES {
@@ -368,9 +345,9 @@ fn resolve_path(log: &Log) -> io::Result<(Option<String>, WriteResult)> {
                 continue;
             }
         };
-        match is_exact_control_device(&set, &device, log) {
+        match is_exact_control_device(stack, &set, &device, log) {
             Ok(true) => {
-                let consumer = validate_virtual_consumer_device(log);
+                let consumer = validate_virtual_consumer_device(stack, log);
                 if consumer.status != WriteStatus::Applied {
                     return Ok((None, consumer));
                 }
@@ -381,9 +358,7 @@ fn resolve_path(log: &Log) -> io::Result<(Option<String>, WriteResult)> {
                 if let Some(failure) = &failure {
                     search.inspection_failed(failure.clone());
                 }
-                if instance_id(device.DevInst)
-                    .is_ok_and(|id| starts_with_ordinal_ignoring_case(&id, CONTROL_PREFIX))
-                {
+                if instance_id(device.DevInst).is_ok_and(|id| stack.is_control_instance(&id)) {
                     search.exact_seen(failure);
                 }
             }
@@ -392,9 +367,9 @@ fn resolve_path(log: &Log) -> io::Result<(Option<String>, WriteResult)> {
     Ok((None, search.control_verdict()))
 }
 
-/// Managed `ValidateVirtualConsumerDevice`: Applied admits the device. An
-/// untrusted package is Unavailable, as managed reports it.
-fn validate_virtual_consumer_device(log: &Log) -> WriteResult {
+/// Managed `ValidateVirtualConsumerDevice`: Applied admits the device
+/// (`Stack::consumer`).
+fn validate_virtual_consumer_device(stack: &Stack, log: &Log) -> WriteResult {
     let set = match DeviceSet::open(&HID_CLASS, DIGCF_PRESENT) {
         Ok(set) => set,
         Err(error) => return WriteResult::failed(Some(message(&error))),
@@ -413,46 +388,22 @@ fn validate_virtual_consumer_device(log: &Log) -> WriteResult {
                 continue;
             }
         };
-        if !starts_with_ordinal_ignoring_case(&instance, CONSUMER_PREFIX) {
-            continue;
-        }
-        search.exact_seen(None);
-        let service = match set.service(&device) {
-            Ok(service) => service,
-            Err(error) => {
-                search.inspection_failed(message(&error));
-                continue;
-            }
-        };
-        // As managed: the ancestor is walked only for the exact service.
-        if !same_ordinal_ignoring_case(&service, CONSUMER_SERVICE) {
-            continue;
-        }
-        match has_exact_ancestor(device.DevInst, CONSUMER_ANCESTOR) {
-            Ok(true) => {
-                let package = package(log, &instance, CONSUMER_SERVICE, CONSUMER_HARDWARE_ID);
-                return if package.trusted() {
-                    WriteResult::applied()
-                } else {
-                    WriteResult::unavailable(Some(
-                        package
-                            .failure()
-                            .unwrap_or(
-                                "The Razer Consumer Control driver installed package is missing or not trusted.",
-                            )
-                            .to_owned(),
-                    ))
-                };
-            }
-            Ok(_) => {}
-            Err(error) => search.inspection_failed(error),
+        let verdict = stack.consumer(
+            &mut search,
+            &instance,
+            || set.service(&device).map_err(|error| message(&error)),
+            |prefix| has_exact_ancestor(device.DevInst, prefix),
+            |service, hardware_id| package(log, &instance, service, hardware_id),
+        );
+        if let Some(verdict) = verdict {
+            return verdict;
         }
     }
     search.consumer_verdict()
 }
 
 /// Managed `ValidateExactPath` for the one stack.
-fn validate_exact_path(path: &str, log: &Log) -> Result<(), String> {
+fn validate_exact_path(stack: &Stack, path: &str, log: &Log) -> Result<(), String> {
     let set = DeviceSet::open(&CONTROL_INTERFACE, DIGCF_PRESENT | DIGCF_DEVICEINTERFACE)
         .map_err(|error| message(&error))?;
     for index in 0..MAXIMUM_ENTRIES {
@@ -467,7 +418,7 @@ fn validate_exact_path(path: &str, log: &Log) -> Result<(), String> {
         if !same_ordinal_ignoring_case(path, &current) {
             continue;
         }
-        return match is_exact_control_device(&set, &device, log) {
+        return match is_exact_control_device(stack, &set, &device, log) {
             Ok(true) => Ok(()),
             Ok(false) => {
                 Err("The cached Razer control path does not belong to an admitted device.".into())
@@ -479,12 +430,12 @@ fn validate_exact_path(path: &str, log: &Log) -> Result<(), String> {
 }
 
 /// Managed `WriteUsageToPath`.
-fn write_usage(path: &str, usage: Usage, log: &Log) -> io::Result<WriteResult> {
-    Ok(written(reach(path, usage, log)))
+fn write_usage(stack: &Stack, path: &str, usage: Usage, log: &Log) -> io::Result<WriteResult> {
+    Ok(written(reach(stack, path, usage, log)))
 }
 
 /// How far one write gets (`hid::written` classifies it).
-fn reach(path: &str, usage: Usage, log: &Log) -> Reached {
+fn reach(stack: &Stack, path: &str, usage: Usage, log: &Log) -> Reached {
     let name = wide(path);
     // SAFETY: The path is terminated; no security or template is passed.
     let raw = unsafe {
@@ -507,10 +458,10 @@ fn reach(path: &str, usage: Usage, log: &Log) -> Reached {
     }
     // SAFETY: A successful CreateFileW transferred ownership here.
     let handle = unsafe { OwnedHandle::from_raw_handle(raw) };
-    if let Err(failure) = validate_exact_path(path, log) {
+    if let Err(failure) = validate_exact_path(stack, path, log) {
         return Reached::Path(failure);
     }
-    let consumer = validate_virtual_consumer_device(log);
+    let consumer = validate_virtual_consumer_device(stack, log);
     if consumer.status != WriteStatus::Applied {
         return Reached::Consumer(consumer);
     }

@@ -157,7 +157,12 @@ impl Files for Model {
 /// The saved set with a 75 percent charge limit: the save the managed replay
 /// fixture recorded.
 fn requested(model: &Model) -> ProfileSet {
-    let document = json::parse(&model.documents()[0].clone().unwrap()).unwrap();
+    at_75_percent(&model.documents()[0].clone().unwrap())
+}
+
+/// The stored profiles with another charge limit.
+fn at_75_percent(document: &[u8]) -> ProfileSet {
+    let document = json::parse(document).unwrap();
     let mut profiles =
         update::decode_profiles(document.member("profiles").unwrap(), Dialect::Document).unwrap();
     profiles.battery_policy = Some(BatteryPolicy {
