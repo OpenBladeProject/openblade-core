@@ -164,7 +164,7 @@ fn effects_draw_managed_frames() {
             assert_eq!(hex(&canvas(&last.unwrap())), expect, "{name}");
         }
     }
-    assert_eq!((rows.len(), frames), (36, 1115));
+    assert_eq!((rows.len(), frames), (36, 1127));
 }
 
 /// Thousands of consecutive frames at the stream's cadence and after a month of

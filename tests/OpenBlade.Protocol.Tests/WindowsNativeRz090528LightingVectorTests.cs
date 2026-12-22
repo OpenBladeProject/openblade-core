@@ -226,7 +226,7 @@ public sealed class WindowsNativeRz090528LightingVectorTests
     {
         long spectrum = Rz090528SpectrumEffect.CycleDuration.Ticks;
         long[] sectors = [.. Enumerable.Range(1, 7).Select(sector => spectrum * sector / 6)];
-        long[] breathing = [1 * Second, 2 * Second, 35 * Second / 10, 45 * Second / 10, 55 * Second / 10, 7 * Second, 9 * Second, 14 * Second, 21 * Second];
+        long[] breathing = [1 * Second, 2 * Second, 35 * Second / 10, 3510 * Millisecond, 45 * Second / 10, 55 * Second / 10, 7 * Second, 9 * Second, 14 * Second, 21 * Second];
         long[] tidal = [50 * Millisecond, 25 * Millisecond, 4950 * Millisecond, 5 * Second, 10 * Second, 15 * Second];
         long[] wave = [40 * Millisecond, 20 * Millisecond, 960 * Millisecond, Second, 2 * Second];
         long[] fire = [50 * Millisecond, 1750 * Millisecond, 3500 * Millisecond, 8500 * Millisecond, 8550 * Millisecond, 17_100 * Millisecond];

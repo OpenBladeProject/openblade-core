@@ -1373,7 +1373,7 @@ Set `OPENBLADE_REGENERATE_NATIVE_RZ09_0528_LIGHTING_VECTORS` to 1 to rewrite it.
 The native tests replay:
 
 - 67 requests, of which managed refuses 39;
-- 1,115 single frames with their delays, over every effect, color mode,
+- 1,127 single frames with their delays, over every effect, color mode,
   direction and duration: both sides of each period end and phase change, late
   frames, uptimes up to the largest `TimeSpan`, two seeds, a pulse offered to
   every slot, and session frames that light a hole. Each digest covers the
