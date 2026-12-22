@@ -445,6 +445,32 @@ async fn manual_fans_on_both_sides_block_a_reapply() {
     }
 }
 
+/// A reapply runs each changed setting on its own, as managed's
+/// `ReapplyChangedSubsystemAsync` does. On battery with manual fans saved, a
+/// preset changed outside OpenBlade is written over Automatic fans, where a
+/// reconciliation of all saved intent leaves it waiting.
+#[tokio::test]
+async fn a_reapply_on_battery_writes_the_preset_that_a_reconciliation_leaves() {
+    // Performance enters no manual fans on battery, so nothing was written.
+    let rig = battery_fixed(2).await;
+    assert_eq!((writes(&rig), device_state(&rig)), (0, ([2; 2], [0; 2])));
+    run_loop(&rig);
+    select(&rig, 1).await;
+    observe(&rig, 1).await;
+    moved(&rig, 5, 0);
+    let status = observe(&rig, 2).await;
+    let changed = status["status"]["externalChanges"].clone();
+    assert_eq!(changed, json!([0]), "{status}");
+    let result = reapply(&rig, 1).await;
+    assert_eq!(
+        result,
+        json!({"status":1,"message":"OpenBlade reapplied Power mode from the current settings."})
+    );
+    assert_eq!(writes(&rig), 2);
+    assert_eq!(device_state(&rig), ([3; 2], [0; 2]));
+    rig.stop().await;
+}
+
 /// Delta review F1 for `reapplyChangedSettings`: a pending GPU clock
 /// confirmation blocks with managed's pending-confirmation reply before the
 /// ledger is rearmed or any firmware is read, as an unsettled journal row

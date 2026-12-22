@@ -34,9 +34,11 @@ use crate::{
     service_status::{ReadConfirmation, Snapshot},
 };
 use openblade_domain::{
-    automation::UNCLASSIFIED_EXTERNAL,
+    automation::{BATTERY, UNCLASSIFIED_EXTERNAL},
     profile_set::application::Resolution,
-    thermal_mutation::{CUSTOM, Destination, Preset, Progress, confirms},
+    thermal_mutation::{
+        CUSTOM, Destination, PerformanceStep, Preset, Progress, confirms, defer_manual_performance,
+    },
 };
 use sha2::{Digest, Sha256};
 use std::{
@@ -2299,9 +2301,9 @@ impl Runtime {
             let cause = permit.cause.lock().map_err(|_| io::ErrorKind::Other)?;
             if matches!(
                 *cause,
-                Cause::ManualDeferred | Cause::AwaitingClassification
+                Cause::ManualDeferred | Cause::ManualLatent | Cause::AwaitingClassification
             ) {
-                // Managed's reply for this external-power manual-fan deferral
+                // Managed's reply for this manual-fan deferral
                 // (ServiceControlRuntime.DeferredPerformanceIntentMessage), or for a
                 // clear while the adapter is unclassified. As in
                 // managed, a fan request that returns the fans to Automatic
@@ -2426,8 +2428,13 @@ impl Runtime {
                     .thermal_provenance(selected_source)
             }))
         };
+        let unchanged = matches!(
+            *permit.cause.lock().map_err(|_| io::ErrorKind::Other)?,
+            Cause::ManualLatent
+        );
         match project(status) {
             Ok(snapshot) => Ok(Stepped {
+                unchanged,
                 transient,
                 class: power,
                 excluded,
@@ -2515,15 +2522,14 @@ struct Selection {
 /// overrides `Storage` holds are composed over it, and it alone supplies the
 /// profile layer of the destination, the GPU clock check and the fan intent.
 /// With `gpu` the step writes GPU clock tuning itself (`thermal_gpu`), so a
-/// GPU clock effect blocks nothing here. `reconciling` applies saved intent
-/// that a trigger changed, not an explicit request.
+/// GPU clock effect blocks nothing here.
 fn select(
     storage: &Storage,
     power: i32,
     profile: Option<&Resolution<'_>>,
     baseline: ObservedPerformance,
     gpu: bool,
-    reconciling: bool,
+    step: PerformanceStep,
 ) -> io::Result<Selection> {
     let blocked = |cause| Selection {
         desired: None,
@@ -2536,19 +2542,29 @@ fn select(
         return Ok(blocked(Cause::NoEligiblePolicy));
     };
     let desired = Some((destination, source));
-    let blocked = if openblade_domain::thermal_mutation::defer_manual_performance(
-        baseline,
-        power,
-        storage.desired_manual_fans(power, profile)?,
-        reconciling,
-    ) {
+    let manual_intent = storage.desired_manual_fans(power, profile)?;
+    let blocked = if defer_manual_performance(baseline, power, manual_intent, step) {
         // Stored promises that the fan request returning the fans applies the
         // intent, as it does for every native destination.
-        Some(Cause::ManualDeferred)
+        Some(if power == BATTERY {
+            Cause::ManualLatent
+        } else {
+            Cause::ManualDeferred
+        })
     } else if storage.outstanding_fan() {
-        // An owned fan row without its handback is not a manual-fan deferral:
-        // the saved fan intent may already be Automatic or cleared.
-        Some(Cause::FanHandbackPending)
+        // Manual fans this Service owns, still wanted: only an explicit
+        // request on battery gets here, and managed writes its preset's pair,
+        // which returns the fans. Native's journal admits no performance row
+        // over the owner's open fan record, so the preset waits for the fan
+        // request that returns them, which applies it (native deviation).
+        if manual_intent && baseline.projection().1 != 0 {
+            Some(Cause::ManualDeferred)
+        } else {
+            // An owned fan row without its handback is not a manual-fan
+            // deferral: the saved fan intent may already be Automatic or
+            // cleared.
+            Some(Cause::FanHandbackPending)
+        }
     } else {
         None
     };
@@ -2771,6 +2787,10 @@ enum Cause {
     /// outstanding or uncertain. Managed's scoped block reason.
     ThermalPending(&'static str),
     ManualDeferred,
+    /// A battery reconciliation left the preset for the return to Automatic
+    /// (`PerformanceStep::Transition`): managed counts the subsystem as
+    /// matching, so the step needed nothing (`Stepped::unchanged`).
+    ManualLatent,
     /// Leaving HyperBoost for a battery preset without the restore sequence.
     #[cfg(not(feature = "service-thermal-hyperboost-exit-v1"))]
     NoDirectPath,
@@ -2823,8 +2843,8 @@ impl Cause {
             Self::ThermalPending(message) => (*message).into(),
             // Without the fan composition no native request returns the fans,
             // so that build keeps the explicit resubmission instruction.
-            Self::ManualDeferred if cfg!(feature = "service-fan-mutation-v2") => "Performance intent was stored and will be applied when fans return to Automatic.".into(),
-            Self::ManualDeferred => "Performance intent stored. Performance is saved, not applied. Manual fan intent is preserved. Submit a new performance request after selecting Automatic fans.".into(),
+            Self::ManualDeferred | Self::ManualLatent if cfg!(feature = "service-fan-mutation-v2") => "Performance intent was stored and will be applied when fans return to Automatic.".into(),
+            Self::ManualDeferred | Self::ManualLatent => "Performance intent stored. Performance is saved, not applied. Manual fan intent is preserved. Submit a new performance request after selecting Automatic fans.".into(),
             #[cfg(not(feature = "service-thermal-hyperboost-exit-v1"))]
             Self::NoDirectPath => "Leaving HyperBoost for a battery preset needs the HyperBoost restore sequence, which this build does not submit; no thermal setter was submitted.".into(),
             Self::NoEligiblePolicy => "No supported performance destination is selected by the current power and profile policy.".into(),
@@ -3098,6 +3118,18 @@ impl RequestPermit {
         let mut boundary = self.gpu_boundary.lock().map_err(|_| io::ErrorKind::Other)?;
         boundary.source = Some(power);
         Ok(selected.map(|tuning| (tuning, *boundary)))
+    }
+    /// Which managed path this step follows (`defer_manual_performance`).
+    fn step(&self) -> PerformanceStep {
+        #[cfg(feature = "service-profile-triggers-v1")]
+        if self.transition.as_ref().is_some_and(|t| t.reapplies()) {
+            return PerformanceStep::Reapply;
+        }
+        if self.reconcile.is_some() {
+            PerformanceStep::Transition
+        } else {
+            PerformanceStep::Explicit
+        }
     }
     /// An unclassified adapter that admits no ordinary control: a shortcut
     /// reports managed's own refusal for it.
@@ -3626,7 +3658,7 @@ impl Permit for RequestPermit {
                 profile.as_ref(),
                 baseline,
                 self.gpu_composed(),
-                self.reconcile.is_some(),
+                self.step(),
             )?;
             *self
                 .selected_source
@@ -3652,6 +3684,16 @@ impl Permit for RequestPermit {
                 return Ok(None);
             }
             if let Some(cause) = selection.blocked {
+                // The preset waits, the GPU management does not: battery has
+                // no tuning, and managed relinquishes before it decides
+                // which subsystem matches (`ApplyDesiredStateAsync`).
+                #[cfg(feature = "service-gpu-clock-tuning-v1")]
+                if matches!(cause, Cause::ManualLatent)
+                    && let Some(refused) = self.prepare_gpu_half(power, profile.as_ref(), true)?
+                {
+                    self.set_cause(refused);
+                    return Ok(None);
+                }
                 self.set_cause(cause);
                 return Ok(None);
             }

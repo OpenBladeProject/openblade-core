@@ -640,6 +640,11 @@ pub(super) trait Scope: Send + Sync {
     /// Checked before each setter's journaled intent: the reservation, the
     /// HyperBoost journal and the policy still admit this write.
     fn admits(&self, fans: bool) -> bool;
+    /// Whether the attempt reapplies each changed setting on its own, as a
+    /// user's reapply does, instead of a reconciliation of all saved intent.
+    fn reapplies(&self) -> bool {
+        false
+    }
 }
 
 /// One reconciliation's drift decision, shared by its steps: the first step
@@ -705,6 +710,18 @@ impl Transition {
         }
         let _ = fans;
         true
+    }
+    /// Whether this is a user's reapply of changed settings
+    /// (`Scope::reapplies`).
+    pub(super) fn reapplies(&self) -> bool {
+        #[cfg(any(
+            feature = "service-thermal-convergence-v1",
+            feature = "service-fan-curve-v1"
+        ))]
+        if let Some(scope) = &self.scope {
+            return scope.reapplies();
+        }
+        false
     }
     /// Whether a step's authorization is still open (`Scope::open`).
     pub(super) fn open(&self) -> bool {
