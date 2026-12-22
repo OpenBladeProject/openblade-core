@@ -9,6 +9,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 - Blade 14 (2024, RZ09-0508), Blade 16 (2024, RZ09-0510) and Blade 18 (2024, RZ09-0509) now offer experimental temporary full charge, which charges past your charge limit once. Turn on a charge limit, connect the charger and turn off Maximum Fans first; on a mini-LED Blade 16 or Blade 18, also turn off local dimming on the Display page. ([#1098](https://github.com/OpenBladeProject/openblade-core/pull/1098))
 
+### Fixed
+
+- Older Blade laptops that OpenBlade does not support yet are no longer shown as a Blade 15 Advanced (Mid 2019, RZ09-0301) when Windows calls them only "Blade". ([#1097](https://github.com/OpenBladeProject/openblade-core/pull/1097))
+
 ## [0.88.1-nightly.125] - 2026-12-22
 
 ### Added

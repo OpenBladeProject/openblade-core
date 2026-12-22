@@ -150,7 +150,9 @@ any of the corresponding firmware selector/flag pairs.
 
 - `src/OpenBlade.Protocol/ExperimentalBladeModels.cs` retains per-feature source
   evidence and each exact model's Synapse product linkage.
-- `src/OpenBlade.Protocol/ExperimentalBladePort.Fans.cs` defines fixed ranges,
+- `src/OpenBlade.Protocol/SourceReviewedBladeModels.cs` holds one row per model on
+  the shared thermal path, including its presets and fan ranges.
+- `src/OpenBlade.Protocol/ExperimentalBladePort.Fans.cs` defines the other fixed ranges,
   separate static host-curve admission and typed target/readback behavior.
 - `src/OpenBlade.Protocol/ExperimentalBladePort.DynamicFanRange.cs` intersects
   reviewed intent with fresh current-preset metadata on the 17 dynamic profiles.

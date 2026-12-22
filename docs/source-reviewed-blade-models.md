@@ -117,9 +117,11 @@ manual target restoration is unestablished. The 2019 Base's HID Gaming preset
 does not grant the vendor native-library GPU overclock side effect.
 
 Fixed fans, curves, charge limits, Maximum Fans, HyperBoost, lighting and driver
-integration are not admitted. Physical validation remains pending. RZ09-0313
-and RZ09-0329 were reviewed as candidates but lack a pinned exact Windows
-product name and remain excluded. No sibling or Studio identity is inferred.
+integration are not admitted. Physical validation remains pending. RZ09-0329
+was reviewed as a candidate but lacks a pinned exact Windows product name and
+remains excluded. RZ09-0313 was admitted later in its
+[own review](source-reviewed-rz09-0313.md). No sibling or Studio identity is
+inferred.
 See the [2019/2020 source review](source-reviewed-blades-2019-2020.md) and its
 [admission manifest](../evidence/source-reviewed-blades/2026-11-07-models-2019-2020.json).
 

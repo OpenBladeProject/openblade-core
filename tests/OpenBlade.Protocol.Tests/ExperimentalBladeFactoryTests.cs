@@ -636,9 +636,13 @@ public sealed partial class ExperimentalBladeFactoryTests
         private readonly Dictionary<OpenedCandidateHandle, int> handleIndexes = [];
         private int nextHandle = 500;
         internal ushort ProductId { get; init; } = 0x029F;
+        // When set, one handle per listed product replaces count handles of ProductId.
+        internal ushort[]? PresentProducts { get; set; }
+        internal bool FailEnumeration { get; set; }
         internal ushort VersionNumber { get; set; }
         internal int[] DisposeCounts { get; }
         internal int BoundCount { get; private set; }
+        internal int OpenedCount => nextHandle - 500;
         internal List<string> Events { get; } = [];
         internal Action? BeforeSecondInterfaceRecheck { get; init; }
         internal Action? AfterSessionClosed { get; set; }
@@ -650,8 +654,9 @@ public sealed partial class ExperimentalBladeFactoryTests
             reads = new int[count];
         }
 
-        public IReadOnlyList<string> EnumerateDevicePaths() =>
-            Enumerable.Range(0, count).Select(index => index.ToString()).ToArray();
+        public IReadOnlyList<string> EnumerateDevicePaths() => FailEnumeration
+            ? throw new IOException("Enumeration failed.")
+            : Enumerable.Range(0, PresentProducts?.Length ?? count).Select(index => index.ToString()).ToArray();
 
         public HidCandidateOpenResult TryOpen(string path, HidOpenParameters parameters)
         {
@@ -673,7 +678,7 @@ public sealed partial class ExperimentalBladeFactoryTests
             {
                 BeforeSecondInterfaceRecheck?.Invoke();
             }
-            return new(0x1532, ProductId, 1, 2, 91, VersionNumber);
+            return new(0x1532, PresentProducts?[index] ?? ProductId, 1, 2, 91, VersionNumber);
         }
 
         public OpenedHidHandle BindSelected(OpenedCandidateHandle handle)

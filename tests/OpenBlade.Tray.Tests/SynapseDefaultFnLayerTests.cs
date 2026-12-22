@@ -52,7 +52,7 @@ public sealed class SynapseDefaultFnLayerTests
         {
             Assert.Single(
                 SynapseDefaultFnLayerCatalog.All,
-                profile => profile.ModelNumber == model.ModelNumber);
+                profile => profile.UsbProductId == model.UsbProductId);
         }
         Assert.Equal(RazerBladeModelCatalog.All.Count, SynapseDefaultFnLayerCatalog.All.Count);
     }
@@ -98,9 +98,9 @@ public sealed class SynapseDefaultFnLayerTests
         {
             RazerBladeModelInfo model = Assert.Single(
                 RazerBladeModelCatalog.All,
-                candidate => candidate.ModelNumber == profile.ModelNumber);
+                candidate => candidate.UsbProductId == profile.UsbProductId);
             Assert.Equal("1532", model.UsbVendorId);
-            Assert.Equal(model.UsbProductId, profile.UsbProductId);
+            Assert.Equal(model.ModelNumber, profile.ModelNumber);
             // Every product defines the arrow defaults; Driver mode owns the
             // RZ09-0581 and RZ09-0528 function row instead of this layer.
             Assert.True(profile.Allows(SynapseDefaultFnShortcuts.Navigation), profile.ModelNumber);

@@ -2,12 +2,6 @@ using OpenBlade.Contracts;
 
 namespace OpenBlade.Protocol;
 
-internal sealed record BrightnessRoundTripResult(
-    byte BaselineRaw,
-    byte TargetRaw,
-    byte AppliedRaw,
-    byte RestoredRaw);
-
 internal sealed class Rz090528BrightnessLightingFactory : IProductionLightingPortFactory
 {
     private static readonly TimeSpan ExchangeTimeout = TimeSpan.FromSeconds(3);
@@ -507,26 +501,6 @@ internal sealed class Rz090528BrightnessLightingPort : IProductionLightingPort, 
         }
     }
 
-    internal async Task SetLogoCandidateStateAsync(
-        LogoLightingMode mode,
-        CancellationToken cancellationToken)
-    {
-        if (!Enum.IsDefined(mode))
-        {
-            throw new ArgumentOutOfRangeException(nameof(mode));
-        }
-
-        await EnterAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            await SetLogoCoreAsync(mode, cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            operationGate.Release();
-        }
-    }
-
     public async Task<LightingLowPowerOffResult> TurnOffForLowPowerAsync(
         Func<bool> stillSuspending,
         CancellationToken cancellationToken)
@@ -856,56 +830,6 @@ internal sealed class Rz090528BrightnessLightingPort : IProductionLightingPort, 
                 baselineRaw,
                 cancellationToken).ConfigureAwait(false);
             return checked((byte)LightingBrightnessProtocol.RawToPercent(requestedRaw));
-        }
-        finally
-        {
-            operationGate.Release();
-        }
-    }
-
-    internal async Task<BrightnessRoundTripResult> ValidateRoundTripAsync(
-        byte targetPercent,
-        CancellationToken cancellationToken)
-    {
-        if (targetPercent > 100)
-        {
-            throw new ArgumentOutOfRangeException(nameof(targetPercent));
-        }
-
-        await EnterAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            byte baselineRaw = await QueryRawCoreAsync(cancellationToken).ConfigureAwait(false);
-            byte targetRaw = LightingBrightnessProtocol.PercentToRaw(targetPercent);
-            return await ValidateRawRoundTripCoreAsync(
-                baselineRaw,
-                targetRaw,
-                cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
-            operationGate.Release();
-        }
-    }
-
-    internal async Task<BrightnessRoundTripResult> ValidateStepRoundTripAsync(
-        KeyboardBrightnessDirection direction,
-        CancellationToken cancellationToken)
-    {
-        if (!Enum.IsDefined(direction))
-        {
-            throw new ArgumentOutOfRangeException(nameof(direction));
-        }
-
-        await EnterAsync(cancellationToken).ConfigureAwait(false);
-        try
-        {
-            byte baselineRaw = await QueryRawCoreAsync(cancellationToken).ConfigureAwait(false);
-            byte targetRaw = StepTargetRaw(baselineRaw, direction);
-            return await ValidateRawRoundTripCoreAsync(
-                baselineRaw,
-                targetRaw,
-                cancellationToken).ConfigureAwait(false);
         }
         finally
         {
@@ -1777,66 +1701,6 @@ internal sealed class Rz090528BrightnessLightingPort : IProductionLightingPort, 
 
     private void SetDriverModeRestoreOutcome(DriverModeRestoreOutcome outcome) =>
         Volatile.Write(ref driverModeRestoreOutcome, (int)outcome);
-
-    private async Task<BrightnessRoundTripResult> ValidateRawRoundTripCoreAsync(
-        byte baselineRaw,
-        byte targetRaw,
-        CancellationToken cancellationToken)
-    {
-        byte appliedRaw = baselineRaw;
-        Exception? applyFailure = null;
-        try
-        {
-            await SetRawCoreAsync(targetRaw, cancellationToken).ConfigureAwait(false);
-            appliedRaw = await QueryRawCoreAsync(cancellationToken).ConfigureAwait(false);
-            if (appliedRaw != targetRaw)
-            {
-                throw new BladeWriteException(
-                    WriteSubmissionState.Indeterminate,
-                    "PID 02C6 brightness did not match the target readback.");
-            }
-        }
-        catch (Exception exception) when (!LightingRecoveryWriteGate.IsRejection(exception))
-        {
-            applyFailure = exception;
-        }
-
-        byte restoredRaw;
-        try
-        {
-            if (appliedRaw != baselineRaw)
-            {
-                await SetRawCoreAsync(baselineRaw, CancellationToken.None)
-                    .ConfigureAwait(false);
-            }
-
-            restoredRaw = await QueryRawCoreAsync(CancellationToken.None)
-                .ConfigureAwait(false);
-        }
-        catch (Exception restoreFailure)
-        {
-            throw new BladeWriteException(
-                WriteSubmissionState.Indeterminate,
-                "PID 02C6 validation could not restore and confirm the saved brightness.",
-                restoreFailure);
-        }
-
-        if (restoredRaw != baselineRaw)
-        {
-            throw new BladeWriteException(
-                WriteSubmissionState.Indeterminate,
-                "PID 02C6 validation restoration readback did not match the saved brightness.");
-        }
-
-        if (applyFailure is not null)
-        {
-            System.Runtime.ExceptionServices.ExceptionDispatchInfo
-                .Capture(applyFailure)
-                .Throw();
-        }
-
-        return new(baselineRaw, targetRaw, appliedRaw, restoredRaw);
-    }
 
     private static byte StepTargetRaw(
         byte baselineRaw,

@@ -16,6 +16,21 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
+    [Fact]
+    public void Rows_ListEachPresetOnceAndPinEverySourceByHash()
+    {
+        foreach (ExperimentalBladeModel model in SourceReviewedBladeModels.All)
+        {
+            SourceReviewedThermalPolicy policy = model.ThermalPolicy!;
+            PerformancePreset[] presets = [.. policy.Presets.Select(item => item.Preset)];
+            Assert.Contains(PerformancePreset.Balanced, presets);
+            Assert.Equal(presets.Distinct(), presets);
+            Assert.All(policy.Presets, item => Assert.True(item.ManualFans?.IsWellFormed ?? true));
+            Assert.All(policy.EvidenceSources, source => Assert.Matches(
+                $"^https://apps\\.razer\\.com/synapse/products/{model.ProductId}/(mw|ui/static/js)/[^/;]+;SHA256=[0-9A-F]{{64}}$", source));
+        }
+    }
+
     private static ExperimentalBladeModel Model(int product) =>
         ExperimentalBladeModels.All.Single(model => model.ProductId == product);
 
