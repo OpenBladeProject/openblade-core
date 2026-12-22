@@ -8,6 +8,9 @@ public interface ISetupPayloadTransaction : IAsyncDisposable
     string StagedPayloadDirectory { get; }
     bool HadExistingInstall { get; }
     bool IsActivated { get; }
+    // Whether the previous installation is confirmed to be back. False while
+    // the outcome of an activation or rollback is unknown.
+    bool IsRolledBack => false;
     string? CommitWarning { get; }
     SetupPayloadRecoveryDetails? RecoveryDetails => null;
     Task ActivateAsync(CancellationToken cancellationToken);
@@ -100,6 +103,10 @@ public interface ISetupPlatform
     Task RemoveBinariesAsync(CancellationToken cancellationToken);
     Task RemoveDataAsync(CancellationToken cancellationToken);
 }
+
+// A native install that failed and left the managed version working again.
+public sealed class SetupPreviousVersionRestoredException(Exception failure)
+    : InvalidOperationException($"Setup did not finish. The previous version of OpenBlade was restored. Reason: {failure.Message}", failure);
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
@@ -267,6 +274,16 @@ public sealed class SetupCommandRunner(
                         "Setup could not restore the previous payload during rollback"));
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
+                if (transaction is SetupNativePackageTransaction { FencesManagedService: true } && priorLifecycle?.Service.Existed == true)
+                {
+                    // The managed Service refuses to start while this run's
+                    // native epoch is open, so nothing that starts it is
+                    // registered again.
+                    recoveryFailures.Add(new InvalidOperationException(
+                        "Repair is needed. Setup restored the previous OpenBlade files but could not close the native version's records, "
+                        + "so the previous version was left stopped. Run the previous version's installer again to repair it."));
+                    throw new AggregateException([failure, .. recoveryFailures]);
+                }
 
                 if (mutationStarted)
                 {
@@ -347,6 +364,8 @@ public sealed class SetupCommandRunner(
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
 
+                if (mutationStarted && transaction is SetupNativePackageTransaction && priorLifecycle?.Service.Existed == true)
+                { throw new SetupPreviousVersionRestoredException(failure); }
                 ExceptionDispatchInfo.Capture(failure).Throw();
                 throw new InvalidOperationException("Unreachable setup recovery path.");
             }

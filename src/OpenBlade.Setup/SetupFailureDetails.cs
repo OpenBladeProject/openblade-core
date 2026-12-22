@@ -70,7 +70,8 @@ internal static class SetupFailureDetails
             {
                 message += $" (HRESULT 0x{exception.HResult:X8})";
             }
-            if (!messages.Contains(message, StringComparer.Ordinal))
+            // A wrapper that already quotes its cause does not repeat it.
+            if (!messages.Any(earlier => earlier.Contains(message, StringComparison.Ordinal)))
             {
                 messages.Add(message);
             }

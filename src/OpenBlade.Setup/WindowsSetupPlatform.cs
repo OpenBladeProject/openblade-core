@@ -226,14 +226,23 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                 CurrentUserSid,
                 cancellationToken);
         string? managedPath = null;
+        // A retired native selection is history. When Windows still runs the
+        // fixed managed Service, that Service is the predecessor, for example
+        // after an earlier native install failed and Setup restored it.
+        if (priorNativeSelection?.Record.Phase == NativeEpochPhase.Retired && state is not null
+            && IsManagedService(await ReadPredecessorService(cancellationToken)))
+        {
+            priorNativeSelection.Dispose();
+            priorNativeSelection = null;
+            ServiceTransition = SetupServiceTransition.Unchanged;
+        }
         if (selectedNativeTransaction is not null && state is not null && priorNativeSelection is null)
         {
             // Only the fixed managed predecessor may be restarted on this path.
             // Capture its exact SCM configuration before any transition mutation.
             var observed = await ReadPredecessorService(cancellationToken);
-            managedPath = Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
-            if (observed.ServiceType != 0x10 || observed.StartType != 2 || observed.Account != "LocalSystem"
-                || observed.CommandLine != $"\"{managedPath}\"")
+            managedPath = ManagedServicePath;
+            if (!IsManagedService(observed))
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
         }
         return new(
@@ -258,6 +267,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         };
     }
 
+    private string ManagedServicePath => Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
+    private bool IsManagedService(SetupCandidateServiceObservation observed) =>
+        observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
+        && observed.CommandLine == $"\"{ManagedServicePath}\"";
+
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
     {
         // Set before a possibly submitted native stop/retirement, including a
@@ -267,7 +281,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         long stopStarted = System.Diagnostics.Stopwatch.GetTimestamp();
         using var nativeStop = await CaptureNativeStopAsync(cancellationToken);
         SetupServiceState? state = await serviceControl.GetStateAsync(ServiceName, cancellationToken);
-        using var managedStop = incomingMailbox is not null
+        // Rollback calls this again to confirm that nothing runs. The handoff
+        // was confirmed once, against a process that has exited since.
+        using var managedStop = incomingMailbox is not null && selectedNativeTransaction?.HasManagedHandoff != true
             ? await CaptureManagedMailboxStopAsync(state, cancellationToken)
             : null;
 

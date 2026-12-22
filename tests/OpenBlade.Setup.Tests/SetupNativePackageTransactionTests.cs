@@ -37,7 +37,8 @@ public sealed partial class SetupCommandRunnerTests
             using var selected = preflight ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default, incoming: incoming, storage: storage) : null;
             await new SetupCommandRunner(platform).RunAsync(["install"], default);
         }
-        var failure = await Assert.ThrowsAsync<NativeRecoveryException>(ProgramComposition);
+        var outcome = await Record.ExceptionAsync(ProgramComposition);
+        var failure = Assert.IsType<NativeRecoveryException>(preflight ? outcome : Assert.IsType<SetupPreviousVersionRestoredException>(outcome).InnerException);
         Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory, failure.Reason);
         Assert.False(transaction.RequiresExplicitNativeRecovery); Assert.Equal(0, payload.Activations);
         if (preflight)
@@ -147,7 +148,8 @@ public sealed partial class SetupCommandRunnerTests
         };
         try
         {
-            await Assert.ThrowsAsync<IOException>(() => new SetupCommandRunner(platform).RunAsync(["install"], default));
+            var restored = await Assert.ThrowsAsync<SetupPreviousVersionRestoredException>(() => new SetupCommandRunner(platform).RunAsync(["install"], default));
+            Assert.IsType<IOException>(restored.InnerException);
             Assert.True(scheduled);
             Assert.Equal(0, payload.Activations); Assert.Equal(1, payload.Rollbacks); Assert.Equal(1, payload.Disposals);
             Assert.False(native.RequiresExplicitNativeRecovery);
@@ -181,7 +183,8 @@ public sealed partial class SetupCommandRunnerTests
             ServiceExists = true,
             Transaction = new RecordingPayloadTransaction(true)
         };
-        await Assert.ThrowsAsync<IOException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        var restored = await Assert.ThrowsAsync<SetupPreviousVersionRestoredException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        Assert.Equal("prepare failed", restored.InnerException!.Message);
         Assert.False(native.IsActivated);
         Assert.False(native.RequiresExplicitNativeRecovery);
         Assert.Equal(0, payload.Activations);
@@ -192,41 +195,34 @@ public sealed partial class SetupCommandRunnerTests
         await Assert.ThrowsAsync<InvalidOperationException>(() => native.ActivateAsync(CancellationToken.None));
         await native.DisposeAsync();
         Assert.Equal(1, payload.Disposals);
-        // This is only metadata recovery. No service/process or readiness ran.
-        if (boundary != (int)NativeEpochBoundary.Reserved)
-        {
-            string frontier = Directory.EnumerateFiles(files.Root, "selection-*.bin").Order(StringComparer.Ordinal).Last();
-            WindowsNativeEpochTransaction.RecoverUnresolvedPublication(files, NativeCanonical.Digest(File.ReadAllBytes(frontier)));
-            Assert.Equal(NativeEpochPhase.Unresolved, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
-        }
+        Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
     }
 
-    // Records the current behavior, which is an open decision. No native code
-    // ran in any of these cases, but the epoch left behind fences the managed
-    // Service that Setup restored. Once payload activation was entered, Setup
-    // does not restore the Service at all. Retiring the epoch with the existing
-    // recovery, which proves that nothing was submitted, lifts the fence.
+    // No native code ran in any of these cases, so Setup retires the epoch
+    // before it restores the managed Service, and that Service is admitted.
     [Theory]
-    [InlineData("reserved", true, false)]
-    [InlineData("frontier-written", true, true)]
-    [InlineData("evidence-retained", true, true)]
-    [InlineData("canceled-after-preparation", true, true)]
-    [InlineData("payload-activation", false, true)]
-    public async Task FailureBeforeNativeStartupFencesTheManagedServiceUntilTheEpochIsRetired(string failure, bool restored, bool retirable)
+    [InlineData("reserved")]
+    [InlineData("frontier-written")]
+    [InlineData("evidence-retained")]
+    [InlineData("canceled-after-preparation")]
+    [InlineData("payload-activation")]
+    [InlineData("payload-cleanup")]
+    public async Task FailureBeforeNativeStartupRestoresAnAdmittedManagedService(string failure)
     {
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
         using var cancel = new CancellationTokenSource();
-        var trust = LocalDevNativePackageTrust.Default;
-        ManagedMailboxNativeCustody AdmitManagedService() => NativeCustodyAdmission.Admit(() =>
+        AdmitManagedService(files);
+        int fenced = 0, admitted = 0;
+        var payload = new NativePayload
         {
-            var custody = ManagedMailboxNativeCustody.AcquireForTests(trust, files.RetainFixtureView());
-            try { custody.RequireSafe(); return custody; }
-            catch { custody.Dispose(); throw; }
-        }, trust);
-        AdmitManagedService().Dispose();
-        var native = new SetupNativePackageTransaction(new NativePayload { FailActivation = failure == "payload-activation" },
-            files.RetainFixtureView(), package, Guid.NewGuid(), reached =>
+            FailActivation = failure is "payload-activation" or "payload-cleanup",
+            CleanupFailure = failure == "payload-cleanup" ? new IOException("leftover folder") : null,
+            // Until the previous files are back, the epoch stays closed to the
+            // managed Service.
+            ObserveRollback = () => { RequireFenced(files); fenced++; },
+        };
+        var native = new SetupNativePackageTransaction(payload, files.RetainFixtureView(), package, Guid.NewGuid(), reached =>
             {
                 if (failure == "reserved" && reached == NativeEpochBoundary.Reserved
                     || failure == "frontier-written" && reached == NativeEpochBoundary.FrontierWritten
@@ -238,19 +234,201 @@ public sealed partial class SetupCommandRunnerTests
         {
             PayloadOverride = native,
             ServiceExists = true,
-            Transaction = new RecordingPayloadTransaction(true)
+            Transaction = new RecordingPayloadTransaction(true),
+            // The Service starts inside its restoration.
+            ObserveOperation = operation => { if (operation == "service-restore") { AdmitManagedService(files); admitted++; } },
         };
-        Assert.NotNull(await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], cancel.Token)));
+        var reported = await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], cancel.Token));
+        Assert.Equal((1, 1), (fenced, admitted));
+        Assert.False(native.IsActivated);
         Assert.False(native.RequiresExplicitNativeRecovery);
+        Assert.False(native.FencesManagedService);
         Assert.DoesNotContain("service-install", platform.Operations);
-        Assert.Equal(restored, platform.Operations.Contains("service-restore"));
+        Assert.Contains("agent-startup-restore:Shortcut", platform.Operations);
         Assert.Empty(Directory.EnumerateFiles(files.Root, "submission.bin", SearchOption.AllDirectories));
-        Assert.Throws<NativeCustodyFenceException>(() => AdmitManagedService().Dispose());
-        if (!retirable) { return; }
+        Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
+        if (failure == "payload-cleanup")
+        { Assert.Contains("leftover folder", Assert.IsType<AggregateException>(reported).Message, StringComparison.Ordinal); }
+        else
+        {
+            var restored = Assert.IsType<SetupPreviousVersionRestoredException>(reported);
+            Assert.Equal($"Setup did not finish. The previous version of OpenBlade was restored. Reason: {restored.InnerException!.Message}", restored.Message);
+            Assert.Equal(failure == "canceled-after-preparation", restored.InnerException is OperationCanceledException);
+        }
+        await native.DisposeAsync();
 
-        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(trust, files.RetainFixtureView(), CancellationToken.None))
-        { selection!.RetireRecoverableSelection(); }
-        AdmitManagedService().Dispose();
+        // The user can try again: the native history continues.
+        using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var retry = await WindowsNativeEpochTests.Package(source, nonce: 'c', schema: 2);
+        await using var second = new SetupNativePackageTransaction(new NativePayload(), files.RetainFixtureView(), retry, Guid.NewGuid());
+        await second.ActivateAsync(CancellationToken.None);
+        Assert.Equal(2, NativeEpochRecord.Parse(files.ReadCurrent()!).Ordinal);
+    }
+
+    private static void AdmitManagedService(WindowsNativeEpochFiles files) => NativeCustodyAdmission.Admit(() =>
+    {
+        var custody = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, files.RetainFixtureView());
+        try { custody.RequireSafe(); return custody; }
+        catch { custody.Dispose(); throw; }
+    }, LocalDevNativePackageTrust.Default).Dispose();
+    // The transaction may still hold the writer, which the Service reports as
+    // contention and retries; either way it is not admitted.
+    private static void RequireFenced(WindowsNativeEpochFiles files)
+    {
+        var refusal = Record.Exception(() => AdmitManagedService(files));
+        Assert.True(refusal is NativeCustodyFenceException || refusal is not null && NativeCustodyAdmission.IsContention(refusal), refusal?.ToString() ?? "admitted");
+    }
+
+    // Anything uncertain keeps today's fence, and Setup restores nothing that
+    // would start the managed Service.
+    [Theory]
+    [InlineData("payload-unknown")]
+    [InlineData("payload-reports-nothing")]
+    [InlineData("submission-on-disk")]
+    [InlineData("launch-on-disk")]
+    [InlineData("retired-not-published")]
+    [InlineData("unresolved-not-published")]
+    public async Task UncertainRollbackKeepsTheFenceAndAsksForRepair(string failure)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var transactionFiles = files.RetainFixtureView();
+        string? directory = null;
+        var payload = new NativePayload
+        {
+            FailActivation = true,
+            RollbackFailure = failure == "payload-unknown" ? new IOException("restore failed") : null,
+            Unconfirmed = failure == "payload-reports-nothing",
+        };
+        var native = new SetupNativePackageTransaction(payload, transactionFiles, package, Guid.NewGuid());
+        // Another process left evidence of a start that this run knows nothing
+        // of; only a check from disk sees it.
+        payload.ObserveRollback = () =>
+        {
+            var record = NativeEpochRecord.Parse(files.ReadCurrent()!);
+            directory = Path.Combine(files.Root, record.Epoch);
+            if (failure == "submission-on-disk") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
+            if (failure == "launch-on-disk") { NativeRecoveryTests.AddAttempt(files, record, 17, 1, false); }
+        };
+        transactionFiles.PublishedForTests = path =>
+        {
+            if (failure == "retired-not-published" && Path.GetFileName(path) == "Retired.bin"
+                || failure == "unresolved-not-published" && Path.GetFileName(path) == "Unresolved.bin")
+            { throw new IOException("not published"); }
+        };
+        var platform = new RecordingSetupPlatform { PayloadOverride = native, ServiceExists = true, Transaction = new RecordingPayloadTransaction(true) };
+        var reported = Assert.IsType<AggregateException>(await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None)));
+        bool unknownPayload = failure is "payload-unknown" or "payload-reports-nothing" or "unresolved-not-published";
+        Assert.Equal(unknownPayload, native.IsActivated);
+        Assert.True(native.FencesManagedService);
+        Assert.Contains(unknownPayload ? "Setup could not restore the previous payload during rollback" : "Repair is needed.", reported.Message, StringComparison.Ordinal);
+        Assert.DoesNotContain("service-restore", platform.Operations);
+        Assert.DoesNotContain(platform.Operations, operation => operation.Contains("startup-restore", StringComparison.Ordinal));
+        Assert.Equal(failure == "unresolved-not-published" ? 0 : 1, payload.Rollbacks);
+        await native.DisposeAsync();
+        RequireFenced(files);
+
+        // The next Setup run settles what it can prove, and nothing else.
+        transactionFiles.PublishedForTests = null;
+        using var next = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files.RetainFixtureView(), CancellationToken.None);
+        var recovery = Record.Exception(() => next!.RetireRecoverableSelection());
+        next!.Dispose();
+        if (failure is "submission-on-disk" or "launch-on-disk") { Assert.NotNull(recovery); RequireFenced(files); }
+        else { Assert.Null(recovery); AdmitManagedService(files); }
+    }
+
+    // A first install has no managed Service to keep stopped, so its cleanup
+    // still runs when the epoch could not be closed.
+    [Fact]
+    public async Task FirstInstallStillRemovesItsServiceWhenTheEpochStaysOpen()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var transactionFiles = files.RetainFixtureView();
+        var native = new SetupNativePackageTransaction(new NativePayload { ExistingInstall = false, FailActivation = true }, transactionFiles, package, Guid.NewGuid());
+        transactionFiles.PublishedForTests = path => { if (Path.GetFileName(path) == "Retired.bin") { throw new IOException("not published"); } };
+        var platform = new RecordingSetupPlatform { PayloadOverride = native, Transaction = new RecordingPayloadTransaction(false) };
+        var reported = await Assert.ThrowsAsync<AggregateException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        Assert.DoesNotContain("Repair is needed.", reported.Message, StringComparison.Ordinal);
+        Assert.Contains("service-remove", platform.Operations);
+    }
+
+    // The managed Service had handed its mailbox over before Setup failed. The
+    // Service that Setup restores resolves the transfer while it starts.
+    [Theory]
+    [InlineData("origin.bin", "canceled-before-native-use")]
+    [InlineData("startup-policy.bin", "consumed-and-retired")]
+    [InlineData("payload-activation", "consumed-and-retired")]
+    public async Task ATransferredMailboxReturnsToTheRestoredManagedService(string failure, string disposition)
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, run, '6');
+        var storage = new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("no legacy root"), handoff.RetainFixtureView);
+        var transactionFiles = epochs.RetainFixtureView();
+        bool cut = false;
+        transactionFiles.PublishedForTests = path => { if (!cut && Path.GetFileName(path) == failure) { cut = true; throw new IOException("prepare failed"); } };
+        var native = new SetupNativePackageTransaction(new NativePayload { FailActivation = failure == "payload-activation" }, transactionFiles, packages.Native,
+            Guid.ParseExact(new string('6', 32), "N"), mailboxStorage: storage);
+        native.BindManagedHandoff(transfer);
+        Assert.True(native.HasManagedHandoff);
+        int starts = 0;
+        var platform = new RecordingSetupPlatform
+        {
+            PayloadOverride = native,
+            ServiceExists = true,
+            Transaction = new RecordingPayloadTransaction(true),
+            ObserveOperation = operation =>
+            {
+                if (operation != "service-restore") { return; }
+                ManagedMailboxStartup.Open(() => ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView()), _ => null, _ => null,
+                    fresh => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(handoff.RetainFixtureView(), fresh)).Dispose();
+                starts++;
+            }
+        };
+        await Assert.ThrowsAsync<SetupPreviousVersionRestoredException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        Assert.Equal(1, starts);
+        var selected = ManagedMailboxRecovery.Selected(handoff)!;
+        Assert.Contains(disposition, System.Text.Encoding.ASCII.GetString(File.ReadAllBytes(ManagedMailboxRecovery.PathFor(handoff, selected, "terminal"))), StringComparison.Ordinal);
+        await native.DisposeAsync();
+    }
+
+    // Setup run again after a failed native install: the managed Service is
+    // back and the last native epoch is retired history.
+    [Theory]
+    [InlineData("managed", true)]
+    [InlineData("native-path", false)]
+    [InlineData("other-account", false)]
+    [InlineData("manual-start", false)]
+    [InlineData("shared-process", false)]
+    [InlineData("absent", false)]
+    [InlineData("unretired", false)]
+    public async Task ARetiredNativeSelectionIsThePredecessorOnlyWithoutTheManagedService(string service, bool managed)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await WindowsNativeEpochTests.Package(files);
+        string nativeService;
+        using (var epoch = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())) { nativeService = Path.Combine(epoch.GenerationDirectory, "app", "OpenBlade.Service.exe"); }
+        var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
+        if (service != "unretired") { selection!.RetireRecoverableSelection(); }
+        var paths = SetupPaths.Create(@"C:\Offline\Programs", @"C:\Offline\Data", @"C:\Offline\User", @"C:\Offline\Menu\Startup");
+        string fixedPath = Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
+        var platform = WindowsSetupPlatformTestFactory.Create(serviceControl: new InertNativeScm { Exists = service != "absent" }, paths: paths, fileOperations: new InertNativeFiles());
+        platform.BindExistingNativeSelection(selection);
+        platform.ReadPredecessorService = _ => Task.FromResult(new SetupCandidateServiceObservation(0, false, service == "shared-process" ? 0x20u : 0x10u,
+            service == "manual-start" ? 3u : 2u, service == "other-account" ? "NT AUTHORITY\\LocalService" : "LocalSystem", $"\"{(service == "native-path" ? nativeService : fixedPath)}\""));
+        if (service != "unretired") { Assert.Equal(SetupServiceTransition.NativeRetired, platform.ServiceTransition); }
+        var lifecycle = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+        Assert.Equal(managed ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Native, lifecycle.Service.Kind);
+        if (managed)
+        {
+            Assert.Equal(SetupServiceTransition.Unchanged, platform.ServiceTransition);
+            await platform.PrepareServiceForInstallAsync(CancellationToken.None);
+            Assert.Equal(SetupServiceTransition.ManagedPrepared, platform.ServiceTransition);
+        }
+        else { selection!.Dispose(); }
     }
 
     [Theory]
@@ -426,8 +604,10 @@ public sealed partial class SetupCommandRunnerTests
             Cancellation = cancel,
             Transaction = new RecordingPayloadTransaction(managed),
         };
-        if (canceled) { await Assert.ThrowsAnyAsync<OperationCanceledException>(() => new SetupCommandRunner(platform).RunAsync(["install"], cancel.Token)); }
-        else { await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None)); }
+        var reported = await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], canceled ? cancel.Token : CancellationToken.None));
+        // Only an existing managed version can be reported as restored.
+        Assert.Equal(managed, reported is SetupPreviousVersionRestoredException);
+        Assert.Equal(canceled, (managed ? reported!.InnerException : reported) is OperationCanceledException);
         Assert.False(native.RequiresExplicitNativeRecovery);
         Assert.Equal(1, payload.Rollbacks);
         Assert.Equal(managed, platform.ServiceRunning);
@@ -562,7 +742,8 @@ public sealed partial class SetupCommandRunnerTests
             packages.Native.Signature, packages.Native.VerificationProjection, CancellationToken.None);
         Assert.Same(trust, incoming.Authenticator);
         Assert.True(incoming.Service.RequiresMailboxHandoff);
-        var platform = WindowsSetupPlatformTestFactory.Create(serviceControl: new InertNativeScm { Exists = true, State = SetupServiceState.Running },
+        var scm = new InertNativeScm { Exists = true, State = SetupServiceState.Running };
+        var platform = WindowsSetupPlatformTestFactory.Create(serviceControl: scm,
             paths: tree.Paths, payloadDirectory: tree.Payload, nativePackage: incoming, nativeRequest: Guid.NewGuid());
         platform.OpenNativeProductStore = epochs.RetainFixtureView;
         platform.OpenManagedHandoffStore = handoff.RetainFixtureView;
@@ -576,6 +757,14 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(1, enrollments);
         Assert.DoesNotContain("Incoming native package", failure.Message, StringComparison.Ordinal);
         foreach (var (file, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(file)); }
+
+        // Once the handoff is bound its Service has stopped. Rollback prepares
+        // the Service a second time and must not ask for a running one again.
+        using var original = ManagedMailboxCorrectionTests.Handoff();
+        using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(original, packages, run, '6');
+        Assert.IsType<SetupNativePackageTransaction>(staged).BindManagedHandoff(transfer);
+        scm.State = SetupServiceState.Stopped;
+        await platform.PrepareServiceForInstallAsync(CancellationToken.None);
     }
 
     private sealed class InertNativeHealth : ISetupServiceHealthProbe
@@ -624,7 +813,13 @@ public sealed partial class SetupCommandRunnerTests
         internal Action? ObserveCommit;
         public string StagedPayloadDirectory => "inert";
         public bool HadExistingInstall => ExistingInstall;
+        // A rollback that throws first leaves the outcome unknown; one that
+        // throws after the previous files are back only failed its cleanup.
+        internal Exception? RollbackFailure, CleanupFailure;
+        internal bool Unconfirmed;
+        internal Action? ObserveRollback;
         public bool IsActivated { get; private set; }
+        public bool IsRolledBack { get; private set; }
         public string? CommitWarning => null;
         public Task ActivateAsync(CancellationToken cancellationToken)
         {
@@ -633,7 +828,15 @@ public sealed partial class SetupCommandRunnerTests
             return Task.CompletedTask;
         }
         public Task CommitAsync(CancellationToken cancellationToken) { if (!AllowCommit) { throw new InvalidOperationException("no readiness fixture"); } ObserveCommit?.Invoke(); return Task.CompletedTask; }
-        public Task RollbackAsync(CancellationToken cancellationToken) { Rollbacks++; IsActivated = false; return Task.CompletedTask; }
+        public Task RollbackAsync(CancellationToken cancellationToken)
+        {
+            Rollbacks++;
+            ObserveRollback?.Invoke();
+            IsActivated = false;
+            if (RollbackFailure is not null) { throw RollbackFailure; }
+            IsRolledBack = !Unconfirmed;
+            return CleanupFailure is null ? Task.CompletedTask : Task.FromException(CleanupFailure);
+        }
         public ValueTask DisposeAsync() { Disposals++; return ValueTask.CompletedTask; }
     }
 }
