@@ -1365,7 +1365,7 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 | `configuration.json` | The status members managed prints. The three `hyperBoostBase` modes come from the status `hyperBoostBaseModes`. The `capability.rz09-0581.*` keys are `Unavailable`: no native status carries them. The fan speed ranges by preset print managed's `Preset:minimum-maximum/step` entries in preset order (`Balanced:2000-5400/100, Performance:2000-5400/100` with fans), and `Unavailable` for an empty map. |
 | `command-results.json`, `service-history.json` | The bounded history below. |
 | `device-verification.json` | Managed's `NotObserved` record: native has no device verification cache. |
-| `firmware-queries.json` | `[]`: native keeps no firmware query cache. |
+| `firmware-queries.json` | The bounded record of the firmware getters this Service sent (below). |
 | `hid-descriptors.json` | Managed's `HidDescriptorDiagnosticReport` of the status model's exact VID/PID, read natively (below). |
 | `hyperboost-ownership.json` | Managed's `Missing` record: native has no HyperBoost ownership store. |
 | `experimental-support.json` | Absent, as managed omits it without an experimental model. |
@@ -1376,6 +1376,62 @@ with managed's message, and the response frame has managed's 24 MiB bound.
 summary prints (`cpuPowerLimit`, `intelCpuPowerLimit`, `cpuVoltageOptimizer`
 or a non-empty `observedPowerSourceBehaviors`) fails the export instead of
 omitting it. No native composition publishes one today.
+
+`firmware-queries.json` is managed `FirmwareQueryDiagnostics`, one record for
+the Service's lifetime (`performance::firmware_queries`). The Reader's shared
+transfer reports each step of a getter it was already sending, so recording
+adds no query and changes no order, timing, transaction ID, retry, seal or
+result. An observation is lost, never waited for, while an export copies the
+record. It has one slot for each getter native sends on RZ09-0581 that managed
+`CanRecord` accepts: `00/84`, `00/87`, `00/88`, `02/86`, `03/80`, `03/82`,
+`03/83`, `07/8C`, `07/8F`, `07/92`, both selectors of `0D/82`, `0D/87` and
+`0D/88`, and `0F/98`. The `00/86` layout query and every setter are refused, as
+managed refuses them, and native sends no serial number query. A composition
+records only the getters its features send, and another model needs its own
+catalog and rejection rules. Each slot keeps the counts, the latest observation,
+the first and last failure and the last failure with a reply, with managed's
+outcomes, phases and faults.
+
+The rejections of a valid reply are managed's too: an unrecognized adapter
+power, `0D/82` channels that disagree, High CPU with High GPU levels and a logo
+state and effect that name no mode. Managed's model rejection of a classified
+adapter power has no case, because RZ09-0581 admits every one. As in managed the
+reply payload, at most four bytes here, is kept only once the envelope,
+correlation, status and length passed, and the entry bypasses substring
+redaction.
+
+`NativeFirmwareQueryVectorTests` records the entry's text from managed's
+session, recorder and exporter for failures before the SET and at the SET
+completion, GET completion and protocol validation phases, and the Rust tests
+replay the same exchanges and compare it byte for byte. Managed writes the
+`SetSubmit` and `GetSubmit` phases only for an exception with its `HRESULT`,
+which native has no equal of, so native tests alone cover those two.
+
+Deviations from managed:
+
+- A getter refused before its SET has no observation: the job was canceled or
+  expired, the admission or device identity check failed, or too few transaction
+  IDs were free. Managed records each as a failure, because its callers hand the
+  command to the session, which then refuses it. Native's Reader refuses before
+  the getter's frame exists, in the checkpoint every step shares and in the ID
+  pool, which do not know which getter would follow. The entry then keeps its
+  last observation, which may be a success, so read its `timestamp` too.
+  A limit that ends between the checkpoint and the submission is recorded, which
+  is what the failures before the SET in the vectors replay.
+- Native checks its admission again between a getter's SET and its GET, which
+  managed does not. A refusal there is recorded as `Canceled` at
+  `SetCompletion`, or as `Timeout` once the deadline has passed.
+- A canceled or expired operation is recorded when the exchange is given up,
+  before the driver confirms the cancellation. It has no Win32 error or byte
+  count. Managed waits for the driver after an accepted cancellation, so it
+  normally records 995 and 0 bytes, and has neither value only when Windows
+  refuses the cancellation.
+- A failed completion's byte count is 0: native's completion path reports the
+  Win32 error alone. An error without a Win32 code has neither value, where
+  managed prints a negative `HRESULT`.
+- Native reads `0D/82` channel 2 and the `03/82` logo effect after a first
+  reply whose value is not recognized, so the second getter also has an
+  observation. Managed stops at the first.
 
 `hid-descriptors.json` is the managed report (`HidDescriptorDiagnostics`) and
 is built on the same blocking thread, after the host metadata. Only a catalog
@@ -2996,8 +3052,8 @@ pins them. No export case is allowlisted:
 | a4bc0874790d6d7b18e9e72d95524e75158bdc1f | `capability.hyperBoostBase.Turbo` | `Unavailable`, as the other base modes. |
 
 The export gaps listed under [Diagnostic export](#diagnostic-export-read-only)
-are unchanged: no reconciliation summaries, logs, device verification,
-firmware query or HyperBoost ownership sources.
+are unchanged: no reconciliation summaries, logs, device verification
+or HyperBoost ownership sources.
 
 ## Native SCM gate
 

@@ -296,13 +296,18 @@ impl Transactions {
 /// or a completed FAILED/NOT_SUPPORTED rejection. Busy, new and timeout
 /// replies are not terminal.
 pub(super) fn terminal_reply(sent: &Frame, length: usize, reply: &Frame) -> Option<(u8, u8, u8)> {
-    let report = &sent[1..];
-    let (id, class, command) = (report[1], report[6], report[7]);
-    let payload = report.get(8..8 + usize::from(report[5]))?;
-    let request = RazerReport::create(id, class, command, payload).ok()?;
+    let request = sent_request(sent)?;
+    let (id, class, command) = (sent[2], sent[7], sent[8]);
     let response = &reply[1..];
     (report_id_zero_reply(length, reply).is_some()
         && (request.validate_response(response, None).is_ok()
             || request.is_completed_rejection(response)))
     .then_some((id, class, command))
+}
+
+/// The request `sent` carries, for validating its reply.
+pub(super) fn sent_request(sent: &Frame) -> Option<RazerReport> {
+    let report = &sent[1..];
+    let payload = report.get(8..8 + usize::from(report[5]))?;
+    RazerReport::create(report[1], report[6], report[7], payload).ok()
 }

@@ -18,7 +18,10 @@ public interface ISetupPayloadTransaction : IAsyncDisposable
     Task RollbackAsync(CancellationToken cancellationToken);
 }
 
-public enum SetupServicePredecessorKind { Absent, Managed, Native }
+// Native is the selection this Setup opened. UnopenedNative is a native Service
+// that it did not open: its epoch stays committed, so no other Service may take
+// control, and only a Setup that opens the native store can replace it.
+public enum SetupServicePredecessorKind { Absent, Managed, Native, UnopenedNative }
 public enum SetupServiceTransition { Unchanged, ManagedPrepared, NativeRetirementPossible, NativeRetired }
 
 public sealed record SetupPayloadRecoveryDetails(
@@ -151,6 +154,12 @@ public sealed class SetupCommandRunner(
                     throw new InvalidOperationException(
                         "This OpenBlade installation is managed by the graphical installer. "
                         + "Use Windows Installed apps or OpenBlade-Setup.exe to repair or remove it.");
+                }
+                if (priorLifecycle.Service.Kind == SetupServicePredecessorKind.UnopenedNative)
+                {
+                    throw new InvalidOperationException(
+                        "This installer cannot replace the installed version of OpenBlade. Nothing was changed. "
+                        + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.");
                 }
                 if (priorLifecycle.Service.Existed && !transaction.HadExistingInstall)
                 {
@@ -290,7 +299,9 @@ public sealed class SetupCommandRunner(
                     // native epoch is open, so nothing that starts it is
                     // registered again. The previous installer knows nothing of
                     // the epoch; only this package's Setup closes it.
-                    recoveryFailures.Add(new InvalidOperationException(
+                    // First, because the graphical installer cuts the joined
+                    // recovery failures and must not lose the next step.
+                    recoveryFailures.Insert(0, new InvalidOperationException(
                         "Repair is needed. The previous OpenBlade files are back, but OpenBlade is stopped and its startup entries and shortcuts were not restored. "
                         + "Installing the previous version again does not fix this by itself. Run this installer again first."));
                     throw new AggregateException([failure, .. recoveryFailures]);
@@ -407,6 +418,14 @@ public sealed class SetupCommandRunner(
             throw new InvalidOperationException(
                 "This OpenBlade installation is managed by the graphical installer. "
                 + "Use Windows Installed apps or OpenBlade-Setup.exe to remove it.");
+        }
+        // After the superseded bundle above, which a newer native bundle runs
+        // to remove the managed one it replaced.
+        if (uninstallLifecycle.Service.Kind == SetupServicePredecessorKind.UnopenedNative)
+        {
+            throw new InvalidOperationException(
+                "This installer cannot remove the installed version of OpenBlade. Nothing was changed. "
+                + "To remove OpenBlade, use the installer of the installed version.");
         }
         progress.Report(SetupProgressCode.RemoveShortcuts);
         await platform.RemoveTrayStartupAsync(cancellationToken);

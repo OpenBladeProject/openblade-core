@@ -105,6 +105,8 @@ mod device_mode_guard_tests;
 pub(crate) mod device_mode_tests;
 #[cfg(feature = "service-thermal-mutation-v1")]
 mod fan;
+#[cfg(feature = "service-diagnostics-export-v1")]
+pub(crate) mod firmware_queries;
 #[cfg(test)]
 mod job_tests;
 #[cfg(test)]
@@ -160,6 +162,30 @@ const TRANSFER: Duration = Duration::from_millis(50);
 const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
 pub(crate) use openblade_domain::thermal_observation::ObservedPerformance;
+
+/// What one 0D/82 channel's (mode, fan) bytes name on RZ09-0581, a Custom
+/// mode without its levels: managed `ThermalModeProtocol.TryDecodeQuery` with
+/// the preset manual states.
+fn thermal_state(mode: u8, fan: u8) -> Option<ObservedPerformance> {
+    Some(match (mode, fan) {
+        (0, 0) => ObservedPerformance::BalancedAutomatic,
+        (2, 0) => ObservedPerformance::PerformanceAutomatic,
+        (5, 0) => ObservedPerformance::SilentAutomatic,
+        (5, 1) => ObservedPerformance::SilentManual,
+        (2, 1) => ObservedPerformance::PerformanceManual,
+        (3, 0) => ObservedPerformance::BatterySaverAutomatic,
+        (6, 0) => ObservedPerformance::BatteryBalancedAutomatic,
+        (3, 1) => ObservedPerformance::BatterySaverManual,
+        (6, 1) => ObservedPerformance::BatteryBalancedManual,
+        (0, 1) => ObservedPerformance::FixedMaximum,
+        (7, 0) => ObservedPerformance::HyperBoostObserved,
+        (4, 0 | 1) => ObservedPerformance::Custom {
+            manual: fan == 1,
+            levels: None,
+        },
+        _ => return None,
+    })
+}
 
 // Only a live service owner can supply this evidence. An epoch must change
 // across ownership, power, controller or lifecycle transitions, even if the
@@ -391,6 +417,9 @@ struct Reader<P: Port, A = Admission> {
     request: Option<Frame>,
     // A reservation failed because fewer than two IDs were free.
     exhausted: bool,
+    // The diagnostic record of this Reader's getters. It changes no exchange.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    queries: firmware_queries::QueryLog,
 }
 
 /// The two longest exchanges a Reader has completed. Each runs from the
@@ -433,6 +462,8 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             settled: Vec::new(),
             request: None,
             exhausted: false,
+            #[cfg(feature = "service-diagnostics-export-v1")]
+            queries: firmware_queries::QueryLog::new(),
         }
     }
 
@@ -626,6 +657,8 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             self.poisoned = true;
             self.port.cancel();
         }
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.queries.abandoned();
     }
 }
 
@@ -731,25 +764,13 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         }
 
         if selectors[0] != selectors[1] {
+            #[cfg(feature = "service-diagnostics-export-v1")]
+            self.reader.queries.reject_thermal_pair();
             return None;
         }
-        match selectors[0] {
-            (0, 0) => Some(ObservedPerformance::BalancedAutomatic),
-            (2, 0) => Some(ObservedPerformance::PerformanceAutomatic),
-            (5, 0) => Some(ObservedPerformance::SilentAutomatic),
-            (5, 1) => Some(ObservedPerformance::SilentManual),
-            (2, 1) => Some(ObservedPerformance::PerformanceManual),
-            (3, 0) => Some(ObservedPerformance::BatterySaverAutomatic),
-            (6, 0) => Some(ObservedPerformance::BatteryBalancedAutomatic),
-            (3, 1) => Some(ObservedPerformance::BatterySaverManual),
-            (6, 1) => Some(ObservedPerformance::BatteryBalancedManual),
-            (0, 1) => Some(ObservedPerformance::FixedMaximum),
-            (7, 0) => Some(ObservedPerformance::HyperBoostObserved),
-            (4, fan @ (0 | 1)) if levels == LevelRead::Skip => Some(ObservedPerformance::Custom {
-                manual: fan == 1,
-                levels: None,
-            }),
-            (4, fan @ (0 | 1)) => {
+        let (mode, fan) = selectors[0];
+        match thermal_state(mode, fan)? {
+            ObservedPerformance::Custom { manual, .. } if levels != LevelRead::Skip => {
                 // Reserve only after a complete Custom selector pair. A new handle
                 // does not drain firmware replies, so it frees no ID either.
                 let [cpu_id, gpu_id] = match levels {
@@ -772,10 +793,12 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
                         limit,
                     )
                     .await?;
+                #[cfg(feature = "service-diagnostics-export-v1")]
+                self.reader.queries.check_custom_levels(cpu, gpu);
                 self.checkpoint(authorize, admission, limit).ok()?;
-                ObservedPerformance::rz09_0581_custom(fan == 1, cpu, gpu)
+                ObservedPerformance::rz09_0581_custom(manual, cpu, gpu)
             }
-            _ => None,
+            state => Some(state),
         }
     }
 
@@ -820,6 +843,8 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         transfer: Transfer,
         limit: Limit<'_>,
     ) -> io::Result<(usize, Frame)> {
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.reader.queries.begin(&transfer, limit.deadline);
         limit.check()?;
         let reply = matches!(transfer, Transfer::ReceiveReply);
         match &transfer {
@@ -828,14 +853,21 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
             Transfer::SendMutation(frame) => self.reader.sending(frame)?,
             Transfer::ReceiveReply => {}
         }
-        self.reader.port.submit(transfer, limit)?;
+        let submitted = self.reader.port.submit(transfer, limit);
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        self.reader.queries.submitted(&submitted);
+        submitted?;
         loop {
             limit.check()?;
             if let Some(completion) = self.reader.port.poll() {
+                #[cfg(feature = "service-diagnostics-export-v1")]
+                self.reader.queries.completed(&completion);
                 limit.check()?;
                 if reply && let Ok((length, frame)) = &completion {
                     self.reader.exchanges.replied(Instant::now());
                     self.reader.replied(*length, frame);
+                    #[cfg(feature = "service-diagnostics-export-v1")]
+                    self.reader.queries.replied(frame);
                 }
                 return completion;
             }

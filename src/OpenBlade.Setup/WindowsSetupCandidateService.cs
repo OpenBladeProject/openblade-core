@@ -24,19 +24,19 @@ internal static class WindowsSetupCandidateService
         using SafeServiceHandle manager = OpenSCManager(null, null, ScManagerConnect);
         if (manager.IsInvalid)
         {
-            throw Failure("The Windows Service Control Manager is unavailable for candidate verification.");
+            throw Failure("The Windows Service Control Manager is unavailable.");
         }
 
         using SafeServiceHandle service = OpenService(manager, OpenBladeWindowsService.Name, ServiceQueryConfig | ServiceQueryStatus);
         if (service.IsInvalid)
         {
-            throw Failure("The fixed OpenBlade service is unavailable for candidate verification.");
+            throw Failure("The OpenBlade service could not be opened.");
         }
 
         QueryServiceConfig(service, IntPtr.Zero, 0, out uint bytesNeeded);
         if (Marshal.GetLastWin32Error() != ErrorInsufficientBuffer || bytesNeeded == 0)
         {
-            throw Failure("The candidate service configuration size is unavailable.");
+            throw Failure("The size of the OpenBlade service configuration is unavailable.");
         }
 
         IntPtr buffer = Marshal.AllocHGlobal(checked((int)bytesNeeded));
@@ -44,12 +44,12 @@ internal static class WindowsSetupCandidateService
         {
             if (!QueryServiceConfig(service, buffer, bytesNeeded, out _))
             {
-                throw Failure("The candidate service configuration is unavailable.");
+                throw Failure("The OpenBlade service configuration is unavailable.");
             }
 
             if (!QueryServiceStatusEx(service, 0, out ServiceStatus status, Marshal.SizeOf<ServiceStatus>(), out _))
             {
-                throw Failure("The candidate service process identity is unavailable.");
+                throw Failure("The OpenBlade service process identity is unavailable.");
             }
 
             cancellationToken.ThrowIfCancellationRequested();
