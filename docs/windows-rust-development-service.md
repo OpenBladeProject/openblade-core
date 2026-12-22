@@ -2057,7 +2057,14 @@ come only from FirmwareSmoke.
 | `resumeExperimentalWrites` | Needs the experimental backend; the production factory builds this model, so it is always Blocked |
 | `observeCpuTuning`, `setCpuTuning`, `restoreCpuTuning` | The model has no CPU capability, so each is Blocked at admission (the AMD tuning journals belong to other models) |
 | `validatePadlessHyperBoostLifecycle`, `validateThermalExternalDrift` | A release Service never authorizes them: the managed assembly markers default to false and only developer builds set them (`build/Publish.ps1` for LocalDev, `build/Build-PadlessHyperBoostLifecycleValidation.ps1`) |
-| `clearLocalDimming` | `localDimming.supportsClear` is false, so it is Blocked; no Clear command is admitted for this model |
+| `clearLocalDimming` | Managed offers the Clear only on RZ09-0510 (`02B7`) and RZ09-0509 (`02B8`), and there only with a mini-LED panel. Here local dimming is observed only and `localDimming.supportsClear` is false, so it is Blocked |
+
+The stage that serves RZ09-0510 or RZ09-0509 must port the whole Clear: the
+`0D/8F` panel query, the `07/8F` read before the write, the `07/0F` write, its
+durable journal and its independent readback. Only managed's rules are native
+today (`openblade_protocol::local_dimming`: the two models, the panel decoder
+and the plan for one Power Mode Control byte), and nothing calls them.
+`local-dimming-vectors.json` pins them to managed.
 
 Differences from managed that stay, because the refusal is not observable to a
 shipped client:
@@ -2924,9 +2931,9 @@ no backend for it:
 - `coolingPad` is absent. The native Service has no cooling-pad backend, so it
   publishes neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
-- `clearLocalDimming` gets managed's unsupported reply in every composition, and
-  `reportWindowsDynamicLightingAdvisory` does without
-  `service-lighting-policy-v1`.
+- `reportWindowsDynamicLightingAdvisory` gets managed's unsupported reply
+  without `service-lighting-policy-v1`, and `clearLocalDimming` in every
+  composition ([Retired managed operations](#retired-managed-operations)).
 
 Managed changes from main a8aea95f that the refresh did not port. Their
 rerecorded vectors are unchanged, so no native replay fails, but no vector

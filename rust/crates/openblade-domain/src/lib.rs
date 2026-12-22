@@ -177,6 +177,7 @@ pub mod power_setting;
 pub mod reactive_key_map;
 pub mod recovery;
 pub mod special_keys;
+pub mod temporary_charge;
 
 #[cfg(feature = "thermal-history")]
 pub mod thermal_history;
