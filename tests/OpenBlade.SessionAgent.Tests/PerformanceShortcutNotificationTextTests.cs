@@ -7,7 +7,10 @@ public sealed class PerformanceShortcutNotificationTextTests
 {
     [Theory]
     [InlineData("The performance button selected Silent.", PerformancePreset.Silent)]
+    [InlineData("Fn+P selected Performance.", PerformancePreset.Performance)]
+    [InlineData("The performance button selected BatteryBalanced.", PerformancePreset.BatteryBalanced)]
     [InlineData("Fn+P selected BatterySaver.", PerformancePreset.BatterySaver)]
+    [InlineData("The performance button selected Custom.", PerformancePreset.Custom)]
     [InlineData("Fn+P selected Turbo.", PerformancePreset.Turbo)]
     [InlineData("Fn+P selected Gaming.", PerformancePreset.Gaming)]
     [InlineData("Fn+P selected Creator.", PerformancePreset.Creator)]
@@ -27,6 +30,7 @@ public sealed class PerformanceShortcutNotificationTextTests
     [InlineData("Fn+P selected Maximum  Power.")]
     [InlineData("Fn+P selected maximum power.")]
     [InlineData("Fn+P selected Max imumPower.")]
+    [InlineData("Performance changed to Silent.")]
     public void UnrecognizedPresetSpellingIsNotNormalized(string message)
     {
         Assert.False(PerformanceShortcutNotificationText.TryGetSelectedPreset(message, out _));

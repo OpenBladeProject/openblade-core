@@ -186,9 +186,6 @@
   <data name="Automatic" xml:space="preserve">
     <value>Автоматически</value>
   </data>
-  <data name="Available" xml:space="preserve">
-    <value>Доступно</value>
-  </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>Доступно · системный индикатор Windows</value>
   </data>

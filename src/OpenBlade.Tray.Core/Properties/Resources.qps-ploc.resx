@@ -186,9 +186,6 @@
   <data name="Automatic" xml:space="preserve">
     <value>[!! Áútómátíc ~~~~ !!]</value>
   </data>
-  <data name="Available" xml:space="preserve">
-    <value>[!! Áváíláblé ~~~~ !!]</value>
-  </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>[!! Áváíláblé · Windows ÓSD ~~~~~ !!]</value>
   </data>

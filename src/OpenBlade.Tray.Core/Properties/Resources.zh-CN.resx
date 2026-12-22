@@ -186,9 +186,6 @@
   <data name="Automatic" xml:space="preserve">
     <value>自动</value>
   </data>
-  <data name="Available" xml:space="preserve">
-    <value>可用</value>
-  </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>可用 · Windows 系统提示</value>
   </data>
