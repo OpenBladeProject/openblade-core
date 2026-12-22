@@ -34,8 +34,8 @@ internal sealed partial class ExperimentalBladePort
             }
             : capabilities;
 
-    // The optional state read is skipped after it failed, until a Clear or
-    // recovery reads Power Mode Control again.
+    // The optional state read is skipped after 07/8F failed, until a Clear,
+    // recovery or temporary full charge query reads the shared byte again.
     public bool SupportsLocalDimmingQuery => SupportsLocalDimmingClear(model)
         && policy.MiniLedPanel == true
         && !policy.LocalDimmingReadUnavailable;
@@ -79,8 +79,8 @@ internal sealed partial class ExperimentalBladePort
     }
 
     /// <summary>
-    /// Reads the local dimming bit. A failed read is remembered so later state
-    /// reads skip it; the caller isolates the failure and leaves the field unknown.
+    /// Reads the local dimming bit. A failed read is remembered so this query is
+    /// skipped until the shared byte reads again; the caller isolates the failure and leaves the field unknown.
     /// </summary>
     public async Task<bool?> QueryLocalDimmingAsync(CancellationToken cancellationToken)
     {

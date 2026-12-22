@@ -311,8 +311,9 @@ internal static class ExperimentalBladeModels
                     "https://apps.razer.com/synapse/products/709/ui/static/js/2915.4e513855.chunk.js;SHA256=6D6106090CDC8D26F527F0265C07DBB4035EC57FBD0BDC41F0EDB1A205ADCEB2",
                     "https://apps.razer.com/synapse/products/709/ui/static/js/main.fd91712e.js;SHA256=338D8F51C9A1179D3B2436F77FD44B3D393C3CC987D0EC73928E1F636BF3A9B7"])];
 
-    // Exact product 709 and 711 command and middleware pins; see
-    // evidence/source-reviewed-blades/2026-11-19-temporary-full-charge-rz09-0529-0530.json.
+    // Exact product 694, 695, 696, 709 and 711 command and middleware pins; see
+    // evidence/source-reviewed-blades/2026-12-22-temporary-full-charge-rz09-0508-0509-0510.json
+    // and evidence/source-reviewed-blades/2026-11-19-temporary-full-charge-rz09-0529-0530.json.
     private static IEnumerable<ExperimentalFeatureEvidence> TemporaryFullChargeEvidenceFor(ExperimentalBladeModel model) =>
         model switch
         {
@@ -320,7 +321,7 @@ internal static class ExperimentalBladeModels
                 "https://apps.razer.com/synapse/products/709/mw/rzDevice25.d532642d8de7a9cfcf5d.js;SHA256=9109826D790FEB8597BBFC115231066CA66E2C480ED9769BB85F3F91188AAD0A",
                 "https://apps.razer.com/synapse/products/709/mw/6737.d34a3f9a638030f35c6a.js;SHA256=4758FB7E2D8296564FB9CE971F6DCE3D580ED5407EEF07A69E1C362A04FF28C0",
                 "https://apps.razer.com/synapse/products/709/mw/main.bb0dd1873a58a987c63a.js;SHA256=CC8E0EFD2B37F1ED5AF6C8CC8C3AB1327B9502927DC05F20EE7465486AB006F1"])],
-            { ProductId: 0x02C7, ThermalPolicy: { } thermal } => [new("TemporaryFullCharge", "SynapseSourceBackedWithoutPhysicalValidation",
+            { ProductId: 0x02B6 or 0x02B7 or 0x02B8 or 0x02C7, ThermalPolicy: { } thermal } => [new("TemporaryFullCharge", "SynapseSourceBackedWithoutPhysicalValidation",
                 [thermal.Pin("mw/rzDevice25"), thermal.Pin("mw/6737"), thermal.Pin("mw/main")])],
             _ => [],
         };
@@ -501,8 +502,8 @@ internal sealed class ExperimentalFeaturesPolicy(ExperimentalBladeModel model)
     // every local dimming Clear reads the panel afresh before writing.
     private int miniLedPanel = -1;
     private int miniLedPanelReadUnavailable;
-    // The latest optional 07/8F local dimming state read failed. Later state
-    // reads skip it until a Clear or recovery reads Power Mode Control again.
+    // The latest optional 07/8F state read failed. Local dimming skips its own
+    // read until full charge, a Clear or recovery reads Power Mode Control again.
     private int localDimmingReadUnavailable;
     private bool localDimmingRecoveryRequired;
 

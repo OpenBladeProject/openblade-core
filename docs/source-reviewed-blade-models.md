@@ -18,9 +18,9 @@ source-reviewed models and their different feature sets.
 | Laptop | Exact Windows product name | USB identity | Synapse product | Initial controls |
 | --- | --- | --- | --- | --- |
 | Blade 18 (2025), RZ09-0529 | `Blade 18 - RZ09-0529` | `1532:02C7` | 711 | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom Low/Medium/High, Automatic fans, GPU core and memory clock offsets, bounded charge limits, experimental temporary full charge; no Maximum Fans |
-| Blade 14 (2024), RZ09-0508 | `Blade 14 - RZ09-0508` | `1532:02B6` | 694 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, bounded charge limits |
-| Blade 16 (2024), RZ09-0510 | `Blade 16 - RZ09-0510` | `1532:02B7` | 695 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, [HyperBoost](experimental-hyperboost-evidence.md#blade-16-2024-exact-synapse-definitions), bounded charge limits |
-| Blade 18 (2024), RZ09-0509 | `Blade 18 - RZ09-0509` | `1532:02B8` | 696 | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic fans, Maximum Fans, bounded charge limits |
+| Blade 14 (2024), RZ09-0508 | `Blade 14 - RZ09-0508` | `1532:02B6` | 694 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, bounded charge limits, experimental temporary full charge |
+| Blade 16 (2024), RZ09-0510 | `Blade 16 - RZ09-0510` | `1532:02B7` | 695 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, [HyperBoost](experimental-hyperboost-evidence.md#blade-16-2024-exact-synapse-definitions), bounded charge limits, experimental temporary full charge |
+| Blade 18 (2024), RZ09-0509 | `Blade 18 - RZ09-0509` | `1532:02B8` | 696 | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic fans, Maximum Fans, bounded charge limits, experimental temporary full charge |
 
 All four offer battery Balanced. Other listed presets require confirmed full-power
 AC, except Battery Saver on Blade 18 (2025), which is a battery mode. Turbo is
@@ -240,6 +240,10 @@ These profiles do not initially admit fixed fans, fan curves, HyperBoost, lighti
 custom RGB frames, spatial effects, startup animation or temporary full charge.
 RZ09-0529 later admits temporary full charge from its own pinned product 711
 sources ([review](../evidence/source-reviewed-blades/2026-11-19-temporary-full-charge-rz09-0529-0530.json)).
+RZ09-0508, RZ09-0510 and RZ09-0509 also later admit it, each from its own pinned
+product 694, 695 or 696 sources
+([review](../evidence/source-reviewed-blades/2026-12-22-temporary-full-charge-rz09-0508-0509-0510.json)).
+Physical validation is pending.
 These profiles also do not admit Razer-driver SnapTap/function-row handling, keyboard driver
 setup, native-brightness driver integration or THX integration. Reviewed vendor
 package declarations do not establish a complete runtime or installation recipe.

@@ -406,8 +406,9 @@ Current admissions:
   a failed read keeps the pause. The write is never replayed. Clear sends only
   `00` or `04` after the guard refused `0x01` and `0x02`, so it skips the thermal
   external-power gate. The optional `07/8F` state read is isolated: a failure
-  leaves only local dimming unknown and later state reads skip it until a Clear
-  or recovery reads `07/8F` again. The shared rules are in `LocalDimmingProtocol`.
+  leaves only the bits of that byte unknown (local dimming and, where admitted,
+  temporary full charge). Later state reads do not repeat it for local dimming until
+  a Clear, recovery or temporary full charge query reads `07/8F` again. The shared rules are in `LocalDimmingProtocol`.
 - Bit `0x01` is a firmware flag OpenBlade never writes; it is not the Custom CPU
   Boost level. With `0x0A` (Maximum Fans and local dimming), Clear refuses
   because of Maximum Fans, and the Maximum Fans and Balanced writes refuse

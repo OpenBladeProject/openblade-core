@@ -397,8 +397,8 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal(LogoLightingMode.Static, recovered.LogoLighting);
         }
         Assert.NotNull(recovered.Battery);
-        // Only RZ09-0529 admits temporary full charge here; the others keep it unknown.
-        Assert.Equal(product == 0x02C7 ? false : null, recovered.Battery.TemporaryFullCharge);
+        // Every model here admits temporary full charge.
+        Assert.False(recovered.Battery.TemporaryFullCharge);
         Assert.All(session.Commands, command =>
             Assert.True(command.ClassId == 0x0D && command.CommandId is 0x82 or 0x87
                 || command.ClassId == 0x07 && command.CommandId is 0x92 or 0x8F
