@@ -34,6 +34,7 @@ internal sealed record SourceReviewedThermalPolicy(
     ImmutableArray<SourceReviewedPreset> Presets,
     bool SupportsMaximumFans,
     bool SupportsCpuBoost,
+    bool SupportsGpuBoost,
     bool SupportsOrdinaryExternalPower,
     SourceReviewedLighting Lighting,
     SourceReviewedKeyboardEffects? KeyboardEffects,
@@ -77,7 +78,7 @@ internal static class SourceReviewedBladeModels
     [
         Row("RZ09-0508", "Blade 14 - RZ09-0508", 0x02B6,
             presets: [Fans(Balanced, 2000, 5400), Fans(Turbo, 2000, 5400), Fans(Silent, 2200, 3800), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: true, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: true, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(AmdCpuPowerLimit, ObservedVendorWrite, ["mw/main", "ui/static/js/main"])],
             pins: [
@@ -91,7 +92,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.a4b526ca0148004c643a.js;SHA256=B808AC85FBFBA3B2BF7C8A0593DD38520DF005D309E66C80A28B7D7122D95EB4"]),
         Row("RZ09-0510", "Blade 16 - RZ09-0510", 0x02B7,
             presets: [Fans(Balanced, 2000, 5200), Fans(Silent, 2000, 4800), Fans(Turbo, 2000, 5400), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: true, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: true, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(IntelCpuPowerLimits, ObservedVendorWrite, ["mw/main", "mw/6737", "ui/static/js/main"])],
             pins: [
@@ -105,7 +106,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.8339706f4c96d35087e4.js;SHA256=BF2C42A139F3AC092A7DF913EBEC56684EE14C07241C6B56A0B276E54B3AD0F5"]),
         Row("RZ09-0509", "Blade 18 - RZ09-0509", 0x02B8,
             presets: [Fans(Balanced, 2200, 5300), Fans(Silent, 2200, 5300), Fans(Turbo, 2900, 5400), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: true, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: true, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(IntelCpuPowerLimits, ObservedVendorWrite, ["mw/main", "ui/static/js/main"])],
             pins: [
@@ -120,7 +121,7 @@ internal static class SourceReviewedBladeModels
         Row("RZ09-0529", "Blade 18 - RZ09-0529", 0x02C7,
             presets: [Fans(Balanced, 2000, 5200), Fans(Silent, 2000, 4600), Fans(Turbo, 2000, 5400), Fans(MaximumPower, 2000, 5400),
                 Fans(Custom, 2000, 5300), Fans(BatteryBalanced, 2000, 5200), AutomaticFans(BatterySaver)],
-            batteryProtection: true, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: false, cpuBoost: true, gpuBoost: true, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(IntelCpuPowerLimits, ObservedVendorWrite, ["mw/main", "ui/static/js/892"])],
             pins: [
@@ -135,7 +136,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.eb36277c35277a49ce09.js;SHA256=D48002486906EFA165DBC5219F37D810658010EDB5C7B9E61D945EE36A361E97"]),
         Row("RZ09-0370", "Blade 14 - RZ09-0370", 0x0270,
             presets: [Fans(Balanced, 3300, 5400), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-03-rz09-0370-keyboard-effects.json", UpstreamCorroborated: true, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -149,7 +150,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.42a7744269064ea241c2.js;SHA256=A83F5FE396DABF9D5FB1AA1DAF77CC65E0927BE2D23EDDD4CC3A19633AC002F5"]),
         Row("RZ09-0427", "Blade 14 (2022) - RZ09-0427", 0x028C,
             presets: [Fans(Balanced, 3300, 5400), Fans(Silent, 3000, 5400), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -163,7 +164,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.2c379fa5a66007f7b183.js;SHA256=9B07B08CEFCAE9288DCF37BBD65D28B4DEBFCB92F14FE7BC08172F1BD7634447"]),
         Row("RZ09-0421", "Blade 15 (2022) - RZ09-0421", 0x028A,
             presets: [Fans(Balanced, 3400, 5200), Fans(Silent, 2400, 5200), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -177,7 +178,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.a715fa3adc2631c080dc.js;SHA256=70687428706956400D3CB5227E35BB03EFFB13D75E70429E06A94A7369202306"]),
         Row("RZ09-0423", "Blade 17 (2022) - RZ09-0423", 0x028B,
             presets: [Fans(Balanced, 2200, 3800), Fans(Silent, 2200, 3800), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -193,7 +194,7 @@ internal static class SourceReviewedBladeModels
         // Only reviewed thermal HID controls are admitted; native GPU clocks remain outside scope.
         Row("RZ09-0287", "Blade Pro 17 (2019)", 0x0234,
             presets: [Fans(Balanced, 3700, 5200), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -215,7 +216,7 @@ internal static class SourceReviewedBladeModels
         // Function Key Primary stays driver-gated and is not admitted.
         Row("RZ09-0313", "Blade 15 Advanced Model - Late 2019", 0x024B,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-17-rz09-0313-keyboard-effects.json", UpstreamCorroborated: true, Wave: true),
             gpuWattageSelector: true, hostGamingMode: true, observed: [],
             pins: [
@@ -232,7 +233,7 @@ internal static class SourceReviewedBladeModels
         // https://forum.manjaro.org/t/login-screen-not-showing-up-50-of-time-nvidia/83863
         Row("RZ09-0314", "Blade Pro 17 (Fall 2019)", 0x024C,
             presets: [Fans(Balanced, 3700, 5200), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -246,7 +247,7 @@ internal static class SourceReviewedBladeModels
         // Exact Mid 2021 model source exposes CPU Boost 3 and GPU levels 0-2 on AC.
         Row("RZ09-0409", "Blade 15 Advanced Model (Mid 2021) - RZ09-0409", 0x0276,
             presets: [Fans(Balanced, 3400, 5200), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-02-rz09-0409-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -263,7 +264,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-05-rz09-0406.json.
         Row("RZ09-0406", "Blade 17 (Mid 2021) - RZ09-0406", 0x0279,
             presets: [Fans(Balanced, 2300, 4300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-05-rz09-0406-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -277,7 +278,7 @@ internal static class SourceReviewedBladeModels
         // CPU Boost requires an EC update; no readable exact-model EC admission is established.
         Row("RZ09-0330", "Blade 15 Advanced Model (Early 2020) - RZ09-033", 0x0253,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [],
             pins: [
@@ -291,7 +292,7 @@ internal static class SourceReviewedBladeModels
         // Only typed HID thermal presets; vendor native GPU clock changes are not admitted.
         Row("RZ09-0351", "Blade 15 Base Model (Late 2020)", 0x0268,
             presets: [Fans(Balanced, 3600, 5200), Fans(Gaming, 3600, 5200), Fans(Creator, 3600, 5200)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite + "WattageModuleUnpinned", ["mw/main", "mw/rzDevice25"])],
             pins: [
@@ -307,7 +308,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-11-29-rz09-0369.json.
         Row("RZ09-0369", "Blade 15 Base Model (Early 2021) - RZ09-0369", 0x026F,
             presets: [Fans(Balanced, 4200, 5400), Fans(Gaming, 4200, 5400), Fans(Creator, 4200, 5400)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
             pins: [
@@ -325,7 +326,7 @@ internal static class SourceReviewedBladeModels
         // bytes as advanced levels. Vendor DLL GPU clocks remain unadmitted.
         Row("RZ09-0301", "Blade", 0x0245,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: true, hostGamingMode: false, observed: [],
             pins: [
@@ -341,7 +342,7 @@ internal static class SourceReviewedBladeModels
         // The exact DMI name and product 582 guide jointly identify RZ09-0300.
         Row("RZ09-0300", "Blade 15 Mid 2019-Base", 0x0246,
             presets: [Fans(Balanced, 3500, 5500), Fans(Gaming, 3900, 5500), Fans(Creator, 3900, 5500)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
             pins: [
@@ -356,7 +357,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0313-024d.json.
         Row("RZ09-03135", "Blade 15 Studio Edition - Late 2019", 0x024D,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0313-024d-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: true, hostGamingMode: true, observed: [],
             pins: [
@@ -371,7 +372,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0329.json.
         Row("RZ09-0329", "Blade Pro 17 (Early 2020) - RZ09-0329", 0x0256,
             presets: [Fans(Balanced, 2300, 4300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0329-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [],
             pins: [
@@ -386,7 +387,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0368.json.
         Row("RZ09-0368", "Blade Pro 17 (Early 2021) - RZ09-0368", 0x026E,
             presets: [Fans(Balanced, 2300, 4300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0368-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [],
             pins: [
@@ -402,7 +403,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0367.json.
         Row("RZ09-0367", "Blade 15 Advanced Model (Early 2021) - RZ09-036", 0x026D,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
-            batteryProtection: false, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0367-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [],
             pins: [
@@ -419,7 +420,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0410.json.
         Row("RZ09-0410", "Blade 15 Base Model (Mid 2021) - RZ09-0410", 0x027A,
             presets: [Fans(Balanced, 4200, 5400), Fans(Gaming, 4800, 5400), Fans(Creator, 4800, 5400)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0410-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
             pins: [
@@ -434,7 +435,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0485.json.
         Row("RZ09-0485", "Blade 15 - RZ09-0485", 0x029E,
             presets: [Fans(Balanced, 3400, 5200), Fans(Silent, 3400, 5200), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: false, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0485-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [],
             pins: [
@@ -448,7 +449,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0288.json.
         Row("RZ09-0288", "Blade", 0x023A,
             presets: [Fans(Balanced, 3700, 5300), Fans(Gaming, 4000, 5300), Fans(Creator, 4000, 5300)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0288-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"])],
             pins: [
@@ -462,7 +463,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0270.json.
         Row("RZ09-0270", "Blade", 0x023B,
             presets: [Fans(Balanced, 3700, 5300), Fans(Gaming, 4000, 5300)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0270-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
             pins: [
@@ -480,7 +481,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0238-0233.json.
         Row("RZ09-0238", "Blade", 0x0233,
             presets: [Fans(Balanced, 4000, 5000), Fans(Gaming, 4500, 5000)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0238-0233-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
             pins: [
@@ -495,7 +496,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0238-0240.json.
         Row("RZ09-0238", "Blade", 0x0240,
             presets: [Fans(Balanced, 4000, 5000), Fans(Gaming, 4500, 5000)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0238-0240-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"])],
             pins: [
@@ -513,7 +514,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0281.json.
         Row("RZ09-0281", "Blade Stealth", 0x0239,
             presets: [Fans(Balanced, 2200, 5300), Fans(Gaming, 2200, 5300)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0281-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
                 new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
@@ -528,7 +529,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0310-024a.json.
         Row("RZ09-0310", "Razer Blade Stealth 13 Late 2019", 0x024A,
             presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0310-024a-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBladeWattage", "mw/rzDevice25"]),
                 new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/2592"])],
@@ -544,7 +545,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0310-0252.json.
         Row("RZ09-03102", "Blade Stealth 13 (Early 2020) - RZ09-0310", 0x0252,
             presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0310-0252-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
                 new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
@@ -560,7 +561,7 @@ internal static class SourceReviewedBladeModels
         // See evidence/source-reviewed-blades/2026-12-22-rz09-0327.json.
         Row("RZ09-0327", "Blade Stealth 13 (Late 2020) - RZ09-0327", 0x0259,
             presets: [Fans(Balanced, 2500, 5500), Fans(Gaming, 2500, 5500)],
-            batteryProtection: false, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0327-keyboard-effects.json", UpstreamCorroborated: false, Wave: false),
             gpuWattageSelector: false, hostGamingMode: true, observed: [new(FirmwareGamingGpuOverclock, ObservedVendorWrite, ["mw/rzDevice25LedMatrixBlade", "mw/rzDevice25"]),
                 new(BatterySaverPreset, ObservedBatteryPreset, ["mw/main", "mw/6737"])],
@@ -571,13 +572,13 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrix.c7eb3801cd0f36758701.js;SHA256=1B9B17E63011C12C82CBE5B117C9F1F560F37A57BECE75CF7B7D654B529C7620",
                 "mw/rzDevice25LedMatrixBlade.b69eec50729ba4a239fc.js;SHA256=8D82F2FA5EA9A3140626E124B51E5760DE6FE7906B02310419D74300469877B7",
                 "ui/static/js/main.2c4cd0fb.js;SHA256=054978D71C748526D3B1DB9859BA1072342A3A5206407DE6A6278A85E46C6A29"]),
-        // Synapse product 737 (02E1). The page also shows Custom level 3 for the CPU and GPU;
-        // the row admits levels 0-2, as on RZ09-0529.
-        // See evidence/source-reviewed-blades/2026-12-22-rz09-0582.json.
+        // Synapse product 737 (02E1). Its page lists Custom level 3 (Max) for the CPU and GPU.
+        // See evidence/source-reviewed-blades/2026-12-22-rz09-0582.json and
+        // 2026-12-22-custom-stored-levels.json there.
         Row("RZ09-0582", "Blade 18 - RZ09-0582", 0x02E1,
             presets: [Fans(Balanced, 3400, 5200), Fans(Silent, 3400, 3800), Fans(Turbo, 3300, 5400), Fans(MaximumPower, 3300, 5400),
                 Fans(Custom, 4000, 5300), Fans(BatteryBalanced, 3400, 5200), AutomaticFans(BatterySaver)],
-            batteryProtection: true, maximumFans: false, cpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: false, cpuBoost: true, gpuBoost: true, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0582-keyboard-effects.json", UpstreamCorroborated: true, Wave: true),
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(IntelCpuPowerLimits, ObservedVendorWrite, ["mw/main", "ui/static/js/7934"])],
             pins: [
@@ -600,7 +601,7 @@ internal static class SourceReviewedBladeModels
     internal static string Pin(ImmutableArray<string> pins, string file) => pins.Single(pin => pin.Contains($"/{file}."));
 
     private static ExperimentalBladeModel Row(string number, string name, ushort product,
-        ImmutableArray<SourceReviewedPreset> presets, bool batteryProtection, bool maximumFans, bool cpuBoost,
+        ImmutableArray<SourceReviewedPreset> presets, bool batteryProtection, bool maximumFans, bool cpuBoost, bool gpuBoost,
         bool ordinaryExternalPower, SourceReviewedLighting lighting, SourceReviewedKeyboardEffects? keyboardEffects,
         bool gpuWattageSelector, bool hostGamingMode, ImmutableArray<ObservedVendorFeature> observed,
         ImmutableArray<string> pins)
@@ -609,7 +610,7 @@ internal static class SourceReviewedBladeModels
             [.. pins.Select(pin => $"https://apps.razer.com/synapse/products/{product}/{pin}")];
         string main = Pin(sources, "mw/main").Split(';')[0];
         return new(number, name, product, batteryProtection, main, main,
-            new(Pin(sources, "mw/rzDevice25"), sources, presets, maximumFans, cpuBoost, ordinaryExternalPower,
+            new(Pin(sources, "mw/rzDevice25"), sources, presets, maximumFans, cpuBoost, gpuBoost, ordinaryExternalPower,
                 lighting, keyboardEffects, gpuWattageSelector, hostGamingMode,
                 [.. observed.Select(feature => feature with
                 {

@@ -79,14 +79,16 @@
     "customCpuLevels": [
       0,
       1,
-      2
+      2,
+      3
     ],
     "customGpuLevels": [
       0,
       1,
-      2
+      2,
+      3
     ],
-    "customLevelNote": "Synapse also shows a fourth level named Max (raw 3) for the CPU and the GPU. It is not admitted: levels 0-2 are, as on RZ09-0529, and OpenBlade has no Max GPU level.",
+    "customLevelNote": "Synapse names raw 3 Max for the CPU and the GPU; OpenBlade shows it as Boost. See 2026-12-22-custom-stored-levels.json for the level setters.",
     "manualFanRanges": {
       "Balanced": {
         "min": 3400,

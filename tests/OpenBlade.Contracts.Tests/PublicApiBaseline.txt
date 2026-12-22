@@ -1048,6 +1048,7 @@ type sealed class OpenBlade.Contracts.CustomPerformanceSettings
   method override System.Int32 GetHashCode()
   method override System.String ToString()
   method static OpenBlade.Contracts.CustomPerformanceSettings get_Default()
+  method static System.Boolean ContainsGpuBoost(System.Text.Json.JsonElement element)
   method static System.Boolean IsWellFormed(OpenBlade.Contracts.CustomPerformanceSettings value)
   method static System.Boolean op_Equality(OpenBlade.Contracts.CustomPerformanceSettings left, OpenBlade.Contracts.CustomPerformanceSettings right)
   method static System.Boolean op_Inequality(OpenBlade.Contracts.CustomPerformanceSettings left, OpenBlade.Contracts.CustomPerformanceSettings right)
@@ -2547,7 +2548,7 @@ type static class OpenBlade.Contracts.OpenBladeIpc
   field const System.Int32 MaximumDiagnosticArchiveBytes = 16777216
   field const System.Int32 MaximumDiagnosticResponseBytes = 25165824
   field const System.Int32 MaximumMessageBytes = 65536
-  field const System.Int32 ProtocolVersion = 93
+  field const System.Int32 ProtocolVersion = 94
   field const System.Int32 ReadOnlyCompatibilityProtocolVersion = 51
   field const System.String PipeName = "OpenBlade.Service.v2"
 type static class OpenBlade.Contracts.OpenBladeProductVersion

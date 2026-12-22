@@ -13,7 +13,7 @@ public sealed record ProfileLoadResult(
 
 public sealed class ProfileStore
 {
-    internal const int CurrentSchemaVersion = 28;
+    internal const int CurrentSchemaVersion = 29;
     internal const int KeyboardEffectControlSchemaVersion = 26;
     internal const int FanStopRollingAverageSchemaVersion = 25;
     internal const int FanStopSettingsSchemaVersion = 24;
@@ -206,6 +206,10 @@ public sealed class ProfileStore
         if (schemaVersion < 28 && CoolingPadSettings.ContainsProfileEntry(parsed.RootElement))
         {
             throw new InvalidDataException("Cooling pad profile settings require profile schema 28.");
+        }
+        if (schemaVersion < 29 && CustomPerformanceSettings.ContainsGpuBoost(parsed.RootElement))
+        {
+            throw new InvalidDataException("Custom GPU Boost requires profile schema 29.");
         }
         if (schemaVersion < KeyboardEffectControlSchemaVersion)
         {

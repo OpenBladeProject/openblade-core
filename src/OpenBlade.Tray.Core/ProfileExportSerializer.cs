@@ -12,7 +12,7 @@ public sealed record ProfileExportDocument(
 
 public static class ProfileExportSerializer
 {
-    public const int CurrentSchemaVersion = 19;
+    public const int CurrentSchemaVersion = 20;
     public const int MaximumFileSizeBytes = 1024 * 1024;
 
     private const int KeyboardEffectControlSchemaVersion = 17;
@@ -88,7 +88,7 @@ public static class ProfileExportSerializer
             11 => DeserializeVersion11(json),
             12 => DeserializeVersion11(json),
             13 => DeserializeVersion11(json),
-            14 or 15 or 16 or 17 or 18 or 19 => DeserializeCurrentShape(json),
+            14 or 15 or 16 or 17 or 18 or 19 or 20 => DeserializeCurrentShape(json),
             > CurrentSchemaVersion => throw new InvalidDataException(
                 $"Profile schema {schemaVersion} was created by a newer version of OpenBlade."),
             _ => throw new InvalidDataException(
@@ -134,6 +134,10 @@ public static class ProfileExportSerializer
             if (schemaVersion < 19 && CoolingPadSettings.ContainsProfileEntry(document.RootElement))
             {
                 throw new InvalidDataException("Cooling pad settings require profile schema 19.");
+            }
+            if (schemaVersion < 20 && CustomPerformanceSettings.ContainsGpuBoost(document.RootElement))
+            {
+                throw new InvalidDataException("Custom GPU Boost requires profile schema 20.");
             }
             if (schemaVersion < 16)
             {
