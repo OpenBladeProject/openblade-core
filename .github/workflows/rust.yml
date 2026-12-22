@@ -1359,6 +1359,7 @@ jobs:
               ($fanCurve + 'native_package'),
               ($fanCurve + 'capability_tests'),
               ($fanCurve + 'fan_v2'),
+              ($fanCurve + 'fan_battery'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
               ($fanCurveWide + 'live_readings::tests'),
