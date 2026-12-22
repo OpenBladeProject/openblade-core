@@ -3,11 +3,12 @@
 //! Service already publishes, with the managed `DiagnosticHistory` retention.
 //!
 //! The archive is built from evidence the Service holds: the status snapshot
-//! a GET would return, the bounded history and host metadata. No firmware
-//! command or storage read runs on the export path; the one device read is the
-//! zero-access HID descriptor capture (`hid_descriptors`), which reads and
-//! sends no report. Sections whose managed source has no native producer carry
-//! exactly what managed writes when that source is empty (`archive::Gap`).
+//! a GET would return, the bounded history, the firmware getter record and host
+//! metadata. No firmware command or storage read runs on the export path; the
+//! one device read is the zero-access HID descriptor capture
+//! (`hid_descriptors`), which reads and sends no report. Sections whose managed
+//! source has no native producer carry exactly what managed writes when that
+//! source is empty (`archive::Gap`).
 
 use std::{
     fmt,
@@ -15,9 +16,13 @@ use std::{
         Arc,
         atomic::{AtomicBool, Ordering},
     },
+    time::{SystemTime, UNIX_EPOCH},
 };
 
+use crate::discovery::performance::firmware_queries::{PROCESS, Record};
+
 mod archive;
+mod firmware_queries;
 pub(crate) mod hid_descriptors;
 mod history;
 #[cfg(windows)]
@@ -64,6 +69,16 @@ impl Timestamp {
     #[cfg(windows)]
     pub(crate) fn from_filetime(filetime: u64) -> Self {
         Self(filetime.saturating_add(FILETIME_EPOCH_TICKS))
+    }
+
+    /// A clock reading before 1970 is 1970.
+    pub(crate) fn from_system(time: SystemTime) -> Self {
+        let since = time.duration_since(UNIX_EPOCH).unwrap_or_default();
+        Self(
+            UNIX_EPOCH_DAYS as u64 * TICKS_PER_DAY
+                + since.as_secs() * TICKS_PER_SECOND
+                + u64::from(since.subsec_nanos() / 100),
+        )
     }
 
     /// The date and time of day as `yyyy-MM-ddTHH:mm:ss`, and the 100 ns
@@ -196,18 +211,21 @@ pub(crate) trait Metadata: Send + Sync {
 pub(crate) struct Sources {
     pub(crate) history: Arc<History>,
     pub(crate) metadata: Arc<dyn Metadata>,
+    /// The record of the getters this Service sent.
+    pub(crate) firmware_queries: &'static Record,
     pub(crate) hid_descriptors: Arc<dyn hid_descriptors::HidDescriptors>,
 }
 
 impl Sources {
-    /// The Service's own sources: the host metadata, the zero-access HID
-    /// descriptor reader and an empty history, for a composition with no
-    /// history producer.
+    /// The Service's own sources: the host metadata, the process's firmware
+    /// getter record, the zero-access HID descriptor reader and an empty
+    /// history, for a composition with no history producer.
     #[cfg(windows)]
     pub(crate) fn service() -> Self {
         Self {
             history: Arc::new(History::unrecorded()),
             metadata: Arc::new(WindowsHost),
+            firmware_queries: &PROCESS,
             hid_descriptors: Arc::new(hid_descriptors::WindowsHidDescriptors),
         }
     }

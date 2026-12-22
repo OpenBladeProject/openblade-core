@@ -107,6 +107,10 @@ pub(super) fn run(
         // indicator.
         #[cfg(feature = "agent-microphone-mute-v1")]
         let microphone_mute = Arc::new(super::lighting::microphone::Feed::default());
+        // The Dynamic Lighting observation reads the same statuses: which listed
+        // model to observe, and the advisory the Service already publishes.
+        #[cfg(feature = "agent-dynamic-lighting-v1")]
+        let dynamic_lighting = Arc::new(super::lighting::dynamic_lighting::Feed::default());
         // The special-keys role reads the same statuses: it admits a key only
         // while the status lets the Agent bind it, and forgets its queued
         // presses on a reconnect.
@@ -209,6 +213,12 @@ pub(super) fn run(
                 super::lighting::microphone::publish_status(&microphone_mute, &update, || {
                     super::verify_origin(&origin)
                 })?;
+                #[cfg(feature = "agent-dynamic-lighting-v1")]
+                super::lighting::dynamic_lighting::publish_status(
+                    &dynamic_lighting,
+                    &update,
+                    || super::verify_origin(&origin),
+                )?;
                 #[cfg(openblade_display_write)]
                 let result = (|| {
                     super::verify_origin(&origin)?;
@@ -390,6 +400,14 @@ pub(super) fn run(
                     origin.clone(),
                     feature_stop,
                     microphone_mute.clone(),
+                )
+            }));
+            #[cfg(feature = "agent-dynamic-lighting-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::dynamic_lighting::run(
+                    origin.clone(),
+                    feature_stop,
+                    dynamic_lighting.clone(),
                 )
             }));
             #[cfg(feature = "agent-snap-tap-windows-v1")]

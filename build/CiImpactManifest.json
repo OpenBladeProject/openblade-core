@@ -50,6 +50,11 @@
       "reason": "The Windows-only native fixture harness and emitters supply required fresh frame corpora, managed edge fixtures and protected own-SID history inputs."
     },
     {
+      "patterns": ["build/NativeRoleFeatures.json"],
+      "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj"],
+      "reason": "Deployment tests check that the managed package reader admits every native role in the release list."
+    },
+    {
       "patterns": ["rust/crates/openblade-status-cli/fixtures/request.json", "rust/crates/openblade-status-cli/fixtures/response.json"],
       "testProjects": ["tests/OpenBlade.Contracts.Tests/OpenBlade.Contracts.Tests.csproj"],
       "reason": "Contracts tests compare the independent Rust CLI request and response fixtures with the real read-only IPC contract."
@@ -118,6 +123,11 @@
       "reason": "Session Agent tests link these Tray sources directly."
     },
     {
+      "patterns": ["src/OpenBlade.Tray/ActiveSessionAgent.cs", "src/OpenBlade.Tray/WindowsRegistryReader.cs"],
+      "testProjects": ["tests/OpenBlade.DeploymentClient.Tests/OpenBlade.DeploymentClient.Tests.csproj"],
+      "reason": "The deployment client links the Tray's Session Agent choice."
+    },
+    {
       "patterns": [
         "src/OpenBlade.SessionAgent/Program.cs",
         "src/OpenBlade.SessionAgent/WindowsReactiveKeyboardSource.cs",
@@ -183,6 +193,10 @@
     {
       "test": "tests/Build.Tests/NativePayload.Tests.ps1",
       "patterns": ["build/NativePayload.ps1", "build/Build-NativeDevelopment.ps1", "build/Prepare-NativeToolchain.ps1", "build/Publish.ps1", "rust/*", ".github/workflows/build.yml", ".github/workflows/ci.yml", ".github/workflows/pr-version.yml"]
+    },
+    {
+      "test": "tests/Build.Tests/NativeRoles.Tests.ps1",
+      "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "rust/*"]
     },
     {
       "test": "tests/Build.Tests/AffectedCiRunner.Tests.ps1",

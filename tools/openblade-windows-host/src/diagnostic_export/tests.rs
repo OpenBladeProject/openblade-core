@@ -16,6 +16,7 @@ use super::{
     zip::{OVERSIZED, deflate, deflate_checked, read},
     *,
 };
+use crate::discovery::performance::firmware_queries::tests::replay;
 
 const VECTORS: &str = include_str!("../../tests/data/diagnostic-export-vectors.json");
 const CONTRACT: &str = include_str!("../../tests/data/diagnostic-export-contract.json");
@@ -55,6 +56,7 @@ fn bundle(versions: Json, history: Snapshot, tokens: Vec<String>) -> Bundle {
         configuration: Vec::new(),
         history,
         tokens,
+        firmware_queries: Vec::new(),
         hid_descriptors: None,
     }
 }
@@ -211,6 +213,7 @@ fn read_bundle(input: &Value) -> Bundle {
             retained_characters: input["characters"].as_u64().unwrap() as usize,
         },
         tokens: strings(&input["tokens"]),
+        firmware_queries: Vec::new(),
         hid_descriptors: input
             .get("hidDescriptors")
             .filter(|report| !report.is_null())
@@ -405,6 +408,7 @@ fn request(status: Value, history: Snapshot) -> Request {
         status,
         history,
         metadata: metadata(Vec::new()),
+        firmware_queries: Vec::new(),
         hid_descriptors: Report::model_not_recognized(),
         live_readings_enabled: false,
     }
@@ -442,6 +446,24 @@ fn an_archive_reads_back_with_the_managed_entry_order() {
             "logs.jsonl",
         ]
     );
+}
+
+// The archive copies the record beside a history whose tokens occur in it.
+#[test]
+fn an_archive_carries_the_firmware_query_record_unredacted() {
+    let script = replay()
+        .into_iter()
+        .find(|script| script.name == "failures survive recovery")
+        .unwrap();
+    let mut request = request(native_status(), Snapshot::default());
+    request.metadata.tokens = vec!["PayloadValidator".into(), "FF".into()];
+    request.firmware_queries = script.entries;
+    let archive = build(request, &Cancel::default()).unwrap();
+    let (_, text) = read::entries(&archive.bytes)
+        .into_iter()
+        .find(|(name, _)| name == "firmware-queries.json")
+        .unwrap();
+    assert_eq!(String::from_utf8(text).unwrap(), script.expect);
 }
 
 #[test]
