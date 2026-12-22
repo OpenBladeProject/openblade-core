@@ -1,15 +1,17 @@
 //! What managed publishes for exact RZ09-0528 (`1532:02C6`): the capabilities
 //! profile validation reads, and the complete `DeviceCapabilities` record.
 //!
-//! Both are projections of the model's contract row, so a value lives in one
-//! place. This module adds only what the tables leave out for this model: the
-//! keyboard's special keys, its Windows Dynamic Lighting interface, the frame
-//! rates, the Fan Stop evidence and the firmware's own preset per power source.
+//! Both start from the model's contract row. The record takes the members that
+//! profile validation also reads from [`Capabilities::rz09_0528`]. This module
+//! adds only what the row leaves out: the special keys, the frame rates, the
+//! processor tuning ranges, the Fan Stop evidence and the firmware's own preset
+//! per power source.
 //!
 //! `profile-capabilities-rz09-0528.json` records both from the real managed
 //! factories. They describe the model and grant nothing. The native Service
-//! does not serve RZ09-0528, and `served::NATIVE_SERVED` decides that: a stage
-//! that does must first cut the record down to what it runs.
+//! does not serve RZ09-0528, and `served::NATIVE_SERVED` decides that. What a
+//! stage that serves it must change in the record is under "Before a stage
+//! publishes the record" in `docs/windows-native-model-contracts.md`.
 
 use super::{
     fans::{self, Range, Ranges, STEP_RPM},
@@ -21,10 +23,15 @@ use super::{
     power::{self, ChargeLimit, LocalDimming, TemporaryFullCharge},
     thermal::{self, CustomLevels, Preset, Readback},
 };
-use crate::profile_set::{
-    Capabilities, CustomPerformanceLevel, FanMode, LightingEffect, PerformancePreset,
-    json::Json,
-    policy::{CustomPerformanceCapabilities, FanSpeedRange},
+use crate::{
+    lighting_policy::{THIRTY_HZ, lamp_array_model},
+    profile_set::{
+        Capabilities, CustomPerformanceLevel, FanMode, LightingEffect, LogoLightingMode,
+        PerformancePreset, PowerSource,
+        json::Json,
+        policy::{CustomPerformanceCapabilities, FanSpeedRange},
+    },
+    special_keys::Slot,
 };
 use std::vec::Vec;
 
@@ -32,27 +39,23 @@ use std::vec::Vec;
 const OBSERVED_ONLY: i64 = 0;
 const READ_WRITE: i64 = 2;
 
-/// Managed `SpecialKeySlotSet`: M1 to M5.
-const WRITABLE_SPECIAL_KEYS: i64 = 0b1_1111;
-/// Managed `LightingRefreshRate.ThirtyHz`, the only rate this model's frames
-/// were reviewed at.
-const REFRESH_RATES: [i64; 1] = [0];
+/// The only rate this model's frames were reviewed at.
+const REFRESH_RATES: [i32; 1] = [THIRTY_HZ];
 
 /// The preset the firmware selects by itself on a source, for display.
 struct ObservedSource {
-    /// Managed `PowerSource`.
-    source: i64,
+    source: PowerSource,
     preset: Preset,
     warns_of_inadequate_power: bool,
 }
 const OBSERVED_SOURCES: [ObservedSource; 2] = [
     ObservedSource {
-        source: 1, // Battery
+        source: PowerSource::Battery,
         preset: Preset::BatterySaver,
         warns_of_inadequate_power: false,
     },
     ObservedSource {
-        source: 2, // UsbC
+        source: PowerSource::UsbC,
         preset: Preset::Balanced,
         warns_of_inadequate_power: true,
     },
@@ -93,9 +96,6 @@ const _: () = assert!(
         && features::RZ09_0528.host_managed.is_empty()
 );
 
-const REPORTS_PERFORMANCE_WITH_MANUAL_FANS: bool =
-    !matches!(thermal::RZ09_0528.readback, Readback::Linked);
-
 impl Capabilities {
     /// What the managed composition admits for exact RZ09-0528 (`1532:02C6`):
     /// `CreateWindowsRz090528ProductionBattery` for the thermal members and
@@ -109,10 +109,15 @@ impl Capabilities {
     #[must_use]
     pub fn rz09_0528() -> Self {
         Self {
-            performance_presets: presets()
-                .map(|preset| PerformancePreset(preset as i32))
+            performance_presets: thermal::RZ09_0528
+                .presets
+                .iter()
+                .map(|(preset, _)| PerformancePreset(*preset as i32))
                 .collect(),
-            fan_modes: fan_modes().collect(),
+            fan_modes: [FanMode::AUTOMATIC, FanMode::FIXED, FanMode::MANUAL_CURVE]
+                .into_iter()
+                .chain(fans::RZ09_0528.maximum_mode.then_some(FanMode::MAXIMUM))
+                .collect(),
             lighting_effects: lighting::RZ09_0528
                 .effects
                 .iter()
@@ -144,31 +149,22 @@ impl Capabilities {
             supports_independent_lighting_controls: false,
             supports_vapor_chamber_lighting: lighting::RZ09_0528.vapor_chamber_and_touchpad,
             supports_touchpad_status_indicator: lighting::RZ09_0528.vapor_chamber_and_touchpad,
-            reports_performance_with_manual_fans: REPORTS_PERFORMANCE_WITH_MANUAL_FANS,
+            reports_performance_with_manual_fans: !matches!(
+                thermal::RZ09_0528.readback,
+                Readback::Linked
+            ),
             supports_manual_fans_on_limited_power: fans::RZ09_0528.on_limited_power,
             supports_battery_saver_fan_stop: false,
         }
     }
 }
 
-fn presets() -> impl Iterator<Item = Preset> {
-    thermal::RZ09_0528.presets.iter().map(|(preset, _)| *preset)
-}
-
-fn fan_modes() -> impl Iterator<Item = FanMode> {
-    [FanMode::AUTOMATIC, FanMode::FIXED, FanMode::MANUAL_CURVE]
-        .into_iter()
-        .chain(fans::RZ09_0528.maximum_mode.then_some(FanMode::MAXIMUM))
-}
-
 /// Managed's complete `DeviceCapabilities` record, as its v93 status codec
-/// writes it. Sets are in table order, which carries no meaning.
-///
-/// The GPU offsets are the model's policy. Managed publishes them as
-/// `ObservedOnly` once the installed GPU's driver refuses clock offsets, so the
-/// publisher decides that from the driver's answer.
+/// writes it. A reader takes the sets in any order. The recorded vector has
+/// them in numeric order and is compared as written, so they keep that order.
 #[must_use]
 pub fn capability_record() -> Json {
+    let profile = Capabilities::rz09_0528();
     let access = |writable| Json::int(if writable { READ_WRITE } else { OBSERVED_ONLY });
     let base_mode = |preset| access(HYPERBOOST.base_presets.contains(&preset));
     let flag = Json::Bool;
@@ -183,11 +179,14 @@ pub fn capability_record() -> Json {
     });
 
     object([
-        ("performancePresets", set(presets(), |value| value as i64)),
-        ("fanModes", set(fan_modes(), |value| value.0.into())),
+        (
+            "performancePresets",
+            set(profile.performance_presets, |value| value.0),
+        ),
+        ("fanModes", set(profile.fan_modes, |value| value.0)),
         (
             "lightingEffects",
-            set(lighting::RZ09_0528.effects, |value| *value as i64),
+            set(profile.lighting_effects, |value| value.0),
         ),
         (
             "chargeLimits",
@@ -205,7 +204,10 @@ pub fn capability_record() -> Json {
             "supportsDirectManualFanTransitions",
             flag(fans::RZ09_0528.direct_transitions),
         ),
-        ("supportsBatterySaverFanStop", flag(false)),
+        (
+            "supportsBatterySaverFanStop",
+            flag(profile.supports_battery_saver_fan_stop),
+        ),
         // The firmware and host transport were reviewed. No attended Fan Stop
         // trial ran on this model.
         ("hasFanStopTrialEvidence", flag(false)),
@@ -213,11 +215,11 @@ pub fn capability_record() -> Json {
         ("supportsFanStop", flag(false)),
         (
             "reportsPerformanceWithManualFans",
-            flag(REPORTS_PERFORMANCE_WITH_MANUAL_FANS),
+            flag(profile.reports_performance_with_manual_fans),
         ),
         (
             "supportsManualFansOnLimitedPower",
-            flag(fans::RZ09_0528.on_limited_power),
+            flag(profile.supports_manual_fans_on_limited_power),
         ),
         (
             "supportsOrdinaryThermalControlOnUnclassifiedExternalPower",
@@ -226,47 +228,60 @@ pub fn capability_record() -> Json {
         ("supportsKeyboardBrightness", flag(true)),
         (
             "supportsVaporChamberLighting",
-            flag(lighting::RZ09_0528.vapor_chamber_and_touchpad),
+            flag(profile.supports_vapor_chamber_lighting),
         ),
         (
             "supportsTouchpadStatusIndicator",
-            flag(lighting::RZ09_0528.vapor_chamber_and_touchpad),
+            flag(profile.supports_touchpad_status_indicator),
         ),
-        ("supportsBreathingColorSelection", flag(true)),
-        ("supportedBreathingColorModes", Json::Null),
+        (
+            "supportsBreathingColorSelection",
+            flag(profile.supports_breathing_color_selection),
+        ),
+        (
+            "supportedBreathingColorModes",
+            optional(profile.supported_breathing_color_modes, |modes| {
+                set(modes, |mode| mode.0)
+            }),
+        ),
         ("supportsUniformLightingFrames", flag(false)),
         (
             "supportsWaveDirectionSelection",
-            flag(lighting::RZ09_0528.wave_direction),
+            flag(profile.supports_wave_direction_selection),
         ),
         ("supportsPlaybackMuteIndicator", flag(false)),
         (
             "fanSpeedRange",
-            object([
-                ("minimumRpm", Json::int(FAN_RANGE.minimum.into())),
-                ("maximumRpm", Json::int(FAN_RANGE.maximum.into())),
-                ("stepRpm", Json::int(STEP_RPM.into())),
-                ("isWellFormed", flag(true)),
-            ]),
+            optional(profile.fan_speed_range, |range| {
+                object([
+                    ("minimumRpm", Json::int(range.minimum_rpm.into())),
+                    ("maximumRpm", Json::int(range.maximum_rpm.into())),
+                    ("stepRpm", Json::int(range.step_rpm.into())),
+                    ("isWellFormed", flag(range.is_well_formed())),
+                ])
+            }),
         ),
+        // One range serves every preset, so nothing is listed per preset.
         ("fanSpeedRangesByPerformancePreset", empty()),
         ("observedFanSpeedRangesByPerformancePreset", empty()),
         (
             "customPerformance",
-            object([
-                (
-                    "allowedCombinations",
-                    array(CUSTOM.writable, |(cpu, gpu)| {
-                        object([
-                            ("cpu", Json::int(*cpu as i64)),
-                            ("gpu", Json::int(*gpu as i64)),
-                            ("isWellFormed", flag(true)),
-                        ])
-                    }),
-                ),
-                ("supportsMaximumFans", flag(CUSTOM.maximum_fans)),
-                ("isWellFormed", flag(true)),
-            ]),
+            optional(profile.custom_performance, |custom| {
+                object([
+                    (
+                        "allowedCombinations",
+                        array(custom.allowed_combinations, |(cpu, gpu)| {
+                            object([
+                                ("cpu", Json::int(cpu.0.into())),
+                                ("gpu", Json::int(gpu.0.into())),
+                                ("isWellFormed", flag(true)),
+                            ])
+                        }),
+                    ),
+                    ("supportsMaximumFans", flag(custom.supports_maximum_fans)),
+                    ("isWellFormed", flag(true)),
+                ])
+            }),
         ),
         (
             "cpuPowerLimit",
@@ -317,8 +332,17 @@ pub fn capability_record() -> Json {
         ),
         ("hyperBoostEntryRestriction", Json::Null),
         ("specialKeyBindingsAccess", Json::int(READ_WRITE)),
-        ("writableSpecialKeySlots", Json::int(WRITABLE_SPECIAL_KEYS)),
-        ("lampArrayLightingAccess", Json::int(OBSERVED_ONLY)),
+        (
+            "writableSpecialKeySlots",
+            Json::int(Slot::ALL.iter().map(|slot| i64::from(slot.flag())).sum()),
+        ),
+        (
+            "lampArrayLightingAccess",
+            optional(
+                lamp_array_model("RZ09-0528").then_some(OBSERVED_ONLY),
+                Json::int,
+            ),
+        ),
         (
             "thxAudio",
             object([
@@ -328,7 +352,7 @@ pub fn capability_record() -> Json {
         ),
         (
             "keyboardLightingLayoutId",
-            lighting::RZ09_0528.layout.map_or(Json::Null, Json::string),
+            optional(profile.keyboard_lighting_layout_id, Json::string),
         ),
         ("blade18KeyboardLayoutId", Json::Null),
         ("blade14KeyboardEdition", Json::Null),
@@ -342,7 +366,7 @@ pub fn capability_record() -> Json {
             "observedPowerSourceBehaviors",
             array(OBSERVED_SOURCES, |observed| {
                 object([
-                    ("source", Json::int(observed.source)),
+                    ("source", Json::int(observed.source as i64)),
                     ("selectedPerformance", Json::int(observed.preset as i64)),
                     ("selectedFans", Json::int(FanMode::AUTOMATIC.0.into())),
                     ("fixedFanControlAvailable", flag(false)),
@@ -356,8 +380,10 @@ pub fn capability_record() -> Json {
                 ])
             }),
         ),
-        // Managed `LogoLightingMode`: Static, Breathing and Off.
-        ("logoLightingModes", set(0..=2, |mode| mode)),
+        (
+            "logoLightingModes",
+            set(LogoLightingMode::ALL, |mode| mode.0),
+        ),
         ("hostManagedLaptopControls", none()),
         (
             "oneShotLaptopControls",
@@ -384,8 +410,12 @@ fn array<T>(values: impl IntoIterator<Item = T>, element: impl Fn(T) -> Json) ->
     Json::Array(values.into_iter().map(element).collect())
 }
 
-fn set<T>(values: impl IntoIterator<Item = T>, value: impl Fn(T) -> i64) -> Json {
-    array(values, |item| Json::int(value(item)))
+fn set<T>(values: impl IntoIterator<Item = T>, value: impl Fn(T) -> i32) -> Json {
+    array(values, |item| Json::int(value(item).into()))
+}
+
+fn optional<T>(value: Option<T>, json: impl FnOnce(T) -> Json) -> Json {
+    value.map_or(Json::Null, json)
 }
 
 /// Managed `DeviceNumericRange`.
