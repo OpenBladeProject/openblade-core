@@ -138,9 +138,17 @@ by the `plan` rows for every slot and action kind.
 
 ## The input stage
 
-`input` subscribes to the shared Raw Input sink and runs the hook, and ends in
-`Feed::press` for a key that the status admits and a binding or the model
-overrides. Nothing else queues a press.
+`input` subscribes to the shared Raw Input sink and runs the hook. It queues a
+press in two ways, and nothing else queues one:
+
+- `Feed::press`, for a special key that the status admits and a binding or the
+  model overrides.
+- `Feed::press_laptop_key`, for the RZ09-0581's own Game mode and microphone
+  keys, while the verified status names that model. It needs no slot admission
+  and no binding, because these keys are not special keys: the slot access
+  covers the Fn combinations a user can rebind, while these always run the fixed
+  default of M3 or M5, and their report is only observed, so no key is taken
+  from Windows.
 
 - **One Raw Input sink.** Windows keeps one keyboard Raw Input registration per
   process, and `RIDEV_REMOVE` removes it for the whole process. The platform
@@ -360,15 +368,26 @@ observer; plus the domain vector test in the workspace run.
 Nothing here has installed the hook, registered Raw Input, reached a real
 Service, sent input, changed a microphone or opened a program. End-to-end
 validation needs a native Service that publishes the special-key capability, and
-an attended session on RZ09-0581 or RZ09-0528: press each key with Fn held
-(confirming that Page Up and Page Down do not reach the focused application
-while M1 and M2 are overridden), edit the preference file while running, restart
-the Service, sleep and resume with the hook installed (the health check must
-replace a hook Windows removed), and run the reactive lighting role beside it,
-stopping each and confirming the other keeps receiving keys. Then bind each
-action once: type text and a shortcut into an ordinary window, click and scroll,
-mute the microphone and check the Windows sound settings, open an application
-and a website (checking that the program runs at medium integrity) and cycle the
-lighting effect. Press an input key while the session is locked and confirm that
-nothing is typed after unlocking. On the RZ09-0581 press the Game mode and
-microphone keys without Fn.
+an attended session on RZ09-0581 or RZ09-0528, in this order:
+
+1. Press each special key with Fn held. Page Up and Page Down must not reach the
+   focused application while M1 and M2 are overridden.
+2. Edit the preference file while the Agent runs.
+3. Bind each kind of action once and press its key: type text and a shortcut
+   into an ordinary window, click and scroll, change and mute the volume, play,
+   pause and skip a track, mute the microphone and check the Windows sound
+   settings, open an application and a website (the program must run at medium
+   integrity) and cycle the lighting effect.
+4. On the RZ09-0581, press the Game mode and microphone keys without Fn. Then
+   bind M3 and M5 to other actions and press both with Fn held. This answers an
+   open question: which usage comes first in the report. The decoder of the
+   laptop's own keys reads only the byte after the report id, so if that byte is
+   the key and not Fn, the bound action and the default both run, as in managed.
+5. Press a key bound to text while the session is locked. Nothing may be typed
+   after unlocking.
+6. Restart the Service.
+7. Run the reactive lighting role beside this one and stop each in turn. The
+   other must keep receiving keys.
+8. Last, sleep and resume with the hook installed; the health check must replace
+   a hook Windows removed. Ask for fresh approval immediately before this step,
+   from a user who is present and can resume the PC (AGENTS.md, Hardware safety).
