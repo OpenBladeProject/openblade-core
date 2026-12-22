@@ -17,8 +17,11 @@
 //!
 //! It is skipped in low power, while a request holds the operation gate or
 //! the read lane, while the Fan Stop guardian owns the hardware and while the
-//! device is unverified. A dark display does not skip it. Its read job asks
-//! for no live reading, so it never touches the GPU.
+//! device is unverified, as managed's is. It is also skipped, where managed's
+//! is not, while the console user's write capture is refused: no console
+//! user, a locked session or a competing controller. Its class is stored for
+//! that user's writes, which are refused too. A dark display does not skip
+//! it. Its read job asks for no live reading, so it never touches the GPU.
 use super::*;
 use crate::installed::readiness::{
     mailbox_read::{ReadSource, power_observation::Verdict},
@@ -60,7 +63,6 @@ impl Runtime {
         let Ok(_serial) = self.gate.try_lock() else {
             return Ok(());
         };
-        verify_retained_failure(&self.fatal)?;
         let observer = reader.power_observer();
         let captured = match self.lifecycle_pair() {
             Some(pair) => self.capture(&pair.sid, pair.session, reader.custody()),
@@ -75,6 +77,8 @@ impl Runtime {
                 return Ok(());
             }
         };
+        // The sample may take most of the gap a sleep is told by.
+        self.running();
         let (deadline, read) = reader.power_class_read(publisher, generation);
         if let Ok(Err(error)) = timeout_at(deadline, read).await
             && is_fatal_admission(&error)

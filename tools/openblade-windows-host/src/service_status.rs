@@ -445,7 +445,7 @@ fn all_live_readings() -> u8 {
 
 #[cfg(any(
     feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
+    feature = "service-thermal-mutation-v1"
 ))]
 tokio::task_local! {
     /// Set while the observation for an ObserveState is created
@@ -464,7 +464,7 @@ pub(crate) fn requested_live_readings() -> u8 {
 /// Whether the observation being created serves an ObserveState
 /// (`StatusRequest::scope_observe_state`), whatever live readings it asked
 /// for. The convergence loop's own read does not.
-#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[cfg(feature = "service-thermal-mutation-v1")]
 pub(crate) fn serving_observe_state() -> bool {
     OBSERVE_STATE.try_with(|_| ()).is_ok()
 }
@@ -831,7 +831,7 @@ impl StatusRequest {
     pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
         #[cfg(any(
             feature = "service-live-readings-v1",
-            feature = "service-fan-stop-guardian-client-v1"
+            feature = "service-thermal-mutation-v1"
         ))]
         if self.is_observation() {
             #[cfg(feature = "service-live-readings-v1")]

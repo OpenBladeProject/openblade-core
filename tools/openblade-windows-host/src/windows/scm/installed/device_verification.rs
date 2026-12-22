@@ -45,8 +45,11 @@ use tokio::time::Instant;
 
 /// Managed `ObservationFailureThreshold`: the probe miss that withdraws.
 pub(super) const MISSES: u8 = 3;
-/// The owed read's deadline, the convergence loop's (`OBSERVE_BUDGET`).
-pub(super) const BUDGET: Duration = Duration::from_secs(5);
+/// The deadline of a read the source makes for itself (`own_read`): over the
+/// 3 s its worker job may take, and under the inter-tick gap the lifecycle
+/// tick takes for a sleep (`lifecycle_triggers::SLEPT`), since the tick waits
+/// for the read.
+pub(in super::super) const BUDGET: Duration = Duration::from_secs(4);
 /// The least time between the reads an unverified device is owed: managed's
 /// Driver-mode maintenance interval.
 pub(super) const RETRY: Duration = Duration::from_secs(15);

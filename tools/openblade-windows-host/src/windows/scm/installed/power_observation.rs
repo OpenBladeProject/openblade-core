@@ -115,15 +115,13 @@ impl Observer {
         if !self.backoff.get().due(now) || power.on_battery() != Some(false) {
             return None;
         }
-        let generation = power.generation()?;
-        let running = self
-            .round
-            .get()
-            .is_some_and(|round| round.generation == generation);
-        let owed = self.ended.get().is_none_or(|(ended, at)| {
-            ended != generation || now.saturating_duration_since(at) >= INTERVAL
-        });
-        (running || owed).then_some(generation)
+        // A round leaves `ended` as it is until it ends, so the rest of its
+        // samples are owed like its first.
+        power.generation().filter(|generation| {
+            self.ended.get().is_none_or(|(ended, at)| {
+                ended != *generation || now.saturating_duration_since(at) >= INTERVAL
+            })
+        })
     }
 
     /// Ends the round owed under `generation` with nothing read, so what
@@ -177,9 +175,11 @@ impl Observer {
         if self.unanswered(answered, now) || read.is_none() {
             return self.end(round.generation, Verdict::Unclassified, now);
         }
-        let unchanged = self.power.get().is_some_and(|power| {
-            power.on_battery() == Some(false) && power.generation() == Some(round.generation)
-        });
+        // Leaving AC moves the generation too.
+        let unchanged = self
+            .power
+            .get()
+            .is_some_and(|power| power.generation() == Some(round.generation));
         if !unchanged || read == Some(SupplyRead::WindowsChanged) {
             return self.round.set(None);
         }

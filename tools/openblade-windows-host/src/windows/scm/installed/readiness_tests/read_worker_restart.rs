@@ -432,3 +432,48 @@ async fn a_paused_battery_source_event_leaves_the_next_read_running() {
         rig.stop().await;
     }
 }
+
+/// The reply to an ObserveState that arrives while the job `pass` starts is
+/// held on the read lane, both run to their end: the request waits for one of
+/// the Service's own reads rather than being refused.
+pub(super) async fn observed_behind(
+    rig: &Rig,
+    pass: impl std::future::Future<Output = ()>,
+) -> Value {
+    let held = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.held_read = Some(held.clone());
+        state.holding.clone()
+    };
+    tokio::pin!(pass);
+    tokio::select! {
+        () = &mut pass => panic!("the held read returned"),
+        () = holding.notified() => {}
+    }
+    let request = fresh_observe(rig);
+    tokio::pin!(request);
+    tokio::select! {
+        reply = &mut request => panic!("answered while the read is held: {reply}"),
+        () = &mut pass => panic!("the held read returned"),
+        () = tokio::time::sleep(Duration::from_millis(200)) => {}
+    }
+    rig.port.state.lock().unwrap().held_read = None;
+    held.store(true, Ordering::Release);
+    let (reply, ()) = tokio::join!(request, pass);
+    assert_eq!(reply["success"], true, "{reply}");
+    reply
+}
+
+/// The read the source owes the origin tick at start is one: a client's first
+/// ObserveState waits for it.
+#[tokio::test]
+async fn an_observe_state_waits_for_the_owed_verification_read() {
+    let rig = Rig::new(MemoryFiles::default());
+    rig.get().await;
+    let verify = rig.source.lock().await.verify_device();
+    let verify = async { verify.expect("an owed read").await.unwrap() };
+    let reply = observed_behind(&rig, verify).await;
+    assert!(!reply["status"]["confirmedState"].is_null(), "{reply}");
+    rig.stop().await;
+}
