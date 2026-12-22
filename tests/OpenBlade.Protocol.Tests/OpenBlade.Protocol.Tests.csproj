@@ -7,14 +7,8 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <None Include="..\..\src\OpenBlade.Protocol\Fixtures\Rz09_0581_02e0_4_00_PadAbsentHyperBoostAdapterTransitionPlan.json"
-          Link="Fixtures\Rz09_0581_02e0_4_00_PadAbsentHyperBoostAdapterTransitionPlan.json"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\OpenBlade.Protocol\Fixtures\Rz09_0581_02e0_4_00_HyperBoostPowerSourceBoundaryPlan.json"
-          Link="Fixtures\Rz09_0581_02e0_4_00_HyperBoostPowerSourceBoundaryPlan.json"
-          CopyToOutputDirectory="PreserveNewest" />
-    <None Include="..\..\src\OpenBlade.Protocol\Fixtures\Rz09_0581_02e0_4_00_PadAbsentHyperBoostExternalLoadPlan.json"
-          Link="Fixtures\Rz09_0581_02e0_4_00_PadAbsentHyperBoostExternalLoadPlan.json"
+    <None Include="..\..\src\OpenBlade.Protocol\Fixtures\Rz09_0581_02e0_4_00_PadAbsentHyperBoost*Plan.json"
+          Link="Fixtures\%(Filename)%(Extension)"
           CopyToOutputDirectory="PreserveNewest" />
     <PackageReference Include="coverlet.collector" />
     <PackageReference Include="Microsoft.NET.Test.Sdk" />

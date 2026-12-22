@@ -31,13 +31,14 @@ internal sealed class Rz090528StockLoadBaseline(IStockLoadWorkload workload,
     Func<CancellationToken, Task<StockLoadReadings>> read, Func<bool> eligible,
     TimeProvider? clock = null, Func<TimeSpan, CancellationToken, Task>? delay = null)
 {
+    internal const string ExpectedGpuName = "NVIDIA GeForce RTX 5090 Laptop GPU";
     internal const string PlanSha256 = "21B0A3D28B9F4ECB885E1AC3FD49A1579C1A44F0564C895848F67FFCD7F9A5D1";
     private readonly TimeProvider time = clock ?? TimeProvider.System;
     private readonly Func<TimeSpan, CancellationToken, Task> wait = delay ?? Task.Delay;
 
     internal static byte[] ReadPlan()
     {
-        using Stream resource = typeof(Rz090528PadlessHyperBoostValidation).Assembly.GetManifestResourceStream(
+        using Stream resource = typeof(Rz090528StockBaselineQueries).Assembly.GetManifestResourceStream(
             "OpenBlade.Protocol.Fixtures.Rz09_0528_02c6_2_02_StockLoadBaselinePlan.json")
             ?? throw new InvalidOperationException("Stock load plan missing.");
         using var bytes = new MemoryStream();

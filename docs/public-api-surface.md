@@ -80,6 +80,14 @@ lighting and fan readings, HID units, and Windows service snapshots. The
 explicit Protocol surface assertions remain authoritative; changing those
 decisions requires a separate API proposal outside this mechanical audit.
 
+The performance and fan setter validation surface was removed later, together
+with the finished developer validation that was its only consumer:
+`CreateWindowsPerformanceFanSetterValidation`,
+`IPerformanceFanSetterValidationRunner`, `PerformanceFanSetterValidationResult`,
+`PerformanceFanThermalPair`, `PerformanceFanValidationFailure` and
+`PerformanceFanValidationTarget`. Commit `91ce3a12` is the last one that
+contains them.
+
 ## Maintaining the baselines
 
 After an intentional API change, regenerate all three manifests from fresh

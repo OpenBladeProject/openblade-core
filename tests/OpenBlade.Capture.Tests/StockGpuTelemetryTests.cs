@@ -90,7 +90,7 @@ public sealed class StockGpuTelemetryTests
         }
     }
 
-    private sealed class Api : INvidiaNvmlGpuClockOffsetValidationApi
+    private sealed class Api : INvidiaNvmlReadApi
     {
         internal uint Count = 1;
         internal bool NameMatches = true;
@@ -101,10 +101,8 @@ public sealed class StockGpuTelemetryTests
         public int GetDeviceHandleByIndex(uint index, out nint device) { device = 42; return 0; }
         public int GetDeviceName(nint device, StringBuilder name, uint length)
         {
-            name.Append(NameMatches ? GpuClockOffsetValidationPlan.Rz090528UiStep.ExpectedDeviceName : "Other GPU");
+            name.Append(NameMatches ? Rz090528StockLoadBaseline.ExpectedGpuName : "Other GPU");
             return 0;
         }
-        public int GetClockOffsets(nint device, ref NvmlValidationClockOffset info) => throw new InvalidOperationException("No offset query needed here.");
-        public int SetClockOffsets(nint device, ref NvmlValidationClockOffset info) => throw new InvalidOperationException("No writes allowed.");
     }
 }
