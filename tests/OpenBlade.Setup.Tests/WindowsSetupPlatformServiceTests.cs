@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.IO.Pipes;
 using OpenBlade.Contracts;
@@ -269,14 +270,11 @@ public sealed class WindowsSetupPlatformServiceTests
     public async Task InstallService_NewService_RegistersLiteralQuotedImagePath()
     {
         RecordingServiceControl serviceControl = new();
-        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl, paths: UserPaths());
 
         await platform.InstallServiceAsync(CancellationToken.None);
 
-        string executable = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "OpenBlade",
-            "OpenBlade.Service.exe");
+        string executable = Path.Combine(UserPaths().InstallDirectory, "OpenBlade.Service.exe");
         RecordedCommand create = Assert.Single(
             serviceControl.Commands,
             command => command.Arguments[0] == "create");
@@ -344,12 +342,12 @@ public sealed class WindowsSetupPlatformServiceTests
         };
         RecordingAuthorizedSidWriter sidWriter = new();
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
-            serviceControl, sidWriter: sidWriter, machineDataDirectorySecurity: machineDataSecurity);
+            serviceControl, sidWriter: sidWriter, paths: UserPaths(), machineDataDirectorySecurity: machineDataSecurity);
 
         await platform.InstallServiceAsync(CancellationToken.None);
 
         Assert.Equal(
-            Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "OpenBlade"),
+            UserPaths().MachineDataDirectory,
             Assert.Single(machineDataSecurity.ProtectedDirectories),
             ignoreCase: true);
         Assert.False(Assert.Single(machineDataSecurity.IncludeDescendants));
@@ -412,6 +410,101 @@ public sealed class WindowsSetupPlatformServiceTests
 
         Assert.Equal(new SetupServiceInstallState(true, false), prior.Service);
         Assert.Empty(serviceControl.Operations);
+    }
+
+    // Every published release registers the quoted path in Program Files. A
+    // computer's owner may have changed the service by hand since, and Setup
+    // still replaces it. Only an image in the native store is a native Service.
+    [Theory]
+    [InlineData("\"{install}\\OpenBlade.Service.exe\"", 2, "LocalSystem", false)]
+    [InlineData("{install}\\OpenBlade.Service.exe", 2, "LocalSystem", false)]
+    [InlineData("\"{install}\\OpenBlade.Service.exe\" --verbose", 3, "LocalSystem", false)]
+    [InlineData("\"{install}\\OpenBlade.Service.exe\"", 4, "NT AUTHORITY\\LocalService", false)]
+    [InlineData("\"D:\\Tools\\OpenBlade\\OpenBlade.Service.exe\"", 2, "LocalSystem", false)]
+    [InlineData("\"{store}.old\\0123456789abcdef0123456789abcdef\\app\\OpenBlade.Service.exe\"", 2, "LocalSystem", false)]
+    [InlineData("", 2, "LocalSystem", false)]
+    [InlineData("\"{store}\\0123456789abcdef0123456789abcdef\\app\\OpenBlade.Service.exe\"", 2, "LocalSystem", true)]
+    [InlineData("\"{STORE}\\0123456789ABCDEF0123456789ABCDEF\\APP\\OPENBLADE.SERVICE.EXE\"", 2, "LocalSystem", true)]
+    [InlineData("\"{store}\\0123456789abcdef0123456789abcdef\\app\\OpenBlade.Service.exe\"", 3, "NT AUTHORITY\\LocalService", true)]
+    public async Task CaptureInstallLifecycle_RecognizesOnlyANativeServiceItDidNotOpen(
+        string commandLine, uint startType, string account, bool native)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Directory.CreateDirectory(tree.Paths.NativeStoreDirectory);
+        RecordingServiceControl serviceControl = new() { State = SetupServiceState.Stopped };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl, paths: tree.Paths);
+        string command = commandLine.Replace("{install}", tree.Paths.InstallDirectory, StringComparison.Ordinal)
+            .Replace("{store}", tree.Paths.NativeStoreDirectory, StringComparison.Ordinal)
+            .Replace("{STORE}", tree.Paths.NativeStoreDirectory.ToUpperInvariant(), StringComparison.Ordinal);
+        platform.ReadPredecessorService = _ => Task.FromResult(
+            new SetupCandidateServiceObservation(0, false, 0x10, startType, account, command));
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal(native ? SetupServicePredecessorKind.UnopenedNative : SetupServicePredecessorKind.Managed, prior.Service.Kind);
+        Assert.Empty(serviceControl.Operations);
+    }
+
+    // The platform under test throws when it reads the service configuration.
+    [Theory]
+    [InlineData(true, false, SetupServicePredecessorKind.Managed)]
+    [InlineData(false, true, SetupServicePredecessorKind.Absent)]
+    public async Task CaptureInstallLifecycle_ReadsTheServiceConfigurationOnlyWithAServiceAndAStore(
+        bool service, bool store, SetupServicePredecessorKind expected)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        if (store) { Directory.CreateDirectory(tree.Paths.NativeStoreDirectory); }
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
+            new RecordingServiceControl { Exists = service }, paths: tree.Paths);
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal(expected, prior.Service.Kind);
+    }
+
+    [Fact]
+    public async Task TestPlatform_NeverReachesTheInstalledServiceUnscripted()
+    {
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create();
+
+        await RequireUnscriptedAsync("the service configuration", () => platform.ReadPredecessorService(CancellationToken.None));
+        await RequireUnscriptedAsync("the Service's process", () => Task.FromResult(
+            platform.RetainPredecessorProcess(new(1, true, 0x10, 2, "LocalSystem", "unused"), "unused", "unused")));
+        await RequireUnscriptedAsync("service control", () => platform.InstallServiceAsync(CancellationToken.None));
+        await RequireUnscriptedAsync("the Service's pipe", () => platform.VerifyServiceHealthAsync(CancellationToken.None));
+        await RequireUnscriptedAsync("the native store", () => Task.FromResult(platform.OpenNativeProductStore()));
+        await RequireUnscriptedAsync("the handoff store", () => Task.FromResult(platform.OpenManagedHandoffStore()));
+        await RequireUnscriptedAsync("Installed apps", () => platform.RemoveUninstallRegistrationAsync(CancellationToken.None));
+        await RequireUnscriptedAsync("the bundle registration", () => platform.RemoveBundleOwnershipAsync(CancellationToken.None));
+        await RequireUnscriptedAsync("the lighting identity", () => platform.RemoveDynamicLightingIdentityAsync(CancellationToken.None));
+        await RequireUnscriptedAsync("PawnIO", () => platform.EnsureCpuTemperaturePrerequisiteAsync("unused", CancellationToken.None));
+
+        static async Task RequireUnscriptedAsync(string part, Func<Task> reach) => Assert.Equal(
+            $"This test reached {part} without a script for it.", (await Assert.ThrowsAsync<InvalidOperationException>(reach)).Message);
+    }
+
+    // The capture runs before any change, and its failure is all the user sees.
+    [Fact]
+    public async Task CaptureInstallLifecycle_SaysWhenTheServiceConfigurationCannotBeRead()
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Directory.CreateDirectory(tree.Paths.NativeStoreDirectory);
+        RecordingServiceControl serviceControl = new() { State = SetupServiceState.Running };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl, paths: tree.Paths);
+        var cause = new Win32Exception(5, "The OpenBlade service could not be opened.");
+        platform.ReadPredecessorService = _ => Task.FromException<SetupCandidateServiceObservation>(cause);
+
+        var reported = await Assert.ThrowsAsync<InvalidOperationException>(() => platform.CaptureInstallLifecycleStateAsync(CancellationToken.None));
+
+        Assert.Same(cause, reported.InnerException);
+        Assert.Equal("Setup could not read the settings of the installed OpenBlade service. Nothing was changed. Restart Windows, then try again.; "
+            + "The OpenBlade service could not be opened. (Win32 5, HRESULT 0x80004005)",
+            SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ReadInstallState), reported).Arguments[2]);
+        Assert.Empty(serviceControl.Operations);
+
+        // Closing Setup during the read is still a cancellation.
+        platform.ReadPredecessorService = _ => Task.FromException<SetupCandidateServiceObservation>(new OperationCanceledException());
+        await Assert.ThrowsAsync<OperationCanceledException>(() => platform.CaptureInstallLifecycleStateAsync(CancellationToken.None));
     }
 
     [Fact]
@@ -535,13 +628,10 @@ public sealed class WindowsSetupPlatformServiceTests
     [Fact]
     public async Task StopTray_InstalledTray_SignalsAndWaitsForExit()
     {
-        string installedTray = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "OpenBlade",
-            "OpenBlade.Tray.exe");
+        string installedTray = Path.Combine(UserPaths().InstallDirectory, "OpenBlade.Tray.exe");
         RecordingProcess process = new(installedTray);
         RecordingProcessOperations processes = new(process);
-        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(processOperations: processes);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(processOperations: processes, paths: UserPaths());
 
         await platform.StopTrayAsync(CancellationToken.None);
 
@@ -556,13 +646,10 @@ public sealed class WindowsSetupPlatformServiceTests
     [Fact]
     public async Task StopSessionAgent_InstalledAgent_SignalsDistinctPathBoundEndpointAndWaits()
     {
-        string installedAgent = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "OpenBlade",
-            "OpenBlade.SessionAgent.exe");
+        string installedAgent = Path.Combine(UserPaths().InstallDirectory, "OpenBlade.SessionAgent.exe");
         RecordingProcess process = new(installedAgent);
         RecordingProcessOperations processes = new(process);
-        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(processOperations: processes);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(processOperations: processes, paths: UserPaths());
 
         await platform.StopSessionAgentAsync(CancellationToken.None);
 
@@ -594,13 +681,10 @@ public sealed class WindowsSetupPlatformServiceTests
     [Fact]
     public async Task StopSessionAgent_MissingGracefulEndpoint_FailsWithoutForceTermination()
     {
-        string installedAgent = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "OpenBlade",
-            "OpenBlade.SessionAgent.exe");
+        string installedAgent = Path.Combine(UserPaths().InstallDirectory, "OpenBlade.SessionAgent.exe");
         RecordingProcess process = new(installedAgent);
         RecordingProcessOperations processes = new(process) { SignalResult = false };
-        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(processOperations: processes);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(processOperations: processes, paths: UserPaths());
 
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => platform.StopSessionAgentAsync(CancellationToken.None));
@@ -623,18 +707,19 @@ public sealed class WindowsSetupPlatformServiceTests
             serviceControl.Operations);
     }
 
+    // Laid out like Windows, below a folder that does not exist.
     private static SetupPaths UserPaths() => SetupPaths.Create(
-        @"C:\Program Files",
-        @"C:\ProgramData",
-        @"C:\Users\jack\AppData\Local",
-        @"C:\Users\jack\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
-        @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup");
+        @"C:\Offline\Program Files",
+        @"C:\Offline\ProgramData",
+        @"C:\Offline\User\AppData\Local",
+        @"C:\Offline\User\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup",
+        @"C:\Offline\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup");
 
     private static SetupPaths SystemPaths() => SetupPaths.CreateLocalSystem(
-        @"C:\Program Files",
-        @"C:\ProgramData",
-        @"C:\Windows\System32\config\systemprofile\AppData\Local",
-        @"C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup");
+        @"C:\Offline\Program Files",
+        @"C:\Offline\ProgramData",
+        @"C:\Offline\Windows\System32\config\systemprofile\AppData\Local",
+        @"C:\Offline\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup");
 
     [Fact]
     public async Task InstallTrayStartup_RegistersExactSignInTask()
@@ -651,8 +736,8 @@ public sealed class WindowsSetupPlatformServiceTests
         Assert.Equal(
             new SignInTaskDefinition(
                 "OpenBlade Tray",
-                @"C:\Program Files\OpenBlade\OpenBlade.Tray.exe",
-                @"C:\Program Files\OpenBlade",
+                @"C:\Offline\Program Files\OpenBlade\OpenBlade.Tray.exe",
+                @"C:\Offline\Program Files\OpenBlade",
                 StartupShortcutArguments.Tray,
                 "Starts OpenBlade when you sign in."),
             definition);
@@ -721,8 +806,8 @@ public sealed class WindowsSetupPlatformServiceTests
         Assert.Equal(
             new SignInTaskDefinition(
                 "OpenBlade Session Agent",
-                @"C:\Program Files\OpenBlade\OpenBlade.SessionAgent.exe",
-                @"C:\Program Files\OpenBlade",
+                @"C:\Offline\Program Files\OpenBlade\OpenBlade.SessionAgent.exe",
+                @"C:\Offline\Program Files\OpenBlade",
                 null,
                 "Starts the OpenBlade Session Agent when you sign in."),
             definition);
@@ -914,8 +999,8 @@ public sealed class WindowsSetupPlatformServiceTests
 
         ShortcutRequest request = Assert.Single(shortcutWriter.Requests);
         Assert.Equal(paths.StartupFile, request.ShortcutPath);
-        Assert.Equal(@"C:\Program Files\OpenBlade\OpenBlade.Tray.exe", request.TargetPath);
-        Assert.Equal(@"C:\Program Files\OpenBlade", request.WorkingDirectory);
+        Assert.Equal(@"C:\Offline\Program Files\OpenBlade\OpenBlade.Tray.exe", request.TargetPath);
+        Assert.Equal(@"C:\Offline\Program Files\OpenBlade", request.WorkingDirectory);
         Assert.Equal(StartupShortcutArguments.Tray, request.Arguments);
         Assert.Empty(scheduler.Registered);
     }
@@ -938,9 +1023,9 @@ public sealed class WindowsSetupPlatformServiceTests
         ShortcutRequest request = Assert.Single(shortcutWriter.Requests);
         Assert.Equal(paths.SessionAgentStartupFile, request.ShortcutPath);
         Assert.Equal(
-            @"C:\Program Files\OpenBlade\OpenBlade.SessionAgent.exe",
+            @"C:\Offline\Program Files\OpenBlade\OpenBlade.SessionAgent.exe",
             request.TargetPath);
-        Assert.Equal(@"C:\Program Files\OpenBlade", request.WorkingDirectory);
+        Assert.Equal(@"C:\Offline\Program Files\OpenBlade", request.WorkingDirectory);
         Assert.Null(request.Arguments);
         Assert.Empty(scheduler.Registered);
     }
@@ -997,18 +1082,15 @@ public sealed class WindowsSetupPlatformServiceTests
         RecordingShortcutWriter shortcutWriter = new();
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
             new RecordingServiceControl(),
-            shortcutWriter);
+            shortcutWriter,
+            paths: UserPaths());
 
         await platform.InstallStartMenuShortcutAsync(CancellationToken.None);
 
-        string installDirectory = Path.Combine(
-            Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-            "OpenBlade");
+        string installDirectory = UserPaths().InstallDirectory;
         ShortcutRequest request = Assert.Single(shortcutWriter.Requests);
         Assert.Equal(
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
-                "OpenBlade.lnk"),
+            UserPaths().StartMenuFile,
             request.ShortcutPath);
         Assert.Equal(Path.Combine(installDirectory, "OpenBlade.Tray.exe"), request.TargetPath);
         Assert.Equal(installDirectory, request.WorkingDirectory);
@@ -1018,15 +1100,13 @@ public sealed class WindowsSetupPlatformServiceTests
     public async Task RemoveStartMenuShortcut_RemovesSearchableEntry()
     {
         RecordingFileOperations files = new();
-        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(fileOperations: files);
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(fileOperations: files, paths: UserPaths());
 
         await platform.RemoveStartMenuShortcutAsync(CancellationToken.None);
 
         string removed = Assert.Single(files.DeletedFiles);
         Assert.Equal(
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.CommonPrograms),
-                "OpenBlade.lnk"),
+            UserPaths().StartMenuFile,
             removed);
     }
 
@@ -1071,17 +1151,15 @@ public sealed class WindowsSetupPlatformServiceTests
         const string source = @"C:\Downloads\OpenBlade.Setup.exe";
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
             installedUninstallerWriter: writer,
-            setupExecutablePath: source);
+            setupExecutablePath: source,
+            paths: UserPaths());
 
         await platform.InstallUninstallerAsync(CancellationToken.None);
 
         InstalledUninstallerWriteRequest request = Assert.Single(writer.Requests);
         Assert.Equal(source, request.SourceExecutable);
         Assert.Equal(
-            Path.Combine(
-                Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
-                "OpenBlade",
-                "OpenBlade.Setup.exe"),
+            Path.Combine(UserPaths().InstallDirectory, "OpenBlade.Setup.exe"),
             request.DestinationExecutable);
     }
 
@@ -1157,7 +1235,8 @@ public sealed class WindowsSetupPlatformServiceTests
         };
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
             dynamicLightingIdentityRegistration: identity,
-            currentUserSid: enrolledUserSid);
+            currentUserSid: enrolledUserSid,
+            paths: UserPaths());
 
         SetupInstallLifecycleState state =
             await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
@@ -1171,10 +1250,7 @@ public sealed class WindowsSetupPlatformServiceTests
         Assert.Equal(query, removal);
         Assert.Equal(query, install);
         Assert.True(Path.IsPathFullyQualified(query.InstallDirectory));
-        Assert.EndsWith(
-            Path.Combine("Program Files", "OpenBlade"),
-            query.InstallDirectory,
-            StringComparison.OrdinalIgnoreCase);
+        Assert.Equal(UserPaths().InstallDirectory, query.InstallDirectory);
         Assert.Equal(enrolledUserSid, platform.CurrentUserSid);
         Assert.Equal(enrolledUserSid, query.UserSid);
     }

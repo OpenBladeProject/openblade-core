@@ -2,9 +2,9 @@
 //! and `SpecialKeyActionExecutor`. The signed-in user's session owns the
 //! current-user preference file and the keyboard input that names a pressed
 //! key; this Agent role keeps the bindings current and runs
-//! the bound action of a press as the typed Service requests the Service
-//! already serves (AGENTS.md architecture rules 1 and 2). It touches no
-//! hardware.
+//! the bound action of a press: an effect on the user's own desktop, or the
+//! typed Service requests the Service already serves (AGENTS.md architecture
+//! rules 1 and 2). It touches no hardware.
 //!
 //! The parts of managed's special keys:
 //! - `bindings` and `source`: the per-user binding file and its reader.
@@ -14,9 +14,10 @@
 //!   mode is confirmed; otherwise every key is passed through.
 //! - `feed`: the press queue the input stage fills, bounded and cleared on a
 //!   reconnect.
-//! - `plan`: the effect a press selects. Cycling the power mode and toggling
-//!   Gaming mode are served; every other action is an `Unserved` gap that
-//!   fails with a fixed notice, as a managed effect that throws does.
+//! - `plan`: the effect a press selects.
+//! - `effects`: the effects on the user's desktop: injected keys, text and
+//!   mouse input, the microphone, and opening an application or website.
+//! - `lighting`: the settings the next keyboard lighting effect has.
 //! - this module: the role. Its Service transport runs on its own thread, as
 //!   the other reporting roles', and the binding file is read on a thread of
 //!   its own, so neither a slow Service nor a slow disk holds up the other, and
@@ -26,8 +27,10 @@
 //!   the Agent's one observer (`function_key`), shared with the function row.
 use std::{io, sync::Arc, time::Duration};
 
-use openblade_platform_windows::agent_diagnostics::{
-    ActionFailure, Event, SpecialKeysNotice as Notice, record,
+use openblade_domain::profile_set::LightingSettings;
+use openblade_platform_windows::{
+    agent_diagnostics::{ActionFailure, Event, SpecialKeysNotice as Notice, record},
+    key_input::Sequence,
 };
 use openblade_windows_host::reporter_pipe::Response;
 use tokio::{
@@ -44,12 +47,17 @@ use super::{
     transport_thread, verify_origin,
 };
 use crate::service_status::random_guid;
-use plan::{Plan, plan};
+use effects::{Desktop, Input};
+use feed::Press;
+use lighting::Lighting;
+use plan::{Plan, default_plan, plan};
 use source::{DiskFile, File, Outcome, Poller};
 
 mod bindings;
+mod effects;
 mod feed;
 mod input;
+mod lighting;
 mod plan;
 mod source;
 mod status;
@@ -96,8 +104,12 @@ pub(crate) fn publish_status(
 ) -> io::Result<()> {
     let snapshot = verified(update, verify);
     match &snapshot {
-        Ok(Some(snapshot)) => feed.connected(status::decode(&snapshot.special_keys())),
-        Ok(None) => feed.reconnecting(),
+        Ok(Some(snapshot)) => {
+            let fields = snapshot.special_keys();
+            feed.admit_laptop_keys(status::laptop_keys(&fields));
+            feed.connected(status::decode(&fields));
+        }
+        Ok(None) => feed.forget(),
         Err(_) => feed.withdrawn(),
     }
     snapshot.map(drop)
@@ -176,9 +188,15 @@ async fn transport(
         authority: &authority,
         stop: stop.clone(),
     };
-    let work = drain(&feed, &bound, &mut service, &verify, |notice| {
-        record(Event::SpecialKeys(notice));
-    });
+    let mut desktop = effects::Windows;
+    let work = drain(
+        &feed,
+        &bound,
+        &mut service,
+        &mut desktop,
+        &verify,
+        |notice| record(Event::SpecialKeys(notice)),
+    );
     tokio::select! {
         biased;
         () = stopped(&mut stop) => Ok(()),
@@ -195,6 +213,12 @@ trait Service {
     async fn gaming_mode(&mut self) -> io::Result<Option<bool>>;
     /// `applyOneShotLaptopControl` for Gaming mode: the `ControlOperationStatus`.
     async fn set_gaming_mode(&mut self, enabled: bool) -> io::Result<u8>;
+    /// Managed `GetStatusAsync`'s lighting effects and desired lighting, read
+    /// fresh.
+    async fn lighting(&mut self) -> io::Result<Lighting>;
+    /// `setLightingOverride` until the power source changes: the
+    /// `ControlOperationStatus`.
+    async fn set_lighting(&mut self, settings: &LightingSettings) -> io::Result<u8>;
 }
 
 struct Installed<'a, 'b> {
@@ -218,6 +242,10 @@ impl Installed<'_, '_> {
             .await?;
         status_of(Response::decode(&reply, &request_id)?)
     }
+
+    async fn status(&mut self) -> io::Result<service_client::StatusObservation> {
+        service_client::get_status(Some(self.authority), stopped(&mut self.stop)).await
+    }
 }
 
 impl Service for Installed<'_, '_> {
@@ -226,13 +254,21 @@ impl Service for Installed<'_, '_> {
     }
 
     async fn gaming_mode(&mut self) -> io::Result<Option<bool>> {
-        let observed =
-            service_client::get_status(Some(self.authority), stopped(&mut self.stop)).await?;
+        let observed = self.status().await?;
         Ok(status::gaming_mode(&observed.snapshot.special_keys()))
     }
 
     async fn set_gaming_mode(&mut self, enabled: bool) -> io::Result<u8> {
         self.send(wire::gaming_mode(random_guid()?, enabled)?).await
+    }
+
+    async fn lighting(&mut self) -> io::Result<Lighting> {
+        let observed = self.status().await?;
+        status::lighting(&observed.snapshot.special_keys())
+    }
+
+    async fn set_lighting(&mut self, settings: &LightingSettings) -> io::Result<u8> {
+        self.send(wire::lighting(random_guid()?, settings)?).await
     }
 }
 
@@ -244,6 +280,7 @@ async fn drain(
     feed: &Feed,
     bound: &Bound,
     service: &mut impl Service,
+    desktop: &mut impl Desktop,
     verify: &impl Fn() -> io::Result<()>,
     mut report: impl FnMut(Notice),
 ) -> io::Result<()> {
@@ -261,14 +298,18 @@ async fn drain(
         if feed.take_dropped() {
             note(Notice::Overflowed, &mut last);
         }
-        let Some(slot) = feed.next() else {
+        let Some(press) = feed.next() else {
             if changes.changed().await.is_err() {
                 return Ok(());
             }
             continue;
         };
-        let action = bound.current();
-        match execute(plan(slot, action.action(slot)), service).await {
+        let bindings = bound.current();
+        let (slot, plan) = match press {
+            Press::Bound(slot) => (slot, plan(slot, bindings.action(slot))),
+            Press::Laptop(slot) => (slot, default_plan(slot)),
+        };
+        match execute(plan, service, desktop).await {
             Ok(()) => last = None,
             Err(failure) => note(Notice::ActionFailed(slot, failure), &mut last),
         }
@@ -277,7 +318,11 @@ async fn drain(
 
 /// Managed `ExecuteAsync`'s effect for a plan, and `EnsureAccepted` for the
 /// Service's answer.
-async fn execute(plan: Plan, service: &mut impl Service) -> Result<(), ActionFailure> {
+async fn execute(
+    plan: Plan<'_>,
+    service: &mut impl Service,
+    desktop: &mut impl Desktop,
+) -> Result<(), ActionFailure> {
     fn accepted(result: io::Result<u8>) -> Result<(), ActionFailure> {
         match result {
             Err(error) => Err(ActionFailure::RequestFailed(error.kind())),
@@ -288,7 +333,13 @@ async fn execute(plan: Plan, service: &mut impl Service) -> Result<(), ActionFai
     match plan {
         Plan::Nothing => Ok(()),
         Plan::ValueRequired => Err(ActionFailure::ValueRequired),
-        Plan::Unserved(kind) => Err(ActionFailure::Unserved(kind)),
+        Plan::Shortcut(text) => effects::shortcut(text, desktop),
+        Plan::Text(text) => effects::send(Input::Text(text), desktop),
+        Plan::Mouse(action) => effects::send(Input::Mouse(action), desktop),
+        Plan::Media(key) => effects::send(Input::Keys(Sequence::tap(key)), desktop),
+        Plan::ToggleMicrophone => effects::microphone(desktop).await,
+        Plan::Application(target) => effects::launch(target, false, desktop).await,
+        Plan::Website(target) => effects::launch(target, true, desktop).await,
         Plan::CyclePowerMode => accepted(service.cycle_performance().await),
         Plan::ToggleGamingMode => {
             let enabled = service
@@ -297,6 +348,14 @@ async fn execute(plan: Plan, service: &mut impl Service) -> Result<(), ActionFai
                 .map_err(|error| ActionFailure::RequestFailed(error.kind()))?
                 .ok_or(ActionFailure::GamingModeUnavailable)?;
             accepted(service.set_gaming_mode(!enabled).await)
+        }
+        Plan::CycleLightingEffect => {
+            let lighting = service
+                .lighting()
+                .await
+                .map_err(|error| ActionFailure::RequestFailed(error.kind()))?;
+            let next = lighting::next(&lighting).ok_or(ActionFailure::LightingUnavailable)?;
+            accepted(service.set_lighting(&next).await)
         }
     }
 }

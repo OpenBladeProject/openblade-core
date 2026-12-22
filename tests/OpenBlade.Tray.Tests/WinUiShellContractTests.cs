@@ -1133,19 +1133,28 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
-    public void TrayStartsOnlyItsExactSiblingSessionAgent()
+    public void TrayStartsOnlyTheInstalledBackendsSessionAgent()
     {
         string app = ReadRepositoryFile("src", "OpenBlade.Tray", "App.xaml.cs");
         string launcher = ReadRepositoryFile(
             "src",
             "OpenBlade.Tray",
             "SessionAgentLauncher.cs");
+        string agent = ReadRepositoryFile(
+            "src",
+            "OpenBlade.Tray",
+            "ActiveSessionAgent.cs");
 
-        Assert.Contains("SessionAgentLauncher.TryStartSibling()", app, StringComparison.Ordinal);
-        Assert.Contains("AppContext.BaseDirectory", launcher, StringComparison.Ordinal);
-        Assert.Contains("OpenBlade.SessionAgent.exe", launcher, StringComparison.Ordinal);
+        Assert.Contains("SessionAgentLauncher.TryStart()", app, StringComparison.Ordinal);
+        Assert.Contains("TryStart(ActiveSessionAgent.Resolve, Process.Start)", launcher, StringComparison.Ordinal);
         Assert.Contains("UseShellExecute = false", launcher, StringComparison.Ordinal);
+        // SessionAgentLauncherTests drives the overload this passes them to.
+        Assert.Contains(
+            "AppContext.BaseDirectory, WindowsNativeEpochFiles.ProductRoot, WindowsRegistryReader.ReadLocalMachineString);",
+            agent,
+            StringComparison.Ordinal);
         Assert.DoesNotContain("Environment.GetEnvironmentVariable", launcher, StringComparison.Ordinal);
+        Assert.DoesNotContain("Environment.GetEnvironmentVariable", agent, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -1190,7 +1199,8 @@ public sealed class WinUiShellContractTests
         Assert.Contains("x:Name=\"DashboardPageHeader\"", xaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"LightingPageHeader\"", xaml, StringComparison.Ordinal);
         Assert.Contains("x:Name=\"DisplayPageHeader\"", xaml, StringComparison.Ordinal);
-        Assert.Equal(3, CountOccurrences(
+        // Laptop, Lighting, Display and Cooling pad.
+        Assert.Equal(4, CountOccurrences(
             xaml,
             "Content=\"{x:Bind ViewModel.SaveToActiveProfileLabel, Mode=OneWay}\""));
         Assert.Contains(
@@ -1448,7 +1458,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("StartOpenBladeButtonLabel.Opacity", window, StringComparison.Ordinal);
         Assert.Contains("MainWindow_Start_Starting", window, StringComparison.Ordinal);
         Assert.Contains("MainWindow_Start_Button", window, StringComparison.Ordinal);
-        Assert.Contains("SessionAgentLauncher.TryStopSibling()", app, StringComparison.Ordinal);
+        Assert.Contains("SessionAgentLauncher.TryStop()", app, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -2857,7 +2867,7 @@ public sealed class WinUiShellContractTests
             compactApp,
             StringComparison.Ordinal);
         Assert.Contains(
-            "WindowsServiceStateConfirmation.WaitForStoppedAsync,()=>_=SessionAgentLauncher.TryStopSibling(),ExitTrayAsync);",
+            "WindowsServiceStateConfirmation.WaitForStoppedAsync,StopSessionAgent,ExitTrayAsync);",
             compactApp,
             StringComparison.Ordinal);
     }

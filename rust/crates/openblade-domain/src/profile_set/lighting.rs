@@ -6,10 +6,10 @@ use std::vec::Vec;
 
 /// Managed `KeyboardLightingLayoutIds.Rz09_0581`.
 pub const RZ09_0581_LAYOUT: &str = "openblade.razer.rz09-0581.keyboard.6x17.v1";
-/// The other identifier managed checks against the same six by seventeen
-/// grid. It is recognised only so a set naming it gets managed's "different
-/// keyboard layout" reply; the RZ09-0581 policy never admits it.
-const SHARED_GRID_LAYOUT: &str = "openblade.razer.rz09-0528.keyboard.6x17.v1";
+/// Managed `KeyboardLightingLayoutIds.Rz09_0528`, over the same six by
+/// seventeen grid. Each model's policy admits only its own identifier; the
+/// other one gets managed's "different keyboard layout" reply.
+const RZ09_0528_LAYOUT: &str = "openblade.razer.rz09-0528.keyboard.6x17.v1";
 
 const DEFAULT_VISIBLE_COLOR: RgbColor = RgbColor {
     red: 0x47,
@@ -143,7 +143,7 @@ pub fn is_well_formed(settings: &LightingSettings) -> bool {
             color == BLACK
                 && matches!(
                     layout_id.as_deref(),
-                    Some(RZ09_0581_LAYOUT | SHARED_GRID_LAYOUT)
+                    Some(RZ09_0581_LAYOUT | RZ09_0528_LAYOUT)
                 )
                 && timeline_base64
                     .as_deref()

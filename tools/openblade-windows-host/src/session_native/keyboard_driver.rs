@@ -7,8 +7,8 @@
 //! coordinator of the one helper.
 pub(crate) mod admission;
 pub(crate) mod arguments;
-// The worker tests run it; the Windows parts are driver slice 7's remainder.
-#[cfg_attr(not(test), allow(dead_code))]
+// Only a build with the function row runs it (`row`).
+#[cfg_attr(not(any(test, feature = "agent-function-row-v1")), allow(dead_code))]
 pub(crate) mod context;
 pub(crate) mod coordinator;
 pub(crate) mod device;

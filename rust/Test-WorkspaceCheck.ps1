@@ -48,6 +48,8 @@ try {
         @{ Path = 'crates/openblade-protocol/Cargo.toml'; Before = '[dev-dependencies]'; After = "[[test]]`nname = 'unexpected'`npath = 'src/lib.rs'`n`n[dev-dependencies]"; Error = 'Unreviewed target*' },
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = 'openblade-types.workspace = true'; After = "openblade-types.workspace = true`nopenblade-protocol.workspace = true"; Error = 'Production dependency boundary changed*' },
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = '[dev-dependencies]'; After = '[build-dependencies]'; Error = 'Unreviewed dependency kind*' },
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = 'openblade-protocol.workspace = true'; After = ''; Error = 'Fixture-reader dev dependencies changed*' },
+        @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = 'openblade-protocol.workspace = true'; After = "openblade-protocol = { workspace = true, features = ['lighting-setters'] }"; Error = 'Unreviewed dependency kind*' },
         @{ Path = 'crates/openblade-domain/src/lib.rs'; Before = '#![no_std]'; After = ''; Error = 'The portable crate must retain no_std*' },
         @{ Path = 'crates/openblade-domain/Cargo.toml'; Before = 'name = "openblade-domain"'; After = "name = 'openblade-domain'`nautotests = false"; Error = 'Reviewed integration tests are missing*' },
         # Target the dev roots; the optional thermal-history roots have their own cases below.

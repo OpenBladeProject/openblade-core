@@ -93,18 +93,18 @@ pub(crate) trait Surroundings {
     fn retiring(&self) -> bool;
 }
 
+/// Whether this image's worker builds a function-row context
+/// (`WorkerMachine::function_row`): only with the function row, whose Agent
+/// role relays its Service requests. A driver-only image has neither, so its
+/// function-row launch waits as `WaitingForRelease`: no helper starts whose
+/// row could only fail.
+pub(crate) const ROW_CONTEXT: bool = cfg!(feature = "agent-function-row-v1");
+
 /// Program's `canStartChild` for the driver: the Windows-hook SnapTap
 /// releases A/D (`hook`), and the function row's Windows hook has no run
-/// that may own the row (`rows`). `row_context` is whether this image's
-/// worker builds a function-row context; without one a function-row launch
-/// waits.
-pub(crate) fn transfer_gate(
-    features: Features,
-    hook: &InputOwner,
-    rows: &RowHooks,
-    row_context: bool,
-) -> bool {
-    (!features.intersects(Features::FUNCTION_ROW) || row_context && rows.none_outstanding())
+/// that may own the row (`rows`).
+pub(crate) fn transfer_gate(features: Features, hook: &InputOwner, rows: &RowHooks) -> bool {
+    (!features.intersects(Features::FUNCTION_ROW) || ROW_CONTEXT && rows.none_outstanding())
         && (!features.intersects(Features::SNAP_TAP) || hook.can_transfer_ownership())
 }
 

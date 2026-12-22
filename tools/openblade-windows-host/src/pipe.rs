@@ -1,6 +1,7 @@
 #![allow(unsafe_code)]
 
 use std::{
+    cell::Cell,
     fs::{File, OpenOptions},
     io,
     mem::size_of,
@@ -46,6 +47,10 @@ const PIPE_BUFFER_BYTES: u32 = 8192;
 const DISPLAY_PREFIX: &str = "OpenBlade.Session.Display.v1";
 const GPU_PREFIX: &str = "OpenBlade.Session.Gpu.v2";
 const AUDIO_PREFIX: &str = "OpenBlade.Session.Audio.v2";
+/// The held claim, the connection being served and the listener open beside
+/// it (`Listener`). Managed `SessionAgentPipeOwner` allows the last two and
+/// needs no claim instance.
+pub const SESSION_INSTANCES: u32 = 3;
 
 /// Managed `SessionAgentPipeEndpoint.Create`: the prefix, then the upper-case
 /// hex of the first 16 bytes of SHA-256 over `"{sid}|{session}"`.
@@ -120,7 +125,7 @@ impl Endpoint {
         }
         let endpoint = Self::new(
             session_pipe_path(prefix, &identity.sid, identity.session, suffix),
-            2,
+            SESSION_INSTANCES,
         )?;
         if endpoint.identity.sid != identity.sid
             || endpoint.identity.session != identity.session
@@ -218,11 +223,55 @@ impl Endpoint {
         .await?
     }
 
+    /// The accept side of an endpoint that serves one connection at a time.
+    pub fn listener(&self) -> Listener<'_> {
+        Listener {
+            endpoint: self,
+            replacement: Cell::new(None),
+        }
+    }
+
     fn security_attributes(&self) -> SECURITY_ATTRIBUTES {
         SECURITY_ATTRIBUTES {
             nLength: size_of::<SECURITY_ATTRIBUTES>() as u32,
             lpSecurityDescriptor: self.descriptor.0,
             bInheritHandle: 0,
+        }
+    }
+}
+
+/// Managed `SessionAgentPipeServer.RunAsync`'s accept: the replacement
+/// listener opens before the accepted connection is served. While a request
+/// runs, or a canceled one drains, the next client therefore connects and
+/// waits for its reply instead of failing its connect deadline. It is not
+/// read until the endpoint accepts again, so requests stay serialized.
+pub struct Listener<'a> {
+    endpoint: &'a Endpoint,
+    replacement: Cell<Option<Connection>>,
+}
+
+impl Listener<'_> {
+    /// The next connected client. One that closed while it waited retires its
+    /// listener (managed `PipeClosed`) and its request is never read. That
+    /// check comes last, because opening the replacement can wait for a retired
+    /// instance and the client may give up meanwhile. Dropping the future drops
+    /// the listener it holds, and the next accept opens another.
+    pub async fn accept(&self) -> io::Result<Connection> {
+        loop {
+            let listener = match self.replacement.take() {
+                Some(listener) => listener,
+                None => self.endpoint.next_listener().await?,
+            };
+            let connected = match listener.connect().await {
+                Ok(()) => true,
+                Err(error) if stale_connection(&error) => false,
+                Err(error) => return Err(error),
+            };
+            self.replacement
+                .set(Some(self.endpoint.next_listener().await?));
+            if connected && listener.client_present()? {
+                return Ok(listener);
+            }
         }
     }
 }
@@ -333,21 +382,22 @@ mod tests {
         );
     }
 
-    /// A private one-instance pipe, as the THX helper's, is refused when its
-    /// name already exists, so no earlier server can stand in for it.
-    #[tokio::test]
-    async fn a_first_instance_is_refused_when_the_name_exists() {
+    fn private_name(test: &str) -> String {
         let nanos = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let name = format!(
-            r"\\.\pipe\OpenBlade.Test.First.{}.{nanos}",
-            std::process::id()
-        );
+        let process = std::process::id();
+        format!(r"\\.\pipe\OpenBlade.Test.{test}.{process}.{nanos}")
+    }
+
+    /// A private one-instance pipe, as the THX helper's, is refused when its
+    /// name already exists, so no earlier server can stand in for it.
+    #[tokio::test]
+    async fn a_first_instance_is_refused_when_the_name_exists() {
         // Two instances are allowed, so only the first-instance flag refuses
         // the second create; an ordinary create of the name still succeeds.
-        let endpoint = Endpoint::new(name, 2).unwrap();
+        let endpoint = Endpoint::new(private_name("First"), 2).unwrap();
         let first = endpoint.listen_first().unwrap();
         assert_eq!(
             endpoint.listen_first().unwrap_err().raw_os_error(),
@@ -356,5 +406,58 @@ mod tests {
         drop(endpoint.listen().unwrap());
         drop(first);
         drop(endpoint.listen_first().unwrap());
+    }
+
+    /// While a retired connection still holds its instance, the replacement
+    /// cannot open yet. A waiting client that gives up in that time is dropped
+    /// unread, and the next client is served in its place. The claim, that
+    /// client and its replacement use every instance, so its accept would time
+    /// out if the dropped one had kept its own.
+    #[tokio::test]
+    async fn a_client_that_leaves_while_the_replacement_opens_is_never_returned() {
+        use std::{io::Write as _, time::Duration};
+        use tokio::io::AsyncReadExt as _;
+
+        let endpoint = Endpoint::new(private_name("Leaves"), SESSION_INSTANCES).unwrap();
+        let _claim = endpoint.claim().unwrap();
+        let listener = endpoint.listener();
+        // A plain handle, which closes as it drops.
+        let client = async |request: &[u8]| -> File {
+            loop {
+                let opened = OpenOptions::new()
+                    .read(true)
+                    .write(true)
+                    .security_qos_flags(SECURITY_IDENTIFICATION)
+                    .open(&endpoint.path);
+                if let Ok(mut client) = opened {
+                    client.write_all(request).unwrap();
+                    return client;
+                }
+                sleep(Duration::from_millis(1)).await;
+            }
+        };
+        timeout(Duration::from_secs(20), async {
+            let (served, _first) = tokio::join!(listener.accept(), client(b"first"));
+            let served = served.unwrap();
+            let leaving = client(b"gone").await;
+
+            let accept = listener.accept();
+            tokio::pin!(accept);
+            assert!(
+                timeout(Duration::from_millis(100), &mut accept)
+                    .await
+                    .is_err(),
+                "the served connection still holds the replacement's instance"
+            );
+            drop(leaving);
+            drop(served);
+
+            let (next, _live) = tokio::join!(accept, client(b"live"));
+            let mut request = [0; 4];
+            next.unwrap().read_exact(&mut request).await.unwrap();
+            assert_eq!(&request, b"live");
+        })
+        .await
+        .unwrap();
     }
 }

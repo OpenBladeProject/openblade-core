@@ -2180,8 +2180,9 @@ fn committed_aggregate(
     fn file(v: Option<&[u8]>) -> ConfigFile<'_> {
         v.map_or(ConfigFile::Missing, ConfigFile::Bytes)
     }
-    // Schemas 25 and 26 are read as managed ProfileStore reads them: lighting
-    // members newer than the document are rejected, and schema 26 also gets the
+    // Schemas 25 to 27 are read as managed ProfileStore reads them: lighting and
+    // cooling pad members newer than the document are rejected, and schema 26
+    // also gets the
     // PreserveLegacyIndependentProfileIntent normalisation below. Schema 24 and
     // older are refused: with service-profiles-v1 the open migrated them first,
     // so they reach this only on other lanes or when that migration was not
@@ -2205,6 +2206,7 @@ fn committed_aggregate(
     if [&doc, &prefs]
         .into_iter()
         .any(|document| configuration::legacy_lighting_intent(document, schema < 27, schema < 26))
+        || (schema < configuration::COOLING_PAD_SCHEMA && configuration::cooling_pad_entry(&doc))
     {
         return Err(denied());
     }

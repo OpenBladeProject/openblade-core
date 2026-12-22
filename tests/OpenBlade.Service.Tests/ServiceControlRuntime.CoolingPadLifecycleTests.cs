@@ -7,6 +7,69 @@ namespace OpenBlade.Service.Tests;
 
 public sealed partial class ServiceControlRuntimeTests
 {
+    [Fact]
+    public async Task ProfilesThatWouldNotFitTheStatusMessageAreRefusedAndNotStored()
+    {
+        TestContext context = CreateWritableContext();
+        await context.Runtime.ObserveAsync(default);
+        ProfileSet profiles = context.Runtime.GetStatus().Profiles;
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.HostCurve };
+        ProfileSet fitting = profiles with { ApplicationProfiles = NamedPipeControlServerTests.CoolingPadApplications(5, pad) };
+        Assert.Equal(ControlOperationStatus.Stored, (await context.Runtime.UpdateProfilesAsync(fitting, default)).Status);
+
+        ControlOperationResult refused = await context.Runtime.UpdateProfilesAsync(
+            profiles with { ApplicationProfiles = NamedPipeControlServerTests.CoolingPadApplications(60, pad) }, default);
+        Assert.NotEqual(ControlOperationStatus.Stored, refused.Status);
+        Assert.Contains("too large to save", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(5, context.Runtime.GetStatus().Profiles.ApplicationProfiles.Count);
+        using var frame = new MemoryStream();
+        await IpcMessageCodec.WriteServerFrameAsync(frame,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, context.Runtime.GetStatus()), default);
+
+        // Fill up to the limit: whatever was accepted still fits with its largest lighting active.
+        int accepted = 5;
+        while (true)
+        {
+            ProfileSet larger = profiles with { ApplicationProfiles = NamedPipeControlServerTests.CoolingPadApplications(accepted + 1, pad) };
+            if ((await context.Runtime.UpdateProfilesAsync(larger, default)).Status != ControlOperationStatus.Stored) { break; }
+            accepted++;
+        }
+        Assert.InRange(accepted, 12, 59);
+        ServiceStatusSnapshot full = context.Runtime.GetStatus();
+        full = full with { LightingOverride = new(full.Profiles.PluggedIn.Lighting, OverrideLifetime.Persistent) };
+        await IpcMessageCodec.WriteServerFrameAsync(new MemoryStream(), new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, full), default);
+        // Growth is refused again when the saved set is already as large as the check allows.
+        ProfileSet grown = full.Profiles with { ApplicationProfiles = NamedPipeControlServerTests.CoolingPadApplications(accepted + 30, pad) };
+        Assert.Contains("too large to save", (await context.Runtime.UpdateProfilesAsync(grown, default)).Message, StringComparison.Ordinal);
+        // A smaller set is accepted again.
+        Assert.Equal(ControlOperationStatus.Stored, (await context.Runtime.UpdateProfilesAsync(fitting, default)).Status);
+    }
+
+
+    [Fact]
+    public async Task CoolingPadShutdown_DuringTheFirstApplyStillHandsThePadBack()
+    {
+        var pad = new LifecyclePad();
+        var (context, user) = await CreateActiveLifecyclePadContextAsync(pad);
+        await context.Runtime.ReleaseCoolingPadControlAsync(user, () => true, default);
+        Assert.Equal(1, pad.RestoreCalls);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pad.DuringFanWrite = async () => { entered.TrySetResult(); await finish.Task; };
+        Task<ControlOperationResult> apply = context.Runtime.SetCoolingPadSettingsAsync(
+            new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 1500 }, user, () => true, default);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.False(context.Runtime.GetStatus().CoolingPad.RecoveryRequired);
+
+        Task<ControlOperationResult> shutdown = context.Runtime.PrepareForShutdownAsync(default);
+        await Task.Delay(500);
+        finish.TrySetResult();
+        await apply.WaitAsync(TimeSpan.FromSeconds(5));
+        await shutdown.WaitAsync(TimeSpan.FromSeconds(5));
+        Assert.Equal(2, pad.RestoreCalls);
+        Assert.False(context.Runtime.GetStatus().CoolingPad.RecoveryRequired);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -243,11 +306,49 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(2, pad.FanWrites);
     }
 
+    [Fact]
+    public async Task CoolingPadFollowsThePowerAndApplicationProfiles()
+    {
+        var pad = new LifecyclePad();
+        var (context, _) = await CreateActiveLifecyclePadContextAsync(pad);
+        ProfileSet profiles = context.Runtime.GetStatus().Profiles;
+        var forPower = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        var forGame = forPower with { FixedRpm = 2400 };
+        PowerSource source = context.Runtime.GetStatus().ActivePowerSource;
+        ApplicationPowerProfileOverride game = new() { CoolingPad = forGame };
+        var application = new ApplicationProfileDefinition(Guid.NewGuid(), "Game", @"C:\Games\game.exe",
+            ApplicationActivationMode.Foreground, new ApplicationProfileOverrideSet { PluggedIn = game, Battery = game, UsbC = game });
+        profiles = profiles with
+        {
+            PluggedIn = profiles.PluggedIn with { CoolingPad = forPower },
+            Battery = profiles.Battery with { CoolingPad = forPower },
+            UsbC = profiles.UsbC with { CoolingPad = forPower },
+            ApplicationProfiles = [application],
+        };
+        Assert.Equal(forPower, profiles.ForPowerSource(source).CoolingPad);
+        ControlOperationResult saved = await context.Runtime.UpdateProfilesAsync(profiles, default);
+        Assert.NotEqual(ControlOperationStatus.Failed, saved.Status);
+        await context.Runtime.MaintainCoolingPadAsync(default);
+        Assert.Equal(900, context.Runtime.GetStatus().CoolingPad.Requested.FixedRpm);
+
+        Guid instance = Guid.NewGuid();
+        await context.Runtime.ReportApplicationContextAsync(new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(),
+            instance, 1, application.ExecutablePath), () => true, default);
+        Assert.Equal(application.Id, context.Runtime.GetStatus().ActiveApplicationProfileId);
+        await context.Runtime.MaintainCoolingPadAsync(default);
+        Assert.Equal(2400, context.Runtime.GetStatus().CoolingPad.Requested.FixedRpm);
+        await context.Runtime.ReportApplicationContextAsync(new(OpenBladeIpc.ProtocolVersion, Guid.NewGuid(),
+            instance, 2, null), () => true, default);
+        await context.Runtime.MaintainCoolingPadAsync(default);
+        Assert.Equal(900, context.Runtime.GetStatus().CoolingPad.Requested.FixedRpm);
+        Assert.Equal(4, pad.FanWrites);
+    }
+
     [Theory]
     // Notify me, and an upgraded Restore them whose disclosure the user has not seen yet.
     [InlineData(ThermalControlPolicy.Strict, ThermalPolicyUpgradeDisclosureState.NotRequired)]
     [InlineData(ThermalControlPolicy.MaintainDesiredState, ThermalPolicyUpgradeDisclosureState.UpgradeDisclosurePending)]
-    public async Task CoolingPadResumptionFollowsTheNotifyMePolicy(ThermalControlPolicy policy,
+    public async Task CoolingPadSettingsAreAppliedAfterWakeUnderEveryPolicy(ThermalControlPolicy policy,
         ThermalPolicyUpgradeDisclosureState disclosure)
     {
         var time = new ManualTimeProvider();
@@ -273,16 +374,16 @@ public sealed partial class ServiceControlRuntimeTests
         _ = await context.Runtime.PrepareForLowPowerAsync(gate.Generation, () => true, default);
         Assert.Equal(1, pad.RestoreCalls);
 
-        // "Notify me" leaves the pad on its own settings after the handback; "Restore them"
-        // resumes them, as CoolingPadResumesSavedSettingsAfterWakeButNotAfterShutdownHandback shows.
+        // The policy decides what happens to changes made elsewhere. A start applies the
+        // saved settings either way.
         gate.Exit();
         for (int attempt = 0; attempt < 3; attempt++)
         {
             time.Advance(CoolingPadControlRuntime.ResumeRetryInterval);
             await context.Runtime.MaintainCoolingPadAsync(default);
         }
-        Assert.False(context.Runtime.GetStatus().CoolingPad.Active);
-        Assert.Equal(1, pad.FanWrites);
+        Assert.True(context.Runtime.GetStatus().CoolingPad.Active);
+        Assert.Equal(2, pad.FanWrites);
     }
 
     private async Task<(TestContext Context, SecurityIdentifier User)> CreateActiveLifecyclePadContextAsync(

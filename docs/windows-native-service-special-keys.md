@@ -16,11 +16,12 @@ The feature adds no request, no hardware command and no write of its own. It
 changes only the capability record the status publishes. It implies what a bound
 key needs from the Service:
 
-- `service-lighting-v1`, the lighting composition managed's port belongs to;
+- `service-lighting-v1`, the lighting composition managed's port belongs to,
+  which serves the `setLightingOverride` of a key that cycles the effect;
 - `service-keyboard-driver-mode-v1`, the owner whose confirmed Driver mode gates
   the pair;
 - `service-performance-shortcut-v1` and `service-one-shot-laptop-controls-v1`,
-  which serve `cyclePerformanceShortcut` and `applyOneShotLaptopControl`, the two
+  which serve `cyclePerformanceShortcut` and `applyOneShotLaptopControl`, the other
   requests a bound key sends
   ([Native Agent special keys](windows-native-agent-special-keys.md)); without
   them a bound key would be swallowed and its action refused;
@@ -214,7 +215,7 @@ Remaining deviations:
 
 `capability_record.json` holds the `specialKeys` fragment. The managed vectors
 `tests/data/capability-record-vectors.json` record it from the real
-`ProductionLightingPort.CreateCapabilities` through the v92 codec
+`ProductionLightingPort.CreateCapabilities` through the v93 codec
 (`ServiceControlRuntimeTests.NativeCapabilityRecordVectors`: the `special keys`,
 `special keys without lighting` and `every group` rows, which are managed's
 open-port record), and the Rust tests replay every row. The Driver-mode gate is

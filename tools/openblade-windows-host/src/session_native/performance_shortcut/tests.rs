@@ -41,10 +41,10 @@ use crate::{
     session_native::{function_key::FunctionKey, service_client::tests::fn_input_reset_updates},
 };
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
 const QUIET: u64 = 100;
 
-/// The managed v92 fixture status as a verified RZ09-0581 on AC with Driver
+/// The managed v93 fixture status as a verified RZ09-0581 on AC with Driver
 /// mode active, Balanced desired and confirmed, and Silent, Balanced,
 /// Performance and Custom admitted; `patch` changes it further.
 fn status(patch: impl FnOnce(&mut Value)) -> Status {
@@ -499,6 +499,7 @@ fn a_status_change_in_the_quiet_period_stages_against_the_latest_status() {
             &openblade_platform_windows::reactive_input::Event::Hid(
                 openblade_platform_windows::reactive_input::Hid {
                     device: openblade_domain::function_row::Device::Rz09_0581,
+                    handle: 1,
                     report: openblade_platform_windows::reactive_input::Report::new(&[
                         0x04, 0x0A, 0x00,
                     ]),
@@ -614,6 +615,7 @@ fn fn_held() -> openblade_platform_windows::reactive_input::Event<Device> {
     use openblade_platform_windows::reactive_input::{Event, Hid, Report};
     Event::Hid(Hid {
         device: Device::Rz09_0581,
+        handle: 1,
         report: Report::new(&[0x04, 0x0A, 0x00]),
     })
 }
@@ -655,6 +657,7 @@ fn a_status_reset_keeps_the_rz09_0581_s_own_fn() {
     let hid = |bytes: &[u8]| {
         Input::Hid(Hid {
             device: Device::Rz09_0581,
+            handle: 1,
             report: Report::new(bytes),
         })
     };

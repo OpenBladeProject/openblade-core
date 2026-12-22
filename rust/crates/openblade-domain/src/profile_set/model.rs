@@ -5,6 +5,8 @@
 //! is an `Option` wherever managed can hold `null` there and still reach a
 //! validation message; a `null` managed can only reject is refused on decode.
 
+use crate::cooling_pad;
+use std::boxed::Box;
 use std::string::String;
 use std::vec::Vec;
 
@@ -513,8 +515,23 @@ pub struct ThxAudioProfile {
 /// reports all of them with one validation message.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ThxAudio {
-    Typed(std::boxed::Box<ThxAudioProfile>),
+    Typed(Box<ThxAudioProfile>),
     NullMember,
+}
+
+/// Managed binds an undefined enum value and a `null` reference member inside
+/// the cooling pad settings, and reports either with one validation message.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum CoolingPad {
+    Typed(Box<cooling_pad::Settings>),
+    NotWellFormed,
+}
+
+impl CoolingPad {
+    /// Managed `CoolingPadSettings.IsProfileEntry` for a present entry.
+    pub fn is_profile_entry(&self) -> bool {
+        matches!(self, Self::Typed(settings) if settings.is_profile_entry())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -532,6 +549,8 @@ pub struct PowerProfile {
     pub laptop_behavior: Option<LaptopBehavior>,
     pub battery_protection_enabled: Option<bool>,
     pub thx_audio: Option<ThxAudio>,
+    /// `None` uses the settings saved on the cooling pad page.
+    pub cooling_pad: Option<CoolingPad>,
     /// Schemas 12 to 14 only; current documents and requests leave it clear.
     pub windows_power_mode: Option<WindowsPowerMode>,
 }
@@ -560,6 +579,7 @@ pub struct ApplicationOverride {
     pub display: Option<DisplaySettings>,
     pub gaming_mode_enabled: Option<bool>,
     pub gaming_mode_key_policy: Option<GamingModeKeyPolicy>,
+    pub cooling_pad: Option<CoolingPad>,
 }
 
 impl ApplicationOverride {
@@ -577,6 +597,7 @@ impl ApplicationOverride {
                 .is_some_and(DisplaySettings::is_configured)
             || self.gaming_mode_enabled.is_some()
             || self.gaming_mode_key_policy.is_some()
+            || self.cooling_pad.is_some()
     }
 }
 
@@ -693,6 +714,7 @@ impl ProfileSet {
             laptop_behavior: None,
             battery_protection_enabled: Some(true),
             thx_audio: None,
+            cooling_pad: None,
             windows_power_mode: None,
         };
         Self {

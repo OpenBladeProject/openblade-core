@@ -7,5 +7,7 @@
   <ItemGroup>
     <ProjectReference Include="../../../src/OpenBlade.Deployment/OpenBlade.Deployment.csproj" />
     <Compile Include="../../../build/development-deployment/WindowsNativeRoleInventory.cs" Link="WindowsNativeRoleInventory.cs" />
+    <Compile Include="../../../build/development-deployment/WindowsNativePayloadPaths.cs" Link="WindowsNativePayloadPaths.cs" />
+    <Compile Include="../../../src/OpenBlade.NativeCustody/NativePayloadFolder.cs" Link="NativePayloadFolder.cs" />
   </ItemGroup>
 </Project>

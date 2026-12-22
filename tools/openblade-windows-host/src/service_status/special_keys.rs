@@ -2,7 +2,7 @@
 //! `ServiceReactiveLightingLoop` and `SpecialKeyActionExecutor`), borrowed as
 //! the Service published them. The role decodes them; nothing else reads them
 //! through this view.
-use super::Snapshot;
+use super::{Snapshot, record::FeatureRecord};
 use serde_json::Value;
 
 /// `Snapshot::special_keys`: borrowed raw status members.
@@ -16,6 +16,10 @@ pub(crate) struct SpecialKeyFields<'a> {
     pub(crate) writable_slots: Option<&'a Value>,
     /// `gamingModeEnabled`.
     pub(crate) gaming_mode_enabled: Option<&'a Value>,
+    /// `capabilities.lightingEffects`: a set of `LightingEffect`.
+    pub(crate) lighting_effects: Option<&'a Value>,
+    /// `desiredState.lighting.value`: managed `LightingSettings`.
+    pub(crate) lighting: &'a FeatureRecord,
 }
 
 impl Snapshot {
@@ -30,6 +34,8 @@ impl Snapshot {
             access: capability("specialKeyBindingsAccess"),
             writable_slots: capability("writableSpecialKeySlots"),
             gaming_mode_enabled: self.feature_fields.get("gamingModeEnabled"),
+            lighting_effects: capability("lightingEffects"),
+            lighting: &self.desired_state.lighting.value,
         }
     }
 }

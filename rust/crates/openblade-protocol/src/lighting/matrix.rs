@@ -106,10 +106,11 @@ impl MatrixFrame {
     }
 }
 
-/// The exact-model source maps (`Blade16KeyboardLightingLayout`): the canvas
-/// table's HID usage per slot, the six physical tables, and which table each
-/// of the 256 layout bytes selects. The caller loads them from the reviewed
-/// source fixture and verifies its pin; zero is a slot without a key.
+/// The exact-model source maps (`Blade16KeyboardLightingLayout`): the HID
+/// usage each canvas slot stands for, the six physical tables, and which table
+/// each of the 256 layout bytes selects. The caller loads them from the
+/// model's own reviewed source fixture and verifies its pin; zero is a slot
+/// without a key, and a canvas slot of zero is a hole.
 #[derive(Clone, Copy)]
 pub struct KeyboardLayout<'a> {
     pub canvas: &'a [u8; SLOT_COUNT],
@@ -177,7 +178,7 @@ impl RegionalProjection {
         for slot in 0..SLOT_COUNT {
             if let Some(physical) = layout.map_canvas_slot(slot, id) {
                 keys[physical] = Some(slot as u8);
-                if !is_canvas_hole(slot) {
+                if layout.canvas[slot] != 0 {
                     canvas[physical] = Some(slot as u8);
                 }
             }

@@ -13,7 +13,7 @@ namespace OpenBlade.Service.Tests;
 // tests in rust/crates/openblade-domain read the same files.
 public sealed partial class ServiceControlRuntimeTests
 {
-    private const string NativeProfileVectors = "profile-set-vectors-v27.json";
+    private const string NativeProfileVectors = "profile-set-vectors-v28.json";
     private const string NativeProfileCapabilities = "profile-capabilities-rz09-0581.json";
 
     // Set to the repository's tools/openblade-windows-host/tests/data directory

@@ -640,31 +640,32 @@ fn the_transfer_gate_waits_for_each_key_s_other_owner() {
     use crate::session_native::input_owner::RowHooks;
     let hook = InputOwner::default();
     let rows = RowHooks::new();
-    for features in [Features::SNAP_TAP, Features::FUNCTION_ROW, Features::BOTH] {
-        assert!(transfer_gate(features, &hook, &rows, true), "{features:?}");
+    // A build without the function row builds no context for it, so its
+    // launch never takes the row; one with it takes the row once it is free.
+    let row = cfg!(feature = "agent-function-row-v1");
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows));
+    for features in [Features::FUNCTION_ROW, Features::BOTH] {
+        assert_eq!(transfer_gate(features, &hook, &rows), row, "{features:?}");
     }
     // A Windows function-row run that may own the row holds only the row.
     let run = rows.begin();
-    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
-    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
-    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows));
     run.confirm_active();
-    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows));
     run.complete(false, false);
-    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows));
     let rows = RowHooks::new();
     let run = rows.begin();
     run.complete(true, false);
-    assert!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
-    // Without a worker context the row is never taken.
-    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, false));
-    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, false));
+    assert_eq!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows), row);
     // The Windows-hook SnapTap holds only A/D.
     hook.launching(true, false);
     hook.started();
-    assert!(!transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
-    assert!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
-    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
+    assert!(!transfer_gate(Features::SNAP_TAP, &hook, &rows));
+    assert_eq!(transfer_gate(Features::FUNCTION_ROW, &hook, &rows), row);
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows));
 }
 
 /// The known limit kept for an unclean hook run (managed's tracker): a
@@ -684,13 +685,13 @@ fn an_unclean_hook_run_keeps_the_row_from_the_driver_until_the_agent_restarts() 
         clean.confirm_active();
         clean.complete(true, false);
     }
-    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
-    assert!(!transfer_gate(Features::BOTH, &hook, &rows, true));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows));
+    assert!(!transfer_gate(Features::BOTH, &hook, &rows));
     // A/D alone are not the row's.
-    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows, true));
+    assert!(transfer_gate(Features::SNAP_TAP, &hook, &rows));
     // A later completion of the same run cannot settle it.
     unclean.complete(true, false);
-    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows, true));
+    assert!(!transfer_gate(Features::FUNCTION_ROW, &hook, &rows));
 }
 
 #[test]

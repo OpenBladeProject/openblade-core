@@ -6,6 +6,8 @@ use super::{
 };
 use std::{cell::RefCell, collections::HashMap, io, rc::Rc};
 
+mod legacy;
+
 const WINDOWS: &str = r"C:\Windows";
 const PACKAGE: &str = r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd";
 const IDENTITY: &str = "sha256:pawnio-catalog";
@@ -16,6 +18,8 @@ type Calls = Rc<RefCell<Vec<String>>>;
 struct FakeService {
     configuration: Configuration,
     state: u32,
+    /// The state query fails.
+    state_unreadable: bool,
     calls: Calls,
 }
 
@@ -27,6 +31,9 @@ impl Service for FakeService {
 
     fn state(&self) -> io::Result<u32> {
         self.calls.borrow_mut().push("state".into());
+        if self.state_unreadable {
+            return Err(io::Error::other("The service status is unavailable."));
+        }
         Ok(self.state)
     }
 }
@@ -36,10 +43,16 @@ struct Fake {
     service: Option<FakeService>,
     registered: bool,
     instances: Vec<String>,
+    /// The device list query fails.
+    instances_unreadable: bool,
     located: HashMap<String, (u32, u32)>,
     bindings: HashMap<String, Binding>,
     status: u32,
     trusted: bool,
+    program_files: Option<String>,
+    driver_exists: bool,
+    /// The content identity of a driver Microsoft signed itself.
+    embedded: Option<String>,
     calls: Calls,
 }
 
@@ -54,10 +67,12 @@ impl Fake {
                     image_path: r"\SystemRoot\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys".into(),
                 },
                 state: 4,
+                state_unreadable: false,
                 calls: calls.clone(),
             }),
             registered: true,
             instances: vec!["0000".into()],
+            instances_unreadable: false,
             located: HashMap::from([(r"ROOT\PawnIO\0000".into(), (0, 7))]),
             bindings: HashMap::from([(
                 "0000".into(),
@@ -68,6 +83,9 @@ impl Fake {
             )]),
             status: 0,
             trusted: true,
+            program_files: Some(r"C:\Program Files".into()),
+            driver_exists: true,
+            embedded: None,
             calls,
         }
     }
@@ -100,6 +118,12 @@ impl Machine for Fake {
         Ok(WINDOWS.into())
     }
 
+    fn program_files(&self) -> io::Result<String> {
+        self.program_files
+            .clone()
+            .ok_or_else(|| io::ErrorKind::PermissionDenied.into())
+    }
+
     fn service(&self) -> io::Result<Option<FakeService>> {
         Ok(self.service.clone())
     }
@@ -109,6 +133,9 @@ impl Machine for Fake {
     }
 
     fn instances(&self) -> io::Result<Vec<String>> {
+        if self.instances_unreadable {
+            return Err(io::Error::other("The device list is unavailable."));
+        }
         Ok(self.instances.clone())
     }
 
@@ -139,6 +166,18 @@ impl Machine for Fake {
                 "The catalog signer is not trusted.",
             ))
         }
+    }
+
+    fn file_exists(&self, path: &str) -> bool {
+        self.calls.borrow_mut().push(format!("exists {path}"));
+        self.driver_exists
+    }
+
+    fn verify_embedded_signature(&self, driver: &str) -> io::Result<String> {
+        self.calls.borrow_mut().push(format!("embedded {driver}"));
+        self.embedded
+            .clone()
+            .ok_or_else(|| io::Error::other("The driver is not signed by Microsoft."))
     }
 }
 
@@ -270,6 +309,13 @@ fn the_driver_image_resolves_only_to_the_driver_store_package() {
         r"D:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys",
         r"C:\Windows\System32\drivers\PawnIO.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\other.inf_amd64_0123abcd\PawnIO.sys",
+        // Windows would open these as the package's driver; the kernel would
+        // not load them as it.
+        r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd.\PawnIO.sys",
+        r"C:\Windows\System32\DriverStore.\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys",
+        r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys.",
+        r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys ",
+        r"\?\C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\PawnIO.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\Other.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\pawnio.inf_amd64_0123abcd\x\PawnIO.sys",
         r"C:\Windows\System32\DriverStore\FileRepository\x\pawnio.inf_amd64_0123abcd\PawnIO.sys",

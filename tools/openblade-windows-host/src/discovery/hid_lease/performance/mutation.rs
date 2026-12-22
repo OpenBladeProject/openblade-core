@@ -35,6 +35,9 @@ pub(crate) trait Permit: Send + Sync {
     fn temporary_fresh_ids(&self) -> bool {
         false
     }
+    /// Another Power Mode Control setting is on, which a full-charge write
+    /// would also replace: nothing was submitted.
+    fn temporary_charge_refused(&self, _: openblade_protocol::battery::TemporaryWriteRefusal) {}
     fn resolve_temporary_charge(
         &self,
         _source: u8,

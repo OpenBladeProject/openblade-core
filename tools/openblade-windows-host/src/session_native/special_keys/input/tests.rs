@@ -30,7 +30,7 @@ use super::{
 };
 use crate::session_native::{
     function_key::{FunctionKey, Reader},
-    special_keys::{Bound, Feed, bindings::parse, status::Admission},
+    special_keys::{Bound, Feed, bindings::parse, feed::Press, status::Admission},
 };
 
 const ALL: u8 = 0b1_1111;
@@ -113,6 +113,7 @@ impl Rig {
     fn report(&self, device: Device, bytes: &[u8]) {
         self.event(Event::Hid(Hid {
             device,
+            handle: 1,
             report: Report::new(bytes),
         }));
     }
@@ -133,7 +134,12 @@ impl Rig {
     }
 
     fn drained(&self) -> Vec<Slot> {
-        std::iter::from_fn(|| self.feed.next()).collect()
+        std::iter::from_fn(|| self.feed.next())
+            .map(|press| match press {
+                Press::Bound(slot) => slot,
+                Press::Laptop(slot) => panic!("{slot:?} without its admission"),
+            })
+            .collect()
     }
 }
 
@@ -245,6 +251,7 @@ fn each_condition_alone_lets_the_key_through() {
     rig.bind(BIND_M1);
     rig.observe_fn(&Event::Hid(Hid {
         device: Device::Rz09_0581,
+        handle: 1,
         report: Report::new(&FN_DOWN),
     }));
     assert_eq!(rig.fn_state(), Some(true));
@@ -947,6 +954,7 @@ async fn the_hook_runs_while_page_up_or_down_is_overridden_and_only_then() {
         let fn_down = || {
             Event::Hid(Hid {
                 device: Device::Rz09_0581,
+                handle: 1,
                 report: Report::new(&FN_DOWN),
             })
         };
@@ -1451,4 +1459,130 @@ fn the_late_key_down_of_an_earlier_press_does_not_pass_a_newer_swallowed_one() {
     rig.key_at(Device::Rz09_0581, VK_PAGE_UP, true, 100);
     assert_eq!(latch_of(&rig, Slot::M1), SWALLOWED);
     assert!(hook(edge_at(VK_PAGE_UP, false, 210)));
+}
+
+// The RZ09-0581's own Game mode and microphone keys. Managed
+// `Rz09_0581DefaultLaptopKeyRawHidInput`, whose decoder the domain vectors pin.
+
+const GAME_MODE: [u8; 3] = [0x04, 0x03, 0x00];
+const MICROPHONE: [u8; 3] = [0x04, 0xD4, 0x00];
+const NO_KEY: [u8; 3] = [0x04, 0x00, 0x00];
+
+fn presses(rig: &Rig) -> Vec<Press> {
+    std::iter::from_fn(|| rig.feed.next()).collect()
+}
+
+#[test]
+fn the_laptop_s_own_keys_queue_their_defaults_once_per_press() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.feed.admit_laptop_keys(true);
+    for report in [
+        &GAME_MODE,
+        &GAME_MODE,
+        &NO_KEY,
+        &GAME_MODE,
+        &MICROPHONE,
+        &MICROPHONE,
+    ] {
+        rig.report(Device::Rz09_0581, report);
+    }
+    assert_eq!(
+        presses(&rig),
+        [Slot::M3, Slot::M3, Slot::M5].map(Press::Laptop)
+    );
+    // With Fn they are the special keys, and only those.
+    rig.report(Device::Rz09_0581, &FN_M5);
+    rig.report(Device::Rz09_0581, &FN_DOWN);
+    rig.report(Device::Rz09_0581, &FN_M3);
+    assert_eq!(presses(&rig), [Slot::M5, Slot::M3].map(Press::Bound));
+}
+
+#[test]
+fn another_model_s_reports_never_name_a_laptop_key() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.feed.admit_laptop_keys(true);
+    for device in [Device::Rz09_0528, Device::Rz09_0484] {
+        rig.report(device, &GAME_MODE);
+        rig.report(device, &MICROPHONE);
+    }
+    assert!(presses(&rig).is_empty());
+    // And nothing while the status admits none.
+    rig.feed.admit_laptop_keys(false);
+    rig.report(Device::Rz09_0581, &GAME_MODE);
+    assert!(presses(&rig).is_empty());
+}
+
+/// Managed ends an overridden M4 packet before this decoder, so the packet does
+/// not count as the release of a held laptop key.
+#[test]
+fn an_overridden_m4_packet_is_not_read_as_a_laptop_key_report() {
+    let presses_after_m4 = |bind: &str| {
+        let rig = Rig::new(Device::Rz09_0581, ALL);
+        rig.feed.admit_laptop_keys(true);
+        rig.bind(bind);
+        rig.report(Device::Rz09_0581, &GAME_MODE);
+        rig.report(Device::Rz09_0581, &FN_M4);
+        rig.report(Device::Rz09_0581, &GAME_MODE);
+        presses(&rig)
+    };
+    assert_eq!(
+        presses_after_m4(BIND_M4),
+        [Press::Laptop(Slot::M3), Press::Bound(Slot::M4)]
+    );
+    assert_eq!(
+        presses_after_m4(BIND_M1),
+        [Press::Laptop(Slot::M3), Press::Laptop(Slot::M3)],
+        "a default M4 packet releases it"
+    );
+}
+
+#[test]
+fn a_held_laptop_key_is_forgotten_with_the_sink_and_the_session() {
+    for (end, again) in [
+        ((|rig: &Rig| rig.gone()) as fn(&Rig), true),
+        (|rig: &Rig| rig.restart(), true),
+        (|rig: &Rig| rig.event(Event::Reset(Reset::Session)), true),
+        (
+            |rig: &Rig| rig.event(Event::Reset(Reset::PacketFailed)),
+            false,
+        ),
+    ] {
+        let rig = Rig::new(Device::Rz09_0581, ALL);
+        rig.feed.admit_laptop_keys(true);
+        rig.report(Device::Rz09_0581, &GAME_MODE);
+        assert_eq!(presses(&rig).len(), 1);
+        end(&rig);
+        rig.report(Device::Rz09_0581, &GAME_MODE);
+        assert_eq!(presses(&rig).len(), usize::from(again));
+    }
+}
+
+#[test]
+fn a_session_change_forgets_the_presses_that_wait() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.feed.admit_laptop_keys(true);
+    rig.report(Device::Rz09_0581, &FN_M3);
+    rig.report(Device::Rz09_0581, &MICROPHONE);
+    assert_eq!(rig.feed.pending(), 2);
+    // The other resets are not another user's or desktop's.
+    rig.event(Event::Reset(Reset::DeviceChanged));
+    rig.event(Event::Reset(Reset::PacketFailed));
+    assert_eq!(rig.feed.pending(), 2);
+    rig.event(Event::Reset(Reset::Session));
+    assert_eq!(rig.feed.pending(), 0);
+}
+
+#[test]
+fn the_laptop_s_own_keys_keep_the_sink_and_need_no_hook() {
+    let rig = Rig::new(Device::Rz09_0581, ALL);
+    rig.feed.connected(None);
+    assert_eq!(wanted(&rig.feed, &rig.bound), Wanted::default());
+    rig.feed.admit_laptop_keys(true);
+    assert_eq!(
+        wanted(&rig.feed, &rig.bound),
+        Wanted {
+            input: true,
+            hook: false
+        }
+    );
 }

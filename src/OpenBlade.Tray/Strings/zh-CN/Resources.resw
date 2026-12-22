@@ -3156,4 +3156,28 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_ProgressRingDownloadingUpdate.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>正在下载 OpenBlade 更新</value>
   </data>
+  <data name="Applications_CoolingPad" xml:space="preserve">
+    <value>散热底座</value>
+  </data>
+  <data name="Applications_CopyCoolingPad" xml:space="preserve">
+    <value>复制散热底座的当前设置</value>
+  </data>
+  <data name="Applications_KeepCoolingPad" xml:space="preserve">
+    <value>保留为此应用保存的散热底座设置</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
+    <value>从配置中移除</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
+    <value>散热底座</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
+    <value>散热底座</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileSectionText.Text" xml:space="preserve">
+    <value>配置</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
+    <value>当前电源配置</value>
+  </data>
 </root>

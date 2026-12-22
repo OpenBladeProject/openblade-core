@@ -99,9 +99,9 @@ public sealed partial class IpcMessageCodecTests
     {
         (string file, int index) = row["base"]!.GetValue<string>() switch
         {
-            "get-status" => ("get-status-v92.frames", 1),
-            "observe-state" => ("observe-state-v92.frames", 1),
-            "status-event" => ("subscribe-status-v92.frames", 2),
+            "get-status" => ("get-status-v93.frames", 1),
+            "observe-state" => ("observe-state-v93.frames", 1),
+            "status-event" => ("subscribe-status-v93.frames", 2),
             string other => throw new InvalidOperationException("Unknown base " + other),
         };
         byte[] frames = File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, file));

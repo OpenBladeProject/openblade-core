@@ -64,7 +64,9 @@ true, as managed `ServiceReactiveLightingLoop.ObserveStatus` does:
   RZ09-0484, RZ09-0530 and RZ09-0529; this role refuses them, so they project
   to no device and the row's policy passes every key through. Their function
   row is the default Fn layer's, with its own Fn reports (see
-  [Default Fn layer](#default-fn-layer)).
+  [Default Fn layer](#default-fn-layer)). Only the Razer driver's worker
+  serves the RZ09-0484's row, from the status this admission relays
+  ([SnapTap](windows-native-agent-snap-tap.md), driver slice 7).
 - `keyboardDriverModeActive` is Active for `true`, Inactive for `false`, and
   Unknown for `null`, an absent member or any other JSON value. Only Active
   lets a new press be intercepted.
@@ -703,10 +705,9 @@ data directory and run the managed test.
   back on Blocked.
 - Fn+R on the default Fn layer (see [Default Fn layer](#default-fn-layer)).
 - The managed fallback from an absent `functionKeyPrimary` to the active
-  profile's laptop behavior. The recorded default profile does not exercise it.
+  profile's laptop behavior, which only the RZ09-0484's relayed driver row has.
+  The recorded default profile does not exercise it.
 - The function-row status the managed loop publishes to the Tray.
-- The Razer-driver backend's function-row context in its worker
-  ([SnapTap](windows-native-agent-snap-tap.md), driver slice 7).
 - Live Windows validation of the installed hook.
 
 ## Known limits

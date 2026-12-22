@@ -189,6 +189,7 @@ public sealed unsafe class NativeProfilePolicy : IDisposable
                 CustomPerformance = value.CustomPerformance ?? baseline.CustomPerformance,
                 GpuClockTuning = value.GpuClockTuning ?? baseline.GpuClockTuning,
                 Lighting = value.Lighting ?? baseline.Lighting,
+                CoolingPad = value.CoolingPad ?? baseline.CoolingPad,
             }, null);
         }
         catch (InvalidPolicyResultException) { return InvalidProfile(); }

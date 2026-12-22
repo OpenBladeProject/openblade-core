@@ -287,6 +287,10 @@ pub(super) struct Session {
     /// public `lightingSuppressions` member.
     #[cfg(feature = "service-lighting-policy-v1")]
     suppressions: Cell<Suppressions>,
+    /// The Agent's last accepted Windows Dynamic Lighting observation
+    /// (`lighting_advisory.rs`): never saved, and read by status alone.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    advisory: RefCell<Option<advisory::Observation>>,
     /// Managed's explicit ownership, pause message and restore cadence
     /// (`lighting_restore.rs`).
     #[cfg(feature = "service-lighting-restore-v1")]
@@ -2147,6 +2151,9 @@ fn store_deferred(
 mod controls;
 #[cfg(feature = "service-profiles-v1")]
 pub(in super::super) use controls::{StepRequest, lifetime as step_lifetime};
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[path = "lighting_advisory.rs"]
+mod advisory;
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "lighting_policy.rs"]
 mod policy;

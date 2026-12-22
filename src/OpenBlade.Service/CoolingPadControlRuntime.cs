@@ -5,8 +5,8 @@ namespace OpenBlade.Service;
 
 /// <summary>
 /// One serial owner for exact-pad control. Saved intent is inert until an explicit Apply.
-/// After a clean service-owned handback (service stop, low power or user change), the
-/// service applies that user's saved settings again; an explicit Release ends this.
+/// From then on every start (service start, sign-in, wake, or the pad connecting) applies
+/// the active profile's or saved settings again; an explicit Release ends this.
 /// A possibly submitted operation stops all writes until an explicit successful read.
 /// </summary>
 internal sealed class CoolingPadControlRuntime(
@@ -35,11 +35,36 @@ internal sealed class CoolingPadControlRuntime(
     private DateTimeOffset nextDiscovery;
     private long? lastTemperatureTimestamp;
     private bool resumeIntent;
+    // The settings page's saved settings. A profile's settings run without replacing them.
+    private CoolingPadSettings savedSettings = CoolingPadSettings.Default;
+    // A start applies settings whatever the pad shows, once; later changes made elsewhere follow
+    // "If settings change outside OpenBlade".
+    // Counted, so a start requested while an operation runs is not cleared when that one ends.
+    private long startsRequested;
+    private long startsServed;
+    // The starts requested before the current serial operation began.
+    private long startsSeen;
+    private volatile bool startDue;
+    private int startFailures;
+    // An automatic apply found nothing to manage. The next profile with settings still applies.
+    private volatile bool idle;
+    // A profile switch that ended after its first write, with nothing uncertain. It is finished
+    // as a switch, also while the power source is unknown.
+    private volatile CoolingPadProfileIntent? unfinishedSwitch;
+    private bool sessionAway;
+    // The profile the running settings were chosen for, and the one last attempted.
+    private CoolingPadProfileIntent? followedProfile;
+    private CoolingPadProfileIntent? attemptedProfile;
+    // Mirrors the durable marker: every submission under the retained ownership was confirmed.
+    private bool settled;
     private DateTimeOffset nextResumeAttempt;
     // A closed admission (asleep, locked, another user) is checked again each second.
     // An attempt that reached the pad and was refused retries at the longer interval.
     internal static readonly TimeSpan ResumeAdmissionInterval = TimeSpan.FromSeconds(1);
     internal static readonly TimeSpan ResumeRetryInterval = TimeSpan.FromSeconds(5);
+    // A failed attempt doubles its wait up to this limit, so a pad that keeps refusing is not
+    // written every few seconds.
+    internal static readonly TimeSpan ResumeRetryLimit = TimeSpan.FromMinutes(5);
     // The configuration read after this session's last confirmed write, while it controls the pad.
     private CoolingPadDeviceSnapshot? controlled;
     private DateTimeOffset nextOutsideCheck;
@@ -69,6 +94,9 @@ internal sealed class CoolingPadControlRuntime(
 
     internal CoolingPadStatusSnapshot Status => Volatile.Read(ref status);
 
+    // True from the moment the journal is saved, which is before the first write of an apply.
+    internal bool RetainsOwnership => Volatile.Read(ref ownership) is not null;
+
     private void UpdateStatus(Func<CoolingPadStatusSnapshot, CoolingPadStatusSnapshot> update)
     {
         CoolingPadStatusSnapshot previous;
@@ -88,6 +116,25 @@ internal sealed class CoolingPadControlRuntime(
         UpdateStatus(previous => previous with { Active = false, RecoveryRequired = previous.Active || previous.RecoveryRequired });
     }
 
+    /// <summary>Revokes control for sleep, shutdown or a user change; the next start applies settings again.</summary>
+    internal void RevokeUntilNextStart()
+    {
+        Revoke();
+        RequestStart();
+    }
+
+    private void RequestStart()
+    {
+        Interlocked.Increment(ref startsRequested);
+        startDue = true;
+    }
+
+    private bool StartPending => Interlocked.Read(ref startsRequested) > Interlocked.Read(ref startsServed);
+
+    private void SeeStarts() => startsSeen = Interlocked.Read(ref startsRequested);
+
+    private void ServeStarts() => Interlocked.Exchange(ref startsServed, startsSeen);
+
     internal async Task SetUserAsync(string user, CancellationToken token)
     {
         if (owner == user && !configurationFailure) { return; }
@@ -103,16 +150,22 @@ internal sealed class CoolingPadControlRuntime(
                 if (!CoolingPadSettings.IsWellFormed(settings)) { throw new InvalidDataException("Saved cooling pad settings are invalid."); }
                 resumeIntent = await store.LoadResumeIntentAsync(user, token).ConfigureAwait(false);
                 owner = user;
+                savedSettings = Freeze(settings);
+                followedProfile = null;
+                Interlocked.Increment(ref startsRequested);
+                startFailures = 0;
+                idle = false;
+                unfinishedSwitch = null;
                 configurationFailure = false;
                 leases.Clear();
                 authority = static () => false;
                 UpdateStatus(previous => previous with
                 {
-                    Requested = Freeze(settings),
+                    Requested = savedSettings,
                     Active = false,
                     RecoveryRequired = ownership is not null,
-                    WritesPaused = ownership is not null,
-                    Message = ownership is null ? "Cooling pad control is stopped." : "Read the cooling pad before restoring retained settings.",
+                    WritesPaused = ownership is not null && !settled,
+                    Message = ownership is null || settled ? "Cooling pad control is stopped." : "Read the cooling pad before restoring retained settings.",
                 });
             }
             catch (Exception exception) when (exception is not OperationCanceledException)
@@ -149,7 +202,7 @@ internal sealed class CoolingPadControlRuntime(
             { await CloseDeviceAsync(token).ConfigureAwait(false); }
             CoolingPadDeviceSnapshot snapshot = await ReadDeviceAsync(token).ConfigureAwait(false);
             if (ownership is not null && snapshot.Identity != ownership.Baseline.Identity)
-            { return Block("The connected cooling pad does not match the retained restoration state."); }
+            { return Block(DifferentPadText); }
             Project(snapshot);
             bool explained = status.Active || status.Message == releaseReason;
             UpdateStatus(previous => previous with { WritesPaused = false, Message = explained ? previous.Message : "Cooling pad configuration was read." });
@@ -168,44 +221,92 @@ internal sealed class CoolingPadControlRuntime(
         }
         catch (Exception exception) when (exception is not OperationCanceledException)
         { return Fail(exception, false); }
-        finally { gate.Release(); }
+        finally { await FinishOperationAsync().ConfigureAwait(false); }
     }
 
-    /// <param name="resumption">
-    /// True when the service applies saved settings again after a handback. It keeps lighting
-    /// that was left as changed elsewhere; the user's own Apply manages lighting again.
-    /// </param>
+    /// <summary>
+    /// The user's own Apply from the cooling pad page. It saves the settings, manages lighting
+    /// again, and lasts until the power source or application profile next changes.
+    /// </summary>
     internal async Task<ControlOperationResult> ApplyAsync(CoolingPadSettings settings,
-        Func<bool> admission, CancellationToken token, Func<bool>? continuedOwnership = null, bool resumption = false)
+        Func<bool> admission, CancellationToken token, Func<bool>? continuedOwnership = null,
+        CoolingPadProfileIntent? profile = null)
     {
         if (!CoolingPadSettings.IsWellFormed(settings)) { return Block("Cooling pad settings are invalid."); }
         await gate.WaitAsync(token).ConfigureAwait(false);
+        SeeStarts();
         try
         {
-            bool keepLighting = resumption && LightingKept;
-            ControlOperationResult result = await ApplyCoreAsync(Freeze(settings), admission, token, continuedOwnership,
-                keepLighting).ConfigureAwait(false);
+            settings = Freeze(settings);
+            // The page shows a profile's own settings while they run, so an edit then must not
+            // replace the page's saved ones, which every other profile uses.
+            profile ??= unfinishedSwitch ?? followedProfile;
+            CoolingPadSettings saved = profile?.Settings is not null && savedSettings.ManagesPad
+                ? savedSettings with { AllowDemandApi = settings.AllowDemandApi } : settings;
+            ControlOperationResult result = await ApplyCoreAsync(settings, admission, token, continuedOwnership,
+                ApplyKind.User, save: saved).ConfigureAwait(false);
             // An accepted setting starts a new allowance for restoring changes made elsewhere.
             if (result.Status is ControlOperationStatus.Applied or ControlOperationStatus.Stored)
             {
+                // It replaces a start still waiting to be applied, unless control ended meanwhile.
+                if (status.Active || result.Status == ControlOperationStatus.Stored) { ServeStarts(); }
                 outsideRestorations.Clear();
-                LightingKept = keepLighting;
+                LightingKept = false;
+                // While the power source is unknown, the last profile stays the one followed.
+                followedProfile = profile;
+                unfinishedSwitch = null;
             }
             return result;
+        }
+        finally { await FinishOperationAsync().ConfigureAwait(false); }
+    }
+
+    // Ends one serial operation. The marker is durable only while ownership is retained and
+    // nothing is uncertain; failing to record it leaves the safe answer, "read first".
+    private async Task FinishOperationAsync()
+    {
+        try
+        {
+            bool confirmed = ownership is not null && !status.WritesPaused;
+            if (ownershipLoaded && !configurationFailure && settled != confirmed)
+            {
+                await store.SaveSettledAsync(confirmed, CancellationToken.None).ConfigureAwait(false);
+                settled = confirmed;
+            }
+        }
+        catch (Exception exception)
+        {
+            DiagnosticTrace.TraceException(nameof(CoolingPadControlRuntime), nameof(FinishOperationAsync), exception);
         }
         finally { gate.Release(); }
     }
 
-    // Runs under the serial gate. A refusal before submission saves nothing, so maintenance and
-    // resumption cannot later apply settings that were reported as not accepted.
-    // keepLighting writes only the fan and leaves the pad's current lighting as it is.
-    private async Task<ControlOperationResult> ApplyCoreAsync(CoolingPadSettings settings,
-        Func<bool> admission, CancellationToken token, Func<bool>? continuedOwnership, bool keepLighting = false)
+    // Runs before a submission, so a service that stops during it reads the pad before writing again.
+    private async Task ClearSettledAsync(CancellationToken token)
     {
+        if (!settled) { return; }
+        await store.SaveSettledAsync(false, token).ConfigureAwait(false);
+        settled = false;
+    }
+
+    // Runs under the serial gate. A refusal before submission saves nothing, so maintenance and
+    // later starts cannot apply settings that were reported as not accepted.
+    // keepLighting writes only the fan and leaves the pad's current lighting as it is.
+    // save records the user's own settings; automatic applies leave the saved ones alone.
+    private async Task<ControlOperationResult> ApplyCoreAsync(CoolingPadSettings settings,
+        Func<bool> admission, CancellationToken token, Func<bool>? continuedOwnership, ApplyKind kind,
+        bool keepLighting = false, CoolingPadSettings? save = null)
+    {
+        bool automatic = kind is ApplyKind.Start or ApplyKind.Switch;
         bool submitted = false;
+        // Whether a write completed, so the pad no longer matches the settings that ran before.
+        bool wrote = false;
+        CoolingPadSettings previousSettings = status.Requested;
+        CoolingPadOwnershipRecord? previousOwnership = ownership;
         try
         {
             await LoadOwnershipAsync(token).ConfigureAwait(false);
+            previousOwnership = ownership;
             if (owner is null || !admission()) { return Block("The active Windows session cannot control the cooling pad."); }
             if (status.WritesPaused)
             { return Block("Read the retained cooling pad state before applying settings."); }
@@ -214,13 +315,29 @@ internal sealed class CoolingPadControlRuntime(
 
             CoolingPadDeviceSnapshot baseline = FreezeSnapshot(await ReadDeviceAsync(token).ConfigureAwait(false));
             if (ownership is not null && ownership.Baseline.Identity != baseline.Identity)
-            { return Block("The connected cooling pad changed during control."); }
+            { return Block(DifferentPadText); }
+            // A profile switch must not hide a change made elsewhere since the last comparison.
+            // Maintenance handles that change first, under the user's choice for it.
+            bool confirmed = kind == ApplyKind.Switch && status.Active && controlled is not null;
+            if (confirmed && (connectionLost
+                || OutsideChanges(controlled!, baseline, Managed(status.Requested)) != (false, false)))
+            {
+                nextOutsideCheck = DateTimeOffset.MinValue;
+                return Result(ControlOperationStatus.Blocked);
+            }
             bool fan = settings.FanMode != CoolingPadFanMode.Keep;
             bool lighting = settings.LightingMode != CoolingPadLightingMode.Keep && !keepLighting;
-            // An effect the pad's own button selected but OpenBlade does not decode (7 or 9) could
-            // not be put back on Release, so its lighting is not changed while it shows.
-            if (lighting && baseline.BrightnessRaw is not null
-                && (baseline.LightingConfiguration is null || baseline.ActiveLightingConfiguration is null))
+            // An effect the pad's own button selected but OpenBlade does not decode (7 or 9), or
+            // another controller's custom frame (8), could not be put back on Release, so its
+            // lighting is not changed while it shows.
+            bool customFrame = ownership?.LightingChanged != true
+                && (baseline.LightingConfiguration?.Effect == 8 || baseline.ActiveLightingConfiguration?.Effect == 8);
+            bool unreadableEffect = baseline.LightingConfiguration is null || baseline.ActiveLightingConfiguration is null;
+            // The user's fan settings do not wait for that lighting when they apply automatically.
+            bool leaveLighting = kind != ApplyKind.User && fan && lighting
+                && (customFrame || unreadableEffect || baseline.BrightnessRaw is null);
+            if (leaveLighting) { lighting = false; }
+            if (lighting && (customFrame || unreadableEffect && baseline.BrightnessRaw is not null))
             {
                 return Block("The cooling pad is showing a lighting effect OpenBlade can't read. Choose another effect with the pad's lighting button, or keep the pad's lighting, then try again.");
             }
@@ -228,9 +345,18 @@ internal sealed class CoolingPadControlRuntime(
                 || lighting && (baseline.LightingConfiguration is null || baseline.BrightnessRaw is null))
             { return Block("The affected cooling pad settings could not be read for restoration."); }
 
+            // A part a profile switch leaves the same is already confirmed and is not written again.
+            bool writeFan = fan && !(confirmed && WithLightingOf(settings, status.Requested) == status.Requested);
+            bool writeLighting = lighting && !(confirmed && WithLightingOf(status.Requested, settings) == status.Requested);
+            // A part the new settings keep goes back to the pad's own setting. Otherwise it would
+            // stay at the last value of the profile that ended, with nothing updating it.
+            bool returnFan = automatic && !fan && ownership?.FanChanged == true;
+            bool returnLighting = automatic && settings.LightingMode == CoolingPadLightingMode.Keep
+                && ownership?.LightingChanged == true;
+
             // New settings start a new filter history from the first raw sample.
-            ResetTemperatureHistory();
-            int? target = IsTemperatureDriven(settings.FanMode)
+            if (writeFan || !fan) { ResetTemperatureHistory(); }
+            int? target = writeFan && IsTemperatureDriven(settings.FanMode)
                 ? await CurveTargetAsync(settings, token).ConfigureAwait(false)
                 : settings.FanMode == CoolingPadFanMode.Fixed ? settings.FixedRpm : null;
             long epoch = Interlocked.Read(ref generation);
@@ -238,17 +364,39 @@ internal sealed class CoolingPadControlRuntime(
             // Refuse before saving anything. Saving first let maintenance or resumption apply a
             // request this call had just reported as not accepted.
             if (!Allowed()) { return Block("Cooling pad authority changed before submission."); }
-            await store.SaveSettingsAsync(owner, settings, token).ConfigureAwait(false);
-            if (resumeIntent != (fan || lighting))
+            if (save is not null)
             {
-                await store.SaveResumeIntentAsync(owner, fan || lighting, token).ConfigureAwait(false);
-                resumeIntent = fan || lighting;
+                await store.SaveSettingsAsync(owner, save, token).ConfigureAwait(false);
+                savedSettings = save;
+                if (resumeIntent != (fan || lighting))
+                {
+                    await store.SaveResumeIntentAsync(owner, fan || lighting, token).ConfigureAwait(false);
+                    resumeIntent = fan || lighting;
+                }
             }
             UpdateStatus(previous => previous with { Requested = settings });
             if (!settings.AllowDemandApi) { leases.Clear(); }
             authority = continuedOwnership ?? admission;
             bool OwnershipContinues() => epoch == Interlocked.Read(ref generation) && !token.IsCancellationRequested && authority();
-            if (fan || lighting)
+            if (writeFan || writeLighting || returnFan || returnLighting)
+            { await ClearSettledAsync(token).ConfigureAwait(false); }
+            if (returnFan || returnLighting)
+            {
+                submitted = true;
+                await device!.RestoreAsync(ownership!.Baseline, returnFan, returnLighting, Allowed, token).ConfigureAwait(false);
+                wrote = true;
+            }
+            bool ownsFan = fan || ownership?.FanChanged == true && !returnFan;
+            bool ownsLighting = lighting || ownership?.LightingChanged == true && !returnLighting && !leaveLighting;
+            if (!ownsFan && !ownsLighting)
+            {
+                if (ownership is not null)
+                {
+                    await store.ClearOwnershipAsync(token).ConfigureAwait(false);
+                    ownership = null;
+                }
+            }
+            else if (ownership is null || ownership.FanChanged != ownsFan || ownership.LightingChanged != ownsLighting)
             {
                 CoolingPadDeviceSnapshot saved = ownership?.Baseline ?? baseline;
                 if (fan && ownership?.FanChanged != true)
@@ -266,23 +414,27 @@ internal sealed class CoolingPadControlRuntime(
                         DeviceMode = baseline.DeviceMode
                     };
                 }
-                ownership = new(owner, saved, ownership?.FanChanged == true || fan, ownership?.LightingChanged == true || lighting);
-                await store.SaveOwnershipAsync(ownership, token).ConfigureAwait(false);
+                // Kept in memory only once it is durable, so a rejected record blocks nothing later.
+                var retained = new CoolingPadOwnershipRecord(owner, saved, ownsFan, ownsLighting);
+                await store.SaveOwnershipAsync(retained, token).ConfigureAwait(false);
+                ownership = retained;
             }
-            if (fan)
+            if (writeFan)
             {
                 submitted = true;
                 await device!.SetFanAsync(settings.FanMode, target,
                     () => Allowed() && (!IsTemperatureDriven(settings.FanMode) || TemperatureIsFresh()), token,
                     SmartPreset(settings)).ConfigureAwait(false);
+                wrote = true;
             }
-            if (lighting)
+            if (writeLighting)
             {
                 if (settings.LightingMode == CoolingPadLightingMode.KeyboardMirror && ownership?.LightingChanged == true
                     && device is ICoolingPadRestorationProvenance provenance)
                 { provenance.BindLightingBaseline(ownership.Baseline); }
                 submitted = true;
                 await device!.SetLightingAsync(settings, Allowed, token).ConfigureAwait(false);
+                wrote = true;
             }
             CoolingPadDeviceSnapshot applied = FreezeSnapshot(await device!.ReadSnapshotAsync(token).ConfigureAwait(false));
             Project(applied);
@@ -291,15 +443,25 @@ internal sealed class CoolingPadControlRuntime(
                 Active = (fan || lighting) && OwnershipContinues(),
                 RecoveryRequired = (!(fan || lighting) || !OwnershipContinues()) && ownership is not null,
                 WritesPaused = false,
-                Message = fan || lighting ? "Cooling pad settings applied." : "Cooling pad settings saved.",
+                Message = leaveLighting
+                    ? "The cooling pad shows lighting OpenBlade can't read, so it is left as it is and only the fan is controlled. Choose another effect with the pad's lighting button, then apply lighting again."
+                    : fan || lighting ? "Cooling pad settings applied."
+                    : automatic ? "Cooling pad control is stopped." : "Cooling pad settings saved.",
             });
+            // A start applies lighting again, so only lighting it could not change stays kept.
+            if (kind == ApplyKind.Start) { LightingKept = leaveLighting; }
+            else if (leaveLighting) { LightingKept = true; }
+            idle = automatic && !fan && !lighting;
             // The confirmed configuration a later read compares to find a change made elsewhere.
             controlled = status.Active ? applied : null;
+            // Control ended during the final read, so the settings apply again when it can return.
+            if ((fan || lighting) && !status.Active) { RequestStart(); }
             nextOutsideCheck = clock.GetUtcNow() + OutsideChangeCheckInterval;
             outsideReadFailures = 0;
             connectionLost = false;
             nextCurveRead = clock.GetUtcNow().AddSeconds(1);
             mirroredSequence = -1;
+            if (idle && ownership is null) { await CloseDeviceAsync(token).ConfigureAwait(false); }
             return Result(fan || lighting ? ControlOperationStatus.Applied : ControlOperationStatus.Stored);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested)
@@ -309,8 +471,62 @@ internal sealed class CoolingPadControlRuntime(
         }
         // The target is computed before any submission, so a missing reading is a refusal.
         catch (TemperatureUnavailableException exception) when (!submitted) { return Block(exception.Message); }
-        catch (Exception exception) { return Fail(exception, submitted); }
+        catch (Exception exception) when (kind == ApplyKind.Switch && IsTransient(exception, submitted))
+        {
+            // As in maintenance, nothing is uncertain and the pad was not refused, so a switch
+            // is tried again as a switch. A start would overwrite lighting the user chose on the pad.
+            DiagnosticTrace.TraceException(nameof(CoolingPadControlRuntime), nameof(ApplyCoreAsync), exception);
+            if (!wrote)
+            {
+                UpdateStatus(previous => previous with { Requested = previousSettings });
+                await RestoreOwnershipRecordAsync(previousOwnership).ConfigureAwait(false);
+                return Result(ControlOperationStatus.Blocked);
+            }
+            ControlOperationResult result = Fail(exception, submitted);
+            idle = true;
+            return result;
+        }
+        catch (Exception exception)
+        {
+            // A refused switch ends control, also when nothing was managed before it.
+            if (kind == ApplyKind.Switch) { idle = false; }
+            return Fail(exception, submitted);
+        }
     }
+
+    // The journal is saved before the first write. When that write never happened, it must not
+    // keep claiming a part OpenBlade did not change, or a later handback would overwrite it.
+    private async Task RestoreOwnershipRecordAsync(CoolingPadOwnershipRecord? previous)
+    {
+        if (ReferenceEquals(ownership, previous)) { return; }
+        try
+        {
+            if (previous is null) { await store.ClearOwnershipAsync(CancellationToken.None).ConfigureAwait(false); }
+            else { await store.SaveOwnershipAsync(previous, CancellationToken.None).ConfigureAwait(false); }
+            ownership = previous;
+        }
+        catch (Exception exception)
+        { DiagnosticTrace.TraceException(nameof(CoolingPadControlRuntime), nameof(RestoreOwnershipRecordAsync), exception); }
+    }
+
+    // A failure that submitted nothing and is not a refusal, such as from a competing controller.
+    private bool IsTransient(Exception exception, bool submitted) => exception is CoolingPadOperationException operation
+        ? !operation.SubmissionUnknown && (operation.LocalAdmissionDeferred || device is { Usable: false })
+        : !submitted && (exception is TimeoutException or IOException);
+
+    private const string DifferentPadText = "The cooling pad is on a different USB port, or another pad is connected. Connect the pad you used before to its previous port.";
+
+    private enum ApplyKind { User, Restore, Start, Switch }
+
+    private static CoolingPadSettings WithLightingOf(CoolingPadSettings settings, CoolingPadSettings lighting) => settings with
+    {
+        LightingMode = lighting.LightingMode,
+        BrightnessPercent = lighting.BrightnessPercent,
+        Color = lighting.Color,
+        SecondaryColor = lighting.SecondaryColor,
+        WaveDirection = lighting.WaveDirection,
+        AllowDemandApi = lighting.AllowDemandApi,
+    };
 
     private sealed class TemperatureUnavailableException() : InvalidOperationException(Text)
     {
@@ -327,7 +543,14 @@ internal sealed class CoolingPadControlRuntime(
         {
             leases.Clear();
             // A service handback keeps lighting left as changed elsewhere for resumption.
-            if (userRequested) { LightingKept = false; }
+            if (userRequested)
+            {
+                LightingKept = false;
+                // Nothing from the ended control may decide what the user's next Apply saves or runs.
+                idle = false;
+                unfinishedSwitch = null;
+                followedProfile = null;
+            }
             await LoadOwnershipAsync(token).ConfigureAwait(false);
             if (userRequested && owner is not null && resumeIntent)
             {
@@ -344,10 +567,11 @@ internal sealed class CoolingPadControlRuntime(
             if (status.WritesPaused) { return Block("Read the cooling pad before restoring retained settings."); }
             CoolingPadDeviceSnapshot current = await ReadDeviceAsync(token).ConfigureAwait(false);
             if (current.Identity != ownership.Baseline.Identity)
-            { return Block("The connected cooling pad does not match the saved baseline."); }
+            { return Block(DifferentPadText); }
             long epoch = Interlocked.Read(ref generation);
             bool Allowed() => epoch == Interlocked.Read(ref generation) && !token.IsCancellationRequested && admission();
             if (!Allowed()) { return Block("Cooling pad restoration is not currently admitted."); }
+            await ClearSettledAsync(token).ConfigureAwait(false);
             submitted = true;
             await device!.RestoreAsync(ownership.Baseline, ownership.FanChanged, ownership.LightingChanged, Allowed, token)
                 .ConfigureAwait(false);
@@ -365,7 +589,7 @@ internal sealed class CoolingPadControlRuntime(
             throw;
         }
         catch (Exception exception) { return Fail(exception, submitted); }
-        finally { gate.Release(); }
+        finally { await FinishOperationAsync().ConfigureAwait(false); }
     }
 
     /// <param name="restoreOutsideChanges">
@@ -380,6 +604,7 @@ internal sealed class CoolingPadControlRuntime(
         bool restoreOutsideLighting = true)
     {
         await gate.WaitAsync(token).ConfigureAwait(false);
+        SeeStarts();
         bool submitted = false;
         long epoch = Interlocked.Read(ref generation);
         try
@@ -390,7 +615,8 @@ internal sealed class CoolingPadControlRuntime(
             if (!status.Active || status.WritesPaused) { return; }
             if (!authority())
             {
-                Revoke();
+                // The session's return is a start and applies the settings again.
+                RevokeUntilNextStart();
                 UpdateStatus(previous => previous with { Message = "Cooling pad control paused because its Windows session, power or controller changed." });
                 leases.Clear();
                 return;
@@ -507,7 +733,7 @@ internal sealed class CoolingPadControlRuntime(
             UpdateStatus(previous => previous with { Message = exception.Message });
         }
         catch (Exception exception) { Fail(exception, submitted); }
-        finally { gate.Release(); }
+        finally { await FinishOperationAsync().ConfigureAwait(false); }
     }
 
     // Runs under the serial gate from maintenance, after a read found the pad's controlled
@@ -538,9 +764,10 @@ internal sealed class CoolingPadControlRuntime(
             // The same admitted, read-back apply as a user's change. A refused or failed
             // apply reports and stops as it would for the user; it is not retried here.
             outsideRestorations.Enqueue(now);
-            ControlOperationResult result = await ApplyCoreAsync(status.Requested, admission, token, authority, LightingKept)
-                .ConfigureAwait(false);
-            if (result.Status == ControlOperationStatus.Applied)
+            ControlOperationResult result = await ApplyCoreAsync(status.Requested, admission, token, authority,
+                ApplyKind.Restore, LightingKept).ConfigureAwait(false);
+            // Lighting that turned out to be unreadable has its own message from the apply.
+            if (result.Status == ControlOperationStatus.Applied && (fanOutside || !LightingKept))
             {
                 string message = lightingOutside && LightingKept
                     ? "The cooling pad fan was changed outside OpenBlade and restored. Its lighting changed too and is left as it is."
@@ -607,8 +834,8 @@ internal sealed class CoolingPadControlRuntime(
                 return;
             }
         }
-        ControlOperationResult result = await ApplyCoreAsync(status.Requested, admission, token, authority, LightingKept)
-            .ConfigureAwait(false);
+        ControlOperationResult result = await ApplyCoreAsync(status.Requested, admission, token, authority,
+            ApplyKind.Restore, LightingKept).ConfigureAwait(false);
         if (result.Status == ControlOperationStatus.Applied)
         {
             outsideRestorations.Enqueue(now);
@@ -636,14 +863,10 @@ internal sealed class CoolingPadControlRuntime(
         authority = static () => false;
         controlled = null;
         bool submitted = false;
+        // The change stays until the next start applies the saved settings again.
+        ServeStarts();
         try
         {
-            if (owner is not null && resumeIntent)
-            {
-                // As with Release, later handbacks must not start control again.
-                await store.SaveResumeIntentAsync(owner, false, token).ConfigureAwait(false);
-                resumeIntent = false;
-            }
             if (ownership is { } owned)
             {
                 bool restoreFan = owned.FanChanged && !fanOutside;
@@ -652,6 +875,7 @@ internal sealed class CoolingPadControlRuntime(
                 {
                     long epoch = Interlocked.Read(ref generation);
                     bool Allowed() => epoch == Interlocked.Read(ref generation) && !token.IsCancellationRequested && admission();
+                    await ClearSettledAsync(token).ConfigureAwait(false);
                     submitted = true;
                     await device!.RestoreAsync(owned.Baseline, restoreFan, restoreLighting, Allowed, token).ConfigureAwait(false);
                     current = await device.ReadSnapshotAsync(token).ConfigureAwait(false);
@@ -722,6 +946,7 @@ internal sealed class CoolingPadControlRuntime(
                 UpdateStatus(previous => previous with { Connected = true, Connection = connection });
                 break;
             case CoolingPadConnectionState.Absent:
+                if (status.Connection != CoolingPadConnectionState.Absent) { RequestStart(); }
                 Revoke();
                 leases.Clear();
                 authority = static () => false;
@@ -749,15 +974,32 @@ internal sealed class CoolingPadControlRuntime(
         ReleaseAsync(admission, token, serviceOwnedRestoration: true);
 
     /// <summary>
-    /// Applies the user's saved settings again after a clean service-owned handback, so a
-    /// service restart, sleep or user change does not leave the pad on its own settings.
-    /// Retained restoration state, paused writes, a failed apply or an explicit Release
-    /// wait for the user instead. A blocked attempt retries at a bounded interval.
+    /// Applies settings the user already chose: at every start, whatever the pad shows, and while
+    /// control runs, when the power source or application changes to a profile with other settings.
+    /// The profile's settings come first, then the saved ones. An uncertain write waits for a read
+    /// and an explicit Release ends this. A blocked or failed attempt retries at a bounded interval.
     /// </summary>
-    internal async Task ResumeSavedControlAsync(string user, Func<bool> admission, Func<bool> continuedOwnership,
-        CancellationToken token)
+    /// <param name="profile">Null while the power source is unknown: a start uses the saved settings.</param>
+    internal async Task FollowSavedControlAsync(string user, CoolingPadProfileIntent? profile, Func<bool> admission,
+        Func<bool> continuedOwnership, CancellationToken token)
     {
-        if (clock.GetUtcNow() < nextResumeAttempt || !ResumeEligible()) { return; }
+        // The session's return is a start even when control had already ended before it left.
+        if (!continuedOwnership()) { sessionAway = true; }
+        else if (sessionAway)
+        {
+            sessionAway = false;
+            if (!Status.Active) { RequestStart(); }
+        }
+        CoolingPadProfileIntent? confirmedProfile = profile;
+        if (!Status.Active && !StartPending) { profile ??= unfinishedSwitch; }
+        if (startDue || profile != attemptedProfile)
+        {
+            startDue = false;
+            attemptedProfile = profile;
+            startFailures = 0;
+            nextResumeAttempt = DateTimeOffset.MinValue;
+        }
+        if (clock.GetUtcNow() < nextResumeAttempt || !FollowNeeded(user, profile)) { return; }
         if (!admission())
         {
             nextResumeAttempt = clock.GetUtcNow() + ResumeAdmissionInterval;
@@ -765,12 +1007,75 @@ internal sealed class CoolingPadControlRuntime(
         }
         nextResumeAttempt = clock.GetUtcNow() + ResumeRetryInterval;
         await SetUserAsync(user, token).ConfigureAwait(false);
-        if (!resumeIntent || !ResumeEligible()) { return; }
-        await ApplyAsync(Status.Requested, admission, token, continuedOwnership, resumption: true).ConfigureAwait(false);
+        await gate.WaitAsync(token).ConfigureAwait(false);
+        try
+        {
+            // Checked again under the gate: a Release or Apply may have completed meanwhile.
+            SeeStarts();
+            profile = confirmedProfile ?? (!status.Active && !StartPending ? unfinishedSwitch : null);
+            if (!FollowNeeded(user, profile)) { return; }
+            bool start = !status.Active && StartPending;
+            // App cooling requests are the user's permission, not part of a profile.
+            CoolingPadSettings target = profile?.Settings is { } settings
+                ? Freeze(settings) with { AllowDemandApi = savedSettings.AllowDemandApi } : savedSettings;
+            // A switch that ended after its first write retains the journal and must be finished.
+            if (!start && target == status.Requested && (status.Active || ownership is null))
+            {
+                followedProfile = profile;
+                return;
+            }
+            ControlOperationResult result = await ApplyCoreAsync(target, admission, token, continuedOwnership,
+                start ? ApplyKind.Start : ApplyKind.Switch, !start && LightingKept).ConfigureAwait(false);
+            // Control that ended during the final read leaves the start waiting for the next one.
+            if (result.Status == ControlOperationStatus.Applied && status.Active
+                || result.Status == ControlOperationStatus.Stored)
+            {
+                ServeStarts();
+                startFailures = 0;
+                followedProfile = profile;
+                unfinishedSwitch = null;
+                if (start) { outsideRestorations.Clear(); }
+            }
+            else if (result.Status == ControlOperationStatus.Failed && !start && !status.WritesPaused && idle)
+            {
+                unfinishedSwitch = profile;
+                DelayNextAttempt();
+            }
+            else if (result.Status == ControlOperationStatus.Failed && !start && !status.WritesPaused)
+            {
+                // The switch was refused, so another controller may own the pad. Control stays off
+                // until the next start, as when maintenance is refused.
+                releaseReason = status.Message;
+                unfinishedSwitch = null;
+            }
+            else if (result.Status == ControlOperationStatus.Failed && start && !status.WritesPaused)
+            {
+                // Nothing is uncertain, so this can be tried again, less often each time.
+                if (!StartPending) { Interlocked.Increment(ref startsRequested); }
+                DelayNextAttempt();
+            }
+        }
+        finally { await FinishOperationAsync().ConfigureAwait(false); }
     }
 
-    private bool ResumeEligible() => !configurationFailure
-        && Status is { Active: false, WritesPaused: false, RecoveryRequired: false, Connection: CoolingPadConnectionState.PresentExact };
+    private void DelayNextAttempt()
+    {
+        TimeSpan delay = ResumeRetryInterval * (1 << Math.Min(startFailures++, 6));
+        nextResumeAttempt = clock.GetUtcNow() + (delay < ResumeRetryLimit ? delay : ResumeRetryLimit);
+    }
+
+    private bool FollowNeeded(string user, CoolingPadProfileIntent? profile)
+    {
+        CoolingPadStatusSnapshot current = Status;
+        if (current.Connection != CoolingPadConnectionState.PresentExact) { return false; }
+        if (owner != user) { return true; }
+        if (configurationFailure || current.WritesPaused || !resumeIntent) { return false; }
+        // Read once: this also runs outside the gate, where Release can clear it.
+        CoolingPadOwnershipRecord? retained = ownership;
+        return current.Active || idle && !StartPending
+            ? profile is not null && (profile != followedProfile || !current.Active && unfinishedSwitch is not null)
+            : StartPending && (retained is null || retained.Owner == owner);
+    }
 
     internal async Task<ControlOperationResult> SetLeaseAsync(Guid id, string client, int rpm, int seconds,
         Func<bool> clientAlive, CancellationToken token)
@@ -822,13 +1127,14 @@ internal sealed class CoolingPadControlRuntime(
     {
         if (ownershipLoaded) { return; }
         ownership = await store.LoadOwnershipAsync(token).ConfigureAwait(false);
+        settled = await store.LoadSettledAsync(token).ConfigureAwait(false);
         if (ownership is not null)
         {
             if (ownership.SchemaVersion != 1 || ownership.Baseline is null || string.IsNullOrWhiteSpace(ownership.Owner)
                 || string.IsNullOrWhiteSpace(ownership.Baseline.Identity)
                 || !ownership.FanChanged && !ownership.LightingChanged)
             { throw new InvalidDataException("Cooling pad restoration state is invalid."); }
-            UpdateStatus(previous => previous with { RecoveryRequired = true, WritesPaused = true });
+            UpdateStatus(previous => previous with { RecoveryRequired = true, WritesPaused = !settled });
         }
         ownershipLoaded = true;
     }
@@ -848,6 +1154,7 @@ internal sealed class CoolingPadControlRuntime(
             switch (provider.ObserveConnection())
             {
                 case CoolingPadConnectionState.Absent:
+                    if (status.Connection != CoolingPadConnectionState.Absent) { RequestStart(); }
                     Revoke();
                     UpdateStatus(previous => previous with { Active = false, Connected = false, Connection = CoolingPadConnectionState.Absent });
                     break;
@@ -886,6 +1193,11 @@ internal sealed class CoolingPadControlRuntime(
     private void Pause(string message)
     {
         Revoke();
+        // A live uncertain write waits for the user. A start requested since then, such as the one
+        // after a sleep whose handback failed, still applies once a read confirms the pad's state.
+        ServeStarts();
+        idle = false;
+        unfinishedSwitch = null;
         UpdateStatus(previous => previous with { WritesPaused = true, RecoveryRequired = ownership is not null || configurationFailure, Message = BoundMessage(message) });
         leases.Clear();
     }
@@ -1047,3 +1359,9 @@ internal sealed class CoolingPadControlRuntime(
     { CpuCurve = settings.CpuCurve.ToArray(), GpuCurve = settings.GpuCurve.ToArray() };
     private sealed record DemandLease(string Client, int Rpm, DateTimeOffset Expires, Func<bool> Alive);
 }
+
+/// <summary>
+/// The active power source and the pad settings its power or application profile carries. Null
+/// settings use the ones saved on the cooling pad page. A changed value is a profile change.
+/// </summary>
+internal sealed record CoolingPadProfileIntent(PowerSource Source, CoolingPadSettings? Settings);

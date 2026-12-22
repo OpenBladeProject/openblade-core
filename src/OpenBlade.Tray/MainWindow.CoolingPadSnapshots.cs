@@ -12,6 +12,11 @@ public sealed partial class MainWindow
         {
             throw new InvalidOperationException("Cooling-pad previews require disconnected snapshot mode.");
         }
+        if (variant is "profiles" or "profile-saved")
+        {
+            ShowCoolingPadProfileSnapshot(comparison: variant == "profiles");
+            return;
+        }
         ViewModel.CoolingPad.ApplyStatus(new CoolingPadStatusSnapshot
         {
             Connected = variant != "absent",
@@ -96,6 +101,40 @@ public sealed partial class MainWindow
             throw new InvalidOperationException("Cooling-pad responsive selectors must retain their typed editor selections.");
         }
         BringLocalizationSnapshotSectionIntoView(CoolingPadSection);
+    }
+
+    private void ShowCoolingPadProfileSnapshot(bool comparison)
+    {
+        var plugged = new CoolingPadSettings
+        {
+            FanMode = CoolingPadFanMode.Auto,
+            LightingMode = CoolingPadLightingMode.KeyboardMirror,
+        };
+        ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
+        ApplySnapshotStatus(profiles with
+        {
+            PluggedIn = profiles.PluggedIn with { CoolingPad = plugged },
+            Battery = profiles.Battery with
+            {
+                CoolingPad = new() { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 800, LightingMode = CoolingPadLightingMode.Off },
+            },
+        }, null);
+        ViewModel.CoolingPad.ApplyStatus(new CoolingPadStatusSnapshot
+        {
+            Connected = true,
+            Connection = CoolingPadConnectionState.PresentExact,
+            Identity = "1532:0F43 preview",
+            Active = true,
+            ConfirmedTargetRpm = 1500,
+            ConfirmedBrightnessPercent = 100,
+            Requested = plugged,
+        });
+        SelectLocalizationSnapshotPage(comparison ? "profiles" : "cooling-pad");
+        if (!ViewModel.ShowCoolingPadProfile || !ViewModel.HasActiveCoolingPadProfile)
+        {
+            throw new InvalidOperationException("Saved cooling-pad settings must show in their profiles.");
+        }
+        BringLocalizationSnapshotSectionIntoView(comparison ? ProfilesComparisonSection : CoolingPadProfileRow);
     }
 }
 #endif
