@@ -1,4 +1,4 @@
-//! The managed v92 requests of the special keys. Members are written in
+//! The managed v93 requests of the special keys. Members are written in
 //! managed order: the operation, the body, then the version and request id
 //! every request carries.
 use std::io;

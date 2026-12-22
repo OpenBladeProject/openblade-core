@@ -41,9 +41,9 @@ mod effect_tests;
 mod handoff;
 mod vectors;
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
 
-/// The managed v92 fixture status with the given members replaced (`None`
+/// The managed v93 fixture status with the given members replaced (`None`
 /// removes one).
 pub(super) fn status(members: &[(&str, Option<Value>)]) -> Value {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
