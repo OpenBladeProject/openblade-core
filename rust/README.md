@@ -462,6 +462,10 @@ exclusive-keyboard check and rate-bounded hook reinstall; see
 [Native Agent function row](../docs/windows-native-agent-function-row.md).
 Independent hook health evidence and live Windows validation remain separate.
 
+`openblade-domain::model` holds the exact-model contract row of every admitted
+laptop, compared with the managed classes. The rows enable no write; see
+[Native exact-model contracts](../docs/windows-native-model-contracts.md).
+
 The standalone `openblade-domain::function_row` module consumes a single typed
 observation per edge. It keeps Windows hook pairing and recovery separate from
 Razer driver forwarding and retirement. RZ09-0484 driver strokes require fresh
