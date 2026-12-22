@@ -717,8 +717,13 @@ public sealed class NamedPipeControlServerTests
                     await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token)).Success);
 
                 await client.WriteAsync(Frame([.. "{\""u8, .. name, .. "\":0}"u8]), timeout.Token);
-                Assert.False(Assert.IsType<ServiceResponse>(
-                    await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token)).Success);
+                Task<ServiceServerFrame> refusal = IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token);
+                // Report a server failure at once instead of waiting for a reply that never comes.
+                if (await Task.WhenAny(refusal, serverTask) == serverTask)
+                {
+                    await serverTask;
+                }
+                Assert.False(Assert.IsType<ServiceResponse>(await refusal).Success);
                 await serverTask;
             }
         }
