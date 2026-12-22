@@ -251,21 +251,11 @@ internal sealed partial class ExperimentalBladePort(
             HyperBoostEntryRestriction = hyperBoostWritable ? hyperBoostEntryRestriction : null,
             OneShotLaptopControls = enabled && model.ProductId == 0x02A0
                 ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.StartupAnimation } : [],
-            // Product 587 (RZ09-0313) declares gamingMode profile defaults
-            // (Windows/Alt+Tab/Alt+F4 disable flags), its Synapse CUSTOMIZE
-            // tab offers Gaming Mode, and its middleware builds host mappings
-            // through getKeyMappingForGameMode. Every firmware Gaming Mode
-            // write is gated off for 587 (no functionLighting, deviceUI
-            // gameMode or OBMSpecs). Host policy only, as on RZ09-0484;
-            // Function Key Primary stays driver-gated and is not admitted for
-            // 024B. Other source-reviewed profiles are not excluded for a
-            // device difference: some, such as RZ09-0301 (0245), carry the
-            // same declarations, but this feature has not been reviewed
-            // against their own pinned sources.
+            // Host policy only; a source-reviewed row admits Gaming Mode after its own review.
             HostManagedLaptopControls = !enabled ? []
                 : model.ProductId == 0x02A0
                     ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode, OneShotLaptopControl.FunctionKeyPrimary }
-                    : model.ProductId == 0x024B
+                    : model.ThermalPolicy is { SupportsHostGamingMode: true }
                         ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode }
                         : [],
             KeyboardLightingLayoutId = !enabled ? null : model.ProductId switch
