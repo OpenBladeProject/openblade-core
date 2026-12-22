@@ -82,8 +82,8 @@ subscription and decoding the profile list of each status. Only `Stored` and
   restart: an admission denial, an origin retired under the Agent, and any
   failure that surfaces while draining after a deliberate stop, which is
   reported. These exit 0 quietly, as in managed: a deliberate stop, and another
-  Agent that already owns the stop event or a feature pipe (the Tray also starts
-  the managed Agent).
+  Agent that already holds the sign-in lease (see
+  [Native Agent sign-in lease](windows-native-agent-sign-in-lease.md)).
 - The installed Agent registers for Windows Application Restart with flags 0, for
   every role, and unregisters on a deliberate stop. Windows is expected to
   restart an Agent that crashed or hung after running at least 60 seconds, and

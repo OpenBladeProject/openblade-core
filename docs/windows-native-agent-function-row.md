@@ -370,40 +370,16 @@ managed binds; [SnapTap](windows-native-agent-snap-tap.md#deviations-from-manage
 lists them. The guard never changes or deletes a journal. Ownership is also
 bounded by:
 
-- the stop-event singleton, which admits one native Agent per installed image
-  path in the session;
+- the [sign-in lease](windows-native-agent-sign-in-lease.md), which admits one
+  Agent per sign-in, managed or native, so no managed hook runs beside this one;
 - the in-process hook slot, which refuses a second hook with `AlreadyOwned`;
 - the clean-retirement proof before any reinstall.
 
-The stop event does not exclude a managed Agent. Managed `CreateShutdownEvent`
-opens an existing event of the same name without failing, and the managed
-Agent's real singleton is its session pipes. A managed Agent can therefore run
-its own hook beside a native build whose only role is the function row, and
-nothing makes such a build exclusive (`installed_monitor`). Windows calls the
-most recently installed hook first, and a hook acts only by suppressing the
-key it is called for, so a key is acted on at most once: by the native hook
-when it suppresses it, otherwise by the managed hook after it. Beside a managed
-Agent the native hook therefore acts on a media, Project, Print Screen or
-keyboard brightness key in place of the managed one, never in addition to it.
-Its own injected keys reach neither hook as a press: both skip injected input.
-Exclusion from a managed Agent comes with packaging, not with this role. The
-packaging stage's contract is a sign-in lease that owns the managed
-first-instance endpoint set for the SID and session, so no managed Agent can
-start beside a packaged native one; `SignInBindings::claim` in
-`session_native.rs` states that contract, but it is test-only
-(`#[cfg(test)]`) today and nothing ships it yet (see
-[Not matched yet](#not-matched-yet)).
-
 The display brightness keys cannot double-post. Their WMI route exists only while
-the native Display endpoint holds the managed Display pipe
-(`OpenBlade.Session.Display.v1.<suffix>`), which it creates as the first pipe
-instance. Managed `TryAcquireStartupOwnership` owns that same pipe, so either
-the native endpoint holds it and no managed Agent starts, or the managed Agent
-holds it and the native Display role exits on the claim conflict without
-publishing the route. In the second case the native hook passes the keys on
-and posts nothing, unless the Service offers the display usage: then it holds
-the usage through the Service in place of the managed hook, and a press the
-Service blocks has no WMI route and changes nothing.
+the native Display endpoint serves the managed Display pipe
+(`OpenBlade.Session.Display.v1.<suffix>`), which the lease holds. A managed
+Agent must own that same pipe before it starts, so it never posts beside the
+native one.
 
 ## Effects
 
@@ -535,7 +511,7 @@ does not offer to it, and every repeat of that press take the WMI route:
   external power with no source on record, a record without a hold is not
   admitted, so the key is refused and nothing changes.
 - The Display endpoint publishes its writer to the role through
-  `BrightnessPort` after it claims the Display pipe, and withdraws it before
+  `BrightnessPort` while the Agent holds the Display pipe, and withdraws it before
   draining the worker (`display_query::lifetime`). Without a published route
   the hook passes the key through, and a press admitted just before the
   withdrawal reports `Unsupported`. The endpoint sets its stop on every serving
@@ -694,12 +670,6 @@ data directory and run the managed test.
   [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
   With a native Service every key therefore passes through between reads, and
   always on RZ09-0528.
-- Exclusion from a managed Agent's hook. It is the packaging stage's
-  contract, a sign-in lease that owns the managed first-instance endpoint set
-  for the SID and session (`SignInBindings::claim` in `session_native.rs`,
-  test-only today), not a claim of this role's own; until it ships this stage
-  relies on the Display pipe for the only key it suppresses (see
-  [Ownership](#ownership)).
 - A press is not sent to a Service whose status does not report the display
   usage Available, so it takes the WMI route at once; managed asks and falls
   back on Blocked.
