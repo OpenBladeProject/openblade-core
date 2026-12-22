@@ -14,7 +14,9 @@ fn vectors() -> Value {
 
 fn bytes(value: &Value) -> Vec<u8> {
     let text = value.as_str().unwrap().as_bytes();
-    text.chunks_exact(2)
+    text.as_chunks::<2>()
+        .0
+        .iter()
         .map(|pair| u8::from_str_radix(core::str::from_utf8(pair).unwrap(), 16).unwrap())
         .collect()
 }
@@ -222,10 +224,7 @@ fn a_keyboard_frame_averages_onto_the_strip_as_managed_does() {
     let rows = vectors["strips"].as_array().unwrap();
     assert_eq!(rows.len(), 6);
     for row in rows {
-        let frame: Vec<Color> = bytes(&row["frame"])
-            .chunks_exact(3)
-            .map(|color| color.try_into().unwrap())
-            .collect();
+        let frame: Vec<Color> = bytes(&row["frame"]).as_chunks().0.to_vec();
         let size = |name: &str| row[name].as_u64().unwrap() as usize;
         let strip = mirror_strip(&frame, size("columns"), size("rows"));
         let expected = (!row["strip"].is_null()).then(|| colors(&row["strip"]));

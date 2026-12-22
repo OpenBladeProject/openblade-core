@@ -320,6 +320,26 @@ jobs:
             cargo clippy --locked -p openblade-domain --features $features --all-targets --target ${{ matrix.target }} -- -D warnings
           }
 
+      # The workspace build leaves the cooling pad's codec off. Its tests compare
+      # every report with the managed codec's recorded vectors and are pure.
+      - name: Test and lint the cooling pad codec
+        if: ${{ !matrix.part }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-protocol --features cooling-pad --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-protocol --features cooling-pad --all-targets --target ${{ matrix.target }} -- -D warnings
+
+      # The cooling pad's own controller check over scripted process and service
+      # lists; no test reads the real ones.
+      - name: Test and lint the cooling pad controller check
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features cooling-pad-controllers --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features cooling-pad-controllers --all-targets --target ${{ matrix.target }} -- -D warnings
+
       # The workspace build leaves the production Session GPU close backend
       # off. Its tests drive scripted process seams only; none opens, signals
       # or closes a real process.

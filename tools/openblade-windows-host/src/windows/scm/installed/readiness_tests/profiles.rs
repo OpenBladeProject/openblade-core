@@ -212,8 +212,8 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     rig.stop().await;
 }
 
-/// The native Service controls no cooling pad, but reads, keeps, publishes and
-/// writes back the pad settings a profile holds.
+/// Every native build, also one that controls no cooling pad, reads, keeps,
+/// publishes and writes back the pad settings a profile holds.
 #[tokio::test]
 async fn installed_update_profiles_keeps_cooling_pad_settings_through_edits_and_a_reopen() {
     let entry = json!({"fanMode":3,"fixedRpm":1500,"allowDemandApi":false,"temperatureSource":2,"autoProfile":1,"cpuCurve":[{"temperatureCelsius":40,"rpm":700},{"temperatureCelsius":90,"rpm":3200}],"gpuCurve":[{"temperatureCelsius":40,"rpm":500},{"temperatureCelsius":90,"rpm":3200}],"lightingMode":5,"brightnessPercent":55,"color":{"r":12,"g":200,"b":255},"secondaryColor":null,"waveDirection":2});

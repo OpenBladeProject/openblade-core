@@ -321,8 +321,8 @@ impl Command {
     pub fn frame_set(colors: &[Color; LED_COUNT]) -> Self {
         let mut payload = [0; 5 + LED_COUNT * 3];
         payload[4] = LED_COUNT as u8 - 1;
-        for (cell, color) in payload[5..].chunks_exact_mut(3).zip(colors) {
-            cell.copy_from_slice(color);
+        for (cell, color) in payload[5..].as_chunks_mut().0.iter_mut().zip(colors) {
+            *cell = *color;
         }
         Self::echo(0x0F, 0x03, &payload)
     }
