@@ -9,7 +9,11 @@ pub mod color_profile;
 #[cfg(feature = "control-hid-feature-report")]
 pub mod control_hid;
 pub mod controller_presence;
-#[cfg(any(feature = "lighting-input", feature = "default-render-output"))]
+#[cfg(any(
+    feature = "lighting-input",
+    feature = "default-render-output",
+    feature = "special-key-actions"
+))]
 #[cfg_attr(not(feature = "lighting-input"), allow(dead_code))]
 mod core_audio;
 #[cfg(feature = "default-render-output")]
@@ -25,10 +29,14 @@ pub mod gpu_apps;
 pub mod key_input;
 #[cfg(feature = "lighting-input")]
 pub mod lighting_input;
+#[cfg(feature = "special-key-actions")]
+pub mod microphone_toggle;
 mod process_query;
 pub mod process_snapshot;
 #[cfg(feature = "lighting-reactive-input")]
 pub mod reactive_input;
+#[cfg(feature = "special-key-actions")]
+pub mod shell_launch;
 pub mod snap_tap;
 #[cfg(feature = "special-key-hook")]
 pub mod special_key_hook;

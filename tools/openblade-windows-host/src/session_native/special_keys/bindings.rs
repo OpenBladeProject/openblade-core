@@ -101,7 +101,7 @@ fn cut(text: &str, maximum: usize) -> &str {
 /// dotted labels of letters, digits, `-` and `_` (any non-ASCII character
 /// too), with no empty label, and an optional port of at most 65535. A path,
 /// query or fragment is not checked.
-fn is_web_address(value: &str) -> bool {
+pub(super) fn is_web_address(value: &str) -> bool {
     let Some((scheme, rest)) = value.split_once(':') else {
         return false;
     };

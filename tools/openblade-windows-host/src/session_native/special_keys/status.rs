@@ -7,9 +7,16 @@
 //! both while its Driver mode is confirmed, and `null` and `0` otherwise. An
 //! unconfirmed status admits no slot and every key passes through, which is
 //! the managed rule's own answer for that status.
-use openblade_domain::{function_row::Device, special_keys::Slot};
+use std::io;
+
+use openblade_domain::{
+    function_row::Device,
+    profile_set::{LightingEffect, decode as profile, json},
+    special_keys::Slot,
+};
 use serde_json::Value;
 
+use super::lighting::Lighting;
 use crate::service_status::SpecialKeyFields;
 
 /// Managed `DeviceFeatureAccess.ReadWrite`.
@@ -32,13 +39,26 @@ impl Admission {
     }
 }
 
+/// The exact verified model, when its keys are read at all.
+fn device(fields: &SpecialKeyFields<'_>) -> Option<Device> {
+    match fields.model_number? {
+        "RZ09-0581" => Some(Device::Rz09_0581),
+        "RZ09-0528" => Some(Device::Rz09_0528),
+        _ => None,
+    }
+}
+
+/// Whether the keyboard's own Game mode and microphone keys, the ones pressed
+/// without Fn, run their defaults. Managed decodes them on the RZ09-0581 alone
+/// (`Rz09_0581DefaultLaptopKeyRawHidInput`) and asks neither the special-key
+/// access nor the bindings.
+pub(super) fn laptop_keys(fields: &SpecialKeyFields<'_>) -> bool {
+    device(fields) == Some(Device::Rz09_0581)
+}
+
 /// The admission a status gives, or `None`.
 pub(super) fn decode(fields: &SpecialKeyFields<'_>) -> Option<Admission> {
-    let device = match fields.model_number? {
-        "RZ09-0581" => Device::Rz09_0581,
-        "RZ09-0528" => Device::Rz09_0528,
-        _ => return None,
-    };
+    let device = device(fields)?;
     if fields.access.and_then(Value::as_i64) != Some(READ_WRITE) {
         return None;
     }
@@ -52,4 +72,30 @@ pub(super) fn decode(fields: &SpecialKeyFields<'_>) -> Option<Admission> {
 /// Managed `status.GamingModeEnabled`: `None` while the laptop does not report it.
 pub(super) fn gaming_mode(fields: &SpecialKeyFields<'_>) -> Option<bool> {
     fields.gaming_mode_enabled.and_then(Value::as_bool)
+}
+
+/// What cycling the lighting effect needs. A status whose lighting cannot be
+/// read is an error, as managed's client refuses it whole.
+pub(super) fn lighting(fields: &SpecialKeyFields<'_>) -> io::Result<Lighting> {
+    let unreadable = || io::Error::new(io::ErrorKind::InvalidData, "unreadable status lighting");
+    let effects = match fields.lighting_effects {
+        None | Some(Value::Null) => Vec::new(),
+        Some(effects) => effects
+            .as_array()
+            .ok_or_else(unreadable)?
+            .iter()
+            .map(|effect| {
+                effect
+                    .as_i64()
+                    .and_then(|effect| i32::try_from(effect).ok())
+                    .map(LightingEffect)
+                    .ok_or_else(unreadable)
+            })
+            .collect::<io::Result<_>>()?,
+    };
+    // The record writes its parameters' `kind` first, where the reader needs it.
+    let current = json::parse(&serde_json::to_vec(fields.lighting)?)
+        .map_err(|_| unreadable())
+        .and_then(|current| profile::lighting(&current).map_err(|_| unreadable()))?;
+    Ok(Lighting { effects, current })
 }

@@ -3,10 +3,11 @@
 //!
 //! One lock holds both, so a press can only be queued while the admission that
 //! allows it stands, and a status that withdraws or narrows the admission
-//! drops the presses it no longer allows in the same step. A reconnect empties
-//! the queue, so a key pressed before the reconnect is never run after it.
-//! Managed keeps its queued presses across a reconnect; this is a deliberate,
-//! documented deviation that fails towards no action.
+//! drops the presses it no longer allows in the same step. A reconnect and a
+//! session change empty the queue, so a key pressed before one is never run
+//! after it: its text would go to whatever has the focus by then. Managed keeps
+//! its queued presses across both; this is a deliberate, documented deviation
+//! that fails towards no action.
 //!
 //! `press` is what a key hook calls, so it never waits on the executor and
 //! never blocks beyond the short lock: a press that does not fit is refused
@@ -17,7 +18,7 @@ use std::{
     collections::VecDeque,
     sync::{
         Mutex, MutexGuard, PoisonError,
-        atomic::{AtomicU8, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU8, Ordering::Relaxed},
     },
 };
 
@@ -38,9 +39,20 @@ pub(crate) enum Refused {
     Full,
 }
 
+/// One key-down waiting for the executor.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Press {
+    /// A special key: it runs its binding (managed `ExecuteAsync`).
+    Bound(Slot),
+    /// The laptop's own Game mode or microphone key: it runs the slot's default
+    /// whatever is bound to it (managed `ExecuteDefaultAsync`).
+    Laptop(Slot),
+}
+
 struct State {
     admission: Option<Admission>,
-    queue: VecDeque<Slot>,
+    laptop_keys: bool,
+    queue: VecDeque<Press>,
     /// A press was refused for lack of room since this was last asked.
     dropped: bool,
 }
@@ -51,6 +63,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             admission: None,
+            laptop_keys: false,
             queue: VecDeque::with_capacity(CAPACITY),
             dropped: false,
         }
@@ -63,6 +76,8 @@ pub(crate) struct Feed {
     slots: AtomicU8,
     /// 0 none, 1 RZ09-0581, 2 RZ09-0528.
     device: AtomicU8,
+    /// `State::laptop_keys`, readable without the lock.
+    laptop_keys: AtomicBool,
     /// Advances when the admission or the queue changes.
     changes: watch::Sender<u64>,
 }
@@ -73,6 +88,7 @@ impl Default for Feed {
             state: Mutex::default(),
             slots: AtomicU8::new(0),
             device: AtomicU8::new(0),
+            laptop_keys: AtomicBool::new(false),
             changes: watch::channel(0).0,
         }
     }
@@ -111,17 +127,33 @@ impl Feed {
     pub(super) fn connected(&self, admission: Option<Admission>) {
         {
             let mut state = self.state();
-            state
-                .queue
-                .retain(|&slot| admission.is_some_and(|admission| admission.admits(slot)));
+            state.queue.retain(|&press| match press {
+                Press::Bound(slot) => admission.is_some_and(|admission| admission.admits(slot)),
+                Press::Laptop(_) => true,
+            });
             state.admission = admission;
             self.publish(admission);
         }
         self.changed();
     }
 
-    /// A reconnect: the admission stands, what was queued is forgotten.
-    pub(super) fn reconnecting(&self) {
+    /// Whether the laptop's own Game mode and microphone keys run their
+    /// defaults: the status names the model they are read on.
+    pub(super) fn admit_laptop_keys(&self, admitted: bool) {
+        {
+            let mut state = self.state();
+            if !admitted {
+                state.queue.retain(|press| matches!(press, Press::Bound(_)));
+            }
+            state.laptop_keys = admitted;
+            self.laptop_keys.store(admitted, Relaxed);
+        }
+        self.changed();
+    }
+
+    /// A reconnect or a session change: the admission stands, what was queued is
+    /// forgotten.
+    pub(super) fn forget(&self) {
         self.state().queue.clear();
         self.changed();
     }
@@ -129,11 +161,17 @@ impl Feed {
     /// An unreadable or unverified status: nothing is admitted.
     pub(super) fn withdrawn(&self) {
         self.connected(None);
+        self.admit_laptop_keys(false);
     }
 
     /// Whether the status admits `slot`, without the lock.
     pub(crate) fn admits(&self, slot: Slot) -> bool {
         self.slots.load(Relaxed) & slot.flag() != 0
+    }
+
+    /// Whether the laptop's own keys run their defaults, without the lock.
+    pub(super) fn laptop_keys(&self) -> bool {
+        self.laptop_keys.load(Relaxed)
     }
 
     /// The exact model the status admits, without the lock.
@@ -147,12 +185,24 @@ impl Feed {
 
     /// A press of `slot`, called from the input stage's thread.
     pub(crate) fn press(&self, slot: Slot) -> Result<(), Refused> {
+        self.push(Press::Bound(slot))
+    }
+
+    /// A press of the laptop's own key for `slot`'s default.
+    pub(super) fn press_laptop_key(&self, slot: Slot) -> Result<(), Refused> {
+        self.push(Press::Laptop(slot))
+    }
+
+    fn push(&self, press: Press) -> Result<(), Refused> {
         {
             let mut state = self.state();
-            if !state
-                .admission
-                .is_some_and(|admission| admission.admits(slot))
-            {
+            let admitted = match press {
+                Press::Bound(slot) => state
+                    .admission
+                    .is_some_and(|admission| admission.admits(slot)),
+                Press::Laptop(_) => state.laptop_keys,
+            };
+            if !admitted {
                 return Err(Refused::NotAdmitted);
             }
             if state.queue.len() >= CAPACITY {
@@ -161,17 +211,15 @@ impl Feed {
                 self.changed();
                 return Err(Refused::Full);
             }
-            state.queue.push_back(slot);
+            state.queue.push_back(press);
         }
         self.changed();
         Ok(())
     }
 
-    /// The next press to run, while a key is still admitted.
-    pub(super) fn next(&self) -> Option<Slot> {
-        let mut state = self.state();
-        state.admission?;
-        state.queue.pop_front()
+    /// The next press to run. Every press in the queue is still admitted.
+    pub(super) fn next(&self) -> Option<Press> {
+        self.state().queue.pop_front()
     }
 
     /// Whether a press was refused for lack of room since this was last asked.
