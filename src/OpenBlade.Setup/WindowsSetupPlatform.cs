@@ -255,7 +255,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             {
                 Kind = priorNativeSelection is not null ? SetupServicePredecessorKind.Native
                     : state is null ? SetupServicePredecessorKind.Absent
-                    : selectedNativeTransaction is null && await IsNativeServiceAsync(cancellationToken) ? SetupServicePredecessorKind.UnopenedNative
+                    : await IsNativeServiceAsync(cancellationToken) ? SetupServicePredecessorKind.UnopenedNative
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
             },
