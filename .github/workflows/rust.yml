@@ -1113,6 +1113,10 @@ jobs:
               # the Service cleanup admission with nobody signed in, and the pacing
               # before row 31.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_v2_owned_stop_cleanup'),
+              # The same pace check on its own, and the head of the sealed thermal
+              # history a process keeps between its rows.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'a_cleanup_charges'),
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'thermal_history_store'),
               # A composition without Driver-mode ownership refuses to open the
               # owner custody over its record, which it cannot honour.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'driver_mode_record_absent'),

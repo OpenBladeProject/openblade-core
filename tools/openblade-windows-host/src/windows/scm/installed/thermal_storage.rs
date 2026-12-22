@@ -27,6 +27,7 @@ use std::{
     io,
     sync::{Arc, Mutex},
 };
+use tokio::time::{Duration, Instant};
 
 #[path = "battery_storage.rs"]
 mod battery;
@@ -699,6 +700,9 @@ struct State {
     document: Value,
     journal: Option<Vec<u8>>,
     last: Option<Entry>,
+    // How long the last journaled row took, from its request to its
+    // confirmed publication (`Storage::last_append`).
+    last_append: Option<Duration>,
     temporary: Option<(Override, i32)>,
     temporary_fan: Option<(Value, i32)>,
     // The saved lighting override and the temporary one with its class
@@ -844,6 +848,7 @@ impl Storage {
                 document,
                 journal,
                 last,
+                last_append: None,
                 temporary: None,
                 temporary_fan: None,
                 #[cfg(feature = "service-lighting-v1")]
@@ -1622,6 +1627,7 @@ impl Storage {
         mut entry: Entry,
         cleanup: Option<CleanupScope>,
     ) -> io::Result<()> {
+        let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -1726,6 +1732,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
+        s.last_append = Some(started.elapsed());
         Ok(())
     }
     /// A digest of every input saved-policy resolution reads: the protected
@@ -1894,6 +1901,12 @@ impl Storage {
             .as_ref()
             .map(|e| e.request.clone())
     }
+    /// What the last journaled row of any family took through this store,
+    /// `None` before its first. An owned cleanup charges its rows at it
+    /// (`Permit::last_append`).
+    pub(super) fn last_append(&self) -> Option<Duration> {
+        self.state.lock().ok()?.last_append
+    }
     pub(super) fn progress(&self) -> Option<u8> {
         self.state.lock().ok()?.last.as_ref().map(|e| e.progress)
     }
@@ -1963,6 +1976,7 @@ impl Storage {
             caller_pid,
             session,
         } = row;
+        let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -2114,6 +2128,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
+        s.last_append = Some(started.elapsed());
         Ok(())
     }
 }

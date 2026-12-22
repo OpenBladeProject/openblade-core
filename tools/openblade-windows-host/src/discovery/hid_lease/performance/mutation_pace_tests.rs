@@ -1,7 +1,7 @@
 //! The pace check on the Reader directly, on paused time: every transfer of
 //! the in-memory port completes a fixed latency after its submission, so the
 //! measured pace and the deadline arithmetic are exact.
-use super::super::mutation::{Permit, Refusal};
+use super::super::mutation::{Pace, Permit, Refusal};
 use super::*;
 use openblade_domain::{
     fan_recipe::FanIntent,
@@ -870,4 +870,49 @@ async fn a_driver_mode_setter_is_sent_only_while_it_fits_after_the_claim() {
         assert_eq!(s.device_mode_queries, 1 + sets, "{case}");
         assert_eq!(started.elapsed(), Duration::from_millis(ends), "{case}");
     }
+}
+
+/// An owned cleanup is paced before its first row, so it charges its rows,
+/// that one included, at what the journal's last append took and never at an
+/// exchange. Only a store that has appended nothing falls back to the second
+/// longest exchange.
+#[tokio::test(start_paused = true)]
+async fn a_cleanup_charges_its_rows_at_the_journals_last_append() {
+    let fixture = balanced();
+    let permit = Paced {
+        destination: Some(Destination::Preset(Preset::Silent)),
+        ..Paced::default()
+    };
+    let cancelled = AtomicBool::new(false);
+    let mut reader = Reader::new(fixture.port(), ADMITTED);
+    let limit = |budget| Limit {
+        deadline: Instant::now() + Duration::from_millis(budget),
+        cancelled: &cancelled,
+    };
+    // Every exchange takes 230 ms.
+    reader.apply_preset(&permit, limit(5000)).await.unwrap();
+    // Three exchanges, the six rows of two setters and 210 ms of spacing.
+    for (append, needed) in [
+        (Some(0), 900),
+        (Some(50), 1200),
+        (Some(300), 2700),
+        (None, 2280),
+    ] {
+        let append = append.map(Duration::from_millis);
+        for (budget, covers) in [(needed, false), (needed + 1, true)] {
+            assert_eq!(
+                Pace::covers_before_rows(
+                    &reader,
+                    append,
+                    3,
+                    2,
+                    Duration::from_millis(210),
+                    limit(budget)
+                ),
+                covers,
+                "{append:?} in {budget} ms"
+            );
+        }
+    }
+    reader.retire(None).await.unwrap();
 }

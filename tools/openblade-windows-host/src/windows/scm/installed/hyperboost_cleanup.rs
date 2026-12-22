@@ -129,6 +129,9 @@ impl Permit for ExitPermit {
     fn cleanup(&self) -> bool {
         true
     }
+    fn last_append(&self) -> Option<std::time::Duration> {
+        self.storage.last_append()
+    }
     fn windows_on_battery(&self) -> Option<bool> {
         self.cleanup.on_battery()
     }
