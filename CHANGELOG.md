@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.88.1-nightly.125] - 2026-12-22
+
 ### Added
 
 - Power profiles and application profiles can now include Razer Laptop Cooling Pad fan and lighting settings. Save them from the Cooling pad page, or copy them into an application under Applications. A profile without its own pad settings uses the ones saved on the Cooling pad page. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
@@ -1423,7 +1425,8 @@ Stable release of 0.87.0-nightly.124. It includes every change in the nightly se
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.88.1-nightly.125...HEAD
+[0.88.1-nightly.125]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...v0.88.1-nightly.125
 [0.87.0]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...v0.87.0
 [0.87.0-nightly.124]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...v0.87.0-nightly.124
 [0.85.0-nightly.123]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...v0.85.0-nightly.123
