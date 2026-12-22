@@ -83,7 +83,8 @@ pub(super) struct End {
     runs: Vec<(String, String)>,
     /// Whose rows the journal holds, and which.
     journal: Vec<(String, String)>,
-    /// Other files, or other bytes of these: directory, name and text.
+    /// Other files, or other bytes of these: directory, name and text. The
+    /// `handoff` and `staging` folders are Setup's to read.
     #[serde(default)]
     files: Vec<(String, String, String)>,
     /// Why a later start stays recovery-only, `unreadable` when it cannot
@@ -141,7 +142,9 @@ impl Ends {
             std::fs::write(root.path("thermal-mutation.journal"), rows).unwrap();
         }
         for (_, name, text) in end.files.iter().filter(|(at, ..)| at == "owner") {
-            std::fs::write(root.path(name), text).unwrap();
+            let path = root.path(name);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
         }
     }
 }

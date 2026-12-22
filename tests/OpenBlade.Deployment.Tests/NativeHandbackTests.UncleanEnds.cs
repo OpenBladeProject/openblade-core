@@ -11,7 +11,7 @@ namespace OpenBlade.Deployment.Tests;
 // sealed_launches_tests.rs its launches.
 public sealed partial class NativeHandbackTests
 {
-    private static JsonElement Ends()
+    internal static JsonElement Ends()
     {
         using var document = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "native-unclean-ends-v1.json")));
         return document.RootElement.Clone();
@@ -21,7 +21,7 @@ public sealed partial class NativeHandbackTests
         .Where(end => end.GetProperty("exits").GetArrayLength() != 0).Select(end => end.GetProperty("name").GetString()!)];
 
     // A generation whose Service processes ended as `End` says.
-    private sealed class Ended : IDisposable
+    internal sealed class Ended : IDisposable
     {
         internal required WindowsNativeEpochFiles Epochs { get; init; }
         internal required WindowsNativeEpochFiles Managed { get; init; }
@@ -46,7 +46,7 @@ public sealed partial class NativeHandbackTests
         public void Dispose() { Transfer.Dispose(); Packages.Dispose(); Managed.Dispose(); Epochs.Dispose(); }
     }
 
-    private static async Task<Ended> Generation(string name)
+    internal static async Task<Ended> Generation(string name)
     {
         var vectors = Ends();
         var end = vectors.GetProperty("cases").EnumerateArray().Single(e => e.GetProperty("name").GetString() == name);
@@ -91,7 +91,18 @@ public sealed partial class NativeHandbackTests
         if (end.TryGetProperty("files", out var files))
         {
             foreach (var file in files.EnumerateArray())
-            { File.WriteAllText(Path.Combine(file[0].GetString() == "owner" ? owner : attempts, file[1].GetString()!), file[2].GetString()!); }
+            {
+                string path = Path.Combine(file[0].GetString() switch
+                {
+                    "owner" => owner,
+                    "attempts" => attempts,
+                    "handoff" => managed.Root,
+                    "staging" => epochs.Staging!,
+                    var other => throw new InvalidDataException(other),
+                }, file[1].GetString()!);
+                Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+                File.WriteAllText(path, file[2].GetString()!);
+            }
         }
         return new Ended { Epochs = epochs, Managed = managed, Packages = packages, Storage = storage, Run = run, Transfer = transfer, Record = record, End = end };
     }
