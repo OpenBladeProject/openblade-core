@@ -153,7 +153,10 @@ Nothing calls `discover` yet. The stage that does follows these rules:
   and `0F/82` on RZ09-0529. They publish capabilities, not the choice. The second
   discovery that managed runs after a failed one belongs to that step too.
 
-Scripted sources test every case. No device was opened for this work, and it
+Scripted sources test every case, and `functional_tests/managed_replay.rs`
+replays the managed discovery
+[command traces](windows-backend-replay.md#model-command-traces) for all 23
+models. No device was opened for this work, and it
 claims no physical validation on any model.
 
 ## Source of the values

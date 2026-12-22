@@ -1,3 +1,5 @@
+mod managed_replay;
+
 use super::{functional::*, *};
 use crate::discovery::{
     DiscoverySource, HostObservation, Interface, Platform, RegistrySource, RegistryText, ScanState,
