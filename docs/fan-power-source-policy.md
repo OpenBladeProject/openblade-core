@@ -84,7 +84,7 @@ limited external power.
 
 Shared vendor policy is evidence only after OpenBlade's exact model has admitted
 the underlying fan command. The table below details the seven original profiles;
-all 22 profiles' current preset and range coverage is in the
+every profile's current preset and range coverage is in the
 [complete fan review](source-reviewed-thermal-967.md).
 
 | Exact Windows product | USB identity | Synapse product | USB-C / limited external | Battery | Basis and exception |

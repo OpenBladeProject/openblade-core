@@ -1,7 +1,7 @@
 # Source-reviewed performance and fan coverage
 
 The issue [#967](https://github.com/OpenBladeProject/openblade-core/issues/967)
-review covers all 22 supported profiles. It adds exact-model manual fan controls,
+review covers all supported profiles. It adds exact-model manual fan controls,
 Creator on RZ09-0328 and Maximum Power on RZ09-0530. Source review and physical
 validation remain separate.
 
@@ -18,14 +18,21 @@ on the listed AC presets.
 | Models | AC preset and RPM range |
 | --- | --- |
 | RZ09-0287, RZ09-0314 | Balanced 3700–5200 |
-| RZ09-0301, RZ09-0313, RZ09-0330 | Balanced 3700–5300 |
+| RZ09-0301, RZ09-0313, RZ09-03135, RZ09-0330, RZ09-0367 | Balanced 3700–5300 |
 | RZ09-0300 | Balanced 3500–5500; Gaming/Creator 3900–5500 |
 | RZ09-0351 | Balanced/Gaming/Creator 3600–5200 |
 | RZ09-0369 | Balanced/Gaming/Creator 4200–5400 |
 | RZ09-0328 | Balanced 4300–5500; Performance/Creator 4900–5500 |
 | RZ09-0370 | Balanced 3300–5400 |
-| RZ09-0406 | Balanced 2300–4300 |
+| RZ09-0406, RZ09-0329, RZ09-0368 | Balanced 2300–4300 |
 | RZ09-0409 | Balanced 3400–5200 |
+| RZ09-0238 | Balanced 4000–5000; Gaming 4500–5000 ([EC limit](source-reviewed-rz09-0238-0233.md)) |
+| RZ09-0270 | Balanced 3700–5300; Gaming 4000–5300 |
+| RZ09-0288 | Balanced 3700–5300; Gaming/Creator 4000–5300 |
+| RZ09-0281 | Balanced/Gaming 2200–5300 |
+| RZ09-0310, RZ09-03102, RZ09-0327 | Balanced/Gaming 2500–5500 |
+| RZ09-0410 | Balanced 4200–5400; Gaming/Creator 4800–5400 |
+| RZ09-0485 | Balanced/Silent 3400–5200 |
 | RZ09-0427 | Balanced 3300–5400; Silent 3000–5400 |
 | RZ09-0421 | Balanced 3400–5200; Silent 2400–5200 |
 | RZ09-0423 | Balanced/Silent 2200–3800 |
@@ -34,13 +41,14 @@ on the listed AC presets.
 | RZ09-0509 | Balanced/Silent 2200–5300; Turbo 2900–5400 |
 | RZ09-0530 | Balanced/Silent/Maximum Power/Custom 2300–5500 |
 | RZ09-0529 | Balanced 2000–5200; Silent 2000–4600; Turbo/Maximum Power 2000–5400; Custom 2000–5300 |
+| RZ09-0582 | Balanced 3400–5200; Silent 3400–3800; Turbo/Maximum Power 3300–5400; Custom 4000–5300 |
 
 RZ09-0328 retains the existing
 Performance name for its Gaming wire preset, preserving saved settings. Its
 upstream-reviewed Silent and Custom performance controls retain their scope.
 
-RZ09-0530 and RZ09-0529 additionally admit fixed targets in Battery Balanced,
-using 2300–5500 and 2000–5200 RPM respectively, intersected with fresh metadata. Battery Saver remains
+RZ09-0530, RZ09-0529 and RZ09-0582 additionally admit fixed targets in Battery Balanced,
+using 2300–5500, 2000–5200 and 3400–5200 RPM respectively, intersected with fresh metadata. Battery Saver remains
 Automatic; battery curves remain unavailable. The other table entries require
 confirmed sufficient external power for manual targets.
 
@@ -68,12 +76,16 @@ them, and exposes them in bank 0 at `DC` (minimum), `DE` (default) and `DF`
 | RZ09-0423 / DI780 1.05 | Balanced/Silent 2200–3800 |
 | RZ09-0484 / KI890 1.07 | Balanced/Silent 2200–3800 |
 | RZ09-0330 / CH551 1.01 | Balanced 3700–5300 |
+| RZ09-0238 / EC 1.03 | Selector 0: 3700–5000 or 4000–5000; selector 1: 4200–5000 or 4500–5000, by board |
+| RZ09-0281 / EC 1.02 | Selectors 0 and 1: 2200–5300 or 2200–5400, by board |
 
 OpenBlade keeps its shared 2,000–5,500 RPM bounds on RZ09-0529 and RZ09-0530.
 The two RISC-V images (PI480 and PI4110) store the limits at different table
 offsets from the others; the evidence record lists both layouts. Existing maximums stay
 in the envelope so saved settings remain valid; fresh metadata sets the usable
-maximum. The remaining dynamic-range models have no reviewed EC image and keep
+maximum. On RZ09-0238 and RZ09-0281 the link from
+preset to EC selector is not proven, so OpenBlade uses the range valid for either board.
+The remaining dynamic-range models have no reviewed EC image and keep
 their Synapse bounds. Exported diagnostics record the reported limits as
 `MinimumRpm`, `DefaultRpm` and `MaximumRpm`. A laptop's active table can differ
 from the factory table, and the keyboard controller's path from these registers
@@ -109,7 +121,7 @@ measurement must not be attributed to RZ09-0482 or to OpenBlade curve validation
 RZ09-0484 retains Balanced fixed targets on battery. RZ09-0581 and RZ09-0528
 retain their separately validated controls and bounds. The
 [lighting review](source-reviewed-lighting.md) defines lighting coverage for all
-22 models.
+models.
 
 ## State, power and recovery
 
@@ -137,7 +149,7 @@ profiles, preset changes from manual control still require explicit Automatic
 handback: the current range does not establish a restorable destination range.
 The RZ09-0482/RZ09-0483 curve path confirms and preserves the requested admitted
 preset; its existing Fixed transition rules stay unchanged. Saved fan intent is retained.
-Dynamic-range Custom manual fans are limited to RZ09-0530 and RZ09-0529.
+Dynamic-range Custom manual fans are limited to RZ09-0530, RZ09-0529 and RZ09-0582.
 Custom Maximum Fans remains a separate switch. Ambiguous submissions pause writes;
 recovery observes state without replaying a request.
 
