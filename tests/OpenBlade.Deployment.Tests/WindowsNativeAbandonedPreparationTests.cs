@@ -153,6 +153,7 @@ public sealed class WindowsNativeAbandonedPreparationTests
     [InlineData("handback", 0)]
     [InlineData("owner-row", 0)]
     [InlineData("other-root-record", 1)]
+    [InlineData("another-writer", 1)]
     [InlineData("custody-held", 2)]
     [InlineData("owner-held", 3)]
     public async Task AnythingElseMovesNothing(string evidence, int refusal)
@@ -192,7 +193,7 @@ public sealed class WindowsNativeAbandonedPreparationTests
         }
         var before = Snapshot(files.Root);
         Exception? failure;
-        using (evidence == "custody-held" ? files.AcquireServiceCustody(named) : evidence == "owner-held" ? files.AcquireOwnerWriter() : null)
+        using (evidence == "custody-held" ? files.AcquireServiceCustody(named) : evidence == "owner-held" ? files.AcquireOwnerWriter() : evidence == "another-writer" ? files.AcquireWriter() : null)
         { failure = Record.Exception(() => WindowsNativeAbandonedPreparation.MoveAside(files)); }
 
         Assert.NotNull(failure);
@@ -209,21 +210,23 @@ public sealed class WindowsNativeAbandonedPreparationTests
         if (refusal == 3) { Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.IsType<NativeRecoveryException>(failure).Reason); }
         Assert.Equal(before, Snapshot(files.Root));
         Assert.False(Directory.Exists(files.Abandoned));
-        if (evidence != "other-root-record") { Fenced(files); }
+        if (refusal != 1) { Fenced(files); }
     }
 
-    // A store that ever selected something keeps its own rules, with or without
-    // the index that the frontier is newer than.
+    // A store that ever selected something keeps its own rules. Either record of
+    // the selection is enough, whatever was lost beside it.
     [Theory]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task AStoreWithASelectionIsLeftAlone(bool index)
+    [InlineData("both")]
+    [InlineData("frontier")]
+    [InlineData("index")]
+    public async Task AStoreWithASelectionIsLeftAlone(string left)
     {
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
         using (WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid())) { }
         files.CreateDirectoryOnce(Path.Combine(files.Root, new string('0', 32)));
-        if (!index) { File.Delete(Path.Combine(files.Root, "current.bin")); }
+        if (left == "frontier") { File.Delete(Path.Combine(files.Root, "current.bin")); }
+        if (left == "index") { foreach (string entry in Directory.GetFiles(files.Root, "selection-*.bin")) { File.Delete(entry); } }
         var before = Snapshot(files.Root);
         Assert.Empty(WindowsNativeAbandonedPreparation.MoveAside(files));
         Assert.Equal(before, Snapshot(files.Root));

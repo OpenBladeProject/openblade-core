@@ -234,6 +234,7 @@ public sealed class SetupPayloadLeftoversTests
     [InlineData("backup without a journal", "rollback")]
     [InlineData("failed without a journal", "failed")]
     [InlineData("not a transaction id", "rollback")]
+    [InlineData("more than a transaction id", "rollback")]
     [InlineData("backup beside a new version and staging", "rollback")]
     [InlineData("staging beside a failed version", "installing")]
     [InlineData("torn header", "rollback")]
@@ -246,13 +247,14 @@ public sealed class SetupPayloadLeftoversTests
         WritePayload(tree, "v3");
         string folder = Folder(tree, named, 'a');
         if (evidence is not ("two versions to restore" or "junction")) { WriteVersion(tree.Install, "v2"); }
-        if (evidence is not ("not a transaction id" or "junction")) { WriteVersion(folder, "v1"); }
+        if (evidence is not ("not a transaction id" or "more than a transaction id" or "junction")) { WriteVersion(folder, "v1"); }
         // Proven on its own, and still not touched beside an unproven one.
         WriteVersion(Folder(tree, "installing", 'b'), "v3");
         File.WriteAllText(JournalPath(tree, 'b'), Header('b'));
         switch (evidence)
         {
             case "not a transaction id": WriteVersion(folder = Path.Combine(tree.ProgramFiles, "OpenBlade.rollback.old"), "v1"); break;
+            case "more than a transaction id": WriteVersion(folder = Path.Combine(tree.ProgramFiles, "OpenBlade.rollback.old." + new string('b', 32)), "v1"); break;
             case "backup beside a new version and staging": File.WriteAllText(JournalPath(tree, 'a'), Header('a')); WriteVersion(Folder(tree, "installing", 'a'), "v3"); folder = Folder(tree, "installing", 'a'); break;
             case "staging beside a failed version": File.WriteAllText(JournalPath(tree, 'a'), Header('a')); WriteVersion(Folder(tree, "failed", 'a'), "v3"); folder = Folder(tree, "failed", 'a'); break;
             case "torn header": File.WriteAllText(JournalPath(tree, 'a'), Header('a')[..^1]); break;
@@ -332,6 +334,23 @@ public sealed class SetupPayloadLeftoversTests
         Assert.True(Directory.Exists(Folder(tree, "failed", 'a')));
         Assert.Null(await RunAsync(tree, "v3", new()));
         Assert.Equal(["OpenBlade"], Entries(tree));
+    }
+
+    // Deleting the backup can stop halfway. Once a run commits, what is left
+    // of it is never a version to put back, whatever happens to the new one.
+    [Fact]
+    public async Task ABackupThatACommittedRunBeganToDeleteIsNeverRestored()
+    {
+        using var tree = new Tree();
+        WriteVersion(tree.Install, "v1");
+        Assert.Null(await RunAsync(tree, "v2", new() { DeleteFailure = path => path.Contains(".rollback.", StringComparison.Ordinal) ? new IOException("in use") : null }));
+        Assert.Contains(Entries(tree), entry => entry.StartsWith("OpenBlade.rollback.", StringComparison.Ordinal));
+        Directory.Delete(tree.Install, recursive: true);
+
+        await using var next = await tree.CreatePlatform(new Files()).StagePayloadAsync(CancellationToken.None);
+
+        Assert.False(next.HadExistingInstall);
+        Assert.DoesNotContain(Entries(tree), entry => entry.StartsWith("OpenBlade.rollback.", StringComparison.Ordinal));
     }
 
     [Theory]
