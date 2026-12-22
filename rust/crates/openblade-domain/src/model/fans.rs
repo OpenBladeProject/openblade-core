@@ -33,14 +33,14 @@ pub enum Ranges {
 }
 
 /// Manual fans on battery. Every other source rule is the same for all models:
-/// full external power takes Fixed and a curve.
+/// full external power takes Fixed and a curve, and so does an adapter that
+/// could not be classified.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum OnBattery {
     AutomaticOnly,
     /// A Fixed target from these presets, but no curve.
     Fixed(&'static [Preset]),
-    /// Fixed and a curve from these presets. Automatic from any other preset
-    /// than the two battery ones selects Balanced.
+    /// Fixed and a curve from these presets.
     FixedAndCurve(&'static [Preset]),
 }
 
@@ -91,10 +91,9 @@ impl Fans {
         (range.minimum <= range.maximum).then_some(range)
     }
 
-    /// Whether a preset takes a manual fan mode on a source. A curve needs more
-    /// than a Fixed target on battery.
-    #[must_use]
-    pub fn manual(&self, preset: Preset, source: PowerSource, curve: bool) -> bool {
+    /// The preset and source part of `ModelContract::admits_manual_fans`, which
+    /// also asks about maximum fans.
+    pub(super) fn manual(&self, preset: Preset, source: PowerSource, curve: bool) -> bool {
         if self.range(preset).is_none() {
             return false;
         }
@@ -103,6 +102,7 @@ impl Fans {
             (PowerSource::PluggedIn, _) => {
                 !(matches!(self.ranges, Ranges::Metadata(_)) && preset == BatteryBalanced)
             }
+            (PowerSource::UnclassifiedExternal, _) => !preset.is_battery(),
             (PowerSource::UsbC, _) => self.on_limited_power,
             (PowerSource::Battery, OnBattery::AutomaticOnly) => false,
             (PowerSource::Battery, OnBattery::Fixed(presets)) => {
