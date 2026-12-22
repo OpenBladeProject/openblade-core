@@ -31,7 +31,7 @@ public static class IpcJsonValidation
                 {
                     return;
                 }
-                if (!names.Add(reader.GetString()!))
+                if (!names.Add(ReadMemberName(ref reader)))
                 {
                     throw new JsonException("IPC message contains a duplicate member.");
                 }
@@ -49,6 +49,21 @@ public static class IpcJsonValidation
                 }
                 ValidateValue(ref reader);
             }
+        }
+    }
+
+    // The reader accepts a name it cannot decode, such as an unpaired surrogate escape
+    // or invalid UTF-8, and reports it only here, as InvalidOperationException. Callers
+    // refuse JsonException as a malformed message; anything else ends their server loop.
+    private static string ReadMemberName(ref Utf8JsonReader reader)
+    {
+        try
+        {
+            return reader.GetString()!;
+        }
+        catch (InvalidOperationException exception)
+        {
+            throw new JsonException("IPC message contains an invalid member name.", exception);
         }
     }
 }
