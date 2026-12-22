@@ -136,9 +136,10 @@ const fn direction(direction: Direction) -> wire::Direction {
 struct Effects<'a, R, I> {
     relay: &'a R,
     input: &'a mut I,
-    /// The display usage this run sent and has not released. Its repeats and
-    /// its release go to the Agent whatever the status says now, as the
-    /// hook's do.
+    /// The display usage this run sent and has not released. Its release
+    /// goes to the Agent whatever the status says now, as the hook's does.
+    /// Its refreshes are sent too, and the Agent denies one once its status
+    /// stops offering the usage.
     holding: &'a mut Option<Direction>,
     /// The press this edge routed to the panel, whose first step starts the
     /// route's repeats afresh.

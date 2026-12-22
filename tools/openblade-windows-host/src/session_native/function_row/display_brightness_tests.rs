@@ -399,3 +399,53 @@ fn a_relayed_step_runs_the_route_as_the_hooks_executor() {
     );
     assert_eq!(tray.posts(), [30]);
 }
+
+/// The relay's port runs `relay_step`: the wire's direction reaches the
+/// route unchanged, and only a flagged step starts a press afresh.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn a_relay_step_keeps_its_direction_and_press_flag() {
+    use crate::session_native::keyboard_driver::relay::wire::{Direction as Wire, Panel};
+    events();
+    let script = Script::new([
+        StepOutcome::Changed(40),
+        StepOutcome::Changed(60),
+        StepOutcome::Refused,
+        StepOutcome::Changed(70),
+    ]);
+    let tray = Arc::new(Tray::default());
+    let osd = Osd::best_effort(Ok(Box::new(Arc::clone(&tray))), record);
+    let display = DisplayBrightness::new(script.clone(), Arc::new(osd));
+    let effects = Mutex::new(display.effects(Arc::new(AtomicBool::new(false)), record));
+    assert_eq!(
+        relay_step(&effects, Wire::Decrease, true),
+        Panel::Changed(40)
+    );
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, true),
+        Panel::Changed(60)
+    );
+    // A refusal halts this press: its repeat is not run, its next press is.
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, false),
+        Panel::NotApplied
+    );
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, false),
+        Panel::NotApplied
+    );
+    assert_eq!(
+        relay_step(&effects, Wire::Increase, true),
+        Panel::Changed(70)
+    );
+    assert_eq!(
+        script.steps(),
+        [
+            (Decrease, false),
+            (Increase, false),
+            (Increase, false),
+            (Increase, false)
+        ]
+    );
+    assert_eq!(tray.posts(), [40, 60, 70]);
+}

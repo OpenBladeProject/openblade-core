@@ -8,10 +8,13 @@
 //!   panel step before it submits anything (the brightness write reads the
 //!   same flag).
 //! - At most one exchange runs after the stop: the one in flight (a Service
-//!   request or a panel step), or else the settle's owed release. A later send answers `NotSent` unsent, so
-//!   the debt stays owed and is reported. One exchange under stop takes at
-//!   most the connect budget and, once written, the stop grace, which
-//!   `FINISH` covers.
+//!   request or a panel step), or else the settle's owed release. A later
+//!   send answers `NotSent` unsent, so the debt stays owed and is reported.
+//!   A Service exchange under stop takes at most the connect budget and,
+//!   once written, the stop grace, which `FINISH` covers. A panel step still
+//!   waiting for the display operation gate ends at once; one already in its
+//!   write runs out the brightness worker's limits, which can outlast
+//!   `FINISH`.
 //! - A thread that outlives `FINISH` is retired: no exchange starts after
 //!   it, so no late release follows the next helper. One already running
 //!   when the handle gives up still ends within its own budgets.

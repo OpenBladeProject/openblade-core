@@ -80,6 +80,11 @@ impl BrightnessQueryTarget {
 }
 
 const CALL_LIMIT: Duration = Duration::from_secs(2);
+/// The longest one read waits for its reply.
+pub const READ_LIMIT: Duration = CALL_LIMIT;
+/// The longest one write waits for its reply: its admission, completion and
+/// readback phases, with delivery overhead (`worker`).
+pub const WRITE_LIMIT: Duration = worker::WRITE_REPLY_LIMIT;
 const MAX_ROWS: usize = 64;
 const MAX_LEVEL_ENTRIES: usize = 256;
 

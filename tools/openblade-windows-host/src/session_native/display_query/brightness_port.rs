@@ -18,9 +18,23 @@ use std::{
 
 /// How long a withdrawal waits for a running step before the drain: one
 /// admitted write's three two-second WMI calls and its reply read, with room
-/// for the gate. A step still running after it meets a draining owner, which
-/// makes it `Uncertain` through the checkpoint like any other lost worker.
+/// for the gate. It bounds that wait only: the hook's step waits for the gate
+/// as managed's does, and a relayed one up to `RELAYED_GATE_WAIT`. A step
+/// still running after it meets a draining owner, which makes it `Uncertain`
+/// through the checkpoint like any other lost worker.
 pub(in crate::session_native) const STEP_LIMIT: Duration = Duration::from_secs(8);
+
+/// How long a step the Razer-driver worker relays waits for the display
+/// operation gate; past it, or on the relay's cancel, it submits nothing.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(in crate::session_native) const RELAYED_GATE_WAIT: Duration = Duration::from_secs(4);
+
+/// The longest a relayed step runs: the gate wait, then its one write and its
+/// reply read, each within the brightness worker's own reply limit.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(in crate::session_native) const RELAYED_STEP_LIMIT: Duration = RELAYED_GATE_WAIT
+    .saturating_add(openblade_platform_windows::brightness::WRITE_LIMIT)
+    .saturating_add(openblade_platform_windows::brightness::READ_LIMIT);
 
 /// Shared by the installed monitor between the two roles. Tests publish
 /// another route type to check the endpoint's publication order.
@@ -180,7 +194,8 @@ impl BrightnessPort {
         self.publish(Route { writer, brightness })
     }
 
-    /// Blocking: one step through the published route.
+    /// Blocking: one step through the published route, waiting for the
+    /// display operation gate as managed's does.
     ///
     /// A step that copied the route just before the endpoint withdrew it
     /// still runs, and the withdrawal waits for it before the drain. The
@@ -193,13 +208,35 @@ impl BrightnessPort {
         direction: Direction,
         canceled: &AtomicBool,
     ) -> StepOutcome {
+        self.run(direction, canceled, None)
+    }
+
+    /// Blocking: `step` for the Razer-driver worker's relay, within
+    /// `RELAYED_STEP_LIMIT`: it waits at most `RELAYED_GATE_WAIT` for the
+    /// gate, and a cancel ends that wait. Past either it is `Refused` with
+    /// nothing submitted, on this thread, so nothing follows its answer.
+    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    pub(in crate::session_native) fn relayed_step(
+        &self,
+        direction: Direction,
+        canceled: &AtomicBool,
+    ) -> StepOutcome {
+        self.run(direction, canceled, Some(RELAYED_GATE_WAIT))
+    }
+
+    fn run(
+        &self,
+        direction: Direction,
+        canceled: &AtomicBool,
+        gate_wait: Option<Duration>,
+    ) -> StepOutcome {
         let Some((route, _running)) = self.enter() else {
             return StepOutcome::Unavailable;
         };
         classify(
             route
                 .writer
-                .step_brightness(&route.brightness, direction, canceled),
+                .step_brightness(&route.brightness, direction, canceled, gate_wait),
         )
     }
 }

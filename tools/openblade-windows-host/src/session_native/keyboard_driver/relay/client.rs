@@ -41,13 +41,16 @@ pub(crate) const LEASE: Duration = Duration::from_secs(1);
 pub(crate) const HELLO_WAIT: Duration = Duration::from_secs(5);
 /// How long a written request waits for its reply: the Agent's connect and
 /// reply budgets for one Service request (two and thirteen seconds), and a
-/// second more. A panel step takes at most the brightness route's step
-/// limit (`display_query`'s `STEP_LIMIT`, eight seconds), within it.
+/// second more. A panel step ends within it: it waits at most four seconds
+/// for the display operation gate, then runs one write and its reply read
+/// within the brightness worker's own limits (`RELAYED_STEP_LIMIT`, about
+/// twelve seconds), and past the gate wait it submits nothing.
 pub(crate) const REPLY_WAIT: Duration = Duration::from_secs(16);
 // A relayed panel step ends before the worker gives up on its reply.
 #[cfg(openblade_function_row_brightness)]
-const _: () =
-    assert!(crate::session_native::display_query::STEP_LIMIT.as_millis() < REPLY_WAIT.as_millis());
+const _: () = assert!(
+    crate::session_native::display_query::RELAYED_STEP_LIMIT.as_millis() < REPLY_WAIT.as_millis()
+);
 
 /// Why the connection ended.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

@@ -36,6 +36,36 @@ impl Stepper for BrightnessPort {
     }
 }
 
+/// The route the Razer-driver worker's relay steps through: the same port,
+/// with the relayed step's bounded wait for the display operation gate
+/// (`BrightnessPort::relayed_step`).
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(crate) struct Relayed(pub(crate) Arc<BrightnessPort>);
+
+/// One relayed panel step on the relay's own effects, as its port runs it
+/// off the runtime: the wire's direction and press flag, and the answer
+/// the worker gets (`keyboard_driver::relay::endpoint::panel`).
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+pub(crate) fn relay_step(
+    effects: &std::sync::Mutex<KeyEffects>,
+    direction: crate::session_native::keyboard_driver::relay::wire::Direction,
+    press: bool,
+) -> crate::session_native::keyboard_driver::relay::wire::Panel {
+    use crate::session_native::keyboard_driver::relay::endpoint;
+    let outcome = effects
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .relayed(endpoint::direction(direction), press);
+    endpoint::panel(outcome)
+}
+
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+impl Stepper for Relayed {
+    fn step(&self, direction: Direction, canceled: &AtomicBool) -> StepOutcome {
+        self.0.relayed_step(direction, canceled)
+    }
+}
+
 /// One registered Tray message.
 pub(crate) trait Broadcast: Send + Sync {
     /// Post `value` as `wParam`; the error is the Win32 error code.

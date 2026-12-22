@@ -183,6 +183,36 @@ pub(super) fn turn(gate: &Gate) -> io::Result<MutexGuard<'_, ()>> {
         .map_err(|_| io::Error::other("display operation gate failed"))
 }
 
+/// How often a bounded wait for the gate tries it again.
+#[cfg(openblade_function_row_brightness)]
+const GATE_POLL: std::time::Duration = std::time::Duration::from_millis(10);
+
+/// `turn` within `wait`, on this thread: the gate, or `None` once the wait
+/// runs out or `canceled` is set first, with nothing taken.
+#[cfg(openblade_function_row_brightness)]
+fn turn_within<'a>(
+    gate: &'a Gate,
+    wait: std::time::Duration,
+    canceled: &std::sync::atomic::AtomicBool,
+) -> io::Result<Option<MutexGuard<'a, ()>>> {
+    let deadline = std::time::Instant::now() + wait;
+    loop {
+        match gate.try_lock() {
+            Ok(turn) => return Ok(Some(turn)),
+            Err(std::sync::TryLockError::Poisoned(_)) => {
+                return Err(io::Error::other("display operation gate failed"));
+            }
+            Err(std::sync::TryLockError::WouldBlock) => {}
+        }
+        if canceled.load(std::sync::atomic::Ordering::Acquire)
+            || std::time::Instant::now() >= deadline
+        {
+            return Ok(None);
+        }
+        std::thread::sleep(GATE_POLL);
+    }
+}
+
 /// One manual operation's hold on the display operation gate. A mutation is
 /// a pending manual operation from `preempt`, before the gate, until the turn
 /// ends; ending it, still under the gate, clears what a mutation refused
@@ -252,6 +282,11 @@ pub(super) fn operation_turn<'a, F: CheckpointFile + 'a>(
 /// operation gate, so it never overlaps a query, a write or a transition. It
 /// takes the gate as a query does: managed's Fn step bypasses the
 /// coordinator, so it preempts no transition and waits for a running one.
+///
+/// The Windows hook's step waits for the gate as managed's does
+/// (`gate_wait` `None`). A relayed step waits at most `gate_wait` and ends
+/// that wait on `canceled`; past either it is `Blocked` with nothing
+/// recorded or submitted, and it takes no turn later.
 #[cfg(openblade_function_row_brightness)]
 pub(super) fn step<F: CheckpointFile>(
     recovery: &Mutex<Recovery<F>>,
@@ -260,9 +295,29 @@ pub(super) fn step<F: CheckpointFile>(
     brightness: &SharedBrightness,
     direction: openblade_platform_windows::function_row_hook::executor::Direction,
     canceled: &std::sync::atomic::AtomicBool,
+    gate_wait: Option<std::time::Duration>,
 ) -> io::Result<(super::brightness_write::WriteOutcome, Option<u8>)> {
-    let _turn = operation_turn(recovery, gate, false)?;
-    super::brightness_write::step_brightness(host, brightness, recovery, direction, canceled)
+    use super::brightness_write::{BUSY, CANCELED, WriteOutcome, step_brightness};
+    let Some(wait) = gate_wait else {
+        let _turn = operation_turn(recovery, gate, false)?;
+        return step_brightness(host, brightness, recovery, direction, canceled);
+    };
+    if let Some(_turn) = turn_within(gate, wait, canceled)? {
+        return step_brightness(host, brightness, recovery, direction, canceled);
+    }
+    let error = if canceled.load(std::sync::atomic::Ordering::Acquire) {
+        CANCELED
+    } else {
+        BUSY
+    };
+    Ok((
+        WriteOutcome {
+            status: super::recovery::Status::Blocked,
+            error: Some(error),
+            state: Snapshot::unavailable(error),
+        },
+        None,
+    ))
 }
 
 /// Production state shared by queries and writes on this Display endpoint.
@@ -371,6 +426,7 @@ impl Writer {
         brightness: &SharedBrightness,
         direction: openblade_platform_windows::function_row_hook::executor::Direction,
         canceled: &std::sync::atomic::AtomicBool,
+        gate_wait: Option<std::time::Duration>,
     ) -> io::Result<(super::brightness_write::WriteOutcome, Option<u8>)> {
         step(
             &self.recovery,
@@ -379,6 +435,7 @@ impl Writer {
             brightness,
             direction,
             canceled,
+            gate_wait,
         )
     }
 

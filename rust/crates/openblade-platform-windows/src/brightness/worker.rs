@@ -12,7 +12,7 @@ const STARTED: u8 = 2;
 const CANCELLATION_POLL: Duration = Duration::from_millis(20);
 // Allow delivery overhead between native phase budgets. This does not extend
 // the worker's admission, completion, or readback budget.
-const WRITE_REPLY_LIMIT: Duration = CALL_LIMIT
+pub(super) const WRITE_REPLY_LIMIT: Duration = CALL_LIMIT
     .saturating_mul(3)
     .saturating_add(Duration::from_millis(100));
 

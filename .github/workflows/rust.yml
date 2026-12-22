@@ -727,6 +727,10 @@ jobs:
           # journal and transfer tests. Nothing opens a device, driver or
           # product pipe, or starts a helper.
           $functionRowDriver = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-snap-tap-driver-v1')
+          # Beside the brightness write too: the relayed panel step runs the
+          # hook's brightness route over a scripted stepper, and the relay's
+          # status offers it. Nothing opens WMI or posts the OSD.
+          $functionRowDriverBrightness = @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-snap-tap-driver-v1,agent-display-brightness-write-v1')
           # The THX audio endpoint, reads, explicit writes and automatic
           # application profiles: the Audio.v2 codec, dispatcher and server,
           # admission over a scripted host, the driver API binding, the helper
@@ -1054,6 +1058,8 @@ jobs:
               ($functionRowDriver + 'session_native::keyboard_driver'),
               ($functionRowDriver + 'session_native::function_row'),
               ($functionRowDriver + 'session_native::snap_tap'),
+              ($functionRowDriverBrightness + 'session_native::keyboard_driver'),
+              ($functionRowDriverBrightness + 'session_native::function_row'),
               # The THX audio endpoint's own tests, and the shared pieces it
               # rides on: the driver API trust it binds packages with, both
               # package readers and the feature lifetime.

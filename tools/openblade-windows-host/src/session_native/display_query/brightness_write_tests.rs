@@ -1397,12 +1397,100 @@ mod step {
                     &rig.owner,
                     Increase,
                     &AtomicBool::new(false),
+                    None,
                 )
                 .unwrap()
             });
             std::thread::sleep(std::time::Duration::from_millis(50));
             assert!(!stepping.is_finished(), "the step did not wait");
             assert_eq!(rig.file.writes.load(Ordering::SeqCst), 0);
+            drop(turn);
+            let (outcome, changed) = stepping.join().unwrap();
+            assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+        });
+    }
+
+    /// A relayed step waits for the gate only within its bound: past it, or
+    /// on a cancel, it is refused with nothing recorded or submitted, and it
+    /// takes no turn once the gate frees. Within it, it steps.
+    #[test]
+    fn a_relayed_step_waits_for_the_gate_only_within_its_bound() {
+        use crate::session_native::display_query::{
+            brightness_write::{BUSY, CANCELED},
+            write::{Gate, operation_turn, step},
+        };
+        use std::time::{Duration, Instant};
+        let wait = Duration::from_millis(100);
+        let held = |wait: Duration, canceled: &AtomicBool, cancel_after: Option<Duration>| {
+            let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
+            let gate = Gate::default();
+            let turn = operation_turn(&rig.recovery, &gate, true).unwrap();
+            let began = Instant::now();
+            let (outcome, changed) = std::thread::scope(|scope| {
+                if let Some(after) = cancel_after {
+                    scope.spawn(move || {
+                        std::thread::sleep(after);
+                        canceled.store(true, Ordering::Release);
+                    });
+                }
+                step(
+                    &rig.recovery,
+                    &gate,
+                    &mut Host::admitted(1),
+                    &rig.owner,
+                    Increase,
+                    canceled,
+                    Some(wait),
+                )
+                .unwrap()
+            });
+            let took = began.elapsed();
+            drop(turn);
+            // Nothing was recorded or submitted, and nothing follows.
+            std::thread::sleep(Duration::from_millis(50));
+            assert_eq!(rig.file.writes.load(Ordering::SeqCst), 0);
+            assert_eq!(rig.wmi.setters.load(Ordering::SeqCst), 0);
+            assert_eq!(rig.wmi.submitted.load(Ordering::SeqCst), 0);
+            assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
+            (outcome, changed, took)
+        };
+        let (outcome, changed, took) = held(wait, &AtomicBool::new(false), None);
+        assert_eq!(
+            (outcome.status, outcome.error, changed),
+            (Status::Blocked, Some(BUSY), None)
+        );
+        assert!(took >= wait && took < Duration::from_secs(2), "{took:?}");
+        // A cancel ends the wait long before its bound.
+        let (outcome, changed, took) = held(
+            Duration::from_secs(5),
+            &AtomicBool::new(false),
+            Some(Duration::from_millis(20)),
+        );
+        assert_eq!(
+            (outcome.status, outcome.error, changed),
+            (Status::Blocked, Some(CANCELED), None)
+        );
+        assert!(took < Duration::from_secs(4), "{took:?}");
+
+        // The gate frees within the bound: the step runs.
+        let rig = Rig::new(25, Mode::Apply, Memory::legacy(1));
+        let gate = Gate::default();
+        let turn = operation_turn(&rig.recovery, &gate, true).unwrap();
+        std::thread::scope(|scope| {
+            let stepping = scope.spawn(|| {
+                step(
+                    &rig.recovery,
+                    &gate,
+                    &mut Host::admitted(1),
+                    &rig.owner,
+                    Increase,
+                    &AtomicBool::new(false),
+                    Some(Duration::from_secs(5)),
+                )
+                .unwrap()
+            });
+            std::thread::sleep(Duration::from_millis(30));
+            assert!(!stepping.is_finished(), "the step did not wait");
             drop(turn);
             let (outcome, changed) = stepping.join().unwrap();
             assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));

@@ -19,8 +19,10 @@
 //! - **Peers.** Each side checks the other's process before any request
 //!   (`peer`).
 //! - **Messages.** A closed typed set (`wire`): the two Service operations
-//!   managed's executor sends, their outcomes, and the Agent's status. There
-//!   is no raw command and no other Service request.
+//!   managed's executor sends and their outcomes, the panel step its WMI
+//!   fallback takes, which the Agent runs on its own brightness route, and
+//!   its answer, and the Agent's status. There is no raw command and no
+//!   other Service request.
 //! - **Sides.** `endpoint` is the Agent's, with its ambiguity latch and the
 //!   release it owes when a worker is lost, `server` its pipe on the
 //!   relay's own thread and `fence` the bound on that thread after a stop;

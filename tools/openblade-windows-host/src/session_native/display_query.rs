@@ -52,7 +52,7 @@ pub(super) use automation::Automation;
     openblade_function_row_brightness,
     feature = "agent-snap-tap-driver-v1"
 ))]
-pub(super) use brightness_port::STEP_LIMIT;
+pub(super) use brightness_port::RELAYED_STEP_LIMIT;
 #[cfg(openblade_function_row_brightness)]
 pub(super) use brightness_port::{BrightnessPort, StepOutcome};
 #[cfg(feature = "agent-display-brightness-write-v1")]

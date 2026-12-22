@@ -2513,3 +2513,75 @@ fn the_last_pushed_status_outlives_its_lease_until_a_status_of_none() {
     shared.close(ClientEnd::Closed);
     assert_eq!(shared.latest(), None);
 }
+
+/// The finished port's record: what it stepped and the cancel flag each time.
+type StepRecord = Arc<Mutex<(Vec<(Direction, bool)>, Vec<(bool, bool)>)>>;
+
+#[test]
+fn a_stop_mid_step_cancels_the_route_before_it_submits() {
+    let (handle, fence) = fence::fence();
+    let (started, began) = mpsc::channel();
+    let record: StepRecord = Arc::default();
+    let kept = Arc::clone(&record);
+    let thread = std::thread::spawn(move || {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_time()
+            .build()
+            .unwrap();
+        runtime.block_on(async move {
+            let (mut slow, canceled) = Slow::new(&[], Duration::from_millis(200));
+            slow.started = Some(started);
+            let mut port = fence.port(slow, canceled);
+            assert_eq!(
+                port.step(Direction::Increase, true).await,
+                Panel::Changed(60)
+            );
+            assert_eq!(port.send(RELEASE).await, Outcome::NotSent);
+            let slow = port.into_inner();
+            *kept.lock().unwrap() = (slow.service.stepped.clone(), slow.seen.clone());
+        });
+    });
+    began.recv().unwrap();
+    assert_eq!(handle.stop(Duration::from_secs(5)), Finish::Finished);
+    thread.join().unwrap();
+    // Not canceled as the step began; the stop set the route's cancel flag
+    // before it ended, which a step still waiting for the gate obeys.
+    assert_eq!(
+        *record.lock().unwrap(),
+        (vec![(Direction::Increase, true)], vec![(false, true)])
+    );
+}
+
+#[tokio::test]
+async fn a_release_for_another_device_is_not_the_one_owed() {
+    // The RZ09-0581's press is owed a release. With no status, a release
+    // naming the RZ09-0528 is not that debt: it keeps the usage gate.
+    let mut endpoint = Endpoint::default();
+    let mut service = Service::admitting(&[Outcome::Answered(APPLIED)]);
+    let mut port = Shifting {
+        service: &mut service,
+        shifted: false,
+        then: None,
+    };
+    let (agent, mut worker) = pair();
+    let (served, ()) = tokio::join!(
+        endpoint.serve(
+            agent,
+            NONCE,
+            &mut port,
+            std::future::pending(),
+            super::PERIOD,
+            |_| {}
+        ),
+        async move {
+            let nonce = worker.greeted().await;
+            worker.send(&nonce, 1, Device::Rz09_0581, PRESS).await;
+            worker.reply(1).await;
+            worker.send(&nonce, 2, Device::Rz09_0528, RELEASE).await;
+            assert_eq!(worker.reply(2).await, Outcome::Denied);
+        }
+    );
+    // The RZ09-0581's own release still settles it.
+    assert_eq!(served, (End::Closed, Reset::Released));
+    assert_eq!(service.sent, [PRESS, RELEASE]);
+}

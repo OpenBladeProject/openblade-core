@@ -12,7 +12,9 @@
 //! the lost worker still owes is sent by the endpoint. A panel step runs
 //! through the hook's own brightness route and OSD (`display_brightness`),
 //! on a blocking thread so the relay's stop can still cancel it before it
-//! submits anything; a build without the brightness write answers every
+//! submits anything. It waits for the display operation gate only within
+//! `RELAYED_GATE_WAIT`, so it ends within `RELAYED_STEP_LIMIT`, before the
+//! worker's reply wait. A build without the brightness write answers every
 //! step `NotApplied`, and its status never offers one.
 //!
 //! Dropping the relay stops it and waits up to `fence::FINISH` for its
@@ -21,7 +23,7 @@
 #![allow(unsafe_code)]
 
 #[cfg(openblade_function_row_brightness)]
-use std::sync::{Mutex, PoisonError};
+use std::sync::Mutex;
 use std::{
     io,
     os::windows::io::AsRawHandle,
@@ -66,7 +68,7 @@ use crate::{
 };
 
 #[cfg(openblade_function_row_brightness)]
-use super::display_brightness::{DisplayBrightness, KeyEffects, Osd};
+use super::display_brightness::{DisplayBrightness, KeyEffects, Osd, Relayed, relay_step};
 
 /// The driver role's start of a relay per helper it launches with the
 /// function row. With the brightness write, `brightness` is the Display
@@ -79,7 +81,10 @@ pub(crate) fn starter(
     >,
 ) -> RelayStart {
     #[cfg(openblade_function_row_brightness)]
-    let route = DisplayBrightness::new(brightness, Arc::new(Osd::current_user(record)));
+    let route = DisplayBrightness::new(
+        Arc::new(Relayed(brightness)),
+        Arc::new(Osd::current_user(record)),
+    );
     Arc::new(move |supervisor| {
         match start(
             &origin,
@@ -321,22 +326,16 @@ impl Port for AgentPort<'_> {
         }
     }
 
-    /// The route blocks for up to its step limit, so it runs off this
-    /// runtime, which keeps serving the stop that cancels a step not yet
-    /// submitted.
+    /// The route blocks for up to `RELAYED_STEP_LIMIT`, so it runs off this
+    /// runtime, which keeps serving the stop that cancels a step still
+    /// waiting for the display operation gate.
     #[cfg(openblade_function_row_brightness)]
     async fn step(&mut self, direction: Direction, press: bool) -> Panel {
         let effects = Arc::clone(&self.panel);
-        let direction = endpoint::direction(direction);
-        tokio::task::spawn_blocking(move || {
-            effects
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .relayed(direction, press)
-        })
-        .await
-        // A step that panicked is the route's to resolve; none is replayed.
-        .map_or(Panel::NotApplied, endpoint::panel)
+        tokio::task::spawn_blocking(move || relay_step(&effects, direction, press))
+            .await
+            // A step that panicked is the route's to resolve; none is replayed.
+            .unwrap_or(Panel::NotApplied)
     }
 
     #[cfg(not(openblade_function_row_brightness))]
