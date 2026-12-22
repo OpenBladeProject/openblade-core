@@ -545,6 +545,7 @@ jobs:
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }}
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --all-targets -- -D warnings
           cargo build --locked --manifest-path $manifest --target ${{ matrix.target }}
+          cargo build --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-rust-session-agent --features session-test-support
           $env:OPENBLADE_RUST_DEV_HOST_EXE = (Resolve-Path '../tools/openblade-windows-host/target/${{ matrix.target }}/debug/openblade-windows-host.exe').Path
           dotnet restore ../src/OpenBlade.Tray/OpenBlade.Tray.csproj
           dotnet test ../tests/OpenBlade.Tray.Tests/OpenBlade.Tray.Tests.csproj --filter FullyQualifiedName~RustReadOnlyHostTests
