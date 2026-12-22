@@ -6,11 +6,12 @@
 //! display brightness key and Fn+R therefore reach the panel only through the
 //! endpoint's one writer, write gate and recovery checkpoint, and only while
 //! this Agent owns the Display pipe, which a managed Agent then cannot hold.
-use super::{observation::SharedBrightness, recovery::Status, write::Writer};
+#[cfg(openblade_function_row_refresh)]
+use super::refresh_cycle::CycleOutcome;
+use super::{observation::SharedBrightness, write::Writer};
 #[cfg(openblade_function_row_brightness)]
 use openblade_platform_windows::function_row_hook::executor::Direction;
 use std::{
-    io,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
@@ -18,7 +19,8 @@ use std::{
 /// How long a withdrawal waits for a running step before the drain: one
 /// admitted write's three two-second WMI calls and its reply read, with room
 /// for the gate; a refresh-rate change makes one CCD submission and its
-/// readback. It bounds that wait only: the hook's step waits for the gate as
+/// readback. A step may first read the display to resolve an earlier one; if
+/// its cancel comes during that read it submits nothing. It bounds that wait only: the hook's step waits for the gate as
 /// managed's does, and a relayed one up to `RELAYED_GATE_WAIT`. A step
 /// still running after it meets a draining owner, which makes it `Uncertain`
 /// through the checkpoint like any other lost worker.
@@ -32,13 +34,15 @@ pub(in crate::session_native) const STEP_LIMIT: Duration = Duration::from_secs(8
 ))]
 pub(in crate::session_native) const RELAYED_GATE_WAIT: Duration = Duration::from_secs(4);
 
-/// The longest a relayed step runs: the gate wait, then its one write and its
-/// reply read, each within the brightness worker's own reply limit.
+/// The longest a relayed step runs: the gate wait, then the read that resolves
+/// an earlier unconfirmed step, its one write and its reply read, each within
+/// the brightness worker's own reply limit.
 #[cfg(all(
     openblade_function_row_brightness,
     feature = "agent-snap-tap-driver-v1"
 ))]
 pub(in crate::session_native) const RELAYED_STEP_LIMIT: Duration = RELAYED_GATE_WAIT
+    .saturating_add(openblade_platform_windows::brightness::READ_LIMIT)
     .saturating_add(openblade_platform_windows::brightness::WRITE_LIMIT)
     .saturating_add(openblade_platform_windows::brightness::READ_LIMIT);
 
@@ -83,14 +87,13 @@ pub(in crate::session_native) struct Route {
     brightness: SharedBrightness,
 }
 
-/// What one function-row step did. `L` is what its readback shows: the
-/// brightness level, or nothing for a refresh rate.
+/// What one display brightness step did.
+#[cfg(openblade_function_row_brightness)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::session_native) enum StepOutcome<L = u8> {
-    /// The step changed the panel, and its readback confirms this.
-    Changed(L),
-    /// Nothing was submitted: the panel is already at the end of its range,
-    /// or has no other fixed refresh rate.
+pub(in crate::session_native) enum StepOutcome {
+    /// The step changed the panel, and its readback confirms this level.
+    Changed(u8),
+    /// Nothing was submitted: the panel is already at the end of its range.
     Unchanged,
     /// Refused or failed before any submission.
     Refused,
@@ -258,21 +261,36 @@ impl DisplayPort {
     /// cancel that arrives before the submission leaves the panel as it is;
     /// a submitted change always runs to its readback.
     #[cfg(openblade_function_row_refresh)]
-    pub(in crate::session_native) fn cycle_refresh(
-        &self,
-        canceled: &AtomicBool,
-    ) -> StepOutcome<()> {
+    pub(in crate::session_native) fn cycle_refresh(&self, canceled: &AtomicBool) -> CycleOutcome {
         let Some((route, _running)) = self.enter() else {
-            return StepOutcome::Unavailable;
+            return CycleOutcome::Unavailable;
         };
-        classify(route.writer.cycle_refresh_rate(&route.brightness, canceled))
+        // As in `classify`, a fatal error may follow a submission.
+        route
+            .writer
+            .cycle_refresh_rate(&route.brightness, canceled)
+            .unwrap_or(CycleOutcome::Uncertain)
+    }
+
+    /// Blocking: one read, with no press, that resolves what an `Uncertain`
+    /// cycle left in doubt. What it cannot resolve waits for the next press or
+    /// an explicit read.
+    #[cfg(openblade_function_row_refresh)]
+    pub(in crate::session_native) fn settle_refresh(&self, canceled: &AtomicBool) {
+        if let Some((route, _running)) = self.enter() {
+            let _ = route
+                .writer
+                .settle_refresh_rate(&route.brightness, canceled);
+        }
     }
 }
 
 /// The step's outcome from the recorded operation. A fatal error may follow
 /// a submission, so it is uncertain; that includes a poisoned recovery or
 /// gate lock, which fails the operation after any admission it had.
-fn classify<L>(result: io::Result<(Status, Option<L>)>) -> StepOutcome<L> {
+#[cfg(openblade_function_row_brightness)]
+fn classify(result: std::io::Result<(super::recovery::Status, Option<u8>)>) -> StepOutcome {
+    use super::recovery::Status;
     match result {
         Ok((_, Some(shown))) => StepOutcome::Changed(shown),
         Ok((status, None)) => match status {
@@ -288,9 +306,11 @@ fn classify<L>(result: io::Result<(Status, Option<L>)>) -> StepOutcome<L> {
 mod tests {
     use super::*;
 
+    #[cfg(openblade_function_row_brightness)]
     #[test]
     fn only_a_confirmed_change_carries_a_level() {
-        let without_level = |status| classify::<u8>(Ok((status, None)));
+        use crate::session_native::display_query::recovery::Status;
+        let without_level = |status| classify(Ok((status, None)));
         assert_eq!(
             classify(Ok((Status::Succeeded, Some(40)))),
             StepOutcome::Changed(40)
@@ -301,7 +321,7 @@ mod tests {
         }
         assert_eq!(without_level(Status::Indeterminate), StepOutcome::Uncertain);
         assert_eq!(
-            classify::<u8>(Err(io::Error::other("worker lost"))),
+            classify(Err(std::io::Error::other("worker lost"))),
             StepOutcome::Uncertain
         );
     }
@@ -365,6 +385,6 @@ mod tests {
             StepOutcome::Unavailable
         );
         #[cfg(openblade_function_row_refresh)]
-        assert_eq!(port.cycle_refresh(&canceled), StepOutcome::Unavailable);
+        assert_eq!(port.cycle_refresh(&canceled), CycleOutcome::Unavailable);
     }
 }

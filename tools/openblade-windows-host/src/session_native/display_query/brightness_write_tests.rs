@@ -937,7 +937,7 @@ mod step {
     }
 
     #[test]
-    fn a_crash_mid_step_restarts_paused_with_brightness_unresolved() {
+    fn a_crash_mid_step_restarts_paused_until_the_next_key() {
         let file = Memory::with(&owned_record(false));
         let mut recovery = Recovery::load(file.clone());
         assert!(recovery.begin_step(Fields::BRIGHTNESS, Some(1)));
@@ -952,9 +952,14 @@ mod step {
         let restarted = Rig::new(25, Mode::Apply, file);
         assert!(restarted.recovery.lock().unwrap().unresolved().brightness);
         let mut host = Host::admitted(1);
-        let (blocked, _) = restarted.step(&mut host, Increase);
-        assert_eq!(blocked.error, Some(PAUSED));
-        assert_eq!(restarted.setters(), 0);
+        assert_eq!(
+            restarted.set(&mut host, 1, 100).unwrap().error,
+            Some(PAUSED)
+        );
+        let (outcome, changed) = restarted.step(&mut host, Increase);
+        assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+        let record = restarted.file.record();
+        assert!(!flag(&record, "AutomaticWritesPaused") && !flag(&record, "ManualHold"));
     }
 
     #[test]
@@ -1022,7 +1027,7 @@ mod step {
     }
 
     #[test]
-    fn an_unconfirmed_step_pauses_every_brightness_write_until_an_explicit_read() {
+    fn the_next_key_resolves_an_unconfirmed_step_and_steps_afresh() {
         for mode in [Mode::Timeout, Mode::Ignore] {
             let rig = Rig::new(25, mode, Memory::default());
             let mut host = Host::admitted(1);
@@ -1033,26 +1038,44 @@ mod step {
             );
             let record = rig.file.record();
             assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
+            assert!(flag(&record, "FunctionRowStepBrightness"));
 
-            // Neither a key nor a manual setBrightness replays or submits.
+            // A manual setBrightness reads nothing first, so it stays paused.
             *rig.wmi.mode.lock().unwrap() = Mode::Apply;
-            let (blocked, _) = rig.step(&mut host, Increase);
-            assert_eq!(blocked.error, Some(PAUSED));
             assert_eq!(rig.set(&mut host, 1, 100).unwrap().error, Some(PAUSED));
             assert_eq!(rig.submitted(), 1);
 
-            // Restart: the durable checkpoint keeps the key paused.
-            let restarted = Rig::new(25, Mode::Apply, rig.file.clone());
-            let (blocked, _) = restarted.step(&mut host, Increase);
+            // A key whose read shows no brightness resolves nothing and keeps
+            // the worker whose submission is unresolved.
+            let starts = rig.wmi.starts.load(Ordering::SeqCst);
+            let next = rig.wmi.reads.load(Ordering::SeqCst) + 1;
+            rig.wmi.fail_read_at.store(next, Ordering::SeqCst);
+            let before = rig.file.record();
+            let (blocked, _) = rig.step(&mut host, Increase);
             assert_eq!(blocked.error, Some(PAUSED));
-            assert_eq!(restarted.setters(), 0);
+            assert_eq!(rig.file.record(), before);
+            assert_eq!(rig.wmi.starts.load(Ordering::SeqCst), starts);
 
-            // An explicit read through the same worker reopens it.
-            let read = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
-            explicit_read(&rig.owner, &rig.recovery, &read, rig.epoch()).unwrap();
-            let (outcome, changed) = rig.step(&mut host, Increase);
-            assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
-            assert_eq!(rig.submitted(), 2, "one new step, never a replay");
+            // Restart: the record alone carries the doubt to the next key.
+            let file = Memory::with(&rig.file.record().to_string());
+            let restarted = Rig::new(25, Mode::Apply, file);
+            for (rig, submitted) in [(&rig, 2), (&restarted, 1)] {
+                let queries = host.queries;
+                let (outcome, changed) = rig.step(&mut host, Increase);
+                assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+                assert_eq!(rig.submitted(), submitted, "one new step, never a replay");
+                // The resolving read and the reply.
+                assert_eq!(host.queries, queries + 2);
+                let record = rig.file.record();
+                assert!(!flag(&record, "AutomaticWritesPaused"));
+                assert!(!flag(&record, "UncertainBrightness"));
+                assert!(record["FunctionRowStepBrightness"].is_null());
+                // Without a doubt a key makes no read of its own.
+                rig.step(&mut host, Increase);
+                assert_eq!(host.queries, queries + 3);
+            }
+            // The worker that held the submission is replaced.
+            assert_eq!(rig.wmi.starts.load(Ordering::SeqCst), starts + 1);
         }
     }
 
@@ -1316,10 +1339,10 @@ mod step {
         assert_eq!(outcome.state.brightness(), None);
         assert_eq!(host.queries, 0);
         assert_eq!(rig.file.writes.load(Ordering::SeqCst), 0);
-        // Paused by an unresolved brightness write.
+        // Paused by an unresolved manual brightness write.
         let rig = Rig::new(25, Mode::Ignore, Memory::legacy(1));
         let mut host = Host::admitted(1);
-        rig.step(&mut host, Increase);
+        rig.set(&mut host, 1, 75).unwrap();
         let (queries, writes) = (host.queries, rig.file.writes.load(Ordering::SeqCst));
         let (outcome, _) = rig.step(&mut host, Increase);
         assert_eq!(outcome.error, Some(PAUSED));

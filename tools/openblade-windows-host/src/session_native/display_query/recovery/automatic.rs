@@ -149,9 +149,10 @@ pub(super) struct Automatic {
     generation: u64,
     /// Managed `transitionCancellation`.
     active: Option<Arc<Cancel>>,
-    /// Native unresolved-field gate: the latest target was refused at
-    /// admission because it touches a field whose submission may be
-    /// unresolved. An explicit read that resolves a field schedules it again.
+    /// Native only: the latest target was refused at admission because it
+    /// touches a field whose submission may be unresolved, or a pause that is
+    /// only a function-row step's withheld it. The read that resolves the
+    /// field or the step schedules it (`resume_gated`).
     gated: bool,
     /// The one transition waiting for the runner. Scheduling replaces it, as
     /// managed `ScheduleTransition` cancels the one before.
@@ -217,10 +218,19 @@ impl<F: CheckpointFile> Recovery<F> {
     }
 
     /// An unconfirmed function-row step: no pending transition may run, and
-    /// so clear the pause, before an explicit read resolves the step's field.
+    /// so clear the pause, before a read resolves the step's field. The
+    /// canceled one is owed after it.
     #[cfg(openblade_function_row_display)]
     pub(super) fn cancel_for_step(&mut self) {
+        self.automatic.gated |= self.automatic.pending.is_some();
         self.cancel_active();
+    }
+
+    /// A target that only the pause kept from being scheduled. Managed pauses
+    /// nothing for a function-row step, so one that is only a step's owes the
+    /// target; managed's own pauses resume the latest target anyway.
+    fn withhold(&mut self) {
+        self.automatic.gated |= self.step_pause;
     }
 
     /// A manual mutation is about to wait for the display operation gate.
@@ -240,10 +250,9 @@ impl<F: CheckpointFile> Recovery<F> {
         self.automatic.manual_pending = false;
     }
 
-    /// Native unresolved-field gate: an explicit read resolved a field, so a
-    /// target refused at admission for one is scheduled again (managed, which
-    /// has no such gate, applied it then). A paused or held target waits as
-    /// any other does.
+    /// A read resolved a field or a function-row step's pause, so a target
+    /// that either kept waiting is scheduled (managed, which has neither,
+    /// applied it then). A paused or held target waits as any other does.
     pub(super) fn resume_gated(&mut self) {
         if self.automatic.gated && !self.writes_paused() && !self.manual_hold {
             self.resume_latest();
@@ -295,9 +304,12 @@ impl<F: CheckpointFile> Recovery<F> {
             }
             if automation_changed
                 && !self.manual_hold
-                && !self.writes_paused()
                 && (had_observed || self.baseline.is_some() || target.application.is_some())
             {
+                if self.writes_paused() {
+                    self.withhold();
+                    return Observation::SameSource;
+                }
                 let admitted = self.advance_to(source);
                 self.schedule(target, admitted);
                 return Observation::TransitionScheduled;
@@ -315,6 +327,7 @@ impl<F: CheckpointFile> Recovery<F> {
         self.owned = Fields::default();
         self.application_profile_id = None;
         if self.writes_paused() {
+            self.withhold();
             let _ = self.persist();
             return Observation::SameSource;
         }
@@ -448,7 +461,7 @@ impl<F: CheckpointFile> Recovery<F> {
             return;
         }
         if self.automatic.manual_pending {
-            self.paused = true;
+            self.pause();
             self.automatic.cancellation_hold = false;
             let _ = self.persist();
             return;
@@ -459,7 +472,7 @@ impl<F: CheckpointFile> Recovery<F> {
             self.application_profile_id = None;
         }
         let completed = self.uncertain;
-        self.paused = false;
+        self.unpause();
         self.uncertain = Fields::default();
         let resume = std::mem::take(&mut self.automatic.cancellation_hold);
         if resume {

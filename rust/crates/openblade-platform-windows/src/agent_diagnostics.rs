@@ -333,9 +333,10 @@ pub enum FunctionRowNotice {
     /// Fn+R changed nothing because the Agent's refresh-rate write was not
     /// serving.
     RefreshRateUnavailable,
-    /// A refresh-rate change was refused before any submission, or may have
-    /// been submitted without confirmation.
-    RefreshRateNotApplied { possibly_submitted: bool },
+    /// Fn+R changed nothing: the press was refused before any submission.
+    RefreshRateRefused(RefreshRateRefusal),
+    /// A refresh-rate change may have been submitted without confirmation.
+    RefreshRateUnconfirmed,
     /// Fn+R found its queue full, so the press was dropped.
     RefreshRateQueueFull,
     /// The default Fn layer's Raw Input feed could not start, with the Win32
@@ -358,6 +359,28 @@ pub enum FunctionRowNotice {
     },
     /// The Razer-driver worker's relay to the Agent.
     DriverRelay(DriverRelayNotice),
+}
+
+/// Why a press of Fn+R was refused before any submission.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RefreshRateRefusal {
+    /// The latest status no longer admits the layer's shortcut.
+    PressNotAdmitted,
+    /// No trusted power context.
+    PowerUnconfirmed,
+    /// The internal display could not be read.
+    DisplayUnread,
+    /// An unresolved refresh-rate write pauses every other one, and this
+    /// press's read may not resolve it.
+    WritesPaused,
+    /// The display checkpoint admits no record of the change, because no power
+    /// source is known, or could not be saved.
+    StepUnrecorded,
+    /// The write fence: the topology, Origin, session or power context moved,
+    /// or the press was canceled.
+    ContextMoved,
+    /// The display refused the change before its submission.
+    WriteRefused,
 }
 
 /// What the Agent's end of the Razer-driver worker's function-row relay

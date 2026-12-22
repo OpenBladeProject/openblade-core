@@ -156,6 +156,19 @@ pub(super) fn explicit_read<F: CheckpointFile>(
     state: &Snapshot,
     taken: Epoch,
 ) -> io::Result<()> {
+    reopen_brightness(brightness, recovery, state, taken)?;
+    lock(recovery)?.explicit_read_from(state, taken);
+    Ok(())
+}
+
+/// Join and drop the brightness worker when this read, taken at epoch
+/// `taken`, resolves a brightness submission.
+fn reopen_brightness<F: CheckpointFile>(
+    brightness: &SharedBrightness,
+    recovery: &Mutex<Recovery<F>>,
+    state: &Snapshot,
+    taken: Epoch,
+) -> io::Result<()> {
     #[cfg(feature = "agent-display-brightness-write-v1")]
     if state.brightness().is_some() && {
         let recovery = lock(recovery)?;
@@ -167,9 +180,49 @@ pub(super) fn explicit_read<F: CheckpointFile>(
             .retire_worker()?;
     }
     #[cfg(not(feature = "agent-display-brightness-write-v1"))]
-    let _ = brightness;
-    lock(recovery)?.explicit_read_from(state, taken);
+    let _ = (brightness, recovery, state, taken);
     Ok(())
+}
+
+/// A function-row step's own read, taken at epoch `taken` under its turn at
+/// the display operation gate, resolves what an earlier unconfirmed step of
+/// `fields` left (`Recovery::resolve_step`), so the key does not wait for an
+/// explicit read. The uncertain write is not repeated: what follows is a new
+/// step from the state just read. Brightness reopens its worker as an
+/// explicit read does. True when it resolved a doubt.
+#[cfg(openblade_function_row_display)]
+pub(super) fn resolve_step<F: CheckpointFile>(
+    brightness: &SharedBrightness,
+    recovery: &Mutex<Recovery<F>>,
+    fields: Fields,
+    state: &Snapshot,
+    taken: Epoch,
+) -> io::Result<bool> {
+    if lock(recovery)?.step_doubt(fields) != Some(taken) {
+        return Ok(false);
+    }
+    if fields.overlaps(Fields::BRIGHTNESS) {
+        reopen_brightness(brightness, recovery, state, taken)?;
+    }
+    Ok(lock(recovery)?.resolve_step(fields, state, taken))
+}
+
+/// `resolve_step` with a read made only for it: `query` runs only while an
+/// unconfirmed step left `fields` in doubt, and its failure resolves nothing.
+#[cfg(openblade_function_row_display)]
+pub(super) fn read_step_doubt<F: CheckpointFile>(
+    brightness: &SharedBrightness,
+    recovery: &Mutex<Recovery<F>>,
+    fields: Fields,
+    query: impl FnOnce() -> io::Result<Snapshot>,
+) -> io::Result<bool> {
+    let Some(taken) = lock(recovery)?.step_doubt(fields) else {
+        return Ok(false);
+    };
+    let Ok(state) = query() else {
+        return Ok(false);
+    };
+    resolve_step(brightness, recovery, fields, &state, taken)
 }
 
 /// Managed `DisplayProfileApplier.operationGate`: manual queries and writes,
@@ -477,14 +530,30 @@ impl Writer {
     }
 
     /// Blocking: one Fn+R cycle on the same gate and checkpoint as
-    /// `set_refresh_rate`. `Some` after a confirmed change.
+    /// `set_refresh_rate`.
     #[cfg(openblade_function_row_refresh)]
     pub(super) fn cycle_refresh_rate(
         &self,
         brightness: &SharedBrightness,
         canceled: &std::sync::atomic::AtomicBool,
-    ) -> io::Result<(super::recovery::Status, Option<()>)> {
+    ) -> io::Result<super::refresh_cycle::CycleOutcome> {
         super::refresh_cycle::cycle(
+            &self.recovery,
+            &self.gate,
+            &mut self.host.refresh_writer(),
+            brightness,
+            canceled,
+        )
+    }
+
+    /// Blocking: `refresh_cycle::settle` on the same gate and checkpoint.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn settle_refresh_rate(
+        &self,
+        brightness: &SharedBrightness,
+        canceled: &std::sync::atomic::AtomicBool,
+    ) -> io::Result<()> {
+        super::refresh_cycle::settle(
             &self.recovery,
             &self.gate,
             &mut self.host.refresh_writer(),

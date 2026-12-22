@@ -13,13 +13,13 @@
 //! operation holds the one display operation gate (`write::Gate`). A step
 //! keeps its own record in that checkpoint (`Recovery::begin_step`): no
 //! manual hold.
-#[cfg(openblade_function_row_brightness)]
-use super::write::begin_step;
 #[cfg(test)]
 use super::write::explicit_read;
 #[cfg(test)]
 pub(super) use super::write::{CHANGED_POWER, CHECKPOINT};
 pub(super) use super::write::{STALE_AFTER, UNCONFIRMED_POWER, UNREFRESHED};
+#[cfg(openblade_function_row_brightness)]
+use super::write::{begin_step, read_step_doubt};
 use super::{
     observation::{SharedBrightness, Snapshot},
     recovery::{CheckpointFile, Fields, Recovery, Status},
@@ -109,6 +109,9 @@ pub(super) fn set_brightness<F: CheckpointFile>(
 /// confirmed when the power context moves after admission, as managed's
 /// step checks none; only the source it recorded is dropped
 /// (`Recovery::complete_step`).
+///
+/// A step whose brightness an earlier unconfirmed step left in doubt first
+/// reads the display, which resolves that doubt or leaves the step paused.
 #[cfg(openblade_function_row_brightness)]
 pub(super) fn step_brightness<F: CheckpointFile>(
     host: &mut impl WriteHost,
@@ -122,7 +125,14 @@ pub(super) fn step_brightness<F: CheckpointFile>(
         Direction::Decrease => BrightnessRequest::StepDown,
         Direction::Increase => BrightnessRequest::StepUp,
     };
-    operate(host, brightness, recovery, Journal::Step, request, canceled)
+    let resolved = read_step_doubt(brightness, recovery, Fields::BRIGHTNESS, || {
+        host.query(brightness, canceled)
+    })?;
+    let stepped = operate(host, brightness, recovery, Journal::Step, request, canceled);
+    if resolved {
+        lock(recovery)?.resume_after_step();
+    }
+    stepped
 }
 
 /// Which record an operation keeps: a manual operation (managed

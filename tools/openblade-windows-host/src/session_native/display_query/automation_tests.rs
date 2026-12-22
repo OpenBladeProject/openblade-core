@@ -1872,6 +1872,137 @@ mod function_row_step {
         assert_eq!(rig.file.record()["ManualHold"], false);
     }
 
+    /// The transition that a doubt meets keeps its own: a field it may have
+    /// written is not the step's, and its pause outlasts the step's doubt.
+    #[test]
+    fn a_step_during_a_transition_resolves_only_its_own_doubt() {
+        let observed = Panel::default().snapshot();
+        for (field, own) in [(Fields::REFRESH, true), (Fields::BRIGHTNESS, false)] {
+            let rig = Rig::new();
+            rig.observe(target(1, None));
+            rig.observe(target(0, None));
+            let transition = rig.recovery().take_transition().unwrap();
+            let base = transition.target.base.clone();
+            assert_eq!(
+                rig.recovery()
+                    .admit_transition(&transition, Fields::default(), &base),
+                Some(true)
+            );
+            // Between its attempts, a key.
+            assert!(rig.recovery().begin_step(field, Some(0)));
+            let named = |member| rig.file.record()[member] == true;
+            assert_eq!(named("FunctionRowStepRefreshRate"), own);
+            assert!(!named("FunctionRowStepBrightness") && !named("FunctionRowStepPause"));
+            rig.recovery().complete_step(Status::Indeterminate, Some(0));
+            let restarted = Rig::with(Memory::with(&rig.file.record().to_string()));
+            for rig in [&rig, &restarted] {
+                let taken = rig.recovery().epoch();
+                assert_eq!(rig.recovery().resolve_step(field, &observed, taken), own);
+                assert!(rig.recovery().unresolved().overlaps(field) != own);
+                // The transition's brightness and its pause stay.
+                let (_, paused, uncertain) = rig.recovery().flags();
+                assert_eq!((paused, uncertain), (true, Fields::BRIGHTNESS));
+            }
+        }
+    }
+
+    /// A transition's own doubt about a field refuses the key, whose read
+    /// does not resolve it.
+    #[test]
+    fn a_step_resolves_no_doubt_of_a_transition() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        let mut applier = Scripted {
+            results: [(Status::Indeterminate, Some(UNCERTAIN), Fields::BRIGHTNESS)].into(),
+            ..Scripted::default()
+        };
+        rig.run(&mut applier).unwrap().0.unwrap();
+        for restart in [false, true] {
+            let restarted = Rig::with(rig.file.clone());
+            let rig = if restart { &restarted } else { &rig };
+            assert_eq!(rig.recovery().step_doubt(Fields::BRIGHTNESS), None);
+            let before = (rig.flags(), rig.file.record());
+            let ((outcome, _), _) = step_beside(rig, None);
+            assert_eq!(outcome.status, Status::Blocked);
+            assert_eq!((rig.flags(), rig.file.record()), before);
+        }
+    }
+
+    /// The read that resolves a step schedules what its pause withheld: a
+    /// canceled transition, or a change observed meanwhile that managed would
+    /// have scheduled. With neither, the level the key left stays, as managed
+    /// schedules nothing for a step.
+    #[test]
+    fn a_resolved_step_schedules_only_what_its_pause_withheld() {
+        type Meanwhile = fn(&Rig);
+        let cases: [(bool, Meanwhile, Option<u8>); 5] = [
+            (false, |_| {}, None),
+            (true, |_| {}, Some(0)),
+            (
+                false,
+                |rig| {
+                    rig.observe(target(0, None));
+                },
+                Some(0),
+            ),
+            (
+                false,
+                |rig| {
+                    let game = settings(None, None, None, Some(80));
+                    rig.observe(target(1, Some(game)));
+                },
+                Some(1),
+            ),
+            // Managed applies no changed profile without an application.
+            (
+                false,
+                |rig| {
+                    let mut changed = target(1, None);
+                    changed.base = settings(Some("fixed-60"), None, None, None);
+                    rig.observe(changed);
+                },
+                None,
+            ),
+        ];
+        for (index, (pending, meanwhile, scheduled)) in cases.into_iter().enumerate() {
+            let rig = Rig::new();
+            rig.observe(target(1, None));
+            if pending {
+                rig.observe(target(0, None));
+            }
+            assert!(rig.recovery().begin_step(Fields::REFRESH, Some(1)));
+            rig.recovery().complete_step(Status::Indeterminate, Some(1));
+            meanwhile(&rig);
+            assert!(rig.recovery().scheduled().is_none(), "case {index}");
+            let taken = rig.recovery().epoch();
+            let read = Panel::default().snapshot();
+            assert!(rig.recovery().resolve_step(Fields::REFRESH, &read, taken));
+            // Not before the step's own write is done.
+            assert!(rig.recovery().scheduled().is_none(), "case {index}");
+            rig.recovery().resume_after_step();
+            let recovery = rig.recovery();
+            let resumed = recovery.scheduled().map(|next| next.target.source);
+            assert_eq!(resumed, scheduled, "case {index}");
+        }
+    }
+
+    /// The key itself resolves its doubt beside automation: one step, then
+    /// the transition the doubt canceled.
+    #[test]
+    fn a_resolving_key_steps_before_the_canceled_transition_runs() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(0)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(0));
+        let ((outcome, changed), _) = step_beside(&rig, None);
+        assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
+        assert_eq!(rig.flags().0, IDLE.0);
+        rig.run(&mut Scripted::default()).unwrap().0.unwrap();
+        assert_eq!(rig.last(), (Status::Succeeded, None));
+    }
+
     /// Review probe A: managed's step leaves a manual hold alone, so the read
     /// that resolves an unconfirmed step keeps it and schedules nothing.
     #[test]

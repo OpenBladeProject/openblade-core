@@ -191,6 +191,15 @@ impl Fields {
         }
     }
 
+    fn within(self, other: Self) -> Self {
+        Self {
+            refresh: self.refresh && other.refresh,
+            hdr: self.hdr && other.hdr,
+            color: self.color && other.color,
+            brightness: self.brightness && other.brightness,
+        }
+    }
+
     fn without(self, other: Self) -> Self {
         Self {
             refresh: self.refresh && !other.refresh,
@@ -245,19 +254,25 @@ pub(super) struct Recovery<F> {
     operation: Fields,
     /// Native-only per-field manual write gate. A field is set while a
     /// submission to it may be unresolved, including after restart; each is
-    /// cleared only by an explicit read that observed its current state
-    /// (`Snapshot::observes`). The durable managed pause is separate.
+    /// cleared only by a read that observed its current state
+    /// (`Snapshot::observes`): an explicit one, or a later function-row
+    /// step's for what a step left. The durable managed pause is separate.
     unresolved: Fields,
     /// A function-row step is between `begin_step` and `complete_step`. It
     /// marks only the durable record, never the pause or hold that automation
     /// schedules by.
     #[cfg(openblade_function_row_display)]
     step: Option<Step>,
-    /// The pause is only an unconfirmed step's, added at this epoch over an
-    /// unpaused state. The read that resolves it restores that state, so a
-    /// manual hold the step found stays held. A later unresolved addition or
-    /// a latch makes the pause no longer the step's alone.
-    step_pause: Option<Epoch>,
+    /// The unresolved fields that only an unconfirmed function-row step left:
+    /// the write gate refuses every other write of such a field. The record
+    /// names them, so a later step's own read resolves them after a restart
+    /// too (`resolve_steps`).
+    stepped: Fields,
+    /// While paused: only unconfirmed steps added the pause, over an unpaused
+    /// state, which the read that resolves them restores, so a manual hold
+    /// they found stays held. Any other unresolved addition or a latch makes
+    /// the pause no longer the steps' alone.
+    step_pause: bool,
     epoch: Epoch,
     /// The epoch after the running manual operation's `begin`.
     began: Epoch,
@@ -288,12 +303,14 @@ impl<F: CheckpointFile> Recovery<F> {
             unresolved: Fields::default(),
             #[cfg(openblade_function_row_display)]
             step: None,
-            step_pause: None,
+            stepped: Fields::default(),
+            step_pause: false,
             epoch: Epoch::default(),
             began: Epoch::default(),
             #[cfg(feature = "agent-display-automation-v1")]
             automatic: automatic::Automatic::default(),
         };
+        let mut stepped = Fields::default();
         match loaded {
             Loaded::Absent => {}
             Loaded::Legacy(source) => state.last = Some(source),
@@ -306,6 +323,8 @@ impl<F: CheckpointFile> Recovery<F> {
                 state.manual_hold = record.manual_hold;
                 state.paused = record.paused;
                 state.uncertain = record.uncertain;
+                stepped = record.stepped;
+                state.step_pause = record.paused && record.step_pause;
                 // Managed only restores ownership alongside a baseline.
                 if record.baseline.is_some() {
                     state.baseline = record.baseline;
@@ -316,6 +335,7 @@ impl<F: CheckpointFile> Recovery<F> {
         }
         if state.paused {
             state.unresolved = state.uncertain;
+            state.stepped = stepped.within(state.uncertain);
         }
         state
     }
@@ -391,14 +411,14 @@ impl<F: CheckpointFile> Recovery<F> {
                     && !self.inherited_pause),
         );
         if confirmed {
-            self.paused = false;
+            self.unpause();
             self.uncertain = Fields::default();
         } else if overtaken || matches!(status, Status::Indeterminate | Status::Succeeded) {
             // Managed keeps the durable pause until every affected field reads
             // back. The native write gate tracks only a possible unconfirmed
             // submission: a Succeeded write already showed its level (or
             // submitted nothing), so unrelated inherited fields must not gate it.
-            self.paused = true;
+            self.pause();
         } else {
             self.paused = self.inherited_pause;
             self.uncertain = if self.paused {
@@ -431,7 +451,8 @@ impl<F: CheckpointFile> Recovery<F> {
     /// Native still journals the step so it stays recoverable: while it may
     /// submit, the durable record also carries `AutomaticWritesPaused` and
     /// the uncertain `fields`, so a restart after a crash mid-step loads
-    /// paused with them unresolved, exactly as after a manual write.
+    /// paused with them unresolved, as after a manual write, and names them as
+    /// a step's, so the next step's own read resolves them (`resolve_step`).
     ///
     /// `source` is the current trusted power source. With no source on record,
     /// a confirmed one becomes the record's source, as managed observation of
@@ -468,10 +489,10 @@ impl<F: CheckpointFile> Recovery<F> {
 
     /// The step's result. Only an Indeterminate step changes recovery state:
     /// as an unconfirmed manual write does, it pauses automatic writes and
-    /// leaves its fields unresolved until an explicit read, and the pending
-    /// transition is canceled so none can clear that pause first. A step that
-    /// found automation unpaused remembers it, so the resolving read restores
-    /// that state instead of ending a manual hold (`explicit_read`).
+    /// leaves its fields unresolved, and the pending transition is canceled so
+    /// none can clear that pause first. Unlike one, a later step's own read
+    /// resolves it, and a step that found automation unpaused restores that
+    /// state then instead of ending a manual hold (`resolve_steps`).
     ///
     /// `source` is the trusted power source now. A source the step recorded
     /// that it no longer matches, because the power context moved during the
@@ -497,20 +518,92 @@ impl<F: CheckpointFile> Recovery<F> {
         {
             self.last = None;
         }
+        // A field already in doubt stays that doubt's.
+        let own = fields.without(self.uncertain);
         if status == Status::Indeterminate {
-            let unpaused = !self.paused && !self.in_flight();
+            let alone = self.paused_by_steps();
             self.paused = true;
-            self.uncertain = self.uncertain.include(fields);
-            self.unresolve(fields);
+            self.leave_doubt(fields, own);
             #[cfg(feature = "agent-display-automation-v1")]
             self.cancel_for_step();
-            self.step_pause = unpaused.then_some(self.epoch);
+            self.step_pause = alone;
         }
         if !self.persist() {
             // The durable record still shows the step in flight.
-            self.uncertain = self.uncertain.include(fields);
             self.latch();
-            self.unresolve(fields);
+            self.leave_doubt(fields, own);
+        }
+    }
+
+    /// A step may have changed `fields`, of which `own` had no other doubt.
+    #[cfg(openblade_function_row_display)]
+    fn leave_doubt(&mut self, fields: Fields, own: Fields) {
+        self.uncertain = self.uncertain.include(fields);
+        self.unresolve(fields);
+        self.stepped = self.stepped.include(own);
+    }
+
+    /// The current epoch, while an unconfirmed step left any of `fields` in
+    /// doubt: what a read that may resolve it takes first.
+    #[cfg(openblade_function_row_display)]
+    pub(super) fn step_doubt(&self, fields: Fields) -> Option<Epoch> {
+        self.stepped.overlaps(fields).then_some(self.epoch)
+    }
+
+    /// `resolve_steps` for the read of a function-row step of `fields`, taken
+    /// at epoch `taken`. True when it resolved a doubt: automation may then
+    /// run again, which the caller lets it with `resume_after_step` once its
+    /// own write is done, because scheduling a transition moves the power
+    /// context that write was admitted under.
+    #[cfg(openblade_function_row_display)]
+    pub(super) fn resolve_step(&mut self, fields: Fields, state: &Snapshot, taken: Epoch) -> bool {
+        let doubted = self.stepped;
+        taken == self.epoch && self.resolve_steps(fields, state) && self.stepped != doubted
+    }
+
+    /// Schedule the target that a resolved step's pause withheld, if any.
+    #[cfg(openblade_function_row_display)]
+    pub(super) fn resume_after_step(&mut self) {
+        #[cfg(feature = "agent-display-automation-v1")]
+        self.resume_gated();
+    }
+
+    /// Resolve what unconfirmed function-row steps left in those `fields`
+    /// whose state this read observed, and the pause once it was only theirs
+    /// and no doubt is left. Every other doubt keeps its field and the pause,
+    /// and a manual hold stays. Nothing is submitted.
+    ///
+    /// A step's doubt needs only `Snapshot::observes`, as the write gate
+    /// does: managed pauses nothing for a step, so its complete readback
+    /// decides only the pauses it has itself. False when the checkpoint could
+    /// not be saved, which latches and resolves nothing.
+    fn resolve_steps(&mut self, fields: Fields, state: &Snapshot) -> bool {
+        let resolved = self.stepped.within(fields).observed_by(state);
+        if resolved == Fields::default() {
+            return true;
+        }
+        let doubts = (self.stepped, self.unresolved, self.uncertain);
+        self.stepped = self.stepped.without(resolved);
+        self.unresolved = self.unresolved.without(resolved);
+        self.uncertain = self.uncertain.without(resolved);
+        if self.step_pause && self.uncertain == Fields::default() {
+            self.unpause();
+        }
+        if self.persist() {
+            return true;
+        }
+        (self.stepped, self.unresolved, self.uncertain) = doubts;
+        self.latch();
+        false
+    }
+
+    /// Whether the pause that a step's doubt needs is only steps': it finds
+    /// automation unpaused, or paused by other steps alone.
+    fn paused_by_steps(&self) -> bool {
+        if self.paused {
+            self.step_pause
+        } else {
+            !self.in_flight()
         }
     }
 
@@ -536,41 +629,29 @@ impl<F: CheckpointFile> Recovery<F> {
     /// every operation makes this unreachable in production; were it reached,
     /// the next explicit query would resolve both.
     ///
-    /// A pause that only an unconfirmed function-row step added
-    /// (`complete_step`) resolves to the state the step found: unpaused, with
-    /// any manual hold kept, so automation resumes only if nothing holds it.
-    /// Managed's step pauses nothing to resolve.
+    /// What unconfirmed function-row steps left resolves first and on its own
+    /// (`resolve_steps`), so a pause that was only theirs ends without ending
+    /// a manual hold, and only a target it withheld is scheduled.
     pub(super) fn explicit_read_from(&mut self, state: &Snapshot, taken: Epoch) -> bool {
         if taken != self.epoch {
             return false;
         }
-        let resolved = self.unresolved.observed_by(state);
-        self.unresolved = self.unresolved.without(resolved);
-        if self.paused && self.step_pause == Some(self.epoch) && state.confirms(self.uncertain) {
-            self.step_pause = None;
-            let reconciled = self.uncertain;
-            self.paused = false;
-            self.uncertain = Fields::default();
-            if !self.persist() {
-                self.uncertain = reconciled;
-                self.latch();
-                return false;
-            }
-            #[cfg(feature = "agent-display-automation-v1")]
-            if !self.manual_hold {
-                self.resume_latest();
-            }
-            return true;
-        }
-        if !self.paused || self.last.is_none() || !state.confirms(self.uncertain) {
-            #[cfg(feature = "agent-display-automation-v1")]
-            if resolved != Fields::default() {
-                self.resume_gated();
-            }
+        let paused = self.paused;
+        #[cfg(feature = "agent-display-automation-v1")]
+        let unresolved = self.unresolved;
+        if !self.resolve_steps(Fields::ALL, state) {
             return false;
         }
+        self.unresolved = self.unresolved.without(self.unresolved.observed_by(state));
+        if !self.paused || self.last.is_none() || !state.confirms(self.uncertain) {
+            #[cfg(feature = "agent-display-automation-v1")]
+            if self.unresolved != unresolved {
+                self.resume_gated();
+            }
+            return paused && !self.paused;
+        }
         let reconciled = self.uncertain;
-        self.paused = false;
+        self.unpause();
         self.manual_hold = false;
         self.uncertain = Fields::default();
         if !self.persist() {
@@ -599,15 +680,27 @@ impl<F: CheckpointFile> Recovery<F> {
     }
 
     fn latch(&mut self) {
-        self.paused = true;
+        self.pause();
         self.manual_hold = true;
-        self.step_pause = None;
     }
 
-    /// Add `fields` to the unresolved fields, counting the addition.
+    /// A pause that is not, or no longer, only function-row steps'.
+    fn pause(&mut self) {
+        self.paused = true;
+        self.step_pause = false;
+    }
+
+    fn unpause(&mut self) {
+        self.paused = false;
+        self.step_pause = false;
+    }
+
+    /// Add `fields` to the unresolved fields, counting the addition. No doubt
+    /// about them is then a step's alone.
     fn unresolve(&mut self, fields: Fields) {
         if fields != Fields::default() {
             self.unresolved = self.unresolved.include(fields);
+            self.stepped = self.stepped.without(fields);
             self.epoch.0 = self.epoch.0.wrapping_add(1);
         }
     }
@@ -627,8 +720,10 @@ impl<F: CheckpointFile> Recovery<F> {
             return false;
         }
         let stepping = self.stepping();
-        let uncertain = self.uncertain.include(stepping.unwrap_or_default());
-        let record = json!({
+        let step = stepping.unwrap_or_default();
+        let uncertain = self.uncertain.include(step);
+        let paused = self.paused || self.in_flight() || stepping.is_some();
+        let mut record = json!({
             "SchemaVersion": RECOVERY_SCHEMA,
             "LastReconciledPowerSource": source,
             "ApplicationProfileId": self.application_profile_id,
@@ -638,12 +733,23 @@ impl<F: CheckpointFile> Recovery<F> {
             "OwnedColorProfile": self.owned.color,
             "OwnedBrightness": self.owned.brightness,
             "ManualHold": self.manual_hold,
-            "AutomaticWritesPaused": self.paused || self.in_flight() || stepping.is_some(),
+            "AutomaticWritesPaused": paused,
             "UncertainRefreshRate": uncertain.refresh,
             "UncertainHdr": uncertain.hdr,
             "UncertainColorProfile": uncertain.color,
             "UncertainBrightness": uncertain.brightness,
         });
+        // Native members, only while there is such a doubt. Managed ignores
+        // them, and its next checkpoint drops them.
+        let stepped = self
+            .stepped
+            .within(uncertain)
+            .include(step.without(self.uncertain));
+        if paused && stepped != Fields::default() {
+            record[STEP_REFRESH] = stepped.refresh.into();
+            record[STEP_BRIGHTNESS] = stepped.brightness.into();
+            record[STEP_PAUSE] = self.paused_by_steps().into();
+        }
         match serde_json::to_vec(&record) {
             Ok(bytes) if bytes.len() <= MAXIMUM_BYTES => self.file.replace(&bytes).is_ok(),
             _ => false,
@@ -677,7 +783,18 @@ struct Record {
     manual_hold: bool,
     paused: bool,
     uncertain: Fields,
+    /// The doubts and the pause the record names as a function-row step's.
+    stepped: Fields,
+    step_pause: bool,
 }
+
+/// Native members of the record: which uncertain fields only an unconfirmed
+/// function-row step left, and whether the pause is only for them. A record
+/// without them, from managed or an earlier build, leaves both to an explicit
+/// read; so does one whose member is not `true`, which no reader refuses.
+const STEP_REFRESH: &str = "FunctionRowStepRefreshRate";
+const STEP_BRIGHTNESS: &str = "FunctionRowStepBrightness";
+const STEP_PAUSE: &str = "FunctionRowStepPause";
 
 fn parse(bytes: &[u8]) -> Loaded {
     if bytes.is_empty() || bytes.len() > MAXIMUM_BYTES {
@@ -738,6 +855,7 @@ fn recovery(object: &Map<String, Value>) -> Option<Record> {
         Some(_) => return None,
     };
     let flag = |name| boolean(object, name);
+    let step = |name| object.get(name) == Some(&Value::Bool(true));
     let record = Record {
         last: None,
         application_profile_id,
@@ -756,6 +874,12 @@ fn recovery(object: &Map<String, Value>) -> Option<Record> {
             color: flag("UncertainColorProfile")?,
             brightness: flag("UncertainBrightness")?,
         },
+        stepped: Fields {
+            refresh: step(STEP_REFRESH),
+            brightness: step(STEP_BRIGHTNESS),
+            ..Fields::default()
+        },
+        step_pause: step(STEP_PAUSE),
     };
     let admitted = recovery_source_admitted(
         last,

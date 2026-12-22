@@ -192,9 +192,10 @@ impl KeyEffects {
                 }),
             ),
             // The Display endpoint's recovery record pauses every brightness
-            // write until an explicit read resolves the step (a poisoned lock
-            // or a lost worker fails every later write too), so the doubt is
-            // latched there: the run goes on, and this press's repeats stop.
+            // write until the next step's own read or an explicit one
+            // resolves this step (a poisoned lock fails every later write
+            // too), so the doubt is latched there: the run goes on, and this
+            // press's repeats stop.
             StepOutcome::Uncertain => (
                 EffectOutcome::Unsupported,
                 Some(FunctionRowNotice::DisplayBrightnessNotApplied {

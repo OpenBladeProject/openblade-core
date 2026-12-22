@@ -54,13 +54,15 @@ pub(super) use automation::Automation;
 use brightness_write::{SetBrightness, WriteOutcome};
 #[cfg(feature = "agent-display-color-write-v1")]
 use color_write::SetColorProfile;
+#[cfg(openblade_function_row_display)]
+pub(super) use display_port::DisplayPort;
 #[cfg(all(
     openblade_function_row_brightness,
     feature = "agent-snap-tap-driver-v1"
 ))]
 pub(super) use display_port::RELAYED_STEP_LIMIT;
-#[cfg(openblade_function_row_display)]
-pub(super) use display_port::{DisplayPort, StepOutcome};
+#[cfg(openblade_function_row_brightness)]
+pub(super) use display_port::StepOutcome;
 #[cfg(feature = "agent-display-hdr-write-v1")]
 use hdr_write::SetHdr;
 #[cfg(openblade_display_manual_write)]
@@ -68,6 +70,8 @@ use manual_write::ManualWriteOutcome;
 use observation::Snapshot;
 #[cfg(feature = "agent-display-profile-apply-v1")]
 use profile_apply::{ApplyProfile, Settings};
+#[cfg(openblade_function_row_refresh)]
+pub(super) use refresh_cycle::CycleOutcome;
 #[cfg(feature = "agent-display-refresh-write-v1")]
 use refresh_write::SetRefreshRate;
 
