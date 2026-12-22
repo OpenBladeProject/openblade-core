@@ -1323,6 +1323,8 @@ jobs:
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'native_owner_record'),
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'sealed_launches'),
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'read_run'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'sealed_files'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'held_file'),
               ($brightness + 'brightness'),
               ($brightness + 'withdrawal_lane'),
               ($brightness + 'driver_trust'),
