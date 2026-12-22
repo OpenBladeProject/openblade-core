@@ -290,11 +290,12 @@ What the remaining lifecycle work needs from this supplier:
   the Windows power generation. The C1 port must keep that fence: native gets
   it from the `PBT_APMPOWERSTATUSCHANGE` epoch advance, and C1 must not drop
   it or move it onto the setting read.
-- C2 (display-off work) needs the off transition that
-  `openblade_domain::power_setting::power_event_signal` drops
-  (`power_setting.rs:130-132` maps only `DisplayTransition::On` to a signal).
-  Managed uses `DisplayOff` for lighting suppression and HyperBoost display-off
-  preparation; it must not become a gate signal.
+- C2 (display-off work) is the origin tick's: it compares the display state
+  itself (`observe_console_display`), since
+  `openblade_domain::power_setting::power_event_signal` maps only
+  `DisplayTransition::On` to a signal. Managed uses `DisplayOff` for lighting
+  suppression and HyperBoost display-off preparation, and so does native; it
+  never becomes a gate signal.
 - C3 (resume recovery) needs managed's resume dispatch on `DisplayOn`: when
   the gate was set, `Publish` queues the same deduplicated resume path as a
   missed `PBT_APMRESUMEAUTOMATIC` (`WindowsServiceLifecycleEventSource.cs:363-368`).
@@ -780,12 +781,13 @@ Native differs from managed here in these ways:
   explicit disable that finds HyperBoost already off clears it and retires
   the journal (6965-6994). Natively, every reading the drift tracker observes
   and an explicit exit that replies `HyperBoost is already off.` end the
-  ownership for every lifecycle exit: the battery boundary, Stop and suspend.
+  ownership for every lifecycle exit: the battery boundary, Stop, suspend and
+  display-off.
   A HyperBoost that appears afterwards was entered outside OpenBlade and is
   neither exited nor adopted. The journal is settled with the HyperBoost row
   Prepared and KnownNotSubmitted at the next admitted write: the explicit
-  exit's own capture, the next battery boundary, or the Stop or suspend
-  cleanup. A read holds no write admission, so until then only the process
+  exit's own capture, the next battery boundary, or the Stop, suspend or
+  display-off cleanup. A read holds no write admission, so until then only the process
   knows. The boundary's read-only adoption below stays for an entry no
   earlier reading contradicted.
 - A restarted Service starts with nothing observed, so its first reading
@@ -794,7 +796,8 @@ Native differs from managed here in these ways:
   Service was down from the one it entered. Where the earlier process had
   seen HyperBoost off and could not settle the journal before it stopped, a
   HyperBoost active at the restart's first reading reads as owned and is
-  exited at the next boundary. The journal stays unsettled only where no
+  exited at the next boundary, by a Service that may write: one of a later
+  generation (below). The journal stays unsettled only where no
   write was admitted: an unsettled row, an owned fan change the Stop's
   handback could not close, no cleanup admission (a competing controller,
   unknown Windows power, a lease that never activated), a journal segment
@@ -863,11 +866,17 @@ Native differs from managed here in these ways:
     Windows power kind, competing-controller absence and the exact original
     custody. Managed's ownership journal is read before the request and
     before each setter. An outstanding owned fan change, an unsettled journal
-    row and the GPU fence refuse it. Each setter is admitted on a classified
-    class that agrees with Windows (`admits_restore_class`), behind its own
-    durable row, and settles on its exact acknowledgement and the
-    independent readback. The admission names no console user, as the other
-    cleanups do not.
+    row and the GPU fence refuse it. So does an unconfirmed one-shot
+    laptop-control write, before any read, as managed's is Blocked
+    (ServiceControlRuntime.cs 6932): Stop then reports the exit as not made,
+    and the next boundary after the record is read back exits. An ownership
+    a reading already ended is decided before that record and the guardian's
+    recovery, as managed's is (13257-13290): the Stop succeeds, and the
+    journal is settled where the cleanup admission allows its rows. Each setter is
+    admitted on a classified class that agrees with Windows
+    (`admits_restore_class`), behind its own durable row, and settles on its
+    exact acknowledgement and the independent readback. The admission names no
+    console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
     (`Pace::covers_before_rows`): one that cannot fit writes nothing. Its
     rows must fit the active journal segment as it is. A cleanup never rolls
@@ -889,6 +898,45 @@ Native differs from managed here in these ways:
   - A setter that may have been submitted leaves its row unsettled, which
     fences every write. Nothing is replayed, by this exit, a later suspend or
     the next process.
+  - A suspend or Stop that reaches a suspend or display-off exit once its
+    first setter's intent is being written waits for it, as managed's running
+    exit keeps its admission across the low-power gate
+    (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
+    One that arrives earlier ends the exit with nothing submitted, and the
+    boundary makes its own. The exception is a Stop while the low-power gate
+    is set, such as one inside a suspend's own exit. The Stop's cleanup scope
+    is not admitted then, so HyperBoost stays on, the ownership stays in the
+    journal and the Stop reports it.
+    - The same job goes on (`CleanupScope::InFlight`), because only it knows
+      which setters it has not sent. It sends each setter once, right after
+      that setter's own intent row, and then reads back. A second job would
+      have to adopt an unsettled row. No job can start under this scope.
+    - Every step still needs the rest of the admission: package, process and
+      SCM trust, competing-controller absence, a known Windows power kind and
+      the original custody. After Stop revokes the origin, the owned-Stop form
+      of the same trust answers (`through_stop`). Lost trust answers neither.
+    - It ends by the first of three bounds: its own deadline, the 1.5 s suspend
+      window from the notice (`Lifecycle::in_flight_fence`), and at Stop its
+      share of the drain (`drain_plan::EXIT_IN_FLIGHT`, 1.4 s). Stop waits
+      before the keyboard's release, in the fans' share: an exit runs only
+      with no owned fan change, so that Stop has no handback to make.
+    - A suspend preparation that waited has what is left of its window for the
+      keyboard.
+  - An exit that something else ends after its first setter leaves its row
+    unsettled: a competing controller, an unclassified or unknown power
+    source, lost origin trust or custody, a resume or second suspend, or a
+    bound above. One setter leaves the zones apart, one in Balanced and one in
+    HyperBoost; two leave both in Balanced, unconfirmed. Until the handback,
+    in this process and after a restart, every thermal write is refused, an
+    explicit HyperBoost off included, and the keyboard's Driver mode is not
+    released at a suspend or Stop. The Stop fails with "Fan submission remains
+    unresolved at Stop.", or after lost origin trust with "Unexpected origin
+    loss cannot authorize owned fan cleanup."
+  - An explicit exit and the battery boundary's exit run under the console
+    user's ordinary admission, on another path, which pins the lifecycle
+    epoch. A suspend, a Stop, a lock or any other session change, or a
+    power-status notice between their setters still ends them, with the same
+    consequences.
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an
@@ -898,21 +946,90 @@ Native differs from managed here in these ways:
   - The suspend exit is composed with the keyboard owner
     (`service-keyboard-driver-mode-v1`), which carries the suspend
     preparation. Without it only Stop and the battery boundary exit.
-- Native has no display-off exit. Managed exits owned HyperBoost at a
-  display-off (`PrepareOwnedHyperBoostForDisplayOffAsync`,
-  `ServiceLifecycleRefreshLoop.cs` 139). Native's power-setting reader reports
-  only DisplayOn; the off transition is C2 of the lifecycle port, and it must
-  not become a gate signal. A Modern Standby display-off sends no
-  `PBT_APMSUSPEND`, so owned HyperBoost stays active through it until the
-  battery boundary, a suspend, a Stop or an explicit exit.
+- At a console display-off native ends owned HyperBoost too
+  (`hyperboost_display_off.rs`), as managed's
+  `PrepareOwnedHyperBoostForDisplayOffAsync` does
+  (`ServiceLifecycleRefreshLoop.cs` 139). A Modern Standby display-off sends
+  no `PBT_APMSUSPEND`, so without it HyperBoost would run on through one. The
+  origin tick reads the display (`observe_console_display`): the reading is
+  level state the SCM callback keeps, it signals no gate, and only its change
+  to off exits. The exit is the cleanup exit above, with its rows,
+  acknowledgements, readback, pacing and refusals, and these rules of its
+  own:
+  - Its scope is `CleanupScope::DisplayOff`. A display-off often finds the
+    session locked, and managed's exit reads no console session, so the
+    ordinary capture would refuse where managed exits. The scope keeps every
+    check of the cleanup admission (live origin and package trust, a known
+    Windows power kind, competing-controller absence, the original custody).
+    It is admitted only while the low-power gate stays clear at the generation
+    the exit was captured at (`Lifecycle::display_off_fence`), up to its first
+    setter (`CleanupScope::InFlight` above). It is not a gate
+    signal and not a `WriteScope`, and the cleanup lane refuses every permit
+    under it but this exit's fixed restore, so no keyboard, fan or lighting
+    write can take it.
+  - A lock or unlock notice that lands inside the exit moves the lifecycle
+    epoch and leaves the exit admitted; an idle display-off and its lock
+    arrive together, and fencing on the epoch would stop a recipe between its
+    two setters. A suspend or Stop inside it is handled as described above.
+  - The exit runs before the display-off lighting suppression, which has a
+    deadline of its own and follows whatever the exit returned. While the gate
+    is set neither runs; the suspend's own preparation exits then.
+  - The tick consumes the display change as it reads it, so a refused or
+    uncertain exit is not retried, as managed's is not ("will not retry it
+    during this lifecycle boundary"). A refused one leaves HyperBoost on and
+    owned for the next display-off, battery boundary, suspend or Stop. A
+    possible submission fences the store without replay.
+  - Only HyperBoost this process entered is exited: the entry row's `owner`
+    must be this generation's. An earlier generation that could hand its
+    ownership on ended in a completed drain, so HyperBoost still on under its
+    entry was left by a refused Stop exit or entered outside OpenBlade while
+    the Service was down, and nothing durable tells those apart. Managed's
+    `ownsHyperBoost` is false after an ordinary start too. The battery, suspend
+    and Stop exits keep the journal's ownership, as before.
+  - The destination is always Balanced, and one owed reconciliation then
+    applies the saved intent (`Runtime::lifecycle_owes`). Managed first writes
+    the mode HyperBoost was entered from (`ownedHyperBoostBaseMode ??
+    Balanced`, ServiceControlRuntime.cs 7101), so the two agree only for a
+    session entered from Balanced. Native also enters from Silent, Performance
+    and Custom. The Balanced step is needed: applying saved intent
+    takes the unlocked console user's own admission, which a cleanup
+    admission does not prove. With the session unlocked the reconciliation
+    runs in the same origin tick. With it locked it runs once, at the first
+    tick after the unlock, where managed applies the saved settings at once;
+    until then the laptop stays in Balanced with Automatic fans.
+  - It is composed where the display is read, `service-lighting-policy-v1`
+    beside the lifecycle triggers. A composition without the lighting policy
+    has no display-off exit.
 - After a native Stop, managed adopts no native ownership, and the handback
   record carries no ownership item (option b). Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
   start rather than adopting a session, and the handback already declines
   inherited fan ownership. A native session left active, by a refused Stop
   exit or a crash, is HyperBoost active without a managed ownership journal, which
-  managed treats as an external change; a native restart reads its ownership
-  again from the journal.
+  managed treats as an external change; a native restart after a refused Stop
+  reads its ownership again from the journal, but cannot act on it (below).
+- Native has no unexpected-exit recovery for HyperBoost. Managed's next start
+  exits a session it still owns (`ReconcileUnexpectedExitAsync`), after a
+  crash and also after a Stop whose cleanup was refused, since both keep its
+  run marker. Native stays fail-closed at both:
+  - After a crash the owner chain's last record is not Retired
+    (`native_owner_record`), so no later native generation may activate its
+    mutation lane (`durable_owner::activate_bound`), and any later process of
+    the same generation reads through a recovery-only lease, which writes no
+    journal row and no setter at any boundary. Exiting there would mean
+    adopting an unretired chain or letting a recovery-only lease write, which
+    is a wider change of custody than this exit. HyperBoost therefore stays on
+    after a crash, an unplug included, until Setup hands the generation back to
+    managed or the user turns it off elsewhere.
+  - After a refused Stop, a restart of the same installation keeps the epoch
+    it already consumed and reads through a recovery-only lease too. It writes
+    nothing at a battery boundary, suspend, display-off or Stop, and refuses
+    an explicit exit. HyperBoost stays on, as after a crash.
+  - Only a later generation that Setup activates over the retired one has a
+    writer. Its journal reads the same as when HyperBoost was turned off and
+    entered outside OpenBlade while the Service was down. Ending it at the
+    first reading could end that one, so the start exits nothing. The next
+    battery boundary, suspend, Stop or explicit exit does.
 - Without the lifecycle triggers, the native composition has no HyperBoost
   probes, so every request replies `HyperBoost control is unavailable right
   now.` before any read or write, and nothing natively enters HyperBoost
@@ -1038,7 +1155,8 @@ A package is still blocked by the following:
 - `validatePadlessHyperBoostLifecycle`, managed's developer validation
   request, is not served.
 - A result carries no `HyperBoostRestoredPerformance`.
-- There is no display-off exit.
+- A display-off exit needs the lighting policy beside the probes, and there is
+  no exit at a start after a crash (above).
 
 `ServiceControlRuntimeTests.NativeHyperBoostOwnedVectors` records managed's
 reply and writes for entry and exit from each confirmed state the getter
@@ -3266,10 +3384,11 @@ Remaining residuals:
 
 Not ported:
 
-- Managed's HyperBoost display-off preparation
-  (`PrepareOwnedHyperBoostForDisplayOffAsync`). The display state report and
-  its lighting suppression are ported (`observe_console_display`), and
-  display-off never sets the gate.
+- Managed's display-off work is not part of this slice. The display report,
+  its lighting suppression and the HyperBoost exit come with the lighting
+  policy (`observe_console_display`, [Owned
+  HyperBoost](#owned-hyperboost-service-hyperboost-v1)). Display-off never
+  sets the gate in either.
 - A swap between the classified external classes, full and limited adapter,
   under an unchanged Windows AC line status. Detecting it needs a firmware
   adapter read on a notice and a record of the last applied class; the next
@@ -4347,8 +4466,9 @@ owner's feature with the Windows host below), is managed
 `OpenBlade.FanStop.Guardian`'s `Program` around the owner engine, built as
 the `openblade-fan-stop-guardian` binary and installed, like managed's, as
 `OpenBlade.FanStop.Guardian.exe`. Both package readers refuse the feature
-and its marker by name, and the library refuses to build it beside either
-entry.
+and its marker by name in a Service or Agent image, and the library refuses
+to build it beside either entry. The guardian has a package role of its own;
+see [three-role packages](windows-native-package-epochs.md#three-role-packages).
 
 - Roles: the **proxy** (`--proxy <pipe> <operation> <store>`) is the
   Service's direct child. It joins a private job that kills its members
@@ -4703,9 +4823,12 @@ terminal rule are the engine's.
   a Service or Agent feature. The image carries the
   same `.obid` build identity section as those two, with role `guardian`
   and the capability `service-fan-stop-guardian-host-v1`. Both package
-  readers read the format and refuse the image: they know no guardian role,
-  and they refuse the guardian features by name. A packaging stage has to
-  admit both before a package can carry it.
+  readers know the guardian role and take no other features or capability
+  for it. The Service and Agent roles refuse the guardian features by name.
+  Production still refuses a package with a guardian. It also refuses this
+  image for its imports: the GPU sampler uses `pdh.dll` and `dxgi.dll`,
+  which neither reader's list of reviewed system DLLs has. See
+  [three-role packages](windows-native-package-epochs.md#three-role-packages).
 
 The composition tests run the owner role over the host's own constructor
 with fakes below its seams: a channel and a temperature source that touch

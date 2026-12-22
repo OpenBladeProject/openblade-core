@@ -21,7 +21,13 @@ public sealed class WindowsNativeAbandonedPreparationTests
 
     // Every entry of a preparation, in the order Begin writes them, without the
     // two of a mailbox handoff.
-    private static readonly string[] Entries = [.. WindowsNativeRecoveryState.PreparationOrder.Where(name => name is not ("preparation.bin" or "managed-handoff.bin"))];
+    private static readonly string[] Entries = Order();
+    private static string[] Order(params string[] moreImages) =>
+    [
+        "app.reserved", "app", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin",
+        @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe", .. moreImages, "package.exe", "startup-owner.bin",
+        "attempts.reserved", "attempts", @"attempts\custody.lock", "startup-policy.bin", "origin.bin", "Provisional.bin",
+    ];
 
     private static string Prepare(WindowsNativeEpochFiles files, WindowsNativePackage package)
     {
@@ -32,10 +38,10 @@ public sealed class WindowsNativeAbandonedPreparationTests
     }
 
     // Leaves the first count entries. -1 leaves only the epoch's reservation.
-    private static void Cut(WindowsNativeEpochFiles files, string epoch, int count)
+    private static void Cut(WindowsNativeEpochFiles files, string epoch, int count, string[]? entries = null)
     {
         string directory = Path.Combine(files.Root, epoch);
-        foreach (string name in Entries.Skip(Math.Max(count, 0)).Reverse())
+        foreach (string name in (entries ?? Entries).Skip(Math.Max(count, 0)).Reverse())
         {
             string path = Path.Combine(directory, name);
             if (Directory.Exists(path)) { Directory.Delete(path); } else { File.Delete(path); }
@@ -76,6 +82,36 @@ public sealed class WindowsNativeAbandonedPreparationTests
             Assert.Equal(left, Snapshot(files.Abandoned));
             Assert.Empty(WindowsNativeAbandonedPreparation.MoveAside(files));
             if (count is -1 or 5) { await RequireInstallAndServiceWork(files, package); } else { Admit(files); }
+        }
+    }
+
+    // A package with the Fan Stop guardian has one image more. Moving what is
+    // left of its preparation reads no package, so it does not need this build
+    // to admit one.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task EveryPrefixOfAPreparationWithAGuardianIsMovedOutOfTheStore(bool admitted)
+    {
+        string[] entries = Order(@"app\OpenBlade.FanStop.Guardian.exe");
+        for (int count = -1; count <= entries.Length; count++)
+        {
+            NativePackageRecipe.AdmitGuardianForTest();
+            using var files = ManagedMailboxCorrectionTests.Bootstrap();
+            using var package = await NativeGuardianPackageTests.Package(files);
+            var bootstrap = Snapshot(files.Root);
+            string epoch = Prepare(files, package), directory = Path.Combine(files.Root, epoch);
+            Assert.Equal(entries.Order(StringComparer.Ordinal), Snapshot(directory).Keys.Order(StringComparer.Ordinal));
+            Cut(files, epoch, count, entries);
+            var left = Snapshot(files.Root).Where(entry => !bootstrap.ContainsKey(entry.Key)).ToDictionary();
+            NativePackageRecipe.AdmitGuardianForTest(admitted);
+            Fenced(files);
+
+            Assert.Equal([epoch], WindowsNativeAbandonedPreparation.MoveAside(files));
+
+            Assert.Equal(bootstrap, Snapshot(files.Root));
+            Assert.Equal(left, Snapshot(files.Abandoned));
+            Admit(files);
         }
     }
 
@@ -149,6 +185,7 @@ public sealed class WindowsNativeAbandonedPreparationTests
     [InlineData("submission", 0)]
     [InlineData("unknown-image", 0)]
     [InlineData("app-is-a-file", 0)]
+    [InlineData("link-instead-of-folder", 0)]
     [InlineData("launch", 0)]
     [InlineData("handback", 0)]
     [InlineData("owner-row", 0)]
@@ -182,6 +219,11 @@ public sealed class WindowsNativeAbandonedPreparationTests
                 Write(Path.Combine(directory, "app"));
                 named = directory;
                 break;
+            case "link-instead-of-folder":
+                // The folder it leads to would pass on its own.
+                Directory.Move(directory, files.Root + ".elsewhere");
+                ManagedMailboxCorrectionTests.CreateJunction(directory, files.Root + ".elsewhere");
+                break;
             case "launch": Write(Path.Combine(directory, "attempts", "launch-17-1.bin")); named = directory; break;
             case "handback": Write(Path.Combine(directory, "attempts", "handback.bin")); named = directory; break;
             case "owner-row":
@@ -211,6 +253,7 @@ public sealed class WindowsNativeAbandonedPreparationTests
         Assert.Equal(before, Snapshot(files.Root));
         Assert.False(Directory.Exists(files.Abandoned));
         if (refusal != 1) { Fenced(files); }
+        if (evidence == "link-instead-of-folder") { Directory.Delete(directory); Directory.Delete(files.Root + ".elsewhere", recursive: true); }
     }
 
     // A store that ever selected something keeps its own rules. Either record of
@@ -328,13 +371,15 @@ public sealed class WindowsNativeAbandonedPreparationTests
             if (entries < 3) { Directory.Delete(Path.Combine(files.Root, "owner")); }
         }
         if (entries is 1 or 2) { Fenced(files); }
-        files.CompleteInterruptedBootstrap();
+        // This one is repaired by the open that comes first.
         if (entries == 3)
         {
-            // This one is repaired by the open that comes first.
+            files.CompleteInterruptedBootstrap();
             Assert.False(File.Exists(Path.Combine(files.Root, "owner", "writer.lock")));
             return;
         }
+        // Through Setup's own entry, which every command uses.
+        Assert.Null(await WindowsNativeInstalledSelection.RecoverAndOpenForSetupAsync(Trust, files.RetainFixtureView(), default, package));
         Assert.Equal(["owner", @"owner\writer.lock", "root.bin", "writer.lock"], Snapshot(files.Root).Keys.Order(StringComparer.Ordinal));
         await RequireInstallAndServiceWork(files, package);
     }

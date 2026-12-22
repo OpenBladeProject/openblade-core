@@ -440,8 +440,8 @@ impl Settle for SettleGuard {
 /// (`fan::FanHandbackPermit`, the owner's own Automatic cleanup stages after a
 /// fresh read of its manual state), with owned HyperBoost and the
 /// lifecycle triggers, its exit (`hyperboost::cleanup`, managed's Balanced
-/// restore after a fresh read of HyperBoost the journal says native owns)
-/// and, with the keyboard owner and lighting restore, the standby lighting
+/// restore after a fresh read of HyperBoost the journal says native owns; at
+/// a display-off the only job its scope admits) and, with the keyboard owner and lighting restore, the standby lighting
 /// Off (`lighting::StandbyPermit`, the 03/03 brightness zero after a fresh
 /// 03/83 read, at a suspend only). None resolves or applies saved intent.
 /// `cleanup_guard_tests` pins the files that may name one.
@@ -449,6 +449,13 @@ impl Settle for SettleGuard {
 pub(super) trait Cleanup: Send + Sync {
     fn scope(&self) -> CleanupScope;
     fn authorize(&self) -> Option<ReadAdmission>;
+    /// `authorize` for the rest of a HyperBoost exit in flight
+    /// (`CleanupScope::in_flight`), which only the exit's permit asks.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn authorize_in_flight(&self) -> Option<ReadAdmission>;
     /// The fresh Windows power kind, as `Fresh::on_battery` reads it.
     fn on_battery(&self) -> Option<bool>;
     fn verify_health(&self) -> io::Result<()>;
@@ -460,6 +467,13 @@ impl Cleanup for CleanupGuard {
     }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.authorize()
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.authorize_in_flight()
     }
     fn on_battery(&self) -> Option<bool> {
         self.on_battery()

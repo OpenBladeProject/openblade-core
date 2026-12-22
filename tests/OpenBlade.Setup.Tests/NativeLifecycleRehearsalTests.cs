@@ -282,6 +282,32 @@ public sealed class NativeLifecycleRehearsalTests
         await Assert.ThrowsAsync<TimeoutException>(() => computer.InstallManagedAsync("managed 2"));
     }
 
+    // The later version may have a kind of package that this one does not admit.
+    // This version's managed Service cannot read that record in any phase.
+    [Theory]
+    [InlineData(NativeEpochPhase.Committed)]
+    [InlineData(NativeEpochPhase.Retired)]
+    public async Task ASelectionOfAPackageThisVersionDoesNotAdmitStopsAnOrdinarySetup(NativeEpochPhase phase)
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b');
+        computer.Windows.Stop();
+        Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
+        var selected = computer.Selected!;
+        NativePackageRecipe.AdmitGuardianForTest();
+        byte[] later = (selected with { Phase = phase, Readiness = phase == NativeEpochPhase.Committed ? selected.Readiness : new string('0', 64),
+            GuardianId = selected.ServiceId[..64] + "-guardian" }).Encode();
+        NativePackageRecipe.AdmitGuardianForTest(false);
+        File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "current.bin"), later);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 2"));
+
+        Assert.StartsWith("This installer cannot start OpenBlade on this computer.", refused.Message, StringComparison.Ordinal);
+        Assert.Empty(computer.ProgramFilesEntries());
+        Assert.Null(computer.Windows.ServicePath);
+        Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
+    }
+
     // The power fails while the first native install prepares its files. They
     // may be cut off. The managed version does not start any more, and each of
     // these steps gets the user a working one.

@@ -46,8 +46,7 @@ internal sealed class WindowsNativeEpochPreparation(WindowsNativeEpochFiles file
         Publish("package.bin", package.Record);
         Keep("package.bin");
         Evidence("roles.bin", package.Inventory);
-        Image(@"app\OpenBlade.Service.exe", package.Service, package.ServiceImage);
-        Image(@"app\OpenBlade.SessionAgent.exe", package.Agent, package.AgentImage);
+        foreach (var role in package.Roles()) { Image(role.Entry, role.Artifact, role.Image); }
         Hold("package.exe", package.CopyPackageTo, kept => WindowsNativeRecoveryState.Digest(kept) == WindowsNativeRecoveryState.PackageDigest(package));
         testCrashBoundary?.Invoke(NativeEpochBoundary.PackageWritten);
         Publish("startup-owner.bin", startupOwner);
@@ -57,7 +56,7 @@ internal sealed class WindowsNativeEpochPreparation(WindowsNativeEpochFiles file
             previous is null ? new string('0', 64) : NativeCanonical.Digest(previous),
             checked((predecessor?.Ordinal ?? 0) + 1), package.Installation,
             NativeCanonical.Digest(package.Record), request.ToString("N"), package.Service.Id, package.Agent.Id,
-            new string('0', 64), NativeCanonical.Digest(startupOwner));
+            new string('0', 64), NativeCanonical.Digest(startupOwner), package.Guardian?.Id);
         byte[] selection = record.Encode();
         Folder(Path.Combine(directory, "attempts"));
         Publish(@"attempts\custody.lock", NativeCanonical.Lines("OpenBlade.NativeServiceCustody.v1", epoch), privateCustody: true);

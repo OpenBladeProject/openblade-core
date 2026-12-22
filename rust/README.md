@@ -163,7 +163,8 @@ request goes with its client. The Tray's connect deadline is 2 s,
 and a canceled brightness write can hold the endpoint longer than that; its
 next query now waits within its own 8 s deadline. A further client still finds
 the pipe busy, as with managed. The pipes allow three instances where managed
-allows two, because the native claim holds one.
+allows two, because the
+[sign-in lease](../docs/windows-native-agent-sign-in-lease.md) holds one.
 
 The installed Agent's `agent-display-color-write-v1` build answers manual
 setColorProfile with the managed transaction. `color_profile::write` reads the

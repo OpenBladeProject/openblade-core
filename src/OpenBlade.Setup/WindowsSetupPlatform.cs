@@ -262,7 +262,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                     : nativeService ? SetupServicePredecessorKind.UnopenedNative
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
-                FencedByNativeStore = storePresent && !nativeService && HoldsUnretiredSelection(),
+                FencedByNativeStore = storePresent && !nativeService && HoldsFencingSelection(),
             },
             new(
                 tray,
@@ -299,16 +299,16 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // A released Setup can replace or remove a native Service without retiring
     // its epoch. Every managed Service then refuses to start. Only a selection
     // that was read and checked says so; whatever cannot be read does not.
-    private bool HoldsUnretiredSelection()
+    private bool HoldsFencingSelection()
     {
         try
         {
             using var store = ReadNativeStore(paths.NativeStoreDirectory);
-            return store.ReadCurrent() is { } selected && NativeEpochRecord.Parse(selected).Phase != NativeEpochPhase.Retired;
+            return store.ReadCurrent() is { } selected && NativeEpochRecord.FencesManagedService(selected);
         }
         catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(HoldsUnretiredSelection), failure);
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(HoldsFencingSelection), failure);
             return false;
         }
     }

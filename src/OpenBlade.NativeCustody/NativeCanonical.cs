@@ -27,6 +27,8 @@ internal static class NativeCanonical
         ("OpenBlade.NativeArtifactRecord.v2", 4 or 10) => NativeArtifact.MaximumIdentityBytes,
         // The Service and Agent artifact records, as base64.
         ("OpenBlade.NativePackage.v2", 8 or 9) => NativeArtifact.MaximumRecordBase64,
+        // Those two and the Fan Stop guardian's.
+        ("OpenBlade.NativePackage.v3", 8 or 9 or 12) => NativeArtifact.MaximumRecordBase64,
         _ => 2048,
     };
 

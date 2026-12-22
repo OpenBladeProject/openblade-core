@@ -349,14 +349,7 @@ impl Files for MemoryFiles {
                 .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
         }
         if name == "thermal-mutation.journal" {
-            let progress = bytes
-                .split(|b| *b == b'\n')
-                .rfind(|line| !line.is_empty())
-                .map(|line| {
-                    serde_json::from_slice::<Value>(line).unwrap()["progress"]
-                        .as_u64()
-                        .unwrap()
-                });
+            let progress = last_progress(bytes);
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
             if progress == Some(1) || progress == Some(60) || progress == Some(80) {
@@ -530,6 +523,13 @@ impl CustodialMemory {
     }
 }
 const CUSTODY_JOURNAL: &str = "thermal-mutation.journal";
+/// The progress of the journal's last row.
+fn last_progress(journal: &[u8]) -> Option<u64> {
+    let line = journal
+        .split(|byte| *byte == b'\n')
+        .rfind(|line| !line.is_empty())?;
+    serde_json::from_slice::<Value>(line).unwrap()["progress"].as_u64()
+}
 fn custody_admits(admitted: bool) -> io::Result<()> {
     admitted
         .then_some(())
@@ -559,6 +559,15 @@ impl Files for CustodialMemory {
         expected: Option<&[u8]>,
         bytes: &[u8],
     ) -> io::Result<()> {
+        let hook = self
+            .custody
+            .before_cleanup_row
+            .lock()
+            .unwrap()
+            .take_if(|(progress, _)| last_progress(bytes) == Some(*progress));
+        if let Some((_, act)) = hook {
+            act(&self.custody);
+        }
         custody_admits(
             name == CUSTODY_JOURNAL
                 && ReadCustody::authorize_cleanup(&*self.custody, scope).is_some(),
@@ -589,8 +598,14 @@ impl Files for CustodialMemory {
         self.files.discard_stage(name)
     }
 }
+/// What a test runs on the custody from inside a job.
+type CustodyHook = dyn Fn(&Custody) + Send + Sync;
 struct Custody {
     me: std::sync::Weak<Custody>,
+    // Runs once, as the first cleanup row of this progress reaches the
+    // custody and before its admission: after the permit's own
+    // authorization of that row (`CustodialMemory::replace_cleanup`).
+    before_cleanup_row: StdMutex<Option<(u64, Arc<CustodyHook>)>>,
     current_sid: StdMutex<String>,
     current_session: AtomicUsize,
     current_console: AtomicBool,
@@ -675,6 +690,7 @@ struct Custody {
 impl Custody {
     fn new(port: &Fixture) -> Arc<Self> {
         Arc::new_cyclic(|me| Self {
+            before_cleanup_row: StdMutex::default(),
             journal: StdMutex::new(None),
             journal_failures: StdMutex::default(),
             journal_reads: Default::default(),
@@ -803,23 +819,34 @@ impl ReadCustody for Custody {
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
-    // `ReadLease`'s low-power scope: `authorize` at the suspend generation's
-    // lifecycle fence (`Lifecycle::fence_for`).
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    // `ReadLease`'s low-power and display-off scopes: `authorize` at the
+    // scope's own gate generation (`CleanupScope::fence`).
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        let CleanupScope::LowPower { generation } = scope else {
+        if scope == CleanupScope::OwnedStop {
             return ReadCustody::authorize_owned_stop(self);
-        };
+        }
         if !self.live.load(Ordering::Acquire) || self.authority_for_fan.load(Ordering::Acquire) != 0
         {
             return None;
         }
         if let Some(origin) = &*self.origin_for_fan.lock().unwrap() {
-            origin.verify().ok()?;
+            if scope.is_in_flight() {
+                use crate::loaded_origin::lifetime::through_stop;
+                through_stop(origin.verify(), || origin.verify_owned_stop()).ok()?;
+            } else {
+                origin.verify().ok()?;
+            }
         }
-        let write = openblade_domain::low_power_gate::WriteScope::LowPowerCleanup { generation };
         Some(ReadAdmission {
-            lifecycle: self.lifecycle.fence_for(write)?,
+            lifecycle: scope.fence(&self.lifecycle)?,
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
@@ -1271,9 +1298,8 @@ impl CleanupFresh {
         scope: CleanupScope,
     ) -> io::Result<Arc<dyn Cleanup>> {
         Fresh::verify_health(custody.as_ref())?;
-        let epoch = custody
-            .lifecycle
-            .fence_for(scope.write_scope())
+        let epoch = scope
+            .fence(&custody.lifecycle)
             .ok_or(io::ErrorKind::PermissionDenied)?;
         let fresh = Self {
             custody,
@@ -1283,18 +1309,18 @@ impl CleanupFresh {
         };
         // As `CleanupGuard::capture`: a refusal whose cause is fatal is
         // reported as fatal by the health check after it.
-        let proof = fresh.admit();
+        let proof = fresh.admit(scope);
         Fresh::verify_health(fresh.custody.as_ref())?;
         proof.map_err(Denial::error)?;
         Ok(Arc::new(fresh))
     }
-    fn admit(&self) -> Result<ReadAdmission, Denial> {
+    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
         let c = &self.custody;
         c.stall_owned_stop();
         admit_cleanup(
             || Fresh::verify_health(c.as_ref()).is_ok(),
             || Some(true),
-            || c.lifecycle.fence_for(self.scope.write_scope()) == Some(self.epoch),
+            || scope.fence(&c.lifecycle) == Some(self.epoch),
             || {
                 if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
                     Err(Denial::Admission)
@@ -1304,7 +1330,7 @@ impl CleanupFresh {
                     Ok(())
                 }
             },
-            || self.passed.authorize_cleanup(self.scope),
+            || self.passed.authorize_cleanup(scope),
         )
     }
 }
@@ -1320,7 +1346,14 @@ impl Cleanup for CleanupFresh {
         Fresh::verify_health(self.custody.as_ref())
     }
     fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit().ok()
+        self.admit(self.scope).ok()
+    }
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.admit(self.scope.in_flight()).ok()
     }
 }
 struct Origin(Arc<crate::loaded_origin::lifetime::Lifetime>, Arc<Custody>);

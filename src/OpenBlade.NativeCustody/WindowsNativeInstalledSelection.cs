@@ -114,7 +114,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             if (!phase.AsSpan().SequenceEqual(selected)) { throw new InvalidDataException("Native phase differs."); }
             byte[] projection = Read("verification.bin", 2048);
             byte[] record = Read("package.bin");
-            string[] fields = NativeCanonical.ParseLines(record, "OpenBlade.NativePackage.v2", 13);
+            var (_, fields) = NativePackageRecipe.ReadPackageRecord(record);
             if (NativeCanonical.Digest(record) != value.Record.Package || fields[11] != NativeCanonical.Digest(projection))
             { throw new InvalidDataException("Native cleanup package commitment differs."); }
             var original = files.OpenFile(Path.Combine(directory, "package.exe"));
@@ -123,11 +123,12 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             var origin = NativeEpochRecord.Parse(Read("origin.bin"));
             if (origin.Phase != NativeEpochPhase.Provisional || origin with { Phase = value.Record.Phase, Readiness = value.Record.Readiness } != value.Record
                 || value.Record.ServiceId != value.package.Service.Id || value.Record.AgentId != value.package.Agent.Id
+                || value.Record.GuardianId != value.package.Guardian?.Id
                 || !roles.AsSpan().SequenceEqual(value.package.Inventory) || !value.package.Record.AsSpan().SequenceEqual(record)) { throw new InvalidDataException("Native cleanup original signed package differs."); }
-            foreach (var role in new[] { ("OpenBlade.Service.exe", value.package.Service), ("OpenBlade.SessionAgent.exe", value.package.Agent) })
+            foreach (var role in value.package.Roles())
             {
-                var stream = files.OpenFile(Path.Combine(directory, "app", role.Item1)); value.held.Add(stream);
-                if (stream.Length != role.Item2.Size || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)) != role.Item2.Sha256)
+                var stream = files.OpenFile(Path.Combine(directory, role.Entry)); value.held.Add(stream);
+                if (stream.Length != role.Artifact.Size || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)) != role.Artifact.Sha256)
                 { throw new InvalidDataException("Native cleanup executable differs."); }
             }
             if (interrupted)

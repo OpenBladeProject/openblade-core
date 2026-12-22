@@ -101,7 +101,7 @@ internal static class WindowsNativeAbandonedPreparation
         }
 
         void RequirePreparationEntry(string name)
-        { if (!WindowsNativeRecoveryState.PreparationOrder.Contains(name, StringComparer.Ordinal)) { throw Unverified(directory); } }
+        { if (!WindowsNativeRecoveryState.IsPreparationEntry(name)) { throw Unverified(directory); } }
     }
 
     private static bool IsPlainDirectory(string path) => (File.GetAttributes(path) & (FileAttributes.Directory | FileAttributes.ReparsePoint)) == FileAttributes.Directory;

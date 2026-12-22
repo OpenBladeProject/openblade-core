@@ -29,6 +29,15 @@ use windows_sys::{
     },
 };
 
+/// The four pipes that one Session Agent holds per sign-in.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SessionPipe {
+    Display,
+    Gpu,
+    Audio,
+    Battery,
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Event {
     BatteryCleanup,
@@ -36,10 +45,11 @@ pub enum Event {
     Origin(io::ErrorKind, Option<i32>),
     Listener(io::ErrorKind, Option<i32>),
     AgentFailure(io::ErrorKind, Option<i32>),
-    /// Another Agent already owns a feature pipe or the stop event. Not a
-    /// failure: the Agent exits 0 quietly, as managed does, leaving this line.
-    PipeAlreadyOwned(Option<i32>),
-    StopEndpointAlreadyOwned(Option<i32>),
+    /// This part of the sign-in lease is already held, with the OS error that
+    /// said so. Not a failure: the Agent exits 0 quietly, as managed does,
+    /// leaving this line.
+    PipeAlreadyOwned(SessionPipe, i32),
+    StopEndpointAlreadyOwned(i32),
     FunctionRow(FunctionRowNotice),
     /// Windows power-mode automation could not apply an association, as
     /// managed traces a failed `WindowsPowerModeAutomationResult`.
@@ -648,13 +658,13 @@ mod tests {
     fn an_already_owned_note_is_a_fixed_non_failure_line_with_the_os_error() {
         for (event, expected) in [
             (
-                Event::PipeAlreadyOwned(Some(5)),
-                &b"OpenBlade.SessionAgent.Native PipeAlreadyOwned(Some(5))
+                Event::PipeAlreadyOwned(SessionPipe::Display, 5),
+                &b"OpenBlade.SessionAgent.Native PipeAlreadyOwned(Display, 5)
 "[..],
             ),
             (
-                Event::StopEndpointAlreadyOwned(Some(183)),
-                &b"OpenBlade.SessionAgent.Native StopEndpointAlreadyOwned(Some(183))
+                Event::StopEndpointAlreadyOwned(183),
+                &b"OpenBlade.SessionAgent.Native StopEndpointAlreadyOwned(183)
 "[..],
             ),
         ] {

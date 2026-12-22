@@ -110,8 +110,10 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
     public string SourceRevision => Release.Manifest.SourceRevision;
     public ImmutableArray<byte> ServiceImage { get; }
     public ImmutableArray<byte> AgentImage { get; }
+    public ImmutableArray<byte> GuardianImage { get; } = [];
     public NativeArtifact Service { get; }
     public NativeArtifact Agent { get; }
+    public NativeArtifact? Guardian { get; }
 
     private WindowsNativePackage(FileStream snapshot, IDisposable enrollmentLease, byte[] manifest, byte[] signature,
         OpenBladeVerifiedRelease release, WindowsNativeInventoryBurnExtractor.RoleExtraction extracted, NativeLocalDevEnrollment enrollment,
@@ -127,18 +129,29 @@ internal sealed class WindowsNativePackage : IAuthenticatedNativePackage
         ServiceImage = extracted.Service.Image;
         AgentImage = extracted.SessionAgent.Image;
         var build = new WindowsNativeBuildIdentity(release.Manifest.SourceRevision, Version.Parse(release.Manifest.Version));
-        var roleInventory = WindowsNativeRoleInventory.DecodeForBuild(build, extracted.Resource.AsSpan());
+        var recipe = NativePackageRecipe.For(extracted.Guardian is not null);
+        var roleInventory = WindowsNativeRoleInventory.DecodeForBuild(build, extracted.Resource.AsSpan(),
+            (WindowsNativeInventoryVersion)recipe.InventoryVersion);
         Service = NativeArtifact.Inspect(ServiceImage, "service", build.SourceRevision);
         Agent = NativeArtifact.Inspect(AgentImage, "agent", build.SourceRevision);
         if (Service.Id == Agent.Id || Service.Sha256 != roleInventory.GetExpectedSha256(WindowsNativeRole.Service)
             || Agent.Sha256 != roleInventory.GetExpectedSha256(WindowsNativeRole.SessionAgent))
         { throw new InvalidDataException("Native role/identity inventory substitution."); }
+        if (extracted.Guardian is { } guardian)
+        {
+            GuardianImage = guardian.Image;
+            Guardian = NativeArtifact.Inspect(GuardianImage, NativePackageRecipe.GuardianRole, build.SourceRevision);
+            if (Guardian.Sha256 != roleInventory.GetExpectedSha256(WindowsNativeRole.FanStopGuardian))
+            { throw new InvalidDataException("Native role/identity inventory substitution."); }
+            NativePackageRecipe.RequireOneBuild(Service.Id, Agent.Id, Guardian.Id);
+        }
         inventory = extracted.Resource.ToArray();
-        record = NativeCanonical.Lines("OpenBlade.NativePackage.v2", "LocalDev", release.Manifest.InstallationId.ToString("N"),
+        record = NativeCanonical.Lines(recipe.PackageHeader, [.. (string[])["LocalDev", release.Manifest.InstallationId.ToString("N"),
             release.Manifest.InstallerSha256, release.Manifest.InstallerSize.ToString(System.Globalization.CultureInfo.InvariantCulture),
             NativeCanonical.Digest(manifest), NativeCanonical.Digest(signature), release.SigningKeyId,
             NativeCanonical.Digest(extracted.Resource.AsSpan()), Convert.ToBase64String(Service.Encode()), Convert.ToBase64String(Agent.Encode()),
-            "two-executables-static-crt-system-imports-v2", NativeCanonical.Digest(enrollment.Projection));
+            recipe.Name, NativeCanonical.Digest(enrollment.Projection)],
+            .. Guardian is null ? (string[])[] : [Convert.ToBase64String(Guardian.Encode())]]);
     }
 
     // The broker opens packages under the protected default enrollment.

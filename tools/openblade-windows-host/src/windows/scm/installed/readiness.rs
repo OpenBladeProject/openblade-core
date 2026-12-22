@@ -131,7 +131,20 @@ mod drain_plan {
     pub(super) const DISPLAY_BRIGHTNESS_RELEASE: Duration = Duration::from_millis(300);
     pub(super) const KEYBOARD_RELEASE: Duration = Duration::from_millis(900);
     pub(super) const FAN_HANDBACK_MINIMUM: Duration = Duration::from_millis(1400);
-    /// The suspend window, from the notice.
+    /// What Stop gives an owned HyperBoost exit already in flight, before the
+    /// keyboard's release: the fans' own share. An exit runs only with no
+    /// owned fan change outstanding and none starts beside it, so that Stop
+    /// has no fan handback to make and the keyboard keeps its whole share.
+    #[cfg_attr(
+        not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )),
+        allow(dead_code)
+    )]
+    pub(super) const EXIT_IN_FLIGHT: Duration = FAN_HANDBACK_MINIMUM;
+    /// The suspend window, from the notice. An owned HyperBoost exit in
+    /// flight at the notice has it too (`CleanupScope::InFlight`).
     #[cfg_attr(
         not(all(
             feature = "service-lighting-restore-v1",

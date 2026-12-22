@@ -85,6 +85,16 @@
       "reason": "The developer-only staging tool must preserve TPM and fixed-inbox contracts."
     },
     {
+      "patterns": ["build/tools/OpenBlade.NativeInventory.Tool/*"],
+      "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj"],
+      "reason": "Deployment.Tests compiles the native inventory tool and reads its bundles with the production extractor."
+    },
+    {
+      "patterns": ["build/development-deployment/*.cs"],
+      "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj", "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj", "tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj"],
+      "reason": "OpenBlade.Deployment compiles the native package reader from this folder."
+    },
+    {
       "patterns": ["src/OpenBlade.Deployment/*"],
       "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj", "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj", "tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj"],
       "reason": "The signed local-development manifest is shared by staging and the elevated broker."
@@ -202,6 +212,10 @@
     {
       "test": "tests/Build.Tests/NativeRoles.Tests.ps1",
       "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "rust/*"]
+    },
+    {
+      "test": "tests/Build.Tests/NativePackage.Tests.ps1",
+      "patterns": ["build/NativePackage.ps1", "build/Publish-NativePackage.ps1", "build/Publish.ps1", "build/NativeRoles.ps1", "build/NativePayload.ps1", "build/PublishPayloadValidation.ps1", "build/PawnIoPrerequisite.ps1", "build/BuildIdentity.ps1"]
     },
     {
       "test": "tests/Build.Tests/AffectedCiRunner.Tests.ps1",
