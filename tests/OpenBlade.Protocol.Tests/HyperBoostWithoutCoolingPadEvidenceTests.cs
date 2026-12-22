@@ -78,7 +78,7 @@ public sealed class HyperBoostWithoutCoolingPadEvidenceTests
 
         Assert.True(File.Exists(path), $"Pinned plan was not copied: {path}");
         Assert.Equal(
-            ReviewedHyperBoostThermalPlan.TrustedPadAbsentExternalLoadSha256,
+            "2D1BBA887F0DC952EEABB39BC3E670A2CE3DA338EC05E46646B1E9F64D780086",
             Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(path))));
     }
 

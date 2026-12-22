@@ -1,5 +1,3 @@
-using OpenBlade.Contracts;
-
 namespace OpenBlade.Protocol;
 
 // The developer validator temporarily owns the HID collection only while all
@@ -36,50 +34,4 @@ internal sealed class DirectFanValidationAccessGuard(
             return new HardwareAccessDecision([], "The validation owner inventory is unavailable.");
         }
     }
-}
-
-internal sealed class DirectFanValidationSafetyGate(
-    IHardwareAccessGuard accessGuard,
-    TimeSpan exchangeTimeout) : IPerformanceFanValidationSafetyGate
-{
-    public async Task<PerformanceFanValidationSafetyGateResult> ValidateAsync(
-        ValidationRunContext context,
-        IRazerCommandSession session,
-        CancellationToken cancellationToken)
-    {
-        if (!accessGuard.Check().Safe)
-        {
-            return Failure(PerformanceFanValidationSafetyFailure.ValidationOwnerUnavailable);
-        }
-
-        if (!context.TryAllocateTransaction(out byte transactionId))
-        {
-            return Failure(PerformanceFanValidationSafetyFailure.AdapterPowerReadFailed);
-        }
-
-        HidSessionResult<AdapterPowerState> power = await new AdapterPowerCommandClient(
-            session,
-            exchangeTimeout).QueryAsync(transactionId, cancellationToken).ConfigureAwait(false);
-        if (power.Failure is not null)
-        {
-            return Failure(cancellationToken.IsCancellationRequested
-                ? PerformanceFanValidationSafetyFailure.Canceled
-                : PerformanceFanValidationSafetyFailure.AdapterPowerReadFailed);
-        }
-
-        if (!HyperBoostValidationPower.IsAdmittedFullPower(power.Value))
-        {
-            return Failure(PerformanceFanValidationSafetyFailure.FullPowerAdapterRequired);
-        }
-
-        return new PerformanceFanValidationSafetyGateResult(
-            true, false, false, false, PerformanceFanValidationSafetyFailure.None)
-        {
-            AdapterPowerState = power.Value,
-            CoolingPadNotRequired = true,
-        };
-    }
-
-    private static PerformanceFanValidationSafetyGateResult Failure(
-        PerformanceFanValidationSafetyFailure failure) => new(false, false, false, false, failure);
 }

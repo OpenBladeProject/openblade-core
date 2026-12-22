@@ -8,7 +8,6 @@ type static class OpenBlade.Protocol.BatteryValidationFactory
   method static OpenBlade.Protocol.IFanRpmQueryRunFactory CreateWindowsFanRpmQuery()
   method static OpenBlade.Protocol.ILightingBrightnessQueryRunner CreateWindowsLightingBrightnessQuery()
   method static OpenBlade.Protocol.IPerformanceFanDiscriminatorQueryRunner CreateWindowsPerformanceFanDiscriminatorQuery()
-  method static OpenBlade.Protocol.IPerformanceFanSetterValidationRunner CreateWindowsPerformanceFanSetterValidation()
   method static OpenBlade.Protocol.IProtectionOffValidationRunFactory CreateWindowsProtectionOffValidation()
   method static OpenBlade.Protocol.ITemporaryFullChargeQueryRunFactory CreateWindowsTemporaryFullChargeQuery()
   method static OpenBlade.Protocol.ITemporaryFullChargeValidationRunFactory CreateWindowsTemporaryFullChargeValidation()
@@ -542,8 +541,6 @@ type interface OpenBlade.Protocol.ILightingBrightnessQueryRunner
   method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.LightingBrightnessReading>> RunAsync(System.Threading.CancellationToken cancellationToken)
 type interface OpenBlade.Protocol.IPerformanceFanDiscriminatorQueryRunner
   method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.PerformanceFanDiscriminatorSnapshot>> RunAsync(System.Threading.CancellationToken cancellationToken)
-type interface OpenBlade.Protocol.IPerformanceFanSetterValidationRunner
-  method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.PerformanceFanSetterValidationResult> RunAsync(OpenBlade.Protocol.PerformanceFanValidationTarget target, System.Threading.CancellationToken cancellationToken)
 type interface OpenBlade.Protocol.IProductionBatteryPort
   interface System.IAsyncDisposable
   method abstract OpenBlade.Contracts.DeviceCapabilities get_Capabilities()
@@ -735,118 +732,6 @@ type sealed class OpenBlade.Protocol.PerformanceFanDiscriminatorSnapshot
   method static System.Boolean op_Inequality(OpenBlade.Protocol.PerformanceFanDiscriminatorSnapshot left, OpenBlade.Protocol.PerformanceFanDiscriminatorSnapshot right)
   method virtual System.Boolean Equals(OpenBlade.Protocol.PerformanceFanDiscriminatorSnapshot other)
   property System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.PerformanceFanDiscriminatorReading> Readings { get; init; }
-type sealed class OpenBlade.Protocol.PerformanceFanSetterValidationResult
-  interface System.IEquatable<OpenBlade.Protocol.PerformanceFanSetterValidationResult>
-  ctor (OpenBlade.Protocol.PerformanceFanValidationTarget Target, OpenBlade.Protocol.PerformanceFanThermalPair Baseline, OpenBlade.Protocol.PerformanceFanThermalPair Candidate, OpenBlade.Protocol.FanRpmReadings CandidateFanRpm, System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.FanRpmReadings> CandidateFanRpmSamples, OpenBlade.Protocol.PerformanceFanThermalPair Restoration, System.Boolean ApplyAttempted, System.Boolean ApplyAcknowledged, System.Boolean CandidateConfirmed, System.Boolean RestoreAttempted, System.Boolean RestoreAcknowledged, System.Boolean Restored, System.Boolean IndeterminatePartialWrite, System.Boolean ManualRecoveryRequired, OpenBlade.Protocol.PerformanceFanValidationFailure Failure)
-  method OpenBlade.Protocol.FanRpmReadings get_CandidateFanRpm()
-  method OpenBlade.Protocol.PerformanceFanSetterValidationResult <Clone>$()
-  method OpenBlade.Protocol.PerformanceFanThermalPair get_Baseline()
-  method OpenBlade.Protocol.PerformanceFanThermalPair get_Candidate()
-  method OpenBlade.Protocol.PerformanceFanThermalPair get_Restoration()
-  method OpenBlade.Protocol.PerformanceFanValidationFailure get_Failure()
-  method OpenBlade.Protocol.PerformanceFanValidationTarget get_Target()
-  method System.Boolean get_ApplyAcknowledged()
-  method System.Boolean get_ApplyAttempted()
-  method System.Boolean get_CandidateConfirmed()
-  method System.Boolean get_IndeterminatePartialWrite()
-  method System.Boolean get_ManualRecoveryRequired()
-  method System.Boolean get_RestoreAcknowledged()
-  method System.Boolean get_RestoreAttempted()
-  method System.Boolean get_Restored()
-  method System.Boolean get_Success()
-  method System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.FanRpmReadings> get_CandidateFanRpmSamples()
-  method System.Void Deconstruct(out OpenBlade.Protocol.PerformanceFanValidationTarget Target, out OpenBlade.Protocol.PerformanceFanThermalPair Baseline, out OpenBlade.Protocol.PerformanceFanThermalPair Candidate, out OpenBlade.Protocol.FanRpmReadings CandidateFanRpm, out System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.FanRpmReadings> CandidateFanRpmSamples, out OpenBlade.Protocol.PerformanceFanThermalPair Restoration, out System.Boolean ApplyAttempted, out System.Boolean ApplyAcknowledged, out System.Boolean CandidateConfirmed, out System.Boolean RestoreAttempted, out System.Boolean RestoreAcknowledged, out System.Boolean Restored, out System.Boolean IndeterminatePartialWrite, out System.Boolean ManualRecoveryRequired, out OpenBlade.Protocol.PerformanceFanValidationFailure Failure)
-  method System.Void set_ApplyAcknowledged(System.Boolean value)
-  method System.Void set_ApplyAttempted(System.Boolean value)
-  method System.Void set_Baseline(OpenBlade.Protocol.PerformanceFanThermalPair value)
-  method System.Void set_Candidate(OpenBlade.Protocol.PerformanceFanThermalPair value)
-  method System.Void set_CandidateConfirmed(System.Boolean value)
-  method System.Void set_CandidateFanRpm(OpenBlade.Protocol.FanRpmReadings value)
-  method System.Void set_CandidateFanRpmSamples(System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.FanRpmReadings> value)
-  method System.Void set_Failure(OpenBlade.Protocol.PerformanceFanValidationFailure value)
-  method System.Void set_IndeterminatePartialWrite(System.Boolean value)
-  method System.Void set_ManualRecoveryRequired(System.Boolean value)
-  method System.Void set_Restoration(OpenBlade.Protocol.PerformanceFanThermalPair value)
-  method System.Void set_RestoreAcknowledged(System.Boolean value)
-  method System.Void set_RestoreAttempted(System.Boolean value)
-  method System.Void set_Restored(System.Boolean value)
-  method System.Void set_Target(OpenBlade.Protocol.PerformanceFanValidationTarget value)
-  method override System.Boolean Equals(System.Object obj)
-  method override System.Int32 GetHashCode()
-  method override System.String ToString()
-  method static System.Boolean op_Equality(OpenBlade.Protocol.PerformanceFanSetterValidationResult left, OpenBlade.Protocol.PerformanceFanSetterValidationResult right)
-  method static System.Boolean op_Inequality(OpenBlade.Protocol.PerformanceFanSetterValidationResult left, OpenBlade.Protocol.PerformanceFanSetterValidationResult right)
-  method virtual System.Boolean Equals(OpenBlade.Protocol.PerformanceFanSetterValidationResult other)
-  property OpenBlade.Protocol.FanRpmReadings CandidateFanRpm { get; init; }
-  property OpenBlade.Protocol.PerformanceFanThermalPair Baseline { get; init; }
-  property OpenBlade.Protocol.PerformanceFanThermalPair Candidate { get; init; }
-  property OpenBlade.Protocol.PerformanceFanThermalPair Restoration { get; init; }
-  property OpenBlade.Protocol.PerformanceFanValidationFailure Failure { get; init; }
-  property OpenBlade.Protocol.PerformanceFanValidationTarget Target { get; init; }
-  property System.Boolean ApplyAcknowledged { get; init; }
-  property System.Boolean ApplyAttempted { get; init; }
-  property System.Boolean CandidateConfirmed { get; init; }
-  property System.Boolean IndeterminatePartialWrite { get; init; }
-  property System.Boolean ManualRecoveryRequired { get; init; }
-  property System.Boolean RestoreAcknowledged { get; init; }
-  property System.Boolean RestoreAttempted { get; init; }
-  property System.Boolean Restored { get; init; }
-  property System.Boolean Success { get; }
-  property System.Collections.Generic.IReadOnlyList<OpenBlade.Protocol.FanRpmReadings> CandidateFanRpmSamples { get; init; }
-type sealed class OpenBlade.Protocol.PerformanceFanThermalPair
-  interface System.IEquatable<OpenBlade.Protocol.PerformanceFanThermalPair>
-  ctor (System.String Thermal1Hex, System.String Thermal2Hex)
-  method OpenBlade.Protocol.PerformanceFanThermalPair <Clone>$()
-  method System.String get_Thermal1Hex()
-  method System.String get_Thermal2Hex()
-  method System.Void Deconstruct(out System.String Thermal1Hex, out System.String Thermal2Hex)
-  method System.Void set_Thermal1Hex(System.String value)
-  method System.Void set_Thermal2Hex(System.String value)
-  method override System.Boolean Equals(System.Object obj)
-  method override System.Int32 GetHashCode()
-  method override System.String ToString()
-  method static System.Boolean op_Equality(OpenBlade.Protocol.PerformanceFanThermalPair left, OpenBlade.Protocol.PerformanceFanThermalPair right)
-  method static System.Boolean op_Inequality(OpenBlade.Protocol.PerformanceFanThermalPair left, OpenBlade.Protocol.PerformanceFanThermalPair right)
-  method virtual System.Boolean Equals(OpenBlade.Protocol.PerformanceFanThermalPair other)
-  property System.String Thermal1Hex { get; init; }
-  property System.String Thermal2Hex { get; init; }
-type enum OpenBlade.Protocol.PerformanceFanValidationFailure
-  field System.Int32 value__
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure ApplyWriteIndeterminate = 9
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure BaselineFixedSpeedCannotBeRestored = 7
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure BaselineNotBalanced = 20
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure BaselineNotRequiredBaseMode = 21
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure BaselinePairMismatch = 6
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure BaselineReadFailed = 5
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure Canceled = 19
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure CandidatePairMismatch = 11
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure CandidateReadFailed = 10
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure CandidateTargetMismatch = 12
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure Conflict = 2
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure ConflictDetectionFailed = 3
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure FixedFanRpmOutOfRange = 18
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure FixedFanRpmReadFailed = 17
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure None = 0
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure OpenFailed = 4
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure RestorationMismatch = 16
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure RestorationPairMismatch = 15
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure RestorationReadFailed = 14
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure RestoreWriteIndeterminate = 13
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure SafetyAdmissionLost = 23
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure SustainedValidationFailed = 22
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure TargetAlreadyActive = 8
-  field const OpenBlade.Protocol.PerformanceFanValidationFailure WrongTarget = 1
-type enum OpenBlade.Protocol.PerformanceFanValidationTarget
-  field System.Int32 value__
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget Balanced = 0
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget BatteryBalanced = 5
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget BatterySaver = 4
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget Fixed5400 = 3
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget HyperBoost = 6
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget HyperBoostFromPerformance = 8
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget HyperBoostFromSilent = 7
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget Performance = 2
-  field const OpenBlade.Protocol.PerformanceFanValidationTarget Silent = 1
 type struct OpenBlade.Protocol.PowerTransitionDeviceStateReadResult
   interface System.IEquatable<OpenBlade.Protocol.PowerTransitionDeviceStateReadResult>
   ctor (OpenBlade.Contracts.ConfirmedDeviceState State, System.Boolean LightingOffConfirmationUnavailable)
