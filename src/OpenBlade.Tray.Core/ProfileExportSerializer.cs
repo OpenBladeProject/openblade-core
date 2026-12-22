@@ -12,7 +12,7 @@ public sealed record ProfileExportDocument(
 
 public static class ProfileExportSerializer
 {
-    public const int CurrentSchemaVersion = 18;
+    public const int CurrentSchemaVersion = 19;
     public const int MaximumFileSizeBytes = 1024 * 1024;
 
     private const int KeyboardEffectControlSchemaVersion = 17;
@@ -43,6 +43,7 @@ public static class ProfileExportSerializer
         ValidateThxAudio(profiles);
         ValidateApplicationProfiles(profiles);
         ValidateIndependentLighting(profiles);
+        ValidateCoolingPad(profiles);
         if (string.IsNullOrWhiteSpace(applicationVersion))
         {
             throw new ArgumentException(
@@ -87,7 +88,7 @@ public static class ProfileExportSerializer
             11 => DeserializeVersion11(json),
             12 => DeserializeVersion11(json),
             13 => DeserializeVersion11(json),
-            14 or 15 or 16 or 17 or 18 => DeserializeCurrentShape(json),
+            14 or 15 or 16 or 17 or 18 or 19 => DeserializeCurrentShape(json),
             > CurrentSchemaVersion => throw new InvalidDataException(
                 $"Profile schema {schemaVersion} was created by a newer version of OpenBlade."),
             _ => throw new InvalidDataException(
@@ -104,6 +105,7 @@ public static class ProfileExportSerializer
         ValidateThxAudio(profiles);
         ValidateApplicationProfiles(profiles);
         ValidateIndependentLighting(profiles);
+        ValidateCoolingPad(profiles);
         return schemaVersion == KeyboardEffectControlSchemaVersion
             ? LightingSettingsFactory.PreserveLegacyIndependentProfileIntent(profiles)
             : profiles;
@@ -128,6 +130,10 @@ public static class ProfileExportSerializer
             if (schemaVersion < 18 && LightingSettingsValidation.ContainsZoneControlIntent(document.RootElement))
             {
                 throw new InvalidDataException("Lighting zone controls require profile schema 18.");
+            }
+            if (schemaVersion < 19 && CoolingPadSettings.ContainsProfileEntry(document.RootElement))
+            {
+                throw new InvalidDataException("Cooling pad settings require profile schema 19.");
             }
             if (schemaVersion < 16)
             {
@@ -206,6 +212,20 @@ public static class ProfileExportSerializer
                 || !Valid(profile.Overrides.UsbC?.Lighting)))
         {
             throw new InvalidDataException("The profile file contains invalid independent lighting controls.");
+        }
+    }
+
+    private static void ValidateCoolingPad(ProfileSet profiles)
+    {
+        if (!CoolingPadSettings.IsProfileEntry(profiles.PluggedIn.CoolingPad)
+            || !CoolingPadSettings.IsProfileEntry(profiles.Battery.CoolingPad)
+            || !CoolingPadSettings.IsProfileEntry(profiles.UsbC.CoolingPad)
+            || profiles.ApplicationProfiles.Any(profile =>
+                !CoolingPadSettings.IsProfileEntry(profile.Overrides.PluggedIn?.CoolingPad)
+                || !CoolingPadSettings.IsProfileEntry(profile.Overrides.Battery?.CoolingPad)
+                || !CoolingPadSettings.IsProfileEntry(profile.Overrides.UsbC?.CoolingPad)))
+        {
+            throw new InvalidDataException("The profile file contains invalid cooling pad settings.");
         }
     }
 

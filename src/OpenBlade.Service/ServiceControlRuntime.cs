@@ -1872,6 +1872,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                         throw new InvalidDataException("Changed Custom performance intent requires explicit support from the current device.");
                     }
                 }
+                await EnsureProfilesFitStatusFrameAsync(profiles, token).ConfigureAwait(false);
                 await ConfigurationStore.SaveProfilesAsync(profiles, token);
                 bool fanStopPreferenceChanged = Automation.Profiles.Battery.StopFansInBatterySaver
                     != profiles.Battery.StopFansInBatterySaver;
@@ -13139,7 +13140,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         EnsureInitialized();
         Interlocked.Exchange(ref fanStopShutdownStarted, 1);
         PauseAutomaticFanStopIfArmed(FanStopAutomationPauseReason.SessionChanged);
-        coolingPadControl.Revoke();
+        coolingPadControl.RevokeUntilNextStart();
         ControlOperationResult? padCleanup = null;
         CloseThermalConvergenceAdmission(
             ThermalConvergenceReason.Shutdown,
@@ -13231,7 +13232,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     {
         EnsureInitialized();
         PauseAutomaticFanStopIfArmed(FanStopAutomationPauseReason.SessionChanged);
-        coolingPadControl.Revoke();
+        coolingPadControl.RevokeUntilNextStart();
         ControlOperationResult? padCleanup = null;
         CloseThermalConvergenceAdmission(
             ThermalConvergenceReason.LowPower,
@@ -22093,6 +22094,62 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         {
             ClearLastFanCurveTargets();
         }
+    }
+
+    // The status carries every profile, and a frame over the limit reaches no client. The largest
+    // lighting is measured as active too; this is for the rest, such as the capabilities added
+    // when the laptop is identified after the save.
+    private const int StatusFrameReserveBytes = 2560;
+
+    private async Task EnsureProfilesFitStatusFrameAsync(ProfileSet profiles, CancellationToken token)
+    {
+        ServiceStatusSnapshot current = GetStatus();
+        // Profiles already over the reserve can still be edited or made smaller.
+        if (LargestProfileBytes(current, profiles) > LargestProfileBytes(current, Automation.Profiles)
+            && !await StatusFrameFitsAsync(current, profiles, token).ConfigureAwait(false))
+        {
+            throw new InvalidDataException(
+                "The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again.");
+        }
+    }
+
+    private static int JsonBytes<T>(T value) => System.Text.Json.JsonSerializer.SerializeToUtf8Bytes(value).Length;
+
+    // Grows and shrinks with the frame below, and still compares sets whose frames do not fit.
+    private static int LargestProfileBytes(ServiceStatusSnapshot status, ProfileSet profiles) =>
+        JsonBytes(profiles) + 3 * JsonBytes(LargestLighting(status, profiles));
+
+    // The saved lighting, or lighting set by hand, that takes the most room when it is active.
+    private static LightingSettings LargestLighting(ServiceStatusSnapshot status, ProfileSet profiles)
+    {
+        PowerSource[] sources = [PowerSource.PluggedIn, PowerSource.Battery, PowerSource.UsbC];
+        return sources.Select(source => profiles.ForPowerSource(source).Lighting)
+            .Concat(profiles.ApplicationProfiles.SelectMany(application =>
+                sources.Select(source => application.Overrides.ForPowerSource(source)?.Lighting)))
+            .Concat([status.ConfirmedState?.Lighting, status.DesiredState.Lighting.Value, status.LightingOverride?.Value])
+            .OfType<LightingSettings>()
+            .MaxBy(JsonBytes)!;
+    }
+
+    private static async Task<bool> StatusFrameFitsAsync(ServiceStatusSnapshot status, ProfileSet profiles, CancellationToken token)
+    {
+        LightingSettings largest = LargestLighting(status, profiles);
+        status = status with
+        {
+            Profiles = profiles,
+            ConfirmedState = (status.ConfirmedState ?? UnknownConfirmedState) with { Lighting = largest },
+            DesiredState = status.DesiredState with
+            { Lighting = new ResolvedSetting<LightingSettings>(largest, SettingValueSource.PowerProfile) },
+            LightingOverride = new ManualOverride<LightingSettings>(largest, OverrideLifetime.Persistent),
+        };
+        using var frame = new MemoryStream();
+        try
+        {
+            await IpcMessageCodec.WriteServerFrameAsync(frame,
+                new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, status), token).ConfigureAwait(false);
+            return frame.Length <= OpenBladeIpc.MaximumMessageBytes - StatusFrameReserveBytes;
+        }
+        catch (InvalidDataException) { return false; }
     }
 
     private static bool IsIntentFailure(Exception exception) => exception is

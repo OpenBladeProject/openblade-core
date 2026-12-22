@@ -3173,4 +3173,28 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_ProgressRingDownloadingUpdate.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Загрузка обновления OpenBlade</value>
   </data>
+  <data name="Applications_CoolingPad" xml:space="preserve">
+    <value>Охлаждающая подставка</value>
+  </data>
+  <data name="Applications_CopyCoolingPad" xml:space="preserve">
+    <value>Скопировать текущие настройки подставки</value>
+  </data>
+  <data name="Applications_KeepCoolingPad" xml:space="preserve">
+    <value>Оставить сохранённые настройки подставки для этого приложения</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
+    <value>Удалить из профиля</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
+    <value>Охлаждающая подставка</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
+    <value>Охлаждающая подставка</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileSectionText.Text" xml:space="preserve">
+    <value>Профили</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
+    <value>Активный профиль питания</value>
+  </data>
 </root>

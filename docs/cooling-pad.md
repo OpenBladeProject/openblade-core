@@ -11,13 +11,15 @@ setting; each change applies after a short pause, like the laptop controls, and
 the page refreshes the pad status while it is open. Until you choose a setting,
 the pad keeps its own settings. The page always shows the settings the service
 is running, including ones changed by another OpenBlade client; a change you are
-making takes precedence until it applies. Reconnecting the pad does not start
-control automatically.
+making takes precedence until it applies.
 
 OpenBlade hands the pad back to its own settings when the laptop sleeps or shuts
-down and when the service stops, for example during an update. Once Windows is
-awake and you are signed in again, it applies your cooling-pad settings again
-when **If settings change outside OpenBlade** is set to **Restore them**.
+down and when the service stops, for example during an update. It applies your
+cooling-pad settings again when Windows starts and you sign in, when the laptop
+wakes, and when you reconnect the pad, whatever the pad is set to at that point.
+This includes lighting you last changed with the pad's own button. Reconnect the
+pad to the same USB port; on another port, OpenBlade can't control it or hand it
+back. If the pad shows an effect OpenBlade can't read, only the fan settings apply.
 **Release control** stops this until you choose a setting again. If the handback
 can't finish, or control stops after the connection to the pad is lost, the page
 shows no mode selected. Choosing a fan or lighting mode applies it together with
@@ -33,7 +35,31 @@ lighting setting, including the one you had before, to manage it again. OpenBlad
 fourth change, for a lighting change when it controls only the lighting, or when
 your settings cannot be applied again. The
 changed part stays as it is, the parts OpenBlade changed return to the pad's
-own settings, and control stays off until you choose a setting.
+own settings, and control stays off until you choose a setting or the next
+start, wake or reconnection.
+
+## Cooling pad settings in profiles
+
+Each power profile can keep its own fan and lighting settings for the pad.
+Choose the settings on the Cooling pad page, then select **Save to AC profile**,
+**Save to battery profile** or **Save to low-power profile** under **Profiles**.
+OpenBlade switches the pad when the power source changes. A profile without its
+own settings uses the ones saved on the page, and **Remove from profile** returns
+to that. The Profiles page compares the saved settings.
+
+An application profile can have pad settings too: edit the application and choose
+**Copy the current cooling pad settings** under **Cooling pad**. They replace the
+power profile's settings while that application profile is active.
+
+A change made on the page while a profile has its own settings lasts until the
+power source or application profile changes, or until the next start. Save it to
+the profile to keep it; the settings saved on the page stay as they were. When a
+profile sets only the fan or only the lighting, the other goes back to the pad's
+own setting. Profiles change the pad only after you have chosen a pad
+setting, and not after **Release control**. **Allow apps to request more cooling**
+stays one setting for all profiles.
+
+## Changes OpenBlade can't see or confirm
 
 OpenBlade can't see the pad's fan button. In Automatic and with a curve,
 OpenBlade keeps setting the fan speed, so a press lasts only a moment. To use
@@ -90,14 +116,48 @@ sync (profile 0) and restoration (profile 0 when the baseline has it). Otherwise
 write, or after a controller or identity boundary, the lighting mode is
 unconfirmed instead of read from profile 1 alone.
 
-The service resumes control only after a clean service-owned handback, and only
-under **Restore them**. It keeps a
-per-user resume record beside the saved settings, written by an Apply that takes
-control and removed by **Release control**. A retained restoration journal,
-paused writes, a failed Apply or a configuration failure all wait for the user.
-Resumption uses the same session, power and per-command admission as an Apply,
-checks a closed admission again each second, and waits five seconds after an
-attempt that reached the pad and was refused. Shutdown cleanup is never undone.
+The service applies the settings at every start: when it starts or loads a user,
+after sleep, after a session returns and after a confirmed disconnection ends.
+**If settings change outside OpenBlade** does not affect a start; it covers
+changes found while control runs. The service keeps a per-user resume record
+beside the saved settings, written by an Apply that takes control and removed by
+**Release control**. Releasing after an outside change keeps the record, so only
+the next start takes control again. A start uses the same session, power and
+per-command admission as an Apply and checks a closed admission again each
+second. A refused attempt is tried again after five seconds. A failed attempt that
+submitted nothing waits twice as long each time, up to five minutes. An
+uncertain write during control stops automatic applies until the user's next
+Apply or the next start. A configuration failure waits for the user. Shutdown
+cleanup is never undone. A start applies every managed part, so it also ends the
+kept-lighting state described below; the lighting opt-in covers changes found
+while control runs. Lighting that could not be restored later (an unread effect
+or another controller's custom frame) is kept while the fan settings apply.
+
+A restoration journal can outlive the service, for example after a crash. The
+settled record (`settled.json`) is deleted before the first write of an Apply,
+Release or profile switch and written again once every write is confirmed. Curve,
+fixed-target and keyboard-sync updates in between leave it in place: they stay
+within the applied mode, and a start reads the pad and confirms what it writes.
+With the record, the next start reads the
+pad, checks that it is the same one, and applies the settings; the journal's
+original baseline stays for Release. Without it, or if it is damaged, the last
+write's outcome is unknown, and writes wait for a read. A pending start applies
+after that read. The journal is bound to the pad's USB path, so a pad moved to
+another port during control stays blocked until it is back on its first port.
+
+The pad settings that apply are the active application profile's, then the active
+power profile's, then the page's saved ones. Automatic changes do not overwrite the page's
+saved settings, and the app cooling permission always comes from those. An Apply
+while a profile entry runs saves only that permission, unless no page settings
+have been chosen yet. A switch writes only the parts that differ, returns parts
+the new entry keeps to the baseline, and first leaves any change made elsewhere
+to maintenance. A switch that fails without submitting anything is tried again as
+a switch, so kept lighting stays; a refusal, such as from a competing controller,
+stops control until the next start. The service refuses a profile save whose
+status, with its largest lighting effect active, would not fit the 64 KiB message
+limit. While the
+power source is unknown, a running pad keeps its settings. Profile document
+schema 28, profile export schema 19 and IPC protocol 92 add the profile entry.
 
 An Apply refused before submission saves nothing: the saved request, resume
 record and restoration journal stay as they were, so maintenance and resumption
@@ -113,8 +173,7 @@ connection, described below: the session is closed and reopened. A refusal, such
 as from a competing controller, stops control as a failed operation. Checks run every five seconds,
 each one full configuration read. The restore allowance is held in memory and
 starts again after a service restart or an accepted Apply. A policy upgraded from
-an earlier version restores nothing, and does not resume, until its disclosure
-has been seen. The firmware cannot report which owner's fan
+an earlier version restores no outside change until its disclosure has been seen. The firmware cannot report which owner's fan
 record is running, so a change written under the other owner is not detected.
 The pad's own fan button is not detected either. On firmware 1.10.00 the fan
 changed on a press while the record OpenBlade compares stayed the same: the
@@ -130,15 +189,14 @@ button's speed stays while status reports the confirmed record.
 
 Without the lighting opt-in, a lighting change found during fan control is kept:
 the ownership journal drops its lighting part, so **Release control** and service
-handback restore only the fan, and later checks, restorations, reconnects,
-keyboard-sync frames and resumption leave lighting alone. The user's next Apply
-manages lighting again, and **Release control** or a user change ends the kept
-state. Status reports it as `LightingKept` (IPC protocol 90). The tray then
+handback restore only the fan, and later checks, restorations, profile switches
+and keyboard-sync frames leave lighting alone. The user's next Apply or the next
+start manages lighting again, and **Release control** or a user change ends the
+kept state. Status reports it as `LightingKept` (IPC protocol 90). The tray then
 selects no lighting mode, so choosing the saved one is a change that applies it;
 without this, the saved mode stayed selected and choosing it again sent nothing.
 A fan change made while no lighting is selected saves lighting as Keep, as it
-does after a release. The kept state is held in memory, so after a service
-restart resumption applies the saved lighting again. When the saved settings control only the
+does after a release. When the saved settings control only the
 lighting, there is nothing left to control and the change releases control.
 
 A status read submits nothing. When one times out or finds the session retired,
@@ -154,7 +212,8 @@ exact-device session. Three failed comparison reads in a row close the
 session the same way, even when it has not retired itself. A new session cannot tell which fan owner or effect record
 the old one confirmed, so during control it does not compare those. **Restore
 them** applies the saved settings again, counted against the same restore
-allowance; **Notify me** stops control. Without the lighting opt-in, lighting is
+allowance; **Notify me** stops control. An unplug shorter than the two-second
+discovery check looks the same as such a lost session. Without the lighting opt-in, lighting is
 rewritten only when the stored effect, brightness and device mode still match;
 otherwise it is kept as for an outside change and only the fan is applied again.
 

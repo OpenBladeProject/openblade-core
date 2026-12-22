@@ -56,6 +56,25 @@ public sealed partial class IpcMessageCodecTests
         Assert.False(projected["capabilities"]!.AsObject().ContainsKey("supportsFanStop"));
     }
 
+    [Fact]
+    public async Task CoolingPadProfileSettingsRoundTripAndProtocol51OmitsThem()
+    {
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        ServiceStatusSnapshot status = CreateStatus();
+        status = status with { Profiles = status.Profiles with { PluggedIn = status.Profiles.PluggedIn with { CoolingPad = pad } } };
+        Assert.Equal(pad, (await RoundTripStatusAsync(status)).Profiles.PluggedIn.CoolingPad);
+        using MemoryStream stream = new();
+        await IpcMessageCodec.WriteProtocol51ReadOnlyServerFrameAsync(stream,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, status), default);
+        JsonObject projected = FramedJsonObject(stream)["status"]!["profiles"]!["pluggedIn"]!.AsObject();
+        Assert.False(projected.ContainsKey("coolingPad"));
+        ServiceStatusSnapshot invalid = status with
+        {
+            Profiles = status.Profiles with { Battery = status.Profiles.Battery with { CoolingPad = pad with { AllowDemandApi = true } } },
+        };
+        await Assert.ThrowsAnyAsync<Exception>(() => RoundTripStatusAsync(invalid));
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -889,7 +908,7 @@ public sealed partial class IpcMessageCodecTests
             BatteryProtectionOverride = false,
         };
 
-        Assert.Equal(91, OpenBladeIpc.ProtocolVersion);
+        Assert.Equal(92, OpenBladeIpc.ProtocolVersion);
         Assert.Equal(request, await RoundTripRequestAsync(request));
         ServiceStatusSnapshot roundTrip = await RoundTripStatusAsync(status);
         Assert.Equal([80], roundTrip.Capabilities!.ChargeLimits);
@@ -931,7 +950,7 @@ public sealed partial class IpcMessageCodecTests
         using MemoryStream requestBytes = new();
         await IpcMessageCodec.WriteRequestAsync(requestBytes, request, CancellationToken.None);
         JsonObject requestJson = FramedJsonObject(requestBytes);
-        Assert.Equal(91, requestJson["version"]!.GetValue<int>());
+        Assert.Equal(92, requestJson["version"]!.GetValue<int>());
         Assert.Equal(wireValue, requestJson["value"]!["value"]!.GetValue<int>());
         requestBytes.Position = 0;
         Assert.Equal(request, await IpcMessageCodec.ReadRequestAsync(requestBytes, CancellationToken.None));
@@ -1028,7 +1047,7 @@ public sealed partial class IpcMessageCodecTests
                 }),
             CancellationToken.None);
         JsonObject json = FramedJsonObject(encoded);
-        Assert.Equal(91, json["version"]!.GetValue<int>());
+        Assert.Equal(92, json["version"]!.GetValue<int>());
         JsonObject status = Assert.IsType<JsonObject>(json["status"]);
         JsonObject capabilities = Assert.IsType<JsonObject>(status["capabilities"]);
         Assert.True(capabilities.Remove("supportsDirectManualFanTransitions"));
@@ -1063,7 +1082,7 @@ public sealed partial class IpcMessageCodecTests
             await IpcMessageCodec.ReadServerFrameAsync(encoded, CancellationToken.None));
         Assert.True(roundTrip.Status.Capabilities!.SupportsManualFansOnLimitedPower);
         JsonObject json = FramedJsonObject(encoded);
-        Assert.Equal(91, json["version"]!.GetValue<int>());
+        Assert.Equal(92, json["version"]!.GetValue<int>());
         JsonObject status = Assert.IsType<JsonObject>(json["status"]);
         JsonObject capabilities = Assert.IsType<JsonObject>(status["capabilities"]);
         Assert.True(capabilities.Remove("supportsManualFansOnLimitedPower"));
@@ -1626,7 +1645,7 @@ public sealed partial class IpcMessageCodecTests
 
         ServiceStatusSnapshot actual = await RoundTripStatusAsync(expected);
 
-        Assert.Equal(91, OpenBladeIpc.ProtocolVersion);
+        Assert.Equal(92, OpenBladeIpc.ProtocolVersion);
         AssertStatusEqual(expected, actual);
     }
 
@@ -2344,7 +2363,7 @@ public sealed partial class IpcMessageCodecTests
             IpcMessageCodec.WriteRequestAsync(stream, request, CancellationToken.None));
 
         Assert.Equal("IPC protocol version is unsupported.", exception.Message);
-        Assert.Equal(91, exception.ExpectedVersion);
+        Assert.Equal(92, exception.ExpectedVersion);
         Assert.Equal(previousProtocolVersion, exception.ActualVersion);
     }
 
@@ -2384,7 +2403,7 @@ public sealed partial class IpcMessageCodecTests
             IpcMessageCodec.ReadRequestAsync(stream, CancellationToken.None));
 
         Assert.Equal("IPC protocol version is unsupported.", exception.Message);
-        Assert.Equal(91, exception.ExpectedVersion);
+        Assert.Equal(92, exception.ExpectedVersion);
         Assert.Equal(previousProtocolVersion, exception.ActualVersion);
     }
 
@@ -2436,7 +2455,7 @@ public sealed partial class IpcMessageCodecTests
             IpcMessageCodec.ReadServerFrameAsync(stream, CancellationToken.None));
 
         Assert.Equal("IPC protocol version is unsupported.", exception.Message);
-        Assert.Equal(91, exception.ExpectedVersion);
+        Assert.Equal(92, exception.ExpectedVersion);
         Assert.Equal(previousProtocolVersion, exception.ActualVersion);
     }
 

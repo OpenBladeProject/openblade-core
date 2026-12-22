@@ -73,6 +73,7 @@ public sealed partial class MainWindow
         "PowerMode" or "WindowsPowerMode" or "GpuTuning" =>
             new("", "", LaptopNavigationItem, LaptopPage, PowerModeCard),
         "Fans" => new("", "", LaptopNavigationItem, LaptopPage, FansCard),
+        "CoolingPad" => new("", "", CoolingPadNavigationItem, CoolingPadPage, CoolingPadProfileRow),
         "BatteryProtection" or "ChargeLimit" =>
             new("", "", LaptopNavigationItem, LaptopPage, BatteryCard),
         "FunctionKeyBehavior" or "GamingMode" or "GamingModeWindowsKey" or "GamingModeAltTab" =>
@@ -123,7 +124,7 @@ public sealed partial class MainWindow
             compact ? "ProfilesCompactLayout" : "ProfilesComparisonLayout");
         Button[] rows = Descendants(layout).OfType<Button>()
             .Where(button => button.Tag is string).ToArray();
-        if (layout.Visibility != Visibility.Visible || rows.Length != 21)
+        if (layout.Visibility != Visibility.Visible || rows.Length != 22)
         {
             throw new InvalidOperationException(
                 $"The profile comparison layout was not realized: compact={compact}, "

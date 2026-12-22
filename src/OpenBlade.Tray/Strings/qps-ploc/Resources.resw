@@ -3205,4 +3205,28 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_ProgressRingDownloadingUpdate.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>[!! Dównlóádíng thé OpenBlade úpdáté ~~~~~~~ !!]</value>
   </data>
+  <data name="Applications_CoolingPad" xml:space="preserve">
+    <value>[!! Cóólíng pád ~~~~ !!]</value>
+  </data>
+  <data name="Applications_CopyCoolingPad" xml:space="preserve">
+    <value>[!! Cópý thé cúrrént cóólíng pád séttíngs ~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="Applications_KeepCoolingPad" xml:space="preserve">
+    <value>[!! Kéép thís ápplícátíón's sávéd cóólíng pád séttíngs ~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
+    <value>[!! Rémóvé fróm prófílé ~~~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
+    <value>[!! Cóólíng pád ~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
+    <value>[!! Cóólíng pád ~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileSectionText.Text" xml:space="preserve">
+    <value>[!! Prófílés ~~~ !!]</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
+    <value>[!! Áctívé pówér prófílé ~~~~~~~ !!]</value>
+  </data>
 </root>
