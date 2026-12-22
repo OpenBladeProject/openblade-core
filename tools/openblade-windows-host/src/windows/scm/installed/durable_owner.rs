@@ -10,10 +10,12 @@ use crate::{
     loaded_origin::Origin,
     windows_protected_path::{self as paths, Policy},
 };
+#[cfg(feature = "service-thermal-mutation-v1")]
+use std::io::{Seek, Write};
 use std::{
     ffi::OsStr,
     fs::File,
-    io::{self, Read, Seek, Write},
+    io::{self, Read},
     path::PathBuf,
     sync::{
         Arc, Mutex,

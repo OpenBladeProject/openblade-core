@@ -308,9 +308,6 @@ fn a_sealed_file_is_one_spelling_and_a_generation_holds_a_bounded_number() {
     }
 }
 
-/// A seal that ends at any step leaves a history that reads as before, and
-/// the next clean start finishes it.
-#[cfg(feature = "service-thermal-mutation-v1")]
 /// A launch or drain record that is cut has not happened: a later start reads
 /// the generation as it was, and the next publication replaces the stage.
 #[test]
@@ -394,6 +391,9 @@ fn a_cut_inside_a_launch_or_drain_record_leaves_the_generation_readable() {
     std::fs::remove_dir_all(&path).unwrap();
 }
 
+/// A seal that ends at any step leaves a history that reads as before, and
+/// the next clean start finishes it.
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[test]
 fn a_launch_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
     use crate::sealed_files::Folder;
