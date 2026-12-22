@@ -14,6 +14,9 @@
 //! interpolate between the frames of the reviewed sanitized oracle fixtures,
 //! embedded byte for byte and checked as managed checks them. A fixture that
 //! fails its pin or its metadata leaves those effects unsupported.
+//!
+//! `rz09_0528` draws the same effects for the RZ09-0528 from its own oracles,
+//! periods, palette and rounding, through the shared math below.
 use openblade_protocol::lighting::matrix::{COLUMNS, MatrixFrame, Rgb, SLOT_COUNT, is_canvas_hole};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
@@ -22,6 +25,9 @@ use std::sync::OnceLock;
 #[cfg(feature = "service-lighting-effects-v2")]
 mod host;
 mod inflate;
+// No frame writer of that model exists yet, so only tests build its renderers.
+#[cfg(all(test, feature = "service-lighting-effects-v2"))]
+mod rz09_0528;
 #[cfg(feature = "service-lighting-effects-v2")]
 mod sequence;
 
