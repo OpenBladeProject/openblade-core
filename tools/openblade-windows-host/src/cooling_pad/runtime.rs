@@ -65,6 +65,7 @@ const DIFFERENT_PAD: &str = "The cooling pad is on a different USB port, or anot
 const WAITING_FOR_TEMPERATURE: &str =
     "Cooling pad curve is waiting for a reading from its selected temperature source.";
 const STOPPED: &str = "Cooling pad control is stopped.";
+const PANICKED: &str = "Cooling pad control stopped after an internal error. Read the pad's configuration before continuing.";
 pub(crate) const SOURCE: &str = "Razer RC21-0230 source-backed experimental";
 
 /// `CoolingPadConnectionState`.
@@ -930,10 +931,12 @@ impl<P: Provider> Runtime<P> {
         let applied = opened(&mut self.device)?.read_snapshot(cancel)?;
         self.project(&applied);
         let manages = fan || lighting;
-        let continues =
-            manages && epoch == shared.generation() && !cancel.requested() && (self.authority)();
+        let continues = manages && !cancel.requested() && (self.authority)();
         let retained = self.ownership.is_some();
         self.update(|status| {
+            // `revoke` advances the generation before it takes this lock, so
+            // one that ran meanwhile is seen here and is never overwritten.
+            let continues = continues && epoch == shared.generation();
             status.active = continues;
             status.recovery_required = !continues && retained;
             status.writes_paused = false;
@@ -1183,13 +1186,10 @@ impl<P: Provider> Runtime<P> {
         }
         let shared = self.shared.clone();
         let authority = self.authority.clone();
-        let allowed = || {
-            epoch == shared.generation()
-                && !cancel.requested()
-                && shared.lock().active
-                && authority()
-                && admission()
-        };
+        // Control ends on another thread only through `revoke`, which the
+        // generation shows.
+        let allowed =
+            || epoch == shared.generation() && !cancel.requested() && authority() && admission();
         let settings = status.requested;
         let driven = settings.fan_mode.is_temperature_driven();
         let mut fan_target = None;
@@ -1860,6 +1860,16 @@ impl<P: Provider> Runtime<P> {
     pub(crate) fn drain(&mut self) {
         self.shared.revoke();
         self.device = None;
+    }
+
+    /// An operation panicked, so what it sent to the pad is unknown. As after
+    /// any uncertain write, control ends and a read comes first. Nothing is
+    /// sent from here.
+    pub(crate) fn recover_from_panic(&mut self) -> Fault {
+        self.pause(PANICKED);
+        self.device = None;
+        self.finish_operation();
+        Fault::uncertain(PANICKED)
     }
 
     fn expire_leases(&mut self) {

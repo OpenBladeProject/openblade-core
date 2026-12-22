@@ -10,10 +10,14 @@ use super::{
 use openblade_domain::cooling_pad::Settings;
 use std::{
     io,
+    panic::{AssertUnwindSafe, catch_unwind},
     sync::Arc,
     thread::{Builder, JoinHandle},
 };
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{
+    mpsc::{self, error::TrySendError},
+    oneshot,
+};
 
 /// Operations waiting for the thread. The maintenance loop has at most one,
 /// and each of the Service's connections at most one.
@@ -138,20 +142,22 @@ pub(crate) struct Worker {
 /// cancellation there instead would pause writes after a frame that completes,
 /// and refuse the handback Stop owes.
 pub(crate) struct Pending {
-    reply: Option<oneshot::Receiver<Result<Option<Reply>, Fault>>>,
+    /// Or why the operation was not queued.
+    reply: Result<oneshot::Receiver<Result<Option<Reply>, Fault>>, Fault>,
 }
 
 impl Pending {
     pub(crate) async fn reply(self) -> Result<Option<Reply>, Fault> {
-        match self.reply {
-            Some(reply) => reply.await.unwrap_or_else(|_| Err(stopped())),
-            None => Err(stopped()),
-        }
+        self.reply?.await.unwrap_or_else(|_| Err(stopped()))
     }
 }
 
 fn stopped() -> Fault {
     Fault::Other("Cooling pad control has stopped.".to_owned())
+}
+
+fn busy() -> Fault {
+    Fault::Other("Cooling pad control is busy. Try again.".to_owned())
 }
 
 impl Worker {
@@ -168,7 +174,12 @@ impl Worker {
             .spawn(move || {
                 let mut runtime = build(owned);
                 while let Some(job) = queue.blocking_recv() {
-                    let ended = run(&mut runtime, job.operation, &job.cancel);
+                    let operation =
+                        AssertUnwindSafe(|| run(&mut runtime, job.operation, &job.cancel));
+                    // The runtime stays valid: a panic leaves its state as an
+                    // uncertain write does.
+                    let ended = catch_unwind(operation)
+                        .unwrap_or_else(|_| Err(runtime.recover_from_panic()));
                     // The caller may have gone.
                     let _ = job.reply.send(ended);
                 }
@@ -195,12 +206,15 @@ impl Worker {
             cancel,
             reply,
         };
-        let queued = self
-            .jobs
-            .as_ref()
-            .is_some_and(|jobs| jobs.try_send(job).is_ok());
+        let queued = match &self.jobs {
+            Some(jobs) => jobs.try_send(job).map_err(|refused| match refused {
+                TrySendError::Full(_) => busy(),
+                TrySendError::Closed(_) => stopped(),
+            }),
+            None => Err(stopped()),
+        };
         Pending {
-            reply: queued.then_some(ended),
+            reply: queued.map(|()| ended),
         }
     }
 

@@ -145,5 +145,40 @@ fn uncertain_after(trouble: crate::cooling_pad::pad_model::Trouble) {
             .set_fan(FanMode::Off, None, None, OPEN, &cancel)
             .is_err()
     );
+    // Not even a request that sends nothing succeeds.
+    assert!(
+        device
+            .set_fan(FanMode::Keep, None, None, OPEN, &cancel)
+            .is_err()
+    );
     assert_eq!(pad.pad().commands, sent);
+}
+
+#[test]
+fn another_pads_baseline_is_never_written() {
+    let pad = Handle::default();
+    let mut device = pad.device();
+    let cancel = Cancel::default();
+    let mut baseline = device.read_snapshot(&cancel).unwrap();
+    baseline.identity = "FF".repeat(32);
+    let sent = pad.pad().commands;
+    let refused = device.restore(&baseline, true, true, OPEN, &cancel);
+    assert!(matches!(
+        refused,
+        Err(Fault::Operation { unknown: false, .. })
+    ));
+    assert_eq!(pad.pad().commands, sent);
+}
+
+#[test]
+fn a_frame_needs_the_active_mirror() {
+    let pad = Handle::default();
+    let refused = pad
+        .device()
+        .push_mirror_frame(&[[1, 2, 3]; LED_COUNT], OPEN, &Cancel::default());
+    assert_eq!(
+        refused,
+        Err(Fault::refused("Keyboard lighting sync is inactive."))
+    );
+    assert_eq!(pad.pad().commands, 0);
 }

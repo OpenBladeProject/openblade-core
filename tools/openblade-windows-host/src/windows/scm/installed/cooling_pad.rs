@@ -307,25 +307,30 @@ impl Pad {
 
     /// Managed's pad steps of a user's activation: control ends, the pad gets
     /// its own configuration back, and the new user's settings load. The old
-    /// user may already be signed out, so only the new one is checked.
+    /// user may already be signed out, so only the new one is checked. The
+    /// thread runs both steps before any later operation, so a slow one ends
+    /// only the wait for it.
     async fn activate(&self, user: &User) {
         let _serial = self.activation.lock().await;
         let previous = self.active.borrow().clone();
         if previous.as_ref() == Some(user) {
             return;
         }
+        let until = Instant::now() + HANDBACK;
         if previous.is_some_and(|(sid, _)| sid != user.0) {
             self.shared.revoke_until_next_start();
             let handback = Operation::Release {
                 user: None,
                 admission: self.gate.writes(user),
             };
-            let _ = self.submit(handback, budget(HANDBACK)).reply().await;
+            let handback = self.submit(handback, Cancel::until(until.into_std()));
+            let _ = timeout_at(until, handback.reply()).await;
         }
         self.active.replace(Some(user.clone()));
         self.policy.replace(None);
         let load = Operation::SetUser(user.0.clone());
-        let _ = self.submit(load, Cancel::default()).reply().await;
+        let load = self.submit(load, Cancel::default());
+        let _ = timeout_at(until, load.reply()).await;
     }
 
     /// Ends control once for each suspend, also one that a resume followed
@@ -382,10 +387,6 @@ impl Pad {
             deadline,
         }
     }
-}
-
-fn budget(length: Duration) -> Cancel {
-    Cancel::until(std::time::Instant::now() + length)
 }
 
 /// The pad's Stop in progress.

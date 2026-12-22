@@ -330,6 +330,47 @@ fn a_session_return_is_a_start_even_after_control_had_stopped() {
 }
 
 #[test]
+fn a_panic_withdraws_the_settled_marker_and_sends_nothing() {
+    let mut bench = controlling(&fixed(2000));
+    assert!(bench.disk.has("settled"));
+    bench.runtime.recover_from_panic();
+    let status = bench.status();
+    assert!(status.writes_paused && status.recovery_required && !status.active);
+    // The next Service reads first too.
+    assert!(!bench.disk.has("settled"));
+    bench.tick(300);
+    assert_eq!(bench.writes(), []);
+}
+
+#[test]
+fn an_ignored_mode_or_brightness_is_uncertain() {
+    let mirror = Settings {
+        lighting_mode: LightingMode::KeyboardMirror,
+        ..Settings::default()
+    };
+    for (code, settings) in [(MODE, mirror), (BRIGHTNESS, lit(Settings::default()))] {
+        let mut bench = ready();
+        bench.pad.pad().fail(code, 0, Trouble::Ignored);
+        assert_eq!(bench.apply(&settings).outcome, Outcome::Failed, "{code:?}");
+        let status = bench.status();
+        assert!(status.writes_paused && status.recovery_required && !status.active);
+        assert_eq!(bench.writes().last(), Some(&code));
+    }
+}
+
+#[test]
+fn a_part_added_later_keeps_the_first_original() {
+    for first in [fixed(2000), lit(Settings::default())] {
+        let mut bench = controlling(&first);
+        let original = bench.disk.ownership().unwrap().baseline;
+        assert_eq!(bench.apply(&lit(fixed(1500))).outcome, Outcome::Applied);
+        let owned = bench.disk.ownership().unwrap();
+        assert!(owned.fan_changed && owned.lighting_changed);
+        assert_eq!(owned.baseline, original, "{first:?}");
+    }
+}
+
+#[test]
 fn a_start_requested_during_an_apply_is_kept() {
     let mut bench = ready();
     let shared = bench.shared.clone();
@@ -933,6 +974,88 @@ fn control_revoked_during_the_authority_check_does_not_write() {
     bench.pass(1);
     bench.maintain(RESTORE);
     assert!(!bench.status().active);
+    assert_eq!(bench.writes(), []);
+}
+
+/// Another thread may revoke between the apply's last comparison and its
+/// status.
+#[test]
+fn control_revoked_as_an_apply_ends_stays_revoked() {
+    let mut bench = ready();
+    let shared = bench.shared.clone();
+    let continued: Authority = Arc::new(move || {
+        shared.revoke();
+        true
+    });
+    let admission = bench.admission();
+    let reply = bench
+        .runtime
+        .apply(fixed(2000), &admission, continued, None, &Cancel::default())
+        .unwrap();
+    assert_eq!(reply.outcome, Outcome::Applied);
+    let status = bench.status();
+    assert!(!status.active && status.recovery_required && !status.writes_paused);
+    assert_eq!(bench.writes(), [FAN]);
+    // The settings apply again when control can return.
+    bench.follow(Some(plugged_in(None)));
+    assert!(bench.status().active);
+    assert_eq!(bench.writes(), [FAN]);
+}
+
+/// Revokes control as the pad gets its next fan write.
+fn revoke_at_the_fan(bench: &Bench) {
+    let shared = bench.shared.clone();
+    bench.pad.pad().hook = Some(Box::new(move |code| {
+        if code == FAN {
+            shared.revoke();
+        }
+    }));
+}
+
+#[test]
+fn a_revoke_closes_the_next_write_of_an_apply() {
+    let mut bench = ready();
+    revoke_at_the_fan(&bench);
+    assert_eq!(bench.apply(&lit(fixed(2000))).outcome, Outcome::Failed);
+    let status = bench.status();
+    assert!(!status.active && status.recovery_required && !status.writes_paused);
+    assert_eq!(bench.writes(), [FAN]);
+}
+
+#[test]
+fn a_revoke_closes_the_next_write_of_a_restoration() {
+    let mut bench = controlling(&lit(fixed(2000)));
+    revoke_at_the_fan(&bench);
+    assert_eq!(bench.release(false).outcome, Outcome::Failed);
+    // The fan is restored in part, so the record waits for a read.
+    assert!(bench.status().writes_paused);
+    assert!(bench.disk.ownership().is_some());
+    assert_eq!(bench.writes(), [FAN]);
+
+    // The part left after a change made elsewhere goes back the same way.
+    let mut bench = controlling(&lit(fixed(2000)));
+    bench.pad.pad().brightness = 10;
+    revoke_at_the_fan(&bench);
+    bench.pass(5);
+    bench.maintain(NOTIFY);
+    assert!(bench.status().writes_paused);
+    assert!(bench.disk.ownership().is_some());
+    assert_eq!(bench.writes(), [FAN]);
+}
+
+#[test]
+fn control_that_ends_during_the_comparison_does_not_write() {
+    let mut bench = controlling(&curve());
+    bench.world.state().readings.cpu = Some(90);
+    let world = bench.world.clone();
+    bench.pad.pad().hook = Some(Box::new(move |code| {
+        if code == FAN_READ {
+            world.state().continued = false;
+        }
+    }));
+    bench.pass(1);
+    bench.maintain(RESTORE);
+    assert!(!bench.status().active && !bench.status().writes_paused);
     assert_eq!(bench.writes(), []);
 }
 

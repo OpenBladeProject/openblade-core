@@ -107,6 +107,19 @@ fn the_pad_is_present_only_as_its_exact_control_collection() {
             "{other:?}"
         );
     }
+    // A sibling that is not the pad's leaves its collections unknown, also
+    // beside the exact one.
+    for other in others() {
+        let foreign = (other.vendor_id, other.product_id, other.version_number)
+            != (EXACT.vendor_id, EXACT.product_id, EXACT.version_number);
+        let expected = if foreign {
+            Connection::ObservationFailed
+        } else {
+            Connection::PresentExact
+        };
+        let rows = [(CONTROL, Some(EXACT)), (KEYS, Some(other))];
+        assert_eq!(observe(&host(&rows)), expected, "{other:?}");
+    }
 }
 
 #[test]

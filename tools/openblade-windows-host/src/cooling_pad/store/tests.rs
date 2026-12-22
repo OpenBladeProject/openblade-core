@@ -154,6 +154,19 @@ fn an_incomplete_restoration_record_is_never_saved() {
 }
 
 #[test]
+fn settings_outside_their_ranges_are_never_saved() {
+    let (store, disk) = store();
+    let settings = Settings {
+        fixed_rpm: 1,
+        ..Settings::default()
+    };
+    assert!(!settings.is_well_formed());
+    let refused = store.save_settings(USER, &settings, &Cancel::default());
+    assert!(matches!(refused, Err(Fault::Other(_))));
+    assert!(disk.state().files.is_empty());
+}
+
+#[test]
 fn a_canceled_operation_touches_no_file() {
     let (store, disk) = store();
     let cancel = Cancel::default();

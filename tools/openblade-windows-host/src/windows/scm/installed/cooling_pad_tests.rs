@@ -476,6 +476,35 @@ async fn another_users_choices_are_forgotten() {
     assert!(bench.port.pad.policy.borrow().is_none());
 }
 
+/// Neither the handback nor the new user's load holds up a request or the
+/// loop behind an operation in progress; both still run in their order.
+#[tokio::test(start_paused = true)]
+async fn another_user_waits_for_the_pad_no_longer_than_its_handback() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (entered, entries) = std::sync::mpsc::channel();
+    bench.pad.pad().hook = Some(Box::new(move |_| {
+        let _ = entered.send(());
+        let _ = held.recv();
+    }));
+    let read = |user: &str| Operation::Read {
+        user: user.to_owned(),
+    };
+    let first = bench.port.pad.submit(read(USER), Cancel::default());
+    entries.recv().unwrap();
+    let other = (OTHER.to_owned(), SESSION);
+    tokio::time::timeout(HANDBACK * 2, bench.port.pad.activate(&other))
+        .await
+        .expect("the activation waits for the pad");
+    assert_eq!(*bench.port.pad.active.borrow(), Some(other));
+    assert!(!bench.pad_status().active);
+    let last = bench.port.pad.submit(read(OTHER), Cancel::default());
+    drop(release);
+    assert!(first.reply().await.is_ok());
+    assert!(last.reply().await.is_ok());
+}
+
 /// Stop closes the next write of an operation it finds in progress.
 #[tokio::test]
 async fn stop_ends_control_before_the_operation_in_progress_does() {

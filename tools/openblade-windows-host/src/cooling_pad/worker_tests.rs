@@ -1,6 +1,6 @@
 use super::*;
 use crate::cooling_pad::{
-    pad_model::{Disk, Handle, USER},
+    pad_model::{Disk, Handle, OTHER, USER},
     store::Store,
 };
 use openblade_domain::{cooling_pad::FanMode, fan_curve::Temperatures};
@@ -153,7 +153,7 @@ fn a_stopped_worker_accepts_nothing_and_closes_the_pad() {
     worker.stop();
     assert!(!worker.shared().status().active);
     let late = worker.submit(apply(1000), Cancel::default());
-    assert!(matches!(block_on(late.reply()), Err(Fault::Other(_))));
+    assert_eq!(block_on(late.reply()), Err(stopped()));
     wait(|| worker.ended());
     assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
 }
@@ -174,10 +174,73 @@ fn a_full_queue_refuses_instead_of_growing() {
     drop(release);
     block_on(async {
         first.reply().await.unwrap();
-        let mut refused = 0;
+        let mut refused = Vec::new();
         for pending in queued {
-            refused += usize::from(pending.reply().await.is_err());
+            refused.extend(pending.reply().await.err());
         }
-        assert_eq!(refused, 1);
+        assert_eq!(refused, [busy()]);
     });
+}
+
+/// Panics once, at the next set of `code`: the hook ends with its panic.
+fn panic_at(pad: &Handle, code: (u8, u8)) {
+    pad.pad().hook = Some(Box::new(move |at| assert_ne!(at, code, "a test's panic")));
+}
+
+#[test]
+fn a_session_that_panicked_is_not_used_again() {
+    let pad = Handle::default();
+    let worker = worker(&pad);
+    panic_at(&pad, (0x0D, 0x90));
+    let user = USER.to_owned();
+    let read = worker.submit(Operation::Read { user }, Cancel::default());
+    assert!(block_on(read.reply()).is_err());
+    // Nothing is retained, so another user needs no read.
+    let user = OTHER.to_owned();
+    block_on(
+        worker
+            .submit(Operation::SetUser(user), Cancel::default())
+            .reply(),
+    )
+    .unwrap();
+    let mut next = apply(900);
+    if let Operation::Apply { user, .. } = &mut next {
+        *user = OTHER.to_owned();
+    }
+    let reply = block_on(worker.submit(next, Cancel::default()).reply());
+    let reply = reply.unwrap().unwrap();
+    assert_eq!(reply.outcome, super::super::runtime::Outcome::Applied);
+    assert_eq!(pad.pad().opened, 2);
+}
+
+#[test]
+fn a_panic_ends_control_and_waits_for_a_read() {
+    let pad = Handle::default();
+    let worker = worker(&pad);
+    block_on(worker.submit(apply(900), Cancel::default()).reply()).unwrap();
+    panic_at(&pad, (0x0D, 0x10));
+    let fault = block_on(worker.submit(apply(1000), Cancel::default()).reply()).unwrap_err();
+    assert!(matches!(fault, Fault::Operation { unknown: true, .. }));
+    let status = worker.shared().status();
+    assert!(!status.active && status.recovery_required && status.writes_paused);
+    assert_eq!(status.message, fault.message());
+    // Nothing was sent after the panic, and nothing is until a read.
+    let handback = || Operation::Release {
+        user: None,
+        admission: yes(),
+    };
+    for operation in [apply(1100), handback()] {
+        let reply = block_on(worker.submit(operation, Cancel::default()).reply());
+        let reply = reply.unwrap().unwrap();
+        assert_eq!(reply.outcome, super::super::runtime::Outcome::Blocked);
+    }
+    assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
+    let user = USER.to_owned();
+    let read = worker.submit(Operation::Read { user }, Cancel::default());
+    block_on(read.reply()).unwrap();
+    assert_eq!(pad.pad().opened, 2);
+    let reply = block_on(worker.submit(handback(), Cancel::default()).reply());
+    let reply = reply.unwrap().unwrap();
+    assert_eq!(reply.outcome, super::super::runtime::Outcome::Applied);
+    assert!(!worker.shared().retains_ownership());
 }
