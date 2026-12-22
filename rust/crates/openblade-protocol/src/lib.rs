@@ -12,6 +12,7 @@ pub mod fan_rpm;
 pub mod feature_report;
 pub mod laptop_control;
 pub mod lighting;
+pub mod local_dimming;
 pub mod mcu_version;
 pub mod thermal_preset;
 

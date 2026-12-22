@@ -36,11 +36,15 @@ pub fn policy(query: &RazerReport, reply: &[u8]) -> Result<u8, ProtocolValidatio
 pub fn power_flags(query: &RazerReport, reply: &[u8]) -> Result<u8, ProtocolValidationFailure> {
     let p = query.validate_response(reply, Some(1))?;
     let raw = p.as_slice()[0];
-    if raw & !0x0f == 0 {
+    if power_flags_defined(raw) {
         Ok(raw)
     } else {
         Err(ProtocolValidationFailure::PayloadValidator)
     }
+}
+/// Whether a Power Mode Control byte sets only its four defined bits.
+pub const fn power_flags_defined(flags: u8) -> bool {
+    flags & !0x0f == 0
 }
 pub fn temporary(query: &RazerReport, reply: &[u8]) -> Result<bool, ProtocolValidationFailure> {
     power_flags(query, reply).map(|raw| raw & 4 != 0)
