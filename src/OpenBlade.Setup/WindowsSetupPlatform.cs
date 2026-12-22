@@ -319,7 +319,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         // Rollback calls this again to confirm that nothing runs. The handoff
         // was confirmed once, against a process that has exited since.
         bool needsHandoff = incomingMailbox is not null && selectedNativeTransaction?.HasManagedHandoff != true;
-        if (needsHandoff && state != SetupServiceState.Running) { CloseNeverStartedSelection(); }
+        if (needsHandoff && state != SetupServiceState.Running) { await CloseNeverStartedSelectionAsync(state, cancellationToken); }
         using var managedStop = needsHandoff ? await CaptureManagedMailboxStopAsync(state, cancellationToken) : null;
 
         await StopPredecessorServiceAsync(nativeStop, [ServiceNotActive], cancellationToken);
@@ -343,17 +343,49 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // still needs the managed Service running. The proof is custody's own, read
     // from disk. Whatever it refuses leaves the selection to the handoff
     // capture below, which refuses it as before.
-    private void CloseNeverStartedSelection()
+    private async Task CloseNeverStartedSelectionAsync(SetupServiceState? state, CancellationToken cancellationToken)
     {
         if (priorNativeSelection is null) { return; }
         try { priorNativeSelection.RetireNeverStarted(); }
         catch (Exception refusal) when (refusal is IOException or InvalidDataException or UnauthorizedAccessException)
         {
-            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(CloseNeverStartedSelection), refusal);
+            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(CloseNeverStartedSelectionAsync), refusal);
             return;
         }
         ServiceTransition = SetupServiceTransition.NativeRetired;
+        if (state is not null) { await ReturnServiceFromClosedEpochAsync(priorNativeSelection.ServicePath, cancellationToken); }
         throw new SetupNativeRecordsClosedException();
+    }
+
+    // The earlier run may have ended after it configured the Service for the
+    // closed epoch and before it asked Windows to start it. An ordinary Setup
+    // refuses to replace such a Service, so the managed path goes back here,
+    // without a start. The records are closed first, because closing them is
+    // the proof that nothing started. A run that ends in between is repeated:
+    // the closed epoch passes the same check again.
+    private async Task ReturnServiceFromClosedEpochAsync(string closedImage, CancellationToken cancellationToken)
+    {
+        try
+        {
+            string configured = (await ReadPredecessorService(cancellationToken)).CommandLine;
+            if (!WindowsNativeEpochFiles.RunsFromStore(NativeStoreDirectory, configured)) { return; }
+            if (!string.Equals(configured, $"\"{closedImage}\"", StringComparison.OrdinalIgnoreCase))
+            {
+                throw new SetupNativeRecordsClosedException($"Setup does not expect this file of the OpenBlade service: '{configured.Trim('"')}'. "
+                    + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.");
+            }
+            if (!fileOperations.FileExists(ManagedServicePath))
+            {
+                throw new SetupNativeRecordsClosedException("OpenBlade is stopped, and the files of the previous version are incomplete. "
+                    + "Uninstall OpenBlade with this installer, then install the previous version again.");
+            }
+            await ConfigureServiceAsync(startService: false, cancellationToken, ManagedServicePath);
+        }
+        catch (Exception failure) when (failure is not (SetupNativeRecordsClosedException or OperationCanceledException))
+        {
+            throw new SetupNativeRecordsClosedException("OpenBlade is stopped. Setup closed the records of an install that did not finish, "
+                + "but could not return the OpenBlade service to the previous version. Run this installer again.", failure);
+        }
     }
 
     private async Task<ISetupOriginalManagedProcess> CaptureManagedMailboxStopAsync(SetupServiceState? state, CancellationToken token)

@@ -187,6 +187,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     // from. That is read again from disk under the held writer and attempt
     // custody, so no caller's own flag can stand in for it.
     internal void RetireNeverStarted() => Retire(neverStarted: true, null, null, null);
+    internal bool ProvedNeverStarted { get; private set; }
     private void Retire(bool neverStarted, uint? expectedPid, long? expectedCreated, WindowsNativeHandbackWriter? handback)
     {
         RequireCurrent();
@@ -231,6 +232,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Every refusal check has passed. The native launcher refuses an epoch
         // with an exit marker, so the marker is published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
+        ProvedNeverStarted = neverStarted;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
             PublishProofSnapshot(directory, proof);

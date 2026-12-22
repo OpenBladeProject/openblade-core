@@ -48,6 +48,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
     public SetupPayloadRecoveryDetails? RecoveryDetails => payload.RecoveryDetails;
     // Whether this run left native history the managed Service refuses.
     internal bool FencesManagedService => reservation.Epoch is not null && !closed;
+    internal bool ProvedNeverStarted => reservation.ProvedNeverStarted;
     internal bool RequiresExplicitNativeRecovery => possibleNativeActivation || priorRetirementPossible;
     internal void ObservePredecessorTransition(SetupServiceTransition transition)
     {

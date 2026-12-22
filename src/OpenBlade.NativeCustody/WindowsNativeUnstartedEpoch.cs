@@ -28,7 +28,7 @@ internal static class WindowsNativeUnstartedEpoch
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "The selected native epoch is not the one this Setup run prepared."); }
             selection.RetireNeverStarted();
         }
-        finally { selection?.Dispose(); view.Dispose(); }
+        finally { reservation.ProvedNeverStarted = selection?.ProvedNeverStarted == true; selection?.Dispose(); view.Dispose(); }
     }
 
     // Whether the epoch has a selection to retire. A preparation that cannot be

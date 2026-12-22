@@ -118,9 +118,9 @@ public sealed class SetupPreviousVersionRestoredException(Exception failure, boo
 
 // This run closed the native epoch an earlier one left open. Nothing runs yet:
 // a mailbox package takes over only from a running managed Service.
-public sealed class SetupNativeRecordsClosedException()
-    : InvalidOperationException("OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
-        + "Run the previous version's installer, then run this installer again.");
+public sealed class SetupNativeRecordsClosedException(string? nextStep = null, Exception? cause = null)
+    : InvalidOperationException(nextStep ?? "OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
+        + "Run the previous version's installer, then run this installer again.", cause);
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
@@ -302,7 +302,7 @@ public sealed class SetupCommandRunner(
                         "Setup could not restore the previous payload during rollback"));
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
-                if (transaction is SetupNativePackageTransaction { FencesManagedService: true } && priorLifecycle?.Service.Existed == true)
+                if (transaction is SetupNativePackageTransaction { FencesManagedService: true } fenced && priorLifecycle?.Service is { Existed: true } stopped)
                 {
                     // The managed Service refuses to start while this run's
                     // native epoch is open, so nothing that starts it is
@@ -311,6 +311,15 @@ public sealed class SetupCommandRunner(
                     recoveryFailures.Add(new InvalidOperationException(
                         "Repair is needed. The previous OpenBlade files are back, but OpenBlade is stopped and its startup entries and shortcuts were not restored. "
                         + "Installing the previous version again does not fix this by itself. Run this installer again first."));
+                    // Windows may already name the native image, which an
+                    // ordinary Setup refuses. The managed Service gets its
+                    // path back, without a start, when nothing used the image.
+                    if (fenced.ProvedNeverStarted)
+                    {
+                        await RecoverAsync(
+                            () => platform.RestoreServiceInstallStateAsync(stopped with { WasRunning = false }, recoveryToken),
+                            recoveryFailures);
+                    }
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
 

@@ -323,6 +323,63 @@ public sealed class NativeLifecycleRehearsalTests
         computer.RequireSavedDataUntouched();
     }
 
+    // Setup configures the Service for the native image, and the run ends before
+    // it asks Windows to start it. The next run of that installer gives the
+    // Service back, also when it is interrupted, and the previous installer
+    // then works.
+    [Theory]
+    [InlineData("power failure")]
+    [InlineData("the service path cannot be restored")]
+    [InlineData("the records cannot be closed")]
+    public async Task AServiceConfiguredForAnUnfinishedNativeInstallIsReturned(string end)
+    {
+        using var computer = new RehearsedComputer();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        await computer.InstallManagedAsync("managed 1");
+        string managed = computer.Windows.ServicePath!;
+        computer.Windows.Stop();
+        bool recordsOpen = end == "the records cannot be closed";
+        if (end == "power failure") { await computer.CrashAfterServiceConfigurationAsync(packages); }
+        else
+        {
+            computer.Windows.FailingStep = "service-description";
+            computer.Windows.NextFailingStep = recordsOpen ? null : "service-configuration";
+            var failed = await Assert.ThrowsAsync<AggregateException>(() => computer.InstallNativeAfterHandoffAsync(packages, recordsOpen ? RefuseRetirement : null));
+            Assert.Equal(recordsOpen, failed.Message.Contains("Repair is needed.", StringComparison.Ordinal));
+        }
+        string native = Path.Combine(computer.Epochs.Root, computer.Selected!.Epoch, "app", "OpenBlade.Service.exe");
+        // The run that could prove that nothing started gave the path back.
+        Assert.Equal(recordsOpen ? managed : native, computer.Windows.ServicePath);
+        Assert.Null(computer.Windows.RunningImage);
+
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 1"));
+        Assert.Contains(recordsOpen ? "Run the installer of that later version again." : "use the installer of the installed version.", refused.Message, StringComparison.Ordinal);
+
+        if (!recordsOpen)
+        {
+            computer.Windows.FailingStep = "service-configuration";
+            var interrupted = await Assert.ThrowsAsync<SetupNativeRecordsClosedException>(() => computer.InstallNativeAskingForHandoffAsync(packages));
+            Assert.Equal("OpenBlade is stopped. Setup closed the records of an install that did not finish, "
+                + "but could not return the OpenBlade service to the previous version. Run this installer again.", interrupted.Message);
+            Assert.Equal((NativeEpochPhase.Retired, native), (computer.Selected!.Phase, computer.Windows.ServicePath));
+        }
+
+        var closed = await Assert.ThrowsAsync<SetupNativeRecordsClosedException>(() => computer.InstallNativeAskingForHandoffAsync(packages));
+        Assert.EndsWith("Run the previous version's installer, then run this installer again.", closed.Message, StringComparison.Ordinal);
+        Assert.Equal((NativeEpochPhase.Retired, managed), (computer.Selected!.Phase, computer.Windows.ServicePath));
+        Assert.Null(computer.Windows.RunningImage);
+
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 1"));
+        computer.RequireOwner(LaptopOwner.Managed);
+        Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
+        computer.RequireSavedDataUntouched();
+
+        static void RefuseRetirement(string path)
+        {
+            if (Path.GetFileName(path) == "Retired.bin") { File.Delete(path); throw new IOException("not published"); }
+        }
+    }
+
     // An ordinary Setup cannot retire the epoch, so it stops before it changes
     // anything, with the native Service running or stopped.
     [Theory]

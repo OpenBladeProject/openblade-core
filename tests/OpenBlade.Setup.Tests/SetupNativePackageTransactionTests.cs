@@ -328,7 +328,9 @@ public sealed partial class SetupCommandRunnerTests
         // The graphical installer shows it whole, although it cuts long text.
         if (!unknownPayload)
         { Assert.Contains(RepairNeeded, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ActivateFiles), reported).Arguments[3], StringComparison.Ordinal); }
-        Assert.DoesNotContain("service-restore", platform.Operations);
+        // The service path goes back only when nothing can have used the image.
+        Assert.Equal(failure == "retired-not-published", platform.Operations.Contains("service-restore"));
+        Assert.False(platform.ServiceRunning);
         Assert.DoesNotContain(platform.Operations, operation => operation.Contains("startup-restore", StringComparison.Ordinal));
         Assert.Equal(failure == "unresolved-not-published" ? 0 : 1, payload.Rollbacks);
         await native.DisposeAsync();
@@ -433,7 +435,7 @@ public sealed partial class SetupCommandRunnerTests
             fresh => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(handoff.RetainFixtureView(), fresh));
 
     // Each Setup run opens the package itself, and its transaction disposes it.
-    private static async Task<IAuthenticatedNativePackage> OpenPackage(WindowsNativePackage package, WindowsNativeEpochFiles source)
+    internal static async Task<IAuthenticatedNativePackage> OpenPackage(WindowsNativePackage package, WindowsNativeEpochFiles source)
     {
         string path = Path.Combine(source.Root, "package.exe");
         using (var output = File.Create(path)) { package.CopyPackageTo(output); }
@@ -443,19 +445,26 @@ public sealed partial class SetupCommandRunnerTests
 
     // Setup Program's composition of a later run of the same mailbox package:
     // the prior selection, the actual platform's stop and handoff, the runner.
+    // Windows names serviceImage, or the managed Service without one.
     private static async Task<(Exception? Reported, SetupServiceTransition Transition, List<string> Operations)> RunMailboxInstallerAgain(
-        WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles handoff, WindowsNativePackage package, SetupServiceState service = SetupServiceState.Stopped)
+        WindowsNativeEpochFiles epochs, WindowsNativeEpochFiles handoff, WindowsNativePackage package, SetupServiceState? service = SetupServiceState.Stopped,
+        string? serviceImage = null, bool returnsService = false, bool managedImage = true)
     {
         using var tree = new SetupPayloadTransactionTests.TestTree();
         tree.CreateCompletePayload();
         tree.WriteInstall("old.bin", [1]);
+        if (managedImage) { tree.WriteInstall("OpenBlade.Service.exe", [1]); }
+        string managed = Path.Combine(tree.Paths.InstallDirectory, "OpenBlade.Service.exe");
         using var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         var incoming = await OpenPackage(package, source);
-        var scm = new InertNativeScm { Exists = true, State = service };
+        var scm = new InertNativeScm { Exists = service is not null, State = service ?? SetupServiceState.Stopped };
         var actual = WindowsSetupPlatformTestFactory.Create(serviceControl: scm, paths: tree.Paths, payloadDirectory: tree.Payload,
             nativePackage: incoming, nativeRequest: Guid.NewGuid());
         actual.OpenNativeProductStore = epochs.RetainFixtureView;
         actual.OpenManagedHandoffStore = handoff.RetainFixtureView;
+        actual.NativeStoreDirectory = epochs.Root;
+        if (service is not null)
+        { actual.ReadPredecessorService = _ => Task.FromResult(new SetupCandidateServiceObservation(0, false, 0x10, 2, "LocalSystem", $"\"{serviceImage ?? managed}\"")); }
         using var prior = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(),
             CancellationToken.None, incoming, Storage(handoff));
         actual.BindExistingNativeSelection(prior);
@@ -469,7 +478,8 @@ public sealed partial class SetupCommandRunnerTests
             PrepareService = actual.PrepareServiceForInstallAsync,
         };
         var reported = await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
-        Assert.Empty(scm.Commands);
+        Assert.Equal(returnsService ? ["config", "description", "failure", "failureflag"] : [], scm.Commands.Select(command => command[0]));
+        if (returnsService) { Assert.Equal($"\"{managed}\"", scm.Commands[0][3]); }
         Assert.Empty(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
         return (reported, actual.ServiceTransition, platform.Operations);
     }
@@ -497,11 +507,12 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(NativeEpochPhase.Unresolved, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Phase);
         RequireFenced(epochs);
 
-        // Again after that it changes nothing and gives the same answer.
+        // Again after that it changes nothing and gives the same answer, also
+        // when the Service was removed meanwhile.
         for (int run = 0; run < 2; run++)
         {
             byte[] selected = epochs.ReadCurrent()!;
-            var (reported, transition, operations) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native);
+            var (reported, transition, operations) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native, run == 0 ? SetupServiceState.Stopped : null);
             Assert.Equal("OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
                 + "Run the previous version's installer, then run this installer again.", Assert.IsType<SetupNativeRecordsClosedException>(reported).Message);
             Assert.Equal(SetupServiceTransition.NativeRetired, transition);
@@ -518,6 +529,29 @@ public sealed partial class SetupCommandRunnerTests
         using var second = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, MailboxRun('9', "18:101"), 'a');
         using var next = WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('a', 32), "N"), managedTransfer: second, storage: Storage(handoff));
         Assert.Equal(2, next.Record.Ordinal);
+    }
+
+    // The Service is left as it is when the managed image is gone or Windows
+    // names another native image than the one whose records were closed.
+    [Theory]
+    [InlineData(false, "OpenBlade is stopped, and the files of the previous version are incomplete. "
+        + "Uninstall OpenBlade with this installer, then install the previous version again.")]
+    [InlineData(true, "Setup does not expect this file of the OpenBlade service: '{0}'. "
+        + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.")]
+    public async Task ALaterMailboxInstallLeavesAServiceItCannotReturn(bool otherImage, string message)
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
+        using var handoff = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages();
+        using (var transfer = ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, MailboxRun('1', "17:100"), '6'))
+        { WindowsNativeEpochTransaction.Begin(epochs, packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: Storage(handoff)).Dispose(); }
+        string epoch = otherImage ? new string('f', 32) : NativeEpochRecord.Parse(epochs.ReadCurrent()!).Epoch;
+        string image = Path.Combine(epochs.Root, epoch, "app", "OpenBlade.Service.exe");
+
+        var (reported, _, _) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native, serviceImage: image, managedImage: otherImage);
+
+        Assert.Equal(string.Format(System.Globalization.CultureInfo.InvariantCulture, message, image), Assert.IsType<SetupNativeRecordsClosedException>(reported).Message);
+        Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Phase);
     }
 
     // A later run closes only what nothing native started from. Everything else
@@ -560,10 +594,15 @@ public sealed partial class SetupCommandRunnerTests
             selection!.RetireRecoverableSelection();
         }
         var before = Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).ToDictionary(path => path, File.ReadAllBytes);
-        string custody = Path.Combine(epochs.Root, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Epoch, "attempts", "custody.lock");
+        string selected = Path.Combine(epochs.Root, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Epoch);
         Exception? reported;
-        using (evidence == "custody-held" ? epochs.AcquireServiceCustody(custody) : null)
-        { reported = (await RunMailboxInstallerAgain(epochs, handoff, packages.Native)).Reported; }
+        // Windows names the native image, and gets the managed one back only
+        // together with the closed records.
+        using (evidence == "custody-held" ? epochs.AcquireServiceCustody(Path.Combine(selected, "attempts", "custody.lock")) : null)
+        {
+            reported = (await RunMailboxInstallerAgain(epochs, handoff, packages.Native,
+                serviceImage: Path.Combine(selected, "app", "OpenBlade.Service.exe"), returnsService: closes)).Reported;
+        }
         if (closes) { Assert.IsType<SetupNativeRecordsClosedException>(reported); AdmitManagedService(epochs); return; }
 
         var wrapper = Assert.IsType<NativeRecoveryException>(reported);
