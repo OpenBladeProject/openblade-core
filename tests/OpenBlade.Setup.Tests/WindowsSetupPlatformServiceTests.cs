@@ -448,6 +448,7 @@ public sealed class WindowsSetupPlatformServiceTests
     }
 
     // The platform under test throws when it reads the service configuration.
+    // Without a store nothing asks about one either.
     [Theory]
     [InlineData(true, false, SetupServicePredecessorKind.Managed)]
     [InlineData(false, true, SetupServicePredecessorKind.Absent)]
@@ -458,10 +459,14 @@ public sealed class WindowsSetupPlatformServiceTests
         if (store) { Directory.CreateDirectory(tree.Paths.NativeStoreDirectory); }
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
             new RecordingServiceControl { Exists = service }, paths: tree.Paths);
+        int reads = 0;
+        platform.ReadNativeStore = _ => { reads++; throw new IOException("unreadable"); };
 
         SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
 
         Assert.Equal(expected, prior.Service.Kind);
+        Assert.False(prior.Service.FencedByNativeStore);
+        Assert.Equal(store ? 1 : 0, reads);
     }
 
     [Fact]

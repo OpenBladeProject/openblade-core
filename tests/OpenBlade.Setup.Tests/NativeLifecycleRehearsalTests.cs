@@ -1,4 +1,5 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
+using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup.Tests;
@@ -135,8 +136,8 @@ public sealed class NativeLifecycleRehearsalTests
         computer.RequireSavedDataUntouched();
     }
 
-    // Until that works, an uninstall at least removes everything that a failed
-    // install left registered. The folder it leaves still blocks an install.
+    // An uninstall removes everything that a failed install left, and any
+    // version can be installed after it.
     [Theory]
     [InlineData(false, "service-start")]
     [InlineData(false, "readiness")]
@@ -154,11 +155,14 @@ public sealed class NativeLifecycleRehearsalTests
         computer.RequireOwner(LaptopOwner.None, running: false);
         Assert.Null(computer.Windows.ServicePath);
         Assert.Equal(NativeEpochPhase.Retired, computer.Selected!.Phase);
-        Assert.Equal(["rollback"], computer.PayloadLeftovers());
+        Assert.Empty(computer.ProgramFilesEntries());
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", SetupBuild.Released));
+        computer.RequireOwner(LaptopOwner.Managed);
         computer.RequireSavedDataUntouched();
     }
 
-    [Theory(Skip = "SetupPayloadTransaction.EnsureNoAmbiguousTransactionSiblings refuses every later install, because SetupNativePackageTransaction neither commits nor rolls back its payload in this state and OpenBlade.rollback stays.")]
+    // The previous files stay until the new run has a working version.
+    [Theory]
     [InlineData(false, "service-start")]
     [InlineData(false, "readiness")]
     [InlineData(true, "uninstaller")]
@@ -173,9 +177,15 @@ public sealed class NativeLifecycleRehearsalTests
         await RequireRecoveryAskedAsync(() => InstallFailingAtAsync(computer, 'c', step));
         computer.Windows.Stop();
 
+        // It can fail again, and still nothing is in the way of the next run.
+        await RequireRecoveryAskedAsync(() => InstallFailingAtAsync(computer, 'c', "readiness"));
+        Assert.Equal(["rollback", "rollback"], computer.PayloadLeftovers());
+        computer.Windows.Stop();
+
         Assert.Equal(0, await computer.InstallNativeAsync('c'));
 
         computer.RequireOwner(LaptopOwner.Native);
+        Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
     }
 
     // A Setup that reads the native store can install the managed version over
@@ -243,8 +253,73 @@ public sealed class NativeLifecycleRehearsalTests
         Assert.Null(computer.Windows.RunningImage);
         Assert.Equal(NativeEpochPhase.Committed, computer.Selected!.Phase);
         Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
+
+        // This version's ordinary Setup knows that its Service could not run.
+        var (files, service) = (computer.InstalledFiles(), computer.Windows.ServicePath);
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 3"));
+        Assert.Equal("This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. "
+            + "Nothing was changed. Run the installer of that later version again.", refused.Message);
+        Assert.Equal(files, computer.InstalledFiles());
+        Assert.Equal(service, computer.Windows.ServicePath);
+        Assert.Equal(files.Count == 0 ? [] : ["OpenBlade"], computer.ProgramFilesEntries());
+
         Assert.Equal(0, await computer.InstallNativeAsync('c'));
         computer.RequireOwner(LaptopOwner.Native);
+        computer.RequireSavedDataUntouched();
+    }
+
+    // Only a selection that can be read says that a managed Service would not
+    // start. Otherwise the install goes on, and its own check decides.
+    [Fact]
+    public async Task AnUnreadableSelectionDoesNotStopAnOrdinarySetupBeforeItsOwnCheck()
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b');
+        computer.Windows.Stop();
+        Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
+        File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "current.bin"), [1]);
+
+        await Assert.ThrowsAsync<TimeoutException>(() => computer.InstallManagedAsync("managed 2"));
+    }
+
+    // The power fails while the first native install prepares its files. They
+    // may be cut off. The managed version does not start any more, and each of
+    // these steps gets the user a working one.
+    [Theory]
+    [InlineData("the same installer", false)]
+    [InlineData("the same installer", true)]
+    [InlineData("a later installer", true)]
+    [InlineData("an uninstall and the previous installer", true)]
+    public async Task APowerFailureDuringTheFirstNativeInstallIsRecovered(string step, bool torn)
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallManagedAsync("managed 1", SetupBuild.Released);
+        computer.Windows.Stop();
+        using (var package = await WindowsNativeEpochTests.Package(computer.Epochs, nonce: 'b', schema: 2))
+        {
+            Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(computer.Epochs, package, Guid.NewGuid(),
+                testCrashBoundary: boundary => { if (boundary == NativeEpochBoundary.OriginWritten) { throw new IOException("power failure"); } }).Dispose());
+        }
+        if (torn)
+        {
+            string written = Directory.EnumerateFiles(computer.Epochs.Root, "package.exe", SearchOption.AllDirectories).Single();
+            using var file = new FileStream(written, FileMode.Open, FileAccess.Write);
+            file.SetLength(100);
+        }
+        Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged());
+
+        if (step.StartsWith("an uninstall", StringComparison.Ordinal))
+        {
+            Assert.Equal(0, await computer.UninstallAsync());
+            Assert.Equal(0, await computer.InstallManagedAsync("managed 1", SetupBuild.Released));
+            computer.RequireOwner(LaptopOwner.Managed);
+        }
+        else
+        {
+            Assert.Equal(0, await computer.InstallNativeAsync(step == "a later installer" ? 'c' : 'b'));
+            computer.RequireOwner(LaptopOwner.Native);
+        }
+        Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
         computer.RequireSavedDataUntouched();
     }
 

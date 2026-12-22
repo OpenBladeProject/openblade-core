@@ -569,9 +569,14 @@ public sealed partial class SetupCommandRunnerTests
         var wrapper = Assert.IsType<NativeRecoveryException>(reported);
         Assert.Equal((NativeRecoveryReason.PreStartTransitionInterrupted, "Native transition requires explicit selection/attempt recovery; retired paths and incoming startup were not replayed."),
             (wrapper.Reason, wrapper.Message));
-        var refusal = Assert.IsType<IOException>(wrapper.InnerException);
-        Assert.Equal("Native mailbox observation requires a running handoff-capable managed upgrade first.", refusal.Message);
-        Assert.Null(refusal.InnerException);
+        // Once the epoch is retired, only the stopped predecessor is in the way.
+        if (evidence == "retired-after-start")
+        {
+            Assert.Equal("This installer takes over from a running version of OpenBlade, and OpenBlade is not running. "
+                + "Run the previous version's installer, then run this installer again.", Assert.IsType<InvalidOperationException>(wrapper.InnerException).Message);
+        }
+        else { Assert.Equal("Native mailbox observation requires a running handoff-capable managed upgrade first.", Assert.IsType<IOException>(wrapper.InnerException).Message); }
+        Assert.Null(wrapper.InnerException.InnerException);
         Assert.Equal(before.Keys.Order(), Directory.EnumerateFiles(epochs.Root, "*", SearchOption.AllDirectories).Order());
         foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
     }

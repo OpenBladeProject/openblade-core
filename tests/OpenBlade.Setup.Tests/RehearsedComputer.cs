@@ -61,6 +61,8 @@ internal sealed class RehearsedComputer : IDisposable
     internal string[] PayloadLeftovers() =>
         [.. Directory.EnumerateDirectories(tree.ProgramFiles).Select(path => Path.GetFileName(path)!.Split('.')).Where(name => name.Length > 1).Select(name => name[1])];
 
+    internal string[] ProgramFilesEntries() => [.. Directory.EnumerateFileSystemEntries(tree.ProgramFiles).Select(path => Path.GetFileName(path)!)];
+
     private void WritePayload(string release)
     {
         tree.CreateCompletePayload();
@@ -125,10 +127,11 @@ internal sealed class RehearsedComputer : IDisposable
         platform.RetainPredecessorProcess = Windows.RetainServiceProcess;
         // A released Setup does not look for native images at all.
         platform.NativeStoreDirectory = setup == SetupBuild.Released ? Path.Combine(tree.Root, "unknown") : epochs.Root;
+        platform.ReadNativeStore = _ => epochs.RetainFixtureView();
         // The same order as Setup's Program: the incoming package, then the
         // existing selection, then the command.
         using var existing = setup == SetupBuild.WithNativeSupport
-            ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), CancellationToken.None, incoming, HandoffStorage)
+            ? await WindowsNativeInstalledSelection.RecoverAndOpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), CancellationToken.None, incoming, HandoffStorage)
             : null;
         platform.BindExistingNativeSelection(existing);
         Windows.SetupIsRunning = true;

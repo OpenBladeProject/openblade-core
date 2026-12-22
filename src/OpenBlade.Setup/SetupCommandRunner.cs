@@ -40,6 +40,9 @@ public sealed record SetupServiceInstallState(bool Existed, bool WasRunning)
 {
     public SetupServicePredecessorKind Kind { get; init; } = Existed ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent;
     public string? ExecutablePath { get; init; }
+    // This Setup did not open the native store, and the store still selects a
+    // version. A managed Service would refuse to start.
+    public bool FencedByNativeStore { get; init; }
 }
 
 public enum SetupStartupRegistration
@@ -160,6 +163,12 @@ public sealed class SetupCommandRunner(
                     throw new InvalidOperationException(
                         "This installer cannot replace the installed version of OpenBlade. Nothing was changed. "
                         + "To repair or update OpenBlade, use the installer of the installed version.");
+                }
+                if (priorLifecycle.Service.FencedByNativeStore)
+                {
+                    throw new InvalidOperationException(
+                        "This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. "
+                        + "Nothing was changed. Run the installer of that later version again.");
                 }
                 if (priorLifecycle.Service.Existed && !transaction.HadExistingInstall)
                 {
