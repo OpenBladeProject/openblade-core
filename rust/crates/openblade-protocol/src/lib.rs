@@ -14,6 +14,7 @@ pub mod laptop_control;
 pub mod lighting;
 pub mod mcu_version;
 pub mod thermal_preset;
+pub mod thermal_selector;
 
 use openblade_types::{ProtocolValidationFailure, ReportEncodingError};
 
