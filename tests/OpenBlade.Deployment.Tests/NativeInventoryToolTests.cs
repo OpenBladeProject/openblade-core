@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text.Json;
+using OpenBlade.NativeCustody;
 using OpenBlade.NativeInventoryTool;
 
 namespace OpenBlade.Deployment.Tests;
@@ -157,6 +158,30 @@ public sealed class NativeInventoryToolTests : IDisposable
         Assert.Contains($@"payload\native\{ServiceName} differs from the inventory", Refuse("verify", Installer), StringComparison.Ordinal);
         BuildInstaller(agent: WindowsNativeEpochTests.Image("agent", marker: 3));
         Assert.Contains($@"payload\native\{AgentName} differs from the inventory", Refuse("verify", Installer), StringComparison.Ordinal);
+    }
+
+    // No package may carry the guardian yet, so the test admits it. A bundle with
+    // three roles is never reported as a complete one with two.
+    [Fact]
+    public void VerifyReportsEveryRoleOfAThreeRoleBundle()
+    {
+        const string guardianPath = @"payload\native\openblade-fan-stop-guardian.exe";
+        byte[] guardian = WindowsNativeEpochTests.Image("guardian", marker: 3);
+        var managed = new Dictionary<string, byte[]>(Managed) { [guardianPath["payload\\".Length..]] = guardian };
+        _ = Accept("write", Images);
+        Put(Path.Combine(Bundle, guardianPath), guardian);
+        Put(Path.Combine(Native, InventoryName), [.. WindowsNativeRoleInventory.CreateResource(new(Source, Version.Parse(ProductVersion)),
+            name => name == ServiceName ? [.. Service] : name == AgentName ? [.. Agent] : [.. guardian], WindowsNativeInventoryVersion.WithFanStopGuardian)]);
+        BuildInstaller(managed: managed);
+        Assert.Contains("does not have the size of the admitted version", Refuse("verify", Installer), StringComparison.Ordinal);
+
+        NativePackageRecipe.AdmitGuardianForTest();
+        Assert.Equal([$@"payload\native\{ServiceName}", $@"payload\native\{AgentName}", guardianPath],
+            Accept("verify", Installer).GetProperty("roles").EnumerateArray().Select(role => Text(role, "path")));
+
+        managed[guardianPath["payload\\".Length..]] = WindowsNativeEpochTests.Image("guardian", marker: 4);
+        BuildInstaller(managed: managed);
+        Assert.Contains($"{guardianPath} differs from the inventory", Refuse("verify", Installer), StringComparison.Ordinal);
     }
 
     [Fact]
