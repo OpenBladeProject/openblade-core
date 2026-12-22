@@ -748,4 +748,137 @@ public sealed class NativeThermalHistoryTests : IDisposable
             Assert.Equal(raw, File.ReadAllBytes(Path.Combine(files.Root, "owner", "thermal-mutation.journal")));
         }
     }
+    // One owner run of a process: the listed phases as consecutive records after previous.
+    private static byte[]? Run(WindowsNativeEpochFiles files, NativeEpochRecord record, string nonce, string process, ulong start, byte[]? previous, params string[] phases)
+    {
+        foreach (string phase in phases)
+        {
+            byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, start.ToString(CultureInfo.InvariantCulture), previous is null ? new string('0', 64) : NativeCanonical.Digest(previous), record.Installation, record.Epoch, record.ServiceId, process, nonce);
+            files.Publish(Path.Combine(files.Root, "owner", $"owner-{start++:D20}.bin"), bytes);
+            previous = bytes;
+        }
+        return previous;
+    }
+    private static void Launch(WindowsNativeEpochFiles files, NativeEpochRecord record, uint pid, long created, bool drain)
+    {
+        string attempts = Path.Combine(files.Root, record.Epoch, "attempts");
+        if (!File.Exists(Path.Combine(attempts, $"launch-{pid}-{created}.bin"))) { NativeRecoveryTests.AddAttempt(files, record, pid, created, false); }
+        if (!drain) { return; }
+        byte[] launch = File.ReadAllBytes(Path.Combine(attempts, $"launch-{pid}-{created}.bin"));
+        files.Publish(Path.Combine(attempts, $"drain-{pid}-{created}.bin"), NativeCanonical.Lines("OpenBlade.NativeTransportDrain.v1", record.Epoch, NativeCanonical.Digest(launch), pid.ToString(CultureInfo.InvariantCulture), created.ToString(CultureInfo.InvariantCulture)));
+    }
+    // The histories durable_owner.rs judges from the same file
+    // (both_readers_judge_the_shared_owner_histories_alike): what loads there
+    // is walked here, and Setup finds a retired owner exactly where a later
+    // native process finds a clean end.
+    [Fact]
+    public void SharedOwnerHistoriesAreJudgedAsTheNativeReaderJudgesThem()
+    {
+        using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "native-owner-chain-v1.json")));
+        var runs = vector.RootElement.GetProperty("runs");
+        int cases = 0;
+        foreach (var test in vector.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            string name = test.GetProperty("name").GetString()!;
+            using var files = ManagedMailboxCorrectionTests.Bootstrap();
+            (int At, string Kind)? fault = test.TryGetProperty("fault", out var f) ? (f.GetProperty("at").GetInt32(), f.GetProperty("kind").GetString()!) : null;
+            var written = new List<byte[]>();
+            int active = 0;
+            foreach (var run in test.GetProperty("history").EnumerateArray())
+            {
+                var identity = runs.GetProperty(run[0].GetString()!);
+                // An unretired last owner is looked up in its epoch's attempts.
+                Directory.CreateDirectory(Path.Combine(files.Root, identity.GetProperty("epoch").GetString()!, "attempts"));
+                foreach (string phase in run[1].GetString()!.Split(' '))
+                {
+                    int at = written.Count;
+                    string? kind = fault is { } applied && applied.At <= at ? applied.Kind : null;
+                    int prior = kind == "fork" && fault!.Value.At == at ? at - 2 : at - 1;
+                    ulong sequence = (ulong)at + 1 + (kind == "gap" ? 1UL : 0UL);
+                    byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, sequence.ToString(CultureInfo.InvariantCulture), prior < 0 ? new string('0', 64) : NativeCanonical.Digest(written[prior]),
+                        identity.GetProperty("installation").GetString()!, identity.GetProperty("epoch").GetString()!, identity.GetProperty("artifact").GetString()!, identity.GetProperty("process").GetString()!, identity.GetProperty("nonce").GetString()!);
+                    files.Publish(Path.Combine(files.Root, "owner", $"owner-{sequence:D20}.bin"), kind == "torn" && fault!.Value.At == at ? bytes[..(bytes.Length / 2)] : bytes);
+                    written.Add(bytes);
+                    if (phase == "Active") { active++; }
+                }
+            }
+            Assert.True(fault is null || fault.Value.At < written.Count, name);
+            bool loads = test.GetProperty("loads").GetBoolean(), retired = test.GetProperty("retired").GetBoolean();
+            if (retired)
+            {
+                using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
+                Assert.True(loads, name);
+                Assert.Equal(active, owner.References.Length);
+            }
+            else
+            {
+                var error = Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files));
+                Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, error.Reason);
+                // A history that loads is refused only for its unretired last owner.
+                Assert.True(loads == (error.InnerException?.Message == "Native ownership drain remains unresolved; enrollment was preserved."), name + ": " + error.InnerException?.Message);
+            }
+            cases++;
+        }
+        Assert.Equal(33, cases);
+        Assert.Equal(4096, NativeOwnerCustody.MaximumRecords);
+    }
+    // A Service that stopped cleanly and started again in the same generation
+    // leaves two launches and two owner runs of one epoch. Retirement, the
+    // generation proof, managed resolution and the next epoch take them as one
+    // generation, and refuse each partial form of the restart.
+    [Fact]
+    public async Task ARestartedServiceRetiresAsOneGeneration()
+    {
+        using var epochs = ManagedMailboxCorrectionTests.Bootstrap(); using var managed = ManagedMailboxCorrectionTests.Handoff();
+        using var packages = await ManagedMailboxCorrectionTests.Packages(mutation: true);
+        var storage = new ManagedMailboxStorage(() => false, () => throw new InvalidOperationException("No legacy root"), () => managed.RetainFixtureView());
+        var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        using var transfer = ManagedMailboxCorrectionTests.SignedTransfer(managed, packages, run, '6');
+        NativeEpochRecord record;
+        using (var tx = WindowsNativeEpochTransaction.Begin(epochs.RetainFixtureView(), packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: storage))
+        { record = tx.Record; tx.MarkStartupSubmitted(); Launch(epochs, record, 17, 1, drain: true); tx.CommitAfterBoundReadiness(new string('e', 64)); }
+        string directory = Path.Combine(epochs.Root, record.Epoch);
+        string first = new('4', 64), second = new('5', 64);
+        string[] whole = ["Reserved", "Active", "Retiring", "Retired"];
+        byte[] retired = Run(epochs, record, first, "17:1", 1, null, whole)!;
+        Thermal(epochs, Rows(first, 0, 2, confirmed: true));
+        byte[] proofOfOne;
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
+        { proofOfOne = WindowsNativeAttemptHistory.RequireDrained(epochs, record, directory, packages.Native.Service, owner); }
+        // The second process: launched, still the owner.
+        Launch(epochs, record, 18, 2, drain: false);
+        byte[] active = Run(epochs, record, second, "18:2", 5, retired, "Reserved", "Active")!;
+        Thermal(epochs, [.. Rows(first, 0, 2, confirmed: true), .. Rows(second, 2, 3)]);
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(epochs)).Reason);
+        // It retired its owner but has not drained.
+        _ = Run(epochs, record, second, "18:2", 7, active, "Retiring", "Retired");
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
+        {
+            Assert.Equal(2, owner.References.Length);
+            Assert.Equal(NativeRecoveryReason.MissingAttemptDrain, Assert.Throws<NativeRecoveryException>(() => WindowsNativeAttemptHistory.RequireDrained(epochs, record, directory, packages.Native.Service, owner)).Reason);
+        }
+        Launch(epochs, record, 18, 2, drain: true);
+        using (var selection = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), default)) { selection.RetireRecoverableSelection(18, 2); record = selection.Record; }
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(epochs))
+        {
+            byte[] proof = WindowsNativeAttemptHistory.RequireDrained(epochs, record, directory, packages.Native.Service, owner);
+            Assert.Equal(8, ManagedMailboxNativeCustody.ParseRetirement(proof).Length);
+            // Both runs and both launches are in the proof.
+            Assert.NotEqual(proofOfOne, proof);
+            // An owner run whose process this generation never launched is not its own.
+            File.Move(Path.Combine(directory, "attempts", "launch-18-2.bin"), Path.Combine(epochs.Root, "launch-18-2.bin"));
+            File.Move(Path.Combine(directory, "attempts", "drain-18-2.bin"), Path.Combine(epochs.Root, "drain-18-2.bin"));
+            Assert.ThrowsAny<IOException>(() => WindowsNativeAttemptHistory.RequireDrained(epochs, record, directory, packages.Native.Service, owner));
+            File.Move(Path.Combine(epochs.Root, "launch-18-2.bin"), Path.Combine(directory, "attempts", "launch-18-2.bin"));
+            File.Move(Path.Combine(epochs.Root, "drain-18-2.bin"), Path.Combine(directory, "attempts", "drain-18-2.bin"));
+            Assert.Equal(proof, WindowsNativeAttemptHistory.RequireDrained(epochs, record, directory, packages.Native.Service, owner));
+        }
+        using (var native = ManagedMailboxNativeCustody.AcquireForTests(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView())) { ManagedMailboxRecovery.Resolve(managed, native, _ => { }); }
+        // The next generation follows the restarted one's second run.
+        using var later = ManagedMailboxCorrectionTests.SignedTransfer(managed, packages, run with { Run = new string('c', 32), Process = "19:102" }, 'c');
+        using var next = WindowsNativeEpochTransaction.Begin(epochs.RetainFixtureView(), packages.Native, Guid.ParseExact(new string('c', 32), "N"), managedTransfer: later, storage: storage);
+        Assert.Equal(2, next.Record.Ordinal); Assert.NotEqual(record.Epoch, next.Record.Epoch);
+        // The pinned predecessor reader never saw a restart: it refuses the history whole.
+        Assert.ThrowsAny<IOException>(() => PinnedPredecessorThermalTrustLifecycle.RequireOwnerRetired(epochs));
+    }
 }
