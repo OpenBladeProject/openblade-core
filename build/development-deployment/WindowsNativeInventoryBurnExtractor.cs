@@ -30,9 +30,9 @@ internal static class WindowsNativeInventoryBurnExtractor
     // Allow headroom over the observed 108.05 MiB installed payload while staying
     // well below the 1 GiB release artifact cap. The member cap matches the
     // deployment closure's per-file bound.
-    private const int MaxAttachedCabinet = 128 * MiB;
-    private const int MaxAttachedExpanded = 256 * MiB;
-    private const int MaxAttachedMember = 128 * MiB;
+    internal const int MaxAttachedCabinet = 128 * MiB;
+    internal const int MaxAttachedExpanded = 256 * MiB;
+    internal const int MaxAttachedMember = 128 * MiB;
     private const int MaxExternalPrerequisite = 1024 * MiB;
     private const int MaxUxExpanded = 4 * MiB;
     private const int MaxManifest = MiB;

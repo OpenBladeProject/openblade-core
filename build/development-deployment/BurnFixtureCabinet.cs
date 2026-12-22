@@ -17,7 +17,7 @@ internal sealed class BurnFixtureCabinet
     private const int BlockHeaderSize = 8;
     private const int MaxBlockSize = 32 * 1024;
     private const int MaxCompressedBlockSize = MaxBlockSize + 6144;
-    private const int MaxMembers = 512;
+    internal const int MaxMembers = 512;
     private const int Lzx18 = 0x1203;
     private const int ArchiveAttribute = 0x20;
     private readonly Stream snapshot;
