@@ -4,6 +4,29 @@
   "physicalValidationPerformed": false,
   "finding": "Off battery, Synapse enters Custom with one 0D/02 mode-4 write per fan and then sets the CPU and GPU levels. It does not read the current mode or select Balanced first, so a leftover battery mode (raw 3 or 6) is no obstacle.",
   "scope": "Custom entry from raw 3 or 6 on external power only. On battery OpenBlade still refuses Custom. With an adapter Synapse classifies as low power, Synapse writes Balanced instead; OpenBlade keeps its own external-power admission.",
+  "batteryModeReads": {
+    "finding": "Offsets are in the same files as below. Each file defines raw 3 as BatterySaver_Ultrabook_LowPowerMode, and cleanUpDevice in the RZ09-0328 and RZ09-0484 files writes raw 6 when Synapse exits on battery. OpenBlade therefore reads raw 3 and 6 on these laptops too, without offering them. RZ09-0482 and RZ09-0483 already read raw 6.",
+    "products": [
+      {
+        "synapseProduct": 597,
+        "modeEnumOffset": 874608,
+        "cleanUpDeviceOffset": 1172928
+      },
+      {
+        "synapseProduct": 669,
+        "modeEnumOffset": 883725
+      },
+      {
+        "synapseProduct": 671,
+        "modeEnumOffset": 2011159
+      },
+      {
+        "synapseProduct": 672,
+        "modeEnumOffset": 909240,
+        "cleanUpDeviceOffset": 1185775
+      }
+    ]
+  },
   "products": [
     {
       "model": "RZ09-0287",
@@ -63,6 +86,16 @@
       "bytes": 2353859,
       "sha256": "AC6F2091BC3ABE952B1AA7D8F156F2C6859E3195112A06D15AA03BB41FA81F6A",
       "byteOffset": 1822591,
+      "text": "else if(yield c.setThermalFanMode(r,n,a,s)"
+    },
+    {
+      "model": "RZ09-0328",
+      "usbIdentity": "1532:0255",
+      "synapseProduct": 597,
+      "url": "https://apps.razer.com/synapse/products/597/mw/6737.99203ded4878c7f19803.js",
+      "bytes": 2353899,
+      "sha256": "3DB93B265AEDCC7956F9D9E4A03F67602258EC0EE517873F2B0F0986D1F032C7",
+      "byteOffset": 1822596,
       "text": "else if(yield c.setThermalFanMode(r,n,a,s)"
     },
     {
@@ -184,6 +217,16 @@
       "sha256": "A7374ADAB2212BF0962167A97AFD1A09C80F4F21C1FD2674CE474FEAA9DAD1FB",
       "byteOffset": 1391190,
       "text": "else if(yield s.setThermalFanMode(r,n,a,u)"
+    },
+    {
+      "model": "RZ09-0484",
+      "usbIdentity": "1532:02A0",
+      "synapseProduct": 672,
+      "url": "https://apps.razer.com/synapse/products/672/mw/6737.e50bb836b878190315d7.js",
+      "bytes": 1957301,
+      "sha256": "651F63DCC0EFC92B0FD7496EE70751707B5F650F20AF5C01C3255B61817C1997",
+      "byteOffset": 1559340,
+      "text": "else if(yield l.setThermalFanMode(r,n,a,s)"
     },
     {
       "model": "RZ09-0508",

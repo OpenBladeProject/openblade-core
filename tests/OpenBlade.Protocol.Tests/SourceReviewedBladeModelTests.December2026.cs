@@ -220,13 +220,14 @@ public sealed partial class SourceReviewedBladeModelTests
     public static TheoryData<int, byte, PerformancePreset> UnofferedBatteryModes()
     {
         var data = new TheoryData<int, byte, PerformancePreset>();
-        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ThermalPolicy is not null))
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(model => model.ProductId != 0x02C5))
         {
-            if (!model.ThermalPolicy!.SupportsBatterySaver)
+            if (model.ThermalPolicy?.SupportsBatterySaver != true)
             {
                 data.Add(model.ProductId, 3, PerformancePreset.BatterySaver);
             }
-            if (!model.ThermalPolicy.SupportsBalancedDc)
+            // 029F and 029D offer raw 6 on battery as their DC Balanced.
+            if (model.ThermalPolicy?.SupportsBalancedDc != true && model.ProductId is not (0x029F or 0x029D))
             {
                 data.Add(model.ProductId, 6, PerformancePreset.BatteryBalanced);
             }
@@ -248,7 +249,7 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.DoesNotContain(battery.Commands, command => command.CommandId < 0x80);
         }
 
-        var charger = new Session { Mode = mode };
+        var charger = new Session { Mode = mode, EchoThermalAck = product == 0x029D };
         await using (var port = Create(product, charger))
         {
             await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
@@ -260,13 +261,11 @@ public sealed partial class SourceReviewedBladeModelTests
     public static TheoryData<int, byte> CustomFromBatteryModes()
     {
         var data = new TheoryData<int, byte>();
-        foreach (ExperimentalBladeModel model in SourceReviewedBladeModels.All.Where(item => item.ThermalPolicy!.SupportsCustom))
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(ExperimentalBladePort.SupportsExperimentalCustom))
         {
             data.Add(model.ProductId, 3);
             data.Add(model.ProductId, 6);
         }
-        data.Add(0x02C5, 3);
-        data.Add(0x02C5, 6);
         return data;
     }
 
@@ -286,7 +285,7 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.DoesNotContain(battery.Commands, command => command.CommandId < 0x80);
         }
 
-        var charger = new Session { Mode = mode };
+        var charger = new Session { Mode = mode, EchoThermalAck = product == 0x029D };
         await using (var port = Create(product, charger))
         {
             await port.SetCustomPerformanceAsync(custom, default);
