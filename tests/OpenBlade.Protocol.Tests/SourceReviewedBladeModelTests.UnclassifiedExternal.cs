@@ -109,6 +109,13 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal(custom.SupportsMaximumFans ? (byte)2 : (byte)0, session.Flags);
             await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
             Assert.Equal((byte)0, session.Flags);
+            // Every offered pair must reach the laptop; a refusal after entry pauses writes.
+            foreach (CustomPerformanceCombination pair in custom.AllowedCombinations)
+            {
+                await port.SetCustomPerformanceAsync(new(pair.Cpu, pair.Gpu), default);
+                Assert.Equal(new CustomPerformanceSettings(pair.Cpu, pair.Gpu),
+                    (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance);
+            }
         }
         AssertFreshAdapterBeforeSetters(session);
         var evidence = Assert.Single(ExperimentalBladeModels.FeatureEvidenceFor(Model(product)),

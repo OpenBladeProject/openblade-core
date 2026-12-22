@@ -38,14 +38,12 @@ internal sealed partial class ExperimentalBladePort
     // levels 0..2. 711 passes both Max flags and lists value 3 for the CPU and the
     // GPU, with no pair restriction (892.12b29c32.chunk.js bytes 165848, 83465 and
     // 83702). See evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json.
-    private async Task<CustomPerformanceSettings> ReadCustomPerformanceAsync(CancellationToken cancellationToken) =>
-        (await ReadStoredCustomLevelsAsync(cancellationToken).ConfigureAwait(false)).Settings!;
-
     /// <summary>
     /// CPU level 4 is Synapse's CPU overclocking level, not a level OpenBlade offers. Every
-    /// Synapse module reviewed for this path stores it while its overclocking option is on, and its
-    /// CPU level setter also writes it before the requested level (711 mw/6737 bytes 1890647
-    /// and 1977324). Synapse replaces it directly with 0D/07, without a preset change first.
+    /// Synapse module reviewed for this path stores it while its overclocking option is on
+    /// (711 mw/6737 byte 1890647). When the stored CPU level already equals the requested one,
+    /// its level setter also writes 4 first (byte 1977324). Synapse replaces it directly with
+    /// 0D/07, without a preset change first.
     /// </summary>
     private const CustomPerformanceLevel SynapseCpuOverclockLevel = (CustomPerformanceLevel)4;
 
@@ -53,7 +51,10 @@ internal sealed partial class ExperimentalBladePort
     private sealed record StoredCustomLevels(
         CustomPerformanceLevel Cpu, CustomPerformanceLevel Gpu, bool MaximumFans)
     {
-        /// <summary>Null when the stored CPU level is <see cref="SynapseCpuOverclockLevel"/>.</summary>
+        /// <summary>
+        /// Null when the stored CPU level is <see cref="SynapseCpuOverclockLevel"/>: Custom is
+        /// confirmed, but its levels are not ones OpenBlade can report or restore.
+        /// </summary>
         internal CustomPerformanceSettings? Settings => Cpu == SynapseCpuOverclockLevel
             ? null
             : new(Cpu, Gpu) { MaximumFans = MaximumFans };
@@ -62,11 +63,11 @@ internal sealed partial class ExperimentalBladePort
             + (MaximumFans ? ";MaximumFans=True" : string.Empty);
     }
 
-    // State reads stay strict. Only a write that replaces the stored level or leaves
-    // Custom passes admitCpuOverclock: a level Synapse left behind is not a firmware
-    // prerequisite, so it must not keep the laptop out of Custom or inside it.
+    // A level Synapse left behind is not a firmware prerequisite. Rejecting the whole
+    // read would keep the laptop out of Custom, inside it, or in an unrecoverable write
+    // pause. Any other level outside this model's pairs still fails the read.
     private async Task<StoredCustomLevels> ReadStoredCustomLevelsAsync(
-        CancellationToken cancellationToken, bool includeMaximumFans = true, bool admitCpuOverclock = false)
+        CancellationToken cancellationToken, bool includeMaximumFans = true)
     {
         // Product 672 defaults Custom GETs to profile 1; the exact CPU request
         // is retained in the 2026-10-16 Observer fixture. Dynamic-source models
@@ -86,9 +87,9 @@ internal sealed partial class ExperimentalBladePort
         var combination = new CustomPerformanceCombination(
             (CustomPerformanceLevel)cpu.Span[2], (CustomPerformanceLevel)gpu.Span[2]);
         CustomPerformanceCapabilities capabilities = CreateCustomCapabilities(model);
-        bool replaceableOverclock = admitCpuOverclock && combination.Cpu == SynapseCpuOverclockLevel
+        bool overclock = combination.Cpu == SynapseCpuOverclockLevel
             && capabilities.AllowedCombinations.Any(allowed => allowed.Gpu == combination.Gpu);
-        if (!replaceableOverclock && !capabilities.AllowedCombinations.Contains(combination))
+        if (!overclock && !capabilities.AllowedCombinations.Contains(combination))
         {
             RecordQuery("CustomPerformance", "UnsupportedState", reported, "OutsideRepresentableCustomLevels");
             throw ContentRejected("Experimental custom performance levels are not representable.",
@@ -97,7 +98,7 @@ internal sealed partial class ExperimentalBladePort
         var result = new StoredCustomLevels(combination.Cpu, combination.Gpu,
             includeMaximumFans && capabilities.SupportsMaximumFans
                 && await ReadMaximumFansAsync(cancellationToken).ConfigureAwait(false));
-        RecordQuery("CustomPerformance", replaceableOverclock ? "ReplaceableState" : "Confirmed", result.ToString());
+        RecordQuery("CustomPerformance", overclock ? "LevelsUnknown" : "Confirmed", result.ToString());
         return result;
     }
 
@@ -132,7 +133,7 @@ internal sealed partial class ExperimentalBladePort
         {
             RequireWriteAdmission(thermal: true);
             (ProductionPerformanceFanState baseline, StoredCustomLevels? activeLevels) =
-                await ReadPerformanceForReplacementAsync(cancellationToken).ConfigureAwait(false);
+                await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
             // 029F/029D admit fixed targets through Custom entry (sqmagellan
             // 9c66e705/librazer/src/command.rs). A preset-ranged transition needs
             // destination-range continuity; same-Custom edits preserve targets.
@@ -165,8 +166,7 @@ internal sealed partial class ExperimentalBladePort
             // Read the stored levels before entering Custom. An ACK or a guessed
             // default cannot provide an exact baseline for this extrapolated command.
             StoredCustomLevels baselineLevels = activeLevels
-                ?? await ReadStoredCustomLevelsAsync(cancellationToken, includeMaximumFans: false,
-                    admitCpuOverclock: true).ConfigureAwait(false);
+                ?? await ReadStoredCustomLevelsAsync(cancellationToken, includeMaximumFans: false).ConfigureAwait(false);
             policy.Record("CustomPerformance", "Baseline", "Confirmed", requested: requested,
                 confirmed: $"{baseline.Performance}/{baseline.Fans};{baselineLevels}");
             if (baseline.Performance == PerformancePreset.Custom && baselineLevels.Settings == value)
@@ -198,7 +198,7 @@ internal sealed partial class ExperimentalBladePort
                     submitted = true;
                 }
                 (ProductionPerformanceFanState entered, StoredCustomLevels? enteredLevels) =
-                    await ReadPerformanceForReplacementAsync(cancellationToken).ConfigureAwait(false);
+                    await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
                 if (entered.Performance != PerformancePreset.Custom || entered.Fans != baseline.Fans
                     || entered.HyperBoostActive || enteredLevels is null
                     || baselineTargets.HasValue
@@ -244,12 +244,12 @@ internal sealed partial class ExperimentalBladePort
                     payloadValidator: acceptsStatusOnlyAck ? static payload => payload.Length <= 3 : null,
                     requireEcho: !acceptsStatusOnlyAck).ConfigureAwait(false);
                 submitted = true;
-                CustomPerformanceSettings observed = await ReadCustomPerformanceAsync(cancellationToken).ConfigureAwait(false);
-                if (observed != expected)
+                StoredCustomLevels observed = await ReadStoredCustomLevelsAsync(cancellationToken).ConfigureAwait(false);
+                if (observed.Settings != expected)
                 {
                     throw new IOException("Independent custom level readback did not confirm the requested intermediate state.");
                 }
-                currentLevels = new(observed.Cpu, observed.Gpu, observed.MaximumFans);
+                currentLevels = observed;
             }
             if (currentLevels.MaximumFans != value.MaximumFans)
             {

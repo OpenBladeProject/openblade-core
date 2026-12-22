@@ -235,7 +235,8 @@ Battery Saver and Battery Balanced on battery power.
   saved fan setting remains available when returning to an admitted preset.
   Blade 16 (2023) and Blade 14 (2023) preserve readable fixed fans when entering
   Custom or changing CPU/GPU levels. If CPU overclocking was left on in Synapse,
-  entering Custom in OpenBlade replaces it with the CPU level you choose.
+  entering Custom in OpenBlade replaces its CPU level with the one you choose.
+  OpenBlade does not change Synapse's voltage and power settings here.
 - RZ09-0328 uses single-zone RGB lighting; Wave and logo controls are not
   supported. The newer models offer brightness, built-in effects, and logo
   lighting. Static RGB on both Blade 14 models, Blade 16 (2023), and Blade 18 (2023) is one color

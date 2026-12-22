@@ -197,7 +197,7 @@ Blade 14 (2025) 在电池供电时还提供电池节能和电池平衡模式。
   HyperBoost 结束后会重新开启。
 - 自定义 CPU/GPU 档位为低、中、高。
   Blade 16 (2023) 还支持 CPU Boost，以及 CPU 和 GPU 同时设为高档。Blade 18 (2023) 支持全部 12 种 CPU/GPU 档位组合，包括 Boost/Medium 和双高档，依据为 Synapse 独立设置两个档位的实现。
-  如果 Synapse 中的 CPU 超频仍处于开启状态，在 OpenBlade 中进入自定义模式时，会将其替换为所选的 CPU 档位。
+  如果 Synapse 中的 CPU 超频仍处于开启状态，在 OpenBlade 中进入自定义模式时，会将其 CPU 档位替换为你选择的档位。OpenBlade 此时不会更改 Synapse 的电压和功率设置。
 - RZ09-0328 使用单区 RGB 灯光，不支持波浪和标志灯控制。
   较新的型号提供亮度、内置灯效和标志灯光。
   两款 Blade 14 型号、Blade 16 (2023) 和 Blade 18 (2023) 的静态 RGB 在整个键盘上使用同一种颜色，

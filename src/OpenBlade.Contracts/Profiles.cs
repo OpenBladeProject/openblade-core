@@ -191,16 +191,30 @@ public sealed record CustomPerformanceSettings
         CustomPerformanceLevel gpu) =>
         Enum.IsDefined(cpu) && Enum.IsDefined(gpu);
 
-    /// <summary>Whether a saved document holds GPU Boost, which profile schema 29 and export schema 20 add.</summary>
-    public static bool ContainsGpuBoost(JsonElement element) => element.ValueKind switch
+    /// <summary>Whether a saved document holds GPU Boost, which profile schema 29, override schema 11 and export schema 20 add.</summary>
+    public static bool ContainsGpuBoost(JsonElement element)
+    {
+        try
+        {
+            return FindsGpuBoost(element);
+        }
+        catch (InvalidOperationException exception)
+        {
+            // JsonElement reports undecodable text, such as an unpaired surrogate, only when it
+            // is read. Callers recover from JsonException, as for any other malformed document.
+            throw new JsonException("The document contains undecodable text.", exception);
+        }
+    }
+
+    private static bool FindsGpuBoost(JsonElement element) => element.ValueKind switch
     {
         JsonValueKind.Object => element.EnumerateObject().Any(property =>
             string.Equals(property.Name, "customPerformance", StringComparison.OrdinalIgnoreCase)
                 && property.Value.ValueKind == JsonValueKind.Object
                 && property.Value.EnumerateObject().Any(level =>
                     string.Equals(level.Name, "gpu", StringComparison.OrdinalIgnoreCase) && IsBoost(level.Value))
-            || ContainsGpuBoost(property.Value)),
-        JsonValueKind.Array => element.EnumerateArray().Any(ContainsGpuBoost),
+            || FindsGpuBoost(property.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(FindsGpuBoost),
         _ => false,
     };
 

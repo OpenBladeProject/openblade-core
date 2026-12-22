@@ -461,24 +461,18 @@ internal sealed partial class ExperimentalBladePort(
         CancellationToken cancellationToken,
         bool allowTransitionalFanTargets = false,
         bool readManualTargets = true) =>
-        (await ReadPerformanceCoreAsync(cancellationToken, allowTransitionalFanTargets, readManualTargets,
-            admitCpuOverclock: false).ConfigureAwait(false)).State;
+        (await ReadPerformanceWithLevelsAsync(cancellationToken, allowTransitionalFanTargets, readManualTargets)
+            .ConfigureAwait(false)).State;
 
     /// <summary>
-    /// The fresh baseline for a write that replaces the Custom levels or leaves Custom.
     /// <c>Levels</c> is set only while Custom is active. A stored Synapse CPU overclocking
-    /// level is reported there and leaves <c>State.CustomPerformance</c> null.
+    /// level is reported there and leaves <c>State.CustomPerformance</c> null, so Custom is
+    /// confirmed with unknown levels.
     /// </summary>
-    private Task<(ProductionPerformanceFanState State, StoredCustomLevels? Levels)> ReadPerformanceForReplacementAsync(
-        CancellationToken cancellationToken) =>
-        ReadPerformanceCoreAsync(cancellationToken, allowTransitionalFanTargets: false, readManualTargets: true,
-            admitCpuOverclock: true);
-
-    private async Task<(ProductionPerformanceFanState State, StoredCustomLevels? Levels)> ReadPerformanceCoreAsync(
+    private async Task<(ProductionPerformanceFanState State, StoredCustomLevels? Levels)> ReadPerformanceWithLevelsAsync(
         CancellationToken cancellationToken,
-        bool allowTransitionalFanTargets,
-        bool readManualTargets,
-        bool admitCpuOverclock)
+        bool allowTransitionalFanTargets = false,
+        bool readManualTargets = true)
     {
         (ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second) =
             await ReadPerformanceSelectorsAsync(cancellationToken).ConfigureAwait(false);
@@ -525,7 +519,7 @@ internal sealed partial class ExperimentalBladePort(
         };
         FanMode fans = first.Span[3] == 0 ? FanMode.Automatic : FanMode.Fixed;
         StoredCustomLevels? custom = mode == 4 && SupportsExperimentalCustom(model)
-            ? await ReadStoredCustomLevelsAsync(cancellationToken, admitCpuOverclock: admitCpuOverclock).ConfigureAwait(false)
+            ? await ReadStoredCustomLevelsAsync(cancellationToken).ConfigureAwait(false)
             : null;
         // Synapse runs mode-7 HyperBoost with manual fans at 3400-5200 RPM (main bytes
         // 28,478 for 671, 145,346 for 669 and 145,857 for 695). No admitted range covers
@@ -603,7 +597,7 @@ internal sealed partial class ExperimentalBladePort(
         {
             RequirePerformanceWriteAdmission(value);
             (ProductionPerformanceFanState baseline, StoredCustomLevels? baselineLevels) =
-                await ReadPerformanceForReplacementAsync(cancellationToken).ConfigureAwait(false);
+                await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
             policy.Record("Performance", "Baseline", "Confirmed", requested: value.ToString(),
                 confirmed: $"{(baseline.HyperBoostActive ? "HyperBoost" : baseline.Performance?.ToString())}/{baseline.Fans}");
             if (baseline.Performance == value)

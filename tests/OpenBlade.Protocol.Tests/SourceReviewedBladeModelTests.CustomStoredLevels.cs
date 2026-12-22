@@ -102,9 +102,9 @@ public sealed partial class SourceReviewedBladeModelTests
     {
         var session = new Session { Mode = 4, Cpu = 4, Gpu = 1, EchoThermalAck = product == 0x029D };
         await using var port = Create(product, session);
-        RazerProtocolException unread = await Assert.ThrowsAsync<RazerProtocolException>(() =>
-            port.QueryPerformanceFanStateAsync(default));
-        Assert.Equal(DeviceStateQuery.CustomPerformanceCombination, unread.StateQuery);
+        ProductionPerformanceFanState active = await port.QueryPerformanceFanStateAsync(default);
+        Assert.Equal((PerformancePreset.Custom, FanMode.Automatic), (active.Performance, active.Fans));
+        Assert.Null(active.CustomPerformance);
 
         await port.SetCustomPerformanceAsync(
             new(CustomPerformanceLevel.Medium, CustomPerformanceLevel.Medium), default);
@@ -148,5 +148,45 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
         Assert.False(policy.WritesAllowed);
         Assert.Single(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x07);
+
+        // The interrupted entry left Custom active with the stored level, which must stay readable
+        // or the write pause could never end.
+        session.BeforeSubmission = null;
+        session.Commands.Clear();
+        ConfirmedDeviceState recovered = await port.ReadRecoveryStateAsync(default);
+        Assert.Equal(PerformancePreset.Custom, recovered.Performance);
+        Assert.Null(recovered.CustomPerformance);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
+    [Theory]
+    [InlineData(0x029F)]
+    [InlineData(0x029D)]
+    public async Task ActiveSynapseOverclockLevel_StillAllowsFanChanges(int product)
+    {
+        var session = new Session { Mode = 4, Cpu = 4, Gpu = 1, EchoThermalAck = product == 0x029D };
+        await using var port = Create(product, session);
+
+        await port.SetFanTargetsAsync(3000, 3000, default);
+        Assert.Equal((1, 30, 30), ((int)session.Manual, (int)session.Fan1, (int)session.Fan2));
+        await port.SetFanModeAsync(FanMode.Automatic, default);
+
+        Assert.Equal((4, 4, 1, 0), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu, (int)session.Manual));
+        Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0D && command.CommandId == 0x07);
+    }
+
+    // The stored CPU level is unknown here, but the Maximum Fans flag is not: leaving Custom
+    // must still clear it.
+    [Fact]
+    public async Task ActiveSynapseOverclockLevel_LeavingCustomStillClearsMaximumFans()
+    {
+        const int product = 0x029F;
+        var session = new Session { Mode = 4, Cpu = 4, Gpu = 1, Flags = 2 };
+        await using var port = Create(product, session);
+
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+
+        Assert.Equal((0, 0), ((int)session.Mode, (int)session.Flags));
+        AssertFreshAdapterBeforeSetters(session);
     }
 }

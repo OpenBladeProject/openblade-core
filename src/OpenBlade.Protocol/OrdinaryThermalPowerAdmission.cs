@@ -19,7 +19,8 @@ internal static class OrdinaryThermalPowerAdmission
         source is PowerSource.ExternalUnknown or PowerSource.PluggedIn;
 
     // HyperBoost/restoration shares 0D/02 but never inherits ordinary admission.
-    // These ordinary Custom levels do not admit native OC, voltage or offsets.
+    // These ordinary Custom levels do not admit native OC (CPU level 4), voltage or
+    // offsets. SetCustomPerformanceAsync applies each model's own CPU/GPU pairs first.
     internal static bool IsOrdinaryExperimentalSet(string operation, byte commandClass,
         byte commandId, ReadOnlySpan<byte> arguments) => (operation, commandClass, commandId) switch
         {
@@ -33,7 +34,7 @@ internal static class OrdinaryThermalPowerAdmission
                 && arguments[2] == 4 && arguments[3] <= 1,
             ("CustomPerformance", 0x0D, 0x07) => arguments.Length == 3
                 && arguments[0] == 1 && arguments[1] is 1 or 2
-                && (arguments[1] == 1 ? arguments[2] <= 3 : arguments[2] <= 2),
+                && arguments[2] <= 3,
             ("MaximumFans", 0x07, 0x0F) => arguments.Length == 1 && arguments[0] is 0 or 2,
             _ => false,
         };

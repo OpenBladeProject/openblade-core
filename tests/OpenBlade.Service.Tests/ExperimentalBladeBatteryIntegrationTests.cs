@@ -667,6 +667,11 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
                     Mode = request[11];
                     Fan = request[12];
                 }
+                if (request[7] == 0x0D && request[8] == 0x07)
+                {
+                    if (request[10] == 1) { Cpu = request[11]; }
+                    else { Gpu = request[11]; }
+                }
                 if (request[7] == 0x0D && request[8] == 0x01)
                 {
                     FanTargetWrites.Add((request[10], request[11]));

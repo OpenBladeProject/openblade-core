@@ -83,6 +83,8 @@ internal sealed partial class ExperimentalBladePort
             ProductionPerformanceFanState baseline = await ReadPerformanceAsync(cancellationToken).ConfigureAwait(false);
             if (enabled ? baseline.HyperBoostActive || baseline.Performance != baseMode
                 || baseline.Fans is not (FanMode.Automatic or FanMode.Fixed)
+                // Exit restores the base, so its Custom levels must be known.
+                || baseline.Performance == PerformancePreset.Custom && baseline.CustomPerformance is null
                 // Synapse's setter writes [1, selector, mode, 0] from any state,
                 // including mode 7 with manual fans (695 policy setter at byte 1,891,618;
                 // fanModeValue auto:0 at byte 2,362,420). Exit admits that baseline

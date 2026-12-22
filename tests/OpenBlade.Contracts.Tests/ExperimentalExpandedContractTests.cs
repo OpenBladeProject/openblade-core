@@ -105,6 +105,41 @@ public sealed class ExperimentalExpandedContractTests
         Assert.Equal(custom, decoded.Profiles.PluggedIn.CustomPerformance);
     }
 
+    // A laptop can run Custom with a level OpenBlade does not report, such as Synapse's CPU
+    // overclocking level. The app must still accept the rest of the status.
+    [Fact]
+    public async Task ConfirmedCustomWithUnknownLevels_IsPublishedButNeverAcceptedAsARequest()
+    {
+        ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
+        var confirmed = new ConfirmedDeviceState(PerformancePreset.Custom, FanMode.Automatic, null, null);
+        ServiceStatusSnapshot Status(PerformancePreset desired) => new(1, true, false, [], null, [], "Ready",
+            DeviceCapabilities.Unavailable(), confirmed, profiles,
+            new DesiredDeviceState(new(desired, SettingValueSource.PowerProfile),
+                new(FanMode.Automatic, SettingValueSource.PowerProfile),
+                new(profiles.PluggedIn.Lighting, SettingValueSource.PowerProfile),
+                new(profiles.BatteryPolicy, true, false)),
+            PowerSource.PluggedIn, null, null, null, null, false, ServiceVersion: "0.91.0-test");
+
+        using var stream = new MemoryStream();
+        await IpcMessageCodec.WriteServerFrameAsync(stream,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, Status(PerformancePreset.Balanced)), default);
+        stream.Position = 0;
+        ConfirmedDeviceState read = Assert.IsType<ServiceStatusEvent>(
+            await IpcMessageCodec.ReadServerFrameAsync(stream, default)).Status.ConfirmedState!;
+        Assert.Equal(PerformancePreset.Custom, read.Performance);
+        Assert.Null(read.CustomPerformance);
+
+        using var projected = new MemoryStream();
+        await IpcMessageCodec.WriteProtocol51ReadOnlyServerFrameAsync(projected,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, Status(PerformancePreset.Balanced)), default);
+        JsonObject root = JsonNode.Parse(projected.ToArray().AsSpan(sizeof(int)))!.AsObject();
+        Assert.Null(root["status"]!["confirmedState"]!["performance"]);
+
+        using var refused = new MemoryStream();
+        await Assert.ThrowsAsync<InvalidDataException>(async () => await IpcMessageCodec.WriteServerFrameAsync(refused,
+            new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, Status(PerformancePreset.Custom)), default));
+    }
+
     [Fact]
     public void ExplicitBreathingModes_DoNotGrantDualColorOnSingleZoneHardware()
     {

@@ -129,7 +129,7 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
             Lighting = original.Lighting! with { ControlsKeyboardEffect = expectedKeyboardControl },
         };
         Assert.Equal(expected, result.Overrides);
-        Assert.Equal(10, JsonNode.Parse(await File.ReadAllTextAsync(path))!["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(11, JsonNode.Parse(await File.ReadAllTextAsync(path))!["schemaVersion"]!.GetValue<int>());
         Assert.Equal(expected, (await new PersistentOverrideStore(path).LoadAsync(default)).Overrides);
     }
 

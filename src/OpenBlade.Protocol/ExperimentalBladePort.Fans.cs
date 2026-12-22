@@ -250,8 +250,8 @@ internal sealed partial class ExperimentalBladePort
             PowerSource source = capturePowerSource();
             bool SourceUnchanged() => capturePowerSource() == source;
             RequireWriteAdmission(fanMode: projectCurve ? FanMode.ManualCurve : targets.HasValue ? FanMode.Fixed : FanMode.Automatic);
-            ProductionPerformanceFanState baseline = await ReadPerformanceAsync(
-                cancellationToken, readManualTargets: false).ConfigureAwait(false);
+            (ProductionPerformanceFanState baseline, StoredCustomLevels? baselineLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken, readManualTargets: false).ConfigureAwait(false);
             if (curveUpdateExpectedPerformance is { } expected
                 && (baseline.Performance != expected || baseline.Fans != FanMode.Fixed))
             {
@@ -325,7 +325,7 @@ internal sealed partial class ExperimentalBladePort
             // Balanced just because the original Synapse capture started there.
             // The shared maximum-fan bit can be observed outside Custom; a preset
             // name alone cannot establish that fixed targets have no override.
-            if (targets.HasValue && (baseline.CustomPerformance?.MaximumFans == true
+            if (targets.HasValue && (baselineLevels?.MaximumFans == true
                 || CreateCustomCapabilities(model).SupportsMaximumFans
                     && await ReadMaximumFansAsync(cancellationToken).ConfigureAwait(false)))
             {
@@ -453,12 +453,12 @@ internal sealed partial class ExperimentalBladePort
                 // The mode flag changes before either retained target is
                 // replaced. Accept either admitted preset range only within
                 // this staged transition; final readback remains exact.
-                ProductionPerformanceFanState entered = await ReadPerformanceAsync(
+                (ProductionPerformanceFanState entered, StoredCustomLevels? enteredLevels) = await ReadPerformanceWithLevelsAsync(
                     cancellationToken,
                     allowTransitionalFanTargets: true,
                     readManualTargets: false).ConfigureAwait(false);
                 if (entered.Performance != baseline.Performance
-                    || entered.CustomPerformance != baseline.CustomPerformance
+                    || enteredLevels != baselineLevels
                     || entered.Fans != (targets.HasValue ? FanMode.Fixed : FanMode.Automatic))
                 {
                     throw new IOException("Independent fan-mode readback did not confirm the requested state.");
@@ -474,10 +474,10 @@ internal sealed partial class ExperimentalBladePort
             {
                 saved = await WriteConfirmedTargetsAsync(target, flag: 1).ConfigureAwait(false);
             }
-            ProductionPerformanceFanState confirmed = await ReadPerformanceAsync(
-                cancellationToken, readManualTargets: false).ConfigureAwait(false);
+            (ProductionPerformanceFanState confirmed, StoredCustomLevels? confirmedLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken, readManualTargets: false).ConfigureAwait(false);
             if (confirmed.Performance != baseline.Performance
-                || confirmed.CustomPerformance != baseline.CustomPerformance
+                || confirmedLevels != baselineLevels
                 || confirmed.Fans != (targets.HasValue ? FanMode.Fixed : FanMode.Automatic))
             {
                 throw new IOException("Independent thermal readback did not preserve the requested fan state.");
