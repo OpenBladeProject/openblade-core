@@ -91,9 +91,11 @@ public sealed class WindowsNativeModelContractVectorTests
                 ["minimumMcuVersion"] = ExperimentalBladePort.HyperBoostMinimumMcuFirmware(model).ToString(),
                 ["refusedSkuCharacters"] = Text($"{HyperBoostSystemSkuPolicy.VendorSkuCharacterIndex}:" + string.Concat(
                     Enumerable.Range('0', 10).Concat(Enumerable.Range('A', 26)).Select(value => (char)value)
-                        .Where(character => HyperBoostSystemSkuPolicy.Evaluate(model.ProductId,
-                                new string('_', HyperBoostSystemSkuPolicy.VendorSkuCharacterIndex) + character)
-                            == HyperBoostSystemSkuAdmission.DisabledByVendorSkuPolicy))),
+                        .Where(character => !HyperBoostSystemSkuPolicy.AllowsEntry(HyperBoostSystemSkuPolicy.Evaluate(
+                            model.ProductId,
+                            new string('_', HyperBoostSystemSkuPolicy.VendorSkuCharacterIndex) + character))))),
+                ["unreadableSkuAdmitted"] = HyperBoostSystemSkuPolicy.AllowsEntry(
+                    HyperBoostSystemSkuPolicy.Evaluate(model.ProductId, systemSku: null)),
             }
             : null;
         row["lighting"] = await RecordLightingAsync(model);

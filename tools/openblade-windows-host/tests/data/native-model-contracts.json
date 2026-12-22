@@ -259,7 +259,8 @@
       },
       "hyperBoostEntry": {
         "minimumMcuVersion": "1.5.0.0",
-        "refusedSkuCharacters": "9:56RS"
+        "refusedSkuCharacters": "9:56RS",
+        "unreadableSkuAdmitted": true
       },
       "lighting": {
         "brightnessQuery": "010500",
@@ -354,7 +355,8 @@
       },
       "hyperBoostEntry": {
         "minimumMcuVersion": "1.1.1.3",
-        "refusedSkuCharacters": "9:"
+        "refusedSkuCharacters": "9:",
+        "unreadableSkuAdmitted": true
       },
       "lighting": {
         "brightnessQuery": "010500",
@@ -809,7 +811,8 @@
       },
       "hyperBoostEntry": {
         "minimumMcuVersion": "1.3.0.0",
-        "refusedSkuCharacters": "9:56RS"
+        "refusedSkuCharacters": "9:56RS",
+        "unreadableSkuAdmitted": true
       },
       "lighting": {
         "brightnessQuery": "000500",
