@@ -1987,6 +1987,27 @@ mod function_row_step {
         }
     }
 
+    /// A change that a waiting manual operation, not a step's pause, kept from
+    /// being scheduled stays with it, and no later step brings it back.
+    #[test]
+    fn a_resolved_step_schedules_nothing_that_a_manual_turn_withheld() {
+        let rig = Rig::new();
+        rig.observe(target(0, None));
+        rig.recovery().preempt();
+        let game = settings(None, None, None, Some(80));
+        assert_eq!(rig.observe(target(0, Some(game))), Observation::SameSource);
+        rig.recovery().end_manual_turn();
+        assert!(rig.recovery().scheduled().is_none());
+        assert!(rig.recovery().begin_step(Fields::REFRESH, Some(0)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(0));
+        let taken = rig.recovery().epoch();
+        let read = Panel::default().snapshot();
+        assert!(rig.recovery().resolve_step(Fields::REFRESH, &read, taken));
+        rig.recovery().resume_after_step();
+        assert!(!rig.paused());
+        assert!(rig.recovery().scheduled().is_none());
+    }
+
     /// The key itself resolves its doubt beside automation: one step, then
     /// the transition the doubt canceled.
     #[test]

@@ -524,6 +524,20 @@ fn a_resolution_that_cannot_be_saved_resolves_nothing() {
     assert_eq!(schedule(&rig), (json!(true), json!(true), json!(1)));
 }
 
+/// A doubt whose own record could not be saved latches the pause and the hold.
+/// The next press resolves the refresh rate alone.
+#[test]
+fn a_press_keeps_the_pause_of_a_failed_checkpoint() {
+    let rig = Rig::new(Memory::legacy(1));
+    // The step's begin is saved; its end is not.
+    rig.file.allow.store(1, Ordering::SeqCst);
+    let left = doubted(&rig, DOUBTS[1]);
+    rig.file.allow.store(usize::MAX, Ordering::SeqCst);
+    assert_eq!(cycled(&rig, &mut at(left)), Changed);
+    assert_eq!(schedule(&rig), (json!(true), json!(true), json!(1)));
+    assert_eq!(rig.unresolved(), Fields::default());
+}
+
 /// The worker's later read resolves the doubt without a press, and reads
 /// nothing without one to resolve.
 #[test]
