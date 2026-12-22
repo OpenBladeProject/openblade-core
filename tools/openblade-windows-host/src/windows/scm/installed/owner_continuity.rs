@@ -7,14 +7,14 @@
 //! history is empty or ends Retired, a whole run still fits its bound, and
 //! the thermal journal holds nothing in doubt. A launch without a drain
 //! record does not end native control by itself: a process that opened no
-//! run sent no setter, and one whose run is Retired had let go of the
-//! laptop. Only an undrained launch whose own run is still open counts
+//! run sent no firmware setter, and one whose run is Retired had let go of
+//! the laptop. Only an undrained launch whose own run is still open counts
 //! (`Unclean::UndrainedLaunch`), as a second guard beside the history's end.
 //!
 //! Anything else is an unclean end, and the process stays recovery-only for
-//! its whole life: it reads and never opens a run. Nothing here proves a
-//! crash or admits one. A later stage that does would relax, without a new
-//! record format:
+//! its whole life: it reads, never opens a run, and its status says why
+//! (`Unclean::message`). Nothing here proves a crash or admits one. A later
+//! stage that does would relax, without a new record format:
 //! `Unclean::UndrainedLaunch` for a launch that has its exit record
 //! (`attempts\exited-PID-CREATED.bin`, which the launcher refuses today),
 //! `Unclean::UnretiredOwner` together with the phase check in
@@ -65,6 +65,61 @@ pub(in crate::installed) enum Unclean {
     ThermalUnsettled,
     /// A fan claim was never handed back to firmware Automatic.
     FanOwned,
+}
+
+/// The status text of one reason, for the laptop's owner: what is off, why,
+/// and what to do. `lasting` is a reason no restart removes. `read` is one
+/// that a file which could not be read for a moment gives as well.
+macro_rules! controls_off {
+    (lasting $why:literal) => {
+        controls_off!(
+            $why,
+            " Restarting the laptop will not turn the controls back on. Export diagnostics and report the problem."
+        )
+    };
+    (read $why:literal) => {
+        controls_off!(
+            $why,
+            " Restart the laptop. If the controls stay off, export diagnostics and report the problem."
+        )
+    };
+    ($why:literal, $action:literal) => {
+        concat!(
+            "Laptop controls are off. OpenBlade can show the laptop's settings but not change them, because ",
+            $why,
+            $action
+        )
+    };
+}
+
+impl Unclean {
+    /// What the status says while this keeps the process from writing
+    /// (`Snapshot::with_recovery_only`).
+    pub(in crate::installed) fn message(self) -> &'static str {
+        match self {
+            Self::UndrainedLaunch => {
+                controls_off!(lasting "it closed unexpectedly while it was controlling the laptop.")
+            }
+            Self::UnretiredOwner => {
+                controls_off!(lasting "it did not finish letting go of the laptop when it last closed.")
+            }
+            Self::OwnerBudget => {
+                controls_off!(lasting "its record of past sessions on this laptop is full.")
+            }
+            Self::ThermalStage => {
+                controls_off!(read "it was interrupted while it saved a change.")
+            }
+            Self::ThermalHistory => {
+                controls_off!(read "it could not read its record of past changes.")
+            }
+            Self::ThermalUnsettled => {
+                controls_off!(lasting "it never confirmed whether an earlier change took effect.")
+            }
+            Self::FanOwned => {
+                controls_off!(lasting "it closed without returning the fans to automatic control.")
+            }
+        }
+    }
 }
 
 /// Proof that a process found a clean end before it. Only `clean_end` makes

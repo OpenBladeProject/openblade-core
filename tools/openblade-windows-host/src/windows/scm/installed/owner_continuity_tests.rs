@@ -200,8 +200,9 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
 }
 
 /// A launch without its drain record ends native control only while its own
-/// owner run is open. A process that opened no run sent no setter, and one
-/// whose run is Retired had let go of the laptop: the next process writes.
+/// owner run is open. A process that opened no run sent no firmware setter,
+/// and one whose run is Retired had let go of the laptop: the next process
+/// writes.
 #[test]
 fn an_undrained_launch_counts_only_with_its_own_open_run() {
     // No run at all: a first start that ended before it took the laptop.
@@ -573,4 +574,28 @@ fn an_owned_fan_is_an_unclean_end() {
     first.retire_active().unwrap();
     drop(first);
     assert_eq!(found(true, &root.store().unwrap()), None);
+}
+
+/// Each reason has its own text, which says what is off and what to do.
+#[test]
+fn every_reason_says_what_is_off_and_what_to_do() {
+    let reasons = [
+        Unclean::UndrainedLaunch,
+        Unclean::UnretiredOwner,
+        Unclean::OwnerBudget,
+        Unclean::ThermalStage,
+        Unclean::ThermalHistory,
+        Unclean::ThermalUnsettled,
+        Unclean::FanOwned,
+    ];
+    let said: std::collections::BTreeSet<&str> =
+        reasons.iter().map(|reason| reason.message()).collect();
+    assert_eq!(said.len(), reasons.len());
+    for text in said {
+        assert!(
+            text.starts_with("Laptop controls are off. ")
+                && text.ends_with(" diagnostics and report the problem."),
+            "{text}"
+        );
+    }
 }

@@ -227,12 +227,14 @@ pub(super) trait ReadCustody: Send + Sync {
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         Err(ActivationFailure::KnownUnpublished(deny()))
     }
-    /// Whether this custody found an unclean end before it and only recovers
-    /// what earlier owners recorded (`continuity::clean_end`): it
-    /// refuses mutation activation for its whole life (`ReadLease`).
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        false
+    /// Why this custody is recovery-only, `None` when it is not: it found
+    /// an unclean end before it (`continuity::clean_end`), only recovers
+    /// what earlier owners recorded and refuses mutation activation for its
+    /// whole life (`ReadLease`). Every status carries the reason
+    /// (`ReadSource::derive_writes_blocked`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn unclean_end(&self) -> Option<Unclean> {
+        None
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_read(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
@@ -382,9 +384,8 @@ impl ReadCustody for GuardedReadCustody {
             .map_err(ActivationFailure::KnownUnpublished)?;
         self.original.activate_mutation()
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.original.recovery_only()
+    fn unclean_end(&self) -> Option<Unclean> {
+        self.original.unclean_end()
     }
     fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
@@ -1049,9 +1050,9 @@ impl ReadCustody for ReadLease {
             ._owner
             .journal_replace(expected, bytes)
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.clean_end.is_err()
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn unclean_end(&self) -> Option<Unclean> {
+        self.clean_end.as_ref().err().copied()
     }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn driver_mode_record_read(&self) -> io::Result<Option<DriverModeRecord>> {
@@ -2537,7 +2538,7 @@ impl ReadSource {
     /// Whether this source can never activate a mutation: a recovery-only
     /// lease, whose every write would only stop and rebuild the reader.
     pub(super) fn recovery_only(&self) -> bool {
-        !self.activated.get() && self.lease.recovery_only()
+        !self.activated.get() && self.lease.unclean_end().is_some()
     }
     #[cfg(test)]
     pub(super) fn driver_mode_recorded_for_tests(&self) -> bool {
@@ -2887,10 +2888,12 @@ impl ReadSource {
     }
     /// The one derivation of `writesBlocked` (`Snapshot::with_derived_writes_blocked`)
     /// over this source's mutation record. Every publication that can follow a
-    /// write applies it after its last projection.
+    /// write applies it after its last projection. A recovery-only custody
+    /// blocks every write and says why.
     pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
         let fence = self.write_fence();
         value
+            .with_recovery_only(self.lease.unclean_end().map(Unclean::message))
             .with_write_fence(fence.pending, fence.owns_hyperboost)
             .with_derived_writes_blocked(!self.settled())
     }
