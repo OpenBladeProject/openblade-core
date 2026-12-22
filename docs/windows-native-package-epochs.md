@@ -116,6 +116,7 @@ Users read, takes no writer or custody lock, and writes nothing.
 | Store and service configuration | Session Agent |
 | --- | --- |
 | No ProgramData\OpenBlade.NativeEpochs | The one beside the Tray. Nothing else is read. |
+| An entry with that name that Setup did not create, and the service is outside it | The one beside the Tray. The entry is not opened further. |
 | No selection, Retired or Unresolved, and the service is outside the store | The one beside the Tray. Setup restores the managed service when an install stops before native startup, and leaves that epoch Unresolved. |
 | Committed, and the service runs the epoch's Service image | The epoch's Agent. |
 | Provisional, a frontier ahead of the selection, or a service that names another backend | None: the installation is changing or was interrupted. |
@@ -135,9 +136,13 @@ Decisions that differ from the managed Tray or need a reason:
   trusts the installer's protected custody, as the Rust reader does, and the
   native Agent authenticates its package when it starts.
 - A refusal starts no Agent and is never treated as a managed installation. The
-  reason goes to the Tray's trace. A standard user can create the store's folder
-  in ProgramData where none exists. That stops the Agent on that PC until the
-  folder is removed, and runs nothing from it.
+  reason goes to the Tray's trace. The sign-in task is separate and still starts
+  the Agent it names.
+- Any user can create an entry with the store's name in ProgramData. Only its
+  owner tells it apart: Setup creates the store owned by Administrators, and a
+  standard user cannot assign that owner. ObserveStore applies this one rule for
+  the Tray, the managed Service's admission and Setup. See
+  [store presence](windows-native-origin-status.md#store-presence).
 - Launch keeps the managed process settings: no shell, no verb and no arguments,
   so the Agent has the Tray's user and integrity. Only the path and working
   directory differ.

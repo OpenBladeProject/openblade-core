@@ -33,8 +33,11 @@ administrator elevation.
    `%ProgramFiles%\OpenBlade`. Stopping only the tray leaves Tray.Core locked
    by `OpenBlade.SessionAgent.exe`.
    The tray also loads `OpenBlade.NativeCustody.dll`, which the running Service
-   holds open. If that file differs from the installed one, do a coordinated full
-   install instead.
+   holds open. If `src/OpenBlade.NativeCustody` changed since the installed
+   build, the DLL is not installed, or the tray has a higher product version
+   than the installed DLL, do a coordinated full install instead. Otherwise keep
+   the installed DLL. Do not compare its hash: every build stamps the commit into
+   it.
 4. Use two deployment phases:
    - A normal-integrity parent launches one short-lived PowerShell child with
      `Start-Process -Verb RunAs -Wait`.

@@ -36,7 +36,8 @@ internal sealed class ActiveSessionAgent : IDisposable
     /// </exception>
     internal static ActiveSessionAgent Resolve() => Resolve(
         AppContext.BaseDirectory,
-        () => WindowsNativeSelectedAgent.OpenProduct(ReadServiceCommand));
+        () => WindowsNativeSelectedAgent.OpenProduct(
+            () => ReadServiceCommand(WindowsRegistryReader.ReadLocalMachineString)));
 
     internal static ActiveSessionAgent Resolve(
         string trayDirectory,
@@ -66,7 +67,7 @@ internal sealed class ActiveSessionAgent : IDisposable
     }
 
     // Only administrators can change a service's configuration.
-    private static string? ReadServiceCommand() => WindowsRegistryReader.ReadLocalMachineString(
+    internal static string? ReadServiceCommand(Func<string, string, string?> readLocalMachine) => readLocalMachine(
         $@"SYSTEM\CurrentControlSet\Services\{OpenBladeWindowsService.Name}",
         "ImagePath");
 }

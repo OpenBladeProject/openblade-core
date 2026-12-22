@@ -131,6 +131,29 @@ public sealed class SessionAgentLauncherTests : IDisposable
         File.WriteAllBytes(agent, [1]);
     }
 
+    // Any user can create an entry with the store's name in ProgramData.
+    [Fact]
+    public void EntrySetupDidNotCreateLeavesTheManagedAgentActive()
+    {
+        string sibling = CreateSibling(), root = Path.Combine(trayDirectory, "OpenBlade.NativeEpochs");
+        Own(Directory.CreateDirectory(root));
+        Assert.True(Start(() => WindowsNativeSelectedAgent.OpenProduct(root, () => ManagedService)));
+        Assert.Equal(sibling, Assert.Single(starts).FileName);
+        starts.Clear();
+        string service = $"\"{Path.Combine(root, new string('a', 32), "app", "OpenBlade.Service.exe")}\"";
+        Assert.Throws<SessionAgentUnavailableException>(() => Start(() => WindowsNativeSelectedAgent.OpenProduct(root, () => service)));
+        Assert.Empty(starts);
+    }
+
+    [Fact]
+    public void ServiceCommandIsTheOpenBladeServicesImagePath()
+    {
+        (string Key, string Value)? read = null;
+        Assert.Equal("command", ActiveSessionAgent.ReadServiceCommand((key, value) => { read = (key, value); return "command"; }));
+        Assert.Equal((@"SYSTEM\CurrentControlSet\Services\OpenBlade", "ImagePath"), read);
+        Assert.Null(ActiveSessionAgent.ReadServiceCommand((_, _) => null));
+    }
+
     [Fact]
     public void StopSignalsBothRunningAgents()
     {
@@ -212,6 +235,16 @@ public sealed class SessionAgentLauncherTests : IDisposable
         return path;
     }
 
+    private static SecurityIdentifier User => WindowsIdentity.GetCurrent().User!;
+
+    // An elevated test token owns new entries as Administrators.
+    private static void Own(DirectoryInfo directory)
+    {
+        var security = new System.Security.AccessControl.DirectorySecurity();
+        security.SetOwner(User);
+        directory.SetAccessControl(security);
+    }
+
     private static EventWaitHandle ShutdownEvent(string executable) =>
         new(false, EventResetMode.ManualReset, SessionAgentShutdownEndpoint.ForExecutablePath(executable));
 
@@ -219,7 +252,6 @@ public sealed class SessionAgentLauncherTests : IDisposable
     private sealed class Store : IDisposable
     {
         private readonly WindowsNativeEpochFiles files = WindowsNativeEpochFiles.CreatePrivateFixture();
-        private readonly SecurityIdentifier user = WindowsIdentity.GetCurrent().User!;
         private int ordinal;
 
         internal string Service { get; private set; } = string.Empty;
@@ -265,15 +297,8 @@ public sealed class SessionAgentLauncherTests : IDisposable
             File.WriteAllBytes(path, bytes);
             var file = new FileInfo(path);
             var security = new System.Security.AccessControl.FileSecurity();
-            security.SetOwner(user);
+            security.SetOwner(User);
             file.SetAccessControl(security);
-        }
-
-        private void Own(DirectoryInfo directory)
-        {
-            var security = new System.Security.AccessControl.DirectorySecurity();
-            security.SetOwner(user);
-            directory.SetAccessControl(security);
         }
 
         public void Dispose()

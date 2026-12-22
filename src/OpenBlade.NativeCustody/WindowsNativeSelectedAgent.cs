@@ -40,10 +40,21 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
     // Null means that the managed backend is active. readServiceCommand
     // returns the OpenBlade service's configured command line, or null when
     // the service does not exist; it is read only when a native store exists.
-    internal static WindowsNativeSelectedAgent? OpenProduct(Func<string?> readServiceCommand)
+    internal static WindowsNativeSelectedAgent? OpenProduct(Func<string?> readServiceCommand) =>
+        OpenProduct(WindowsNativeEpochFiles.ProductRoot, readServiceCommand);
+
+    internal static WindowsNativeSelectedAgent? OpenProduct(string productRoot, Func<string?> readServiceCommand)
     {
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return null; }
-        return Open(WindowsNativeEpochFiles.OpenProductForReading(WindowsNativeEpochFiles.ProductRoot), readServiceCommand);
+        switch (WindowsNativeEpochFiles.ObserveStore(productRoot))
+        {
+            case NativeStorePresence.Absent: return null;
+            // Any user can create an entry with this name, so one that Setup
+            // did not create must not stop the managed Agent.
+            case NativeStorePresence.Foreign:
+                RequireServiceOutside(productRoot, readServiceCommand());
+                return null;
+            default: return Open(WindowsNativeEpochFiles.OpenProductForReading(productRoot), readServiceCommand);
+        }
     }
 
     // Owns files: the returned value holds them, and every other outcome
@@ -62,10 +73,8 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
             if (record is null || record.Phase is NativeEpochPhase.Retired or NativeEpochPhase.Unresolved)
             {
                 // Setup restores the managed service when an install fails
-                // before native startup, and leaves the epoch Unresolved. A
-                // service that still names the store has no usable Agent.
-                if (service?.Contains(files.Root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
-                { throw new IOException("The OpenBlade service is configured for a native installation that is not selected."); }
+                // before native startup, and leaves the epoch Unresolved.
+                RequireServiceOutside(files.Root, service);
                 files.Dispose();
                 return null;
             }
@@ -83,6 +92,13 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
             if (value is null) { files.Dispose(); } else { value.Dispose(); }
             throw;
         }
+    }
+
+    // A service that still names the store has no usable Agent.
+    private static void RequireServiceOutside(string root, string? service)
+    {
+        if (service?.Contains(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
+        { throw new IOException("The OpenBlade service is configured for a native installation that is not selected."); }
     }
 
     // Refuses once Setup has published any other selection or started one.
