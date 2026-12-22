@@ -68,16 +68,13 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
     internal static WindowsNativeEpochTransaction Begin(WindowsNativeEpochFiles files, IAuthenticatedNativePackage package,
         Guid request, string? explicitlyRecoverCurrent = null,
         Action<NativeEpochBoundary>? testCrashBoundary = null, WindowsManagedMailboxTransfer? managedTransfer = null,
-        ManagedMailboxStorage? storage = null)
+        ManagedMailboxStorage? storage = null, NativeEpochReservation? reservation = null)
     {
         if (request == Guid.Empty) { throw new InvalidDataException("Native epoch requires a fresh Setup request."); }
         testCrashBoundary?.Invoke(NativeEpochBoundary.AdmissionRequested);
         var writer = files.AcquireWriter();
         WindowsNativeEpochFiles.DirectoryLease? generation = null;
-        WindowsNativeEpochFiles.DirectoryLease? appLease = null;
-        // Evidence handles held from creation until RetainEvidence (#1062).
-        var written = new Dictionary<string, FileStream>(StringComparer.Ordinal);
-        bool heldTransferred = false;
+        WindowsNativeEpochPreparation? preparation = null;
         try
         {
             byte[]? previous = files.ReadCurrent();
@@ -135,74 +132,77 @@ internal sealed class WindowsNativeEpochTransaction : IDisposable
             { throw new InvalidDataException("Native startup requires a custody-capable signed service artifact."); }
             string epoch = Guid.NewGuid().ToString("N");
             string directory = Path.Combine(files.Root, epoch);
+            reservation?.Bind(epoch, previous);
             files.CreateDirectoryOnce(directory);
             generation = files.RetainDirectory(directory);
             testCrashBoundary?.Invoke(NativeEpochBoundary.Reserved);
-            string app = Path.Combine(directory, "app");
-            files.CreateDirectoryOnce(app);
-            // Pinned now, not after the frontier: a holder that refuses this pin
-            // fails Begin while its preparation can still be superseded or fenced.
-            appLease = files.RetainDirectory(app);
-            void Hold(string name, Action<Stream> write) => written.Add(name, files.WriteHeldEvidence(Path.Combine(directory, name), write));
-            void Write(string name, byte[] bytes) => Hold(name, output => output.Write(bytes));
-            // A published record RetainEvidence keeps is opened right after its
-            // publication, before the frontier write, never again by name (#1062).
-            void Keep(string name) => written.Add(name, files.OpenFile(Path.Combine(directory, name)));
-            Write("verification.bin", package.VerificationProjection);
-            Write("release.json", package.Manifest);
-            Write("release.sig", package.Signature);
-            files.Publish(Path.Combine(directory, "package.bin"), package.Record);
-            Keep("package.bin");
-            Write("roles.bin", package.Inventory);
-            Write(@"app\OpenBlade.Service.exe", package.ServiceImage.ToArray());
-            Write(@"app\OpenBlade.SessionAgent.exe", package.AgentImage.ToArray());
-            Hold("package.exe", package.CopyPackageTo);
-            testCrashBoundary?.Invoke(NativeEpochBoundary.PackageWritten);
-            byte[] startupOwner = CaptureStartupOwner(epoch, request);
-            files.Publish(Path.Combine(directory, "startup-owner.bin"), startupOwner);
-            Keep("startup-owner.bin");
-            var value = new NativeEpochRecord(NativeEpochPhase.Provisional, epoch,
-                previous is null ? new string('0', 64) : NativeCanonical.Digest(previous),
-                checked((predecessor?.Ordinal ?? 0) + 1), package.Installation,
-                NativeCanonical.Digest(package.Record), request.ToString("N"), package.Service.Id, package.Agent.Id,
-                new string('0', 64), NativeCanonical.Digest(startupOwner));
-            byte[] selection = value.Encode();
-            files.CreateDirectoryOnce(Path.Combine(directory, "attempts"));
-            files.PublishCustody(Path.Combine(directory, "attempts", "custody.lock"), NativeCanonical.Lines("OpenBlade.NativeServiceCustody.v1", epoch));
-            files.Publish(Path.Combine(directory, "startup-policy.bin"), NativeCanonical.Lines("OpenBlade.NativeStartupPolicy.v1",
-                epoch, NativeCanonical.Digest(selection), package.Service.Id, package.Service.StartupPolicy));
-            // One atomic envelope contains BOTH origin and exact transfer. Each
-            // interruption after positive preparation can recover the same bytes;
-            // neither an origin-only nor a mapping-only crash gap is authority.
-            handoff?.PublishPreparation(files, value);
-            files.Publish(Path.Combine(directory, "origin.bin"), selection);
-            Keep("origin.bin");
-            if (package.Service.RequiresMailboxHandoff)
-            {
-                handoff!.BindEpoch(files, value);
-            }
-            testCrashBoundary?.Invoke(NativeEpochBoundary.OriginWritten);
-            files.Publish(Path.Combine(directory, "Provisional.bin"), selection);
-            testCrashBoundary?.Invoke(NativeEpochBoundary.PhaseWritten);
-            if (!(files.ReadCurrent() ?? []).AsSpan().SequenceEqual(previous ?? []))
-            { throw new InvalidDataException("Native predecessor selection changed while preparing publication."); }
+            preparation = new(files, package, directory, resume: false);
+            var (value, selection) = preparation.Write(epoch, previous, request, CaptureStartupOwner(epoch, request), handoff, testCrashBoundary);
+            RequireUnchanged(files, previous);
             PublishFrontier(files, value, selection);
             testCrashBoundary?.Invoke(NativeEpochBoundary.FrontierWritten);
             files.PublishCurrent(selection);
             testCrashBoundary?.Invoke(NativeEpochBoundary.SelectionPublished);
             if (!(files.ReadCurrent() ?? []).AsSpan().SequenceEqual(selection))
             { throw new IOException("Native provisional publication readback is unresolved."); }
-            var transaction = new WindowsNativeEpochTransaction(files, writer, generation, directory, value, written, appLease);
-            generation = null; appLease = null; heldTransferred = true;
+            var (written, app) = preparation.TakeHeld();
+            var transaction = new WindowsNativeEpochTransaction(files, writer, generation, directory, value, written, app);
+            generation = null;
             try { transaction.RetainEvidence(testCrashBoundary); testCrashBoundary?.Invoke(NativeEpochBoundary.EvidenceRetained); return transaction; }
             catch { transaction.Dispose(); throw; }
         }
         catch
         {
-            if (!heldTransferred) { foreach (var stream in written.Values) { stream.Dispose(); } }
-            appLease?.Dispose();
+            preparation?.Dispose();
             generation?.Dispose(); writer.Dispose(); throw;
         }
+    }
+
+    // Finishes, after Begin failed, the preparation it reserved, so that the
+    // one existing retirement can close it. Returns whether the epoch now has a
+    // selection to retire. Nothing is ever started from it.
+    //
+    // The managed Service refuses a preparation nothing accounts for. One that
+    // recorded its managed transfer is accounted for: the Service cancels it
+    // through that transfer, so it stays as it is once custody confirms that.
+    // Any other is completed with the bytes Begin was writing and published as
+    // Begin publishes it, so each interruption in between is one that Begin
+    // itself can leave and Setup already recovers or keeps fenced.
+    internal static bool FinishPreparation(WindowsNativeEpochFiles files, IAuthenticatedNativePackage package, Guid request,
+        NativeEpochReservation reservation, WindowsManagedMailboxTransfer? managedTransfer = null, Action<NativeEpochBoundary>? testCrashBoundary = null)
+    {
+        string epoch = reservation.Epoch ?? throw new InvalidOperationException("Begin reserved no native epoch.");
+        string directory = Path.Combine(files.Root, epoch);
+        using var writer = files.AcquireWriter();
+        byte[]? frontier = ReadFrontier(files);
+        if (frontier is not null && NativeEpochRecord.Parse(frontier).Epoch == epoch) { return true; }
+        if (!WindowsNativeEpochFiles.Present(directory + ".reserved") && !WindowsNativeEpochFiles.Present(directory)) { return false; }
+        RequireFrontier(files, reservation.Previous);
+        RequireUnchanged(files, reservation.Previous);
+        if (managedTransfer is not null && WindowsNativeEpochFiles.Present(Path.Combine(directory, "preparation.bin")))
+        {
+            using var native = ManagedMailboxNativeCustody.AcquireUnderWriter(files.RetainView(), package.Authenticator);
+            if (!managedTransfer.Cancels(native, epoch)) { throw new IOException("Native preparation belongs to another managed transfer."); }
+            return false;
+        }
+        using var handoff = package.Service.RequiresMailboxHandoff
+            ? (managedTransfer ?? throw new IOException("A real managed transport handoff is required for native observation.")).AcquireForBegin(package, request) : null;
+        files.CompleteDirectoryOnce(directory);
+        using var generation = files.RetainDirectory(directory);
+        using var preparation = new WindowsNativeEpochPreparation(files, package, directory, resume: true);
+        var (value, selection) = preparation.Write(epoch, reservation.Previous, request, CaptureStartupOwner(epoch, request), handoff, testCrashBoundary);
+        RequireUnchanged(files, reservation.Previous);
+        PublishFrontier(files, value, selection);
+        testCrashBoundary?.Invoke(NativeEpochBoundary.FrontierWritten);
+        files.PublishCurrent(selection);
+        testCrashBoundary?.Invoke(NativeEpochBoundary.SelectionPublished);
+        return true;
+    }
+
+    private static void RequireUnchanged(WindowsNativeEpochFiles files, byte[]? previous)
+    {
+        if (!(files.ReadCurrent() ?? []).AsSpan().SequenceEqual(previous ?? []))
+        { throw new InvalidDataException("Native predecessor selection changed while preparing publication."); }
     }
 
     private static byte[] CaptureStartupOwner(string epoch, Guid request)

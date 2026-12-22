@@ -167,6 +167,8 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         or TransactionState.Active
         or TransactionState.RestoreFailed;
 
+    public bool IsRolledBack => state == TransactionState.RolledBack;
+
     public string? CommitWarning { get; private set; }
 
     public SetupPayloadRecoveryDetails RecoveryDetails => new(

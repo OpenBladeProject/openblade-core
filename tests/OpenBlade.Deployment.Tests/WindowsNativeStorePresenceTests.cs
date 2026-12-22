@@ -1,6 +1,8 @@
+using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using System.Security.AccessControl;
 using System.Security.Principal;
+using Microsoft.Win32.SafeHandles;
 using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Deployment.Tests;
@@ -42,7 +44,10 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     [InlineData("held-file", "Foreign")]
     [InlineData("junction-to-trusted-folder", "Foreign")]
     [InlineData("dangling-junction", "Foreign")]
-    [InlineData("unreadable-folder", "Present")]
+    [InlineData("unreadable-folder", "Unreadable")]
+    [InlineData("shared-with-administrators-only", "Unreadable")]
+    [InlineData("delete-pending-folder", "Unreadable")]
+    [InlineData("delete-pending-file", "Unreadable")]
     [InlineData("windows-folder", "Present")]
     [InlineData("windows-junction", "Present")]
     public void EntryIsClassifiedByItsOwnDescriptor(string kind, string expected)
@@ -73,6 +78,9 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
 
     [Theory]
     [InlineData("unreadable-folder")]
+    [InlineData("shared-with-administrators-only")]
+    [InlineData("delete-pending-folder")]
+    [InlineData("delete-pending-file")]
     [InlineData("windows-folder")]
     [InlineData("windows-junction")]
     public async Task ManagedServiceAndSetupKeepRefusingAStoreTheyCannotTrust(string kind)
@@ -85,6 +93,108 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
         var setup = await Record.ExceptionAsync(() => WindowsNativeInstalledSelection.OpenProductAsync(trust, entry.Path, CancellationToken.None));
         Assert.Equal(service.GetType(), setup?.GetType());
         Assert.Equal(service.Message, setup?.Message);
+        // A native install leaves the refusal to the open that follows.
+        WindowsNativeEpochFiles.CreateStoreIfAbsent(entry.Path);
+        Assert.NotNull(Record.Exception(() => WindowsNativeEpochFiles.OpenProductForSetup(entry.Path).Dispose()));
+    }
+
+    // A deleted entry its creator still holds open is gone once that handle
+    // closes.
+    [Theory]
+    [InlineData("delete-pending-folder")]
+    [InlineData("delete-pending-file")]
+    public void ADeletePendingEntryIsAbsentOnceItsHandleCloses(string kind)
+    {
+        string path;
+        using (var entry = Create(kind)) { path = entry.Path; Assert.Equal(NativeStorePresence.Unreadable, WindowsNativeEpochFiles.ObserveStore(path)); }
+        Assert.Equal(NativeStorePresence.Absent, WindowsNativeEpochFiles.ObserveStore(path));
+    }
+
+    // The Service's admission reads a denied owner through this seam. A test is
+    // not LocalSystem and holds no backup privilege, so the token is a plain
+    // duplicate of this process's own and the owner is supplied.
+    [Theory]
+    [InlineData("user", "Foreign")]
+    [InlineData("S-1-5-32-544", "Present")]
+    [InlineData("S-1-5-18", "Present")]
+    [InlineData("S-1-5-80-956008885-3418522649-1831038044-1853292631-2271478464", "Present")]
+    [InlineData("unknown", "Unreadable")]
+    [InlineData("read-failed", "Unreadable")]
+    [InlineData("privilege-not-held", "Unreadable")]
+    [InlineData("token-failed", "Unreadable")]
+    [InlineData("not-local-system", "Unreadable")]
+    public void ADeniedOwnerIsForeignOnlyWhenTheServiceReadsAnUntrustedOne(string outcome, string expected)
+    {
+        using var entry = Create("unreadable-folder");
+        int reads = 0;
+        var denied = new NativeStoreDeniedOwner(
+            () => outcome != "not-local-system",
+            () => outcome == "privilege-not-held" ? null
+                : outcome == "token-failed" ? throw new System.ComponentModel.Win32Exception(5) : NativeStoreDeniedOwner.DuplicateOwnToken(),
+            path =>
+            {
+                reads++;
+                Assert.Equal(entry.Path, path);
+                // The open runs on the duplicate token only.
+                using WindowsIdentity thread = Assert.IsType<WindowsIdentity>(WindowsIdentity.GetCurrent(ifImpersonating: true));
+                return outcome switch
+                {
+                    "user" => thread.User,
+                    "unknown" => null,
+                    "read-failed" => throw new UnauthorizedAccessException("denied"),
+                    _ => new SecurityIdentifier(outcome),
+                };
+            });
+        Assert.Equal(expected, WindowsNativeEpochFiles.ObserveStore(entry.Path, denied).ToString());
+        Assert.Equal(outcome is "privilege-not-held" or "token-failed" or "not-local-system" ? 0 : 1, reads);
+        Assert.Null(WindowsIdentity.GetCurrent(ifImpersonating: true));
+        var trust = RefusingNativePackageAuthenticator.Instance;
+        if (expected == "Foreign") { using var custody = ManagedMailboxNativeCustody.Acquire(trust, entry.Path, denied); custody.RequireSafe(); }
+        else { Assert.NotNull(Record.Exception(() => ManagedMailboxNativeCustody.Acquire(trust, entry.Path, denied).Dispose())); }
+    }
+
+    [Theory]
+    [InlineData("absent")]
+    [InlineData("folder")]
+    [InlineData("held-file")]
+    [InlineData("junction-to-trusted-folder")]
+    [InlineData("windows-folder")]
+    [InlineData("windows-junction")]
+    public void OnlyADeniedReadUsesTheBackupPrivilege(string kind)
+    {
+        using var entry = Create(kind);
+        int uses = 0;
+        var denied = new NativeStoreDeniedOwner(() => { uses++; return false; }, () => null, _ => null);
+        Assert.Equal(WindowsNativeEpochFiles.ObserveStore(entry.Path), WindowsNativeEpochFiles.ObserveStore(entry.Path, denied));
+        Assert.Equal(0, uses);
+    }
+
+    [Theory]
+    [InlineData("folder", true)]
+    [InlineData("file", true)]
+    [InlineData("dangling-junction", true)]
+    [InlineData("windows-folder", false)]
+    [InlineData("windows-junction", false)]
+    public void ReadOwnerReadsTheEntryItself(string kind, bool own)
+    {
+        using var entry = Create(kind);
+        using var identity = WindowsIdentity.GetCurrent();
+        SecurityIdentifier? owner = WindowsNativeEpochFiles.ReadOwner(entry.Path);
+        Assert.NotNull(owner);
+        Assert.Equal(own, owner == identity.User || owner == identity.Owner);
+    }
+
+    [Fact]
+    public void TheProductReaderDoesNothingForAnotherAccount()
+    {
+        using var entry = Create("unreadable-folder");
+        Assert.Null(WindowsNativeEpochFiles.ReadOwner(entry.Path));
+        Assert.Null(NativeStoreDeniedOwner.LocalSystem.Read(entry.Path));
+        using (var identity = WindowsIdentity.GetCurrent())
+        using (var token = NativeStoreDeniedOwner.OpenBackupToken())
+        { Assert.True(token is null || new WindowsPrincipal(identity).IsInRole(WindowsBuiltInRole.Administrator)); }
+        Assert.Null(WindowsIdentity.GetCurrent(ifImpersonating: true));
+        Assert.Equal(NativeStorePresence.Unreadable, WindowsNativeEpochFiles.ObserveStore(entry.Path, NativeStoreDeniedOwner.LocalSystem));
     }
 
     [Theory]
@@ -92,6 +202,10 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     [InlineData("folder")]
     [InlineData("file")]
     [InlineData("junction-to-trusted-folder")]
+    [InlineData("unreadable-folder")]
+    [InlineData("shared-with-administrators-only")]
+    [InlineData("delete-pending-folder")]
+    [InlineData("delete-pending-file")]
     public void ManagedAgentIsActiveUnlessTheServiceNamesTheStore(string kind)
     {
         using var entry = Create(kind);
@@ -105,7 +219,6 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     }
 
     [Theory]
-    [InlineData("unreadable-folder")]
     [InlineData("windows-folder")]
     [InlineData("windows-junction")]
     public void NoAgentIsActiveForAStoreThatCannotBeTrusted(string kind)
@@ -141,6 +254,24 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
         internal string Path { get; } = path;
         public void Dispose() => remove?.Invoke();
     }
+
+    // Marks the entry for deletion the way that keeps its name until the last
+    // handle closes, and returns that handle.
+    private static SafeFileHandle DeletePending(string path)
+    {
+        const uint deleteAndSynchronize = 0x00110000, shareAll = 7, openExisting = 3, backupSemantics = 0x02000000;
+        const int fileDispositionInfo = 4;
+        SafeFileHandle handle = CreateFileW(path, deleteAndSynchronize, shareAll, 0, openExisting, backupSemantics, 0);
+        byte delete = 1;
+        if (handle.IsInvalid || !SetFileInformationByHandle(handle, fileDispositionInfo, ref delete, sizeof(byte)))
+        { throw new System.ComponentModel.Win32Exception(Marshal.GetLastPInvokeError()); }
+        return handle;
+    }
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true, ExactSpelling = true)]
+    private static extern SafeFileHandle CreateFileW(string path, uint access, uint share, nint security, uint disposition, uint flags, nint template);
+    [DllImport("kernel32.dll", SetLastError = true, ExactSpelling = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool SetFileInformationByHandle(SafeFileHandle handle, int informationClass, ref byte information, uint size);
 
     private Entry Create(string kind)
     {
@@ -181,6 +312,15 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
                 hidden.AddAccessRule(new(new SecurityIdentifier("S-1-3-4"), FileSystemRights.Delete | FileSystemRights.Synchronize, AccessControlType.Allow));
                 new DirectoryInfo(Root).Create(hidden);
                 return new(Root, () => Directory.Delete(Root));
+            case "shared-with-administrators-only":
+                // SYSTEM and Administrators keep access. OWNER RIGHTS stands in
+                // for a second user, whom this DACL shuts out.
+                var hiddenFromUsers = new DirectorySecurity();
+                hiddenFromUsers.SetSecurityDescriptorSddlForm("D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)(A;;0x110000;;;OW)", AccessControlSections.Access);
+                new DirectoryInfo(Root).Create(hiddenFromUsers);
+                return new(Root, () => Directory.Delete(Root));
+            case "delete-pending-folder": Directory.CreateDirectory(Root); return new(Root, DeletePending(Root).Dispose);
+            case "delete-pending-file": File.WriteAllText(Root, "not a store"); return new(Root, DeletePending(Root).Dispose);
             case "windows-folder": return new(WindowsOwned);
             case "windows-junction": return new(WindowsOwnedJunction);
             default: throw new ArgumentOutOfRangeException(nameof(kind), kind, null);
