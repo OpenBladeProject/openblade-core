@@ -17,6 +17,7 @@ const BATTERY_LOW: u32 = 9;
 const STATUS: u32 = 10;
 const RESUME_AUTOMATIC: u32 = 18;
 const SESSION_LOGON: u32 = 5;
+#[cfg(feature = "service-fan-mutation-v2")]
 const SESSION_LOGOFF: u32 = 6;
 const SESSION_LOCK: u32 = 7;
 const SESSION_UNLOCK: u32 = 8;
@@ -145,6 +146,13 @@ fn at_setter(rig: &Rig, nth: usize, change: impl Fn(&Custody) + Send + Sync + 's
         }
     }));
 }
+/// Whether a restarted Service would find a possibly submitted setter
+/// unsettled in the journal, which fences every later write.
+fn pending(rig: &Rig) -> bool {
+    Storage::open(Box::new(rig.files.clone()), SID)
+        .unwrap()
+        .pending()
+}
 /// The progress of each row request `n` journaled, read without the store.
 fn progress(rig: &Rig, n: u32) -> Vec<u64> {
     let id = format!("-{n:012}");
@@ -171,7 +179,7 @@ async fn run(rig: &Rig, recipe: Recipe, adapter: u8) -> Ended {
         state.writes - before,
         state.selectors,
         state.fans,
-        rig.storage.pending(),
+        pending(rig),
     )
 }
 /// Notices that change nothing the recipe depends on, by name.
@@ -219,7 +227,7 @@ async fn a_recipe_in_flight_passes_a_notice_that_changes_nothing() {
                 }
                 // The next request still writes: nothing was left fenced.
                 let next = rig.request(Recipe::Performance.request(2, adapter)).await;
-                assert!(!rig.storage.pending(), "{case}: {next}");
+                assert!(!pending(&rig), "{case}: {next}");
                 #[cfg(feature = "service-hyperboost-v1")]
                 if matches!(recipe, Recipe::HyperBoostEntry) {
                     continue;
@@ -326,7 +334,7 @@ async fn a_recipe_in_flight_stops_before_the_next_setter_at_a_change() {
                     assert_ne!(reply["result"]["status"], 1, "{case}: {reply}");
                 }
                 assert_eq!(writes(&rig), setter, "{case}");
-                assert!(rig.storage.pending(), "{case}");
+                assert!(pending(&rig), "{case}");
             }
         }
     }
@@ -445,6 +453,6 @@ async fn an_owned_exit_in_flight_passes_a_notice_that_changes_nothing() {
         rig.origin.stop();
         assert_eq!(rig.drain().await.is_ok(), writes_after == 4, "{name}");
         assert_eq!(writes(&rig), writes_after, "{name}");
-        assert_eq!(rig.storage.pending(), writes_after != 4, "{name}");
+        assert_eq!(pending(&rig), writes_after != 4, "{name}");
     }
 }
