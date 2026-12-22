@@ -490,6 +490,54 @@ mod tests {
         }
     }
 
+    /// Test support stays out of every non-test build: no normal dependency
+    /// selects it, and only a `-test-support` or `-fixture` feature of this
+    /// crate may turn one on, or a platform crate's scripted or replay supplier.
+    #[test]
+    fn no_test_support_feature_reaches_a_normal_dependency() {
+        let manifest = include_str!("../../Cargo.toml");
+        let test_only = |name: &str| name.ends_with("-test-support") || name.ends_with("-fixture");
+        let mut section = "";
+        let mut feature = "";
+        let mut normal_lines = 0;
+        let mut suppliers = BTreeSet::new();
+        for line in manifest.lines().filter(|line| !line.starts_with('#')) {
+            if line.starts_with('[') {
+                section = line;
+                continue;
+            }
+            let normal =
+                section.ends_with("dependencies]") && !section.ends_with("dev-dependencies]");
+            let test_support = ["scripted", "replay", "test-support", "test-util"]
+                .iter()
+                .any(|marker| line.contains(marker));
+            if normal {
+                normal_lines += 1;
+                assert!(!test_support && !line.contains("fixture"), "{line}");
+            } else if section == "[features]" {
+                if !line.starts_with([' ', ']']) {
+                    feature = line.split_once('=').map_or("", |(name, _)| name.trim());
+                }
+                // A definition names its own feature, so judge only the values.
+                let values = line.strip_prefix(feature).unwrap_or(line);
+                let supplier = values.contains("/scripted") || values.contains("-replay");
+                let selects_test_only =
+                    values.contains("-test-support\"") || values.contains("-fixture\"");
+                if supplier || selects_test_only {
+                    assert!(test_only(feature), "{feature}: {line}");
+                }
+                if supplier {
+                    suppliers.insert(feature);
+                }
+            }
+        }
+        assert!(normal_lines > 30, "the dependency tables were not read");
+        assert!(
+            suppliers.contains("session-test-support"),
+            "the feature table was not read"
+        );
+    }
+
     #[test]
     fn every_unserved_operation_decodes_its_header_and_any_body() {
         let operations: Vec<_> = managed_operations()

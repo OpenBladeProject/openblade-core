@@ -31,6 +31,7 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="..\..\tools\openblade-windows-host\tests\data\default-fn-layer-vectors.json" Link="default-fn-layer-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\dynamic-lighting-agent-vectors.json" Link="dynamic-lighting-agent-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\function-key-vectors.json" Link="function-key-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\function-row-hook-vectors.json" Link="function-row-hook-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\function-row-status-vectors.json" Link="function-row-status-vectors.json" CopyToOutputDirectory="PreserveNewest" />

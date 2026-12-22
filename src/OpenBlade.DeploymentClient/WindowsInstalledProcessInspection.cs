@@ -33,7 +33,9 @@ internal static class WindowsInstalledProcessInspection
                     string actualPath = process.MainModule?.FileName
                         ?? throw new InvalidOperationException("Process image unavailable.");
                     if (!string.Equals(actualPath, paths.SessionAgentExecutable, StringComparison.OrdinalIgnoreCase)
-                        && !string.Equals(actualPath, paths.TrayExecutable, StringComparison.OrdinalIgnoreCase))
+                        && !string.Equals(actualPath, paths.TrayExecutable, StringComparison.OrdinalIgnoreCase)
+                        && !string.Equals(actualPath, paths.NativeSessionAgentExecutable,
+                            StringComparison.OrdinalIgnoreCase))
                     {
                         continue;
                     }

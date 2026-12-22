@@ -255,10 +255,11 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
     // supplied identity selects only construction-time capability composition;
     // every session open and Fan Stop submission still admits the live host.
     internal static IProductionBatteryPortFactory CreateWindowsComposedFor(
-        HostIdentityReadResult exactIdentity) =>
+        HostIdentityReadResult exactIdentity, Func<PowerSource>? capturePowerSource = null) =>
         CreateWindowsCore(
             compatibilityPolicy: null,
             allowPadlessHyperBoostLifecycleValidation: false,
+            capturePowerSource: capturePowerSource,
             composedIdentity: exactIdentity);
 
     internal static IProductionBatteryPortFactory

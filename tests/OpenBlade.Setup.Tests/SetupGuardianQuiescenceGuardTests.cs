@@ -57,6 +57,23 @@ public sealed class SetupGuardianQuiescenceGuardTests
         Assert.Equal(0, processes.Signals);
     }
 
+    [Theory]
+    [InlineData("OpenBlade.NativeEpochs")]
+    [InlineData("openblade.nativeepochs")]
+    public void EpochHelperBlocksWithoutSignalling(string store)
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-epoch"));
+        var process = new ObservedProcess(() => Path.Combine(
+            paths.MachineDataRoot, store, new string('a', 32), "app", "OpenBlade.FanStop.Guardian.exe"));
+        var processes = new Processes([process]);
+        var error = Assert.Throws<InvalidOperationException>(() =>
+            new SetupGuardianQuiescenceGuard(paths, processes, _ => throw new FileNotFoundException()).EnsureClear());
+        Assert.Contains("still running", error.Message, StringComparison.Ordinal);
+        Assert.True(process.Disposed);
+        Assert.Equal(0, process.Waits);
+        Assert.Equal(0, processes.Signals);
+    }
+
     [Fact]
     public void UnreadableProcessIdentityBlocksAndDisposesEveryObservation()
     {
@@ -70,11 +87,15 @@ public sealed class SetupGuardianQuiescenceGuardTests
         Assert.True(other.Disposed);
     }
 
-    [Fact]
-    public void CoherentUnrelatedExecutableDoesNotBlockThisInstallation()
+    [Theory]
+    [InlineData("Other")]
+    [InlineData(@"Data\OpenBlade.NativeEpochs.old")]
+    [InlineData(@"Programs\OpenBlade.old")]
+    public void CoherentUnrelatedExecutableDoesNotBlockThisInstallation(string folder)
     {
         var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-other"));
-        var other = new ObservedProcess(() => Path.Combine(Path.GetTempPath(), "Other", "OpenBlade.FanStop.Guardian.exe"));
+        var other = new ObservedProcess(() => Path.Combine(
+            Path.GetTempPath(), "ob-guard-other", folder, "OpenBlade.FanStop.Guardian.exe"));
         new SetupGuardianQuiescenceGuard(paths, new Processes([other]),
             _ => throw new FileNotFoundException()).EnsureClear();
         Assert.True(other.Disposed);

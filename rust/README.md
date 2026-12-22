@@ -268,6 +268,13 @@ microphone mute indicator request, as managed
 feature and the marker. See
 [Native Agent microphone mute indicator](../docs/windows-native-agent-microphone-mute.md).
 
+The `agent-dynamic-lighting-v1` build (marker `session-dynamic-lighting-v1`)
+tells the Service whether Windows Dynamic Lighting can override the keyboard
+lighting of a listed laptop, as managed `ServiceLampArrayObservationLoop` does.
+`service-dynamic-lighting-v1` publishes it. Both package readers refuse the
+features and the markers. See
+[Native Agent Windows Dynamic Lighting observation](../docs/windows-native-agent-dynamic-lighting.md).
+
 The `agent-special-keys-v1` build (marker `session-special-keys-v1`) reads the
 per-user special-key binding file, names a press from Raw Input and a low-level
 hook, and runs the bound key's action, as managed `SpecialKeyBindingSource` and
@@ -454,6 +461,10 @@ every catalogued model, before the row, with its own report-4 Fn,
 exclusive-keyboard check and rate-bounded hook reinstall; see
 [Native Agent function row](../docs/windows-native-agent-function-row.md).
 Independent hook health evidence and live Windows validation remain separate.
+
+`openblade-domain::model` holds the exact-model contract row of every admitted
+laptop, compared with the managed classes. The rows enable no write; see
+[Native exact-model contracts](../docs/windows-native-model-contracts.md).
 
 The standalone `openblade-domain::function_row` module consumes a single typed
 observation per edge. It keeps Windows hook pairing and recovery separate from
@@ -657,6 +668,9 @@ See the [packaging contract](../docs/rust-boundaries.md#dormant-windows-packagin
 for provenance, notices and upgrade behavior, and the [active product contract](../docs/rust-boundaries.md#active-codec-and-selected-profile-merge-stage-7)
 for mandatory loading. Installed and developer payloads carry the native DLL,
 provenance and notices.
+
+`build/Build-NativeRoles.ps1` builds the native Service and Session Agent images
+the same way; see [building the native role images](../docs/windows-native-role-build.md).
 
 Run the pure comparison against a trusted, explicitly built Windows DLL:
 

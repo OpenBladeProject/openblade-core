@@ -4,10 +4,17 @@ using OpenBlade.Contracts;
 
 namespace OpenBlade.Protocol.Tests;
 
+// Every area queues work for all models on the shared thread pool. Beside other
+// tests that delays their pool work past the real 2 s read limits of the
+// RZ09-0528 validation runs, so these traces run alone.
+[CollectionDefinition("Model command traces", DisableParallelization = true)]
+public sealed class ModelCommandTraceCollection;
+
 /// <summary>
 /// Freezes the exact feature reports that the managed backend sends to every source-reviewed laptop model.
 /// The fixtures are the oracle for a native port of these models. They claim no physical validation.
 /// </summary>
+[Collection("Model command traces")]
 public sealed class WindowsModelCommandTraceTests : IDisposable
 {
     private const string FixtureDirectory = "tests/OpenBlade.Protocol.Tests/Fixtures/WindowsModelCommandTraces";

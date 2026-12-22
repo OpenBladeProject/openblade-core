@@ -110,6 +110,8 @@ power-loss durability or filesystem/kernel compatibility.
 The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
 the active backend. WindowsNativeSelectedAgent (OpenBlade.NativeCustody) answers
 which one that is, and ActiveSessionAgent (OpenBlade.Tray) is its only caller.
+The local-development deployment client links that file, so it expects the Agent
+the Tray starts (see [the deployment broker](unattended-deployment-broker.md)).
 It runs with the signed-in user's token, reads only what the public root lets
 Users read, takes no writer or custody lock, and writes nothing.
 
@@ -172,6 +174,11 @@ binds readiness to this provisional commitment. Missing incoming origin/launch
 binding denies. After attempted native activation, errors preserve unresolved
 state and bypass the managed runner's automatic restoration/fallback sequence.
 The default managed path keeps its previous behavior.
+
+Before Setup changes or removes anything, SetupGuardianQuiescenceGuard refuses
+a Fan Stop guardian process that runs from the install folder, a transaction
+sibling of it, or anywhere under %ProgramData%\OpenBlade.NativeEpochs, where an
+epoch keeps its images. It only observes; the guardian's owner ends it.
 
 No production constructor selects this wrapper yet. The next integrated stage
 must connect immutable generation layout to SCM/Agent launch, eagerly acquire
