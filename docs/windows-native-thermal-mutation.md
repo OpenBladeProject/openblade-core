@@ -4321,8 +4321,9 @@ owner's feature with the Windows host below), is managed
 `OpenBlade.FanStop.Guardian`'s `Program` around the owner engine, built as
 the `openblade-fan-stop-guardian` binary and installed, like managed's, as
 `OpenBlade.FanStop.Guardian.exe`. Both package readers refuse the feature
-and its marker by name, and the library refuses to build it beside either
-entry.
+and its marker by name in a Service or Agent image, and the library refuses
+to build it beside either entry. The guardian has a package role of its own;
+see [three-role packages](windows-native-package-epochs.md#three-role-packages).
 
 - Roles: the **proxy** (`--proxy <pipe> <operation> <store>`) is the
   Service's direct child. It joins a private job that kills its members
@@ -4677,9 +4678,11 @@ terminal rule are the engine's.
   a Service or Agent feature. The image carries the
   same `.obid` build identity section as those two, with role `guardian`
   and the capability `service-fan-stop-guardian-host-v1`. Both package
-  readers know the guardian role and take exactly this build for it. The
-  Service and Agent roles refuse the guardian features by name. Production
-  still refuses a package with a guardian; see
+  readers know the guardian role and take no other features or capability
+  for it. The Service and Agent roles refuse the guardian features by name.
+  Production still refuses a package with a guardian. It also refuses this
+  image for its imports: the GPU sampler uses `pdh.dll` and `dxgi.dll`,
+  which neither reader's list of reviewed system DLLs has. See
   [three-role packages](windows-native-package-epochs.md#three-role-packages).
 
 The composition tests run the owner role over the host's own constructor

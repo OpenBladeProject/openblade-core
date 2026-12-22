@@ -127,9 +127,10 @@ native-package-v3.json holds the two tables and their records to each other.
 Records of the two-role version keep their exact bytes.
 
 The guardian's whole artifact record is stored, like the other two. With the
-measured release images package.bin grows from 3156 to 4002 bytes. With the
-Service and Agent identities at their 4096-byte bound it still fits the
-16384-byte record bound.
+records of the release images package.bin would grow from 3156 to 4003 bytes.
+Both package readers still refuse that guardian image for its imports, as
+described below. With the Service and Agent identities at their 4096-byte bound
+the record still fits its 16384-byte bound.
 
 A reader takes the guardian's image only when all of this holds:
 
@@ -138,6 +139,7 @@ A reader takes the guardian's image only when all of this holds:
 - The image has the features and the capability of a build with
   `service-fan-stop-guardian-host-v1` and no others. The Service and Session
   Agent roles still refuse the guardian's features by name.
+- The image imports only reviewed system DLLs, like the other two.
 - The app folder of a selected epoch has exactly the version's files.
 
 The image is held, checked and retained like the other two, also when Setup
@@ -147,9 +149,19 @@ One closed constant in each language keeps the version out of production:
 `NativePackageRecipe.GuardianAdmitted` and `GUARDIAN_ADMITTED`. While they are
 closed, the bundle reader refuses the guardian's file and a v2 inventory, the
 publisher refuses the package before it reserves an epoch, and every reader
-refuses the package and epoch records by their header. The stage that admits
-Fan Stop opens both together. It also has to launch the guardian from the held
-image and admit the Service's guardian client.
+refuses the package and epoch records by their header.
+
+The constants are not the only thing that refuses the release guardian. Its GPU
+sampler imports `pdh.dll` and `dxgi.dll`, and neither reader's list of reviewed
+system DLLs has them (`NativeArtifact.IsSystemImport` and `SYSTEM_IMPORTS`). A
+test in each language holds that refusal with the guardian admitted.
+
+The stage that admits Fan Stop therefore has to:
+
+- Review both DLLs into both import lists first.
+- Open both constants together.
+- Launch the guardian from the held image and admit the Service's guardian
+  client.
 
 ## The Tray and the installed Session Agent
 
