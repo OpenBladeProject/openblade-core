@@ -70,6 +70,66 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.False(context.Runtime.GetStatus().CoolingPad.RecoveryRequired);
     }
 
+    // The interrupted apply still publishes "recovery required" while shutdown restores the pad.
+    // The restored status equals the one published before the apply, so it must not be
+    // skipped as unchanged while that older publication is on its way.
+    [Fact]
+    public async Task CoolingPadShutdown_RestoredStatusWinsOverAnApplyStillPublishing()
+    {
+        var pad = new LifecyclePad();
+        var (context, user) = await CreateActiveLifecyclePadContextAsync(pad);
+        await context.Runtime.ReleaseCoolingPadControlAsync(user, () => true, default);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pad.DuringFanWrite = async () => { entered.TrySetResult(); await finish.Task; };
+        Task<ControlOperationResult> apply = Task.Run(() => context.Runtime.SetCoolingPadSettingsAsync(
+            new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 1500 }, user, () => true, default));
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        // The pad is restored only once the apply has picked up the status it publishes.
+        var publishing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        pad.Restore = token => publishing.Task.WaitAsync(token);
+        Task<ControlOperationResult>? shutdown = null;
+        int held = 0;
+        context.Provider.DuringWritesPausedRead = () =>
+        {
+            // The apply's own publication, after it has picked up the pad status.
+            string stack = Environment.StackTrace;
+            if (!stack.Contains("PublishCoolingPadStatus", StringComparison.Ordinal)
+                || stack.Contains("GetStatus", StringComparison.Ordinal)
+                || Interlocked.Exchange(ref held, 1) != 0) { return; }
+            publishing.TrySetResult();
+            // An unlocked comparison lets shutdown finish here; otherwise it waits for this publication.
+            shutdown!.Wait(TimeSpan.FromMilliseconds(500));
+        };
+        shutdown = Task.Run(() => context.Runtime.PrepareForShutdownAsync(default));
+        await Task.Delay(100);
+        finish.TrySetResult();
+        await apply.WaitAsync(TimeSpan.FromSeconds(10));
+        await shutdown.WaitAsync(TimeSpan.FromSeconds(10));
+        Assert.Equal(1, held);
+        Assert.Equal(2, pad.RestoreCalls);
+        Assert.False(context.Runtime.GetStatus().CoolingPad.RecoveryRequired);
+    }
+
+    // Other publishers send a whole status they read earlier; it must not bring back an older pad status.
+    [Fact]
+    public async Task CoolingPadStatus_IsNotRolledBackByAnOlderWholeStatus()
+    {
+        var pad = new LifecyclePad();
+        var (context, user) = await CreateActiveLifecyclePadContextAsync(pad);
+        ServiceStatusSnapshot older = context.Runtime.GetStatus();
+        Assert.True(older.CoolingPad.Active);
+        await context.Runtime.ReleaseCoolingPadControlAsync(user, () => true, default);
+
+        typeof(ServiceControlRuntime).GetMethod("PublishIfChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!
+            .Invoke(context.Runtime, [older with { Message = "Another update." }, true]);
+
+        Assert.Equal("Another update.", context.Runtime.GetStatus().Message);
+        Assert.False(context.Runtime.GetStatus().CoolingPad.Active);
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

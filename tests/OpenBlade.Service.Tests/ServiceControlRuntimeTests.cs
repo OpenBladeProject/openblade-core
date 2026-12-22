@@ -32428,7 +32428,18 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         public bool AvailableWhenExperimentalAllowed { get; set; }
 
         public bool ExperimentalIdentityBlocked { get; set; }
-        public bool IsExperimentalWritesPaused { get; set; }
+        // Runs inside the read, so a test can hold a status publication part-way.
+        internal Action? DuringWritesPausedRead;
+
+        public bool IsExperimentalWritesPaused
+        {
+            get
+            {
+                DuringWritesPausedRead?.Invoke();
+                return field;
+            }
+            set;
+        }
         public bool ResumeReadFails { get; set; }
         public Exception? ResumeException { get; set; }
         public DeviceCapabilities? ExperimentalCapabilities => (Device as CountingBladeDevice)?.Capabilities;
