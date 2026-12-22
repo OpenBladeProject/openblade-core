@@ -55,6 +55,12 @@ public sealed class NativeUnstartedEpochTests
         Assert.Equal(reserved, reservation.Epoch is not null);
         if (reserved) { Fenced(files); }
 
+        // Another run's request closes nothing.
+        if (files.ReadCurrent() is { } selected)
+        {
+            await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, Guid.NewGuid(), reservation, null, default));
+            Assert.Equal(selected, files.ReadCurrent());
+        }
         await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
         Admit(files);
         if (!reserved) { Assert.Null(files.ReadCurrent()); return; }
@@ -145,6 +151,8 @@ public sealed class NativeUnstartedEpochTests
     [InlineData("drained-attempt")]
     [InlineData("unknown-attempt")]
     [InlineData("committed")]
+    [InlineData("committed-only")]
+    [InlineData("owner-only")]
     [InlineData("custody-held")]
     public async Task AnySignOfANativeStartKeepsTheFence(string evidence)
     {
@@ -156,12 +164,19 @@ public sealed class NativeUnstartedEpochTests
         using (var epoch = WindowsNativeEpochTransaction.Begin(files, package, request, reservation: reservation))
         {
             directory = epoch.GenerationDirectory;
-            if (evidence is "submission" or "drained-attempt" or "committed") { epoch.MarkStartupSubmitted(); }
-            if (evidence is "drained-attempt" or "launch" or "committed") { NativeRecoveryTests.AddAttempt(files, epoch.Record, 17, 1, evidence != "launch"); }
+            if (evidence is "submission" or "drained-attempt" or "committed" or "committed-only") { epoch.MarkStartupSubmitted(); }
+            if (evidence is "drained-attempt" or "launch" or "committed" or "committed-only") { NativeRecoveryTests.AddAttempt(files, epoch.Record, 17, 1, evidence != "launch"); }
             if (evidence == "torn-submission") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
             if (evidence == "unknown-attempt") { files.Publish(Path.Combine(directory, "attempts", "unknown.bin"), [1]); }
-            if (evidence == "committed") { epoch.CommitAfterBoundReadiness(new string('e', 64)); }
+            if (evidence == "owner-only") { ManagedMailboxCorrectionTests.RetiredOwner(files, epoch.Record.Epoch, package.Installation, package.Service.Id); }
+            if (evidence is "committed" or "committed-only") { epoch.CommitAfterBoundReadiness(new string('e', 64)); }
             else { epoch.MarkUnresolved(); }
+        }
+        // Each record alone is enough, whatever was lost beside it.
+        if (evidence == "committed-only")
+        {
+            File.Delete(Path.Combine(directory, "submission.bin"));
+            foreach (string attempt in Directory.EnumerateFiles(Path.Combine(directory, "attempts"), "*.bin")) { File.Delete(attempt); }
         }
         byte[] selected = files.ReadCurrent()!;
         using (var held = evidence == "custody-held" ? files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock")) : null)
