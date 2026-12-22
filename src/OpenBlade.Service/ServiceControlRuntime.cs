@@ -22331,13 +22331,14 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         ServiceStatusSnapshot candidate,
         bool retainPerformanceShortcutPreview = true,
         bool? powerOnlyWriteBlock = null)
-        => PublishStatusUpdateWithPowerBlock(previous => retainPerformanceShortcutPreview
-            ? candidate with
-            {
-                PerformanceShortcutPreview =
-                    previous.PerformanceShortcutPreview,
-            }
-            : candidate, powerOnlyWriteBlock);
+        => PublishStatusUpdateWithPowerBlock(previous => candidate with
+        {
+            // The candidate was read earlier. Only PublishCoolingPadStatus changes the pad status.
+            CoolingPad = previous.CoolingPad,
+            PerformanceShortcutPreview = retainPerformanceShortcutPreview
+                ? previous.PerformanceShortcutPreview
+                : candidate.PerformanceShortcutPreview,
+        }, powerOnlyWriteBlock);
 
     private void PublishStatusUpdate(Func<ServiceStatusSnapshot, ServiceStatusSnapshot> update) =>
         PublishStatusUpdateWithPowerBlock(update, null);
