@@ -2265,7 +2265,7 @@ The same Windows interoperability suite runs the durable scenario against the fo
 | `foreground-durable-restart <pipe-id> <fixture-id> <file-identity>` | Reopens the pinned namespace read-only, verifies the root identity and inspects the exact stored documents before opening the pipe. |
 | `foreground-durable-interrupt <pipe-id>` | One lowercase `n` injects an error after the profile replacement and before restoration. The process exits with the sidecar and remaining artifacts intact. A fresh restart refuses before readiness or pipe creation. |
 | `foreground-profile-bootstrap <pipe-id>` | Builds the typed 80 percent battery policy and default Fan Stop settings over the managed fixture, commits to an empty root, and reads back the current aggregate before publishing status. |
-| `foreground-profile-migrate <pipe-id>` | Seeds a synthetic schema 24 aggregate, decodes the 77 percent charge policy and saved Fan Stop settings, and commits the current schema 27 against the exact inspected preimage. The managed oracle checks that each cutoff rises by 10 °C up to 100 °C and that the other settings survive. |
+| `foreground-profile-migrate <pipe-id>` | Seeds a synthetic schema 24 aggregate, decodes the 77 percent charge policy and saved Fan Stop settings, and commits the current schema 28 against the exact inspected preimage. The managed oracle checks that each cutoff rises by 10 °C up to 100 °C and that the other settings survive. |
 
 The original replay reports an 80 percent requested charge limit before the step and 75 percent after the commit and restart. The profile modes report 80 percent for bootstrap or 77 percent for migration, including on restart. All modes use the existing synthetic recovery reducer with an unavailable getter result. Confirmed battery state stays unknown, writes stay blocked, and v51 keeps its passive fixture projection. The standard input command advances this fixture only. The pipe still refuses mutations.
 
@@ -2774,6 +2774,15 @@ their text, were rerecorded by their managed recorders
 `special-key-native-subscription-frames.json` and the two
 `diagnostic-export-native*.json` recordings). The renumbering changed only the
 version in each of them.
+
+Main's profile schema 28 is ported with it: a native Service that serves
+profiles publishes `coolingPad` inside `profiles` when a profile holds one (see
+[the thermal mutation guide](windows-native-thermal-mutation.md)). The status
+member `coolingPad` stays absent, because the native Service controls no pad.
+The development host's protocol 51 projection publishes named fields without
+`profiles`, so it cannot carry the entry. Managed's
+`EnsureProfilesFitStatusFrameAsync`, which refuses a save whose status frame
+would exceed the 64 KiB limit, is not ported.
 
 ### Protocol 92 after main 2e043d71
 

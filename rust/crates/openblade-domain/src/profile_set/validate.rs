@@ -275,6 +275,9 @@ impl Validator {
         {
             return invalid(format!("The {name} THX audio settings are invalid."));
         }
+        if !cooling_pad_admitted(profile.cooling_pad.as_ref()) {
+            return invalid(format!("The {name} cooling pad settings are invalid."));
+        }
         if profile.battery_protection_enabled.is_none() {
             return invalid(format!(
                 "The {name} profile battery protection setting is missing."
@@ -639,6 +642,11 @@ fn executable_path_fault(path: &str) -> Option<&'static str> {
     None
 }
 
+/// Managed `CoolingPadSettings.IsProfileEntry`.
+fn cooling_pad_admitted(value: Option<&CoolingPad>) -> bool {
+    value.is_none_or(CoolingPad::is_profile_entry)
+}
+
 /// Managed `ThxAudioProfileSettings.IsWellFormed`.
 pub fn thx_is_well_formed(audio: &ThxAudio, same_name: SamePath) -> bool {
     const SPEAKER_BANDS: usize = 7;
@@ -699,6 +707,7 @@ pub fn admits_request(profiles: &ProfileSet, same_path: SamePath) -> bool {
                 // settings to an exception no reply follows.
                 && !(value.fans == Some(FanMode::STOP) && value.fan_control.is_none())
                 && value.lighting.as_ref().is_none_or(lighting::is_well_formed)
+                && cooling_pad_admitted(value.cooling_pad.as_ref())
                 && display(value.display.as_ref())
         })
     };
@@ -710,7 +719,9 @@ pub fn admits_request(profiles: &ProfileSet, same_path: SamePath) -> bool {
         .iter()
         .all(|mode| mode.is_none_or(WindowsPowerMode::is_defined))
         && power_profiles.iter().all(|profile| {
-            profile.windows_power_mode.is_none() && display(profile.display.as_ref())
+            profile.windows_power_mode.is_none()
+                && display(profile.display.as_ref())
+                && cooling_pad_admitted(profile.cooling_pad.as_ref())
         })
         && applications.len() <= ApplicationProfile::MAXIMUM_PROFILES
         && applications.iter().enumerate().all(|(index, application)| {

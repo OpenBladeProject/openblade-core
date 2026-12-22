@@ -2068,12 +2068,21 @@ The typed model, codec and validator are in
   `Capabilities::rz09_0581()`, the capabilities the managed battery and
   lighting factories admit for that model.
 - `document`, `preferences`: `ProfileStore.ReadDocument` and
-  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 27, and the
+  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 28, and the
   documents managed writes back.
 - `migrate`: the rewrite `BatteryConfigurationStore.LoadCoreAsync` makes when
   the store opens, for a committed aggregate and for the schema-less legacy
   profile. See [Migration when the store opens](#migration-when-the-store-opens).
 - `update`: the intent half of `UpdateProfilesAsync`.
+
+Profile schema 28 adds an optional `coolingPad` to each power profile and
+application override. The settings type is `openblade_domain::cooling_pad`;
+`profile_set` refuses an entry that is not a `CoolingPadSettings.IsProfileEntry`,
+refuses any entry below schema 28, omits an absent one and lets an application's
+entry replace the baseline's whole. The native Service controls no pad yet: it
+reads, keeps, publishes and writes back these settings, and nothing applies
+them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
+without checking its values, as they do for `thxAudio`.
 
 A request is handled in managed's order:
 
@@ -2121,8 +2130,8 @@ store refuses to discard either.
 
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:
-`profile-set-vectors-v27.json` (decode, validation, reply and stored bytes),
-`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 27),
+`profile-set-vectors-v28.json` (decode, validation, reply and stored bytes),
+`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 28),
 `profile-migration-vectors.json` (what opening the store leaves on disk),
 `profile-ordinal-ignore-case.json` (the comparison that finds duplicates) and
 `profile-capabilities-rz09-0581.json`. The managed tests
@@ -2249,10 +2258,10 @@ pin the placement.
 
 Two sources migrate, through `profile_set::migrate`:
 
-- A committed aggregate at schemas 1 to 27 that `read_aggregate` reports as
-  migrated: every schema below 27, and a schema 27 aggregate that
+- A committed aggregate at schemas 1 to 28 that `read_aggregate` reports as
+  migrated: every schema below 28, and a schema 28 aggregate that
   normalisation changes. This is managed's chain. `ProfileStore.ReadDocument`
-  (`ProfileStore.cs:182-310`) rejects lighting members newer than the document
+  (`ProfileStore.cs:182-310`) rejects lighting and cooling pad members newer than the document
   (`:205-216`) and normalises the battery profile
   (`NormalizeLegacyBatteryProfile`, `:384-437`), taking the protection default
   from the preferences below schema 11 (`:228-234`). It clears Windows power
@@ -2344,7 +2353,7 @@ the open fails:
 - If the restore cannot be confirmed, the record stays: `Configuration
   transaction recovery is required. ...`, and every later open is refused.
 
-Schemas 25 and 26 used to open without a write. Now a migration of them, or of
+Schemas 25 to 27 used to open without a write. Now a migration of them, or of
 any older aggregate, that cannot be written fails the open, and every thermal,
 fan, battery and profile request answers from that failed open. A failed open
 is not kept, so each request opens again and retries an I/O failure, as
@@ -2354,10 +2363,10 @@ another file under one of the change's backup names, fails every attempt the
 same way until it is removed. The only failure managed holds, the
 verification failure, is held as described above.
 
-`profile-migration-vectors.json` holds 120 cases recorded from
+`profile-migration-vectors.json` holds 125 cases recorded from
 `BatteryConfigurationStore.LoadAsync` by
 `ServiceControlRuntimeTests.NativeProfileMigrationVectors`: every schema from 1
-to 26, schema 27 left alone and schema 27 rewritten, boundary values, 54
+to 27, schema 28 left alone and schema 28 rewritten, boundary values, 54
 legacy profiles and the envelopes managed preserves, each with the files left
 on disk and their digests. Ten rows carry `nativeDifference`: managed's
 outcome is still their expectation, and the native readers pin their own

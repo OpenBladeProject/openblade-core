@@ -4259,6 +4259,35 @@ fn installed_storage_reads_schema26_lighting_as_managed_normalises_it() {
         }
     }
 }
+/// Managed ProfileStore keeps a cooling pad entry from schema 28 on and
+/// refuses one below it, in any letter case and at any depth.
+#[test]
+fn installed_storage_reads_cooling_pad_entries_as_managed_does() {
+    let entry = json!({"fanMode":2,"fixedRpm":1500,"allowDemandApi":false,"temperatureSource":0,"autoProfile":1,"cpuCurve":[{"temperatureCelsius":40,"rpm":700},{"temperatureCelsius":90,"rpm":3200}],"gpuCurve":[{"temperatureCelsius":40,"rpm":500},{"temperatureCelsius":90,"rpm":3200}],"lightingMode":2,"brightnessPercent":55,"color":{"r":12,"g":200,"b":255},"secondaryColor":null,"waveDirection":1});
+    let open = |schema: i32, member: &str, value: &Value| {
+        let staged = MemoryFiles::default();
+        staged.profiles(1);
+        let mut profile = staged.document("profiles.json");
+        profile["schemaVersion"] = json!(schema);
+        profile["profiles"]["usbC"][member] = value.clone();
+        profile["profiles"]["applicationProfiles"][0]["overrides"]["battery"] =
+            json!({ member: value });
+        let files = managed_application_files(&serde_json::to_vec(&profile).unwrap());
+        Storage::open(Box::new(files), SID).and_then(|storage| storage.profiles())
+    };
+    let profiles = open(28, "coolingPad", &entry).unwrap().unwrap();
+    assert_eq!(profiles["usbC"]["coolingPad"], entry);
+    assert_eq!(
+        profiles["applicationProfiles"][0]["overrides"]["battery"]["coolingPad"],
+        entry
+    );
+    for schema in [25, 27] {
+        for member in ["coolingPad", "CoolingPad"] {
+            assert!(open(schema, member, &entry).is_err(), "{schema} {member}");
+        }
+        assert!(open(schema, "coolingPad", &Value::Null).is_ok(), "{schema}");
+    }
+}
 /// Reports Game.exe and records the pair without applying it: unknown
 /// Windows power admits no reconciliation (`reconcile_classes`), so the
 /// explicit request that follows is measured alone. Without
@@ -4283,7 +4312,7 @@ async fn report_game(rig: &Rig) {
 }
 #[tokio::test]
 async fn edge_managed_fan_control_only_application_precedence_and_lease_are_composed() {
-    // Current schema 27 documents and the frozen schema 25 migration inputs.
+    // Current schema 28 documents and the frozen schema 25 migration inputs.
     for [fixed, curve, automatic] in [
         [
             include_bytes!("../../../../../tests/fixtures/app-fans-0-1.json").as_slice(),
