@@ -248,16 +248,32 @@ async fn the_active_profile_names_its_pad_settings() {
         let report = json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": sequence, "executablePath": path});
         rig.request(request("reportApplicationContext", report))
             .await;
-        // The step's own publication, then the next status read.
-        for read in [false, true] {
-            if read {
-                rig.get().await;
-            }
-            let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
-            let (_, settings) = policy.profile.unwrap();
-            assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?} {read}");
-        }
+        rig.get().await;
+        let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+        let (_, settings) = policy.profile.unwrap();
+        assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?}");
     }
+    rig.stop().await;
+}
+
+/// A fan request's own publication keeps the profile it resolved, so the pad
+/// does not fall back to its saved settings until the next status read.
+#[tokio::test]
+async fn a_fan_request_publishes_the_pad_profile() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["coolingPad"] = json!({"fanMode": 2, "fixedRpm": 900});
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = fan_rig_files(6, 0, files);
+    thermal_policy::on_battery(&rig, 6);
+    rig.get().await;
+    let reply = rig.request(fan_request(1, Some(0), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+    let (_, settings) = policy.profile.unwrap();
+    assert_eq!(settings.unwrap().fixed_rpm, 900);
     rig.stop().await;
 }
 
