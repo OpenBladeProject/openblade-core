@@ -227,7 +227,7 @@ try {
         Assert-True ((& $environmentText) -ceq $before) 'The environment must be restored.'
         Assert-True (@(Get-ChildItem -LiteralPath $package).Count -eq 6 -and @(Get-ChildItem -LiteralPath $testRoot -Filter 'accepted.work-*').Count -eq 0) 'The package must hold its six files and leave no work directory.'
         $provenance = Get-Content -LiteralPath (Join-Path $package 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json
-        Assert-True (($provenance.flags -join ' ') -ceq ("-Ctarget-feature=+crt-static -Clink-arg=/Brepro --remap-path-prefix=$repo=/openblade " +
+        Assert-True (($provenance.flags -join ' ') -ceq ("-Ctarget-feature=+crt-static -Clink-arg=/Brepro -Ccodegen-units=1 --remap-path-prefix=$repo=/openblade " +
                 '--remap-path-prefix=<crates>=/crates --remap-path-prefix=<target>=/build')) 'The recorded flags changed.'
         Assert-True ($builds.Count -eq 4) 'Each role must be built twice.'
         for ($index = 0; $index -lt $builds.Count; $index++) {

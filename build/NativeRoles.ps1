@@ -292,7 +292,9 @@ function Get-OpenBladeNativeRoleFlags {
     # The compiler flags as the provenance records them. The build fills in the
     # crate and target directories, which do not affect the images. The last
     # matching prefix wins, so the repository, which may enclose them, is first.
-    return @('-Ctarget-feature=+crt-static', '-Clink-arg=/Brepro', "--remap-path-prefix=$Repository=/openblade",
+    # With several codegen units, the unit that keeps the one copy of a shared
+    # item depends on timing, and two builds differ now and then.
+    return @('-Ctarget-feature=+crt-static', '-Clink-arg=/Brepro', '-Ccodegen-units=1', "--remap-path-prefix=$Repository=/openblade",
         '--remap-path-prefix=<crates>=/crates', '--remap-path-prefix=<target>=/build')
 }
 
