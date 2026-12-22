@@ -11,7 +11,6 @@ internal static class Rz090528CpuFirmwareCodec
     public const uint PowerLimitFunction = 0x00050001;
     public const uint CurveOptimizerFunction = 0x0005000A;
     public const int SavedConfigurationLength = 800;
-    public const int ObservedCoreCount = 12;
     public const int SavedCoreSlotCount = 16;
 
     public static byte[] EncodePowerLimit(int watts)
