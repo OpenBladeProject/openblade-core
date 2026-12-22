@@ -39,6 +39,8 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
             {
                 foreach (ISetupProcess candidate in candidates)
                 {
+                    // It ended after it was listed, as a guardian does when Setup stops its Service.
+                    if (!candidate.TryRetainLifetime()) { continue; }
                     string? executable = candidate.ExecutablePath;
                     if (string.IsNullOrWhiteSpace(executable) || !Path.IsPathFullyQualified(executable))
                     {

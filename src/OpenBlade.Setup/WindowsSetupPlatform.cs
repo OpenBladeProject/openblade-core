@@ -297,6 +297,13 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
         && observed.CommandLine == $"\"{ManagedServicePath}\"";
 
+    // A guardian ends by itself when its Service stops. While the Service runs,
+    // only the checks after its stop can tell whether one stayed.
+    public async Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken)
+    {
+        if (await serviceControl.GetStateAsync(ServiceName, cancellationToken) != SetupServiceState.Running) { guardianQuiescenceGuard.EnsureClear(); }
+    }
+
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
     {
         // Set before a possibly submitted native stop/retirement, including a

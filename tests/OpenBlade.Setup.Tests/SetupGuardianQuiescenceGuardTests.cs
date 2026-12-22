@@ -87,6 +87,39 @@ public sealed class SetupGuardianQuiescenceGuardTests
         Assert.True(other.Disposed);
     }
 
+    // Windows lists it and it ends before Setup looks at it. The path of a
+    // process that is gone cannot be read, which would block otherwise.
+    [Fact]
+    public void HelperThatEndedAfterItWasListedDoesNotBlock()
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-ended"));
+        var ended = new ObservedProcess(() => null) { Ended = true };
+        new SetupGuardianQuiescenceGuard(paths, new Processes([ended]), _ => throw new FileNotFoundException()).EnsureClear();
+        Assert.True(ended.Disposed);
+        Assert.Equal(0, ended.Waits);
+        var unidentified = new ObservedProcess(() => null);
+        Assert.Throws<InvalidOperationException>(() =>
+            new SetupGuardianQuiescenceGuard(paths, new Processes([ended, unidentified]), _ => throw new FileNotFoundException()).EnsureClear());
+    }
+
+    // A running Service ends its own guardian when Setup stops it.
+    [Theory]
+    [InlineData(SetupServiceState.Running, false)]
+    [InlineData(SetupServiceState.Stopped, true)]
+    [InlineData(null, true)]
+    public async Task OnlyAGuardianWithoutARunningServiceIsStranded(SetupServiceState? service, bool refused)
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-stranded"));
+        var helper = new ObservedProcess(() => Path.Combine(paths.InstallDirectory, "OpenBlade.FanStop.Guardian.exe"));
+        var platform = WindowsSetupPlatformTestFactory.Create(paths: paths, serviceControl: new ServiceExitControl(service),
+            guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(paths, new Processes([helper]), _ => throw new FileNotFoundException()));
+
+        var refusal = await Record.ExceptionAsync(() => platform.RequireNoStrandedGuardianAsync(CancellationToken.None));
+
+        Assert.Equal(refused, refusal is InvalidOperationException);
+        Assert.Equal(refused, helper.Disposed);
+    }
+
     [Theory]
     [InlineData("Other")]
     [InlineData(@"Data\OpenBlade.NativeEpochs.old")]
@@ -147,7 +180,8 @@ public sealed class SetupGuardianQuiescenceGuardTests
     private sealed class ObservedProcess(Func<string?> executable) : ISetupProcess
     {
         public int Id => 123;
-        public bool TryRetainLifetime() => true;
+        internal bool Ended { get; init; }
+        public bool TryRetainLifetime() => !Ended;
         internal bool Disposed { get; private set; }
         internal int Waits { get; private set; }
         public string? ExecutablePath => executable();
