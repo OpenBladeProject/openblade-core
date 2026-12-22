@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Fixed
+
+- A malformed message from another program on your laptop can no longer stop OpenBlade's background service or its Windows battery report. OpenBlade now ignores that message and keeps working. This affects every supported laptop. ([#1101](https://github.com/OpenBladeProject/openblade-core/pull/1101))
+
 ## [0.88.1-nightly.125] - 2026-12-22
 
 ### Added
