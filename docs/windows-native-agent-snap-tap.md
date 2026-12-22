@@ -15,10 +15,11 @@ The Razer-driver backend builds with `agent-snap-tap-driver-v1`, which
 implies the Windows-hook feature and records the marker
 `session-snap-tap-driver-v1`; both package readers refuse it by name too.
 It adds the Agent's driver coordinator and the helper and worker modes of
-the Agent image. The function row hands its keys to that coordinator, but
-the worker builds no function-row context over Windows parts yet
-(`system::ROW_CONTEXT`), so a driver function-row selection still waits as
-`WaitingForRelease` and a native Agent runs only SnapTap on the driver.
+the Agent image. Built with `agent-function-row-v1` too, its worker also
+serves the function row (`coordinator::ROW_CONTEXT`): a driver selection of
+the row starts the helper once the Windows hook has let the row go. A build
+without the function row has no Service relay for it, so there that selection
+waits as `WaitingForRelease`.
 
 The Windows-hook role touches no hardware, sends no Service request and
 installs no driver. It owns only its own A/D low-level hook. The driver
@@ -224,10 +225,11 @@ The driver supervisor (`keyboard_driver::supervisor`) differs in:
 
 The Agent's driver coordinator and the helper and worker modes differ in:
 
-- A function-row launch waits as `WaitingForRelease` while this image's
-  worker builds no function-row context (`system::ROW_CONTEXT`), so no
-  helper with the function row starts and its exit never holds the row in
-  recovery.
+- In a build without the function row, whose worker builds no context for
+  it (`coordinator::ROW_CONTEXT`), a function-row launch waits as
+  `WaitingForRelease`, so no helper starts whose exit could hold the row
+  in recovery. SnapTap selected on the driver beside it waits too, as one
+  helper serves both.
 - A launch records its keys in its `InputOwner` flags before it asks the
   gate, and withdraws them when refused; managed asks `canStartChild` first.
   The function row's Windows hook registers each run in `RowHooks` before
@@ -687,5 +689,11 @@ Remaining:
      Agent's lifetime, as in managed's tracker, so a later driver
      selection of the row waits until the Agent restarts. No reviewed
      evidence shows that run's outstanding release was resolved.
-   - Then `ROW_CONTEXT` turns true, and the function row is admitted in
-     both package readers with the rest of `agent-snap-tap-driver-v1`.
+   - Both package readers still refuse `agent-snap-tap-driver-v1`. The
+     function row is admitted there with the rest of it.
+   - Live Windows validation. These parts run only in a build with both
+     features and have so far run only through their seams: the context's
+     Raw Input subscriptions and the device-name query of a stroke read
+     (`row::windows`), its injected keys, the Agent's launch of a helper
+     with the row and that helper's relay over a real second process, and
+     the subscribed F1-F12 strokes of the installed driver.
