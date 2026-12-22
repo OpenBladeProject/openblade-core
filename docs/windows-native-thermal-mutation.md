@@ -525,7 +525,7 @@ Native differs from managed here in these ways:
   stored. Hardware result: Performance write is indeterminate: <stage
   message>` and reconciles from its own fresh readback, leaving no write
   pending. Native replies Blocked with the reconciliation reason and fences the
-  store until read-only reconciliation, the existing deviation for an
+  store until the handback, the existing deviation for an
   uncertain submission (see [reply parity](#reply-parity-with-managed)).
 - Storage reserves a battery row's longest legal chain, the restore chain,
   even for a direct battery pair, which leaves four rows unspent.
@@ -1313,8 +1313,8 @@ reads as retained or unavailable, which is blocked. Windows AC presence changes
 the published `writesBlocked`, so unknown versus unclassified external power is
 a new status revision (it was not before). Managed's `HasFreshExternalPowerPresence`
 has a freshness window and no low-power gate; native uses the Windows AC state
-of the latest status, with no window. A saved row stays pending until a write
-reconciles it, where managed clears its unconfirmed write at an independent
+of the latest status, with no window. A saved row stays pending until the
+handback, where managed clears its unconfirmed write at an independent
 readback, so the flag stays true longer than managed's after an unresolved
 submission. Battery publications read the same fence live.
 
@@ -3233,10 +3233,10 @@ Remaining residuals:
 
 Not ported:
 
-- Managed's display-off work (`ReportConsoleDisplayState`,
-  `PrepareOwnedHyperBoostForDisplayOffAsync` and lighting suppression).
-  Native composes no HyperBoost or lighting renderer, and display-off never
-  sets the gate in either.
+- Managed's HyperBoost display-off preparation
+  (`PrepareOwnedHyperBoostForDisplayOffAsync`). The display state report and
+  its lighting suppression are ported (`observe_console_display`), and
+  display-off never sets the gate.
 - A swap between the classified external classes, full and limited adapter,
   under an unchanged Windows AC line status. Detecting it needs a firmware
   adapter read on a notice and a record of the last applied class; the next
