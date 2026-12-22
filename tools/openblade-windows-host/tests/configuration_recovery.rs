@@ -233,7 +233,7 @@ fn envelope_schema_and_hash_rules_preserve_numeric_and_legacy_meanings() {
         Inspection::Preserve(Reason::InvalidDocument)
     );
     assert_eq!(
-        inspect(with_marker(profile, prefs, "28").observe()),
+        inspect(with_marker(profile, prefs, "29").observe()),
         Inspection::Preserve(Reason::FutureSchema)
     );
 
