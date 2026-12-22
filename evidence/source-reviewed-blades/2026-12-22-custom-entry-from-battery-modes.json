@@ -4,13 +4,6 @@
   "physicalValidationPerformed": false,
   "finding": "Off battery, Synapse enters Custom with one 0D/02 mode-4 write per fan and then sets the CPU and GPU levels. It does not read the current mode or select Balanced first, so a leftover battery mode (raw 3 or 6) is no obstacle.",
   "scope": "Custom entry from raw 3 or 6 on external power only. On battery OpenBlade still refuses Custom. With an adapter Synapse classifies as low power, Synapse writes Balanced instead; OpenBlade keeps its own external-power admission.",
-  "notReviewed": [
-    {
-      "model": "RZ09-0313",
-      "usbIdentity": "1532:024B",
-      "reason": "The pinned mw/6737 file was not available for this review, so Custom entry from a battery mode stays refused."
-    }
-  ],
   "products": [
     {
       "model": "RZ09-0287",
@@ -30,6 +23,16 @@
       "bytes": 2354604,
       "sha256": "5B11C5CD3E26BBD74DAC7A98413AB31315DAFEFAD5B783DBF0CF014E6A33D017",
       "byteOffset": 728271,
+      "text": "else if(yield c.setThermalFanMode(r,n,a,s)"
+    },
+    {
+      "model": "RZ09-0313",
+      "usbIdentity": "1532:024B",
+      "synapseProduct": 587,
+      "url": "https://apps.razer.com/synapse/products/587/mw/6737.a82adce336c96a549dd2.js",
+      "bytes": 2353909,
+      "sha256": "D1E72517062DB2FD408A7E8E2B6A3FF0F8FD29DF7AF31B531F61AAF1970B285A",
+      "byteOffset": 1822606,
       "text": "else if(yield c.setThermalFanMode(r,n,a,s)"
     },
     {

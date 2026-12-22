@@ -271,7 +271,7 @@ public sealed partial class SourceReviewedBladeModelTests
     }
 
     // Synapse enters Custom without leaving the current mode first, so a saved Custom
-    // profile must apply when the charger returns. 024B's file was not reviewed for it.
+    // profile must apply when the charger returns.
     [Theory]
     [MemberData(nameof(CustomFromBatteryModes))]
     public async Task BatteryMode_IsLeftByCustomOnlyOnTheCharger(int product, byte mode)
@@ -289,12 +289,6 @@ public sealed partial class SourceReviewedBladeModelTests
         var charger = new Session { Mode = mode };
         await using (var port = Create(product, charger))
         {
-            if (product == 0x024B)
-            {
-                await Assert.ThrowsAsync<BladeWriteException>(() => port.SetCustomPerformanceAsync(custom, default));
-                Assert.DoesNotContain(charger.Commands, command => command.CommandId < 0x80);
-                return;
-            }
             await port.SetCustomPerformanceAsync(custom, default);
             Assert.Equal(new byte[][] { [1, 1, 4, 0], [1, 2, 4, 0] }, charger.Commands
                 .Where(command => command.ClassId == 0x0D && command.CommandId == 0x02)
