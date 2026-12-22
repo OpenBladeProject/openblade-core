@@ -125,18 +125,21 @@ running after vendor software exited. This is attended readiness evidence,
 not independent pad-control or fan-RPM readback. Every run still requires a
 fresh operator confirmation that the genuine pad fan is ready.
 
-The developer-only command is:
+The developer-only command was the following. This command, the padless
+immediate, no-load, loaded and power-boundary commands, and the combined
+HyperBoost and GPU command have been removed; commit `91ce3a12` is the last one
+that contains them.
 
 ```text
 OpenBlade.Capture validate-rz09-0528-02c6-hyperboost-performance --confirm-target RZ09-0528:1532:02C6:BIOS-2.02:HYPERBOOST:RESTORE-PERFORMANCE --confirm-pad-ready ATTENDED:COOLING-PAD-FAN-READY
 ```
 
-It requires the exact recorded host and firmware, one control collection,
+It required the exact recorded host and firmware, one control collection,
 OpenBlade service and competing controllers stopped, no concurrent traffic
 recording, fresh exact-pad presence, and full-power adapter readback before each write.
-It confirms both channels and restores only the freshly saved Performance
-baseline. Ambiguous submission or readback stops further writes and reports
-manual recovery; it never retries blindly. This short round trip does not
+It confirmed both channels and restored only the freshly saved Performance
+baseline. Ambiguous submission or readback stopped further writes and reported
+manual recovery, without a blind retry. This short round trip does not
 qualify sustained load, padless operation, adapter removal, or sleep/resume.
 
 The service and tray use the capability-gated pad-required path validated by
@@ -183,23 +186,23 @@ records actual timestamps and readings. These results alone did not admit
 installed padless operation; see [Pad-less production admission](#pad-less-production-admission).
 
 The developer-only `validate-rz09-0528-02c6-hyperboost-padless-loaded` command
-prepares a separate ten-second observation under an exact Steel Nomad workload.
-It requires the full-power adapter, disconnected and unpowered cooling pad,
+prepared a separate ten-second observation under an exact Steel Nomad workload.
+It required the full-power adapter, disconnected and unpowered cooling pad,
 zero GPU offsets, and a fresh timestamped JSON log from an already installed,
-verified HWiNFO process. It selects the named CPU (Tctl/Tdie) sensor and retains
-temperature peaks between reads; GPU temperature and utilization come from the
-same verified NVML device. HWiNFO is a validation tool, not an installed
+verified HWiNFO process. It selected the named CPU (Tctl/Tdie) sensor and retained
+temperature peaks between reads; GPU temperature and utilization came from the
+same verified NVML device. HWiNFO was a validation tool, not an installed
 OpenBlade dependency.
 
-The reviewed plan uses experimental entry limits of 70 C CPU and 72 C GPU,
-and stops observation at 75 C on either sensor. These values are not hardware
-ratings. The ten-second observation deadline excludes paired transition and
-restoration latency, which are recorded separately. A telemetry failure ends
-observation and permits restoration only while the existing native guards
-confirm a known state. Ambiguous firmware operations stop further writes.
-The surrounding validation restores original settings after the benchmark
-exits. This command provides no production padless admission; its hardware
-results require separate review.
+The reviewed plan used experimental entry limits of 70 C CPU and 72 C GPU,
+and stopped observation at 75 C on either sensor. These values are not hardware
+ratings. The ten-second observation deadline excluded paired transition and
+restoration latency, which were recorded separately. A telemetry failure ended
+observation and permitted restoration only while the existing native guards
+confirmed a known state. Ambiguous firmware operations stopped further writes.
+The surrounding validation restored original settings after the benchmark
+exited. This command provided no production padless admission; its hardware
+results required separate review.
 
 Developer lifecycle validation selects a separate exact-model contract. The
 RZ09-0528 readiness descriptor uses Performance/Automatic and binds each
@@ -215,10 +218,10 @@ RZ09-0528 and admits only a Performance/Automatic entry without GPU tuning;
 the service independently refuses any other entry. The harness does not yet
 check GPU offsets or the NVIDIA driver version before an installed run.
 
-The developer-only battery-boundary command observes a separate attended
-full-power AC to battery to AC transition without a workload. It requires
+The developer-only battery-boundary command observed a separate attended
+full-power AC to battery to AC transition without a workload. It required
 fresh CPU/GPU telemetry, zero GPU offsets, low GPU activity, pad absence and
-disconnected USB-C power. Firmware setters remain restricted to confirmed
+disconnected USB-C power. Firmware setters stayed restricted to confirmed
 full-power AC. Battery mode 3 is an observed state, not a newly admitted setter.
 On return, two matching full-power observations may confirm mode 2 without a
 write or permit the existing guarded mode-7-to-2 restoration. A well-formed
