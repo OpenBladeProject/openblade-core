@@ -2392,10 +2392,6 @@ fn resolved_fan(value: &crate::service_status::FanOverride, settings: Option<Val
     }
     s
 }
-/// The resolved profile's fan control at class `power`: the application's
-/// when its override sets one, its legacy default when the override sets
-/// only the mode, and otherwise the power profile's, or the legacy default
-/// for the profile's mode (`resolve::apply`), admitted by the domain decoder.
 /// Whether a saved fan override of `mode` waits at class `power`: battery
 /// runs no ManualCurve (`FanMode::available_on`), so there managed
 /// `ProfileAutomationState.Resolve` skips the override, temporary or
@@ -2404,6 +2400,10 @@ fn resolved_fan(value: &crate::service_status::FanOverride, settings: Option<Val
 fn curve_waits(mode: Option<i64>, power: i32) -> bool {
     power == BATTERY && mode == Some(FanMode::MANUAL_CURVE.0.into())
 }
+/// The resolved profile's fan control at class `power`: the application's
+/// when its override sets one, its legacy default when the override sets
+/// only the mode, and otherwise the power profile's, or the legacy default
+/// for the profile's mode (`resolve::apply`), admitted by the domain decoder.
 fn profile_fan(power: i32, profile: Option<&Resolution<'_>>) -> io::Result<Option<Value>> {
     let Some(resolution) = profile_layer(profile, power) else {
         return Ok(None);
