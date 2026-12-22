@@ -1317,6 +1317,12 @@ jobs:
               ($oneShotTemporary + 'one_shot'),
               # Without the feature, the record and its stage are refused.
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'laptop_pending'),
+              # The owner and launch histories over successive processes, with
+              # their sealed files, which every writing lane shares.
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'ownership::durable'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'native_owner_record'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'sealed_launches'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'read_run'),
               ($brightness + 'brightness'),
               ($brightness + 'withdrawal_lane'),
               ($brightness + 'driver_trust'),

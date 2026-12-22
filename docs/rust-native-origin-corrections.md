@@ -82,7 +82,10 @@ limits. Retirement intent fences native startup before frontier/current updates.
 Interrupted retirement publication also requires fresh authenticated custody.
 
 Both languages use a 4096-attempt budget: one custody file plus 4096 complete
-launch/drain pairs uses 8193 entries. Rust checks the full bounded history under
+launch/drain pairs uses 8193 entries. Up to 2048 sealed files of older drained
+launches and their stage may be beside them (windows-native-package-epochs.md,
+Sealed runs), so only an installation that keeps ending uncleanly meets this
+budget. Rust checks the full bounded history under
 custody before creating another launch, reserving its drain slot. Exhaustion
 refuses another launch but allows the admitted drain and fully drained generation
 retirement. Oversized or malformed history is preserved and refused. This trades

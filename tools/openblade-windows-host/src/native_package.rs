@@ -26,6 +26,8 @@ const ROLES: &[u8] = b"OpenBlade.WindowsNativeRoles\0v1\0win-x64\0";
 #[path = "native_package/identity_bound.rs"]
 mod identity_bound;
 use identity_bound::MAX_IDENTITY_BYTES;
+#[path = "native_package/sealed_launches.rs"]
+mod sealed_launches;
 /// Largest base64 artifact record a package carries: up to 8193 bytes of
 /// record, which the managed encoder also refuses to exceed. An identity at
 /// `MAX_IDENTITY_BYTES` plus its size, digest and imports fits. The package's
@@ -108,10 +110,11 @@ pub(crate) fn create_attempt_record(parent: &File, name: &str, bytes: &[u8]) -> 
     Ok(())
 }
 
-// One custody record plus 4096 launch/drain pairs is the shared C#/Rust limit.
-// Admission reserves the final drain slot; drain publication never checks it.
+// One custody record plus 4096 launch/drain pairs, beside the sealed files and
+// their stage, is the shared C#/Rust limit. Admission reserves the final drain
+// slot; drain publication never checks it.
 const MAXIMUM_ATTEMPTS: usize = 4096;
-const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS;
+const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 1;
 #[derive(Debug, PartialEq)]
 enum AttemptRefusal {
     BudgetExhausted,
@@ -127,20 +130,24 @@ impl std::error::Error for AttemptRefusal {}
 fn attempt_refusal(reason: AttemptRefusal) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
+/// Reads the generation's attempt history and admits the launch of `process`. An
+/// undrained older launch is retained. The result is not a drain certificate;
+/// recovery still refuses it, including after a later original's clean stop.
+/// The caller learns whether any is left: a later process may write only
+/// after every earlier one drained (`InstalledPackage::earlier_launches_drained`).
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
-    epoch: &Epoch,
-    origin: &[u8],
-    image: &std::path::Path,
-    read_only_mailbox: bool,
-) -> io::Result<bool> {
+    generation: &sealed_launches::Generation,
+    process: sealed_launches::Process,
+) -> io::Result<sealed_launches::History> {
     use std::collections::BTreeMap;
     if names.len() > MAXIMUM_ATTEMPT_ENTRIES {
         return Err(attempt_refusal(AttemptRefusal::HistoryOverLimit));
     }
     let mut launches = BTreeMap::new();
     let mut drains = BTreeMap::new();
+    let mut sealed = Vec::new();
     let mut custody = false;
     let malformed = || attempt_refusal(AttemptRefusal::MalformedHistory);
     for name in names {
@@ -149,6 +156,13 @@ fn require_launch_budget(
                 return Err(malformed());
             }
             custody = true;
+            continue;
+        }
+        if name == sealed_launches::STAGE {
+            continue;
+        }
+        if let Some(number) = sealed_launches::number(&name) {
+            sealed.push(number);
             continue;
         }
         let (target, key) = if let Some(key) = name.strip_prefix("launch-") {
@@ -165,53 +179,23 @@ fn require_launch_budget(
     if !custody {
         return Err(malformed());
     }
-    if launches.len() > MAXIMUM_ATTEMPTS || drains.len() > MAXIMUM_ATTEMPTS {
+    if launches.len() > MAXIMUM_ATTEMPTS
+        || drains.len() > MAXIMUM_ATTEMPTS
+        || sealed.len() > sealed_launches::MAXIMUM
+    {
         return Err(attempt_refusal(AttemptRefusal::HistoryOverLimit));
     }
-    for (name, bytes) in &launches {
-        let f = lines(bytes, "OpenBlade.NativeServiceLaunch.v1", 10).map_err(|_| malformed())?;
-        let owner = StartupOwner::parse(&encode(
-            "OpenBlade.NativeStartupOwner.v2",
-            &[f[0], f[2], f[5], f[6], f[7], f[9]],
-        ))
+    let history = sealed_launches::History::read(generation, sealed, &launches, &drains, read)
         .map_err(|_| malformed())?;
-        if f[0] != epoch.id
-            || f[1] != digest(origin)
-            || f[2] != epoch.request
-            || f[3] != epoch.package
-            || f[4] != epoch.service
-            || f[7] != "0"
-            || f[8] != "LocalSystem-primary-session0"
-            || owner.image != image
-            || name != &format!("{}-{}.bin", owner.pid, owner.created)
-        {
-            return Err(malformed());
-        }
-        if let Some(drain) = drains.get(name)
-            && *drain
-                != encode(
-                    if read_only_mailbox {
-                        "OpenBlade.NativeTransportDrain.v1"
-                    } else {
-                        "OpenBlade.NativeStatusDrain.v2"
-                    },
-                    &[&epoch.id, &digest(bytes), f[5], f[6]],
-                )
-        {
-            return Err(malformed());
-        }
-    }
-    if drains.keys().any(|key| !launches.contains_key(key)) {
-        return Err(malformed());
-    }
-    // An unmatched older launch is retained. This is not a drain certificate;
-    // recovery still refuses it, including after a later original's clean stop.
-    // The caller learns whether any is left: a later process may write only
-    // after every earlier one drained (`InstalledPackage::earlier_launches_drained`).
     if launches.len() == MAXIMUM_ATTEMPTS {
         return Err(attempt_refusal(AttemptRefusal::BudgetExhausted));
     }
-    Ok(launches.keys().all(|name| drains.contains_key(name)))
+    // A launch still in a record file is refused by its create-new. A sealed
+    // one left no file to collide with.
+    if history.sealed.contains(&process) {
+        return Err(deny());
+    }
+    Ok(history)
 }
 
 fn publish_metadata_drain(
@@ -1692,6 +1676,9 @@ struct ServiceAttempt {
     launch: String,
     /// Whether every earlier launch of this generation has its drain record.
     earlier_launches_drained: bool,
+    generation: sealed_launches::Generation,
+    /// The earlier launches that may be sealed.
+    foldable: sealed_launches::Foldable,
 }
 impl InstalledPackage {
     // This fixed metadata-only entry contract is committed by the signed service
@@ -1704,7 +1691,6 @@ impl InstalledPackage {
         session: u32,
         image: &std::path::Path,
     ) -> io::Result<()> {
-        use std::os::windows::ffi::OsStrExt;
         if self.service_custody.is_some()
             || pid == 0
             || created == 0
@@ -1757,29 +1743,19 @@ impl InstalledPackage {
         let submission =
             retain_bytes(&self.directories[0], "submission.bin", 2048, &mut self.held)?;
         require_submission(&self.epoch, &origin, &submission)?;
-        let path: Vec<u8> = image
-            .as_os_str()
-            .encode_wide()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        if path.is_empty() || path.len() > 8192 {
-            return Err(deny());
-        }
-        let bytes = encode(
-            "OpenBlade.NativeServiceLaunch.v1",
-            &[
-                &self.epoch.id,
-                &digest(&origin),
-                &self.epoch.request,
-                &self.epoch.package,
-                &self.epoch.service,
-                &pid.to_string(),
-                &created.to_string(),
-                &session.to_string(),
-                "LocalSystem-primary-session0",
-                &encode64(&path),
-            ],
-        );
+        let generation = sealed_launches::Generation::new(
+            &self.epoch,
+            &origin,
+            image,
+            matches!(
+                startup_policy(&self.service_identity)?,
+                "service-mailbox-observation-v1"
+                    | "service-thermal-mutation-v1"
+                    | "service-fan-mutation-v2"
+                    | "service-battery-policy-v1"
+                    | "service-temporary-charge-v1"
+            ),
+        )?;
         // The retained directory ancestry prevents path replacement during this
         // bounded enumeration; individual records are opened relative to it.
         let attempt_path = self
@@ -1794,7 +1770,8 @@ impl InstalledPackage {
                 entry.and_then(|entry| entry.file_name().into_string().map_err(|_| deny()))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        let earlier_launches_drained = require_launch_budget(
+        let process = (pid, created);
+        let history = require_launch_budget(
             names,
             |name| {
                 let mut record = paths::open_relative(
@@ -1809,23 +1786,17 @@ impl InstalledPackage {
                 paths::verify_security(&record, Policy::Record)?;
                 read_bytes(&mut record, 16384)
             },
-            &self.epoch,
-            &origin,
-            image,
-            matches!(
-                startup_policy(&self.service_identity)?,
-                "service-mailbox-observation-v1"
-                    | "service-thermal-mutation-v1"
-                    | "service-fan-mutation-v2"
-                    | "service-battery-policy-v1"
-                    | "service-temporary-charge-v1"
-            ),
+            &generation,
+            process,
         )?;
-        create_attempt_record(&attempts, &format!("launch-{pid}-{created}.bin"), &bytes)?;
+        let bytes = generation.launch(process);
+        create_attempt_record(&attempts, &sealed_launches::launch_name(process), &bytes)?;
         self.service_attempt = Some(ServiceAttempt {
             attempts,
             launch: digest(&bytes),
-            earlier_launches_drained,
+            earlier_launches_drained: history.drained,
+            generation,
+            foldable: history.foldable,
         });
         Ok(())
     }
@@ -1840,6 +1811,23 @@ impl InstalledPackage {
             .as_ref()
             .map(|attempt| attempt.earlier_launches_drained)
             .ok_or_else(deny)
+    }
+    /// Seals the drained launches of earlier processes, under the custody this
+    /// process still holds. Only a process that found a clean end calls it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn seal_drained_launches(&mut self) -> io::Result<()> {
+        if self.service_custody.is_none() {
+            return Err(deny());
+        }
+        let attempt = self.service_attempt.as_mut().ok_or_else(deny)?;
+        attempt.foldable.seal(
+            &attempt.generation,
+            &crate::sealed_files::Folder {
+                directory: &attempt.attempts,
+                check: &|file| paths::verify_security(file, Policy::Record),
+                boundary: &|_| Ok(()),
+            },
+        )
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
         if matches!(

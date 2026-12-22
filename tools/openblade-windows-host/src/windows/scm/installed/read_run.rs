@@ -11,10 +11,16 @@
 //!
 //! A read run is evidence of custody and grants nothing. What a later
 //! process may write is decided from the attempt and owner histories
-//! (`ownership::durable::continuity`), not from these records.
+//! (`ownership::durable::continuity`), not from these records, and no reader
+//! needs a later run once it retired. A process that found a clean end
+//! therefore deletes the retired runs before it (`Run::delete_earlier`). The
+//! first run stays: it binds the mapping.
 use crate::native_package::{digest, encode};
 
 const ACQUISITION: &str = "OpenBlade.NativeMailboxRead.v1";
+/// The retirement names of every read run after a generation's first.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const RETIRED: &str = "read-run-retired-";
 
 /// The record names of one read run.
 #[derive(Debug, PartialEq, Eq)]
@@ -81,11 +87,65 @@ impl Run<'_> {
         {
             return Err(std::io::ErrorKind::PermissionDenied.into());
         }
+        Ok(self.own())
+    }
+
+    /// The names of a read run after the generation's first.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn own(&self) -> Names {
         let run = format!("{}-{}-{}", self.epoch, self.pid, self.created);
-        Ok(Names {
+        Names {
             acquired: format!("read-run-acquired-{run}.bin"),
-            retired: format!("read-run-retired-{run}.bin"),
-        })
+            retired: format!("{RETIRED}{run}.bin"),
+        }
+    }
+
+    /// Deletes the records of this generation's earlier read runs that
+    /// retired, from `root` at `path`. Both must be exact; the acquisition
+    /// goes first, so an acquisition without its retirement always means a
+    /// run that did not retire.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn delete_earlier(
+        &self,
+        root: &std::fs::File,
+        path: &std::path::Path,
+        mapping: &[u8],
+        check: &dyn Fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let folder = crate::sealed_files::Folder {
+            directory: root,
+            check,
+            boundary: &|_| Ok(()),
+        };
+        let prefix = format!("{RETIRED}{}-", self.epoch);
+        for entry in std::fs::read_dir(path)? {
+            let name = entry?.file_name();
+            let Some((pid, created)) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".bin"))
+                .and_then(|run| run.split_once('-'))
+                .and_then(|(pid, created)| Some((pid.parse().ok()?, created.parse().ok()?)))
+            else {
+                continue;
+            };
+            let earlier = Run {
+                epoch: self.epoch,
+                pid,
+                created,
+            };
+            let names = earlier.own();
+            if (pid, created) == (self.pid, self.created) || name != names.retired.as_str() {
+                continue;
+            }
+            if folder.read(&names.retired)? != earlier.retirement() {
+                continue;
+            }
+            folder.delete(&names.acquired, |bytes| {
+                bytes == earlier.acquisition(mapping)
+            })?;
+            folder.delete(&names.retired, |bytes| bytes == earlier.retirement())?;
+        }
+        Ok(())
     }
 }
 
@@ -171,5 +231,74 @@ mod tests {
                 "{from:?} -> {to:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_clean_start_deletes_only_exact_earlier_runs_that_retired() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let path = std::env::temp_dir().join(format!("openblade-read-runs-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&path);
+        std::fs::create_dir(&path).unwrap();
+        let write = |name: &str, bytes: &[u8]| std::fs::write(path.join(name), bytes).unwrap();
+        let current = run(30, 900);
+        let mut kept = Vec::new();
+        let mut keep = |name: String, bytes: &[u8]| {
+            write(&name, bytes);
+            kept.push(name);
+        };
+        // The first run, this process's own, one that did not retire, one
+        // whose records are not exact, another generation's and strangers.
+        let first = run(17, 100);
+        keep(first.first().acquired, &first.acquisition(b"mapping"));
+        keep(first.first().retired, &first.retirement());
+        keep(current.own().acquired, &current.acquisition(b"mapping"));
+        let open = run(18, 200);
+        keep(open.own().acquired, &open.acquisition(b"mapping"));
+        let torn = run(19, 300);
+        keep(torn.own().acquired, &torn.acquisition(b"mapping"));
+        keep(torn.own().retired, &torn.retirement()[..20]);
+        let other = Run {
+            epoch: "55555555555555555555555555555555",
+            ..run(20, 400)
+        };
+        keep(other.own().retired, &other.retirement());
+        keep(format!("read-run-retired-{EPOCH}-021-400.bin"), b"x");
+        keep(format!("read-run-retired-{EPOCH}-21.bin"), b"x");
+        // Two that retired, and one whose deletion was interrupted.
+        for earlier in [run(22, 500), run(23, 600)] {
+            write(&earlier.own().acquired, &earlier.acquisition(b"mapping"));
+            write(&earlier.own().retired, &earlier.retirement());
+        }
+        write(&run(24, 700).own().retired, &run(24, 700).retirement());
+        let root = std::fs::OpenOptions::new()
+            .read(true)
+            .custom_flags(windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS)
+            .open(&path)
+            .unwrap();
+        current
+            .delete_earlier(&root, &path, b"mapping", &|_| Ok(()))
+            .unwrap();
+        let names = || {
+            let mut names: Vec<_> = std::fs::read_dir(&path)
+                .unwrap()
+                .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+                .collect();
+            names.sort();
+            names
+        };
+        kept.sort();
+        assert_eq!(names(), kept);
+        // An acquisition of another mapping is kept with its retirement.
+        let strange = run(25, 800);
+        write(&strange.own().acquired, &strange.acquisition(b"other"));
+        write(&strange.own().retired, &strange.retirement());
+        assert!(
+            current
+                .delete_earlier(&root, &path, b"mapping", &|_| Ok(()))
+                .is_err()
+        );
+        assert_eq!(names().len(), kept.len() + 2);
+        drop(root);
+        std::fs::remove_dir_all(&path).unwrap();
     }
 }

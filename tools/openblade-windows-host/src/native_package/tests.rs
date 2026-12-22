@@ -582,11 +582,10 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         require_launch_budget(
             records.keys().cloned().collect(),
             |name| Ok(records[name].clone()),
-            &epoch,
-            origin,
-            &image,
-            false,
+            &sealed_launches::Generation::new(&epoch, origin, &image, false).unwrap(),
+            (1, 1),
         )
+        .map(|history| history.drained)
     };
     // The caller learns whether every earlier launch drained: an undrained
     // one stays undrained whatever a later process does.
@@ -612,7 +611,7 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
     );
     // Actual drain publication seam has no launch-budget check.
     drain(&mut records, &last, MAXIMUM_ATTEMPTS);
-    assert_eq!(records.len(), MAXIMUM_ATTEMPT_ENTRIES);
+    assert_eq!(records.len(), 1 + 2 * MAXIMUM_ATTEMPTS);
     let before = records.clone();
     assert_eq!(
         check(&records)
@@ -1632,11 +1631,10 @@ fn observation_restart_requires_transport_drain_and_preserves_unmatched_prior_at
         require_launch_budget(
             records.keys().cloned().collect(),
             |name| Ok(records[name].clone()),
-            &epoch,
-            origin,
-            &image,
-            read,
+            &sealed_launches::Generation::new(&epoch, origin, &image, read).unwrap(),
+            (1, 1),
         )
+        .map(|history| history.drained)
     };
     let before = records.clone();
     check(&records, true).unwrap(); // Diagnostic restart does not claim older drain.

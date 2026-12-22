@@ -821,6 +821,15 @@ impl ReadLease {
         #[cfg(feature = "service-thermal-mutation-v1")]
         let clean_end = clean_end(origin.earlier_launches_drained()?, &mut owner);
         create_attempt_record(&root, &names.acquired, &acquisition)?;
+        // Upkeep over a clean end only. What a failure leaves is read as
+        // before, and a later start folds it.
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        if clean_end.is_ok() {
+            let _ = origin.seal_drained_launches();
+            let _ = run.delete_earlier(&root, &path, &mapping, &|file| {
+                paths::verify_security(file, Policy::Record)
+            });
+        }
         let proof = ReadAdmission {
             lifecycle: 1,
             generation: Sha256::digest(&acquisition).into(),
