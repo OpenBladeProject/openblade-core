@@ -649,6 +649,89 @@ public sealed class NamedPipeControlServerTests
         Assert.NotEqual(Guid.Empty, response.RequestId);
     }
 
+    [Fact]
+    public async Task MalformedMemberNames_AreRefusedAndTheListenerKeepsServing()
+    {
+        // The listener loop stops, and every other service loop with it, on an
+        // exception that is not limited to one connection.
+        TestServer context = CreateServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        var logger = new ListenerErrorLogger();
+        Task listener = Worker.RunPipeListenerAsync(
+            context.Server.ServeOnceAsync,
+            logger,
+            new Worker.PipeListenerErrorReporter(logger, TimeProvider.System),
+            timeout.Token,
+            Task.Delay);
+
+        foreach (byte[] name in MalformedText)
+        {
+            await using (NamedPipeClientStream client = await ConnectAsync(context.PipeName, timeout.Token))
+            {
+                await client.WriteAsync(Frame([.. "{\""u8, .. name, .. "\":0}"u8]), timeout.Token);
+                await AssertMalformedAsync(client);
+            }
+            await using NamedPipeClientStream next = await ConnectAsync(context.PipeName, timeout.Token);
+            await AssertStatusSucceedsAsync(next);
+        }
+
+        Assert.False(listener.IsCompleted);
+        Assert.Empty(logger.Errors);
+        timeout.Cancel();
+        await listener;
+
+        async Task AssertMalformedAsync(Stream client)
+        {
+            ServiceResponse response = Assert.IsType<ServiceResponse>(
+                await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token));
+            Assert.False(response.Success);
+            Assert.Equal("IPC request is malformed.", response.Error);
+        }
+
+        async Task AssertStatusSucceedsAsync(Stream client)
+        {
+            var request = new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid());
+            await IpcMessageCodec.WriteRequestAsync(client, request, timeout.Token);
+            ServiceResponse response = Assert.IsType<ServiceResponse>(
+                await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token));
+            Assert.True(response.Success);
+            Assert.Equal(request.RequestId, response.RequestId);
+        }
+    }
+
+    [Fact]
+    public async Task MalformedMemberName_EndsOnlyItsLightingStream()
+    {
+        TestServer context = CreateServer();
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        foreach (byte[] name in MalformedText)
+        {
+            (Stream serverConnection, Stream client) = await CreateDuplexPairAsync(timeout.Token);
+            await using (serverConnection)
+            await using (client)
+            {
+                Task serverTask = context.Server.ServeConnectionAsync(serverConnection, timeout.Token);
+                await IpcMessageCodec.WriteRequestAsync(client, new PulseReactiveKeyRequest(
+                    OpenBladeIpc.ProtocolVersion, Guid.NewGuid(), new ReactiveKeyPulse(19)), timeout.Token);
+                Assert.True(Assert.IsType<ServiceResponse>(
+                    await IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token)).Success);
+
+                await client.WriteAsync(Frame([.. "{\""u8, .. name, .. "\":0}"u8]), timeout.Token);
+                Task<ServiceServerFrame> refusal = IpcMessageCodec.ReadServerFrameAsync(client, timeout.Token);
+                // Report a server failure at once instead of waiting for a reply that never comes.
+                if (await Task.WhenAny(refusal, serverTask) == serverTask)
+                {
+                    await serverTask;
+                }
+                Assert.False(Assert.IsType<ServiceResponse>(await refusal).Success);
+                await serverTask;
+            }
+        }
+    }
+
+    // JSON text that cannot be decoded: an unpaired surrogate escape and invalid UTF-8.
+    private static readonly byte[][] MalformedText = [@"\ud800"u8.ToArray(), [0xFF]];
+
     [Theory]
     [InlineData("pluggedIn")]
     [InlineData("battery")]

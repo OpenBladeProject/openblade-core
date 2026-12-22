@@ -204,6 +204,118 @@ public sealed class WindowsBatteryReportIpcTests
         Assert.Equal(SessionBatteryOperationStatus.Succeeded, response.Status);
     }
 
+    [Fact]
+    public async Task PipeServer_RefusesMalformedTextAndKeepsServing()
+    {
+        SecurityIdentifier sid = WindowsIdentity.GetCurrent().User!;
+        var endpoint = new SessionAgentPipeEndpoint(
+            $"OpenBlade.Session.Battery.Tests.{Guid.NewGuid():N}");
+        Assert.True(SessionAgentPipeOwner.TryAcquire(
+            endpoint,
+            sid,
+            out SessionAgentPipeOwner? owner));
+        await using var owned = owner!;
+        int dispatches = 0;
+        await using var server = new SessionBatteryPipeServer(
+            owned,
+            new SessionBatteryRequestDispatcher(_ =>
+            {
+                dispatches++;
+                return Task.FromResult<WindowsBatteryReport?>(Report());
+            }));
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+        Task running = server.RunAsync(timeout.Token);
+        // An unpaired surrogate escape and invalid UTF-8, as a member name and as a value.
+        byte[][] malformed =
+        [
+            [.. "{\""u8, .. @"\ud800"u8, .. "\":0}"u8],
+            [.. "{\""u8, 0xFF, .. "\":0}"u8],
+            [.. "{\"version\":\""u8, .. @"\ud800"u8, .. "\"}"u8],
+            [.. "{\"version\":\""u8, 0xFF, .. "\"}"u8],
+        ];
+
+        for (int index = 0; index < malformed.Length; index++)
+        {
+            await using (NamedPipeClientStream client = await ConnectAsync())
+            {
+                await client.WriteAsync(Frame(malformed[index]).ToArray(), timeout.Token);
+                Assert.Equal(0, await client.ReadAsync(new byte[1], timeout.Token));
+            }
+
+            await using NamedPipeClientStream next = await ConnectAsync();
+            var request = new SessionBatteryRequest(SessionBatteryIpc.ProtocolVersion, Guid.NewGuid());
+            await SessionBatteryIpcCodec.WriteRequestAsync(next, request, timeout.Token);
+            SessionBatteryResponse response = await SessionBatteryIpcCodec.ReadResponseAsync(
+                next,
+                timeout.Token);
+            Assert.Equal(request.RequestId, response.RequestId);
+            Assert.Equal(SessionBatteryOperationStatus.Succeeded, response.Status);
+            Assert.Equal(index + 1, dispatches);
+        }
+
+        Assert.False(running.IsCompleted);
+        timeout.Cancel();
+        await running;
+
+        async Task<NamedPipeClientStream> ConnectAsync()
+        {
+            // Report a stopped server instead of waiting for the connection to time out.
+            if (running.IsCompleted)
+            {
+                await running;
+            }
+            var client = new NamedPipeClientStream(
+                ".", endpoint.PipeName, PipeDirection.InOut, PipeOptions.Asynchronous);
+            await client.ConnectAsync(timeout.Token);
+            return client;
+        }
+    }
+
+    [Fact]
+    public async Task Codec_RoundTripsTheLargestReport()
+    {
+        // 512 intervals need more than the 64 KiB that the other session pipes allow.
+        DateTimeOffset end = Utc(2026, 1, 2, 12);
+        DateTimeOffset start = end - TimeSpan.FromHours(24);
+        TimeSpan step = TimeSpan.FromTicks((end - start).Ticks / WindowsBatteryReport.MaximumIntervals);
+        WindowsBatteryReportInterval[] intervals =
+        [
+            .. Enumerable.Range(0, WindowsBatteryReport.MaximumIntervals).Select(index =>
+                new WindowsBatteryReportInterval(
+                    start + index * step,
+                    start + (index + 1) * step,
+                    WindowsBatteryPowerSource.Battery,
+                    WindowsBatteryActivity.ConnectedStandby,
+                    50000 - index,
+                    60000,
+                    index,
+                    80.125)),
+        ];
+        var response = new SessionBatteryResponse(
+            SessionBatteryIpc.ProtocolVersion,
+            Guid.NewGuid(),
+            SessionBatteryOperationStatus.Succeeded,
+            null,
+            new WindowsBatteryReport(
+                WindowsBatteryReportSource.WindowsPowerCfg,
+                end,
+                start,
+                end,
+                new WindowsBatteryStatus(60000, 50000, 83.333, 120),
+                intervals));
+        using var stream = new MemoryStream();
+
+        await SessionBatteryIpcCodec.WriteResponseAsync(stream, response);
+        Assert.InRange(stream.Length, 64 * 1024 + 1, SessionBatteryIpc.MaximumMessageBytes);
+        stream.Position = 0;
+        SessionBatteryResponse decoded = await SessionBatteryIpcCodec.ReadResponseAsync(stream);
+
+        Assert.Equal(stream.Length, stream.Position);
+        Assert.Equal(response.RequestId, decoded.RequestId);
+        Assert.Equal(response.Report!.Status, decoded.Report!.Status);
+        Assert.Equal(intervals, decoded.Report.Intervals);
+    }
+
     private static WindowsBatteryReport Report()
     {
         DateTimeOffset generated = Utc(2026, 1, 2, 12);
@@ -227,9 +339,10 @@ public sealed class WindowsBatteryReportIpcTests
             ]);
     }
 
-    private static MemoryStream Frame(string json)
+    private static MemoryStream Frame(string json) => Frame(Encoding.UTF8.GetBytes(json));
+
+    private static MemoryStream Frame(byte[] payload)
     {
-        byte[] payload = Encoding.UTF8.GetBytes(json);
         byte[] frame = new byte[sizeof(int) + payload.Length];
         BinaryPrimitives.WriteInt32LittleEndian(frame, payload.Length);
         payload.CopyTo(frame.AsSpan(sizeof(int)));

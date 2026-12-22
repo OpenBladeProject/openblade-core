@@ -13,6 +13,7 @@ All notable changes to OpenBlade are documented in this file. The project follow
 ### Fixed
 
 - Older Blade laptops that OpenBlade does not support yet are no longer shown as a Blade 15 Advanced (Mid 2019, RZ09-0301) when Windows calls them only "Blade". ([#1097](https://github.com/OpenBladeProject/openblade-core/pull/1097))
+- A malformed message from another program on your laptop can no longer stop OpenBlade's background service, or the background app that runs display automation, special keys and interactive lighting. OpenBlade now refuses the message and keeps working. This affects every supported laptop. ([#1101](https://github.com/OpenBladeProject/openblade-core/pull/1101))
 
 ## [0.88.1-nightly.125] - 2026-12-22
 
