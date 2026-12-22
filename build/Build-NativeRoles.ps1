@@ -13,6 +13,7 @@ if (-not [IO.Path]::IsPathRooted($Output)) { throw 'The output directory must be
 $repository = Split-Path -Parent $PSScriptRoot
 $outputPath = [IO.Path]::GetFullPath($Output).TrimEnd('\')
 if (Test-Path -LiteralPath $outputPath) { throw 'The output directory already exists.' }
+Assert-OpenBladePublicCheckout -Repository $repository
 
 $roles = Read-OpenBladeNativeRoleList -Path (Join-Path $PSScriptRoot 'NativeRoleFeatures.json')
 $revision = Get-OpenBladeCleanRevision -Repository $repository
@@ -65,18 +66,18 @@ try {
     $notice = New-OpenBladeNativeRoleNotice -Repository $repository -Revision $revision -Crates $noticeCrates `
         -CrateDirectory $crateDirectory -RustLibraryNotice (Get-OpenBladeRustLibraryNotice -Pin $pin)
     [IO.File]::WriteAllText((Join-Path $staged 'OpenBlade.NativeRoles.NOTICE.txt'), $notice, [Text.UTF8Encoding]::new($false))
-    & git -C $repository archive --format=zip "--prefix=openblade-core/" "--output=$(Join-Path $staged 'OpenBlade.NativeRoles.source.zip')" $revision
+    & git -C $repository archive --format=zip "--output=$(Join-Path $staged 'OpenBlade.NativeRoles.source.zip')" $revision
     if ($LASTEXITCODE -ne 0) { throw 'The source archive could not be written.' }
     New-OpenBladeCrateArchive -Directory $crateDirectory -Destination (Join-Path $staged 'OpenBlade.NativeRoles.crates.zip')
 
     $provenancePath = Join-Path $staged 'OpenBlade.NativeRoles.provenance.json'
     $provenance = [ordered]@{
-        schemaVersion = 1; sourceRevision = $revision; buildNonce = $nonce
+        schemaVersion = 1; sourceRevision = $revision; sourceDirectory = $repository; buildNonce = $nonce
         target = $script:OpenBladeNativeRoleTarget; profile = 'release'; panic = 'unwind'; staticCrt = $true
         compiler = $toolchain.Compiler; linkerVersion = $toolchain.LinkerVersion; linkerSha256 = $toolchain.LinkerSha256
         msvcVersion = $toolchain.MsvcVersion; windowsSdkVersion = $toolchain.WindowsSdkVersion
-        # The recipe's arguments, without this machine's absolute paths.
-        flags = @('-C target-feature=+crt-static', '-C link-arg=/Brepro', '--remap-path-prefix=<repository>=/openblade',
+        # The crate and target directories do not affect the images.
+        flags = @('-C target-feature=+crt-static', '-C link-arg=/Brepro', "--remap-path-prefix=$repository=/openblade",
             '--remap-path-prefix=<crates>=/crates', '--remap-path-prefix=<target>=/build')
         roles = $roleRecords; crates = $crateRecords
         files = @(Get-ChildItem -LiteralPath $staged -File | Where-Object { $_.Extension -ne '.exe' } | Sort-Object Name | ForEach-Object {

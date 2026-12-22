@@ -58,6 +58,17 @@ function Get-OpenBladeCleanRevision {
     return $revision
 }
 
+function Assert-OpenBladePublicCheckout {
+    param([Parameter(Mandatory)][string]$Repository)
+
+    # The host package uses crates outside its Cargo workspace, and Cargo makes
+    # their absolute path part of each crate's identity. Equal images therefore
+    # need the same checkout path, which the provenance has to name.
+    if (($Repository + '\').StartsWith($env:USERPROFILE.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
+        throw 'Build native roles from a checkout outside your user folder: the provenance names its path.'
+    }
+}
+
 function New-OpenBladeNativeBuildNonce {
     # Random for each package. A nonce derived from the source would give a
     # changed rebuild an artifact ID that the epoch store has already bound.
@@ -334,6 +345,7 @@ function Assert-OpenBladeNativeRolesReproduce {
     # Everything the second build uses comes from the record that ships.
     $provenance = Get-Content -LiteralPath $ProvenancePath -Raw | ConvertFrom-Json
     if ((Get-OpenBladeCleanRevision -Repository $Repository) -cne $provenance.sourceRevision) { throw 'The recorded revision is not checked out.' }
+    if ($Repository -cne $provenance.sourceDirectory) { throw 'The recorded checkout path differs.' }
     [void](Build-OpenBladeNativeRoleImages -Repository $Repository -Roles @($provenance.roles) `
         -Revision $provenance.sourceRevision -Nonce $provenance.buildNonce -CrateDirectory $CrateDirectory `
         -CrateConfiguration $CrateConfiguration -TargetDirectory $TargetDirectory -Destination $Destination)

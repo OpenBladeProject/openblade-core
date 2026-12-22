@@ -60,6 +60,13 @@ try {
     [IO.File]::WriteAllText((Join-Path $fixture 'tracked.txt'), 'three')
     Assert-Throws { Get-OpenBladeCleanRevision -Repository $fixture } '*every change*'
 
+    # The provenance names the checkout path, so it must not name a user.
+    Assert-OpenBladePublicCheckout -Repository 'C:\src\openblade-core'
+    Assert-OpenBladePublicCheckout -Repository ($env:USERPROFILE + '-shared\openblade-core')
+    foreach ($private in @($env:USERPROFILE, (Join-Path $env:USERPROFILE.ToUpperInvariant() 'source\openblade-core'))) {
+        Assert-Throws { Assert-OpenBladePublicCheckout -Repository $private } '*outside your user folder*'
+    }
+
     $first = New-OpenBladeNativeBuildNonce
     Assert-True ($first -cmatch '\A[0-9a-f]{64}\z' -and $first -cne (New-OpenBladeNativeBuildNonce)) 'Each package needs its own nonce.'
 
@@ -135,7 +142,7 @@ try {
     & git -C $fixture checkout --quiet -- .
     $provenancePath = Join-Path $testRoot 'provenance.json'
     [IO.File]::WriteAllText($provenancePath, (@{
-                sourceRevision = Get-OpenBladeCleanRevision -Repository $fixture; buildNonce = 'd' * 64
+                sourceRevision = Get-OpenBladeCleanRevision -Repository $fixture; sourceDirectory = $fixture; buildNonce = 'd' * 64
                 roles = @(@{ role = 'service'; binary = 'openblade-test'; features = @('a'); unsignedSha256 = '' })
             } | ConvertTo-Json -Depth 5))
     $rebuild = @{
@@ -152,6 +159,9 @@ try {
         $provenance.roles[0].unsignedSha256 = Get-OpenBladeLowerSha256 (Join-Path $testRoot 'openblade-test.exe')
         [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 5))
         Assert-OpenBladeNativeRolesReproduce @rebuild
+        $provenance.sourceDirectory = 'C:\elsewhere'
+        [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 5))
+        Assert-Throws { Assert-OpenBladeNativeRolesReproduce @rebuild } '*recorded checkout path differs*'
         $provenance.sourceRevision = 'e' * 40
         [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 5))
         Assert-Throws { Assert-OpenBladeNativeRolesReproduce @rebuild } '*recorded revision is not checked out*'

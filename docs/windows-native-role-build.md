@@ -9,8 +9,9 @@ identity inside each image and the readers that check it.
 ## Run it
 
 You need the pinned Rust toolchain, MSVC Build Tools with the Windows SDK, the
-.NET SDK and a clean checkout with every change committed. Fetch the locked
-crates once; the build itself stays offline:
+.NET SDK and a clean checkout with every change committed. Keep the checkout
+outside your user folder, because the provenance names its path. Fetch the
+locked crates once; the build itself stays offline:
 
 ```powershell
 cargo fetch --locked --manifest-path tools/openblade-windows-host/Cargo.toml
@@ -46,7 +47,7 @@ import lists do not admit. Once those imports are reviewed into both lists, add
 | File | Content |
 | --- | --- |
 | `openblade-windows-service-candidate.exe`, `openblade-windows-agent-candidate.exe` | The unsigned images |
-| `OpenBlade.NativeRoles.provenance.json` | Revision, nonce, toolchain, flags, features, capabilities, imports, crates and hashes |
+| `OpenBlade.NativeRoles.provenance.json` | Revision, checkout path, nonce, toolchain, flags, features, capabilities, imports, crates and hashes |
 | `OpenBlade.NativeRoles.NOTICE.txt` | Licences of the crates, the Rust standard library and OpenBlade |
 | `OpenBlade.NativeRoles.source.zip` | The repository at the exact revision |
 | `OpenBlade.NativeRoles.crates.zip` | The source of every locked crate |
@@ -71,13 +72,18 @@ checks an existing package needs the recorded one.
 
 ## Check a package from its archives
 
-Extract both archives and use the toolchain, MSVC and Windows SDK versions from
-the provenance file. Set `OPENBLADE_NATIVE_BUILD_NONCE` and
-`OPENBLADE_NATIVE_SOURCE` to the recorded nonce and revision. Point Cargo at the
-extracted crates with a `--config` file as `Export-OpenBladeLockedCrates` in
-`build/NativeRoles.ps1` writes it, and build each binary with the recorded
-features and flags, replacing the placeholders with your directories. Compare
-the result with `unsignedSha256`; a signed image differs by its signature.
+Extract the source archive into the recorded `sourceDirectory`, spelled the same
+way. The host package uses crates outside its Cargo workspace, and Cargo makes
+their absolute path part of each crate's identity, so another path gives
+different images. The crate archive can go anywhere.
+
+Use the toolchain, MSVC and Windows SDK versions from the provenance file. Set
+`OPENBLADE_NATIVE_BUILD_NONCE` and `OPENBLADE_NATIVE_SOURCE` to the recorded
+nonce and revision. Point Cargo at the extracted crates with a `--config` file as
+`Export-OpenBladeLockedCrates` in `build/NativeRoles.ps1` writes it, and build
+each binary with the recorded features and flags, replacing `<crates>` and
+`<target>` with your directories. Compare the result with `unsignedSha256`; a
+signed image differs by its signature.
 
 ## Add the fan guardian
 
