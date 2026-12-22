@@ -58,6 +58,9 @@ submitted, whether:
 - no other controller of the pad runs, and OpenBlade holds the machine-wide pad
   lease (`CoolingPadControllerLease`).
 
+One reading of the console user answers for 25 ms, so the checks of one tick and
+the write they admit share it. Every other answer is read at that moment.
+
 A write that may have reached the pad without confirmation pauses all pad
 writes until an explicit read succeeds. It is never sent again. A panic in an
 operation counts as such a write: control ends, nothing more is sent, the
@@ -70,6 +73,14 @@ status asks for a read, and the thread serves the next request.
 active interactive console session only. Any other caller gets managed's
 refusal. A build without the feature refuses the operations as before.
 
+A request has the 6 s of a laptop control request. If the pad's thread has not
+begun it by then, it never runs and the reply says that pad control is busy. If
+it has begun, it goes on, since stopping it could leave the pad uncertain: the
+reply says that it may still take effect and asks for a read. A read without an
+answer fails, and the published status is not handed out as its result. At most
+half of the Service's connections wait for the pad at once, so a pad that does
+not answer leaves the others to the laptop.
+
 A demand lease belongs to its client process. The Service keeps a handle to
 that process, so a lease ends when the process does, and a later process with
 the same ID does not inherit it.
@@ -81,20 +92,24 @@ The loop runs every 50 ms while Windows is awake, as
 
 1. ends control once for each suspend it has not seen, also one that a resume
    already followed;
-2. looks for a new console user every 500 ms. Another user gets the pad only
-   after control ended and the pad had its own configuration back;
+2. looks for a new console user. Another user gets the pad only after control
+   ended and the pad had its own configuration back;
 3. runs managed `MaintainAsync`, then `FollowProfileAsync` with the profile of
-   the user's status.
+   the user's status. The loop waits for them for at most 2 s, so a pad that
+   does not answer holds up neither the published status nor the next suspend.
 
 The user's status carries what the pad follows: the class and pad settings of
 the effective profile, the "If settings change outside OpenBlade" choice, whose
 upgrade notice must have been seen, and the lighting ownership choice. They are
 read from the user's store with the thermal policy, and never leave the
-Service.
+Service. A saved profile whose pad settings are not valid counts as one without
+pad settings: the laptop's requests are served, the pad uses the settings of its
+own page, and the diagnostic history, where the build has one, records it once.
 
 Temperatures come from the laptop's CPU and GPU workers, only for the sources
-the curve uses. The pad's thread waits for a reading for at most 2 s. Without
-one the pad keeps its last confirmed speed.
+the curve uses. The pad's thread waits for a reading for at most 2 s, and asks a
+busy worker again no sooner than after 1 s, which is how often the laptop's own
+fan curve asks. Without a reading the pad keeps its last confirmed speed.
 
 The keyboard mirror shows the frames OpenBlade wrote to the keyboard whole. It
 sends nothing to the keyboard and ends with the keyboard's renderer.
@@ -113,6 +128,15 @@ restoration runs after it on the same thread. The handback before another
 user's activation has the same budget, and that activation waits for the pad no
 longer than it.
 
+At Stop the restoration has a place of its own beside the queue. Operations that
+still wait there are answered as stopped and do not run. Stop waits for the
+thread last, after the laptop's cleanup, its reader and the status observer, and
+no longer than the restoration's budget. A thread still held in one native call
+fails no Stop, because it can write nothing after that call: control has ended,
+the restoration asks its admission directly before every set, and that admission
+refuses once Stop has revoked the origin. Its end closes the pad's handle, or the
+end of the process does.
+
 If the restoration is refused, fails or runs out of time, the ownership record
 stays. How much was written decides what comes next:
 
@@ -129,6 +153,13 @@ the pad connected and ends once when the pad leaves
 ([thermal mutations](windows-native-thermal-mutation.md)). It observes the pad
 itself and sends it nothing.
 
+The exit after the pad left is a request path exit
+(`Runtime::exit_owned_hyperboost_locked`), so a suspend or Stop that arrives
+between its two setters ends its admission. One setter was sent, the thermal
+history keeps the unsettled row, and it refuses every later thermal write until
+it is reconciled. No setter is replayed. The window is one exit, within about 4 s
+of the pad leaving. A Stop inside the exit at a suspend has the same gap.
+
 ## Deviations from the managed Service
 
 | Managed | Native |
@@ -141,14 +172,16 @@ itself and sends it nothing.
 | The Service holds the machine-wide pad lease from its first open until it ends | The lease is held while a session, or a request Windows has not finished, exists. Another OpenBlade process may take the pad between sessions, never during one |
 | Activates the pad's user on a request | Activates the console user from the loop, and on a pad request. The profile and the outside-change choice apply once the user's store has been read for the status, which the startup reconciliation or the first request does |
 | Hands the pad back after the laptop's cleanup | Hands it back beside that cleanup |
-| Stop cancels the operation in progress | Stop closes the admission of its next write and queues the restoration behind it |
+| Stop cancels the operation in progress | Stop closes the admission of its next write and runs the restoration after it. Operations that still wait are answered as stopped |
+| Disposal starts the pad's drain, waits for nothing and traces a failure | Stop waits for the pad's thread for what is left of the restoration's budget. A thread that does not end fails nothing and is not traced: the Service keeps no log past its end |
+| Refuses a whole profile document for one invalid pad entry | Only the entry is refused. Every writer still validates the whole document |
 | Accepts a state directory whose rights entry applies only to its children | Refuses it: such an entry gives no right to the directory itself |
 | Records pad queries in the firmware log | No firmware log. The pad's message names a failed command |
 | A failed interface is skipped in some scans | An unreadable interface makes the scan unknown |
-| An unbounded wait for the serial gate | A full queue refuses the operation |
+| An unbounded wait for the serial gate and the reply | A bounded wait, and a bounded number of requests that wait |
+| Asks a busy temperature reader again as soon as it is free | Asks again after 1 s, so the laptop's fan curve keeps its place |
 | A lease names a process ID and start time, checked by lookup | The Service holds the process handle |
 | Ticks in low power and refuses each write | No tick in low power |
-| Every power or session notice changes the admission epoch, so a write admitted before a lock or a battery percentage notice is refused | A write is refused when the power kind, the console user or the suspend state changed |
 
 Without a laptop the native reader admits, the requests work and the saved
 profile is not followed, because no user store is read there.
