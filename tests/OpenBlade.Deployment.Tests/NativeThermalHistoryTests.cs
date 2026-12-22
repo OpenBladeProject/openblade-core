@@ -582,6 +582,33 @@ public sealed class NativeThermalHistoryTests : IDisposable
         }
     }
 
+    // Fan records on battery and under the battery selectors: an owned row at 30 is a
+    // firmware obligation with its mode, and the settled chain retires.
+    [Fact]
+    public void BatteryFanRecordsReadClassifyAndRelease()
+    {
+        using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fan-history-v3-battery-source.json")));
+        foreach (var c in vector.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            using var files = ManagedMailboxCorrectionTests.Bootstrap();
+            var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
+            byte[] active = Owner(files, record, new string('7', 64));
+            var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+            string? mode = c.GetProperty("fan").GetProperty("intent").GetProperty("mode").GetInt32() switch { 1 => "Fixed", 2 => "ManualCurve", 3 => "Maximum", _ => null };
+            if (mode is not null)
+            {
+                Thermal(files, Bytes(c.GetProperty("owned").GetString()!));
+                var owned = WindowsNativeThermalHistory.Read(files, [original], original).Handback!;
+                Assert.Equal(("fan", 30, mode), (owned.OwnedFan!.Family, owned.OwnedFan.Progress, owned.OwnedFan.FanMode));
+                Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original]));
+            }
+            Thermal(files, Bytes(c.GetProperty("settled").GetString()!));
+            Assert.True(WindowsNativeThermalHistory.Read(files, [original], original).Handback!.IsEmpty);
+            _ = WindowsNativeThermalHistory.Read(files, [original]);
+            using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
+        }
+    }
+
     // The Rust host producer writes these exact bytes and the Rust domain reader
     // consumes the same vector: an owner recorded under Balanced, closed by 51
     // while firmware reports Automatic fans under Performance.
