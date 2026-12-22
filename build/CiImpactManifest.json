@@ -50,6 +50,11 @@
       "reason": "The Windows-only native fixture harness and emitters supply required fresh frame corpora, managed edge fixtures and protected own-SID history inputs."
     },
     {
+      "patterns": ["build/Test-NativeSetupLifecycle.ps1"],
+      "testProjects": ["tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj"],
+      "reason": "The script runs the Setup tests that compile only with the native package fixtures."
+    },
+    {
       "patterns": ["rust/crates/openblade-status-cli/fixtures/request.json", "rust/crates/openblade-status-cli/fixtures/response.json"],
       "testProjects": ["tests/OpenBlade.Contracts.Tests/OpenBlade.Contracts.Tests.csproj"],
       "reason": "Contracts tests compare the independent Rust CLI request and response fixtures with the real read-only IPC contract."
@@ -191,7 +196,7 @@
     },
     {
       "test": "tests/Build.Tests/AffectedCiRunner.Tests.ps1",
-      "patterns": ["build/Run-AffectedCi.ps1"]
+      "patterns": ["build/Run-AffectedCi.ps1", "build/Test-NativeSetupLifecycle.ps1"]
     },
     {
       "test": "tests/Build.Tests/BuildIdentity.Tests.ps1",
@@ -243,7 +248,7 @@
     },
     {
       "test": "tests/Build.Tests/CiBuildScope.Tests.ps1",
-      "patterns": ["build/CiBuildScope.ps1", "build/CiImpactManifest.json", ".github/workflows/ci.yml", ".github/workflows/build.yml", "tests/Build.Tests/LocalizationTranslatorWorkflow.Tests.ps1", "build/Test-NativeWindowsFixtures.ps1", "build/NativeWindowsFixtures.ps1", "build/native_windows_fixtures.py", "build/NativeWindowsFixtureManifest.json", "tests/Build.Tests/NativeWindowsFixtures.Tests.ps1", "build/test_native_windows_fixtures.py", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/mutation.rs", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/temporary_charge_release.rs", "tools/openblade-windows-host/src/windows/scm/installed/battery_mutation.rs", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge-fixtures.json", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge/*"]
+      "patterns": ["build/CiBuildScope.ps1", "build/CiImpactManifest.json", "build/Test-NativeSetupLifecycle.ps1", ".github/workflows/ci.yml", ".github/workflows/build.yml", "tests/Build.Tests/LocalizationTranslatorWorkflow.Tests.ps1", "build/Test-NativeWindowsFixtures.ps1", "build/NativeWindowsFixtures.ps1", "build/native_windows_fixtures.py", "build/NativeWindowsFixtureManifest.json", "tests/Build.Tests/NativeWindowsFixtures.Tests.ps1", "build/test_native_windows_fixtures.py", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/mutation.rs", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/temporary_charge_release.rs", "tools/openblade-windows-host/src/windows/scm/installed/battery_mutation.rs", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge-fixtures.json", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge/*"]
     },
     {
       "test": "tests/Build.Tests/CiLaneResults.Tests.ps1",
