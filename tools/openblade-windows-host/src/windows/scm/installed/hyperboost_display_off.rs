@@ -16,12 +16,13 @@
 //! - **Ownership.** Only an entry this process made is exited
 //!   (`admits_entry`). Managed does not own a session its journal names after
 //!   an ordinary start either (`ownsHyperBoost`).
-//! - **Destination.** The Balanced restore pair, managed's own first write
-//!   (`ownedHyperBoostBaseMode ?? Balanced`, 7066), then the saved intent.
-//!   Applying the saved intent needs the unlocked console user's own
-//!   admission, which the cleanup admission does not prove, so one owed
-//!   reconciliation applies it: the same tick's when the session is unlocked,
-//!   else the first after the unlock (`Runtime::lifecycle_owes`).
+//! - **Destination.** The Balanced restore pair, whatever mode HyperBoost was
+//!   entered from, then the saved intent. Managed first writes that mode
+//!   (`ownedHyperBoostBaseMode ?? Balanced`, 7101). Applying the saved intent
+//!   needs the unlocked console user's own admission, which the cleanup
+//!   admission does not prove, so one owed reconciliation applies it: the same
+//!   tick's when the session is unlocked, else the first after the unlock
+//!   (`Runtime::lifecycle_owes`). Until then the laptop stays in Balanced.
 //! - **One attempt.** The tick consumes the display edge as it reads it. A
 //!   refused or uncertain exit is not retried, as managed's is not: a refused
 //!   one leaves HyperBoost owned for the next boundary, and a possible

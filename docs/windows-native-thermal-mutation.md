@@ -977,10 +977,13 @@ Native differs from managed here in these ways:
     the Service was down, and nothing durable tells those apart. Managed's
     `ownsHyperBoost` is false after an ordinary start too. The battery, suspend
     and Stop exits keep the journal's ownership, as before.
-  - The destination is Balanced, managed's own first write, and one owed
-    reconciliation then applies the saved intent
-    (`Runtime::lifecycle_owes`). The Balanced step is needed: applying saved
-    intent takes the unlocked console user's own admission, which a cleanup
+  - The destination is always Balanced, and one owed reconciliation then
+    applies the saved intent (`Runtime::lifecycle_owes`). Managed first writes
+    the mode HyperBoost was entered from (`ownedHyperBoostBaseMode ??
+    Balanced`, ServiceControlRuntime.cs 7101), so the two agree only for a
+    session entered from Balanced. Native also enters from Silent, Performance
+    and Custom. The Balanced step is needed: applying saved intent
+    takes the unlocked console user's own admission, which a cleanup
     admission does not prove. With the session unlocked the reconciliation
     runs in the same origin tick. With it locked it runs once, at the first
     tick after the unlock, where managed applies the saved settings at once;
