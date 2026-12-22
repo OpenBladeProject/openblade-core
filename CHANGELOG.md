@@ -5,6 +5,10 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- The Display page now shows the GPU mode your laptop reports on Blade 14 (2022 and 2024), Blade 15 (2022), Blade 15 Advanced (Early 2020, RZ09-0330), Blade 16 (2024), Blade 17 (2022) and Blade 18 (2023, 2024 and 2025). Blade 18 (2025), and Blade 16 (2024) and Blade 18 (2023) with a mini-LED display, also show the panel resolution and refresh rate mode. OpenBlade can't change these settings. ([#1100](https://github.com/OpenBladeProject/openblade-core/pull/1100))
+
 ## [0.88.1-nightly.125] - 2026-12-22
 
 ### Added
