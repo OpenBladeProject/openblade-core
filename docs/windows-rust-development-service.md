@@ -1412,6 +1412,8 @@ Deviations from managed:
   the getter's frame exists, in the checkpoint every step shares and in the ID
   pool, which do not know which getter would follow. The entry then keeps its
   last observation, which may be a success, so read its `timestamp` too.
+  A limit that ends between the checkpoint and the submission is recorded, which
+  is what the failures before the SET in the vectors replay.
 - Native checks its admission again between a getter's SET and its GET, which
   managed does not. A refusal there is recorded as `Canceled` at
   `SetCompletion`, or as `Timeout` once the deadline has passed.
