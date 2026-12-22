@@ -3,8 +3,9 @@
 `openblade-domain::model` holds one contract row for each of the 25 admitted
 laptops: what each model's reviewed commands are, which values they take and
 what the replies mean. The native Service still writes hardware on exact
-RZ09-0581 (`1532:02E0`) only. No native code reads the rows yet; later stages
-add one consumer at a time.
+RZ09-0581 (`1532:02E0`) only. The [RZ09-0528 capabilities](#rz09-0528-capabilities-and-profile-rules)
+are built from its row, and no Service code calls them yet. Later stages add one
+consumer at a time.
 
 ## Layout
 
@@ -17,6 +18,7 @@ add one consumer at a time.
 | `power.rs` | Charge limit, temporary full charge and local dimming. |
 | `lighting.rs` | Keyboard transport, effects, frame geometry, logo storage and extra zones. |
 | `features.rs` | HyperBoost, processor and graphics tuning, THX and the laptop controls. |
+| `rz09_0528.rs` | What managed publishes for RZ09-0528, built from its row. Needs `profile-set`. |
 | `served.rs` | The models and areas the native Service has writers for. |
 
 - `find` needs the exact model number and the exact USB product ID. There is no
@@ -58,7 +60,7 @@ Stop facts need the `fan-stop` feature and are compared only with it.
 The tables leave out five recorded facts that only RZ09-0581 and RZ09-0528
 have: the playback-mute indicator, special-key access, lamp-array access,
 lighting refresh rates and the observed preset per power source. The test pins
-their values.
+their values. `rz09_0528.rs` holds those of RZ09-0528.
 
 ## Differences that matter to a writer
 
@@ -95,6 +97,46 @@ their values.
 - **RZ09-0528** reads the High CPU with Medium GPU pair and does not write it.
 - **HyperBoost SKU check** refuses a listed character only. A SKU that is missing
   or too short passes, as in Synapse.
+
+## RZ09-0528 capabilities and profile rules
+
+`Capabilities::rz09_0528()` gives profile validation what managed admits for
+exact RZ09-0528, as `Capabilities::rz09_0581()` does for RZ09-0581.
+`model::rz09_0528::capability_record()` is managed's complete
+`DeviceCapabilities` record for it, as the v93 status codec writes it. Both read
+the contract row, so no value is written down twice.
+
+They describe the model and enable nothing. The Service still builds its
+validator and its published record for RZ09-0581, and `served::NATIVE_SERVED` is
+unchanged. The record also names features native has no writer for, such as the
+CPU voltage offset. A stage that serves RZ09-0528 must first cut it down to what
+that stage runs.
+
+RZ09-0528 differs from RZ09-0581 in these ways:
+
+- Fixed fans and curves end at 5000 RPM. A saved Maximum still carries 5400,
+  managed's marker for Maximum on every model. Validation accepts the marker and
+  the stored bytes keep it. A plain Fixed 5400 is refused when it is selected. One
+  that was already saved survives an unrelated edit.
+- Custom refuses High CPU with Medium GPU.
+- An imported animation must target the RZ09-0528 key layout.
+- Host frames run at 30 Hz only, and there is no playback mute indicator.
+- The CPU power limit is observed, the CPU voltage offset is writable, and Windows
+  Dynamic Lighting is observed.
+- The THX stack is `rznb11`, and there is no microphone mute control.
+- Fan Stop has source evidence and no trial evidence.
+
+One record serves every GPU of the model. When the installed GPU's driver refuses
+clock offsets, managed publishes them as observed. The Service's published status
+already applies that rule to its record, so this one keeps the model's policy.
+
+`profile-capabilities-rz09-0528.json` in the same directory records both from the
+production factories and `WindowsVerifiedBladeDeviceProvider.ReadCapabilitiesAsync`.
+It holds the profile members, the record, this model's own cases, and each case of
+`profile-set-vectors-v28.json` that RZ09-0528 answers differently. To record a
+managed change, set `OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS` to that
+directory and run the `NativeRz090528ProfileVectors` test. This is recorded
+behavior. It claims no physical result for the native backend.
 
 ## The shared 07/0F byte
 

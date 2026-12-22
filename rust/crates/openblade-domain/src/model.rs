@@ -15,6 +15,8 @@ pub mod fans;
 pub mod features;
 pub mod lighting;
 pub mod power;
+#[cfg(feature = "profile-set")]
+pub mod rz09_0528;
 pub mod served;
 pub mod thermal;
 pub mod wire;

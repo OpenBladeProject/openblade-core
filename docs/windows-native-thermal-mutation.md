@@ -2138,7 +2138,9 @@ Managed is the reference, and five shared vector files under
 `ServiceControlRuntimeTests.NativeProfile*` record every expectation from the
 IPC codec, the production validator, `UpdateProfilesAsync` and
 `BatteryConfigurationStore.LoadAsync`, and verify the same files the Rust
-tests read. To regenerate after a managed change, set
+tests read. RZ09-0528 has its own `profile-capabilities-rz09-0528.json`; see
+[Native exact-model contracts](windows-native-model-contracts.md#rz09-0528-capabilities-and-profile-rules).
+To regenerate after a managed change, set
 `OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS` to that data directory and run
 those tests.
 
