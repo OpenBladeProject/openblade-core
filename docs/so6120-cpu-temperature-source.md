@@ -47,6 +47,23 @@ the installer, refuses uncertain retries, and propagates restart-required
 status. Runtime requires the trusted driver to be running and the actual signed
 module/API operation to succeed. OpenBlade uninstall preserves shared PawnIO.
 
+PawnIO setups before 2.1.0 used another layout: an auto-start kernel service
+bound to `C:\Program Files\PawnIO\PawnIO.sys`
+([issue #1089](https://github.com/OpenBladeProject/openblade-core/issues/1089)).
+Upstream's 2.0.0 driver creates its own device, without a `Root\PawnIO` device or
+DriverStore package. The issue's log stops before either would be checked.
+That exact layout is also reused. It has no package catalog, so setup and the
+helper require a Microsoft hardware-compatibility signature embedded in the
+driver, as its primary or a nested signature, and refuse a live PnP device
+beside it. The [2.0.0 interface](https://github.com/namazso/PawnIO/blob/2.0.0/PawnIO/ioctl.h)
+has the same device path and load/execute IOCTLs, and LibreHardwareMonitor at the
+pinned revision accepts PawnIO 2.0.0 or later. Setup does not run the bundled
+installer over it, because the
+[2.2.0 release notes](https://github.com/namazso/PawnIO.Setup/releases/tag/2.2.0)
+describe upgrading without an uninstall only from 2.1.0. The signature check was
+exercised on the dual-signed 2.2.0 driver; a 2.0.x installation has not yet been
+tested.
+
 Offline tests cover sensor selection, missing/failed samples, worker lifetime,
 protocol matching and installer outcomes. On 2026-11-07, source `e94a93b2` was
 installed through the enrolled LocalDev broker on RZ09-0581. All 372 installed
