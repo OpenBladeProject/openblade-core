@@ -108,6 +108,20 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // takes that lock. The Service's admission open never changes a DACL.
     internal static WindowsNativeEpochFiles OpenProductForSetup() => OpenProduct(OpenProtectedProduct(), protectLegacyWriterLock: true);
 
+    // The signed-in user's open of the product store. It repairs nothing, takes
+    // no lock and never opens the private owner store.
+    internal static WindowsNativeEpochFiles OpenProductForReading()
+    {
+        var files = OpenProtectedProduct();
+        try
+        {
+            using var lease = files.RetainDirectory(files.Root);
+            files.RequirePublicRoot(lease, "Native public root DACL differs.");
+            return files;
+        }
+        catch { files.Dispose(); throw; }
+    }
+
     private static WindowsNativeEpochFiles OpenProtectedProduct() => OpenProtected(ProductRoot, ProductStaging);
 
     // Opens the store whose root files pins, and owns files: it is returned,
