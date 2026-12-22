@@ -667,3 +667,105 @@ fn an_epoch_keeps_its_guardian_from_its_origin_on() {
     assert!(!three.same_origin(&without) && !without.same_origin(&three));
     assert_eq!((without.service, without.agent), (two.service, two.agent));
 }
+
+/// What the custody gives the Service's Fan Stop client.
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+mod client_image {
+    use super::*;
+    use std::os::windows::fs::OpenOptionsExt;
+
+    const FILE: &str = "OpenBlade.FanStop.Guardian.exe";
+
+    /// An epoch's app folder with the images of `set`, each held as
+    /// `open_file` holds it.
+    struct App {
+        folder: PathBuf,
+        files: Vec<File>,
+    }
+    impl App {
+        fn new(name: &str, recipe: &Recipe, set: &Set) -> Self {
+            let folder = std::env::temp_dir().join(format!(
+                "openblade-native-guardian-image-{name}-{}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&folder).unwrap();
+            let files = recipe
+                .images
+                .iter()
+                .zip(&set.images)
+                .map(|(image, bytes)| {
+                    let path = folder.join(image.file);
+                    std::fs::write(&path, bytes).unwrap();
+                    std::fs::OpenOptions::new()
+                        .access_mode(FILE_GENERIC_READ)
+                        .share_mode(FILE_SHARE_READ)
+                        .open(path)
+                        .unwrap()
+                })
+                .collect();
+            Self { folder, files }
+        }
+        fn writable(&self, file: &str) -> bool {
+            std::fs::OpenOptions::new()
+                .append(true)
+                .open(self.folder.join(file))
+                .is_ok()
+        }
+    }
+    impl Drop for App {
+        fn drop(&mut self) {
+            self.files.clear();
+            let _ = std::fs::remove_dir_all(&self.folder);
+        }
+    }
+
+    #[test]
+    fn a_three_role_package_gives_the_guardian_it_holds_and_records() {
+        let recipe = Recipe::with_guardian(true);
+        let set = set(recipe);
+        assert!(role_images_agree(
+            &set.package,
+            &set.epoch,
+            &set.images,
+            &set.inventory
+        ));
+        let digests = role_digests(&set.inventory, recipe, &vector_release()).unwrap();
+        let mut app = App::new("three", recipe, &set);
+        let image = guardian_image::held(recipe, &app.folder, &digests, &app.files)
+            .unwrap()
+            .unwrap();
+        assert_eq!(image.path(), app.folder.join(FILE));
+        assert_eq!(image.digest()[..], Sha256::digest(&set.images[2])[..]);
+        // It holds that file by itself, and no other.
+        app.files.clear();
+        assert!(!app.writable(FILE));
+        assert!(app.writable(recipe.images[0].file) && app.writable(recipe.images[1].file));
+        drop(image);
+        assert!(app.writable(FILE));
+    }
+
+    #[test]
+    fn a_package_without_a_guardian_gives_none_whatever_lies_in_its_folder() {
+        let recipe = Recipe::with_guardian(false);
+        let set = set(recipe);
+        let digests = role_digests(&set.inventory, recipe, &vector_release()).unwrap();
+        let app = App::new("two", recipe, &set);
+        std::fs::write(app.folder.join(FILE), b"stray").unwrap();
+        let image = guardian_image::held(recipe, &app.folder, &digests, &app.files).unwrap();
+        assert!(image.is_none());
+    }
+
+    #[test]
+    fn a_guardian_without_its_digest_or_its_held_file_is_refused() {
+        let recipe = Recipe::with_guardian(true);
+        let set = set(recipe);
+        let digests = role_digests(&set.inventory, recipe, &vector_release()).unwrap();
+        let app = App::new("short", recipe, &set);
+        for (digests, files) in [
+            (&digests[..2], &app.files[..]),
+            (&digests[..], &app.files[..2]),
+        ] {
+            assert!(guardian_image::held(recipe, &app.folder, digests, files).is_err());
+        }
+    }
+}

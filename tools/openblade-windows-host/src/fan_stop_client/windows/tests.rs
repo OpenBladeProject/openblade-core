@@ -4,7 +4,9 @@
 //! released.
 
 use super::client::{Channel, Client, Installation, Owner, OwnerFacts, Proxy, System, Timing};
-use super::{failure, run};
+use super::image::tests::{Epoch, pin};
+use super::image::{GuardianImage, PinnedImage};
+use super::{failure, installed, run};
 use crate::fan_stop_client::{
     Admission, Availability, FanStopSettings, GuardianClient, OperationId, Phase, Snapshot,
     StartupDisposition, Submission, UnavailableReason, idle,
@@ -16,8 +18,9 @@ use openblade_domain::fan_stop::guardian::{
 };
 use openblade_domain::fan_stop::reservation::{self, Files, Inspect, OWNER_RESULT, PENDING};
 use std::collections::{BTreeMap, VecDeque};
+use std::fs::File;
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -27,8 +30,11 @@ const SERVICE_PID: u32 = 4242;
 const SERVICE_START: i64 = 638_700_000_000_000_000;
 const OWNER_PID: u32 = 5150;
 const OWNER_START: i64 = 638_700_000_123_456_789;
-const DIRECTORY: &str = r"C:\Program Files\OpenBlade";
-const IMAGE: &str = r"C:\Program Files\OpenBlade\OpenBlade.FanStop.Guardian.exe";
+const IMAGE: &str = r"C:\ProgramData\OpenBlade.NativeEpochs\11111111111111111111111111111111\app\OpenBlade.FanStop.Guardian.exe";
+/// The guardian of the epoch before this Service's.
+const EARLIER_IMAGE: &str = r"C:\ProgramData\OpenBlade.NativeEpochs\00000000000000000000000000000001\app\OpenBlade.FanStop.Guardian.exe";
+/// The managed app's guardian.
+const MANAGED_IMAGE: &str = r"C:\Program Files\OpenBlade\OpenBlade.FanStop.Guardian.exe";
 const STORE: &str = r"C:\ProgramData\OpenBlade\FanStopGuardian";
 const PATIENCE: Duration = Duration::from_secs(10);
 
@@ -54,7 +60,8 @@ enum Event {
     Accept(Duration),
     ProxyRead(Duration),
     ClientPid,
-    VerifyImage,
+    PinImage,
+    ReleaseImage,
     OpenOwner(u32),
     WaitExit,
     ReadOwnerResult,
@@ -429,7 +436,10 @@ struct Script {
     identity: Vec<u8>,
     proxy_error: Option<io::ErrorKind>,
     client_pid: u32,
-    verify_image: Option<io::ErrorKind>,
+    /// The image check (0: the start's, 1: the owner's) that fails.
+    image_fails: Option<(usize, io::ErrorKind)>,
+    /// The image check waits on this gate.
+    image_gate: Option<Arc<Gate>>,
     facts: OwnerFacts,
     exit_code: u32,
 }
@@ -453,7 +463,8 @@ impl Default for Script {
             .unwrap(),
             proxy_error: None,
             client_pid: OWNER_PID,
-            verify_image: None,
+            image_fails: None,
+            image_gate: None,
             facts: OwnerFacts {
                 start_utc_ticks: OWNER_START,
                 image: PathBuf::from(IMAGE),
@@ -465,11 +476,27 @@ impl Default for Script {
 }
 
 struct Fake {
+    /// The only image a launch may name.
+    image: PathBuf,
     store: Memory,
     script: Arc<Script>,
     pipe: Arc<Pipe>,
     log: Log,
     spawns: AtomicUsize,
+    pins: AtomicUsize,
+}
+
+/// The client's pinned image: a real file's, or a path no test opens.
+struct FakeImage {
+    path: PathBuf,
+    _pinned: Option<PinnedImage>,
+    log: Log,
+}
+
+impl Drop for FakeImage {
+    fn drop(&mut self) {
+        self.log.push(Event::ReleaseImage);
+    }
 }
 
 impl System for Fake {
@@ -477,17 +504,28 @@ impl System for Fake {
     type Channel = FakeChannel;
     type Proxy = FakeProxy;
     type Owner = FakeOwner;
+    type Image = FakeImage;
 
     fn store(&self) -> &Memory {
         &self.store
     }
 
-    fn verify_image(&self, image: &Path) -> io::Result<()> {
-        assert_eq!(image, Path::new(IMAGE));
-        self.log.push(Event::VerifyImage);
-        self.script
-            .verify_image
-            .map_or(Ok(()), |kind| Err(kind.into()))
+    fn pin_image(&self, image: &GuardianImage) -> io::Result<FakeImage> {
+        self.log.push(Event::PinImage);
+        if let Some(gate) = &self.script.image_gate {
+            gate.pass();
+        }
+        let call = self.pins.fetch_add(1, Ordering::SeqCst);
+        if let Some((_, kind)) = self.script.image_fails.filter(|(fails, _)| *fails == call) {
+            return Err(kind.into());
+        }
+        let path = image.path().to_path_buf();
+        let real = path.as_os_str() != IMAGE;
+        Ok(FakeImage {
+            _pinned: real.then(|| pin(image)).transpose()?,
+            path,
+            log: self.log.clone(),
+        })
     }
 
     fn create_channel(&self, name: &str) -> io::Result<FakeChannel> {
@@ -502,8 +540,9 @@ impl System for Fake {
         })
     }
 
-    fn launch(&self, image: &Path, directory: &Path, run: &Run) -> io::Result<FakeProxy> {
-        assert_eq!((image, directory), (Path::new(IMAGE), Path::new(DIRECTORY)));
+    fn launch(&self, image: &FakeImage, run: &Run) -> io::Result<FakeProxy> {
+        // The owner's default image is the one this client was given.
+        assert_eq!(image.path, self.image);
         self.log.push(Event::Launch(launch::proxy_arguments(run)));
         if let Some(gate) = &self.script.launch_gate {
             gate.pass();
@@ -570,6 +609,21 @@ struct Test {
 }
 
 fn client_with(script: Script, startup: StartupDisposition, memory: Memory) -> Test {
+    let unopened = File::open("NUL").unwrap();
+    client_of(
+        GuardianImage::new(IMAGE.into(), [0; 32], unopened),
+        script,
+        startup,
+        memory,
+    )
+}
+
+fn client_of(
+    image: GuardianImage,
+    script: Script,
+    startup: StartupDisposition,
+    memory: Memory,
+) -> Test {
     let log = Log::default();
     let pipe = Arc::new(Pipe::default());
     let firmware = Arc::new(Mutex::new(Availability::AVAILABLE));
@@ -577,6 +631,7 @@ fn client_with(script: Script, startup: StartupDisposition, memory: Memory) -> T
     let continuation = Arc::new(Mutex::new(Continue::Admit(admitted(1))));
     let client = Client::new(
         Fake {
+            image: image.path().to_path_buf(),
             store: Memory {
                 log: log.clone(),
                 ..memory
@@ -585,12 +640,12 @@ fn client_with(script: Script, startup: StartupDisposition, memory: Memory) -> T
             pipe: pipe.clone(),
             log: log.clone(),
             spawns: AtomicUsize::new(0),
+            pins: AtomicUsize::new(0),
         },
         Installation {
             service_pid: SERVICE_PID,
             service_start_utc_ticks: SERVICE_START,
-            image: PathBuf::from(IMAGE),
-            directory: PathBuf::from(DIRECTORY),
+            image,
             store: STORE.into(),
         },
         Timing {
@@ -644,6 +699,29 @@ impl Test {
 
     fn pending(&self) -> bool {
         self.store().names().iter().any(|name| name == PENDING)
+    }
+
+    /// The run failed before it checked who its owner is.
+    fn never_retained(&self) {
+        let pins = self.log.count(|event| *event == Event::PinImage);
+        assert_eq!(pins, 1, "only the start's check");
+        let opened = self.log.count(|event| matches!(event, Event::OpenOwner(_)));
+        assert_eq!(opened, 0);
+    }
+
+    /// Nothing was written, reserved or started.
+    fn nothing_began(&self) {
+        assert!(self.store().names().is_empty());
+        for event in self.log.events() {
+            assert!(
+                matches!(
+                    event,
+                    Event::Firmware | Event::PinImage | Event::ReleaseImage
+                ),
+                "{event:?}"
+            );
+        }
+        assert_eq!(self.snapshot(), idle());
     }
 
     fn receipt(&self, suffix: &str) -> bool {
@@ -855,6 +933,175 @@ fn a_start_reserves_before_it_creates_the_pipe_or_launches_the_proxy() {
         (SERVICE_PID.cast_signed(), SERVICE_START)
     );
     assert_eq!(reserved.settings, FanStopSettings::default());
+}
+
+// The held guardian image.
+
+#[test]
+fn a_service_without_a_packaged_guardian_says_so_and_starts_nothing() {
+    for startup in [StartupDisposition::Clear, StartupDisposition::Unresolved] {
+        let client = installed(
+            None,
+            startup,
+            || -> Availability { panic!("the firmware is not read") },
+            || -> Option<Admission> { panic!("no pump runs") },
+        );
+        assert_eq!(
+            client.availability(),
+            Availability {
+                reason: UnavailableReason::GuardianUnavailable,
+                message: Some(
+                    "Fan Stop is unavailable: the installed version does not include its safety guardian."
+                        .into()
+                ),
+            }
+        );
+        assert_eq!(client.startup_disposition(), startup);
+        assert_eq!(
+            client.start(op(), FanStopSettings::default()),
+            Submission::NotSubmitted
+        );
+        assert_eq!(client.snapshot(), idle());
+    }
+}
+
+/// The image is checked before the reservation and stays pinned until the
+/// proxy exists.
+#[test]
+fn a_start_pins_the_image_from_before_the_reservation_until_the_proxy_exists() {
+    let gate = Arc::new(Gate::default());
+    let test = client(Script {
+        launch_gate: Some(gate.clone()),
+        ..Script::default()
+    });
+    thread::scope(|scope| {
+        let started = scope.spawn(|| test.start());
+        let release = Release(&gate);
+        gate.wait_entered();
+        assert!(test.log.position(&Event::PinImage) < test.log.position(&Event::Reserve));
+        assert!(
+            !test.log.has(&Event::ReleaseImage),
+            "the launch has the pin"
+        );
+        drop(release);
+        assert_eq!(started.join().unwrap(), Submission::Submitted);
+    });
+    assert!(test.log.has(&Event::ReleaseImage));
+}
+
+#[test]
+fn an_image_that_fails_its_check_starts_nothing_and_can_be_tried_again() {
+    let test = client(Script {
+        image_fails: Some((0, io::ErrorKind::PermissionDenied)),
+        ..Script::default()
+    });
+    assert_eq!(test.start(), Submission::NotSubmitted);
+    test.nothing_began();
+    // The refused start left no claim.
+    assert_eq!(test.start(), Submission::Submitted);
+}
+
+/// The whole path over a real file: the client launches the image the custody
+/// held, and keeps it from changing after the custody has let go, until its
+/// last run has ended.
+#[test]
+fn the_held_image_is_launched_and_stays_held_until_the_last_run_ends() {
+    let epoch = Epoch::new();
+    let test = client_of(
+        epoch.held(),
+        Script {
+            facts: OwnerFacts {
+                image: epoch.image(),
+                ..Script::default().facts
+            },
+            ..Script::default()
+        },
+        StartupDisposition::Clear,
+        Memory::default(),
+    );
+    assert!(epoch.locked(), "the client alone holds the image");
+    assert_eq!(test.start(), Submission::Submitted);
+    eventually("the pump's first beat", || !test.log.writes().is_empty());
+    assert!(epoch.locked(), "a run is active");
+    // A run thread shares this state, so the image outlasts the client itself.
+    let running = test.client.inner().clone();
+    drop(test);
+    assert!(epoch.locked());
+    drop(running);
+    eventually("the released image", || !epoch.locked());
+}
+
+#[test]
+fn an_image_that_is_not_the_held_one_starts_nothing() {
+    type Case = (&'static str, fn(&Epoch) -> GuardianImage);
+    let cases: [Case; 4] = [
+        ("wrong digest", Epoch::held_with_another_digest),
+        ("replaced file", Epoch::held_then_replaced),
+        ("missing file", Epoch::held_then_removed),
+        ("moved epoch", Epoch::held_in_a_moved_epoch),
+    ];
+    for (case, image) in cases {
+        let epoch = Epoch::new();
+        let image = image(&epoch);
+        let test = client_of(
+            image,
+            Script::default(),
+            StartupDisposition::Clear,
+            Memory::default(),
+        );
+        assert_eq!(test.start(), Submission::NotSubmitted, "{case}");
+        test.nothing_began();
+    }
+}
+
+/// The guardian of an earlier epoch still runs: its reservation fences this
+/// Service whether it was read at start or appeared since. Nothing starts a
+/// second owner, and nothing touches the first or its reservation.
+#[test]
+fn an_earlier_epochs_unresolved_guardian_is_never_joined_by_a_second() {
+    let reserved = || {
+        let memory = Memory::default();
+        lock(&memory.files).insert(PENDING.into(), b"an earlier epoch's".to_vec());
+        memory
+    };
+    for startup in [StartupDisposition::Unresolved, StartupDisposition::Clear] {
+        let test = client_with(Script::default(), startup, reserved());
+        assert_eq!(test.start(), Submission::NotSubmitted, "{startup:?}");
+        assert_eq!(test.store().names(), [PENDING]);
+        assert_eq!(
+            lock(&test.store().files)[PENDING],
+            b"an earlier epoch's".to_vec()
+        );
+        assert_eq!(
+            test.log.count(|event| matches!(
+                event,
+                Event::CreateChannel(_) | Event::Launch(_) | Event::OpenOwner(_)
+            )),
+            0
+        );
+        assert_eq!(test.snapshot(), idle());
+    }
+}
+
+/// An owner of an earlier epoch on this run's pipe is refused, and the run's
+/// reservation then keeps every later start out.
+#[test]
+fn an_earlier_epochs_owner_on_the_pipe_fences_later_starts() {
+    let test = client(Script {
+        facts: OwnerFacts {
+            image: PathBuf::from(EARLIER_IMAGE),
+            ..Script::default().facts
+        },
+        ..Script::default()
+    });
+    assert_eq!(test.start(), Submission::Submitted);
+    test.failed("UnauthorizedAccessException", &status::starting(op(), 1));
+    assert_eq!(
+        test.client.start(other(), FanStopSettings::default()),
+        Submission::NotSubmitted
+    );
+    assert_eq!(test.log.count(|event| matches!(event, Event::Launch(_))), 1);
+    assert!(test.pending());
 }
 
 #[test]
@@ -1093,7 +1340,7 @@ fn an_identity_that_is_late_missing_or_malformed_fails_the_run() {
         let test = client(script);
         assert_eq!(test.start(), Submission::Submitted);
         test.failed(exception, &status::starting(op(), 1));
-        assert!(!test.log.has(&Event::VerifyImage), "{exception}");
+        test.never_retained();
         assert!(test.log.writes().is_empty(), "{exception}");
         assert!(test.log.has(&Event::ProxyReleased), "{exception}");
     }
@@ -1111,7 +1358,7 @@ fn a_pipe_client_that_is_not_the_reported_owner_is_refused() {
         test.log.count(|event| matches!(event, Event::OpenOwner(_))),
         0
     );
-    assert!(!test.log.has(&Event::VerifyImage));
+    test.never_retained();
 }
 
 // The owner's retention.
@@ -1124,8 +1371,14 @@ fn only_the_original_installed_owner_in_session_zero_is_retained() {
             session: 1,
             ..good.clone()
         },
+        // A guardian another epoch or the managed app left running is
+        // another image, whatever its bytes are.
         OwnerFacts {
-            image: PathBuf::from(r"C:\Temp\OpenBlade.FanStop.Guardian.exe"),
+            image: PathBuf::from(EARLIER_IMAGE),
+            ..good.clone()
+        },
+        OwnerFacts {
+            image: PathBuf::from(MANAGED_IMAGE),
             ..good.clone()
         },
         OwnerFacts {
@@ -1164,7 +1417,7 @@ fn the_owner_image_is_compared_ignoring_ascii_case() {
 #[test]
 fn an_unprotected_guardian_image_is_refused_before_the_owner_is_opened() {
     let test = client(Script {
-        verify_image: Some(io::ErrorKind::PermissionDenied),
+        image_fails: Some((1, io::ErrorKind::PermissionDenied)),
         ..Script::default()
     });
     assert_eq!(test.start(), Submission::Submitted);
@@ -1598,10 +1851,13 @@ fn a_panic_in_the_run_fails_it_and_releases_the_client() {
 /// the claim keeps both for the pump.
 #[test]
 fn auto_or_a_close_during_the_start_reaches_its_pump() {
-    for close in [false, true] {
+    for (close, checking) in [(false, false), (true, false), (false, true), (true, true)] {
+        // While the image is checked, or while the proxy is launched.
         let gate = Arc::new(Gate::default());
+        let held = |waits: bool| waits.then(|| gate.clone());
         let test = client(Script {
-            launch_gate: Some(gate.clone()),
+            image_gate: held(checking),
+            launch_gate: held(!checking),
             ..Script::default()
         });
         thread::scope(|scope| {

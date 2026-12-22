@@ -217,16 +217,22 @@ fn serve<S: System>(
 /// Managed `RetainPeer(identity.Pid, executable, identity.StartUtcTicks)`:
 /// the protected image, then the original process object, alive, in session
 /// zero, running that image and started when the proxy reported.
+///
+/// The custody has held the image at its path since before the proxy was
+/// launched, and the pin proves that the path still names it, so a process
+/// started from that path since then runs exactly that file. A guardian of
+/// another epoch or of the managed app runs from another path and is refused:
+/// this client then only releases its handle and keeps the reservation.
 fn retain<S: System>(inner: &Inner<S>, identity: OwnerIdentity, pid: u32) -> io::Result<S::Owner> {
     let image = &inner.installation.image;
-    inner.system.verify_image(image)?;
+    let _pinned = inner.system.pin_image(image)?;
     let owner = inner.system.open_owner(pid)?;
     let facts = owner.facts()?;
     if facts.session != 0
         || !facts
             .image
             .as_os_str()
-            .eq_ignore_ascii_case(image.as_os_str())
+            .eq_ignore_ascii_case(image.path().as_os_str())
         || facts.start_utc_ticks != identity.start_utc_ticks
     {
         return Err(named(
