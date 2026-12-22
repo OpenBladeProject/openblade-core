@@ -140,6 +140,16 @@ impl Candidates {
         })
     }
 
+    /// Whether a fresh scan still finds the same host and interfaces: a removed,
+    /// replaced or added collection refuses.
+    fn unchanged(&self, source: &impl DiscoverySource, cancelled: &AtomicBool) -> io::Result<()> {
+        match Self::fresh(source, cancelled) {
+            Ok(fresh) if self.same(&fresh) => Ok(()),
+            Err(Refusal::Canceled) => Err(io::ErrorKind::Interrupted.into()),
+            _ => Err(blocked("HID candidates changed")),
+        }
+    }
+
     /// The same interfaces, in any order. A hint names its product, so another
     /// model's never match. Paths are unique within a scan.
     fn same(&self, other: &Self) -> bool {
@@ -172,18 +182,13 @@ impl<S: ProbeSource> Port for Probe<'_, S> {
         self.port.transactions()
     }
 
-    /// The handle still shows its pinned descriptor, and a fresh scan finds
-    /// the same host and candidates: a removed, replaced or added collection
-    /// refuses.
+    /// The handle still shows its pinned descriptor, and the candidates are
+    /// unchanged.
     fn verify(&mut self, limit: Limit<'_>) -> io::Result<()> {
         if Some(self.source.describe(&self.port)?) != self.descriptor {
             return Err(blocked("opened HID candidate metadata changed"));
         }
-        match Candidates::fresh(self.source, limit.cancelled) {
-            Ok(fresh) if self.candidates.same(&fresh) => Ok(()),
-            Err(Refusal::Canceled) => Err(io::ErrorKind::Interrupted.into()),
-            _ => Err(blocked("HID candidates changed")),
-        }
+        self.candidates.unchanged(self.source, limit.cancelled)
     }
 
     fn submit(&mut self, transfer: Transfer, limit: Limit<'_>) -> io::Result<()> {
@@ -356,11 +361,16 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
     }
     // The caller's own end is not a candidate's silence.
     limit.check()?;
-    if several {
-        return Err(Refusal::SeveralAnswers.into());
-    }
-    let Some(reader) = chosen else {
-        return Err(Refusal::NoAnswer.into());
+    let Some(reader) = chosen.as_mut().filter(|_| !several) else {
+        // Nor is it one when a change ended the last candidate's exchange.
+        verify_admission(authorize, admission)?;
+        candidates.unchanged(source, limit.cancelled)?;
+        return Err(if several {
+            Refusal::SeveralAnswers
+        } else {
+            Refusal::NoAnswer
+        }
+        .into());
     };
     // The other candidates' probes took time since this one's last check.
     let mut attempt = Attempt {

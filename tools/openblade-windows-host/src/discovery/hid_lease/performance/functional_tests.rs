@@ -967,6 +967,37 @@ async fn a_lost_admission_ends_discovery_and_sends_nothing_more() {
     assert_eq!(laptop.log(), ["c0 open", "c0 release"]);
 }
 
+/// The last candidate's silence is no verdict when a change came with it: no
+/// later candidate's check would notice.
+#[tokio::test(start_paused = true)]
+async fn a_change_during_the_last_failed_exchange_refuses_as_changed() {
+    let contract = row("RZ09-0508");
+    let changes: [fn(&Laptop); 4] = [
+        |laptop| laptop.admitted.set(false),
+        |laptop| laptop.listed.borrow_mut().clear(),
+        |laptop| {
+            laptop.product.replace("Blade 16 - RZ09-0581".into());
+        },
+        |laptop| laptop.scan.set(ScanState::Incomplete),
+    ];
+    for change in changes {
+        for (answers, at) in [
+            (&[Answer::Silence][..], "c0 G 0D/82 01010000 > lost"),
+            (&[Answer::Status(REJECTED)], "c0 G 0D/82 01010000 > !05"),
+            // One or two answers before it.
+            (&[COHERENT, Answer::Silence], "c1 G 0D/82 01010000 > lost"),
+            (
+                &[COHERENT, COHERENT, Answer::Silence],
+                "c2 G 0D/82 01010000 > lost",
+            ),
+        ] {
+            let laptop = Rc::new(Laptop::new(contract, answers).when(at, change));
+            assert_eq!(laptop.outcome().await, Err(Refusal::Changed), "{at}");
+            assert_closed(&laptop.log());
+        }
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn cancellation_closes_every_candidate() {
     let cancel = |laptop: &Laptop| laptop.cancelled.store(true, Ordering::Relaxed);

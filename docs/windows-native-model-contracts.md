@@ -64,7 +64,9 @@ ambiguous. Finding a collection serves nothing: `NATIVE_SERVED` does not change.
    The mode and fan bytes are not judged, so a mode this release does not know
    still identifies the collection.
 5. A candidate that does not answer is closed before the next one is asked. A
-   second answer refuses the discovery after every candidate was asked.
+   second answer refuses the discovery after every candidate was asked. When no
+   candidate is chosen, one more check of the admission, the host and the
+   candidates comes first, so a change is not reported as silence.
 6. The chosen collection passes one more check of the admission, the host, the
    candidates and its descriptor. It stays open on the Reader that asked it.
 
