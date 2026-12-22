@@ -956,6 +956,18 @@ async fn cancellation_closes_every_candidate() {
         assert_eq!(laptop.outcome().await, Err(Refusal::Canceled), "{at}");
         assert_closed(&laptop.log());
     }
+    // No further candidate is opened.
+    let laptop =
+        Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT, COHERENT]).when("c0 open", cancel));
+    assert_eq!(laptop.outcome().await, Err(Refusal::Canceled));
+    assert_eq!(laptop.log(), ["c0 open", "c0 release"]);
+    // Two answers do not hide it.
+    let laptop = Rc::new(
+        Laptop::new(row("RZ09-0508"), &[COHERENT, COHERENT, Answer::Silence])
+            .when("c2 G 0D/82 01010000 > lost", cancel),
+    );
+    assert_eq!(laptop.outcome().await, Err(Refusal::Canceled));
+    assert_closed(&laptop.log());
     // While the host or the interfaces are read, first and at a later check.
     for source in [Source::Host, Source::Scan] {
         let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT]));
@@ -1141,13 +1153,13 @@ async fn repeated_silence_never_takes_the_sessions_half_of_the_ids() {
 /// the model's range.
 #[test]
 fn probe_ids_stay_in_the_model_range_wherever_the_round_starts() {
-    let mut starts = std::collections::BTreeSet::new();
+    let mut starts = [0; 0x20];
     for seed in 0..254 {
         let pool = Transactions::seeded(seed);
         let [first, second] = pool.reserve_probe_pair(0x1F).unwrap();
         assert!((1..=0x1F).contains(&first) && (1..=0x1F).contains(&second));
         assert_ne!(first, second);
-        starts.insert(first);
+        starts[usize::from(first)] += 1;
         // The full range keeps its round.
         let full = Transactions::seeded(seed);
         assert_eq!(
@@ -1155,7 +1167,8 @@ fn probe_ids_stay_in_the_model_range_wherever_the_round_starts() {
             Transactions::seeded(seed).reserve_pair()
         );
     }
-    assert_eq!(starts.len(), 0x1F);
+    // No start is likelier, so two processes rarely issue the same IDs.
+    assert!(starts[1..].iter().all(|count| (8..=9).contains(count)));
     let pool = Transactions::new();
     pool.poison();
     assert_eq!(pool.reserve_probe_pair(0x1F), None);

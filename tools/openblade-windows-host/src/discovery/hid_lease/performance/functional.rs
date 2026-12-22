@@ -95,7 +95,6 @@ struct Candidates {
 
 impl Candidates {
     fn fresh(source: &impl DiscoverySource, cancelled: &AtomicBool) -> Result<Self, Refusal> {
-        check_cancelled(cancelled)?;
         // The host first: nothing is scanned for another product.
         let inventory: Inventory<'static> = Inventory::load().map_err(|_| Refusal::Host)?;
         let host = source.read_host(cancelled).map_err(|error| {
@@ -353,11 +352,12 @@ async fn select<'s, S: ProbeSource, A: ObservationProof>(
             close(reader).await?;
         }
     }
+    // The caller's own end is not a candidate's silence.
+    limit.check()?;
     if several {
         return Err(Refusal::SeveralAnswers.into());
     }
     let Some(reader) = chosen else {
-        limit.check()?;
         return Err(Refusal::NoAnswer.into());
     };
     // The other candidates' probes took time since this one's last check.
@@ -437,16 +437,16 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
             frame[1..].copy_from_slice(&query.request().encode());
             let sent = self.transfer(Transfer::SendGetter(frame), exchange).await;
             if sent.is_err() || exchange.wait(SETTLE).await.is_err() {
-                return unanswered(limit);
+                return Ok(false);
             }
             self.checkpoint(authorize, admission, limit)?;
             let Ok((length, frame)) = self.transfer(Transfer::ReceiveReply, exchange).await else {
-                return unanswered(limit);
+                return Ok(false);
             };
             let reply =
                 report_id_zero_reply(length, &frame).and_then(|_| query.decode(&frame[1..]).ok());
             let Some(reply) = reply else {
-                return unanswered(limit);
+                return Ok(false);
             };
             // Managed sends both getters before it judges either selector.
             coherent &= query.accepts(reply);
@@ -454,13 +454,6 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
         }
         Ok(coherent)
     }
-}
-
-/// A failed or timed-out exchange is a candidate that did not answer, unless
-/// the caller's own time or cancellation ended it.
-fn unanswered(limit: Limit<'_>) -> Result<bool, Refusal> {
-    limit.check()?;
-    Ok(false)
 }
 
 #[cfg(test)]
