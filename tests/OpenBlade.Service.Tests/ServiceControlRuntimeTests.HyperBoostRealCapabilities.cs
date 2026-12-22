@@ -125,7 +125,7 @@ public sealed partial class ServiceControlRuntimeTests
             return source;
         };
         // Mirrors the port's Custom baseline gate: raw 6 (Battery Balanced) is a
-        // Custom baseline only off battery on these three models.
+        // Custom baseline only off battery.
         context.Device.PerformancePrecondition = value =>
             value == PerformancePreset.Custom
             && context.Device.ConfirmedState.Performance == PerformancePreset.BatteryBalanced

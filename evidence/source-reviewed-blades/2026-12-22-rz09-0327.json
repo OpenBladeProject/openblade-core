@@ -211,7 +211,7 @@
     "Preset changes need full-power AC with a fresh 07/8C adapter reading, as on the other source-reviewed laptops.",
     "OpenBlade keeps fixed fans and curves inside the listed envelope and the fresh 0D/83 range.",
     "Driver-catalog applicability is NotEstablished for every catalog artifact; no keyboard-driver or audio authority is inherited.",
-    "Synapse writes raw 6 when it exits on battery, for any model, so raw 6 can be read after Synapse was used even though this product does not list it. OpenBlade shows it as Balanced, and a preset change on AC leaves it."
+    "Synapse writes raw 6 when it exits on battery, for any model, so raw 6 can be read after Synapse was used even though this product does not list it. OpenBlade reads it as a battery mode, and a preset change on AC leaves it."
   ],
   "firmwareReview": "BIOS 2.03 is reviewed in the linked record. No EC updater was available.",
   "firmwareRecord": "2026-12-22-rz09-0327-bios-firmware.json",

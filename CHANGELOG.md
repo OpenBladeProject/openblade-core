@@ -13,7 +13,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Fixed
 
-- Performance and fan controls no longer stop working on most supported laptops after you quit Synapse on battery. Synapse leaves the laptop in a battery mode that OpenBlade could not read; it now shows as Balanced, and choosing a mode with the charger connected leaves it. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
+- Performance and fan controls no longer stop working on most supported laptops after you quit Synapse on battery. OpenBlade can now read the battery mode Synapse leaves behind and change it once the charger is connected. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
+- A saved Custom mode is now applied when you connect the charger after using a battery mode. Most laptops with Custom refused it until you chose another mode first. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
 - Older Blade laptops that OpenBlade does not support yet are no longer shown as a Blade 15 Advanced (Mid 2019, RZ09-0301) when Windows calls them only "Blade". ([#1097](https://github.com/OpenBladeProject/openblade-core/pull/1097))
 
 ## [0.88.1-nightly.125] - 2026-12-22

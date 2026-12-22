@@ -256,4 +256,50 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal(PerformancePreset.Balanced, (await port.QueryPerformanceFanStateAsync(default)).Performance);
         }
     }
+
+    public static TheoryData<int, byte> CustomFromBatteryModes()
+    {
+        var data = new TheoryData<int, byte>();
+        foreach (ExperimentalBladeModel model in SourceReviewedBladeModels.All.Where(item => item.ThermalPolicy!.SupportsCustom))
+        {
+            data.Add(model.ProductId, 3);
+            data.Add(model.ProductId, 6);
+        }
+        data.Add(0x02C5, 3);
+        data.Add(0x02C5, 6);
+        return data;
+    }
+
+    // Synapse enters Custom without leaving the current mode first, so a saved Custom
+    // profile must apply when the charger returns. 024B's file was not reviewed for it.
+    [Theory]
+    [MemberData(nameof(CustomFromBatteryModes))]
+    public async Task BatteryMode_IsLeftByCustomOnlyOnTheCharger(int product, byte mode)
+    {
+        CustomPerformanceCombination levels = ExperimentalBladePort.CreateCapabilities(Model(product), true)
+            .CustomPerformance!.AllowedCombinations.OrderBy(item => item.Cpu).ThenBy(item => item.Gpu).First();
+        var custom = new CustomPerformanceSettings(levels.Cpu, levels.Gpu);
+        var battery = new Session { Mode = mode, Adapter = [0, 0x11] };
+        await using (var port = Create(product, battery, power: () => PowerSource.Battery))
+        {
+            await Assert.ThrowsAsync<BladeWriteException>(() => port.SetCustomPerformanceAsync(custom, default));
+            Assert.DoesNotContain(battery.Commands, command => command.CommandId < 0x80);
+        }
+
+        var charger = new Session { Mode = mode };
+        await using (var port = Create(product, charger))
+        {
+            if (product == 0x024B)
+            {
+                await Assert.ThrowsAsync<BladeWriteException>(() => port.SetCustomPerformanceAsync(custom, default));
+                Assert.DoesNotContain(charger.Commands, command => command.CommandId < 0x80);
+                return;
+            }
+            await port.SetCustomPerformanceAsync(custom, default);
+            Assert.Equal(new byte[][] { [1, 1, 4, 0], [1, 2, 4, 0] }, charger.Commands
+                .Where(command => command.ClassId == 0x0D && command.CommandId == 0x02)
+                .Select(command => command.Arguments.ToArray()).ToArray());
+            Assert.Equal(PerformancePreset.Custom, (await port.QueryPerformanceFanStateAsync(default)).Performance);
+        }
+    }
 }

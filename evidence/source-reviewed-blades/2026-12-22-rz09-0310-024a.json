@@ -193,7 +193,7 @@
     "Preset changes need full-power AC with a fresh 07/8C adapter reading, as on the other source-reviewed laptops.",
     "OpenBlade keeps fixed fans and curves inside the listed envelope and the fresh 0D/83 range.",
     "Driver-catalog applicability is NotEstablished for every catalog artifact; no keyboard-driver or audio authority is inherited.",
-    "Synapse writes raw 6 when it exits on battery, for any model, so raw 6 can be read after Synapse was used even though this product does not list it. OpenBlade shows it as Balanced, and a preset change on AC leaves it."
+    "Synapse writes raw 6 when it exits on battery, for any model, so raw 6 can be read after Synapse was used even though this product does not list it. OpenBlade reads it as a battery mode, and a preset change on AC leaves it."
   ],
   "firmwareReview": "No BIOS or EC updater for 1532:024A was available. No firmware was reviewed here.",
   "adapterReview": "This product does not set hasAdapterWattageLevel, but its preset task still reads 07/8C before every change. A level of 0 is retried and then treated as enough power. Whether this laptop reports nonzero levels is not known.",

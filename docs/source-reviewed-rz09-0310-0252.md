@@ -37,8 +37,8 @@ Preset and fan changes use profile 1 with `0D/02`, `0D/82`, `0D/01` and
 always uses the CPU and GPU zones. The zone list of this laptop was not read.
 Changes need full-power AC, checked with a fresh `07/8C` read.
 
-When Synapse exits on battery it writes raw 6 on any laptop. OpenBlade shows that
-as Balanced, and changing the preset on AC leaves it.
+When Synapse exits on battery it writes raw 6 on any laptop. OpenBlade can
+read that value, and changing the preset on AC leaves it.
 
 ## Lighting and keys
 
