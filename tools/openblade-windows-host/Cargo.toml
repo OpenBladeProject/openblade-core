@@ -223,7 +223,15 @@ native-agent-entry-compile-check = ["windows-sys/Win32_System_RemoteDesktop"]
 cpu-worker-fixture = []
 scratch-writer-fence = []
 scratch-candidate-receipt = ["windows-sys/Win32_System_RemoteDesktop"]
-gpu-close-fixture = ["openblade-platform-windows/scripted-gpu-close"]
+# The platform crate's synthetic display, GPU and foreground suppliers. The
+# development Session Agent fixture binary requires this feature and tests get
+# it from the self dev-dependency, so no other build compiles them.
+session-test-support = [
+    "openblade-platform-windows/foreground-watcher-replay",
+    "openblade-platform-windows/scripted-display",
+    "openblade-platform-windows/scripted-gpu",
+]
+gpu-close-fixture = ["session-test-support", "openblade-platform-windows/scripted-gpu-close"]
 vm-scm-fixture = []
 startup-custody-v1 = []
 service-metadata-only-v1 = ["installed-service-candidate"]
@@ -548,6 +556,8 @@ bench = false
 [[bin]]
 name = "openblade-rust-session-agent"
 path = "src/session_agent.rs"
+required-features = ["session-test-support"]
+
 [[bin]]
 name = "openblade-windows-scm-vm"
 path = "src/vm_main.rs"
@@ -588,8 +598,9 @@ tokio = { version = "=1.54.1", features = ["io-util", "macros", "net", "rt", "sy
 
 [dev-dependencies]
 # Test builds of this package see the library's test support (see
-# `fan-stop-client-test-support`).
-openblade-windows-host = { path = ".", features = ["fan-stop-client-test-support"] }
+# `fan-stop-client-test-support`) and the platform crate's synthetic
+# suppliers (see `session-test-support`).
+openblade-windows-host = { path = ".", features = ["fan-stop-client-test-support", "session-test-support"] }
 tokio = { version = "=1.54.1", features = ["test-util"] }
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
 openblade-types = { path = '../../rust/crates/openblade-types' }
@@ -600,7 +611,7 @@ windows-sys = { version = "=0.61.2", features = ["Win32_System_Memory"] }
 
 [target.'cfg(windows)'.dependencies]
 openblade-application-reporter = { path = '../../rust/crates/openblade-application-reporter' }
-openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows', features = ["scripted-display", "scripted-gpu", "foreground-watcher-replay"] }
+openblade-platform-windows = { path = '../../rust/crates/openblade-platform-windows' }
 windows-sys = { version = "=0.61.2", features = [
     "Wdk_Foundation",
     "Wdk_System_Threading",

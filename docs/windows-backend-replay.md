@@ -237,7 +237,7 @@ $manifest = 'tools/openblade-windows-host/Cargo.toml'
 cargo +1.99.1 fmt --all --check --manifest-path $manifest
 cargo +1.99.1 test --locked --manifest-path $manifest --target x86_64-pc-windows-msvc
 cargo +1.99.1 clippy --locked --manifest-path $manifest --target x86_64-pc-windows-msvc --all-targets -- -D warnings
-cargo +1.99.1 build --locked --manifest-path $manifest --target x86_64-pc-windows-msvc --bin openblade-rust-session-agent
+cargo +1.99.1 build --locked --manifest-path $manifest --target x86_64-pc-windows-msvc --bin openblade-rust-session-agent --features session-test-support
 $env:OPENBLADE_RUST_SESSION_AGENT_EXE = (Resolve-Path 'tools/openblade-windows-host/target/x86_64-pc-windows-msvc/debug/openblade-rust-session-agent.exe').Path
 dotnet test tests/OpenBlade.Session.Tests/OpenBlade.Session.Tests.csproj --filter FullyQualifiedName~WindowsReplaySessionTests
 dotnet restore src/OpenBlade.Tray/OpenBlade.Tray.csproj

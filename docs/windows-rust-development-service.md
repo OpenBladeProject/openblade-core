@@ -57,7 +57,9 @@ with no arguments and requires independent evidence for the installed image,
 authorized interactive logon, and managed endpoint ownership. Those bindings
 are absent, so startup fails closed. The development
 `openblade-rust-session-agent` binary still requires an explicit fixture
-command when the candidate feature is enabled.
+command when the candidate feature is enabled. It builds only with the
+`session-test-support` feature, which also selects the platform crate's
+synthetic display, GPU and foreground suppliers.
 
 The two installed-role candidates are compile-only. Their binary entry points
 have separate module trees from the fixture roles. Neither is a Setup payload.
@@ -2986,7 +2988,7 @@ The foreground interoperability suite still owns admitted-client and in-flight c
 
 ## Exercise the private Session Battery report
 
-Build `openblade-rust-session-agent` from `tools/openblade-windows-host/Cargo.toml` with the pinned toolchain. Set `OPENBLADE_RUST_SESSION_AGENT_EXE` to that binary and run `OpenBlade.Tray.Tests` with `--filter FullyQualifiedName~TrayBatteryClient`. These tests use the existing managed `SessionBatteryReportAdapter` with a fresh private pipe name.
+Build `openblade-rust-session-agent` from `tools/openblade-windows-host/Cargo.toml` with the pinned toolchain and `--bin openblade-rust-session-agent --features session-test-support`. Set `OPENBLADE_RUST_SESSION_AGENT_EXE` to that binary and run `OpenBlade.Tray.Tests` with `--filter FullyQualifiedName~TrayBatteryClient`. These tests use the existing managed `SessionBatteryReportAdapter` with a fresh private pipe name.
 
 Run `openblade-rust-session-agent battery-foreground <id> <scenario>` for a manual fixture. The ID is 32 lowercase hex digits. The scenario is `available`, `missing`, `malformed`, `oversized`, `failed`, or `stalled`. The host prints `READY` after reserving its first instance of `OpenBlade.Rust.Session.Battery.Dev.<id>`. Send a newline or close stdin to stop. The fixture reuses the private pipe owner and per-request peer admission. Its only inputs are the fixed scenario names. Append `battery-available` to the existing `integrated` command to serve the fixed available report alongside Display and GPU. All three listeners must claim the same fixture owner before readiness. Without this option, the integrated fixture leaves Battery off.
 
