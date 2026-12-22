@@ -107,7 +107,7 @@ try {
     $recordPath = Join-Path $testRoot "$($role.binary).record"
     $check = @{
         Role = $role; Images = $testRoot; Revision = 'c' * 40; Nonce = 'd' * 64; Compiler = 'rustc 1.0.0 (test)'
-        PrivatePath = @('C:\Private Work')
+        PrivatePath = @('C:\Private Work', "C:\J$([char]0xFC)rgen", "C:\$([char]0x4F60)")
     }
     [IO.File]::WriteAllBytes($image, [Text.Encoding]::ASCII.GetBytes('image'))
     Assert-Throws { Assert-OpenBladeNativeRoleImage @check } '*wrote no service record*'
@@ -129,7 +129,9 @@ try {
     foreach ($leak in @(
         [Text.Encoding]::ASCII.GetBytes('x C:\private work\src'),
         [Text.Encoding]::ASCII.GetBytes('x C:/Private Work/src'),
-        [Text.Encoding]::Unicode.GetBytes('C:\Private Work\src')
+        [Text.Encoding]::Unicode.GetBytes('C:\Private Work\src'),
+        [Text.Encoding]::UTF8.GetBytes("x C:\J$([char]0xFC)rgen\src"),
+        [Text.Encoding]::Unicode.GetBytes("C:\$([char]0x4F60)\src")
     )) {
         [IO.File]::WriteAllBytes($image, $leak)
         $record[8] = "$($leak.Length)"
@@ -138,34 +140,158 @@ try {
         Assert-Throws { Assert-OpenBladeNativeRoleImage @check } '*path of the build machine*'
     }
 
-    # The comparison rebuilds from the record and refuses any difference.
-    & git -C $fixture checkout --quiet -- .
-    $provenancePath = Join-Path $testRoot 'provenance.json'
-    [IO.File]::WriteAllText($provenancePath, (@{
-                sourceRevision = Get-OpenBladeCleanRevision -Repository $fixture; sourceDirectory = $fixture; buildNonce = 'd' * 64
-                roles = @(@{ role = 'service'; binary = 'openblade-test'; features = @('a'); unsignedSha256 = '' })
-            } | ConvertTo-Json -Depth 5))
-    $rebuild = @{
-        ProvenancePath = $provenancePath; Repository = $fixture; CrateDirectory = $vendor; CrateConfiguration = $lockPath
-        TargetDirectory = Join-Path $testRoot 'target'; Destination = $testRoot
-    }
+    # The whole package, with only the tools and their output replaced.
+    $savedEnvironment = Get-OpenBladeProcessEnvironment
     & {
-        function Build-OpenBladeNativeRoleImages {
-            param($Repository, $Roles, $Revision, $Nonce, $CrateDirectory, $CrateConfiguration, $TargetDirectory, $Destination)
-            [IO.File]::WriteAllText((Join-Path $Destination 'openblade-test.exe'), "$Revision $Nonce $($Roles[0].features)")
+        $repo = Join-Path $testRoot 'package'
+        $outside = Join-Path $testRoot 'tools'
+        $env:USERPROFILE = Join-Path $testRoot "J$([char]0xFC)rgen"
+        $env:CARGO_HOME = Join-Path $testRoot 'cargo-home'
+        $crateFile = Join-Path $env:CARGO_HOME 'registry/cache/index.crates.io-1/kept-1.2.3.crate'
+        foreach ($directory in @('rust', 'build', 'tools/openblade-windows-host')) { [void][IO.Directory]::CreateDirectory((Join-Path $repo $directory)) }
+        foreach ($directory in @((Split-Path -Parent $crateFile), (Join-Path $env:CARGO_HOME 'registry/index/index.crates.io-1'))) { [void][IO.Directory]::CreateDirectory($directory) }
+        [IO.File]::WriteAllText($crateFile, 'kept crate')
+        [IO.File]::WriteAllText((Join-Path $repo 'tools/openblade-windows-host/Cargo.lock'), $locked.Replace('a' * 64, (Get-OpenBladeLowerSha256 $crateFile)))
+        [IO.File]::WriteAllText((Join-Path $repo 'rust/rust-toolchain.toml'), "channel = `"1.0.0`"`n")
+        [IO.File]::WriteAllText((Join-Path $repo 'LICENSE'), 'GPL')
+        Copy-Item -LiteralPath $listPath -Destination (Join-Path $repo 'build')
+        & git init --quiet $repo
+        & git -C $repo config core.autocrlf false
+        & git -C $repo add --all
+        & git -C $repo -c user.name=OpenBlade -c user.email=openblade@example.invalid -c commit.gpgsign=false commit --quiet -m 'test: package'
+        if ($LASTEXITCODE -ne 0) { throw 'The package repository could not be committed.' }
+
+        $assertNoConfiguration = ${function:Assert-OpenBladeCargoConfigurationAbsent}
+        function Assert-OpenBladeCargoConfigurationAbsent {
+            param([string]$Directory)
+            Assert-True ($Directory -ceq (Join-Path $repo 'rust')) 'The build directory must be checked for Cargo configuration.'
+            # The folders above this fixture belong to whoever runs the test.
+            & $assertNoConfiguration -Directory ([IO.Path]::GetPathRoot($Directory))
         }
-        Assert-Throws { Assert-OpenBladeNativeRolesReproduce @rebuild } '*Two builds of the service image differ*'
-        $provenance = Get-Content -LiteralPath $provenancePath -Raw | ConvertFrom-Json
-        $provenance.roles[0].unsignedSha256 = Get-OpenBladeLowerSha256 (Join-Path $testRoot 'openblade-test.exe')
-        [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 5))
-        Assert-OpenBladeNativeRolesReproduce @rebuild
-        $provenance.sourceDirectory = 'C:\elsewhere'
-        [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 5))
-        Assert-Throws { Assert-OpenBladeNativeRolesReproduce @rebuild } '*recorded checkout path differs*'
-        $provenance.sourceRevision = 'e' * 40
-        [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 5))
-        Assert-Throws { Assert-OpenBladeNativeRolesReproduce @rebuild } '*recorded revision is not checked out*'
+        function Enter-OpenBladeNativeToolchain {
+            param([string]$Repository)
+            $env:OPENBLADE_TEST_TOOLCHAIN = 'entered'
+            return [pscustomobject]@{ Pin = '1.0.0'; Compiler = @('rustc 1.0.0 (test)'); LinkerVersion = '1'; LinkerSha256 = '2'; MsvcVersion = '3'; WindowsSdkVersion = '4' }
+        }
+        function Get-OpenBladeRustLibraryNotice { param([string]$Pin) 'rust-notice' }
+        function rustc { $global:LASTEXITCODE = 0; $outside }
+        function cargo {
+            $global:LASTEXITCODE = 0
+            switch ($args[1]) {
+                'vendor' {
+                    Assert-True ($env:CARGO_HOME -cne (Join-Path $testRoot 'cargo-home') -and
+                        [IO.File]::ReadAllText((Join-Path $env:CARGO_HOME 'registry/cache/index.crates.io-1/kept-1.2.3.crate')) -ceq 'kept crate' -and
+                        (Test-Path -LiteralPath (Join-Path $env:CARGO_HOME 'registry/index/index.crates.io-1'))) 'Cargo must unpack the verified copies.'
+                    Copy-Item -LiteralPath $vendor -Destination $args[-1] -Recurse
+                }
+                'tree' { 'openblade-windows-host v0.0.0 (local)'; 'kept v1.2.3' }
+                'build' {
+                    $binary = $args[[Array]::IndexOf($args, '--bin') + 1]
+                    $builds.Add([pscustomobject]@{ Arguments = @($args); Environment = Get-OpenBladeProcessEnvironment })
+                    $content = "$binary $env:OPENBLADE_NATIVE_BUILD_NONCE $env:OPENBLADE_NATIVE_SOURCE"
+                    if ($case.ContainsKey('OnBuild')) { $content += & $case.OnBuild $builds.Count }
+                    $release = Join-Path $env:CARGO_TARGET_DIR 'x86_64-pc-windows-msvc/release'
+                    [void][IO.Directory]::CreateDirectory($release)
+                    [IO.File]::WriteAllText((Join-Path $release "$binary.exe"), $content)
+                }
+            }
+        }
+        function dotnet {
+            $global:LASTEXITCODE = 0
+            if ($args[0] -ceq 'restore') {
+                Assert-True (@(Get-ChildItem -LiteralPath $args[[Array]::IndexOf($args, '--source') + 1]).Count -eq 0) 'The reader restore must stay offline.'
+                return
+            }
+            Assert-True ($args -ccontains '--no-restore') 'The reader test must not restore again.'
+            foreach ($entry in $roles) {
+                $built = Join-Path $env:OPENBLADE_NATIVE_ROLE_IMAGES $entry.binary
+                [IO.File]::WriteAllText("$built.record", (@('OpenBlade.NativeArtifactRecord.v2',
+                            "$($builds[0].Environment['OPENBLADE_NATIVE_BUILD_NONCE'])-$($entry.role)", $entry.role, 'x86_64-pc-windows-msvc',
+                            $env:OPENBLADE_NATIVE_SOURCE, ($entry.features -join ','), 'rustc 1.0.0 (test)', 'release',
+                            "$((Get-Item -LiteralPath "$built.exe").Length)", (Get-OpenBladeLowerSha256 "$built.exe"), 'kernel32.dll',
+                            ($entry.capabilities -join ','), '') -join "`n"))
+            }
+            if ($case.ContainsKey('ReaderExit')) { $global:LASTEXITCODE = $case.ReaderExit }
+        }
+
+        # None of these may reach Cargo, and the caller gets all of them back.
+        $hostile = @('LINK', '_LINK_', 'RUSTFLAGS', 'RUSTC_BOOTSTRAP', 'CARGO_BUILD_RUSTFLAGS', '__CARGO_DEFAULT_LIB_METADATA')
+        foreach ($name in $hostile) { [Environment]::SetEnvironmentVariable($name, 'hostile', 'Process') }
+        # Windows PowerShell cannot set an empty variable again, so skip those.
+        $environmentText = { @([Environment]::GetEnvironmentVariables('Process').GetEnumerator() | Where-Object { $_.Value } | ForEach-Object { "$($_.Key)=$($_.Value)" } | Sort-Object) -join "`n" }
+        $before = & $environmentText
+        $case = @{}
+        $builds = [Collections.Generic.List[object]]::new()
+        $package = Join-Path $testRoot 'accepted'
+        New-OpenBladeNativeRolePackage -Repository $repo -Output $package
+        Assert-True ((& $environmentText) -ceq $before) 'The environment must be restored.'
+        Assert-True (@(Get-ChildItem -LiteralPath $package).Count -eq 6 -and @(Get-ChildItem -LiteralPath $testRoot -Filter 'accepted.work-*').Count -eq 0) 'The package must hold its six files and leave no work directory.'
+        $provenance = Get-Content -LiteralPath (Join-Path $package 'OpenBlade.NativeRoles.provenance.json') -Raw | ConvertFrom-Json
+        Assert-True (($provenance.flags -join ' ') -ceq ("-Ctarget-feature=+crt-static -Clink-arg=/Brepro --remap-path-prefix=$repo=/openblade " +
+                '--remap-path-prefix=<crates>=/crates --remap-path-prefix=<target>=/build')) 'The recorded flags changed.'
+        Assert-True ($builds.Count -eq 4) 'Each role must be built twice.'
+        for ($index = 0; $index -lt $builds.Count; $index++) {
+            $build = $builds[$index]
+            $expected = $roles[$index % 2]
+            foreach ($name in $hostile) { Assert-True (-not $build.Environment.ContainsKey($name)) "$name must not reach Cargo." }
+            $target = Split-Path -Parent $build.Environment['CARGO_TARGET_DIR']
+            $crateRoot = Join-Path (Split-Path -Parent $target) 'vendor'
+            Assert-True ($build.Environment['CARGO_ENCODED_RUSTFLAGS'] -ceq ($provenance.flags -join [char]31).Replace('<crates>', $crateRoot).Replace('<target>', $target)) 'The build must use the recorded flags.'
+            Assert-True (($build.Arguments -join ' ') -ceq ("+1.0.0 build --frozen --release --config $(Split-Path -Parent $target)\crates.toml " +
+                    "--manifest-path $repo\tools\openblade-windows-host\Cargo.toml --target x86_64-pc-windows-msvc " +
+                    "--no-default-features --features $($expected.features -join ',') --bin $($expected.binary)")) 'The Cargo command changed; update the guide as well.'
+        }
+
+        # Each guard refuses the package and leaves no output directory.
+        $licence = Join-Path $repo 'LICENSE'
+        $configuration = Join-Path $env:CARGO_HOME 'config.toml'
+        $otherCache = Join-Path $env:CARGO_HOME 'registry/cache/index.crates.io-2'
+        foreach ($case in @(
+            @{ Expected = '*External Cargo configuration*'; Builds = 0
+                Before = { [IO.File]::WriteAllText($configuration, '') }; After = { Remove-Item -LiteralPath $configuration } },
+            @{ Expected = '*kept-1.2.3.crate is not the crate that Cargo.lock names*'; Builds = 0
+                Before = { [IO.File]::WriteAllText($crateFile, 'changed crate') }; After = { [IO.File]::WriteAllText($crateFile, 'kept crate') } },
+            @{ Expected = '*index.crates.io-2\kept-1.2.3.crate is not the crate that Cargo.lock names*'; Builds = 0
+                Before = { [void][IO.Directory]::CreateDirectory($otherCache); [IO.File]::WriteAllText((Join-Path $otherCache 'kept-1.2.3.crate'), 'changed crate') }
+                After = { Remove-Item -LiteralPath $otherCache -Recurse } },
+            @{ Expected = '*kept-1.2.3.crate is not available offline*'; Builds = 0
+                Before = { Remove-Item -LiteralPath $crateFile }; After = { [IO.File]::WriteAllText($crateFile, 'kept crate') } },
+            @{ Expected = 'LICENSE differs from the source archive*'; Builds = 0
+                Before = { & git -C $repo update-index --skip-worktree LICENSE; [IO.File]::WriteAllText($licence, 'changed') }
+                After = { [IO.File]::WriteAllText($licence, 'GPL'); & git -C $repo update-index --no-skip-worktree LICENSE } },
+            @{ Expected = '*refused a native role image*'; Builds = 2; ReaderExit = 1 },
+            @{ Expected = '*path of the build machine*'; Builds = 2; OnBuild = { " $env:USERPROFILE" } },
+            @{ Expected = '*Two builds of the service image differ*'; Builds = 4; OnBuild = { param($count) if ($count -gt 2) { ' other' } } },
+            @{ Expected = '*every change*'; Builds = 4
+                OnBuild = { param($count) if ($count -eq 4) { [IO.File]::WriteAllText((Join-Path $repo 'late.txt'), '') } }; After = { Remove-Item -LiteralPath (Join-Path $repo 'late.txt') } },
+            @{ Expected = 'LICENSE differs from the source archive*'; Builds = 4
+                OnBuild = { param($count) if ($count -eq 4) { & git -C $repo update-index --assume-unchanged LICENSE; [IO.File]::WriteAllText($licence, 'late') } }
+                After = { [IO.File]::WriteAllText($licence, 'GPL'); & git -C $repo update-index --no-assume-unchanged LICENSE } }
+        )) {
+            $builds.Clear()
+            if ($case.ContainsKey('Before')) { & $case.Before }
+            Assert-Throws { New-OpenBladeNativeRolePackage -Repository $repo -Output (Join-Path $testRoot 'refused') } $case.Expected
+            Assert-True ($builds.Count -eq $case.Builds) "'$($case.Expected)' must stop the script after $($case.Builds) builds, not $($builds.Count)."
+            Assert-True (-not (Test-Path -LiteralPath (Join-Path $testRoot 'refused'))) 'A refused package must leave no output directory.'
+            if ($case.ContainsKey('After')) { & $case.After }
+        }
+
+        # A package is compared only at the revision and path that it records.
+        $recordedPath = Join-Path $testRoot 'provenance.json'
+        foreach ($change in @(
+            @{ Property = 'sourceRevision'; Value = 'e' * 40; Expected = '*recorded revision is not checked out*' },
+            @{ Property = 'sourceDirectory'; Value = 'C:\elsewhere'; Expected = '*recorded checkout path differs*' }
+        )) {
+            $changed = $provenance | ConvertTo-Json -Depth 8 | ConvertFrom-Json
+            $changed.($change.Property) = $change.Value
+            [IO.File]::WriteAllText($recordedPath, ($changed | ConvertTo-Json -Depth 8))
+            Assert-Throws {
+                Assert-OpenBladeNativeRolesReproduce -ProvenancePath $recordedPath -Repository $repo -CrateDirectory $vendor `
+                    -CrateConfiguration $lockPath -TargetDirectory (Join-Path $testRoot 'target') -Destination $testRoot
+            } $change.Expected
+        }
     }
+    Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment
 
     # CI: the list reaches the managed reader's tests, and this suite covers the recipe.
     $deployment = 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj'
@@ -200,6 +326,7 @@ try {
     Write-Host 'Native role build contracts passed (reviewed list, clean source, notices, image records, reproduction, CI paths).'
 }
 finally {
+    if (Test-Path -LiteralPath Variable:savedEnvironment) { Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment }
     # This exact test-owned directory is always under the OS temporary root.
     $resolvedTestRoot = [IO.Path]::GetFullPath($testRoot)
     $temporaryPrefix = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd('\') + '\'

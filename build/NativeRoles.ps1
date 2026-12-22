@@ -2,8 +2,8 @@ Set-StrictMode -Version 3.0
 $ErrorActionPreference = 'Stop'
 
 # Builds the release images of the native roles listed in NativeRoleFeatures.json,
-# with their provenance, notices and corresponding source. Build-NativeRoles.ps1
-# runs these steps in order; docs/windows-native-role-build.md explains them.
+# with their provenance, notices and corresponding source. The last function runs
+# the steps in order; docs/windows-native-role-build.md explains them.
 . (Join-Path $PSScriptRoot 'NativePayload.ps1')
 
 $script:OpenBladeNativeRolePackage = 'tools/openblade-windows-host'
@@ -49,7 +49,8 @@ function Get-OpenBladeCleanRevision {
     param([Parameter(Mandatory)][string]$Repository)
 
     # The native crates include evidence, managed sources and test data from the
-    # whole repository, so every tracked and untracked file must match HEAD.
+    # whole repository, so there must be no change and no untracked file. Git
+    # does not see every difference; Assert-OpenBladeSourceArchive finds the rest.
     $revision = & git -C $Repository rev-parse --verify HEAD
     if ($LASTEXITCODE -ne 0 -or $revision -cnotmatch '\A[0-9a-f]{40}\z') { throw 'Native roles need an exact Git revision.' }
     $changes = @(& git -C $Repository status --porcelain --untracked-files=all)
@@ -66,6 +67,36 @@ function Assert-OpenBladePublicCheckout {
     # need the same checkout path, which the provenance has to name.
     if (($Repository + '\').StartsWith($env:USERPROFILE.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) {
         throw 'Build native roles from a checkout outside your user folder: the provenance names its path.'
+    }
+}
+
+function Assert-OpenBladeSourceArchive {
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Archive
+    )
+
+    # Git calls a file clean when an index flag hides its change or when only its
+    # line endings differ. The compiler reads the file, so compare its bytes.
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [IO.Compression.ZipFile]::OpenRead($Archive)
+    $sha256 = [Security.Cryptography.SHA256]::Create()
+    try {
+        foreach ($entry in $zip.Entries) {
+            if (-not $entry.Name) { continue }
+            $archived = $entry.Open()
+            try { $expected = [Convert]::ToBase64String($sha256.ComputeHash($archived)) }
+            finally { $archived.Dispose() }
+            $path = Join-Path $Repository $entry.FullName
+            if (-not [IO.File]::Exists($path) -or
+                [Convert]::ToBase64String($sha256.ComputeHash([IO.File]::ReadAllBytes($path))) -cne $expected) {
+                throw "$($entry.FullName) differs from the source archive although Git reports it clean; check it out again."
+            }
+        }
+    }
+    finally {
+        $sha256.Dispose()
+        $zip.Dispose()
     }
 }
 
@@ -97,19 +128,58 @@ function Get-OpenBladeLockedCrates {
     }
 }
 
+function Copy-OpenBladeLockedCrates {
+    param(
+        [Parameter(Mandatory)][object[]]$Crates,
+        [Parameter(Mandatory)][string]$CargoHome
+    )
+
+    # Cargo checks a downloaded crate only when it downloads it, not when it
+    # reads it from the cache again. Hashing the copies, which are all that
+    # Cargo then sees, leaves no time to change a file after its check.
+    $registry = Join-Path (Get-OpenBladeCargoHome) 'registry'
+    $copiedRegistry = Join-Path $CargoHome 'registry'
+    $caches = @(Get-ChildItem -LiteralPath (Join-Path $registry 'cache') -Directory -ErrorAction SilentlyContinue)
+    foreach ($cache in $caches) { [void][IO.Directory]::CreateDirectory((Join-Path $copiedRegistry "cache/$($cache.Name)")) }
+    foreach ($crate in $Crates) {
+        $file = "$($crate.Name)-$($crate.Version).crate"
+        $found = $false
+        foreach ($cache in $caches) {
+            $cached = Join-Path $cache.FullName $file
+            if (-not (Test-Path -LiteralPath $cached -PathType Leaf)) { continue }
+            $copy = Join-Path $copiedRegistry "cache/$($cache.Name)/$file"
+            Copy-Item -LiteralPath $cached -Destination $copy
+            if ((Get-OpenBladeLowerSha256 -Path $copy) -cne $crate.Checksum) { throw "$cached is not the crate that Cargo.lock names." }
+            $found = $true
+        }
+        if (-not $found) { throw "$file is not available offline; run cargo fetch --locked first." }
+    }
+    # Offline, Cargo also needs the index entries. It checks them against Cargo.lock.
+    [void][IO.Directory]::CreateDirectory((Join-Path $copiedRegistry 'index'))
+    Copy-Item -Path (Join-Path $registry 'index/index.crates.io-*') -Destination (Join-Path $copiedRegistry 'index') -Recurse
+}
+
 function Export-OpenBladeLockedCrates {
     param(
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][string]$Pin,
+        [Parameter(Mandatory)][object[]]$Crates,
+        [Parameter(Mandatory)][string]$CargoHome,
         [Parameter(Mandatory)][string]$Destination,
         [Parameter(Mandatory)][string]$Configuration
     )
 
-    # The images are compiled from this copy and it is what the crate archive
-    # holds. Cargo checks each file against the checksums in Cargo.lock.
-    & cargo "+$Pin" vendor --frozen --quiet --versioned-dirs `
-        --manifest-path (Join-Path $Repository "$script:OpenBladeNativeRolePackage/Cargo.toml") $Destination | Out-Null
-    if ($LASTEXITCODE -ne 0) { throw 'The locked crates are not all available offline; run cargo fetch --locked first.' }
+    # The images are compiled from this directory and it is what the crate
+    # archive holds. Cargo unpacks it from the verified copies alone.
+    Copy-OpenBladeLockedCrates -Crates $Crates -CargoHome $CargoHome
+    $savedEnvironment = Get-OpenBladeProcessEnvironment
+    try {
+        $env:CARGO_HOME = $CargoHome
+        & cargo "+$Pin" vendor --frozen --quiet --versioned-dirs `
+            --manifest-path (Join-Path $Repository "$script:OpenBladeNativeRolePackage/Cargo.toml") $Destination | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw 'The locked crates could not be unpacked; run cargo fetch --locked first.' }
+    }
+    finally { Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment }
     [IO.File]::WriteAllText($Configuration, @"
 [source.crates-io]
 replace-with = "openblade-locked"
@@ -216,12 +286,23 @@ function New-OpenBladeCrateArchive {
     finally { $stream.Dispose() }
 }
 
+function Get-OpenBladeNativeRoleFlags {
+    param([Parameter(Mandatory)][string]$Repository)
+
+    # The compiler flags as the provenance records them. The build fills in the
+    # crate and target directories, which do not affect the images. The last
+    # matching prefix wins, so the repository, which may enclose them, is first.
+    return @('-Ctarget-feature=+crt-static', '-Clink-arg=/Brepro', "--remap-path-prefix=$Repository=/openblade",
+        '--remap-path-prefix=<crates>=/crates', '--remap-path-prefix=<target>=/build')
+}
+
 function Build-OpenBladeNativeRoleImages {
     param(
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][object[]]$Roles,
         [Parameter(Mandatory)][string]$Revision,
         [Parameter(Mandatory)][string]$Nonce,
+        [Parameter(Mandatory)][string[]]$Flags,
         [Parameter(Mandatory)][string]$CrateDirectory,
         [Parameter(Mandatory)][string]$CrateConfiguration,
         [Parameter(Mandatory)][string]$TargetDirectory,
@@ -241,15 +322,12 @@ function Build-OpenBladeNativeRoleImages {
         $kept = @('CARGO_HOME', 'CARGO_BUILD_JOBS', 'CARGO_PROFILE_RELEASE_PANIC',
             'CARGO_TARGET_X86_64_PC_WINDOWS_MSVC_LINKER', 'RUSTUP_HOME')
         foreach ($key in @([Environment]::GetEnvironmentVariables('Process').Keys)) {
-            if ($key -match '\A(CARGO|RUST|OPENBLADE_NATIVE_|_?LINK_?\z)' -and $key -notin $kept) {
+            if ($key -match '\A(_*CARGO|_*RUST|OPENBLADE_NATIVE_|_?LINK_?\z)' -and $key -notin $kept) {
                 [Environment]::SetEnvironmentVariable($key, $null, 'Process')
             }
         }
         $env:CARGO_INCREMENTAL = '0'
-        # The last matching prefix wins, so the enclosing repository comes first.
-        $env:CARGO_ENCODED_RUSTFLAGS = @('-C', 'target-feature=+crt-static', '-C', 'link-arg=/Brepro',
-            "--remap-path-prefix=$Repository=/openblade", "--remap-path-prefix=$CrateDirectory=/crates",
-            "--remap-path-prefix=$TargetDirectory=/build") -join [char]31
+        $env:CARGO_ENCODED_RUSTFLAGS = ($Flags -join [char]31).Replace('<crates>', $CrateDirectory).Replace('<target>', $TargetDirectory)
         $env:OPENBLADE_NATIVE_BUILD_NONCE = $Nonce
         $env:OPENBLADE_NATIVE_SOURCE = $Revision
         foreach ($role in $Roles) {
@@ -275,17 +353,22 @@ function Invoke-OpenBladeNativeRoleReader {
     param(
         [Parameter(Mandatory)][string]$Repository,
         [Parameter(Mandatory)][string]$Images,
-        [Parameter(Mandatory)][string]$Revision
+        [Parameter(Mandatory)][string]$Revision,
+        [Parameter(Mandatory)][string]$PackageSource
     )
 
     # The package reader itself decides which images it admits. Its test host
     # reads them as data and writes one canonical record beside each.
+    $project = Join-Path $Repository 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj'
+    # An empty source keeps NuGet offline: it uses the packages it already has.
+    [void][IO.Directory]::CreateDirectory($PackageSource)
+    & dotnet restore $project --source $PackageSource -p:NuGetAudit=false | Out-Host
+    if ($LASTEXITCODE -ne 0) { throw 'The reader test packages are not available offline; run dotnet restore on Deployment.Tests first.' }
     $savedEnvironment = Get-OpenBladeProcessEnvironment
     try {
         $env:OPENBLADE_NATIVE_ROLE_IMAGES = $Images
         $env:OPENBLADE_NATIVE_SOURCE = $Revision
-        & dotnet test (Join-Path $Repository 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj') `
-            --configuration Release -m:4 -p:NuGetAudit=false --filter 'FullyQualifiedName~NativeRoleBuildTests' | Out-Host
+        & dotnet test $project --no-restore --configuration Release -m:4 --filter 'FullyQualifiedName~NativeRoleBuildTests' | Out-Host
         if ($LASTEXITCODE -ne 0) { throw 'The package reader refused a native role image.' }
     }
     finally { Restore-OpenBladeProcessEnvironment -Saved $savedEnvironment }
@@ -316,13 +399,15 @@ function Assert-OpenBladeNativeRoleImage {
             throw "The $($Role.role) image differs from the reviewed recipe: expected '$($expected[$index])', got '$actual'."
         }
     }
-    # Latin-1 keeps every byte as one character; UTF-16 text has a zero between.
-    $bytes = [Text.Encoding]::GetEncoding(28591).GetString([IO.File]::ReadAllBytes($image))
+    # Latin-1 turns each byte into one character, so text search finds bytes.
+    $latin1 = [Text.Encoding]::GetEncoding(28591)
+    $bytes = $latin1.GetString([IO.File]::ReadAllBytes($image))
     foreach ($path in $PrivatePath) {
         foreach ($form in @($path.Replace('/', '\'), $path.Replace('\', '/'))) {
-            if ($bytes.IndexOf($form, [StringComparison]::OrdinalIgnoreCase) -ge 0 -or
-                $bytes.IndexOf($form.ToCharArray() -join [char]0, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-                throw "The $($Role.role) image contains a path of the build machine."
+            foreach ($encoding in @([Text.Encoding]::UTF8, [Text.Encoding]::Unicode)) {
+                if ($bytes.IndexOf($latin1.GetString($encoding.GetBytes($form)), [StringComparison]::OrdinalIgnoreCase) -ge 0) {
+                    throw "The $($Role.role) image contains a path of the build machine."
+                }
             }
         }
     }
@@ -342,17 +427,115 @@ function Assert-OpenBladeNativeRolesReproduce {
         [Parameter(Mandatory)][string]$Destination
     )
 
-    # Everything the second build uses comes from the record that ships.
+    # The revision, nonce, features and flags come from the record that ships, so
+    # a wrong one there gives other images. Target and profile are fixed.
     $provenance = Get-Content -LiteralPath $ProvenancePath -Raw | ConvertFrom-Json
     if ((Get-OpenBladeCleanRevision -Repository $Repository) -cne $provenance.sourceRevision) { throw 'The recorded revision is not checked out.' }
     if ($Repository -cne $provenance.sourceDirectory) { throw 'The recorded checkout path differs.' }
     [void](Build-OpenBladeNativeRoleImages -Repository $Repository -Roles @($provenance.roles) `
-        -Revision $provenance.sourceRevision -Nonce $provenance.buildNonce -CrateDirectory $CrateDirectory `
-        -CrateConfiguration $CrateConfiguration -TargetDirectory $TargetDirectory -Destination $Destination)
+        -Revision $provenance.sourceRevision -Nonce $provenance.buildNonce -Flags @($provenance.flags) `
+        -CrateDirectory $CrateDirectory -CrateConfiguration $CrateConfiguration -TargetDirectory $TargetDirectory -Destination $Destination)
     foreach ($role in @($provenance.roles)) {
         $rebuilt = Get-OpenBladeLowerSha256 -Path (Join-Path $Destination "$($role.binary).exe")
         if ($rebuilt -cne $role.unsignedSha256) {
             throw "Two builds of the $($role.role) image differ: $($role.unsignedSha256) and $rebuilt."
         }
     }
+}
+
+function New-OpenBladeNativeRolePackage {
+    param(
+        [Parameter(Mandatory)][string]$Repository,
+        [Parameter(Mandatory)][string]$Output
+    )
+
+    if (-not [IO.Path]::IsPathRooted($Output)) { throw 'The output directory must be an absolute path.' }
+    $outputPath = [IO.Path]::GetFullPath($Output).TrimEnd('\')
+    if (Test-Path -LiteralPath $outputPath) { throw 'The output directory already exists.' }
+    Assert-OpenBladePublicCheckout -Repository $Repository
+
+    $roles = Read-OpenBladeNativeRoleList -Path (Join-Path $Repository 'build/NativeRoleFeatures.json')
+    $revision = Get-OpenBladeCleanRevision -Repository $Repository
+    $pin = [regex]::Match((Get-Content -LiteralPath (Join-Path $Repository 'rust/rust-toolchain.toml') -Raw), '(?m)^channel = "([0-9.]+)"\r?$').Groups[1].Value
+    if (-not $pin) { throw 'Missing exact Rust toolchain pin.' }
+    Assert-OpenBladeCargoConfigurationAbsent -Directory (Join-Path $Repository 'rust')
+
+    # A failed run leaves this directory for inspection and no output directory.
+    $work = "$outputPath.work-" + [guid]::NewGuid().ToString('N').Substring(0, 8)
+    $staged = Join-Path $work 'output'
+    $images = Join-Path $work 'images'
+    [void][IO.Directory]::CreateDirectory($staged)
+    $crateDirectory = Join-Path $work 'vendor'
+    $crateConfiguration = Join-Path $work 'crates.toml'
+    # Cargo reads configuration from the current directory, so work where it was checked.
+    Push-Location (Join-Path $Repository 'rust')
+    try {
+        $sourceArchive = Join-Path $staged 'OpenBlade.NativeRoles.source.zip'
+        & git -C $Repository archive --format=zip "--output=$sourceArchive" $revision
+        if ($LASTEXITCODE -ne 0) { throw 'The source archive could not be written.' }
+        Assert-OpenBladeSourceArchive -Repository $Repository -Archive $sourceArchive
+
+        $locked = @(Get-OpenBladeLockedCrates -LockPath (Join-Path $Repository "$script:OpenBladeNativeRolePackage/Cargo.lock"))
+        Export-OpenBladeLockedCrates -Repository $Repository -Pin $pin -Crates $locked -CargoHome (Join-Path $work 'cargo-home') `
+            -Destination $crateDirectory -Configuration $crateConfiguration
+        $builtFrom = @{}
+        foreach ($role in $roles) {
+            $builtFrom[$role.role] = @(Get-OpenBladeNativeRoleCrates -Repository $Repository -Pin $pin -CrateConfiguration $crateConfiguration -Role $role)
+        }
+
+        $source = @{
+            Repository = $Repository; CrateDirectory = $crateDirectory; CrateConfiguration = $crateConfiguration
+        }
+        $nonce = New-OpenBladeNativeBuildNonce
+        $flags = @(Get-OpenBladeNativeRoleFlags -Repository $Repository)
+        $toolchain = Build-OpenBladeNativeRoleImages @source -Roles $roles -Revision $revision -Nonce $nonce -Flags $flags `
+            -TargetDirectory (Join-Path $work 'first') -Destination $images
+        Invoke-OpenBladeNativeRoleReader -Repository $Repository -Images $images -Revision $revision `
+            -PackageSource (Join-Path $work 'no-packages')
+        $sysroot = & rustc "+$pin" --print sysroot
+        if ($LASTEXITCODE -ne 0) { throw 'Cannot locate the pinned Rust toolchain.' }
+        $roleRecords = @(foreach ($role in $roles) {
+                Assert-OpenBladeNativeRoleImage -Role $role -Images $images -Revision $revision -Nonce $nonce `
+                    -Compiler $toolchain.Compiler[0] -PrivatePath @($Repository, $work, $sysroot, $env:USERPROFILE)
+                Copy-Item -LiteralPath (Join-Path $images "$($role.binary).exe") -Destination $staged
+            })
+
+        $crateRecords = @(foreach ($crate in $locked) {
+                [ordered]@{
+                    name = $crate.Name; version = $crate.Version; checksum = $crate.Checksum
+                    roles = @($roles | ForEach-Object { $_.role } | Where-Object { $builtFrom[$_] -ccontains "$($crate.Name) $($crate.Version)" })
+                }
+            })
+        $noticeCrates = @($locked | Where-Object {
+                $label = "$($_.Name) $($_.Version)"
+                @($builtFrom.Values | Where-Object { $_ -ccontains $label }).Count -ne 0
+            })
+        $notice = New-OpenBladeNativeRoleNotice -Repository $Repository -Revision $revision -Crates $noticeCrates `
+            -CrateDirectory $crateDirectory -RustLibraryNotice (Get-OpenBladeRustLibraryNotice -Pin $pin)
+        [IO.File]::WriteAllText((Join-Path $staged 'OpenBlade.NativeRoles.NOTICE.txt'), $notice, [Text.UTF8Encoding]::new($false))
+        New-OpenBladeCrateArchive -Directory $crateDirectory -Destination (Join-Path $staged 'OpenBlade.NativeRoles.crates.zip')
+
+        $provenancePath = Join-Path $staged 'OpenBlade.NativeRoles.provenance.json'
+        $provenance = [ordered]@{
+            schemaVersion = 1; sourceRevision = $revision; sourceDirectory = $Repository; buildNonce = $nonce
+            target = $script:OpenBladeNativeRoleTarget; profile = 'release'; panic = 'unwind'; staticCrt = $true
+            compiler = $toolchain.Compiler; linkerVersion = $toolchain.LinkerVersion; linkerSha256 = $toolchain.LinkerSha256
+            msvcVersion = $toolchain.MsvcVersion; windowsSdkVersion = $toolchain.WindowsSdkVersion
+            flags = $flags
+            roles = $roleRecords; crates = $crateRecords
+            files = @(Get-ChildItem -LiteralPath $staged -File | Where-Object { $_.Extension -ne '.exe' } | Sort-Object Name | ForEach-Object {
+                    [ordered]@{ name = $_.Name; size = $_.Length; sha256 = Get-OpenBladeLowerSha256 -Path $_.FullName }
+                })
+        }
+        [IO.File]::WriteAllText($provenancePath, ($provenance | ConvertTo-Json -Depth 8), [Text.UTF8Encoding]::new($false))
+
+        Assert-OpenBladeNativeRolesReproduce @source -ProvenancePath $provenancePath `
+            -TargetDirectory (Join-Path $work 'second') -Destination (Join-Path $work 'rebuilt')
+        if ((Get-OpenBladeCleanRevision -Repository $Repository) -cne $revision) { throw 'The source changed during the build.' }
+        Assert-OpenBladeSourceArchive -Repository $Repository -Archive $sourceArchive
+    }
+    finally { Pop-Location }
+    [IO.Directory]::Move($staged, $outputPath)
+    Remove-Item -LiteralPath $work -Recurse -Force
+    Write-Host "Native role images: $outputPath"
 }

@@ -257,6 +257,11 @@ function Restore-OpenBladeProcessEnvironment {
     foreach ($key in $Saved.Keys) { [Environment]::SetEnvironmentVariable($key, $Saved[$key], 'Process') }
 }
 
+function Get-OpenBladeCargoHome {
+    if ($env:CARGO_HOME) { return $env:CARGO_HOME }
+    return Join-Path $env:USERPROFILE '.cargo'
+}
+
 function Assert-OpenBladeCargoConfigurationAbsent {
     param([Parameter(Mandatory)][string]$Directory)
 
@@ -269,7 +274,7 @@ function Assert-OpenBladeCargoConfigurationAbsent {
         }
         $configDirectory = $configDirectory.Parent
     }
-    $cargoHomePath = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { Join-Path $env:USERPROFILE '.cargo' }
+    $cargoHomePath = Get-OpenBladeCargoHome
     foreach ($configName in @('config', 'config.toml')) {
         if (Test-Path -LiteralPath (Join-Path $cargoHomePath $configName)) { throw 'External Cargo configuration is not admitted for release packaging.' }
     }
