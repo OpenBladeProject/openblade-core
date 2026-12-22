@@ -730,16 +730,16 @@ mod beside_the_keyboard {
     /// The serving loop's keyboard step, which prepares a new suspend
     /// generation first (`GuardedStatus::maintain_driver_mode`).
     pub(super) async fn keyboard_tick(rig: &Rig) {
-        rig.held(
-            HeldClock::CatchUp,
-            Box::pin(async {
-                let maintain = rig.source.lock().await.maintain_driver_mode();
-                if let Some(maintain) = maintain {
-                    maintain.await.unwrap();
-                }
-            }),
-        )
-        .await
+        let work = Box::pin(async {
+            let maintain = rig.source.lock().await.maintain_driver_mode();
+            if let Some(maintain) = maintain {
+                maintain.await.unwrap();
+            }
+        });
+        // The suspend's window is on this clock, and only the tick's own job
+        // threads move it: a loaded host spends none of it.
+        crate::installed::readiness::tests::mutation::frozen(&rig.port, work).await;
+        rig.port.arrive(None, None);
     }
     pub(super) fn keyboard(rig: &Rig) -> u8 {
         rig.port.state.lock().unwrap().device_mode
