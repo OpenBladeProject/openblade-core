@@ -29,6 +29,8 @@ internal sealed class RehearsedComputer : IDisposable
     private readonly WindowsNativeEpochFiles epochs;
     private WindowsNativeEpochFiles handoff = ManagedMailboxCorrectionTests.Handoff();
     private readonly IReadOnlyDictionary<string, string> savedData;
+    // Setup's process ends after a refusal and closes these; here Dispose does.
+    private readonly List<WindowsNativeEpochFiles> stores = [];
 
     internal RehearsedComputer()
     {
@@ -63,6 +65,24 @@ internal sealed class RehearsedComputer : IDisposable
     internal RehearsedWindows Windows { get; }
     internal WindowsNativeEpochFiles Epochs => epochs;
     internal string ProgramFiles => tree.ProgramFiles;
+    internal string InstallDirectory => tree.Install;
+    // Where a Fan Stop guardian keeps its reservation and its history.
+    internal string GuardianStore => Path.Combine(tree.Paths.MachineDataDirectory, "FanStopGuardian");
+
+    // Ends the next Setup run at one of its writes.
+    internal SetupInterruption? Interruption
+    {
+        get;
+        set { field = value; Windows.Reaching = value is null ? null : value.Reach; }
+    }
+
+    private WindowsNativeEpochFiles OpenStore()
+    {
+        var store = epochs.RetainFixtureView();
+        stores.Add(store);
+        Interruption?.Watch(store);
+        return store;
+    }
 
     internal NativeEpochRecord? Selected => epochs.ReadCurrent() is { } bytes ? NativeEpochRecord.Parse(bytes) : null;
 
@@ -72,6 +92,23 @@ internal sealed class RehearsedComputer : IDisposable
     // Folders an interrupted payload transaction left beside the installation.
     internal string[] PayloadLeftovers() =>
         [.. Directory.EnumerateDirectories(tree.ProgramFiles).Select(path => Path.GetFileName(path)!.Split('.')).Where(name => name.Length > 1).Select(name => name[1])];
+
+    // What a user does today with the folders of an interrupted run, which stop
+    // every later install.
+    internal void RemovePayloadLeftovers()
+    {
+        // A search for "OpenBlade.*" would also find the installation itself.
+        foreach (string left in Directory.EnumerateDirectories(tree.ProgramFiles).Where(path => path != tree.Install)) { Directory.Delete(left, recursive: true); }
+    }
+
+    // Everything a Setup run can change on this computer. Its own payload folder is left out.
+    internal IReadOnlyDictionary<string, string> State()
+    {
+        var state = Contents(tree.Root).Where(file => !file.Key.StartsWith(Path.GetFileName(tree.Payload) + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            .ToDictionary(StringComparer.Ordinal);
+        state.Add("Windows", Windows.State);
+        return state;
+    }
 
     private void WritePayload(string release)
     {
@@ -86,12 +123,15 @@ internal sealed class RehearsedComputer : IDisposable
         return RunAsync(["install"], setup, null);
     }
 
-    internal async Task<int> InstallNativeAsync(char build, Action<NativeEpochBoundary>? preparation = null)
+    internal async Task<int> InstallNativeAsync(char build, Action<NativeEpochBoundary>? preparation = null, bool guardian = false) =>
+        await InstallNativeAsync(build, guardian ? await NativeGuardianPackageTests.Package(epochs, build)
+            : await WindowsNativeEpochTests.Package(epochs, nonce: build, schema: 2), preparation);
+
+    internal Task<int> InstallNativeAsync(char build, WindowsNativePackage package, Action<NativeEpochBoundary>? preparation = null)
     {
         WritePayload("native " + build);
-        var package = await WindowsNativeEpochTests.Package(epochs, nonce: build, schema: 2);
-        return await RunAsync(["install"], SetupBuild.WithNativeSupport, package, payload =>
-            new(payload, epochs.RetainFixtureView(), package, Guid.NewGuid(), preparation, Windows.Readiness));
+        return RunAsync(["install"], SetupBuild.WithNativeSupport, package, payload =>
+            new(payload, OpenStore(), package, Guid.NewGuid(), Interruption is null ? preparation : Interruption.Prepare, Windows.Readiness));
     }
 
     // A build that the managed Service hands its hardware access to, and that
@@ -132,7 +172,9 @@ internal sealed class RehearsedComputer : IDisposable
             serviceControl: Windows, processOperations: Windows, healthProbe: Windows, shortcutWriter: Windows,
             uninstallRegistration: Windows, bundleOwnershipRegistration: Windows, installedUninstallerWriter: Windows,
             dynamicLightingIdentityRegistration: Windows, pawnIoPrerequisite: Windows, signInTaskScheduler: Windows,
-            paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid);
+            paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid,
+            payloadFileSystem: Interruption?.PayloadFiles,
+            guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(tree.Paths, Windows, File.GetAttributes));
         // A released Setup does not look at where the Service's image is.
         platform.ReadPredecessorService = setup == SetupBuild.Released
             ? async token => await Windows.Readiness.ReadService(token) with { CommandLine = string.Empty }
@@ -141,7 +183,7 @@ internal sealed class RehearsedComputer : IDisposable
         // The same order as Setup's Program: the incoming package, then the
         // existing selection, then the command.
         using var existing = setup == SetupBuild.WithNativeSupport
-            ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), CancellationToken.None, incoming, HandoffStorage)
+            ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, OpenStore(), CancellationToken.None, incoming, HandoffStorage)
             : null;
         platform.BindExistingNativeSelection(existing);
         Windows.SetupIsRunning = true;
@@ -173,20 +215,25 @@ internal sealed class RehearsedComputer : IDisposable
     }
 
     // The one backend Windows can start and that would then take control. Both
-    // Services decide from the same store, so both are asked every time, and
-    // the Tray and the sign-in tasks must agree with the answer.
-    internal void RequireOwner(LaptopOwner owner, bool running = true, bool agentTaskLeft = false)
+    // Services decide from the same store, so both are asked every time.
+    internal LaptopOwner Owner()
     {
         var selected = Selected;
         // The native launcher starts only a committed epoch once Setup is gone.
         bool managedAdmitted = AdmitsManaged(), nativeAdmitted = selected?.Phase == NativeEpochPhase.Committed;
         Assert.False(managedAdmitted && nativeAdmitted, "both backends may take control");
         string epoch = selected is null ? "none" : Path.Combine(epochs.Root, selected.Epoch, "app");
-        LaptopOwner actual = Windows.ServicePath is not { } path || !File.Exists(path) ? LaptopOwner.None
+        return Windows.ServicePath is not { } path || !File.Exists(path) ? LaptopOwner.None
             : managedAdmitted && path == Path.Combine(tree.Install, "OpenBlade.Service.exe") ? LaptopOwner.Managed
             : nativeAdmitted && path == Path.Combine(epoch, "OpenBlade.Service.exe") ? LaptopOwner.Native
             : LaptopOwner.None;
-        Assert.Equal(owner, actual);
+    }
+
+    // The Tray and the sign-in tasks must agree with the owner.
+    internal void RequireOwner(LaptopOwner owner, bool running = true, bool agentTaskLeft = false)
+    {
+        Assert.Equal(owner, Owner());
+        string epoch = Selected is { } selected ? Path.Combine(epochs.Root, selected.Epoch, "app") : "none";
         Assert.Equal(running ? Windows.ServicePath : null, Windows.RunningImage);
         if (owner == LaptopOwner.None)
         {
@@ -228,6 +275,7 @@ internal sealed class RehearsedComputer : IDisposable
     public void Dispose()
     {
         handoff.Dispose();
+        foreach (var store in stores) { store.Dispose(); }
         epochs.Dispose();
         tree.Dispose();
     }
@@ -270,6 +318,21 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
 {
     private sealed record ServiceProcess(string Image, uint Id, long Created);
 
+    // Fan Stop guardians, which run apart from the Service, and how many of
+    // them Setup holds a handle to.
+    internal List<RehearsedGuardian> Guardians { get; } = [];
+    internal int GuardiansHeld { get; private set; }
+
+    // Setup may look at a guardian and nothing else.
+    private sealed class ObservedGuardian(RehearsedWindows windows, RehearsedGuardian guardian) : ISetupProcess
+    {
+        public int Id => 5000;
+        public bool TryRetainLifetime() => !guardian.HasEnded;
+        public string? ExecutablePath => guardian.HasEnded ? null : guardian.ReadImage();
+        public Task WaitForExitAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("Setup may not wait for a guardian.");
+        public void Dispose() => windows.GuardiansHeld--;
+    }
+
     private readonly Dictionary<string, SignInTaskDefinition> tasks = [];
     private ServiceProcess? process;
     private uint lastProcessId = 100;
@@ -278,6 +341,13 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     // The step that fails, by the name each member gives it below, and what
     // the failure throws. It fails once, as an interrupted run does.
     internal string? FailingStep { get; set; }
+
+    // Called with every step before it is taken.
+    internal Action<string>? Reaching { get; set; }
+
+    // What Setup has registered in Windows, and the process that runs.
+    internal string State => string.Join('\n', [$"service {ServicePath}", $"process {process}", $"uninstall entry {uninstallEntry}",
+        .. tasks.Values.Select(task => $"{task.TaskName} {task.ExecutablePath}").Order(StringComparer.Ordinal)]);
 
     // The native launcher starts a provisional epoch only for a live Setup.
     internal bool SetupIsRunning { get; set; }
@@ -329,6 +399,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
 
     private void Step(string name)
     {
+        Reaching?.Invoke(name);
         if (FailingStep != name) { return; }
         FailingStep = null;
         throw new IOException("injected failure at " + name);
@@ -360,6 +431,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     {
         if (process is not { } stopping) { return; }
         process = null;
+        foreach (var guardian in Guardians.ToArray()) { guardian.ServiceEnded(); }
         string directory = Path.GetDirectoryName(Path.GetDirectoryName(stopping.Image))!;
         string name = $"{stopping.Id}-{stopping.Created}.bin";
         string launch = Path.Combine(directory, "attempts", "launch-" + name);
@@ -396,7 +468,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
             case "description" or "failure" or "failureflag": break;
             case "start": Step("service-start"); Start(); break;
             case "stop": Stop(); break;
-            case "delete": Assert.Null(process); ServicePath = null; break;
+            case "delete": Step("service-deletion"); Assert.Null(process); ServicePath = null; break;
             default: throw new NotSupportedException(arguments[0]);
         }
         return Task.CompletedTask;
@@ -407,8 +479,15 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public Task WaitForDeletionAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken)
     { Assert.Null(ServicePath); return Task.CompletedTask; }
 
-    public IReadOnlyList<ISetupProcess> GetProcessesByName(string processName) =>
-        processName == "OpenBlade.Service" && process is not null ? [GetProcessById((int)process.Id)] : [];
+    public IReadOnlyList<ISetupProcess> GetProcessesByName(string processName)
+    {
+        if (processName == SetupGuardianQuiescenceGuard.ProcessName)
+        {
+            GuardiansHeld += Guardians.Count;
+            return [.. Guardians.Select(guardian => new ObservedGuardian(this, guardian))];
+        }
+        return processName == "OpenBlade.Service" && process is not null ? [GetProcessById((int)process.Id)] : [];
+    }
     public ISetupProcess GetProcessById(int processId)
     {
         Assert.Equal((uint)processId, process?.Id);
@@ -445,7 +524,8 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     void IBundleOwnershipRegistration.Remove() => throw new NotSupportedException();
     Task<bool> IDynamicLightingIdentityRegistration.IsRegisteredAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => Task.FromResult(false);
     Task IDynamicLightingIdentityRegistration.InstallIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => throw new NotSupportedException();
-    Task IDynamicLightingIdentityRegistration.RemoveIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => Task.CompletedTask;
+    Task IDynamicLightingIdentityRegistration.RemoveIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken)
+    { Step("lighting-identity"); return Task.CompletedTask; }
     Task<bool> IPawnIoPrerequisite.EnsureAsync(string stagedPayloadDirectory, CancellationToken cancellationToken) => Task.FromResult(false);
 }
 #endif

@@ -39,7 +39,7 @@ public sealed class NativeGuardianPackageTests
         return WindowsNativeInventoryBurnExtractorTests.SeparateBundle(inventory ?? Inventory(service, agent, guardian), service, agent, managed, edit);
     }
 
-    private static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 3, string[]? imports = null) => WindowsNativeEpochTests.Open(files,
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 3, string[]? imports = null) => WindowsNativeEpochTests.Open(files,
         Bundle(WindowsNativeEpochTests.Image("service", nonce, schema: 2), WindowsNativeEpochTests.Image("agent", nonce, 2, schema: 2), Guardian(nonce, marker, imports)));
 
     private static NativeEpochRecord Current(WindowsNativeEpochFiles files) => NativeEpochRecord.Parse(files.ReadCurrent()!);

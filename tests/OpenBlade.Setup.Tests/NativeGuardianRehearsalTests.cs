@@ -1,0 +1,458 @@
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+using System.ComponentModel;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json;
+using OpenBlade.Deployment.Tests;
+using OpenBlade.NativeCustody;
+
+namespace OpenBlade.Setup.Tests;
+
+// The life of a native package that carries the Fan Stop guardian, through the
+// real Setup, and every way a guardian can stop a Setup run. A product refuses
+// such a package, so each test admits it for itself. RehearsedComputer explains
+// what is real, and NativeLifecycleRehearsalTests rehearses the rest.
+public sealed class NativeGuardianRehearsalTests
+{
+    private const string Guardian = "OpenBlade.FanStop.Guardian.exe";
+    private const string StillRunning = "The installed fan-stop guardian is still running. Setup will preserve its payload and evidence.";
+    private const string Pending = "Fan-stop guardian ownership is pending. Preserve its process and evidence before continuing Setup.";
+    private const string Unidentified = "A fan-stop guardian process could not be identified.";
+    private const string Unknown = "Setup could not establish that the fan-stop guardian is quiescent. Preserve its process and evidence.";
+
+    // Two images, three, three again, two again, and the managed version. The
+    // epochs before the current one stay readable to both readers as well.
+    [Fact]
+    public async Task EitherPackageVersionFollowsTheOtherAndTheManagedVersionFollowsBoth()
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = new RehearsedComputer();
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 1"));
+        List<bool> epochs = [];
+        foreach (var (build, guardian) in new[] { ('b', false), ('c', true), ('d', true), ('d', true), ('e', false), ('f', true) })
+        {
+            Assert.Equal(0, await computer.InstallNativeAsync(build, guardian: guardian));
+            epochs.Add(guardian);
+            computer.RequireOwner(LaptopOwner.Native);
+            Assert.Equal((NativeEpochPhase.Committed, epochs.Count), (computer.Selected!.Phase, computer.Selected.Ordinal));
+            await RequireBothReadersAsync(computer, epochs);
+            computer.Windows.Restart();
+            computer.RequireOwner(LaptopOwner.Native);
+        }
+
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport));
+
+        computer.RequireOwner(LaptopOwner.Managed);
+        Assert.Equal(NativeEpochPhase.Retired, computer.Selected!.Phase);
+        await RequireBothReadersAsync(computer, epochs);
+        computer.RequireSavedDataUntouched();
+    }
+
+    // Setup ends at each of its writes while it moves between the package
+    // versions. Never may both backends take control, and Setup run again
+    // finishes the change.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    public async Task SetupRunAgainFinishesAnUpgradeThatEndedAtAnyWrite(bool from, bool to)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        var complete = new SetupInterruption();
+        using (var computer = await InstalledAsync()) { computer.Interruption = complete; Assert.Equal(0, await computer.InstallNativeAsync('c', guardian: to)); }
+        // Both epochs' records, both moves and what Setup registers in Windows.
+        foreach (string write in (string[])["Retired.bin", "Reserved", "PackageWritten", "origin.bin", "Provisional.bin", "current.bin", "MoveDirectory", "service-start", "Committed.bin"])
+        { Assert.Contains(write, complete.Writes); }
+
+        // Each write has a computer of its own.
+        var unfinished = new string?[complete.Writes.Count];
+        await Parallel.ForAsync(0, unfinished.Length, new ParallelOptions { MaxDegreeOfParallelism = 4 }, async (write, _) =>
+        {
+            try { await FinishAfterEndAsync(write); }
+            catch (Exception failure) { unfinished[write] = $"{write} {complete.Writes[write]}: {failure}"; }
+        });
+        // Assert.Empty would cut the reasons short.
+        Assert.True(unfinished.All(reason => reason is null), string.Join(Environment.NewLine, unfinished.OfType<string>()));
+
+        async Task FinishAfterEndAsync(int write)
+        {
+            using var computer = await InstalledAsync();
+            var interruption = computer.Interruption = new SetupInterruption(write);
+            await Assert.ThrowsAnyAsync<Exception>(() => computer.InstallNativeAsync('c', guardian: to));
+            Assert.True(interruption.Ended);
+            Assert.Equal(complete.Writes.Take(write), interruption.Writes);
+            computer.Interruption = null;
+            Assert.NotEqual(LaptopOwner.Managed, computer.Owner());
+            computer.Windows.Stop();
+
+            await ClearLeftoversAsync(computer);
+            Assert.Equal(0, await computer.InstallNativeAsync('c', guardian: to));
+
+            computer.RequireOwner(LaptopOwner.Native);
+            Assert.Equal(to, computer.Selected!.GuardianId is not null);
+            computer.RequireSavedDataUntouched();
+        }
+
+        async Task<RehearsedComputer> InstalledAsync()
+        {
+            var computer = new RehearsedComputer();
+            Assert.Equal(0, await computer.InstallNativeAsync('b', guardian: from));
+            return computer;
+        }
+    }
+
+    // No Service runs that could end these guardians, so Setup refuses before
+    // its first change. The same computer takes the same command once the
+    // guardian is gone.
+    [Theory]
+    [InlineData("install")]
+    [InlineData("update")]
+    [InlineData("repair")]
+    [InlineData("return to managed")]
+    [InlineData("uninstall")]
+    [InlineData("uninstall and remove data")]
+    public async Task AGuardianThatNothingEndsStopsSetupBeforeAnyChange(string command)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = await PrepareAsync(command);
+        computer.Windows.Stop();
+
+        foreach (var (guardian, message) in new (Func<string?>, string)[]
+        {
+            (() => EpochGuardian(computer, computer.Selected!.Epoch), StillRunning),
+            (() => EpochGuardian(computer, EarlierEpoch(computer)), StillRunning),
+            (() => Path.Combine(computer.InstallDirectory, Guardian), StillRunning),
+            (() => Path.Combine(computer.ProgramFiles, "OpenBlade.rollback." + new string('a', 32), Guardian), StillRunning),
+            (() => "", Unidentified),
+            (() => throw new Win32Exception(5), Unknown),
+        })
+        {
+            computer.Windows.Guardians.Add(new(guardian));
+            await RequireRefusedUnchangedAsync(message);
+            Assert.Single(computer.Windows.Guardians);
+            computer.Windows.Guardians.Clear();
+        }
+        string reservation = Reserve(computer);
+        await RequireRefusedUnchangedAsync(Pending);
+        File.Delete(reservation);
+        // Another program's process of that name is no reason to stop.
+        computer.Windows.Guardians.Add(new(() => Path.Combine(computer.ProgramFiles, "Other", Guardian)));
+
+        Assert.Equal(0, await RunAsync(computer, command));
+
+        RequireDone(computer, command);
+
+        async Task RequireRefusedUnchangedAsync(string message)
+        {
+            var before = computer.State();
+            Assert.Equal(message, (await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(computer, command))).Message);
+            Assert.Equal(before, computer.State());
+            Assert.Equal(0, computer.Windows.GuardiansHeld);
+        }
+    }
+
+    // The guardian of an active Fan Stop returns the fans to Automatic and ends
+    // when its Service stops. Windows may still list it a moment later.
+    [Theory]
+    [InlineData("install", false)]
+    [InlineData("update", false)]
+    [InlineData("update", true)]
+    [InlineData("repair", false)]
+    [InlineData("return to managed", false)]
+    [InlineData("uninstall", true)]
+    [InlineData("uninstall and remove data", false)]
+    public async Task AGuardianThatEndsWithItsServiceDoesNotStopSetup(string command, bool listed)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = await PrepareAsync(command);
+        string reservation = Reserve(computer);
+        string image = command == "install" ? Path.Combine(computer.InstallDirectory, Guardian) : EpochGuardian(computer, computer.Selected!.Epoch);
+        RehearsedGuardian guardian = null!;
+        guardian = new(() => image)
+        {
+            ServiceStopped = () =>
+            {
+                File.Move(reservation, Path.Combine(computer.GuardianStore, new string('1', 32) + ".completed.json"));
+                guardian.HasEnded = true;
+                if (!listed) { computer.Windows.Guardians.Clear(); }
+            },
+        };
+        computer.Windows.Guardians.Add(guardian);
+
+        Assert.Equal(0, await RunAsync(computer, command));
+
+        Assert.True(guardian.HasEnded);
+        Assert.Equal(0, computer.Windows.GuardiansHeld);
+        RequireDone(computer, command);
+    }
+
+    // Setup had to stop the Service to learn that its guardian stays. It has
+    // replaced and retired nothing by then, and ends no guardian.
+    [Theory]
+    [InlineData("install")]
+    [InlineData("update")]
+    [InlineData("repair")]
+    [InlineData("return to managed")]
+    [InlineData("uninstall")]
+    [InlineData("uninstall and remove data")]
+    public async Task AGuardianThatOutlivesItsServiceStopsSetupBeforeItReplacesAnything(string command)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = await PrepareAsync(command);
+        string reservation = Reserve(computer);
+        string epoch = computer.Selected!.Epoch;
+        computer.Windows.Guardians.Add(new(() => command == "install" ? Path.Combine(computer.InstallDirectory, Guardian) : EpochGuardian(computer, epoch)));
+        var (files, store) = (computer.InstalledFiles(), Store());
+
+        await RequireRefusedAsync(Pending);
+        File.Delete(reservation);
+        await RequireRefusedAsync(StillRunning);
+
+        computer.Windows.Guardians.Clear();
+        Assert.Equal(0, await RunAsync(computer, command));
+        RequireDone(computer, command);
+
+        async Task RequireRefusedAsync(string message)
+        {
+            if (computer.Windows.RunningImage is null) { computer.Windows.Start(); }
+            var refusal = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(computer, command));
+            Assert.Contains(message, refusal.ToString(), StringComparison.Ordinal);
+            Assert.Single(computer.Windows.Guardians);
+            Assert.Equal(0, computer.Windows.GuardiansHeld);
+            Assert.Equal(files, computer.InstalledFiles());
+            Assert.Equal(store, Store());
+            // The guardian also keeps the copy that Setup had prepared.
+            Assert.Equal(command.StartsWith("uninstall", StringComparison.Ordinal) ? [] : ["installing"], computer.PayloadLeftovers());
+            computer.RemovePayloadLeftovers();
+            // A first native install starts the managed version again. After a
+            // native version nothing is restored: it stays selected, stopped
+            // and without its sign-in tasks until Setup runs again.
+            if (command == "install") { computer.RequireOwner(LaptopOwner.Managed); }
+            else
+            {
+                Assert.Equal((LaptopOwner.Native, null, null), (computer.Owner(), computer.Windows.RunningImage, computer.Windows.SignInAgent));
+            }
+        }
+
+        // What the Service itself records when it stops is not Setup's.
+        Dictionary<string, string> Store() => computer.State().Where(file => file.Key.Contains(Path.GetFileName(computer.Epochs.Root), StringComparison.Ordinal)
+            && !file.Key.Contains(@"\attempts\", StringComparison.Ordinal)).ToDictionary();
+    }
+
+    // Setup asks again before every change that follows. The Service is never
+    // started and no file is removed once a guardian runs.
+    [Theory]
+    [InlineData("update", "lighting-identity", "files")]
+    [InlineData("update", "uninstaller", "service")]
+    [InlineData("uninstall", "lighting-identity", "files")]
+    public async Task AGuardianThatAppearsLaterStopsTheNextChange(string command, string step, string kept)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = await PrepareAsync(command);
+        computer.Windows.Stop();
+        var (files, service) = (computer.InstalledFiles(), computer.Windows.ServicePath);
+        string image = EpochGuardian(computer, computer.Selected!.Epoch);
+        computer.Windows.Reaching = reached =>
+        {
+            if (reached == step && computer.Windows.Guardians.Count == 0) { computer.Windows.Guardians.Add(new(() => image)); }
+        };
+
+        var refusal = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(computer, command));
+
+        Assert.Contains(StillRunning, refusal.ToString(), StringComparison.Ordinal);
+        Assert.Single(computer.Windows.Guardians);
+        Assert.Equal(0, computer.Windows.GuardiansHeld);
+        Assert.Null(computer.Windows.RunningImage);
+        if (kept == "files") { Assert.Equal(files, computer.InstalledFiles()); } else { Assert.Equal(service, computer.Windows.ServicePath); }
+        computer.Windows.Reaching = null;
+        computer.Windows.Guardians.Clear();
+        await ClearLeftoversAsync(computer);
+        Assert.Equal(0, await RunAsync(computer, command));
+        RequireDone(computer, command);
+    }
+
+    // The epochs stay with every file, the guardian's image included, with or
+    // without the saved data. The guardian's own history is saved data.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUninstallKeepsEveryEpochAndOnlyRemovingDataRemovesTheGuardiansHistory(bool removeData)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = await PrepareAsync("uninstall");
+        string history = Path.Combine(computer.GuardianStore, new string('1', 32) + ".completed.json");
+        File.Move(Reserve(computer), history);
+        computer.Windows.Stop();
+        string[] epochs = [.. Directory.EnumerateFiles(computer.Epochs.Root, "package.bin", SearchOption.AllDirectories).Select(path => Path.GetDirectoryName(path)!)];
+        Assert.Equal(2, epochs.Length);
+        var before = EpochFiles();
+
+        Assert.Equal(0, await computer.UninstallAsync(removeData));
+
+        computer.RequireOwner(LaptopOwner.None, running: false);
+        var after = EpochFiles();
+        Assert.All(before, file => Assert.Equal(file.Value, after[file.Key]));
+        Assert.All(epochs, epoch =>
+        {
+            Assert.True(File.Exists(Path.Combine(epoch, "Retired.bin")));
+            Assert.True(File.Exists(Path.Combine(epoch, "app", Guardian)));
+        });
+        Assert.Equal(!removeData, File.Exists(history));
+        Assert.Equal(!removeData, Directory.Exists(computer.GuardianStore));
+        await RequireBothReadersAsync(computer, [true, true]);
+        // Either product can be installed over what stays.
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2"));
+        computer.RequireOwner(LaptopOwner.Managed);
+        Assert.Equal(0, await computer.InstallNativeAsync('d', guardian: true));
+        computer.RequireOwner(LaptopOwner.Native);
+        await RequireBothReadersAsync(computer, [true, true, true]);
+
+        // The current phase of an epoch is written beside it, never into it.
+        Dictionary<string, string> EpochFiles() => epochs.SelectMany(epoch => Directory.EnumerateFiles(epoch, "*", SearchOption.AllDirectories))
+            .ToDictionary(path => path, path => Convert.ToHexString(File.ReadAllBytes(path)));
+    }
+
+    // Setup's Program opens the package with this reader before it looks at the
+    // computer. A package or an epoch that got past it is refused as well.
+    [Fact]
+    public async Task ProductionRefusesAPackageWithTheGuardianAtSetupsEntry()
+    {
+        Assert.False(NativePackageRecipe.AdmitsGuardian);
+        using var computer = new RehearsedComputer();
+        await computer.InstallManagedAsync("managed 1");
+        var before = computer.State();
+
+        var refused = await Assert.ThrowsAsync<InvalidDataException>(() => computer.InstallNativeAsync('b', guardian: true));
+
+        Assert.Contains("size of the admitted version", refused.Message, StringComparison.Ordinal);
+        Assert.Equal(before, computer.State());
+
+        NativePackageRecipe.AdmitGuardianForTest();
+        var package = await NativeGuardianPackageTests.Package(computer.Epochs);
+        NativePackageRecipe.AdmitGuardianForTest(false);
+        var restored = await Assert.ThrowsAsync<SetupPreviousVersionRestoredException>(() => computer.InstallNativeAsync('b', package));
+        Assert.Equal("A native package with the Fan Stop guardian is not admitted.", restored.InnerException!.Message);
+        Assert.Null(computer.Selected);
+        computer.RequireOwner(LaptopOwner.Managed);
+
+        NativePackageRecipe.AdmitGuardianForTest();
+        Assert.Equal(0, await computer.InstallNativeAsync('b', guardian: true));
+        NativePackageRecipe.AdmitGuardianForTest(false);
+        before = computer.State();
+        foreach (var command in new Func<Task<int>>[]
+        {
+            () => computer.InstallNativeAsync('c'),
+            () => computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport),
+            () => computer.UninstallAsync(),
+        })
+        {
+            await Assert.ThrowsAnyAsync<Exception>(command);
+            Assert.Equal(before, computer.State());
+        }
+    }
+
+    // Every install refuses the folders of an interrupted one. Until Setup
+    // removes them itself, a user uninstalls and deletes them first.
+    private static async Task ClearLeftoversAsync(RehearsedComputer computer)
+    {
+        if (computer.PayloadLeftovers().Length == 0) { return; }
+        Assert.Equal(0, await computer.UninstallAsync());
+        computer.RemovePayloadLeftovers();
+    }
+
+    // The two readers of an installed epoch. Custody opens the selection as
+    // Setup does. The native reader's table and layouts are the ones that
+    // native_package/guardian_role_tests.rs writes to native-package-v3.json
+    // and reads back, so every retained epoch is held to that file.
+    private static async Task RequireBothReadersAsync(RehearsedComputer computer, IReadOnlyList<bool> guardians)
+    {
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(Deployment.LocalDevNativePackageTrust.Default, computer.Epochs.RetainFixtureView(), CancellationToken.None))
+        {
+            Assert.Equal(computer.Selected, selection!.Record);
+            Assert.Equal(guardians[^1], selection.Record.GuardianId is not null);
+        }
+
+        using var data = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "native-package-v3.json")));
+        JsonElement[] recipes = [.. data.RootElement.GetProperty("recipes").EnumerateArray()];
+        string[] records = [.. Directory.EnumerateFiles(computer.Epochs.Root, "selection-*.bin").GroupBy(path => Path.GetFileName(path)[..30]).Order(Comparer<IGrouping<string, string>>.Create((a, b) => string.CompareOrdinal(a.Key, b.Key)))
+            .Select(ordinal => ordinal.Order(StringComparer.Ordinal).Last())];
+        Assert.Equal(guardians.Count, records.Length);
+        foreach (var (record, guardian) in records.Zip(guardians)) { RequireNativeLayout(computer.Epochs.Root, record, recipes[guardian ? 1 : 0]); }
+    }
+
+    private static void RequireNativeLayout(string store, string selection, JsonElement recipe)
+    {
+        JsonElement[] images = [.. recipe.GetProperty("images").EnumerateArray()];
+        string[] epoch = Fields(File.ReadAllBytes(selection), recipe.GetProperty("epochHeader").GetString()!, recipe.GetProperty("epochFields").GetInt32());
+        string directory = Path.Combine(store, epoch[1]), app = Path.Combine(directory, "app");
+        byte[] package = File.ReadAllBytes(Path.Combine(directory, "package.bin")), roles = File.ReadAllBytes(Path.Combine(directory, "roles.bin"));
+        string[] fields = Fields(package, recipe.GetProperty("packageHeader").GetString()!, recipe.GetProperty("packageFields").GetInt32());
+        Assert.Equal((recipe.GetProperty("name").GetString(), epoch[5], Digest(roles)), (fields[10], Digest(package), fields[7]));
+        byte[] header = recipe.GetProperty("inventoryHeader").GetBytesFromBase64();
+        // The build's revision and version follow the header, then one digest for each image.
+        const int build = 28;
+        Assert.Equal(header, roles[..header.Length]);
+        Assert.Equal(header.Length + build + images.Length * SHA256.HashSizeInBytes, roles.Length);
+        Assert.Equal(images.Select(image => image.GetProperty("file").GetString()).Order(StringComparer.Ordinal),
+            Directory.EnumerateFileSystemEntries(app).Select(Path.GetFileName).Order(StringComparer.Ordinal));
+        string[] ids = images.Length == 3 ? [epoch[7], epoch[8], epoch[11]] : [epoch[7], epoch[8]];
+        foreach (var ((image, id), index) in images.Zip(ids).Select((pair, index) => (pair, index)))
+        {
+            string[] artifact = Fields(Convert.FromBase64String(fields[image.GetProperty("recordField").GetInt32()]), "OpenBlade.NativeArtifactRecord.v2", 11);
+            byte[] installed = File.ReadAllBytes(Path.Combine(app, image.GetProperty("file").GetString()!));
+            Assert.Equal((id, image.GetProperty("role").GetString(), installed.Length.ToString(), Digest(installed)), (artifact[0], artifact[1], artifact[7], artifact[8]));
+            Assert.Equal(artifact[8], Convert.ToHexStringLower(roles.AsSpan(header.Length + build + index * SHA256.HashSizeInBytes, SHA256.HashSizeInBytes)));
+        }
+
+        static string Digest(byte[] bytes) => Convert.ToHexStringLower(SHA256.HashData(bytes));
+        static string[] Fields(byte[] record, string header, int count)
+        {
+            string[] lines = Encoding.ASCII.GetString(record).Split('\n');
+            Assert.Equal((header, count + 2, ""), (lines[0], lines.Length, lines[^1]));
+            return lines[1..^1];
+        }
+    }
+
+    private static string EpochGuardian(RehearsedComputer computer, string epoch) => Path.Combine(computer.Epochs.Root, epoch, "app", Guardian);
+    private static string EarlierEpoch(RehearsedComputer computer) =>
+        Path.GetFileName(Path.GetDirectoryName(Directory.EnumerateFiles(computer.Epochs.Root, "Retired.bin", SearchOption.AllDirectories).First()))!;
+
+    // What the Service writes before it starts a guardian. It renames the file
+    // once that guardian's work is done.
+    private static string Reserve(RehearsedComputer computer)
+    {
+        string path = Path.Combine(computer.GuardianStore, "pending.json");
+        Directory.CreateDirectory(computer.GuardianStore);
+        File.WriteAllText(path, "reservation");
+        return path;
+    }
+
+    // A computer on which the command makes sense, with an epoch before the
+    // current one. A first install over the managed version comes after a
+    // native version that was replaced.
+    private static async Task<RehearsedComputer> PrepareAsync(string command)
+    {
+        var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b', guardian: true);
+        Assert.Equal(0, command == "install" ? await computer.InstallManagedAsync("managed 1", SetupBuild.WithNativeSupport) : await computer.InstallNativeAsync('c', guardian: true));
+        return computer;
+    }
+
+    private static Task<int> RunAsync(RehearsedComputer computer, string command) => command switch
+    {
+        "install" or "update" => computer.InstallNativeAsync('d', guardian: true),
+        "repair" => computer.InstallNativeAsync('c', guardian: true),
+        "return to managed" => computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport),
+        "uninstall" => computer.UninstallAsync(),
+        "uninstall and remove data" => computer.UninstallAsync(removeData: true),
+        _ => throw new ArgumentOutOfRangeException(nameof(command)),
+    };
+
+    private static void RequireDone(RehearsedComputer computer, string command)
+    {
+        LaptopOwner owner = command.StartsWith("uninstall", StringComparison.Ordinal) ? LaptopOwner.None
+            : command == "return to managed" ? LaptopOwner.Managed : LaptopOwner.Native;
+        computer.RequireOwner(owner, running: owner != LaptopOwner.None);
+    }
+}
+#endif
