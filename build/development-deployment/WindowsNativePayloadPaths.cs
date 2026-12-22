@@ -1,3 +1,5 @@
+using OpenBlade.NativeCustody;
+
 namespace OpenBlade.Deployment;
 
 // Where one bundle keeps its native inventory and role images.
@@ -7,7 +9,7 @@ namespace OpenBlade.Deployment;
 // their native roles take the paths of the managed Service and Session Agent executables.
 internal sealed class WindowsNativePayloadPaths
 {
-    private const string SeparateFolder = @"payload\native";
+    private const string SeparateFolder = @"payload\" + NativePayloadFolder.Name;
     private readonly string prefix;
     private readonly bool installedNames;
 
