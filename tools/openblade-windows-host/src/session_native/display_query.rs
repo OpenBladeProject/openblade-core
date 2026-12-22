@@ -27,12 +27,12 @@ use tokio::{
 };
 #[cfg(feature = "agent-display-automation-v1")]
 mod automation;
-#[cfg(openblade_function_row_brightness)]
-mod brightness_port;
 #[cfg(feature = "agent-display-brightness-write-v1")]
 mod brightness_write;
 #[cfg(feature = "agent-display-color-write-v1")]
 mod color_write;
+#[cfg(openblade_function_row_display)]
+mod display_port;
 #[cfg(feature = "agent-display-hdr-write-v1")]
 mod hdr_write;
 #[cfg(openblade_display_manual_write)]
@@ -42,23 +42,25 @@ mod observation;
 mod profile_apply;
 #[cfg(openblade_display_write)]
 mod recovery;
+#[cfg(openblade_function_row_refresh)]
+mod refresh_cycle;
 #[cfg(feature = "agent-display-refresh-write-v1")]
 mod refresh_write;
 #[cfg(openblade_display_write)]
 mod write;
 #[cfg(feature = "agent-display-automation-v1")]
 pub(super) use automation::Automation;
-#[cfg(all(
-    openblade_function_row_brightness,
-    feature = "agent-snap-tap-driver-v1"
-))]
-pub(super) use brightness_port::RELAYED_STEP_LIMIT;
-#[cfg(openblade_function_row_brightness)]
-pub(super) use brightness_port::{BrightnessPort, StepOutcome};
 #[cfg(feature = "agent-display-brightness-write-v1")]
 use brightness_write::{SetBrightness, WriteOutcome};
 #[cfg(feature = "agent-display-color-write-v1")]
 use color_write::SetColorProfile;
+#[cfg(all(
+    openblade_function_row_brightness,
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(super) use display_port::RELAYED_STEP_LIMIT;
+#[cfg(openblade_function_row_display)]
+pub(super) use display_port::{DisplayPort, StepOutcome};
 #[cfg(feature = "agent-display-hdr-write-v1")]
 use hdr_write::SetHdr;
 #[cfg(openblade_display_manual_write)]
@@ -510,12 +512,12 @@ pub(super) async fn run(
     stop: watch::Receiver<bool>,
     #[cfg(openblade_display_write)] power: super::power_admission::PowerAdmission,
     #[cfg(feature = "agent-display-automation-v1")] automation: Automation,
-    #[cfg(openblade_function_row_brightness)] port: Arc<BrightnessPort>,
+    #[cfg(openblade_function_row_display)] port: Arc<DisplayPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let endpoint = Endpoint::current_user_display().map_err(diagnostics::listener)?;
     let claim = || endpoint.claim().map_err(diagnostics::claim);
-    #[cfg(openblade_function_row_brightness)]
+    #[cfg(openblade_function_row_display)]
     let publish = |supplier: &WindowsSupplier| {
         port.publish_route(supplier.writer.clone(), supplier.brightness.clone())
     };
@@ -530,7 +532,7 @@ pub(super) async fn run(
             let applier = writer.applier(brightness.clone());
             Ok((WindowsSupplier { brightness, writer }, (local, applier)))
         },
-        #[cfg(openblade_function_row_brightness)]
+        #[cfg(openblade_function_row_display)]
         publish,
         async |supplier, (local, applier)| {
             serve_automated(
@@ -565,7 +567,7 @@ pub(super) async fn run(
             };
             Ok((supplier, local))
         },
-        #[cfg(openblade_function_row_brightness)]
+        #[cfg(openblade_function_row_display)]
         publish,
         async |supplier, local| {
             let mut serving_stop = local.subscribe();
@@ -585,7 +587,7 @@ pub(super) async fn run(
 
 /// One lifetime of the Display endpoint, in the order every exit keeps:
 /// claim the managed Display pipe, build the supplier, publish the function
-/// row's brightness route, serve, withdraw the route, drain the brightness
+/// row's display route, serve, withdraw the route, drain the brightness
 /// owner (closing and joining persistent WMI ownership), and only then
 /// release the claim. The withdrawal waits, bounded, for a step that copied
 /// the route before it (`Publication::withdraw`). A route therefore exists
@@ -594,26 +596,18 @@ pub(super) async fn run(
 /// on an owner being drained.
 /// The drain runs after every serving exit, and a serving error is kept over
 /// a drain error.
-async fn lifetime<
-    C,
-    S: Supplier,
-    A,
-    #[cfg(openblade_function_row_brightness)] R: Send + 'static,
->(
+async fn lifetime<C, S: Supplier, A, #[cfg(openblade_function_row_display)] R: Send + 'static>(
     claim: impl FnOnce() -> io::Result<C>,
     build: impl AsyncFnOnce() -> io::Result<(S, A)>,
-    #[cfg(openblade_function_row_brightness)] publish: impl FnOnce(
-        &S,
-    )
-        -> brightness_port::Publication<R>,
+    #[cfg(openblade_function_row_display)] publish: impl FnOnce(&S) -> display_port::Publication<R>,
     serve: impl AsyncFnOnce(&mut S, A) -> io::Result<()>,
 ) -> io::Result<()> {
     let _claim = claim()?;
     let (mut supplier, serving) = build().await?;
-    #[cfg(openblade_function_row_brightness)]
+    #[cfg(openblade_function_row_display)]
     let published = publish(&supplier);
     let result = serve(&mut supplier, serving).await;
-    #[cfg(openblade_function_row_brightness)]
+    #[cfg(openblade_function_row_display)]
     published.withdraw().await;
     let drained = supplier.drain().await;
     result.and(drained)

@@ -217,8 +217,8 @@ impl<F: CheckpointFile> Recovery<F> {
     }
 
     /// An unconfirmed function-row step: no pending transition may run, and
-    /// so clear the pause, before an explicit read resolves brightness.
-    #[cfg(openblade_function_row_brightness)]
+    /// so clear the pause, before an explicit read resolves the step's field.
+    #[cfg(openblade_function_row_display)]
     pub(super) fn cancel_for_step(&mut self) {
         self.cancel_active();
     }

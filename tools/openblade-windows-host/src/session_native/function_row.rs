@@ -26,6 +26,8 @@
 //!   that also selects the manual brightness write (`display_brightness`).
 //!   The layer's navigation keys and touchpad toggle inject keys, and Fn+P
 //!   goes to the performance shortcut role when it is built (`effects`).
+//! - `refresh` queues Fn+R and cycles the refresh rate on its own worker, in
+//!   a build that also selects the manual refresh-rate write.
 //! - `host` owns the hook and worker threads and their retirement.
 //! - `status` writes the function-row status the Tray reads.
 //!
@@ -58,6 +60,8 @@ mod host;
 mod media;
 mod ownership;
 mod preference;
+#[cfg(openblade_function_row_refresh)]
+mod refresh;
 mod status;
 // The Razer-driver worker's relay, which only the driver role starts.
 #[cfg(all(feature = "agent-snap-tap-driver-v1", not(test)))]
@@ -81,6 +85,9 @@ pub(crate) use {
 /// Fn+P's destination: the performance shortcut role's queue (managed
 /// `publishPerformanceShortcut(FunctionP)`), from a build with both roles.
 pub(crate) type PerformancePort = Arc<dyn Fn() + Send + Sync>;
+/// Fn+R's destination: the refresh-rate worker's queue (`refresh`), from a
+/// build with the refresh-rate write.
+type RefreshPort = Arc<dyn Fn() + Send + Sync>;
 use host::{Hooks, Supervisor, WindowsHooks};
 use ownership::{Guard, JournalGuard};
 use preference::{FilePreference, Preference};
@@ -133,20 +140,27 @@ pub(super) async fn run(
     admission: Arc<Admission>,
     performance: Option<PerformancePort>,
     driver: Option<Arc<super::input_owner::InputOwner>>,
-    #[cfg(openblade_function_row_brightness)] brightness: Arc<super::display_query::BrightnessPort>,
+    #[cfg(openblade_function_row_display)] display_port: Arc<super::display_query::DisplayPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
-    admit_layer_shortcuts(&admission, performance.as_ref());
-    // Only keys whose action this build can perform now are suppressed.
-    #[cfg(openblade_function_row_brightness)]
-    effects::watch(&admission, &brightness);
-    #[cfg(not(openblade_function_row_brightness))]
-    admission.set_performable(effects::performable(false));
+    // Only keys whose action this build can perform now are suppressed. Fn+P
+    // needs the performance shortcut role's queue.
+    #[cfg(openblade_function_row_display)]
+    effects::watch(&admission, performance.is_some(), &display_port);
+    #[cfg(not(openblade_function_row_display))]
+    effects::admit(&admission, performance.is_some(), false);
+    // Closed, and its running cycle canceled, when this role ends.
+    #[cfg(openblade_function_row_refresh)]
+    let refresh = refresh::Refresh::start(display_port.clone(), &admission, record)?;
+    #[cfg(openblade_function_row_refresh)]
+    let refresh_port = Some(refresh.port());
+    #[cfg(not(openblade_function_row_refresh))]
+    let refresh_port = None;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
     let session = origin.session;
     #[cfg(openblade_function_row_brightness)]
     let display = display_brightness::DisplayBrightness::new(
-        brightness,
+        display_port,
         Arc::new(display_brightness::Osd::current_user(record)),
     );
     let status = StatusFile::new(&directory, keyboard_status::FUNCTION_ROW, session);
@@ -155,6 +169,7 @@ pub(super) async fn run(
             record,
             Arc::clone(&origin),
             performance,
+            refresh_port,
             #[cfg(openblade_function_row_brightness)]
             display,
         ),
@@ -181,12 +196,6 @@ pub(super) async fn run(
     .await
 }
 
-/// Only layer shortcuts this build can perform now are suppressed: Fn+P needs
-/// the performance shortcut role's queue.
-fn admit_layer_shortcuts(admission: &Admission, performance: Option<&PerformancePort>) {
-    admission.set_layer_shortcuts(effects::LayerShortcuts::of(performance.is_some()));
-}
-
 /// Stop and wake for the supervisor thread.
 struct Signals {
     stop: AtomicBool,
@@ -195,9 +204,11 @@ struct Signals {
 
 impl Signals {
     /// Pass-through first, then retire the hook: every key passes before the
-    /// supervisor can see the stop and start the drain.
+    /// supervisor can see the stop and start the drain. The layer's queued
+    /// actions end with it.
     fn retire(&self, admission: &Admission) {
         admission.invalidate();
+        admission.cancel_layer_actions();
         self.stop.store(true, SeqCst);
         let _ = self.wake.try_send(());
     }

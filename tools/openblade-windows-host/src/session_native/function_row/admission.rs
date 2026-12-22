@@ -15,7 +15,7 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex, MutexGuard, Weak,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicBool, Ordering::Release},
     },
     time::{Duration, Instant},
@@ -333,6 +333,8 @@ pub(crate) struct Admission {
     /// How often managed would have run `ResetFunctionPInput`, moved on under
     /// the state's lock with what caused it, for the driver worker's Fn.
     fn_resets: watch::Sender<u32>,
+    /// Told of each reset, for the layer's queued actions.
+    on_reset: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Admission {
@@ -344,6 +346,7 @@ impl Admission {
             function_key: Some(Arc::clone(&function_key)),
             usage: Arc::default(),
             fn_resets: watch::Sender::default(),
+            on_reset: OnceLock::new(),
         });
         // Weak: the observer outlives no role, and a cycle would keep both.
         let listener: Weak<Self> = Arc::downgrade(&admission);
@@ -409,15 +412,46 @@ impl Admission {
     }
 
     /// Managed `ResetFunctionPInput`: the layer forgets its Fn and pending
-    /// actions, and the shared observer `AssumeReleased`, outside the lock
-    /// because the observer calls back into it.
+    /// actions, its queued ones are canceled, and the shared observer
+    /// `AssumeReleased`, outside the lock because the observer calls back
+    /// into it.
     fn release_fn(&self) {
+        self.cancel_layer_actions();
         if let Some(sink) = &self.state().sink {
             sink.reset_layer_fn();
         }
         if let Some(function_key) = &self.function_key {
             function_key.assume_released();
         }
+    }
+
+    /// Call `cancel` for each reset, outside this admission's lock. The role
+    /// sets it once.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn on_reset(&self, cancel: Box<dyn Fn() + Send + Sync>) {
+        let set = self.on_reset.set(cancel);
+        debug_assert!(set.is_ok(), "one role observes the resets");
+    }
+
+    /// Managed `CancelBlade18FnActions` and `ClearPendingBlade18FnActions`.
+    pub(super) fn cancel_layer_actions(&self) {
+        if let Some(cancel) = self.on_reset.get() {
+            cancel();
+        }
+    }
+
+    /// Whether the latest status, still admitted at `now`, admits the layer's
+    /// input on a model whose layer has `shortcut`: a queued action's check
+    /// before it runs.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn admits_layer_shortcut(&self, shortcut: Shortcuts, now: Instant) -> bool {
+        let state = self.state();
+        state.resets.admitted()
+            && state
+                .status
+                .and_then(|status| status.layer)
+                .is_some_and(|profile| profile.allows(shortcut))
+            && state.valid_until.is_some_and(|until| now < until)
     }
 
     /// The subscription is still open: extend the lease from `now`.

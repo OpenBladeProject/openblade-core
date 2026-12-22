@@ -1627,6 +1627,7 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-display-brightness-write-v1'),
+              @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-display-refresh-write-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-display-automation-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1'),
               @('openblade-windows-agent-candidate', 'agent-display-automation-v1'),

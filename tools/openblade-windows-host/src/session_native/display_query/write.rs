@@ -101,21 +101,22 @@ pub(super) fn begin<F: CheckpointFile>(
     }))
 }
 
-/// `begin` for a function-row display brightness step: the same write gate,
-/// but the step's own record (`Recovery::begin_step`), and a step without a
-/// trusted power context is refused before it. A refusal is the error alone:
-/// the key reads no reply.
-#[cfg(openblade_function_row_brightness)]
+/// `begin` for a function-row step of `fields`: the same write gate, but the
+/// step's own record (`Recovery::begin_step`), and a step without a trusted
+/// power context is refused before it. A refusal is the error alone: the key
+/// reads no reply.
+#[cfg(openblade_function_row_display)]
 pub(super) fn begin_step<F: CheckpointFile>(
     recovery: &Mutex<Recovery<F>>,
+    fields: Fields,
     paused: &'static str,
     power: Option<PowerContext>,
 ) -> io::Result<Option<&'static str>> {
     let Some(power) = power else {
         return Ok(Some(UNCONFIRMED_POWER));
     };
-    start(recovery, Fields::BRIGHTNESS, paused, |recovery| {
-        recovery.begin_step(Some(power.source))
+    start(recovery, fields, paused, |recovery| {
+        recovery.begin_step(fields, Some(power.source))
     })
 }
 
@@ -471,6 +472,23 @@ impl Writer {
             brightness,
             &self.recovery,
             request,
+            canceled,
+        )
+    }
+
+    /// Blocking: one Fn+R cycle on the same gate and checkpoint as
+    /// `set_refresh_rate`. `Some` after a confirmed change.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn cycle_refresh_rate(
+        &self,
+        brightness: &SharedBrightness,
+        canceled: &std::sync::atomic::AtomicBool,
+    ) -> io::Result<(super::recovery::Status, Option<()>)> {
+        super::refresh_cycle::cycle(
+            &self.recovery,
+            &self.gate,
+            &mut self.host.refresh_writer(),
+            brightness,
             canceled,
         )
     }

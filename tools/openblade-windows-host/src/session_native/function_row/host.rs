@@ -50,7 +50,7 @@ use openblade_platform_windows::{
 };
 
 use super::{
-    PerformancePort,
+    PerformancePort, RefreshPort,
     admission::Admission,
     effects::StageEffects,
     ownership::{Guard, Ownership},
@@ -118,6 +118,8 @@ pub(crate) struct WindowsHooks {
     origin: Arc<Origin>,
     /// Fn+P's destination, when the performance shortcut role is built.
     performance: Option<PerformancePort>,
+    /// Fn+R's destination, when the refresh-rate write is built.
+    refresh: Option<RefreshPort>,
     #[cfg(openblade_function_row_brightness)]
     display: super::display_brightness::DisplayBrightness,
 }
@@ -127,6 +129,7 @@ impl WindowsHooks {
         record: fn(Event),
         origin: Arc<Origin>,
         performance: Option<PerformancePort>,
+        refresh: Option<RefreshPort>,
         #[cfg(openblade_function_row_brightness)]
         display: super::display_brightness::DisplayBrightness,
     ) -> Self {
@@ -134,6 +137,7 @@ impl WindowsHooks {
             record,
             origin,
             performance,
+            refresh,
             #[cfg(openblade_function_row_brightness)]
             display,
         }
@@ -179,7 +183,7 @@ impl Hooks for WindowsHooks {
             admission.display_usage(),
             Arc::clone(&canceled),
         );
-        let performance = self.performance.clone();
+        let (performance, refresh) = (self.performance.clone(), self.refresh.clone());
         let (primed, ready) = prime_signal();
         let worker = thread::Builder::new()
             .name("OpenBlade function-row actions".into())
@@ -193,7 +197,7 @@ impl Hooks for WindowsHooks {
                         #[cfg(openblade_function_row_brightness)]
                         display,
                     )
-                    .with_performance(performance);
+                    .with_shortcuts(performance, refresh);
                     // The report's failures are already sticky in the control.
                     let _ = worker.run(&mut effects);
                 });

@@ -1742,7 +1742,7 @@ mod function_row_step {
         let rig = owned_brightness();
         let before = (rig.flags(), rig.file.record());
         assert_eq!(before.0, IDLE);
-        assert!(rig.recovery().begin_step(Some(1)));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
         rig.recovery().complete_step(Status::Succeeded, Some(1));
         assert_eq!((rig.flags(), rig.file.record()), before);
 
@@ -1862,7 +1862,7 @@ mod function_row_step {
         let rig = Rig::new();
         rig.observe(target(1, None));
         rig.run(&mut Scripted::default());
-        assert!(rig.recovery().begin_step(Some(1)));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
         rig.recovery().complete_step(Status::Indeterminate, Some(1));
         assert!(rig.recovery().begin(Fields::HDR, Some(1)));
         rig.recovery()
@@ -1884,7 +1884,7 @@ mod function_row_step {
             .complete(Status::Succeeded, &Panel::default().snapshot());
         let held = rig.flags();
         assert_eq!(held.0, (true, false, Fields::default()));
-        assert!(rig.recovery().begin_step(Some(1)));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
         rig.recovery().complete_step(Status::Indeterminate, Some(1));
         assert!(rig.paused());
         assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
@@ -1902,7 +1902,7 @@ mod function_row_step {
         let rig = owned_brightness();
         rig.observe(target(1, None));
         assert!(rig.recovery().scheduled().is_some());
-        assert!(rig.recovery().begin_step(Some(1)));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
         rig.recovery().complete_step(Status::Indeterminate, Some(1));
         // Paused with brightness unresolved, without a hold; the pending
         // transition is canceled and no trigger schedules another.

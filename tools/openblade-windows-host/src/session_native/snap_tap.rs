@@ -93,7 +93,7 @@ pub(super) async fn run(
         feature = "agent-snap-tap-driver-v1",
         openblade_function_row_brightness
     ))]
-    brightness: Arc<super::display_query::BrightnessPort>,
+    brightness: Arc<super::display_query::DisplayPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);

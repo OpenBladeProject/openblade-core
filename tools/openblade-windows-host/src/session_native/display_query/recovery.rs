@@ -213,9 +213,11 @@ impl Fields {
 pub(super) struct Epoch(u64);
 
 /// A function-row step between `begin_step` and `complete_step`.
-#[cfg(openblade_function_row_brightness)]
+#[cfg(openblade_function_row_display)]
 #[derive(Clone, Copy, Debug)]
 struct Step {
+    /// The field the step writes.
+    fields: Fields,
     /// The source the step recorded because none was on record.
     recorded: Option<u8>,
 }
@@ -246,10 +248,10 @@ pub(super) struct Recovery<F> {
     /// cleared only by an explicit read that observed its current state
     /// (`Snapshot::observes`). The durable managed pause is separate.
     unresolved: Fields,
-    /// A function-row display brightness step is between `begin_step` and
-    /// `complete_step`. It marks only the durable record, never the pause or
-    /// hold that automation schedules by.
-    #[cfg(openblade_function_row_brightness)]
+    /// A function-row step is between `begin_step` and `complete_step`. It
+    /// marks only the durable record, never the pause or hold that automation
+    /// schedules by.
+    #[cfg(openblade_function_row_display)]
     step: Option<Step>,
     /// The pause is only an unconfirmed step's, added at this epoch over an
     /// unpaused state. The read that resolves it restores that state, so a
@@ -284,7 +286,7 @@ impl<F: CheckpointFile> Recovery<F> {
             inherited: Fields::default(),
             operation: Fields::default(),
             unresolved: Fields::default(),
-            #[cfg(openblade_function_row_brightness)]
+            #[cfg(openblade_function_row_display)]
             step: None,
             step_pause: None,
             epoch: Epoch::default(),
@@ -417,17 +419,19 @@ impl<F: CheckpointFile> Recovery<F> {
         self.began = self.epoch;
     }
 
-    /// A function-row display brightness step. Managed `FunctionRowActionExecutor`
-    /// steps through `WmiDisplayBrightnessController` outside
-    /// `DisplayAutomationCoordinator`: it records no manual operation, so the
-    /// manual hold, the pause, automation's baseline, ownership and last source
-    /// stay as they are, no transition is canceled, and the next transition
-    /// applies its own target over the step as managed does.
+    /// A function-row step writing `fields`: a display brightness key or
+    /// Fn+R. Managed `FunctionRowActionExecutor` steps the brightness through
+    /// `WmiDisplayBrightnessController` and `Blade18FnActionExecutor` the
+    /// refresh rate through the `DisplayProfileApplier`, both outside
+    /// `DisplayAutomationCoordinator`: a step records no manual operation, so
+    /// the manual hold, the pause, automation's baseline, ownership and last
+    /// source stay as they are, no transition is canceled, and the next
+    /// transition applies its own target over the step as managed does.
     ///
     /// Native still journals the step so it stays recoverable: while it may
     /// submit, the durable record also carries `AutomaticWritesPaused` and
-    /// `UncertainBrightness`, so a restart after a crash mid-step loads paused
-    /// with brightness unresolved, exactly as after a manual write.
+    /// the uncertain `fields`, so a restart after a crash mid-step loads
+    /// paused with them unresolved, exactly as after a manual write.
     ///
     /// `source` is the current trusted power source. With no source on record,
     /// a confirmed one becomes the record's source, as managed observation of
@@ -435,8 +439,8 @@ impl<F: CheckpointFile> Recovery<F> {
     /// held record is admitted, and the step is refused without changing
     /// anything. An unwritable checkpoint latches, as every failed checkpoint
     /// does. Returns false when the step may not start.
-    #[cfg(openblade_function_row_brightness)]
-    pub(super) fn begin_step(&mut self, source: Option<u8>) -> bool {
+    #[cfg(openblade_function_row_display)]
+    pub(super) fn begin_step(&mut self, fields: Fields, source: Option<u8>) -> bool {
         let previous = self.last;
         let recorded = source
             .filter(|source| (0..=2).contains(source))
@@ -452,7 +456,7 @@ impl<F: CheckpointFile> Recovery<F> {
             return false;
         }
         self.last = last;
-        self.step = Some(Step { recorded });
+        self.step = Some(Step { fields, recorded });
         if self.persist() {
             return true;
         }
@@ -464,7 +468,7 @@ impl<F: CheckpointFile> Recovery<F> {
 
     /// The step's result. Only an Indeterminate step changes recovery state:
     /// as an unconfirmed manual write does, it pauses automatic writes and
-    /// leaves brightness unresolved until an explicit read, and the pending
+    /// leaves its fields unresolved until an explicit read, and the pending
     /// transition is canceled so none can clear that pause first. A step that
     /// found automation unpaused remembers it, so the resolving read restores
     /// that state instead of ending a manual hold (`explicit_read`).
@@ -474,10 +478,12 @@ impl<F: CheckpointFile> Recovery<F> {
     /// step, is not kept where a record without one is admitted (a hold that
     /// owns nothing); otherwise the record keeps the source the step was
     /// admitted under.
-    #[cfg(openblade_function_row_brightness)]
+    #[cfg(openblade_function_row_display)]
     pub(super) fn complete_step(&mut self, status: Status, source: Option<u8>) {
         debug_assert!(self.step.is_some());
-        let recorded = self.step.take().and_then(|step| step.recorded);
+        let Some(Step { fields, recorded }) = self.step.take() else {
+            return;
+        };
         if recorded.is_some()
             && self.last == recorded
             && source != recorded
@@ -494,17 +500,17 @@ impl<F: CheckpointFile> Recovery<F> {
         if status == Status::Indeterminate {
             let unpaused = !self.paused && !self.in_flight();
             self.paused = true;
-            self.uncertain = self.uncertain.include(Fields::BRIGHTNESS);
-            self.unresolve(Fields::BRIGHTNESS);
+            self.uncertain = self.uncertain.include(fields);
+            self.unresolve(fields);
             #[cfg(feature = "agent-display-automation-v1")]
             self.cancel_for_step();
             self.step_pause = unpaused.then_some(self.epoch);
         }
         if !self.persist() {
             // The durable record still shows the step in flight.
-            self.uncertain = self.uncertain.include(Fields::BRIGHTNESS);
+            self.uncertain = self.uncertain.include(fields);
             self.latch();
-            self.unresolve(Fields::BRIGHTNESS);
+            self.unresolve(fields);
         }
     }
 
@@ -583,12 +589,13 @@ impl<F: CheckpointFile> Recovery<F> {
         false
     }
 
-    /// A function-row step is between `begin_step` and `complete_step`.
-    fn stepping(&self) -> bool {
-        #[cfg(openblade_function_row_brightness)]
-        return self.step.is_some();
-        #[cfg(not(openblade_function_row_brightness))]
-        false
+    /// The fields of a function-row step between `begin_step` and
+    /// `complete_step`.
+    fn stepping(&self) -> Option<Fields> {
+        #[cfg(openblade_function_row_display)]
+        return self.step.map(|step| step.fields);
+        #[cfg(not(openblade_function_row_display))]
+        None
     }
 
     fn latch(&mut self) {
@@ -619,6 +626,8 @@ impl<F: CheckpointFile> Recovery<F> {
         ) {
             return false;
         }
+        let stepping = self.stepping();
+        let uncertain = self.uncertain.include(stepping.unwrap_or_default());
         let record = json!({
             "SchemaVersion": RECOVERY_SCHEMA,
             "LastReconciledPowerSource": source,
@@ -629,11 +638,11 @@ impl<F: CheckpointFile> Recovery<F> {
             "OwnedColorProfile": self.owned.color,
             "OwnedBrightness": self.owned.brightness,
             "ManualHold": self.manual_hold,
-            "AutomaticWritesPaused": self.paused || self.in_flight() || self.stepping(),
-            "UncertainRefreshRate": self.uncertain.refresh,
-            "UncertainHdr": self.uncertain.hdr,
-            "UncertainColorProfile": self.uncertain.color,
-            "UncertainBrightness": self.uncertain.brightness || self.stepping(),
+            "AutomaticWritesPaused": self.paused || self.in_flight() || stepping.is_some(),
+            "UncertainRefreshRate": uncertain.refresh,
+            "UncertainHdr": uncertain.hdr,
+            "UncertainColorProfile": uncertain.color,
+            "UncertainBrightness": uncertain.brightness,
         });
         match serde_json::to_vec(&record) {
             Ok(bytes) if bytes.len() <= MAXIMUM_BYTES => self.file.replace(&bytes).is_ok(),

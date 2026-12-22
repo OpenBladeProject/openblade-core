@@ -940,7 +940,7 @@ mod step {
     fn a_crash_mid_step_restarts_paused_with_brightness_unresolved() {
         let file = Memory::with(&owned_record(false));
         let mut recovery = Recovery::load(file.clone());
-        assert!(recovery.begin_step(Some(1)));
+        assert!(recovery.begin_step(Fields::BRIGHTNESS, Some(1)));
         let record = file.record();
         assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
         assert!(!flag(&record, "ManualHold"));
@@ -1344,7 +1344,7 @@ mod step {
             let file = Memory::legacy(1);
             let mut recovery = Recovery::load(file.clone());
             assert!(recovery.begin(Fields::BRIGHTNESS, Some(1)));
-            assert!(recovery.begin_step(Some(1)));
+            assert!(recovery.begin_step(Fields::BRIGHTNESS, Some(1)));
             recovery.complete_step(Status::Indeterminate, Some(1));
             let rig = Rig::new(level, Mode::Apply, Memory::default());
             let state = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();

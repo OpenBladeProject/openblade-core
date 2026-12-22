@@ -330,6 +330,14 @@ pub enum FunctionRowNotice {
     /// A display brightness step was refused before any submission, or may
     /// have been submitted without confirmation.
     DisplayBrightnessNotApplied { possibly_submitted: bool },
+    /// Fn+R changed nothing because the Agent's refresh-rate write was not
+    /// serving.
+    RefreshRateUnavailable,
+    /// A refresh-rate change was refused before any submission, or may have
+    /// been submitted without confirmation.
+    RefreshRateNotApplied { possibly_submitted: bool },
+    /// Fn+R found its queue full, so the press was dropped.
+    RefreshRateQueueFull,
     /// The default Fn layer's Raw Input feed could not start, with the Win32
     /// error: Fn stays unknown, so the layer passes every key for that run.
     LayerInputUnavailable(u32),

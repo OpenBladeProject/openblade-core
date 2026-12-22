@@ -157,9 +157,11 @@ fn operate<F: CheckpointFile>(
         ),
         #[cfg(openblade_function_row_brightness)]
         Journal::Step => {
-            let refused = begin_step(recovery, PAUSED, power)?.map(|error| super::write::Refused {
-                error,
-                state: Snapshot::unavailable(error),
+            let refused = begin_step(recovery, Fields::BRIGHTNESS, PAUSED, power)?.map(|error| {
+                super::write::Refused {
+                    error,
+                    state: Snapshot::unavailable(error),
+                }
             });
             (refused, None)
         }

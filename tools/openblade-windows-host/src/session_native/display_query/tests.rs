@@ -2944,12 +2944,12 @@ mod profile_applies {
     }
 }
 
-/// `lifetime` over a fake claim and supplier: the function row's brightness
+/// `lifetime` over a fake claim and supplier: the function row's display
 /// route is published only under the claim and only while serving, and is
 /// withdrawn before the owner drains, on every exit.
-#[cfg(openblade_function_row_brightness)]
+#[cfg(openblade_function_row_display)]
 mod publication_order {
-    use super::{brightness_port::BrightnessPort, *};
+    use super::{display_port::DisplayPort, *};
 
     type Events = Arc<Mutex<Vec<&'static str>>>;
 
@@ -2966,7 +2966,7 @@ mod publication_order {
 
     struct Ordered {
         events: Events,
-        port: Arc<BrightnessPort<u8>>,
+        port: Arc<DisplayPort<u8>>,
     }
     impl Supplier for Ordered {
         async fn acquire(&mut self, _: Arc<AtomicBool>) -> io::Result<Snapshot> {
@@ -2996,7 +2996,7 @@ mod publication_order {
         served: io::Result<()>,
     ) -> (io::Result<()>, Vec<&'static str>) {
         let events = Events::default();
-        let port = Arc::new(BrightnessPort::<u8>::default());
+        let port = Arc::new(DisplayPort::<u8>::default());
         let result = lifetime(
             || {
                 claim?;
