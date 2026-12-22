@@ -18,20 +18,11 @@
   <data name=" (CPU {0}, GPU {1})" xml:space="preserve">
     <value> (CPU {0}, GPU {1})</value>
   </data>
-  <data name=" {0}" xml:space="preserve">
-    <value> {0}</value>
-  </data>
   <data name=" / " xml:space="preserve">
     <value> / </value>
   </data>
   <data name=" | " xml:space="preserve">
     <value> | </value>
-  </data>
-  <data name=", {0}{1} steps" xml:space="preserve">
-    <value>，{0}{1} 个级别</value>
-  </data>
-  <data name=", step not yet validated" xml:space="preserve">
-    <value>，该级别尚未验证</value>
   </data>
   <data name="{0:N0} RPM" xml:space="preserve">
     <value>{0:N0} RPM</value>
@@ -110,9 +101,6 @@
   </data>
   <data name="{0}-bit" xml:space="preserve">
     <value>{0} 位</value>
-  </data>
-  <data name="{0}–{1}{2}{3}" xml:space="preserve">
-    <value>{0}–{1}{2}{3}</value>
   </data>
   <data name="{0}, {1}" xml:space="preserve">
     <value>{0}, {1}</value>
@@ -777,9 +765,6 @@
   <data name="Loaded" xml:space="preserve">
     <value>已加载</value>
   </data>
-  <data name="Long" xml:space="preserve">
-    <value>长</value>
-  </data>
   <data name="Low" xml:space="preserve">
     <value>低</value>
   </data>
@@ -996,9 +981,6 @@
   <data name="Reactive, {0}" xml:space="preserve">
     <value>响应，{0}</value>
   </data>
-  <data name="Read-only" xml:space="preserve">
-    <value>只读</value>
-  </data>
   <data name="Ready" xml:space="preserve">
     <value>就绪</value>
   </data>
@@ -1058,9 +1040,6 @@
   </data>
   <data name="Set function-key behavior and gaming mode." xml:space="preserve">
     <value>设置功能键行为和游戏模式。</value>
-  </data>
-  <data name="Short" xml:space="preserve">
-    <value>短</value>
   </data>
   <data name="Shortcut keys" xml:space="preserve">
     <value>快捷键</value>
