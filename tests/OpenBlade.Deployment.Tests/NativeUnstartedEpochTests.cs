@@ -227,9 +227,9 @@ public sealed class NativeUnstartedEpochTests
         using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
         var request = Guid.NewGuid();
         var reservation = Fail(files, package, request, NativeEpochBoundary.EvidenceRetained);
-        // One row, so that only its unknown owner is wrong.
-        string segment = vectors.RootElement.GetProperty("segment").GetString()!;
-        File.WriteAllText(Path.Combine(files.Root, "owner", "thermal-mutation.journal"), segment[..(segment.IndexOf('\n') + 1)]);
+        // The whole segment is one settled change, so that only its unknown
+        // owner is wrong.
+        File.WriteAllText(Path.Combine(files.Root, "owner", "thermal-mutation.journal"), vectors.RootElement.GetProperty("segment").GetString());
         byte[] selected = files.ReadCurrent()!;
         var refusal = await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
         Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);

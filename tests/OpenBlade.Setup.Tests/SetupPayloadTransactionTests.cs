@@ -917,6 +917,57 @@ public sealed class SetupPayloadTransactionTests
         Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
     }
 
+    // While the previous files are not confirmed to be back, a staging folder
+    // is recovery evidence, not a leftover.
+    [Theory]
+    [InlineData("BackupMoved")]
+    [InlineData("Active")]
+    [InlineData("RestoreFailed")]
+    public async Task Dispose_UnconfirmedPayloadKeepsStaging(string state)
+    {
+        using TestTree tree = new();
+        tree.CreateCompletePayload();
+        tree.WriteInstall("old.bin", [3, 1, 4]);
+        ISetupPayloadTransaction? transaction = null;
+        string? disposedIn = null;
+        bool kept = false;
+        void DisposeWithStaging()
+        {
+            string evidence = Path.Combine(transaction!.StagedPayloadDirectory, "evidence.txt");
+            Directory.CreateDirectory(transaction.StagedPayloadDirectory);
+            File.WriteAllText(evidence, "preserve");
+            disposedIn = transaction.RecoveryDetails!.State;
+            Assert.True(transaction.DisposeAsync().IsCompletedSuccessfully);
+            kept = File.Exists(evidence);
+        }
+
+        DelegatingPayloadFileSystem files = new()
+        {
+            MoveFailure = (source, destination) =>
+            {
+                // The transaction leaves this state before the call returns.
+                if (state == "BackupMoved" && source == transaction!.StagedPayloadDirectory)
+                {
+                    DisposeWithStaging();
+                }
+
+                return state == "RestoreFailed" && destination == tree.Install
+                    ? new InvalidOperationException("injected activation and restore failure")
+                    : null;
+            },
+        };
+        transaction = await tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None);
+        Exception? failure = await Record.ExceptionAsync(() => transaction.ActivateAsync(CancellationToken.None));
+        Assert.Equal(state == "RestoreFailed" ? typeof(AggregateException) : null, failure?.GetType());
+        if (state != "BackupMoved")
+        {
+            DisposeWithStaging();
+        }
+
+        Assert.Equal(state, disposedIn);
+        Assert.True(kept);
+    }
+
     [Fact]
     public async Task Runner_OriginalAndRollbackFailuresSurviveRealTransactionDisposeCleanupRetry()
     {

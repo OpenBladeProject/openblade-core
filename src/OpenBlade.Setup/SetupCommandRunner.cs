@@ -308,7 +308,9 @@ public sealed class SetupCommandRunner(
                     // native epoch is open, so nothing that starts it is
                     // registered again. The previous installer knows nothing of
                     // the epoch; only this package's Setup closes it.
-                    recoveryFailures.Add(new InvalidOperationException(
+                    // First, because the graphical installer cuts the joined
+                    // recovery failures and must not lose the next step.
+                    recoveryFailures.Insert(0, new InvalidOperationException(
                         "Repair is needed. The previous OpenBlade files are back, but OpenBlade is stopped and its startup entries and shortcuts were not restored. "
                         + "Installing the previous version again does not fix this by itself. Run this installer again first."));
                     // Windows may already name the native image, which an
