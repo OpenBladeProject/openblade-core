@@ -1273,17 +1273,16 @@ Known differences from managed:
   admits the pad path. The contract has no member for a pad-less-only
   writable HyperBoost, and native's refusal tells the user to disconnect the
   pad.
-- Native plans manual fans on AC and USB-C only (power sources 0 and 2, and
-  unclassified external power). On battery managed's
-  `PerformancePowerSourcePolicy` admits only BatterySaver and
-  BatteryBalanced, native's default desired preset there is BatterySaver,
-  and the record ranges neither, so the tray already refuses manual fans on
-  battery. The remaining case needs a desired Balanced or Performance preset
-  while on battery: managed's `FanControlPowerPolicy` would then admit Fixed
-  and Maximum, which native refuses. No path that produces one was found,
-  and the contract has no member for a per-source fan limit.
-- Under Custom or a battery preset the dashboard still lists Fixed
-  and Maximum, and choosing one reverts without a message
+- Native plans no manual fans under Custom, on any power source; managed enters
+  them there on external power. Under every other preset native plans them as
+  managed does, battery included, and refuses what managed refuses: a curve
+  and an entry under Performance or Silent on battery, and a battery preset on
+  unclassified external power. The record's ranges are per preset, so they do
+  not show these limits. [Fans on
+  battery](windows-rust-native-fans.md#fans-on-battery) lists the stricter
+  battery checks.
+- Under Custom the dashboard still lists Fixed and Maximum, and choosing one
+  reverts without a message
   (`MainWindow.xaml.cs` restores the authoritative selection when the fan
   command cannot run). This is reachable now that native derives
   `writesBlocked` and reports it false on a healthy read, after a write as well.

@@ -237,7 +237,7 @@ The support is source-reviewed. These sources are for the exact RZ09-0581:
 | The keyboard MCU accepts selector 5 with the manual flag and forwards both | MCU 1.07, handler `0x96D4` ([MCU and EC fan bridge](so6120-mcu107-ec-fan-bridge.md)) |
 | The EC applies manual targets under selector 5 and clamps them to 2,000–5,400 RPM | EC 1.04, `0x15E46` and the selector 5 tables ([EC fan analysis](so6120-ec104-fan-analysis.md)) |
 | `05/00`, applied and read back | the reviewed production fixture (`performance-silent-channel-1/2`) |
-| The order, waits, class pins, refusals and battery rules | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`, recorded in `fan-recipe-vectors.json` |
+| The order, waits, readbacks, class pins, refusals and battery rules | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`. `fan-recipe-vectors.json` records its setters, refusals and class continuations; the native tests `fan_v2_actual_dispatch_*` and `fan_silent` check the waits and readbacks |
 
 The developer Capture tool ran `05/01`, targets at 2,000 RPM and the exact `05/00`
 restore on this model on 2026-11-05 (BIOS 4.01, full-power adapter;
