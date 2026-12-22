@@ -1,8 +1,6 @@
 //! Performance presets, their 0D/02 selector bytes, Custom levels, and what a
 //! pair of 0D/82 replies means on each model.
 
-use super::power::{BytePlan, MAXIMUM_FANS, plan_power_mode};
-
 /// Managed `PerformancePreset`, with its wire values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -114,6 +112,7 @@ impl Thermal {
     /// The selector a preset request writes, or none when the model lacks the
     /// preset or the power source refuses it. Battery takes only the two
     /// battery presets, and unclassified external power takes only the others.
+    /// `Request::BeforePreset` of `plan_maximum_fans` comes before the write.
     #[must_use]
     pub fn selector(&self, preset: Preset, source: PowerSource) -> Option<u8> {
         match source {
@@ -125,7 +124,8 @@ impl Thermal {
 
     /// The selector a fan write repeats beside its manual byte while `preset` is
     /// in effect, or none when the model lacks the preset or the source refuses
-    /// it. `Fans::manual` decides whether the preset takes manual fans at all.
+    /// it. `ModelContract::admits_manual_fans` decides whether the preset takes
+    /// manual fans at all.
     #[must_use]
     pub fn fan_selector(&self, preset: Preset, source: PowerSource) -> Option<u8> {
         let held = match (source, self.readback) {
@@ -140,20 +140,6 @@ impl Thermal {
             _ => preset,
         };
         self.byte(preset).and(self.byte(held))
-    }
-
-    /// Plans the 07/0F Custom maximum-fans bit over the confirmed 07/8F byte
-    /// `flags`, which `battery::power_flags` decoded. Battery only turns it off,
-    /// on a model that has a battery preset to go to.
-    #[must_use]
-    pub fn plan_maximum_fans(&self, on: bool, flags: u8, source: PowerSource) -> BytePlan {
-        let supported = self.custom.is_some_and(|custom| custom.maximum_fans);
-        let leaves_for_battery = !on && self.selector(BatteryBalanced, source).is_some();
-        if supported && (source != PowerSource::Battery || leaves_for_battery) {
-            plan_power_mode(flags, MAXIMUM_FANS, on)
-        } else {
-            BytePlan::Refused
-        }
     }
 
     fn byte(&self, preset: Preset) -> Option<u8> {

@@ -638,7 +638,7 @@ Four are served:
 | `pushUniformLightingFrame` | Blocked: standby, then the delegation, then unavailable controls, then "Uniform host-rendered lighting is unavailable for this laptop." No gate. |
 | `setKeyboardLightingControlMode(WindowsDynamicLighting)` | Blocked, "Windows Dynamic Lighting is not available for this keyboard.", before the saved mode is compared |
 | `setKeyboardLightingControlMode(OpenBlade)` | under the gate and the device-free preferences capture (the session's exact identity, with no lifecycle, power or competing-controller admission, as managed admits it): Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published with managed's message, "OpenBlade keyboard lighting control is enabled. No lighting change was applied.", which the diagnostic history records as a Stored summary |
-| `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model |
+| `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model; [recorded](#windows-dynamic-lighting-advisory) for a listed one with `service-dynamic-lighting-v1` |
 
 `setExternalLightingOverridePolicy` and `setLightingSuppression` are served by
 slice L4b (below). `pulseReactiveKey`, `pushAmbientLightingFrame` and
@@ -664,11 +664,12 @@ replayed by `service_status/lighting_ops_tests.rs` and
 - Native reads member names in camelCase and numbers as JSON numbers only,
   where managed's web defaults read any case and quoted numbers
   (`mode/pascal-case`, `uniform/quoted-red`).
-- Native has no active-user SID apart from the caller's token: a report from
-  another user of the control session is answered as the active user's
-  (`advisory/other-user`), where managed refuses it with the session text. A
-  caller outside the control session is closed without a reply, as every
-  native mutation is (`advisory/lost-session`).
+- Without `service-dynamic-lighting-v1`, native has no active-user SID apart
+  from the caller's token: a report from another user of the control session
+  is answered as the active user's (`advisory/other-user`), where managed
+  refuses it with the session text. A caller outside the control session is
+  closed without a reply, as every native mutation is
+  (`advisory/lost-session`).
 - The uniform ladder reads the delegation and the controls from the latest
   published status, as managed reads its cached status. Native publishes
   `deviceVerified` while a retained read and its admission hold, and every
@@ -1375,9 +1376,65 @@ writes these commands in Driver mode; a Service without
 which no physical run has observed for the setters. When the keyboard feature
 is composed, run the checks in both modes.
 
+## Windows Dynamic Lighting advisory
+
+`service-dynamic-lighting-v1` keeps what the Session Agent reports with
+`reportWindowsDynamicLightingAdvisory` and publishes it as
+`windowsDynamicLightingAdvisory` (Unknown 0, Off 1, May control 2), as managed's
+`ServiceControlRuntime.WindowsDynamicLighting.cs` does. It is off by default,
+its marker is the feature's name, and both package readers refuse both. The
+Agent half is
+[Native Agent Windows Dynamic Lighting observation](windows-native-agent-dynamic-lighting.md).
+Without the feature the member is absent, which decodes as Unknown.
+
+The feature needs `service-lighting-policy-v1`, which serves the request,
+`service-live-readings-v1`, whose `firmware.modelNumber` the report must match,
+and `service-profile-triggers-v1`, which knows the console user and its
+activation.
+
+- A report is recorded (Stored, "The Windows Dynamic Lighting observation was
+  recorded. No lighting change was applied.") when its caller is the console
+  session's signed-in user and it names the verified, listed laptop. Otherwise
+  it is Blocked with managed's reason and nothing changes. A recorded report
+  publishes a status only when the advisory changes, and leaves the status
+  message alone.
+- The observation is held in memory, bound to the reporting user, session and
+  model. Every view publishes it while all three hold. An unverified laptop, a
+  console user Windows does not name, or another session makes it Unknown, and
+  it returns when they do. Another user's activation drops it for good; the same
+  user's keeps it.
+- Nothing else reads it. No lighting request, frame, renderer, suppression,
+  ownership or restore depends on it, and the lighting ownership policy stays
+  the only thing that restores lighting.
+  Two tests compare the same lighting under each advisory: the requests
+  (`readiness_tests/lighting_advisory.rs`), and the origin tick's keepalive,
+  suppression, yield, restore and correction with the animated stream
+  (`readiness_tests/lighting_restore.rs`).
+
+Managed's replies, publications and advisories over reports, user switches,
+lost sessions and a lost laptop are recorded by
+`ServiceControlRuntimeTests.NativeDynamicLightingVectors` in
+`dynamic-lighting-service-vectors.json` and replayed there.
+
+Differences from managed:
+
+- Native admits only RZ09-0581, which has no listed LampArray, so no report is
+  recorded on a laptop native serves today. The replay names a listed laptop in
+  the rig's firmware versions.
+- Managed compares the user its Service last activated and asks whether the
+  reporting connection still controls the session. Native reads the console
+  session's signed-in user when a report arrives and at each publication while
+  an observation of the verified laptop is held.
+- A caller outside the control session is closed without a reply, as for every
+  native mutation. Managed's `ServiceRequestAccessPolicy` refuses it before the
+  runtime with a failure response, "Session automation reports require the
+  active local interactive Windows session." Managed answers Blocked only when
+  the session is lost after that check.
+
+Nothing here is physically validated.
+
 ## Follow-ups
 
-- The Dynamic Lighting advisory observation.
 - The Agent side of lighting suppression is built behind
   `agent-lighting-policy-v1` and refused by both package readers; see
   [Native Agent lighting policy](windows-native-agent-lighting-policy.md).

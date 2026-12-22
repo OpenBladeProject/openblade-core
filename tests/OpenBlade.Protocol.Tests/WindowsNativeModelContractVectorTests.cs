@@ -205,38 +205,96 @@ public sealed class WindowsNativeModelContractVectorTests
                 row[$"fans{mode}{source}"] = await RecordFanEntryAsync(create, capabilities, presets, source, mode);
             }
         }
+        row["fansByPowerModeControl"] = await RecordFansByPowerModeControlAsync(row, create, capabilities, presets);
     }
 
-    // The 07/0F byte that turns the Custom maximum fans on or off over each 07/8F
-    // byte, or what managed does instead of writing it. Custom cannot be set on
-    // battery; leaving it for the battery preset still turns them off there.
+    // The 07/0F byte that a Custom request with or without maximum fans writes, and
+    // the one that a change to another preset writes first ("leave"), or what
+    // managed does instead. Custom with Automatic fans has every 07/8F byte; the
+    // other confirmed 0D/82 states have the ones that differ.
     private static async Task<JsonNode?> RecordMaximumFansAsync(PortFactory create, DeviceCapabilities capabilities)
     {
         if (capabilities.CustomPerformance?.SupportsMaximumFans != true)
         {
             return null;
         }
+        PerformancePreset batteryTarget = capabilities.PerformancePresets.Contains(PerformancePreset.BatteryBalanced)
+            ? PerformancePreset.BatteryBalanced : PerformancePreset.Silent;
+        (string Name, Func<IProductionBatteryPort, PowerSource, Task> Operation)[] requests =
+        [
+            ("on", (port, _) => SetCustomAsync(port, maximumFans: true)),
+            ("off", (port, _) => SetCustomAsync(port, maximumFans: false)),
+            ("leave", (port, source) => port.SetPerformanceAsync(
+                source == PowerSource.Battery ? batteryTarget : PerformancePreset.Silent, CancellationToken.None)),
+        ];
         var outcomes = new JsonObject();
-        foreach (PowerSource source in Sources)
+        foreach ((string name, Func<IProductionBatteryPort, PowerSource, Task> operation) in requests)
         {
-            foreach (bool enable in source == PowerSource.Battery ? new[] { true } : [true, false])
+            foreach (PowerSource source in Sources)
             {
-                CustomPerformanceSettings settings =
-                    new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low) { MaximumFans = enable };
-                outcomes[$"{(enable ? "on" : "off")}/{source}"] = await RecordAsync(
-                    source, port => port.SetCustomPerformanceAsync(settings, CancellationToken.None));
+                outcomes[$"{name}/{source}"] = await RecordByPowerModeControlAsync(
+                    flags => RecordAsync(4, 0, flags, source, operation));
             }
-        }
-        if (capabilities.PerformancePresets.Contains(PerformancePreset.BatteryBalanced))
-        {
-            outcomes[$"leave/{PowerSource.Battery}"] = await RecordAsync(PowerSource.Battery,
-                port => port.SetPerformanceAsync(PerformancePreset.BatteryBalanced, CancellationToken.None));
+            foreach ((byte mode, byte fan) in new (byte, byte)[] { (4, 1), (0, 0), (0, 1), (5, 0), (5, 1), (7, 0), (7, 1) })
+            {
+                var states = new List<string>();
+                foreach (PowerSource source in Sources)
+                {
+                    foreach (byte flags in new byte[] { 0x00, 0x02, 0x06 })
+                    {
+                        states.Add($"{source}/{flags:X2}={await RecordAsync(mode, fan, flags, source, operation)}");
+                    }
+                }
+                outcomes[$"{name}/{mode}/{fan}"] = Text(string.Join(' ', states));
+            }
         }
         return outcomes;
 
-        Task<JsonNode?> RecordAsync(PowerSource source, Func<IProductionBatteryPort, Task> operation) =>
-            RecordByPowerModeControlAsync(flags => OutcomeAsync(create,
-                new Firmware { Mode = [4, 4], PowerModeControl = flags }, source, 0x0F, operation));
+        static Task SetCustomAsync(IProductionBatteryPort port, bool maximumFans) => port.SetCustomPerformanceAsync(
+            new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low) { MaximumFans = maximumFans },
+            CancellationToken.None);
+        Task<string> RecordAsync(byte mode, byte fan, byte flags, PowerSource source,
+            Func<IProductionBatteryPort, PowerSource, Task> operation)
+        {
+            var firmware = new Firmware { Mode = [mode, mode], Fan = [fan, fan], PowerModeControl = flags };
+            // Stored targets that the preset admits, where it has a range.
+            PerformancePreset? preset = mode switch
+            {
+                0 => PerformancePreset.Balanced,
+                5 => PerformancePreset.Silent,
+                _ => null,
+            };
+            if (preset is { } ranged && capabilities.GetFanIntentSpeedRange(ranged) is { } range)
+            {
+                Array.Fill(firmware.Targets, (byte)(range.MinimumRpm / 100));
+            }
+            return OutcomeAsync(create, firmware, source, 0x0F, port => operation(port, source));
+        }
+    }
+
+    // Whether each fan mode has the same entries, on every source, over a 07/8F
+    // byte other than 00: maximum fans, temporary full charge, or an undefined one.
+    // Automatic has no undefined case, because Custom then has no confirmed state.
+    private static async Task<string> RecordFansByPowerModeControlAsync(JsonObject row, PortFactory create,
+        DeviceCapabilities capabilities, PerformancePreset[] presets)
+    {
+        var outcomes = new List<string>();
+        foreach (FanMode mode in new[] { FanMode.Automatic, FanMode.Fixed, FanMode.ManualCurve })
+        {
+            foreach (byte flags in mode == FanMode.Automatic ? new byte[] { 0x02, 0x04 } : [0x02, 0x04, 0x10])
+            {
+                bool same = true, refused = true;
+                foreach (PowerSource source in Sources)
+                {
+                    JsonNode? entries = await RecordFanEntryAsync(create, capabilities, presets, source, mode, flags);
+                    same &= JsonNode.DeepEquals(entries, row[$"fans{mode}{source}"]);
+                    refused &= entries is null;
+                }
+                Assert.NotEqual(same, refused);
+                outcomes.Add($"{mode}/{flags:X2}={(same ? "Same" : "Refused")}");
+            }
+        }
+        return string.Join(' ', outcomes);
     }
 
     private static async Task<JsonNode?> RecordByPowerModeControlAsync(Func<byte, Task<string>> outcome,
@@ -268,7 +326,7 @@ public sealed class WindowsNativeModelContractVectorTests
     // Presets whose confirmed state admits this fan mode, with the selector byte
     // and per-fan target that the write leaves behind.
     private static async Task<JsonNode?> RecordFanEntryAsync(PortFactory create, DeviceCapabilities capabilities,
-        PerformancePreset[] presets, PowerSource source, FanMode mode)
+        PerformancePreset[] presets, PowerSource source, FanMode mode, byte powerModeControl = 0)
     {
         var admitted = new List<string>();
         foreach (PerformancePreset preset in presets)
@@ -278,6 +336,7 @@ public sealed class WindowsNativeModelContractVectorTests
             {
                 firmware.Fan = [1, 1];
             }
+            firmware.PowerModeControl = powerModeControl;
             firmware.Writes.Clear();
             int rpm = capabilities.GetFanIntentSpeedRange(preset)?.MinimumRpm
                 ?? FanControlSettings.MinimumSpeedRpm;
@@ -427,6 +486,8 @@ public sealed class WindowsNativeModelContractVectorTests
     // full charge is active or unread, and starts that charge only over a limit
     // and off battery (ServiceControlRuntime). Their rows hold what the port
     // decides. The port of the other models repeats every one of these rules.
+    // For all of them the Service also refuses to cancel temporary full charge
+    // without an enabled limit. The port would, so that one case is left out.
     private static async Task RecordPowerAsync(JsonObject row, PortFactory create, DeviceCapabilities capabilities,
         bool sourceReviewed)
     {
@@ -477,8 +538,10 @@ public sealed class WindowsNativeModelContractVectorTests
                 ["disable"] = $"{await WriteAsync(0xC6, port => port.SetProtectionOffAsync(CancellationToken.None)):X2}",
                 ["reads"] = Text(string.Join(' ', reads)),
                 ["independentOfTemporaryFullCharge"] = capabilities.ChargePolicyIndependentOfTemporaryFullCharge,
+                // The last one with temporary full charge active.
                 ["repeated"] = sourceReviewed ? Text(await ChargeAsync(0xC6, 0x00, limit: 70)
-                    + " " + await ChargeAsync(0x50, 0x00, limit: null)) : null,
+                    + " " + await ChargeAsync(0x50, 0x00, limit: null)
+                    + " " + await ChargeAsync(0xC6, 0x04, limit: 70)) : null,
                 ["limitByPowerModeControl"] = await RecordByPowerModeControlAsync(
                     flags => ChargeAsync(0xC6, flags, limit: 60), PortDecidesLimit),
                 ["disableByPowerModeControl"] = await RecordByPowerModeControlAsync(
@@ -527,7 +590,8 @@ public sealed class WindowsNativeModelContractVectorTests
                         await RecordByPowerModeControlAsync(flags => OutcomeAsync(create,
                             new Firmware { Battery = battery, PowerModeControl = flags }, source, 0x0F,
                             port => port.SetTemporaryFullChargeAsync(enable, CancellationToken.None)),
-                            flags => sourceReviewed || (flags & 4) != 0 != enable);
+                            flags => sourceReviewed ? enable || battery != 0x50 || flags != 0x04
+                                : (flags & 4) != 0 != enable);
                 }
             }
         }

@@ -192,6 +192,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // marker by name (docs/windows-native-lighting.md).
         if (features.Contains("service-lighting-restore-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-lighting-restore-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Keyboard lighting ownership and restore is not admitted for packaging."); }
+        // The Windows Dynamic Lighting advisory publishes what the unadmitted Agent role reports, over the lighting
+        // policy composition, which packaging has not admitted either. Refuse the feature and its capability marker by
+        // name (docs/windows-native-lighting.md).
+        if (features.Contains("service-dynamic-lighting-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-dynamic-lighting-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The Windows Dynamic Lighting advisory is not admitted for packaging."); }
         // The special-key binding capability publishes managed's ReadWrite access and slot set with the lighting
         // composition, which packaging has not admitted, and the Agent role that reads it is refused too. Refuse the
         // feature and its capability marker by name (docs/windows-native-service-special-keys.md).
@@ -259,6 +264,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // (docs/windows-native-agent-microphone-mute.md).
         if (features.Contains("agent-microphone-mute-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-microphone-mute-v1" or "session-microphone-mute-v1"))
         { throw new InvalidDataException("The microphone mute indicator is not admitted for packaging."); }
+        // The Dynamic Lighting observation sends the user's Windows switch and the laptop's LampArray presence to the
+        // Service as an advisory. No stage selects it yet, so its feature and its capability marker are refused by name
+        // (docs/windows-native-agent-dynamic-lighting.md).
+        if (features.Contains("agent-dynamic-lighting-v1", StringComparer.Ordinal) || capabilities.Split(',').Any(capability => capability is "agent-dynamic-lighting-v1" or "session-dynamic-lighting-v1"))
+        { throw new InvalidDataException("The Dynamic Lighting observation is not admitted for packaging."); }
         // The special keys read the per-user binding file and run a bound key's action as typed Service requests.
         // Their input stage is unfinished and the native Service admits no key, so no stage selects them: the
         // feature and its capability marker are refused by name (docs/windows-native-agent-special-keys.md).

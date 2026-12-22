@@ -118,6 +118,11 @@
       "reason": "Session Agent tests link these Tray sources directly."
     },
     {
+      "patterns": ["src/OpenBlade.Tray/ActiveSessionAgent.cs", "src/OpenBlade.Tray/WindowsRegistryReader.cs"],
+      "testProjects": ["tests/OpenBlade.DeploymentClient.Tests/OpenBlade.DeploymentClient.Tests.csproj"],
+      "reason": "The deployment client links the Tray's Session Agent choice."
+    },
+    {
       "patterns": [
         "src/OpenBlade.SessionAgent/Program.cs",
         "src/OpenBlade.SessionAgent/WindowsReactiveKeyboardSource.cs",

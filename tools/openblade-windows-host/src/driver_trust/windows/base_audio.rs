@@ -97,6 +97,7 @@ fn verify_catalog_trust(catalog: &LockedFile) -> Result<(), CatalogFault> {
         WINTRUST_ACTION_GENERIC_VERIFY_V2,
         false,
         "driver catalog",
+        None,
     )
     .map_err(|error| CatalogFault::Untrusted(error.to_string()))?;
     rejected(status)

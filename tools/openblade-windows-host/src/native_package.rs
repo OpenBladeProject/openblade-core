@@ -940,6 +940,20 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(paths::denied(LIGHTING_RESTORE_REFUSAL));
     }
+    // The Windows Dynamic Lighting advisory publishes what the unadmitted Agent
+    // role reports, over the lighting policy composition, which packaging has
+    // not admitted either. Refuse the feature and its marker by name
+    // (docs/windows-native-lighting.md).
+    const DYNAMIC_LIGHTING: &str = "service-dynamic-lighting-v1";
+    const DYNAMIC_LIGHTING_REFUSAL: &str =
+        "the Windows Dynamic Lighting advisory is not admitted for packaging";
+    if has(DYNAMIC_LIGHTING)
+        || value
+            .split(',')
+            .any(|capability| capability == DYNAMIC_LIGHTING)
+    {
+        return Err(paths::denied(DYNAMIC_LIGHTING_REFUSAL));
+    }
     // The special-key binding capability only publishes managed's ReadWrite
     // and slot set with the lighting composition, which packaging has not
     // admitted, and the Agent role that reads it is refused too. Refuse the
@@ -1102,6 +1116,19 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     if has(AGENT_MICROPHONE_MUTE)
         || value.split(',').any(|capability| {
             capability == AGENT_MICROPHONE_MUTE || capability == AGENT_MICROPHONE_MUTE_MARKER
+        })
+    {
+        return Err(deny());
+    }
+    // The Dynamic Lighting observation sends the user's Windows switch and the
+    // laptop's LampArray presence to the Service as an advisory. No stage
+    // selects it yet, so it is refused by feature and marker
+    // (docs/windows-native-agent-dynamic-lighting.md).
+    const AGENT_DYNAMIC_LIGHTING: &str = "agent-dynamic-lighting-v1";
+    const AGENT_DYNAMIC_LIGHTING_MARKER: &str = "session-dynamic-lighting-v1";
+    if has(AGENT_DYNAMIC_LIGHTING)
+        || value.split(',').any(|capability| {
+            capability == AGENT_DYNAMIC_LIGHTING || capability == AGENT_DYNAMIC_LIGHTING_MARKER
         })
     {
         return Err(deny());

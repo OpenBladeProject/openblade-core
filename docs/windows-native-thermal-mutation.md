@@ -4541,7 +4541,11 @@ through the readers the Service's live readings use.
   the Ready exchange within 10 s, never a temperature. A sample is one
   exchange within 1 s, aged from its own request
   (`Supervisor::sample_fresh`, which the Service's reader also uses).
-  Nothing is cached.
+  Nothing is cached. The admission also takes the layout of PawnIO setups
+  before 2.1.0, as managed's guardian does through the same helper (see
+  [Installed CPU temperature](windows-rust-development-service.md#installed-cpu-temperature)).
+  PawnIO is only this read: the fan duty goes through InpOut, whose own file
+  pin is unchanged.
 - GPU: NVML behind the workload and D-state reads (`gpu_sampler`), through
   `ReadAsync`, or `ReadForFanStopAsync` in the Custom end mode. The sampler
   takes managed `ReadCoreAsync`'s three flags as its reader:
@@ -4589,7 +4593,7 @@ library module linked by a binary's tests would not see that binary's
 - the NVML loader's Windows side, its process-wide gate and its `load`,
   which returns no library there;
 - WinVerifyTrust and the trust cache (`driver_trust::windows`);
-- the PawnIO machine: its SCM, registry and device-node reads;
+- the PawnIO machine: its SCM, registry, driver-file and device-node reads;
 - the Windows GPU probes and the NVML calls behind them;
 - the production sources that compose these: `Temperatures::installed`
   and the Service's installed CPU reader and GPU sampler.
@@ -4672,7 +4676,12 @@ terminal rule are the engine's.
     148-150, `Program.cs` 332-359).
 - The binary requires `service-fan-stop-guardian-host-v1`. That feature
   still does not imply `installed-service-candidate` and cannot build with
-  a Service or Agent feature.
+  a Service or Agent feature. The image carries the
+  same `.obid` build identity section as those two, with role `guardian`
+  and the capability `service-fan-stop-guardian-host-v1`. Both package
+  readers read the format and refuse the image: they know no guardian role,
+  and they refuse the guardian features by name. A packaging stage has to
+  admit both before a package can carry it.
 
 The composition tests run the owner role over the host's own constructor
 with fakes below its seams: a channel and a temperature source that touch

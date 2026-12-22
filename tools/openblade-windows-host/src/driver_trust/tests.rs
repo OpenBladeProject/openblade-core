@@ -1,6 +1,7 @@
 //! Managed `WindowsRazerDriverApiDiscovery` and `WindowsDriverApiTrust`
 //! parity for the pure parts and for `package::capture` over a scripted
-//! machine. No Windows call is reached.
+//! machine. No Windows call is reached but the lexical path normalization of
+//! `paths::full_path`, which opens nothing.
 
 use std::{
     cell::{Cell, RefCell},
@@ -17,8 +18,8 @@ use super::paths::{
 };
 use super::{
     MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER, Reject, TRUST_E_NOSIGNATURE, inf,
-    matches_publisher, matches_publisher_identity, reject, validate_publishers,
-    verify_member_algorithms,
+    matches_publisher, matches_publisher_identity, reject, require_signature_from,
+    validate_publishers, verify_member_algorithms,
 };
 
 const WINDOWS: &str = r"C:\Windows";
@@ -102,7 +103,7 @@ fn paths_resolve_managed_aliases_and_refuse_relative_or_ambiguous_images() {
     assert_eq!(combine(r"C:\", "x"), r"C:\x");
     assert_eq!(
         full_path(r"c:/Windows//System32\.\drivers\..\drivers\x.sys").as_deref(),
-        Some(r"C:\Windows\System32\drivers\x.sys")
+        Some(r"c:\Windows\System32\drivers\x.sys")
     );
     assert_eq!(full_path(r"C:\..\..").as_deref(), Some(r"C:\"));
     assert_eq!(full_path(r"\\server\share\x"), None);
@@ -110,6 +111,76 @@ fn paths_resolve_managed_aliases_and_refuse_relative_or_ambiguous_images() {
     assert_eq!(parent(r"C:\a\b.sys"), Some(r"C:\a"));
     assert_eq!(parent(r"C:\b.sys"), Some(r"C:\"));
     assert_eq!(parent(r"C:\"), None);
+}
+
+/// .NET's own `Path`, recorded by `DriverPathNativeVectorsTests`. Where
+/// `full_path` gives a path it is `GetFullPath`'s; it gives none for a
+/// relative, UNC or device path, or for one Windows would trim.
+#[test]
+fn path_rules_replay_the_recorded_dotnet_path() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/driver-path-vectors.json")).unwrap();
+    let mut refused = HashMap::<&str, usize>::new();
+    for row in vectors["paths"].as_array().unwrap() {
+        let path = row["path"].as_str().unwrap();
+        assert_eq!(
+            is_fully_qualified(path),
+            row["qualified"].as_bool().unwrap(),
+            "{path:?}"
+        );
+        let expected = match row.get("refused").map(|reason| reason.as_str().unwrap()) {
+            Some(reason) => {
+                *refused.entry(reason).or_default() += 1;
+                None
+            }
+            None => Some(row["full"].as_str().unwrap()),
+        };
+        assert_eq!(full_path(path).as_deref(), expected, "{path:?}");
+    }
+    let mut reasons: Vec<_> = refused.into_keys().collect();
+    reasons.sort_unstable();
+    assert_eq!(reasons, ["notDrive", "relative", "trimmed"]);
+}
+
+/// A period or space Windows would drop never brings an image or a package
+/// into its protected directory, and never gives it the expected name.
+#[test]
+fn trimmed_spellings_are_never_admitted() {
+    let drivers = r"C:\Windows\System32\drivers";
+    for image in [
+        r"C:\Windows\System32\drivers\RzCommon.sys.",
+        r"C:\Windows\System32\drivers\RzCommon.sys. .",
+        r"C:\Windows\System32\drivers.\RzCommon.sys",
+        r"C:\Windows.\System32\drivers\RzCommon.sys",
+        r"\SystemRoot\System32\drivers.\RzCommon.sys",
+    ] {
+        assert_eq!(
+            resolve_service_image(Some(image), WINDOWS, SERVICE)
+                .unwrap_err()
+                .reason,
+            "UnprotectedPath",
+            "{image}"
+        );
+    }
+    assert_eq!(
+        require_under(r"C:\Windows\System32\drivers\RzCommon.sys ", drivers)
+            .unwrap_err()
+            .reason,
+        "UnprotectedPath"
+    );
+    // A device prefix counts as fully qualified, but is under no directory.
+    for device in [
+        r"\?\C:\Windows\System32\drivers\RzCommon.sys",
+        r"/??/C:/Windows/System32/drivers/RzCommon.sys",
+    ] {
+        assert_eq!(
+            resolve_service_image(Some(device), WINDOWS, SERVICE)
+                .unwrap_err()
+                .reason,
+            "UnprotectedPath",
+            "{device}"
+        );
+    }
 }
 
 #[test]
@@ -951,12 +1022,21 @@ fn normalize_admits_only_bounded_local_drive_paths_without_streams() {
         "Driver API paths must use a bounded local drive path without alternate streams.";
     assert_eq!(
         normalize(r"c:/Windows\System32\.\drivers\..\drivers\x.sys").as_deref(),
-        Ok(r"C:\Windows\System32\drivers\x.sys")
+        Ok(r"c:\Windows\System32\drivers\x.sys")
     );
     for unqualified in ["", "   ", r"x.sys", r"C:x.sys", r"\Windows\x.sys"] {
         assert_eq!(normalize(unqualified), Err(UNQUALIFIED), "{unqualified:?}");
     }
-    for not_local in [r"\\server\share\x.sys", r"\\?\C:\x.sys", r"C:\x.sys:stream"] {
+    for not_local in [
+        r"\\server\share\x.sys",
+        r"\\?\C:\x.sys",
+        r"\??\C:\x.sys",
+        r"/?/C:/x.sys",
+        r"C:\x.sys:stream",
+        r"C:\x.sys.",
+        r"C:\x.sys ",
+        r"C:\Windows.\x.sys",
+    ] {
         assert_eq!(normalize(not_local), Err(NOT_LOCAL), "{not_local:?}");
     }
     // The bound counts UTF-16 units, as managed's string length does, not
@@ -999,6 +1079,117 @@ fn the_reparse_walk_reads_every_component_above_the_root() {
     assert_eq!(unreadable.kind(), io::ErrorKind::PermissionDenied);
     // The root alone has nothing to read.
     ensure_no_reparse_points(r"C:\", |_| panic!("the root is not read")).unwrap();
+}
+
+const VENDOR: &str = "CN=namazso, C=HU";
+
+/// Managed `RequireSignatureFrom`: Microsoft's signature is admitted at any
+/// of the first four indexes, whatever the ones before it are.
+#[test]
+fn a_nested_signature_from_the_expected_publisher_is_accepted() {
+    let microsoft = MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER;
+    // The vendor's own primary signature: trusted, or refused by Windows.
+    for vendor in [
+        (0, Some(VENDOR.to_owned())),
+        (0x800B_0109_u32 as i32, None),
+        // A failed status proves nothing, even beside Microsoft's name.
+        (0x8009_6010_u32 as i32, Some(microsoft.to_owned())),
+        (TRUST_E_NOSIGNATURE, None),
+    ] {
+        for nested in 0..4 {
+            let mut queried = Vec::new();
+            require_signature_from(&[microsoft], |index| {
+                queried.push(index);
+                Ok(if index == nested {
+                    (0, Some(microsoft.to_owned()))
+                } else {
+                    vendor.clone()
+                })
+            })
+            .unwrap();
+            // The match ends the search.
+            assert_eq!(queried, (0..=nested).collect::<Vec<_>>(), "{vendor:?}");
+        }
+    }
+}
+
+/// Neither a failed trust under the expected name nor a trusted signature of
+/// anyone else is a match. The search is bounded and names every status.
+#[test]
+fn no_trusted_signature_of_the_expected_publisher_is_refused_after_four_queries() {
+    let microsoft = MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER;
+    let lower = microsoft.to_lowercase();
+    let mut queried = Vec::new();
+    let error = require_signature_from(&[microsoft], |index| {
+        queried.push(index);
+        Ok(match index {
+            0 => (0x8009_6010_u32 as i32, Some(microsoft.to_owned())),
+            1 => (0, Some(VENDOR.to_owned())),
+            2 => (0, Some(lower.clone())),
+            3 => (TRUST_E_NOSIGNATURE, None),
+            // Past the bound: never reached.
+            _ => (0, Some(microsoft.to_owned())),
+        })
+    })
+    .unwrap_err();
+    assert_eq!(queried, [0, 1, 2, 3]);
+    assert_eq!(
+        error.to_string(),
+        "Windows found no trusted embedded driver signature from the required publisher (0x80096010, 0x00000000, 0x00000000, 0x800B0100)."
+    );
+}
+
+/// Managed `RequireSignatureFrom` itself, recorded by
+/// `LegacyPawnIoNativeVectorsTests`.
+#[test]
+fn embedded_signatures_replay_the_recorded_managed_answers() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/legacy-pawnio-vectors.json")).unwrap();
+    let rows = vectors["signatures"].as_array().unwrap();
+    assert!(!rows.is_empty());
+    for row in rows {
+        let publishers: Vec<&str> = row["publishers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|publisher| publisher.as_str().unwrap())
+            .collect();
+        let mut queries = 0;
+        let result = require_signature_from(&publishers, |index| {
+            assert_eq!(index, queries);
+            queries += 1;
+            Ok(match row["signatures"].get(index as usize) {
+                Some(signature) => (
+                    i32::try_from(signature["status"].as_i64().unwrap()).unwrap(),
+                    signature["publisher"].as_str().map(str::to_owned),
+                ),
+                None => (TRUST_E_NOSIGNATURE, None),
+            })
+        });
+        assert_eq!(
+            result.err().map(|error| error.to_string()).as_deref(),
+            row["error"].as_str(),
+            "{row}"
+        );
+        assert_eq!(
+            u64::from(queries),
+            row["queries"].as_u64().unwrap(),
+            "{row}"
+        );
+    }
+}
+
+/// A verified signature whose signer Windows does not provide ends the
+/// check with that error, as managed's exception does.
+#[test]
+fn a_signature_without_its_verified_signer_ends_the_check() {
+    let mut queries = 0;
+    let error = require_signature_from(&[MICROSOFT_HARDWARE_COMPATIBILITY_PUBLISHER], |_| {
+        queries += 1;
+        Err(std::io::Error::other("no signer"))
+    })
+    .unwrap_err();
+    assert_eq!((queries, error.to_string().as_str()), (1, "no signer"));
 }
 
 /// Managed `ComputeObservedContentIdentity`'s byte layout, spelled out: the
