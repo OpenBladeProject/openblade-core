@@ -20,6 +20,8 @@ use super::*;
 use crate::service_frame::read_payload;
 
 mod subscription;
+// Only the roles that read status use it.
+#[allow(unused_imports)]
 pub(in crate::session_native) use subscription::fixture_initial;
 #[cfg(any(
     feature = "agent-function-row-v1",

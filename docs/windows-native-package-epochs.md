@@ -151,8 +151,9 @@ Decisions that differ from the managed Tray or need a reason:
   so the Agent has the Tray's user and integrity. Only the path and working
   directory differ.
 - Complete shutdown signals the Agent beside the Tray first, without any check,
-  and then the selected epoch's Agent. Both can be running after a backend
-  change. When the selection is refused, an epoch's Agent is not signalled; the
+  and then the selected epoch's Agent. Either can be running after a backend
+  change, and the [sign-in lease](windows-native-agent-sign-in-lease.md) keeps
+  them from running together. When the selection is refused, an epoch's Agent is not signalled; the
   Tray traces the reason and still exits.
 - About shows the package version and source revision from roles.bin for both
   components, because the native images carry no version resource. It shows

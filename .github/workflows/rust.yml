@@ -1020,7 +1020,11 @@ jobs:
               ($gpu + 'gpu::request_parity'),
               ($gpu + 'gpu::tests'),
               ($gpu + 'feature_lifetime'),
-              ($gpu + 'native_endpoint_readiness'),
+              # One Agent per sign-in, with a pipe role and without one.
+              ($gpu + 'sign_in_lease'),
+              ($functionRow + 'sign_in_lease'),
+              ($gpu + 'session_native::exit'),
+              ($gpu + 'session_native::tests'),
               ($reporter + 'session_native::application'),
               ($reporter + 'service_client::tests::report'),
               ($reporter + 'session_native::restart'),
