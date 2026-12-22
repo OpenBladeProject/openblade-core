@@ -40,7 +40,7 @@ RZ09-0301 仍支持单独编辑亮度和标志灯，并保留原有的独立控�
 在修复 OpenBlade 受保护的数据存储之前，这些笔记本电脑上的任何灯光更改都会被阻止。响应和涟漪需要经过审核的
 按键映射，因此仍不可用。RZ09-0509 和 RZ09-0510 上的软件绘制灯效尚未确认。
 新增功能基于对应精确型号的来源证据，尚未经过实机验证。原有灯光实现保留
-各自的准入条件。全部 25 款型号、优先审核的 MCU 证据、上游来源、灯光矩阵
+各自的准入条件。全部型号配置、优先审核的 MCU 证据、上游来源、灯光矩阵
 与输入映射及剩余限制见[灯光来源审核](../source-reviewed-lighting.md)。
 
 <a id="available-controls"></a>
@@ -194,22 +194,23 @@ RZ09-0313 见 [RZ09-0313 来源审核](../source-reviewed-rz09-0313.md)。
 | [Blade Stealth 13 (Late 2020)](../source-reviewed-rz09-0327.md) | `RZ09-0327` | 平衡和游戏 2500–5500 RPM |
 | [Blade 15 Advanced (Early 2019)](../source-reviewed-rz09-0288.md) | `RZ09-0288` | 平衡 3700–5300，游戏和创作 4000–5300 RPM |
 | [Blade 15 Studio Edition (Late 2019)](../source-reviewed-rz09-0313-024d.md) | `RZ09-03135` | 平衡 3700–5300 RPM；自定义模式 CPU/GPU 低/中/高 |
-| [Blade Stealth 13 (Early 2019)](../source-reviewed-rz09-0281.md) | `RZ09-0281` | 平衡和游戏 2200–5300 RPM。Synapse 称该模式为 Creator。 |
+| [Blade Stealth 13 (Early 2019)](../source-reviewed-rz09-0281.md) | `RZ09-0281` | 平衡和游戏 2200–5300 RPM。Synapse 将游戏模式称为 Creator。 |
 | [Blade Stealth 13 (Late 2019)](../source-reviewed-rz09-0310-024a.md) | `RZ09-0310` | 平衡和游戏 2500–5500 RPM |
-| Blade 15 Advanced (2018): [黑色](../source-reviewed-rz09-0238-0233.md), [Mercury White](../source-reviewed-rz09-0238-0240.md) | `RZ09-0238` | 平衡 4000–5000，游戏 4500–5000 RPM |
+| Blade 15 Advanced (2018)：[黑色](../source-reviewed-rz09-0238-0233.md)、[水银白](../source-reviewed-rz09-0238-0240.md) | `RZ09-0238` | 平衡 4000–5000，游戏 4500–5000 RPM |
 | [Blade 15 Base (2018)](../source-reviewed-rz09-0270.md) | `RZ09-0270` | 平衡 3700–5300，游戏 4000–5300 RPM |
 
 所有机型都支持自动风扇；在上表列有转速范围的模式下，还可使用固定转速和风扇曲线。
-除 Blade 18 (2026) 外，自定义模式仅使用自动风扇。更改性能模式和风扇需要连接充电器。
-使用电池时运行平衡模式，此时只有 Blade 18 (2026) 可以设置固定转速。
+除 Blade 18 (2026) 外，自定义模式仅使用自动风扇。更改性能模式和风扇需要连接充电器，
+使用电池时运行平衡模式。Blade 18 (2026) 在电池供电时还可使用平衡模式（可设置固定转速）和电池节能。
 更改性能模式前，请先将风扇恢复为自动。
 
 除 Blade 18 (2026) 外，表中机型的 Gaming Mode 均可屏蔽 Windows 键和 Alt+Tab。
 除 RZ09-0238 外，均支持 Razer 默认的 Fn 快捷键。RZ09-0238 的两个版本使用同一型号，
-OpenBlade 目前无法为此功能区分它们。
+OpenBlade 目前还无法区分这两个版本，因此暂不提供。
 
 游戏模式使用笔记本自身的模式设置。Synapse 在部分机型上还会提高 GPU 频率，OpenBlade 不会。
-Blade Stealth 13 不提供电池节能。Blade 15 (2023) 的最大风扇，以及显示模式和 GPU 模式切换也不可用。
+Blade Stealth 13 不提供电池节能。Blade 15 (2023) 不提供最大风扇。
+以上机型均不显示 GPU 模式和屏幕模式。
 
 下列详细功能说明适用于原有五款型号。
 

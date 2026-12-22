@@ -51,7 +51,7 @@ Audio Meter — одним цветом. Если другое приложен�
 Отрисовка эффектов на RZ09-0509 и RZ09-0510 не подтверждена. Новые возможности
 основаны на источниках для каждой точной
 модели; испытания на оборудовании ещё не выполнены. Прежние реализации подсветки
-сохраняют свои условия доступа. Все 25 моделей, приоритетная проверка MCU,
+сохраняют свои условия доступа. Все профили, приоритетная проверка MCU,
 сторонние источники, адресация светодиодов, карты ввода и ограничения описаны в
 [обзоре подсветки](../source-reviewed-lighting.md).
 
@@ -219,7 +219,7 @@ RZ09-0313 — в [обзоре RZ09-0313](../source-reviewed-rz09-0313.md).
 
 | Ноутбук | Номер модели | Режимы и диапазоны ручного управления вентиляторами |
 | --- | --- | --- |
-| [Blade 18 (2026)](../source-reviewed-rz09-0582.md) | `RZ09-0582` | Balanced 3400–5200, Silent 3400–3800, Turbo и Maximum Power 3300–5400 об/мин; Custom CPU/GPU Low/Medium/High, 4000–5300 об/мин; от батареи — Balanced (3400–5200 об/мин) и Battery Saver; смещения частот ядра и памяти GPU; предел заряда 50–80 % с шагом 5 % или без ограничения; экспериментальная временная полная зарядка |
+| [Blade 18 (2026)](../source-reviewed-rz09-0582.md) | `RZ09-0582` | Balanced 3400–5200, Silent 3400–3800, Turbo и Maximum Power 3300–5400 об/мин; Custom CPU/GPU Low/Medium/High, 4000–5300 об/мин; от аккумулятора — Balanced (3400–5200 об/мин) и Battery Saver; смещения частот ядра и памяти GPU; предел заряда 50–80 % с шагом 5 % или без ограничения; экспериментальная временная полная зарядка |
 | [Blade 15 (2023)](../source-reviewed-rz09-0485.md) | `RZ09-0485` | Balanced и Silent 3400–5200 об/мин; Custom CPU Low/Medium/High/Boost и GPU Low/Medium/High; предел заряда 50–80 % с шагом 5 % или без ограничения |
 | [Blade 15 Base (Mid 2021)](../source-reviewed-rz09-0410.md) | `RZ09-0410` | Balanced 4200–5400, Gaming и Creator 4800–5400 об/мин |
 | [Blade 15 Advanced (Early 2021)](../source-reviewed-rz09-0367.md) | `RZ09-0367` | Balanced 3700–5300 об/мин; Custom CPU Low/Medium/High/Boost и GPU Low/Medium/High |
@@ -229,15 +229,16 @@ RZ09-0313 — в [обзоре RZ09-0313](../source-reviewed-rz09-0313.md).
 | [Blade Stealth 13 (Late 2020)](../source-reviewed-rz09-0327.md) | `RZ09-0327` | Balanced и Gaming 2500–5500 об/мин |
 | [Blade 15 Advanced (Early 2019)](../source-reviewed-rz09-0288.md) | `RZ09-0288` | Balanced 3700–5300, Gaming и Creator 4000–5300 об/мин |
 | [Blade 15 Studio Edition (Late 2019)](../source-reviewed-rz09-0313-024d.md) | `RZ09-03135` | Balanced 3700–5300 об/мин; Custom CPU/GPU Low/Medium/High |
-| [Blade Stealth 13 (Early 2019)](../source-reviewed-rz09-0281.md) | `RZ09-0281` | Balanced и Gaming 2200–5300 об/мин. В Synapse этот режим называется Creator. |
+| [Blade Stealth 13 (Early 2019)](../source-reviewed-rz09-0281.md) | `RZ09-0281` | Balanced и Gaming 2200–5300 об/мин. В Synapse режим Gaming называется Creator. |
 | [Blade Stealth 13 (Late 2019)](../source-reviewed-rz09-0310-024a.md) | `RZ09-0310` | Balanced и Gaming 2500–5500 об/мин |
 | Blade 15 Advanced (2018): [чёрный](../source-reviewed-rz09-0238-0233.md), [Mercury White](../source-reviewed-rz09-0238-0240.md) | `RZ09-0238` | Balanced 4000–5000, Gaming 4500–5000 об/мин |
 | [Blade 15 Base (2018)](../source-reviewed-rz09-0270.md) | `RZ09-0270` | Balanced 3700–5300, Gaming 4000–5300 об/мин |
 
-На всех доступны автоматические вентиляторы, а в режимах с указанным диапазоном —
-фиксированные обороты и кривые. В Custom вентиляторы остаются автоматическими, кроме Blade 18 (2026).
-Менять режим и обороты можно при подключённом адаптере. От батареи работает
-Balanced; задать обороты при этом можно только на Blade 18 (2026).
+На всех есть режим вентиляторов Automatic, а в режимах с указанным диапазоном —
+фиксированные обороты и кривые. Везде, кроме Blade 18 (2026), в Custom вентиляторы
+работают в режиме Automatic. Менять режим и обороты можно при подключённом
+адаптере, а от аккумулятора работает Balanced. Blade 18 (2026) от аккумулятора также
+предлагает Balanced с фиксированными оборотами и Battery Saver.
 Перед сменой режима верните вентиляторы в Automatic.
 
 Gaming Mode может блокировать клавишу Windows и Alt+Tab на всех ноутбуках из
@@ -247,8 +248,8 @@ Gaming Mode может блокировать клавишу Windows и Alt+Tab 
 
 Режим Gaming использует настройки самого ноутбука. На некоторых моделях Synapse
 дополнительно повышает частоты GPU, OpenBlade этого не делает. На Blade Stealth 13
-нет Battery Saver. Maximum Fans на Blade 15 (2023), а также переключение режимов
-экрана и GPU недоступны.
+нет Battery Saver. На Blade 15 (2023) нет Maximum Fans. Режим GPU и режим экрана
+для этих ноутбуков не показываются.
 
 Следующие подробные примечания относятся к прежним пяти моделям.
 

@@ -226,19 +226,20 @@ Physical validation is pending on all of these laptops.
 | [Blade 15 Base (2018)](source-reviewed-rz09-0270.md) | `RZ09-0270` | Balanced 3700–5300, Gaming 4000–5300 RPM |
 
 All of them have Automatic fans, and fixed fans and curves in the modes with a
-range above. Custom keeps Automatic fans, except on Blade 18 (2026). Performance and fan changes need the
-charger. On battery they run Balanced, and only Blade 18 (2026) takes a fixed fan speed there.
+range above. Custom keeps Automatic fans, except on Blade 18 (2026). Performance and fan
+changes need the charger, and the laptop runs Balanced on battery. Blade 18 (2026)
+also offers Balanced with a fixed fan speed, and Battery Saver, on battery.
 Return the fans to Automatic before you change the performance mode.
 
 Gaming Mode can block the Windows key and Alt+Tab on every laptop in the table
-except Blade 18 (2026). Razer's default Fn shortcuts work on all of them except
+except Blade 18 (2026). Razer's default Fn shortcuts are available on all of them except
 RZ09-0238: its two versions share a model number, and OpenBlade cannot tell them
 apart for this yet.
 
-Gaming uses the laptop's own mode. Synapse also raises the GPU clocks on some of
+Gaming selects the laptop's built-in mode. Synapse also raises the GPU clocks on some of
 these laptops; OpenBlade does not. Battery Saver is not available on the Blade
-Stealth 13. Maximum Fans on Blade 15 (2023) and the display and GPU modes are not
-available either.
+Stealth 13. Blade 15 (2023) has no Maximum Fans. OpenBlade doesn't show the GPU
+mode or panel mode on these laptops.
 
 The following detailed control notes apply to the earlier five models.
 
