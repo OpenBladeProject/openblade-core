@@ -792,8 +792,8 @@ internal sealed class ExperimentalFeaturesPolicy(ExperimentalBladeModel model)
     // every local dimming Clear reads the panel afresh before writing.
     private int miniLedPanel = -1;
     private int miniLedPanelReadUnavailable;
-    // The latest optional 07/8F local dimming state read failed. Later state
-    // reads skip it until a Clear or recovery reads Power Mode Control again.
+    // The latest optional 07/8F state read failed. Local dimming skips its own
+    // read until full charge, a Clear or recovery reads Power Mode Control again.
     private int localDimmingReadUnavailable;
     private bool localDimmingRecoveryRequired;
 

@@ -89,7 +89,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
-    public async Task LocalDimming_StateReadFailureLeavesOnlyLocalDimmingUnknown(int failureKind)
+    public async Task LocalDimming_StateReadFailureLeavesOnlySharedByteStateUnknown(int failureKind)
     {
         var io = new Io { Raw = 0xD0, SkuHardwareConfiguration = 0x02, PowerModeControl = 0x08 };
         var native = new Native { ProductId = 0x02B7 };

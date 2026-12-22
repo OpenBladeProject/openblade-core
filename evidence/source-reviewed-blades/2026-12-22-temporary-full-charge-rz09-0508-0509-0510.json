@@ -147,7 +147,7 @@
         },
         {
           "source": "694-ui",
-          "claim": "Interface offers the override checkbox when the model flag is set",
+          "claim": "Interface mounts the override checkbox, disabled while the charge limiter is off",
           "offsetUtf8": 6979156,
           "text": "supportBatteryChargingOverrideEnabled:!0"
         },
@@ -304,7 +304,7 @@
         },
         {
           "source": "695-ui",
-          "claim": "Interface offers the override checkbox when the model flag is set",
+          "claim": "Interface mounts the override checkbox, disabled while the charge limiter is off",
           "offsetUtf8": 6912405,
           "text": "supportBatteryChargingOverrideEnabled:!0"
         },
@@ -475,7 +475,7 @@
         },
         {
           "source": "696-ui",
-          "claim": "Interface offers the override checkbox when the model flag is set",
+          "claim": "Interface mounts the override checkbox, disabled while the charge limiter is off",
           "offsetUtf8": 7207522,
           "text": "supportBatteryChargingOverrideEnabled:!0"
         },
@@ -528,5 +528,5 @@
       }
     }
   ],
-  "implementation": "ExperimentalBladePort.SupportsTemporaryFullCharge admits 0x02B6, 0x02B7 and 0x02B8 beside 0x02A0, 0x02C5 and 0x02C7, with the same safeguards. Writes stay limited to 00/04 with the other shared bits clear, an admitted enabled charge limit and Windows-reported external power for enablement, fresh exact-device admission and a fresh 07/8F read before the write, independent readback of the flag and the raw charge policy, and a write pause after any possibly submitted failure. These backends already use the status-only SET acknowledgment contract. Maximum Fans, leaving Custom and HyperBoost cleanup keep refusing while bit 04 is set. A failed or undecodable 07/8F read leaves the override unknown and blocks only override changes; on 0x02B7 and 0x02B8 it also leaves local dimming unknown, because both are bits of the byte that one read returned. A positive or last-seen-active override blocks the limiter. OpenBlade sends no clear when the battery reaches 100 percent. As on the other admitted models, the override ends when the user cancels it or when the service confirms battery power and cancels it."
+  "implementation": "ExperimentalBladePort.SupportsTemporaryFullCharge admits 0x02B6, 0x02B7 and 0x02B8 beside 0x02A0, 0x02C5 and 0x02C7, with the same safeguards. Writes stay limited to 00/04 with the other shared bits clear, an admitted enabled charge limit and Windows-reported external power for enablement, fresh exact-device admission and a fresh 07/8F read before the write, independent readback of the flag and the raw charge policy, and a write pause after any possibly submitted failure. These backends already use the status-only SET acknowledgment contract. Turning on Maximum Fans is refused while bit 04 is set. Leaving Custom and HyperBoost cleanup are refused only when bit 02 is set as well. A failed or undecodable 07/8F read leaves the override unknown and blocks only override changes; on 0x02B7 and 0x02B8 it also leaves local dimming unknown, because both are bits of the byte that one read returned. A positive or last-seen-active override blocks the limiter. OpenBlade sends no clear when the battery reaches 100 percent. As on the other admitted models, the override ends when the user cancels it or when the service confirms battery power and cancels it."
 }
