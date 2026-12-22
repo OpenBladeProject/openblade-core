@@ -15,8 +15,6 @@ mod console_session;
 mod discovery;
 #[cfg(any(windows, test))]
 mod fan_runtime;
-#[cfg(windows)]
-mod fan_stop_fixture;
 #[cfg(any(windows, test))]
 mod performance_runtime;
 #[cfg(any(windows, test))]

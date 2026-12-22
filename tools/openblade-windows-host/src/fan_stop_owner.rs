@@ -12,7 +12,7 @@
 //! still ends in Auto from this process (`So6120GuardianCallerLifetime.cs:9`).
 //! The **proxy** is the same image's `--proxy` role, the Service's direct
 //! child (`fan_stop_process`): with the Service's client
-//! (`fan_stop_guardian.rs`), which reserves the run, delegates the hardware
+//! (`fan_stop_client`), which reserves the run, delegates the hardware
 //! lease and relays commands and status, it only starts the owner and
 //! relays the Service's liveness. Neither holds InpOut, the pin or the duty
 //! session, and neither opens the laptop control HID handle on the owner's
