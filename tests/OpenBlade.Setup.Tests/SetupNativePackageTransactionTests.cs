@@ -3,10 +3,11 @@ using OpenBlade.NativeCustody;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
+using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupCommandRunnerTests
+public sealed class SetupNativePackageTransactionTests
 {
     [Theory]
     [InlineData(true)]
@@ -462,7 +463,6 @@ public sealed partial class SetupCommandRunnerTests
             nativePackage: incoming, nativeRequest: Guid.NewGuid());
         actual.OpenNativeProductStore = epochs.RetainFixtureView;
         actual.OpenManagedHandoffStore = handoff.RetainFixtureView;
-        actual.NativeStoreDirectory = epochs.Root;
         if (service is not null)
         { actual.ReadPredecessorService = _ => Task.FromResult(new SetupCandidateServiceObservation(0, false, 0x10, 2, "LocalSystem", $"\"{serviceImage ?? managed}\"")); }
         using var prior = await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(),

@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Reflection;
 using System.Security.Principal;
@@ -80,11 +81,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private sealed record IncomingMailbox(string Installation, string Package, INativePackageAuthenticator Trust);
     private IncomingMailbox? incomingMailbox;
     public SetupServiceTransition ServiceTransition { get; private set; }
-    // Tests substitute a scripted Windows for the installed Service, its
-    // running process and the store that holds native images.
+    // Tests substitute a scripted Windows for the installed Service and its
+    // running process.
     internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
     internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
-    internal string NativeStoreDirectory { get; set; }
     // Tests substitute private fixtures for the machine native and handoff stores.
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
     internal Func<string, WindowsNativeEpochFiles> ReadNativeStore { get; set; } = WindowsNativeEpochFiles.OpenProductForReading;
@@ -137,7 +137,6 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         options ??= new();
         paths = options.Paths ?? SetupPaths.CreateForCurrentIdentity();
-        NativeStoreDirectory = paths.NativeStoreDirectory;
         payloadDirectory = options.PayloadDirectory ?? Path.Combine(AppContext.BaseDirectory, "payload");
         payloadFileSystem = options.PayloadFileSystem ?? new WindowsSetupPayloadFileSystem();
         serviceControl = options.ServiceControl ?? new ScSetupServiceControl();
@@ -236,7 +235,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         // fixed managed Service, that Service is the predecessor, for example
         // after an earlier native install failed and Setup restored it.
         if (priorNativeSelection?.Record.Phase == NativeEpochPhase.Retired && state is not null
-            && IsManagedService(await ReadPredecessorService(cancellationToken)))
+            && IsManagedService(await ReadInstalledServiceAsync(cancellationToken)))
         {
             priorNativeSelection.Dispose();
             priorNativeSelection = null;
@@ -246,14 +245,14 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         {
             // Only the fixed managed predecessor may be restarted on this path.
             // Capture its exact SCM configuration before any transition mutation.
-            var observed = await ReadPredecessorService(cancellationToken);
+            var observed = await ReadInstalledServiceAsync(cancellationToken);
             managedPath = ManagedServicePath;
             if (!IsManagedService(observed))
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
         }
         // Without a store there is nothing native, and nothing more is read.
         bool storePresent = priorNativeSelection is null
-            && WindowsNativeEpochFiles.ObserveStore(NativeStoreDirectory) != NativeStorePresence.Absent;
+            && WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) != NativeStorePresence.Absent;
         bool nativeService = storePresent && state is not null && await IsNativeServiceAsync(cancellationToken);
         return new(
             new(state is not null, state == SetupServiceState.Running)
@@ -283,7 +282,19 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // Recognizes a native Service by where its image is, and nothing else, so
     // a managed one that was reconfigured by hand is still replaced.
     private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
-        WindowsNativeEpochFiles.RunsFromStore(NativeStoreDirectory, (await ReadPredecessorService(cancellationToken)).CommandLine);
+        WindowsNativeEpochFiles.RunsFromStore(paths.NativeStoreDirectory, (await ReadInstalledServiceAsync(cancellationToken)).CommandLine);
+
+    // For the capture, which runs before any change. A failure there is all
+    // that the user sees of this Setup.
+    private async Task<SetupCandidateServiceObservation> ReadInstalledServiceAsync(CancellationToken cancellationToken)
+    {
+        try { return await ReadPredecessorService(cancellationToken); }
+        catch (Win32Exception failure)
+        {
+            throw new InvalidOperationException("Setup could not read the settings of the installed OpenBlade service. Nothing was changed. "
+                + "Restart Windows, then try again.", failure);
+        }
+    }
 
     // A released Setup can replace or remove a native Service without retiring
     // its epoch. Every managed Service then refuses to start. Only a selection
@@ -292,7 +303,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         try
         {
-            using var store = ReadNativeStore(NativeStoreDirectory);
+            using var store = ReadNativeStore(paths.NativeStoreDirectory);
             return store.ReadCurrent() is { } selected && NativeEpochRecord.Parse(selected).Phase != NativeEpochPhase.Retired;
         }
         catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
@@ -353,7 +364,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             return;
         }
         ServiceTransition = SetupServiceTransition.NativeRetired;
-        if (state is not null) { await ReturnServiceFromClosedEpochAsync(priorNativeSelection.ServicePath, cancellationToken); }
+        if (state is not null) { await ReturnServiceFromClosedEpochAsync(priorNativeSelection, cancellationToken); }
         throw new SetupNativeRecordsClosedException();
     }
 
@@ -363,13 +374,13 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // without a start. The records are closed first, because closing them is
     // the proof that nothing started. A run that ends in between is repeated:
     // the closed epoch passes the same check again.
-    private async Task ReturnServiceFromClosedEpochAsync(string closedImage, CancellationToken cancellationToken)
+    private async Task ReturnServiceFromClosedEpochAsync(WindowsNativeInstalledSelection closed, CancellationToken cancellationToken)
     {
         try
         {
             string configured = (await ReadPredecessorService(cancellationToken)).CommandLine;
-            if (!WindowsNativeEpochFiles.RunsFromStore(NativeStoreDirectory, configured)) { return; }
-            if (!string.Equals(configured, $"\"{closedImage}\"", StringComparison.OrdinalIgnoreCase))
+            if (!WindowsNativeEpochFiles.RunsFromStore(closed.StoreRoot, configured)) { return; }
+            if (!string.Equals(configured, $"\"{closed.ServicePath}\"", StringComparison.OrdinalIgnoreCase))
             {
                 throw new SetupNativeRecordsClosedException($"Setup does not expect this file of the OpenBlade service: '{configured.Trim('"')}'. "
                     + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.");

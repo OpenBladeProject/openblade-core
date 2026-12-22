@@ -353,7 +353,7 @@ public sealed class NativeLifecycleRehearsalTests
         Assert.Null(computer.Windows.RunningImage);
 
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 1"));
-        Assert.Contains(recordsOpen ? "Run the installer of that later version again." : "use the installer of the installed version.", refused.Message, StringComparison.Ordinal);
+        Assert.Contains(recordsOpen ? "Run the installer of that later version again." : "To update it, use its own installer.", refused.Message, StringComparison.Ordinal);
 
         if (!recordsOpen)
         {
@@ -407,6 +407,11 @@ public sealed class NativeLifecycleRehearsalTests
         Assert.Equal(process, computer.Windows.RunningProcessId);
         Assert.True(computer.Windows.Exists());
         computer.RequireSavedDataUntouched();
+        // The way back that the refusal names.
+        Assert.Equal(0, await computer.UninstallAsync());
+        computer.RequireOwner(LaptopOwner.None, running: false);
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2"));
+        computer.RequireOwner(LaptopOwner.Managed);
     }
 
     // Removing the program keeps the native store with or without the saved

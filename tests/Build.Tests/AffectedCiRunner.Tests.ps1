@@ -147,6 +147,15 @@ try {
     Assert-Equal ('FullyQualifiedName~.NativeLifecycleRehearsalTests.|FullyQualifiedName~.SetupHistoryCompatibilityTests.|' +
         'FullyQualifiedName~.SetupNativePackageTransactionTests.') $lifecycleFilter `
         'Only the tests that need the native package fixtures may run a second time.'
+    # The script takes a class name from each file name. A name that no such
+    # file declares would select nothing, and its tests would never run.
+    $fixtureClasses = @(Get-ChildItem -LiteralPath (Join-Path $repository 'tests/OpenBlade.Setup.Tests') -Filter '*.cs' -File |
+        ForEach-Object { Get-Content -LiteralPath $_.FullName -Raw } |
+        Where-Object { $_.Contains('#if OPENBLADE_NATIVE_PACKAGE_TESTS') -and $_ -match '\[(Fact|Theory)\b' } |
+        ForEach-Object { [Regex]::Matches($_, '(?m)^public [\w ]*class (\w+)') } | ForEach-Object { $_.Groups[1].Value })
+    Assert-Equal (($fixtureClasses | Sort-Object -Unique) -join ',') `
+        ((@($lifecycleFilter -split '\|' | ForEach-Object { $_ -replace '^FullyQualifiedName~\.|\.$' }) | Sort-Object) -join ',') `
+        'The lifecycle filter must name exactly the test classes declared for the native package fixtures.'
     if ($lifecycleTest -notcontains 'RunConfiguration.TreatNoTestsAsError=true') {
         throw 'A lifecycle filter that selects nothing must fail.'
     }

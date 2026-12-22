@@ -15,6 +15,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     internal NativeArtifact ServiceArtifact => package?.Service ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal byte[] ManagedVerificationProjection => package?.VerificationProjection ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal string SourceRevision => package?.SourceRevision ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
+    internal string StoreRoot => files.Root;
     internal string ServicePath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.Service.exe");
     internal string AgentPath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.SessionAgent.exe");
     internal string ServiceSha256 => package?.Service.Sha256 ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));

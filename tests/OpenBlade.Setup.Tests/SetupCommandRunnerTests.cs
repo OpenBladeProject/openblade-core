@@ -3,7 +3,7 @@ using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupCommandRunnerTests
+public sealed class SetupCommandRunnerTests
 {
     [Theory]
     [InlineData(false)]
@@ -1008,7 +1008,9 @@ public sealed partial class SetupCommandRunnerTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform)
             .RunAsync(bundleManaged ? BundleManaged("uninstall") : ["uninstall", "--purge"], CancellationToken.None));
 
-        Assert.StartsWith("This installer cannot remove the installed version of OpenBlade. Nothing was changed.", failure.Message, StringComparison.Ordinal);
+        Assert.Equal("This installer cannot remove the installed version of OpenBlade. Nothing was changed. "
+            + "To remove OpenBlade, use the installer of the installed version.", failure.Message);
+        RequireWholeInFailureSummary(failure);
         Assert.Equal(["lifecycle-capture"], platform.Operations);
     }
 
@@ -1030,10 +1032,16 @@ public sealed partial class SetupCommandRunnerTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform)
             .RunAsync(bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
 
-        Assert.StartsWith("This installer cannot replace the installed version of OpenBlade. Nothing was changed.", failure.Message, StringComparison.Ordinal);
+        Assert.Equal("This installer cannot replace the installed version of OpenBlade. Nothing was changed. "
+            + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.", failure.Message);
+        RequireWholeInFailureSummary(failure);
         Assert.Equal(["payload-stage", "lifecycle-capture", "payload-rollback"], platform.Operations);
         Assert.Empty(platform.OperationsAtPrerequisite);
     }
+
+    // The graphical installer shows the summary, which cuts long messages.
+    private static void RequireWholeInFailureSummary(Exception failure) => Assert.Contains(failure.Message,
+        SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ReadInstallState), failure).Arguments);
 
     [Fact]
     public async Task Uninstall_BundleManagedBinaryFailure_RestoresOwnership()
@@ -1179,7 +1187,7 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(expected, actual.Skip(actual.Count - expected.Count));
     }
 
-    private sealed class RecordingSetupPlatform : ISetupPlatform
+    internal sealed class RecordingSetupPlatform : ISetupPlatform
     {
         public bool PrerequisiteFails { get; init; }
         public Exception? PrerequisiteFailure { get; init; }
@@ -1483,7 +1491,7 @@ public sealed partial class SetupCommandRunnerTests
         }
     }
 
-    private sealed class RecordingPayloadTransaction(
+    internal sealed class RecordingPayloadTransaction(
         bool hadExistingInstall,
         Exception? rollbackFailure = null,
         string? commitWarning = null,
