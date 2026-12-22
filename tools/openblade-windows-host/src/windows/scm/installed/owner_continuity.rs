@@ -34,7 +34,9 @@
 //! exclusive handles of a live process: this generation's attempt custody,
 //! the managed handoff exclusion and the owner writer. No other process can
 //! change the evidence between the decision and the activation it admits.
-//! It writes nothing.
+//! It writes nothing. A clean end is then the only thing that lets old
+//! closed records be folded (`owner_seal`, `Origin::seal_drained_launches`),
+//! so nothing in doubt is ever folded.
 use super::*;
 use openblade_domain::thermal_mutation::settled;
 
@@ -45,7 +47,11 @@ pub(in crate::installed) enum Unclean {
     UndrainedLaunch,
     /// The last owner record is not Retired.
     UnretiredOwner,
-    /// The owner history has no room for a whole run (`MAXIMUM_RECORDS`).
+    /// The owner history did not read as before once its old runs were
+    /// sealed.
+    OwnerSeal,
+    /// The owner directory has no room for the record files of a whole run
+    /// (`MAXIMUM_RECORDS`), old runs already sealed.
     OwnerBudget,
     /// A journal publication did not finish: its stage is still there, or
     /// cannot be read.
@@ -66,14 +72,30 @@ pub(in crate::installed) enum Unclean {
 #[derive(Debug)]
 pub(in crate::installed) struct CleanEnd(());
 
+/// Proof that nothing an earlier process left is in doubt: what
+/// `Store::seal_closed_runs` needs.
+pub(super) struct Settled(());
+
 /// Whether the process holding `owner` may open the history's next run: the
 /// proof that it may, or why it stays recovery-only. `launches_drained` is
 /// whether every earlier process of this generation left its drain record
-/// (`Origin::earlier_launches_drained`).
+/// (`Origin::earlier_launches_drained`). Old closed runs are sealed once the
+/// end is known to be clean, so that the next run always has room.
 pub(in crate::installed) fn clean_end(
     launches_drained: bool,
-    owner: &Store,
+    owner: &mut Store,
 ) -> Result<CleanEnd, Unclean> {
+    let settled = settled_end(launches_drained, owner)?;
+    owner
+        .seal_closed_runs(&settled)
+        .map_err(|_| Unclean::OwnerSeal)?;
+    if !owner.run_fits() {
+        return Err(Unclean::OwnerBudget);
+    }
+    Ok(CleanEnd(()))
+}
+
+fn settled_end(launches_drained: bool, owner: &Store) -> Result<Settled, Unclean> {
     if !launches_drained {
         return Err(Unclean::UndrainedLaunch);
     }
@@ -84,10 +106,7 @@ pub(in crate::installed) fn clean_end(
     {
         return Err(Unclean::UnretiredOwner);
     }
-    if !owner.run_fits() {
-        return Err(Unclean::OwnerBudget);
-    }
-    owner.journal_in_doubt().map_or(Ok(CleanEnd(())), Err)
+    owner.journal_in_doubt().map_or(Ok(Settled(())), Err)
 }
 
 impl Store {

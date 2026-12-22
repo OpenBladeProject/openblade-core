@@ -27,6 +27,12 @@ use windows_sys::{
     Win32::Storage::FileSystem::{FILE_GENERIC_READ, FILE_GENERIC_WRITE},
 };
 
+#[path = "owner_history.rs"]
+mod history;
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[path = "owner_seal.rs"]
+mod seal;
+
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "thermal_history_store.rs"]
 mod thermal_history_store;
@@ -62,7 +68,8 @@ mod driver_mode_record_absent_tests;
 mod fixture;
 
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
-type RecordCheck = Arc<dyn Fn(&Record, bool) -> io::Result<()> + Send + Sync>;
+type OwnerCheck =
+    Arc<dyn Fn(&crate::native_owner_record::Owner<'_>, bool) -> io::Result<()> + Send + Sync>;
 #[cfg(test)]
 type BoundaryCheck = Arc<dyn Fn(&str) -> io::Result<()> + Send + Sync>;
 
@@ -84,15 +91,14 @@ pub(in crate::installed) struct Store {
     path: PathBuf,
     last: Option<Record>,
     runs: Runs,
+    files: history::Files,
     activated_here: bool,
     activation_started: bool,
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    active_records: std::collections::BTreeMap<String, Record>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_producers:
         Mutex<std::collections::BTreeMap<String, crate::native_package::HistoricalBatteryProducer>>,
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
-    pub(in crate::installed) battery_producer_fixture: Option<RecordCheck>,
+    pub(in crate::installed) battery_producer_fixture: Option<OwnerCheck>,
     #[cfg(test)]
     verifier: Option<crate::installed::FileVerifier>,
     #[cfg(test)]
@@ -130,10 +136,9 @@ impl Store {
             path,
             last: None,
             runs: Runs::default(),
+            files: Default::default(),
             activated_here: false,
             activation_started: false,
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            active_records: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -145,64 +150,6 @@ impl Store {
         };
         result.load_history()?;
         Ok(result)
-    }
-    fn load_history(&mut self) -> io::Result<()> {
-        let mut entries = Vec::new();
-        for entry in std::fs::read_dir(&self.path)? {
-            let name = entry?.file_name();
-            if name.to_str().is_some_and(separately_validated) {
-                continue;
-            }
-            // The owner budget as NativeOwnerCustody.cs counts it, writer.lock aside;
-            // thermal namespace growth never consumes/refills owner capacity.
-            if entries.len() as u64 == MAXIMUM_RECORDS + 1 {
-                return Err(deny());
-            }
-            entries.push(name);
-        }
-        entries.sort();
-        let mut previous: Option<Record> = None;
-        for entry in entries {
-            let name = entry.to_str().ok_or_else(deny)?;
-            if name == "writer.lock" {
-                continue;
-            }
-            if separately_validated(name) {
-                continue;
-            }
-            let mut held = self.open_record(name, false)?;
-            let bytes = bounded(&mut held)?;
-            let record = Record::parse(&bytes)?;
-            if name != format!("owner-{:020}.bin", record.sequence) {
-                return Err(deny());
-            }
-            if let Some(prior) = &previous {
-                if record.sequence != prior.sequence.checked_add(1).ok_or_else(deny)?
-                    || record.predecessor != digest(&prior.bytes())
-                {
-                    return Err(deny());
-                }
-                require_transition(prior, &record)?;
-            } else if record.sequence != 1
-                || record.predecessor != "0".repeat(64)
-                || record.phase != Phase::Reserved
-            {
-                return Err(deny());
-            }
-            self.runs.admit(&record)?;
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            if record.phase == Phase::Active
-                && self
-                    .active_records
-                    .insert(record.nonce.clone(), record.clone())
-                    .is_some()
-            {
-                return Err(deny()); // A nonce identifies exactly one authenticated Active owner.
-            }
-            previous = Some(record);
-        }
-        self.last = previous;
-        Ok(())
     }
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
     pub(in crate::installed) fn injected(
@@ -228,10 +175,9 @@ impl Store {
             path,
             last: None,
             runs: Runs::default(),
+            files: Default::default(),
             activated_here: false,
             activation_started: false,
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            active_records: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -303,19 +249,18 @@ impl Store {
         self.activated_here = true;
         Ok(())
     }
-    /// Whether a whole run still fits in the history's bound. A run that
-    /// did not would leave a history neither reader could load or retire.
+    /// Whether the record files of a whole run still fit in their bound. A
+    /// run that did not would leave a history neither reader could load or
+    /// retire.
     fn run_fits(&self) -> bool {
-        self.last
-            .as_ref()
-            .is_none_or(|last| last.sequence <= MAXIMUM_RECORDS - RUN_RECORDS)
+        self.files.records + RUN_RECORDS <= MAXIMUM_RECORDS
     }
     /// Whether `reservation` names a run or an owner this history already
     /// holds: a process opens one run of a generation, and a nonce names one
     /// Active owner.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn reserved_before(&self, reservation: &Record) -> bool {
-        self.runs.opened(reservation) || self.active_records.contains_key(&reservation.nonce)
+        self.runs.opened(reservation) || self.runs.owner(&reservation.nonce).is_some()
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(in crate::installed) fn retire_active(&mut self) -> io::Result<()> {
@@ -367,8 +312,7 @@ impl Store {
             paths::check_regular_file(&self.lock)?;
             self.check(&self.lock, Policy::Record)?;
             if let Some(last) = &self.last {
-                let mut file =
-                    self.open_record(&format!("owner-{:020}.bin", last.sequence), false)?;
+                let mut file = self.open_record(&history::record_name(last.sequence), false)?;
                 if bounded(&mut file)? != last.bytes() {
                     return Err(deny());
                 }
@@ -510,7 +454,7 @@ impl Store {
         }
         for line in bytes[..bytes.len() - 1].split(|b| *b == b'\n') {
             let entry: OwnerBinding = serde_json::from_slice(line).map_err(|_| deny())?;
-            if !self.active_records.contains_key(&entry.owner) {
+            if self.runs.owner(&entry.owner).is_none() {
                 return Err(deny());
             }
         }
@@ -544,37 +488,26 @@ impl Store {
         Ok(file)
     }
     fn publish(&mut self, next: Record) -> io::Result<()> {
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        if next.phase == Phase::Active && self.active_records.contains_key(&next.nonce) {
-            return Err(deny());
-        }
-        // As the Active nonce above: nothing is written that the loader would
-        // then refuse. `activate_bound` refuses it first, so no caller reaches
-        // this today.
-        if next.phase == Phase::Reserved && self.runs.opened(&next) {
+        // Nothing is written that the loader would then refuse: a nonce of an
+        // earlier owner, or a run an earlier reservation opened.
+        // `activate_bound` refuses both first, so no caller reaches this today.
+        if next.phase == Phase::Active && self.runs.owner(&next.nonce).is_some()
+            || next.phase == Phase::Reserved && self.runs.opened(&next)
+        {
             return Err(deny());
         }
         self.check(&self.root, Policy::ROOT)?;
         if let Some(prior) = &self.last {
             require_transition(prior, &next)?;
         }
-        let name = format!("owner-{:020}.bin", next.sequence);
-        let mut file = self.open_record(&name, true)?;
+        let mut file = self.open_record(&history::record_name(next.sequence), true)?;
+        self.files.records += 1;
         let bytes = next.bytes();
         // A partial record is intentionally retained as an unresolved fence.
         file.write_all(&bytes)?;
         file.sync_all()?;
         file.rewind()?;
         if bounded(&mut file)? != bytes {
-            return Err(deny());
-        }
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        if next.phase == Phase::Active
-            && self
-                .active_records
-                .insert(next.nonce.clone(), next.clone())
-                .is_some()
-        {
             return Err(deny());
         }
         self.runs.admit(&next)?;

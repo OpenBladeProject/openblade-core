@@ -817,7 +817,9 @@ impl ReadLease {
         // what the processes before it left (`continuity`), and never from
         // the read run it records next.
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let clean_end = clean_end(origin.earlier_launches_drained()?, &owner);
+        let mut owner = owner;
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        let clean_end = clean_end(origin.earlier_launches_drained()?, &mut owner);
         create_attempt_record(&root, &names.acquired, &acquisition)?;
         let proof = ReadAdmission {
             lifecycle: 1,

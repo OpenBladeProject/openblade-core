@@ -25,7 +25,7 @@ fn reservation(epoch: char, pid: u64) -> Record {
 
 /// Why the process holding `store` stays recovery-only, `None` when it may
 /// open the next run.
-fn found(launches_drained: bool, store: &Store) -> Option<Unclean> {
+fn found(launches_drained: bool, store: &mut Store) -> Option<Unclean> {
     clean_end(launches_drained, store).err()
 }
 
@@ -113,7 +113,7 @@ fn a_restarted_service_writes_again_after_every_clean_end() {
     let mut journal = Vec::new();
     for pid in 1..=6 {
         let mut store = root.store().unwrap();
-        assert_eq!(found(true, &store), None, "process {pid}");
+        assert_eq!(found(true, &mut store), None, "process {pid}");
         // The earlier owners' rows are still joined to their own records.
         assert_eq!(
             store
@@ -134,10 +134,10 @@ fn a_restarted_service_writes_again_after_every_clean_end() {
         store.retire_active().unwrap();
         assert_eq!(records(&root).len() as u64, pid * RUN_RECORDS);
     }
-    let last = root.store().unwrap();
+    let mut last = root.store().unwrap();
     assert_eq!(last.last.as_ref().unwrap().phase, Phase::Retired);
-    assert_eq!(last.active_records.len(), 6);
-    assert_eq!(found(true, &last), None);
+    assert_eq!(last.runs.owners(), 6);
+    assert_eq!(found(true, &mut last), None);
 }
 
 /// Two processes never both hold the writer, in any start order: the owner
@@ -160,7 +160,7 @@ fn a_second_process_cannot_open_the_history_while_the_first_holds_it() {
     // Only now does the successor see the history, and it is clean.
     let mut second = root.store().unwrap();
     assert_eq!(records(&root), before);
-    assert_eq!(found(true, &second), None);
+    assert_eq!(found(true, &mut second), None);
     second.activate_injected(reservation(EPOCH, 2)).unwrap();
     assert!(root.store().is_err());
 }
@@ -171,14 +171,14 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
     let root = OwnerRoot::new("continuity-never-wrote");
     drop(root.store().unwrap());
     let mut second = root.store().unwrap();
-    assert_eq!(found(true, &second), None);
+    assert_eq!(found(true, &mut second), None);
     second.activate_injected(reservation(EPOCH, 2)).unwrap();
     second.retire_active().unwrap();
     drop(second);
     // Nor does one after a run that did.
     drop(root.store().unwrap());
-    let third = root.store().unwrap();
-    assert_eq!(found(true, &third), None);
+    let mut third = root.store().unwrap();
+    assert_eq!(found(true, &mut third), None);
     assert_eq!(records(&root).len(), 4);
 }
 
@@ -189,13 +189,13 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
 fn an_undrained_launch_is_an_unclean_end_over_any_history() {
     let root = OwnerRoot::new("continuity-undrained");
     assert_eq!(
-        found(false, &root.store().unwrap()),
+        found(false, &mut root.store().unwrap()),
         Some(Unclean::UndrainedLaunch)
     );
     history(&root, &[(EPOCH, 1, RUN)]);
-    let store = root.store().unwrap();
-    assert_eq!(found(true, &store), None);
-    assert_eq!(found(false, &store), Some(Unclean::UndrainedLaunch));
+    let mut store = root.store().unwrap();
+    assert_eq!(found(true, &mut store), None);
+    assert_eq!(found(false, &mut store), Some(Unclean::UndrainedLaunch));
 }
 
 /// A run that did not reach Retired is never continued: not by the next
@@ -213,7 +213,11 @@ fn an_unretired_run_keeps_every_later_process_recovery_only() {
         let before = records(&root);
         for pid in 3..=5 {
             let mut store = root.store().unwrap();
-            assert_eq!(found(true, &store), Some(Unclean::UnretiredOwner), "{tag}");
+            assert_eq!(
+                found(true, &mut store),
+                Some(Unclean::UnretiredOwner),
+                "{tag}"
+            );
             assert!(store.activate_injected(reservation(EPOCH, pid)).is_err());
             assert!(!store.activation_started());
             // Another generation's process is refused the same way.
@@ -236,7 +240,7 @@ fn a_process_that_ended_while_active_is_not_continued() {
     append(&first, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
     drop(first);
     let mut second = root.store().unwrap();
-    assert_eq!(found(true, &second), Some(Unclean::UnretiredOwner));
+    assert_eq!(found(true, &mut second), Some(Unclean::UnretiredOwner));
     assert!(second.activate_injected(reservation(EPOCH, 2)).is_err());
     // It still reads what the first process recorded.
     assert_eq!(
@@ -263,7 +267,7 @@ fn a_successor_must_be_a_new_process_of_the_same_installation() {
     );
     let before = records(&root);
     let mut store = root.store().unwrap();
-    assert_eq!(found(true, &store), None);
+    assert_eq!(found(true, &mut store), None);
     let refused = |store: &mut Store, edit: fn(&mut Record)| {
         let mut record = reservation('5', 3);
         edit(&mut record);
@@ -301,8 +305,12 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
     let runs: Vec<(char, u64, &[Phase])> = (1..fitting).map(|pid| (EPOCH, pid, RUN)).collect();
     let last = history(&root, &runs).unwrap();
     assert_eq!(last.sequence, MAXIMUM_RECORDS - RUN_RECORDS);
+    // Every seal fails, so the record files reach their bound.
+    let full_disk = || Some(Arc::new(|_: &str| Err(io::ErrorKind::StorageFull.into())) as _);
     let mut store = root.store().unwrap();
-    assert_eq!(found(true, &store), None);
+    store.history_boundary = full_disk();
+    assert_eq!(found(true, &mut store), None);
+    store.history_boundary = None;
     store
         .activate_injected(reservation(EPOCH, fitting))
         .unwrap();
@@ -311,7 +319,8 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
     assert_eq!(records(&root).len() as u64, MAXIMUM_RECORDS);
     // The full history loads, and no generation gets a run past it.
     let mut store = root.store().unwrap();
-    assert_eq!(found(true, &store), Some(Unclean::OwnerBudget));
+    store.history_boundary = full_disk();
+    assert_eq!(found(true, &mut store), Some(Unclean::OwnerBudget));
     for epoch in [EPOCH, '5'] {
         assert!(
             store
@@ -334,6 +343,13 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
     )
     .unwrap();
     assert!(root.store().is_err());
+    // Once a seal succeeds, the next run fits again.
+    std::fs::remove_file(root.path(&format!("owner-{:020}.bin", over.sequence))).unwrap();
+    let mut store = root.store().unwrap();
+    assert_eq!(found(true, &mut store), None);
+    store
+        .activate_injected(reservation(EPOCH, fitting + 1))
+        .unwrap();
 }
 
 #[derive(serde::Deserialize)]
@@ -427,7 +443,7 @@ fn both_readers_judge_the_shared_owner_histories_alike() {
         let store = root.store();
         assert_eq!(store.is_ok(), case.loads, "{}", case.name);
         assert_eq!(
-            store.is_ok_and(|store| clean_end(true, &store).is_ok()),
+            store.is_ok_and(|mut store| clean_end(true, &mut store).is_ok()),
             case.retired,
             "{}",
             case.name
@@ -452,27 +468,27 @@ fn a_journal_in_doubt_is_an_unclean_end() {
     let settled = request(&owner, 1, CONFIRMED);
     // A settled journal, with and without a stage or a roll left beside it.
     let root = left("settled", &settled);
-    assert_eq!(found(true, &root.store().unwrap()), None);
+    assert_eq!(found(true, &mut root.store().unwrap()), None);
     std::fs::write(root.path("thermal-mutation.journal.pending"), &settled).unwrap();
     assert_eq!(
-        found(true, &root.store().unwrap()),
+        found(true, &mut root.store().unwrap()),
         Some(Unclean::ThermalStage)
     );
     std::fs::remove_file(root.path("thermal-mutation.journal.pending")).unwrap();
     // A stage that cannot be read is a stage.
     std::fs::create_dir(root.path("thermal-mutation.journal.pending")).unwrap();
     assert_eq!(
-        found(true, &root.store().unwrap()),
+        found(true, &mut root.store().unwrap()),
         Some(Unclean::ThermalStage)
     );
     std::fs::remove_dir(root.path("thermal-mutation.journal.pending")).unwrap();
     std::fs::write(root.path("thermal-mutation.journal.rollover"), &settled).unwrap();
     assert_eq!(
-        found(true, &root.store().unwrap()),
+        found(true, &mut root.store().unwrap()),
         Some(Unclean::ThermalHistory)
     );
     std::fs::remove_file(root.path("thermal-mutation.journal.rollover")).unwrap();
-    assert_eq!(found(true, &root.store().unwrap()), None);
+    assert_eq!(found(true, &mut root.store().unwrap()), None);
     // Rows of an owner this history never made Active, and torn rows.
     for (tag, bytes) in [
         ("foreign", request(&nonce(EPOCH, 9), 1, CONFIRMED)),
@@ -481,7 +497,7 @@ fn a_journal_in_doubt_is_an_unclean_end() {
     ] {
         std::fs::write(root.path("thermal-mutation.journal"), bytes).unwrap();
         assert_eq!(
-            found(true, &root.store().unwrap()),
+            found(true, &mut root.store().unwrap()),
             Some(Unclean::ThermalHistory),
             "{tag}"
         );
@@ -491,9 +507,9 @@ fn a_journal_in_doubt_is_an_unclean_end() {
         let mut rows = settled.clone();
         rows.extend(request(&owner, 2, &CONFIRMED[..steps]));
         let root = left(&format!("unsettled-{steps}"), &rows);
-        let second = root.store().unwrap();
+        let mut second = root.store().unwrap();
         assert_eq!(
-            found(true, &second),
+            found(true, &mut second),
             Some(Unclean::ThermalUnsettled),
             "{steps}"
         );
@@ -527,7 +543,10 @@ fn an_owned_fan_is_an_unclean_end() {
     append(&first, rows.as_bytes());
     first.retire_active().unwrap();
     drop(first);
-    assert_eq!(found(true, &root.store().unwrap()), Some(Unclean::FanOwned));
+    assert_eq!(
+        found(true, &mut root.store().unwrap()),
+        Some(Unclean::FanOwned)
+    );
     // The whole chain, which hands the fans back, is a clean end.
     let root = OwnerRoot::new("continuity-fan-returned");
     let mut first = root.store().unwrap();
@@ -540,5 +559,5 @@ fn an_owned_fan_is_an_unclean_end() {
     append(&first, journal.as_bytes());
     first.retire_active().unwrap();
     drop(first);
-    assert_eq!(found(true, &root.store().unwrap()), None);
+    assert_eq!(found(true, &mut root.store().unwrap()), None);
 }

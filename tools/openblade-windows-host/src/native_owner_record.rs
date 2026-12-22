@@ -1,6 +1,13 @@
 #![allow(dead_code)]
 use sha2::{Digest, Sha256};
-use std::io;
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    io,
+    sync::Arc,
+};
+
+pub(crate) mod sealed;
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Phase {
     Reserved,
@@ -8,7 +15,7 @@ pub(crate) enum Phase {
     Retiring,
     Retired,
 }
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Record {
     pub(crate) phase: Phase,
     pub(crate) sequence: u64,
@@ -69,31 +76,39 @@ impl Record {
             || !hex(&record.installation, 32)
             || !hex(&record.epoch, 32)
             || !hex(&record.nonce, 64)
-            || record.artifact.len() != 72
-            || !hex(&record.artifact[..64], 64)
-            || !record.artifact.ends_with("-service")
-            || record.process.split(':').count() != 2
-            // A process id is 32 bits, as NativeOwnerCustody.cs reads it.
-            || !record
-                .process
-                .split(':')
-                .next()
-                .is_some_and(|pid| pid.parse::<u32>().is_ok())
-            || record.process.split(':').any(|v| {
-                v.parse::<u64>().is_err()
-                    || v.parse::<u64>().is_ok_and(|n| n == 0 || n.to_string() != v)
-            })
+            || !artifact(&record.artifact)
+            || process(&record.process).is_none()
         {
             return Err(deny());
         }
         Ok(record)
     }
 }
-/// The records of one owner run: Reserved, Active, Retiring, Retired.
-pub(crate) const RUN_RECORDS: u64 = 4;
-/// The most owner records a history may hold. Both readers refuse a longer
-/// one (`Store::load_history`, NativeOwnerCustody.cs), so a run is reserved
-/// only while all of its records still fit (`Store::activate_bound`).
+/// Whether `value` names a Service artifact.
+fn artifact(value: &str) -> bool {
+    value
+        .strip_suffix("-service")
+        .is_some_and(|digest| hex(digest, 64))
+}
+/// The process a record names, `pid:created`. A process id is 32 bits, as
+/// NativeOwnerCustody.cs reads it.
+fn process(value: &str) -> Option<(u32, u64)> {
+    let (pid, created) = value.split_once(':')?;
+    let (pid, created) = (pid.parse().ok()?, created.parse().ok()?);
+    (pid != 0 && created != 0 && format!("{pid}:{created}") == value).then_some((pid, created))
+}
+/// The phases of an owner run that ended, in order: one record each.
+pub(crate) const RUN: [Phase; 4] = [
+    Phase::Reserved,
+    Phase::Active,
+    Phase::Retiring,
+    Phase::Retired,
+];
+pub(crate) const RUN_RECORDS: u64 = RUN.len() as u64;
+/// The most owner records a history may hold as files, beside its sealed
+/// runs (`sealed`). Both readers refuse more (`Store::load_history`,
+/// NativeOwnerCustody.cs), so a run is reserved only while all of its
+/// records still fit (`Store::activate_bound`).
 pub(crate) const MAXIMUM_RECORDS: u64 = 4096;
 /// Whether `next` may follow `prior`: the next phase of the same run, or the
 /// reservation of a new run after the previous one published Retired.
@@ -108,9 +123,11 @@ pub(crate) const MAXIMUM_RECORDS: u64 = 4096;
 /// run whose process has its exit record; the record format already names
 /// each run's process and binds the exact record it follows.
 pub(crate) fn require_transition(prior: &Record, next: &Record) -> io::Result<()> {
-    if Some(next.sequence) != prior.sequence.checked_add(1)
-        || next.predecessor != digest(&prior.bytes())
-    {
+    follows(prior, &digest(&prior.bytes()), next)
+}
+/// `require_transition` for a prior record whose digest is already known.
+fn follows(prior: &Record, head: &str, next: &Record) -> io::Result<()> {
+    if Some(next.sequence) != prior.sequence.checked_add(1) || next.predecessor != head {
         return Err(deny());
     }
     let same = prior.installation == next.installation
@@ -141,27 +158,128 @@ pub(crate) fn require_transition(prior: &Record, next: &Record) -> io::Result<()
     }
     Ok(())
 }
+/// The generation that opened a run.
+#[derive(Debug, PartialEq, Eq)]
+struct Generation {
+    installation: String,
+    epoch: String,
+    artifact: String,
+}
+/// One authenticated Active owner of a history.
+pub(crate) struct Owner<'a> {
+    pub(crate) nonce: &'a str,
+    pub(crate) installation: &'a str,
+    pub(crate) epoch: &'a str,
+    pub(crate) artifact: &'a str,
+}
 /// The runs of one history. A process owns at most one run of a generation,
 /// so a reservation that names an earlier run's epoch and process is a
-/// replayed or forged identity, wherever in the history that run lies.
+/// replayed or forged identity, wherever in the history that run lies, and
+/// so is an Active record that names an earlier owner's nonce.
+///
+/// A history keeps every run for the life of the installation, so this holds
+/// each identity in binary and each generation once.
 #[derive(Default)]
-pub(crate) struct Runs(std::collections::BTreeSet<(String, String)>);
+pub(crate) struct Runs {
+    epochs: BTreeMap<String, u32>,
+    opened: BTreeSet<(u32, u32, u64)>,
+    owners: BTreeMap<[u8; 32], Arc<Generation>>,
+    latest: Option<Arc<Generation>>,
+}
 impl Runs {
     /// Whether an earlier reservation opened the run `record` names.
     pub(crate) fn opened(&self, record: &Record) -> bool {
-        self.0
-            .contains(&(record.epoch.clone(), record.process.clone()))
+        self.epochs
+            .get(&record.epoch)
+            .zip(process(&record.process))
+            .is_some_and(|(&epoch, (pid, created))| self.opened.contains(&(epoch, pid, created)))
+    }
+    /// The Active owner that `nonce` names.
+    pub(crate) fn owner<'a>(&'a self, nonce: &'a str) -> Option<Owner<'a>> {
+        let generation = self.owners.get(&nonce_bytes(nonce)?)?;
+        Some(Owner {
+            nonce,
+            installation: &generation.installation,
+            epoch: &generation.epoch,
+            artifact: &generation.artifact,
+        })
+    }
+    /// The number of Active owners.
+    pub(crate) fn owners(&self) -> usize {
+        self.owners.len()
     }
     /// Admits `record` into the history: a reservation opens a run that no
-    /// earlier reservation opened.
+    /// earlier reservation opened, and an Active record names a new owner.
     pub(crate) fn admit(&mut self, record: &Record) -> io::Result<()> {
-        if record.phase == Phase::Reserved
-            && !self
-                .0
-                .insert((record.epoch.clone(), record.process.clone()))
+        let admitted = match record.phase {
+            Phase::Reserved => {
+                let (pid, created) = process(&record.process).ok_or_else(deny)?;
+                let next = u32::try_from(self.epochs.len()).map_err(|_| deny())?;
+                let epoch = match self.epochs.get(&record.epoch) {
+                    Some(&epoch) => epoch,
+                    None => *self.epochs.entry(record.epoch.clone()).or_insert(next),
+                };
+                self.opened.insert((epoch, pid, created))
+            }
+            Phase::Active => {
+                let generation = self.generation(record);
+                self.owners
+                    .insert(nonce_bytes(&record.nonce).ok_or_else(deny)?, generation)
+                    .is_none()
+            }
+            Phase::Retiring | Phase::Retired => true,
+        };
+        if admitted { Ok(()) } else { Err(deny()) }
+    }
+    fn generation(&mut self, record: &Record) -> Arc<Generation> {
+        if let Some(latest) = &self.latest
+            && latest.installation == record.installation
+            && latest.epoch == record.epoch
+            && latest.artifact == record.artifact
         {
-            return Err(deny());
+            return latest.clone();
         }
+        let generation = Arc::new(Generation {
+            installation: record.installation.clone(),
+            epoch: record.epoch.clone(),
+            artifact: record.artifact.clone(),
+        });
+        self.latest = Some(generation.clone());
+        generation
+    }
+}
+/// The bytes of a nonce in its one spelling, 64 lowercase hex digits.
+fn nonce_bytes(nonce: &str) -> Option<[u8; 32]> {
+    if !hex(nonce, 64) {
+        return None;
+    }
+    let mut bytes = [0; 32];
+    for (byte, digits) in bytes.iter_mut().zip(nonce.as_bytes().chunks(2)) {
+        *byte = u8::from_str_radix(std::str::from_utf8(digits).ok()?, 16).ok()?;
+    }
+    Some(bytes)
+}
+/// A history as its reader admits it, record by record from the first:
+/// record files and the records sealed runs stand for alike.
+#[derive(Default)]
+pub(crate) struct Chain {
+    pub(crate) last: Option<Record>,
+    head: String,
+    pub(crate) runs: Runs,
+}
+impl Chain {
+    /// Admits the next record, whose bytes have `digest`.
+    pub(crate) fn admit(&mut self, record: Record, digest: String) -> io::Result<()> {
+        match &self.last {
+            Some(prior) => follows(prior, &self.head, &record)?,
+            None if record.sequence == 1
+                && record.predecessor == "0".repeat(64)
+                && record.phase == Phase::Reserved => {}
+            None => return Err(deny()),
+        }
+        self.runs.admit(&record)?;
+        self.last = Some(record);
+        self.head = digest;
         Ok(())
     }
 }
@@ -171,9 +289,11 @@ pub(crate) fn hex(s: &str, n: usize) -> bool {
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
 }
 pub(crate) fn digest(b: &[u8]) -> String {
+    const DIGITS: &[u8; 16] = b"0123456789abcdef";
     Sha256::digest(b)
         .iter()
-        .map(|b| format!("{b:02x}"))
+        .flat_map(|b| [b >> 4, b & 15])
+        .map(|digit| char::from(DIGITS[usize::from(digit)]))
         .collect()
 }
 pub(crate) fn deny() -> io::Error {
@@ -279,6 +399,21 @@ mod tests {
         other.process = "17:1".into();
         runs.admit(&other).unwrap();
         assert!(runs.admit(&first).is_err());
+        // The owner that a nonce names, in its one spelling.
+        assert_eq!(runs.owners(), 1);
+        let owner = runs.owner(&first.nonce).unwrap();
+        assert_eq!(
+            (owner.epoch, owner.installation, owner.artifact),
+            (
+                first.epoch.as_str(),
+                first.installation.as_str(),
+                first.artifact.as_str()
+            )
+        );
+        assert!(runs.owner(&"A".repeat(64)).is_none());
+        assert!(runs.owner(&"5".repeat(64)).is_none());
+        // Another process never names an earlier owner's nonce.
+        assert!(runs.admit(&next(&other, Phase::Active)).is_err());
     }
     #[test]
     fn crashes_unknown_or_partial_records_never_certify_retirement() {
