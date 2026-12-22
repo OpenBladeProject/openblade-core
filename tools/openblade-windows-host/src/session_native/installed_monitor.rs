@@ -1,51 +1,19 @@
 //! Installed status/stop supervision with explicitly selected feature endpoints.
-#![allow(unsafe_code)]
 use super::{
-    exit::{Failure, Failure::Denied, classify_run, singleton},
+    exit::{Failure, Failure::Denied, classify_run},
     scm_peer::WindowsInstalledServiceAuthority,
     service_client,
+    sign_in_lease::SignInLease,
 };
 use crate::loaded_origin::Origin;
-use sha2::{Digest, Sha256};
-use std::{
-    io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    sync::Arc,
-    time::Duration,
-};
-use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT},
-    System::Threading::{CreateEventW, WaitForSingleObject},
-};
-
-/// Managed `SessionAgentShutdownEndpoint.ForExecutablePath`: the session
-/// event the Agent of this image owns, which its helpers also stop on.
-pub(super) fn shutdown_event_name(image: &std::path::Path) -> String {
-    let digest = Sha256::digest(image.to_string_lossy().to_uppercase().as_bytes());
-    let hash: String = digest[..16].iter().map(|b| format!("{b:02X}")).collect();
-    format!("Local\\OpenBlade.SessionAgent.Shutdown.{hash}")
-}
+use std::{io, sync::Arc, time::Duration};
 
 pub(super) fn run(
     origin: Arc<Origin>,
+    lease: &'static SignInLease,
     mut restart: super::restart::Registration<super::restart::Windows>,
 ) -> Result<(), Failure> {
     super::verify_origin(&origin).map_err(Denied)?;
-    let name: Vec<u16> = shutdown_event_name(&origin.image)
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    // Use the managed path-derived session event. Never adopt a preexisting
-    // object as ownership. The handle is held until the status watcher drains.
-    let raw = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
-    if raw.is_null() {
-        return Err(Denied(io::Error::last_os_error()));
-    }
-    let existing =
-        (unsafe { GetLastError() } == ERROR_ALREADY_EXISTS).then_some(ERROR_ALREADY_EXISTS as i32);
-    let stop = unsafe { OwnedHandle::from_raw_handle(raw) };
-    // Managed exits 0 quietly when another Agent owns its stop event.
-    singleton(existing)?;
     let authority = WindowsInstalledServiceAuthority::from_agent(origin.clone()).map_err(Denied)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -174,14 +142,10 @@ pub(super) fn run(
         let canceled = async {
             let result = async {
                 loop {
-                    match unsafe { WaitForSingleObject(stop.as_raw_handle(), 0) } {
-                        WAIT_OBJECT_0 => {
-                            // A deliberate stop must not be restarted.
-                            restart.deliberate_stop(&deliberate);
-                            return Ok::<(), io::Error>(());
-                        }
-                        WAIT_TIMEOUT => (),
-                        _ => return Err(io::Error::last_os_error()),
+                    if lease.stop_requested()? {
+                        // A deliberate stop must not be restarted.
+                        restart.deliberate_stop(&deliberate);
+                        return Ok::<(), io::Error>(());
                     }
                     super::verify_origin(&origin)?;
                     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -312,12 +276,15 @@ pub(super) fn run(
             result
         };
         #[cfg(all(feature = "agent-display-query-v1", not(openblade_display_write)))]
-        let display = |feature_stop| super::display_query::run(origin.clone(), feature_stop);
+        let display = |feature_stop| {
+            super::display_query::run(origin.clone(), feature_stop, &lease.endpoints.display)
+        };
         #[cfg(all(openblade_display_write, not(feature = "agent-display-automation-v1")))]
         let display = |feature_stop| {
             super::display_query::run(
                 origin.clone(),
                 feature_stop,
+                &lease.endpoints.display,
                 power.clone(),
                 #[cfg(openblade_function_row_brightness)]
                 brightness.clone(),
@@ -328,6 +295,7 @@ pub(super) fn run(
             super::display_query::run(
                 origin.clone(),
                 feature_stop,
+                &lease.endpoints.display,
                 power.clone(),
                 automation.clone(),
                 #[cfg(openblade_function_row_brightness)]
@@ -342,11 +310,12 @@ pub(super) fn run(
         {
             use super::feature_lifetime::{feature, run_all};
             // Every selected endpoint shares one stop signal and is drained
-            // before the stop event, Origin and status custody are released.
+            // before Origin and status custody are released. The lease outlives
+            // them all.
             let mut features = Vec::new();
             #[cfg(feature = "agent-battery-report-v1")]
             features.push(feature(|feature_stop| {
-                super::battery::run(origin.clone(), feature_stop)
+                super::battery::run(origin.clone(), feature_stop, &lease.endpoints.battery)
             }));
             #[cfg(feature = "agent-application-reporter-v1")]
             features.push(feature(|feature_stop| {
@@ -356,11 +325,16 @@ pub(super) fn run(
             features.push(feature(display));
             #[cfg(feature = "agent-gpu-v1")]
             features.push(feature(|feature_stop| {
-                super::gpu::run(origin.clone(), feature_stop)
+                super::gpu::run(origin.clone(), feature_stop, &lease.endpoints.gpu)
             }));
             #[cfg(feature = "agent-thx-audio-v1")]
             features.push(feature(|feature_stop| {
-                super::thx_audio::run(origin.clone(), feature_stop, thx_audio.clone())
+                super::thx_audio::run(
+                    origin.clone(),
+                    feature_stop,
+                    &lease.endpoints.audio,
+                    thx_audio.clone(),
+                )
             }));
             #[cfg(feature = "agent-function-row-v1")]
             features.push(feature(|feature_stop| {

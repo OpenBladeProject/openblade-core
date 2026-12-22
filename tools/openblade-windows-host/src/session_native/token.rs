@@ -1,4 +1,4 @@
-//! Process evidence for the candidate sign-in boundary.
+//! What the Agent's own process token says, which `admit_token` decides on.
 #![allow(unsafe_code)]
 
 use std::{io, mem::size_of_val, os::windows::io::AsRawHandle};
@@ -16,9 +16,6 @@ pub(super) struct ProcessTokenEvidence {
     pub sid: String,
     pub token_session: u32,
     pub process_session: u32,
-    #[cfg_attr(not(test), allow(dead_code))]
-    // Read only by the sign-in binding check that tests exercise.
-    pub logon: (i32, u32),
     pub primary: bool,
     pub elevated: bool,
 }
@@ -57,10 +54,6 @@ pub(super) fn process_token_evidence() -> io::Result<ProcessTokenEvidence> {
         sid: identity.sid,
         token_session: identity.session,
         process_session,
-        logon: (
-            identity.authentication.HighPart,
-            identity.authentication.LowPart,
-        ),
         primary: token_type == TokenPrimary,
         elevated: elevation.TokenIsElevated != 0,
     })
