@@ -978,7 +978,7 @@ jobs:
           # The cooling pad alone, and with owned HyperBoost, whose entry and
           # exit read it, beside the fan curve that shares its temperatures.
           $coolingPad = @('openblade-windows-service-candidate', 'service-cooling-pad-v1')
-          $coolingPadWide = @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1')
+          $coolingPadWide = @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1')
           # One run per filter, so a filter that matches no test fails the step.
           foreach ($run in @(
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::object_tests'),
@@ -1640,7 +1640,7 @@ jobs:
               # The manual fan curve loop alone and beside every writer.
               @('openblade-windows-service-candidate', 'service-fan-curve-v1'),
               @('openblade-windows-service-candidate', 'service-cooling-pad-v1'),
-              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1'),
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1'),
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1'),
               # The Fan Stop startup fence beside every writer it holds.
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1'),
