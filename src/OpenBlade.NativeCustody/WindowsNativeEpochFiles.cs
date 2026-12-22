@@ -269,6 +269,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         return presence;
     }
 
+    // Whether a service's configured command line names an image in the store
+    // at root. Setup puts native images nowhere else, so this alone tells a
+    // native Service from every managed one.
+    internal static bool RunsFromStore(string root, string? serviceCommand) =>
+        serviceCommand?.Contains(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true;
+
     internal static NativeStorePresence ClassifyStore(RawSecurityDescriptor descriptor) =>
         ClassifyOwner(descriptor.Owner);
 

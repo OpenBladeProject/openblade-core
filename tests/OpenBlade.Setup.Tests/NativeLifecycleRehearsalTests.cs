@@ -5,10 +5,8 @@ namespace OpenBlade.Setup.Tests;
 
 // The whole life of a native package on one computer, through the real Setup.
 // After every step exactly one backend may take control, or none may and the
-// test names the recovery. RehearsedComputer explains what is real.
-//
-// A native Service that is still running cannot be rehearsed: see
-// ARunningNativeServiceIsReplacedOrRemoved. The other tests stop it first.
+// test names the recovery. RehearsedComputer explains what is real. Tests that
+// stop the native Service first cover a computer where it was not running.
 public sealed class NativeLifecycleRehearsalTests
 {
     [Fact]
@@ -190,7 +188,7 @@ public sealed class NativeLifecycleRehearsalTests
         await computer.InstallNativeAsync('b');
         computer.Windows.Stop();
 
-        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", readsNativeStore: true));
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport));
 
         computer.RequireOwner(LaptopOwner.Managed);
         Assert.Equal(NativeEpochPhase.Retired, computer.Selected!.Phase);
@@ -216,7 +214,7 @@ public sealed class NativeLifecycleRehearsalTests
         computer.Windows.CrashDuringPerformanceChange();
 
         if (command != "managed") { Assert.Equal(0, await computer.UninstallAsync(removeData: command != "uninstall")); }
-        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", readsNativeStore: true));
+        Assert.Equal(0, await computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport));
 
         computer.RequireOwner(LaptopOwner.Managed);
         computer.Windows.Stop();
@@ -226,17 +224,21 @@ public sealed class NativeLifecycleRehearsalTests
         Assert.Equal((commitment, "performance", "Balanced"), (handback.Commitment, handback.Pending!.Family, handback.Pending.Performance));
     }
 
-    // The ordinary Setup does not read the native store. It fails, and points
-    // the stopped Service back at the managed version, which may not take
-    // control. A native Setup recovers from that.
-    [Fact]
-    public async Task ANativeSetupRecoversFromAnOrdinarySetup()
+    // A released Setup takes the native Service for a managed one. Its install
+    // points the stopped Service at the managed version and fails; its
+    // uninstall removes the Service and succeeds. Either way the epoch stays
+    // committed, so no managed version can run again. A native Setup recovers.
+    [Theory]
+    [InlineData("install")]
+    [InlineData("uninstall")]
+    public async Task ANativeSetupRecoversFromAReleasedSetup(string command)
     {
         using var computer = new RehearsedComputer();
         await computer.InstallNativeAsync('b');
         computer.Windows.Stop();
 
-        await Assert.ThrowsAsync<TimeoutException>(() => computer.InstallManagedAsync("managed 2"));
+        if (command == "uninstall") { Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released)); }
+        await Assert.ThrowsAsync<TimeoutException>(() => computer.InstallManagedAsync("managed 2", SetupBuild.Released));
 
         Assert.Null(computer.Windows.RunningImage);
         Assert.Equal(NativeEpochPhase.Committed, computer.Selected!.Phase);
@@ -246,18 +248,33 @@ public sealed class NativeLifecycleRehearsalTests
         computer.RequireSavedDataUntouched();
     }
 
-    [Theory(Skip = "WindowsSetupPlatform.CaptureInstallLifecycleStateAsync reads the service path only for an incoming native package, so an ordinary Setup takes a native Service for a managed one and restores the managed service path and Agent task.")]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task AnOrdinarySetupLeavesANativeInstallationAlone(bool running)
+    // An ordinary Setup cannot retire the epoch, so it stops before it changes
+    // anything, with the native Service running or stopped.
+    [Theory]
+    [InlineData("install", false)]
+    [InlineData("install", true)]
+    [InlineData("uninstall", false)]
+    [InlineData("uninstall", true)]
+    [InlineData("uninstall and remove data", true)]
+    public async Task AnOrdinarySetupLeavesANativeInstallationAlone(string command, bool running)
     {
         using var computer = new RehearsedComputer();
         await computer.InstallNativeAsync('b');
         if (!running) { computer.Windows.Stop(); }
+        var (selected, files, process) = (computer.Selected, computer.InstalledFiles(), computer.Windows.RunningProcessId);
 
-        await Assert.ThrowsAnyAsync<Exception>(() => computer.InstallManagedAsync("managed 2"));
+        var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => command == "install"
+            ? computer.InstallManagedAsync("managed 2")
+            : computer.UninstallAsync(removeData: command != "uninstall", SetupBuild.Ordinary));
 
+        Assert.StartsWith($"This installer cannot {(command == "install" ? "replace" : "remove")} the installed version of OpenBlade. Nothing was changed.",
+            refused.Message, StringComparison.Ordinal);
         computer.RequireOwner(LaptopOwner.Native, running);
+        Assert.Equal(selected, computer.Selected);
+        Assert.Equal(files, computer.InstalledFiles());
+        Assert.Equal(process, computer.Windows.RunningProcessId);
+        Assert.True(computer.Windows.Exists());
+        computer.RequireSavedDataUntouched();
     }
 
     // Removing the program keeps the native store with or without the saved
@@ -286,7 +303,9 @@ public sealed class NativeLifecycleRehearsalTests
         Assert.Throws<NativeCustodyFenceException>(() => computer.StartManaged(RefusingNativePackageAuthenticator.Instance));
     }
 
-    [Theory(Skip = "WindowsSetupPlatform.CaptureNativeStopAsync reads the real service control manager and WindowsSetupRetainedNativeLaunch.Capture opens a real LocalSystem process; neither uses the ReadPredecessorService seam.")]
+    // Setup stops the native Service, waits for that exact process to exit and
+    // then retires its epoch from the drain it recorded.
+    [Theory]
     [InlineData("upgrade")]
     [InlineData("managed")]
     [InlineData("uninstall")]
@@ -294,18 +313,46 @@ public sealed class NativeLifecycleRehearsalTests
     {
         using var computer = new RehearsedComputer();
         await computer.InstallNativeAsync('b');
+        string first = computer.Selected!.Epoch;
 
-        Task<int> setup = command switch
-        {
-            "upgrade" => computer.InstallNativeAsync('c'),
-            "managed" => computer.InstallManagedAsync("managed 2", readsNativeStore: true),
-            _ => computer.UninstallAsync(),
-        };
-        Assert.Equal(0, await setup);
+        Assert.Equal(0, await ReplaceOrRemoveAsync(computer, command));
 
         LaptopOwner owner = command == "upgrade" ? LaptopOwner.Native : command == "managed" ? LaptopOwner.Managed : LaptopOwner.None;
         computer.RequireOwner(owner, running: owner != LaptopOwner.None);
+        Assert.True(File.Exists(Path.Combine(computer.Epochs.Root, first, "Retired.bin")));
+        computer.RequireSavedDataUntouched();
     }
+
+    // Windows reports a service as stopped before its process is gone. Setup
+    // retires nothing until that process has exited, and running it again
+    // finishes the job.
+    [Theory]
+    [InlineData("upgrade")]
+    [InlineData("managed")]
+    [InlineData("uninstall")]
+    public async Task ANativeServiceWhoseExitIsNotConfirmedKeepsItsEpoch(string command)
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallNativeAsync('b');
+        var (selected, files, service) = (computer.Selected, computer.InstalledFiles(), computer.Windows.ServicePath);
+        computer.Windows.FailingStep = "service-exit";
+
+        if (command == "uninstall") { await Assert.ThrowsAsync<IOException>(() => ReplaceOrRemoveAsync(computer, command)); }
+        else { await RequireRecoveryAskedAsync(() => ReplaceOrRemoveAsync(computer, command)); }
+
+        Assert.Equal(selected, computer.Selected);
+        Assert.Equal(files, computer.InstalledFiles());
+        Assert.Equal((service, null), (computer.Windows.ServicePath, computer.Windows.RunningImage));
+        Assert.Equal(0, await ReplaceOrRemoveAsync(computer, command));
+        Assert.NotEqual(selected, computer.Selected);
+    }
+
+    private static Task<int> ReplaceOrRemoveAsync(RehearsedComputer computer, string command) => command switch
+    {
+        "upgrade" => computer.InstallNativeAsync('c'),
+        "managed" => computer.InstallManagedAsync("managed 2", SetupBuild.WithNativeSupport),
+        _ => computer.UninstallAsync(),
+    };
 
     private static Task<int> InstallFailingAtAsync(RehearsedComputer computer, char build, string step)
     {

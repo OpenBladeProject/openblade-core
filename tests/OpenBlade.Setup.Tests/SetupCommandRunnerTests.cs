@@ -979,6 +979,62 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(["lifecycle-capture"], platform.Operations);
     }
 
+    // A newer native bundle runs the uninstall of the managed bundle that it
+    // replaced, so that case is still ignored first.
+    [Fact]
+    public async Task Uninstall_SupersededByANativeBundleIsStillIgnored()
+    {
+        RecordingSetupPlatform platform = new()
+        {
+            ServiceExists = true,
+            PredecessorKind = SetupServicePredecessorKind.UnopenedNative,
+            BundleOwnershipExisted = true,
+            BundleOwnershipMatchesCurrentBuild = false,
+        };
+
+        Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(BundleManaged("uninstall"), CancellationToken.None));
+
+        Assert.Equal(["lifecycle-capture"], platform.Operations);
+    }
+
+    // The bundle case is what Burn runs to undo its own refused install.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Uninstall_NativeServiceItDidNotOpen_StopsBeforeAnyChange(bool bundleManaged)
+    {
+        RecordingSetupPlatform platform = new() { ServiceExists = true, PredecessorKind = SetupServicePredecessorKind.UnopenedNative };
+
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform)
+            .RunAsync(bundleManaged ? BundleManaged("uninstall") : ["uninstall", "--purge"], CancellationToken.None));
+
+        Assert.StartsWith("This installer cannot remove the installed version of OpenBlade. Nothing was changed.", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(["lifecycle-capture"], platform.Operations);
+    }
+
+    // The staged copy is the only thing to clean up, whether or not the
+    // program folder is still there.
+    [Theory]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    public async Task Install_NativeServiceItDidNotOpen_StopsBeforeAnyChange(bool bundleManaged, bool programFolder)
+    {
+        RecordingSetupPlatform platform = new()
+        {
+            ServiceExists = true,
+            PredecessorKind = SetupServicePredecessorKind.UnopenedNative,
+            Transaction = new(hadExistingInstall: programFolder),
+        };
+
+        InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform)
+            .RunAsync(bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
+
+        Assert.StartsWith("This installer cannot replace the installed version of OpenBlade. Nothing was changed.", failure.Message, StringComparison.Ordinal);
+        Assert.Equal(["payload-stage", "lifecycle-capture", "payload-rollback"], platform.Operations);
+        Assert.Empty(platform.OperationsAtPrerequisite);
+    }
+
     [Fact]
     public async Task Uninstall_BundleManagedBinaryFailure_RestoresOwnership()
     {

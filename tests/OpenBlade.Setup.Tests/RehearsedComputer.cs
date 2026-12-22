@@ -1,5 +1,6 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using System.Reflection;
+using System.Security.Cryptography;
 using System.Text;
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
@@ -8,6 +9,12 @@ using OpenBlade.NativeCustody;
 namespace OpenBlade.Setup.Tests;
 
 internal enum LaptopOwner { None, Managed, Native }
+
+// The Setups a user can run. Program binds the existing native selection before
+// every command only when it is built with native support. An ordinary Setup
+// recognizes a native Service without that, and one from a release before the
+// native backend takes every Service for a managed one.
+internal enum SetupBuild { Ordinary, WithNativeSupport, Released }
 
 // One private computer for a rehearsal of Setup. Program Files, ProgramData and
 // the native store are temporary folders, and Windows is RehearsedWindows. The
@@ -61,20 +68,17 @@ internal sealed class RehearsedComputer : IDisposable
         { File.WriteAllText(Path.Combine(tree.Payload, file), release + " " + file); }
     }
 
-    // What the ordinary Setup runs: no native package and no native selection.
-    // ReadsNativeStore is the Setup that Program builds with native support,
-    // which binds the existing selection before every command.
-    internal Task<int> InstallManagedAsync(string release, bool readsNativeStore = false)
+    internal Task<int> InstallManagedAsync(string release, SetupBuild setup = SetupBuild.Ordinary)
     {
         WritePayload(release);
-        return RunAsync(["install"], readsNativeStore, null);
+        return RunAsync(["install"], setup, null);
     }
 
     internal async Task<int> InstallNativeAsync(char build, Action<NativeEpochBoundary>? preparation = null)
     {
         WritePayload("native " + build);
         var package = await WindowsNativeEpochTests.Package(epochs, nonce: build, schema: 2);
-        return await RunAsync(["install"], readsNativeStore: true, package, payload =>
+        return await RunAsync(["install"], SetupBuild.WithNativeSupport, package, payload =>
             new(payload, epochs.RetainFixtureView(), package, Guid.NewGuid(), preparation, Windows.Readiness));
     }
 
@@ -87,7 +91,7 @@ internal sealed class RehearsedComputer : IDisposable
         using var packages = await ManagedMailboxCorrectionTests.Packages(mutation: true);
         Guid request = Guid.ParseExact(new string(HandoffRequest, 32), "N");
         var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
-        return await RunAsync(["install"], readsNativeStore: true, packages.Native, payload =>
+        return await RunAsync(["install"], SetupBuild.WithNativeSupport, packages.Native, payload =>
         {
             var native = new SetupNativePackageTransaction(payload, epochs.RetainFixtureView(), packages.Native, request,
                 readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
@@ -96,9 +100,9 @@ internal sealed class RehearsedComputer : IDisposable
         });
     }
 
-    internal async Task<int> UninstallAsync(bool removeData = false)
+    internal async Task<int> UninstallAsync(bool removeData = false, SetupBuild setup = SetupBuild.WithNativeSupport)
     {
-        int result = await RunAsync(removeData ? ["uninstall", "--purge"] : ["uninstall"], readsNativeStore: true, null);
+        int result = await RunAsync(removeData ? ["uninstall", "--purge"] : ["uninstall"], setup, null);
         if (removeData)
         {
             // The product keeps this store inside the machine data that Setup
@@ -109,7 +113,7 @@ internal sealed class RehearsedComputer : IDisposable
         return result;
     }
 
-    internal async Task<int> RunAsync(string[] command, bool readsNativeStore, IAuthenticatedNativePackage? incoming,
+    private async Task<int> RunAsync(string[] command, SetupBuild setup, IAuthenticatedNativePackage? incoming,
         Func<ISetupPayloadTransaction, SetupNativePackageTransaction>? select = null)
     {
         WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
@@ -118,9 +122,12 @@ internal sealed class RehearsedComputer : IDisposable
             dynamicLightingIdentityRegistration: Windows, pawnIoPrerequisite: Windows, signInTaskScheduler: Windows,
             paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid);
         platform.ReadPredecessorService = Windows.Readiness.ReadService;
+        platform.RetainPredecessorProcess = Windows.RetainServiceProcess;
+        // A released Setup does not look for native images at all.
+        platform.NativeStoreDirectory = setup == SetupBuild.Released ? Path.Combine(tree.Root, "unknown") : epochs.Root;
         // The same order as Setup's Program: the incoming package, then the
         // existing selection, then the command.
-        using var existing = readsNativeStore
+        using var existing = setup == SetupBuild.WithNativeSupport
             ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), CancellationToken.None, incoming, HandoffStorage)
             : null;
         platform.BindExistingNativeSelection(existing);
@@ -266,6 +273,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal string? ServicePath { get; private set; }
     internal string? CommandLine => ServicePath is null ? null : $"\"{ServicePath}\"";
     internal string? RunningImage => process?.Image;
+    internal uint? RunningProcessId => process?.Id;
     internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
     internal bool TrayStartsAtSignIn => tasks.GetValueOrDefault(SignInTaskNames.Tray)?.ExecutablePath == Path.Combine(paths.InstallDirectory, "OpenBlade.Tray.exe");
 
@@ -273,8 +281,8 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         _ => Task.FromResult(new SetupCandidateServiceObservation(process?.Id ?? 0, process is not null, 0x10, 2, "LocalSystem", CommandLine!)),
         (service, path, digest) =>
         {
-            var launch = new SetupCandidateLaunch(service.ProcessId, process!.Created, path, digest);
-            return (launch, new RetainedLaunch(this, launch));
+            var retained = Retain(service, path, digest);
+            return (retained.Launch, retained);
         },
         async (candidate, token) =>
         {
@@ -282,10 +290,28 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
             await candidate.VerifyLaunchAsync(token);
         });
 
-    private sealed class RetainedLaunch(RehearsedWindows windows, SetupCandidateLaunch launch) : ISetupRetainedCandidateLaunch
+    internal ISetupOriginalManagedProcess RetainServiceProcess(SetupCandidateServiceObservation service, string path, string digest) => Retain(service, path, digest);
+
+    // The product opens the process that Windows reports and refuses any other
+    // image than the selected one.
+    private RetainedLaunch Retain(SetupCandidateServiceObservation service, string path, string digest)
     {
-        public ValueTask<SetupCandidateLaunch?> ReadLiveAsync(CancellationToken token) =>
-            ValueTask.FromResult(windows.process?.Id == launch.ProcessId ? launch : null);
+        Assert.Equal((process!.Id, process.Image, CommandLine), (service.ProcessId, path, service.CommandLine));
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))), digest);
+        return new(this, new(process.Id, process.Created, path, digest));
+    }
+
+    private sealed class RetainedLaunch(RehearsedWindows windows, SetupCandidateLaunch launch) : ISetupRetainedCandidateLaunch, ISetupOriginalManagedProcess
+    {
+        public SetupCandidateLaunch Launch => launch;
+        private bool Lives => windows.process?.Id == launch.ProcessId;
+        public ValueTask<SetupCandidateLaunch?> ReadLiveAsync(CancellationToken token) => ValueTask.FromResult(Lives ? launch : null);
+        public Task WaitForExitAsync(TimeSpan budget, CancellationToken token)
+        {
+            windows.Step("service-exit");
+            return Lives ? Task.FromException(new TimeoutException("The Service still runs.")) : Task.CompletedTask;
+        }
+        public void Dispose() { }
     }
 
     private void Step(string name)

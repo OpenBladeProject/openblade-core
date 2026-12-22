@@ -80,7 +80,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private sealed record IncomingMailbox(string Installation, string Package, INativePackageAuthenticator Trust);
     private IncomingMailbox? incomingMailbox;
     public SetupServiceTransition ServiceTransition { get; private set; }
+    // Tests substitute a scripted Windows for the installed Service, its
+    // running process and the store that holds native images.
     internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
+    internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
+    internal string NativeStoreDirectory { get; set; }
     // Tests substitute private fixtures for the machine native and handoff stores.
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
@@ -95,17 +99,17 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         if (selectedNativeTransaction is not null) { throw new InvalidOperationException("Native selection cannot be replaced."); }
         selectedNativeTransaction = selection;
     }
-    private async Task<WindowsSetupRetainedNativeLaunch?> CaptureNativeStopAsync(CancellationToken token)
+    private async Task<ISetupOriginalManagedProcess?> CaptureNativeStopAsync(CancellationToken token)
     {
         if (priorNativeSelection is null || priorNativeSelection.Record.Phase == NativeEpochPhase.Retired) { return null; }
         priorNativeSelection.RequireCurrent();
         // Stopped/absent is not drain evidence. The recovery path below uses
         // enforced original-attempt custody/history instead of a Running capture.
         if (await serviceControl.GetStateAsync(ServiceName, token) != SetupServiceState.Running) { return null; }
-        return WindowsSetupRetainedNativeLaunch.Capture(await WindowsSetupCandidateService.ReadAsync(token),
+        return RetainPredecessorProcess(await ReadPredecessorService(token),
             priorNativeSelection.ServicePath, priorNativeSelection.ServiceSha256);
     }
-    private async Task ConfirmNativeStopAsync(WindowsSetupRetainedNativeLaunch? original, TimeSpan budget, CancellationToken token)
+    private async Task ConfirmNativeStopAsync(ISetupOriginalManagedProcess? original, TimeSpan budget, CancellationToken token)
     {
         if (priorNativeSelection is null || priorNativeSelection.Record.Phase == NativeEpochPhase.Retired) { return; }
         var handback = WindowsNativeHandbackWriter.ForMachineData(paths.MachineDataDirectory);
@@ -132,6 +136,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         options ??= new();
         paths = options.Paths ?? SetupPaths.CreateForCurrentIdentity();
+        NativeStoreDirectory = paths.NativeStoreDirectory;
         payloadDirectory = options.PayloadDirectory ?? Path.Combine(AppContext.BaseDirectory, "payload");
         payloadFileSystem = options.PayloadFileSystem ?? new WindowsSetupPayloadFileSystem();
         serviceControl = options.ServiceControl ?? new ScSetupServiceControl();
@@ -249,7 +254,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             new(state is not null, state == SetupServiceState.Running)
             {
                 Kind = priorNativeSelection is not null ? SetupServicePredecessorKind.Native
-                    : state is null ? SetupServicePredecessorKind.Absent : SetupServicePredecessorKind.Managed,
+                    : state is null ? SetupServicePredecessorKind.Absent
+                    : selectedNativeTransaction is null && await IsNativeServiceAsync(cancellationToken) ? SetupServicePredecessorKind.UnopenedNative
+                    : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
             },
             new(
@@ -266,6 +273,13 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             BundleOwnership = bundleOwnership,
         };
     }
+
+    // Recognizes a native Service by where its image is, and nothing else, so
+    // a managed one that was reconfigured by hand is still replaced. Without a
+    // store there is no native Service, and the configuration is not read.
+    private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
+        WindowsNativeEpochFiles.ObserveStore(NativeStoreDirectory) != NativeStorePresence.Absent
+        && WindowsNativeEpochFiles.RunsFromStore(NativeStoreDirectory, (await ReadPredecessorService(cancellationToken)).CommandLine);
 
     private string ManagedServicePath => Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
     private bool IsManagedService(SetupCandidateServiceObservation observed) =>
@@ -307,7 +321,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         if (priorNativeSelection is { Record.Phase: not NativeEpochPhase.Retired } || state != SetupServiceState.Running)
         { throw new IOException("Native mailbox observation requires a running handoff-capable managed upgrade first."); }
         var files = OpenManagedHandoffStore();
-        WindowsSetupRetainedNativeLaunch? original = null;
+        ISetupOriginalManagedProcess? original = null;
         IAuthenticatedManagedPackage? authenticated = null;
         try
         {
@@ -329,7 +343,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             using var executable = installed.OpenFile(Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"));
             string digest = Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(executable));
             if (digest != run.Executable) { throw new IOException("Managed handoff build differs from the original run."); }
-            original = WindowsSetupRetainedNativeLaunch.Capture(await ReadPredecessorService(token),
+            original = RetainPredecessorProcess(await ReadPredecessorService(token),
                 Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"), digest);
             if (run.Process != original.Launch.ProcessId.ToString(System.Globalization.CultureInfo.InvariantCulture) + ":"
                 + original.Launch.CreationFileTimeUtc.ToString(System.Globalization.CultureInfo.InvariantCulture))
@@ -817,7 +831,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // so it refuses a running native predecessor. That predecessor's exact
     // retained launch confirms its own exit later in ConfirmNativeStopAsync.
     private async Task StopPredecessorServiceAsync(
-        WindowsSetupRetainedNativeLaunch? nativeStop, int[] acceptedStopErrors, CancellationToken cancellationToken)
+        ISetupOriginalManagedProcess? nativeStop, int[] acceptedStopErrors, CancellationToken cancellationToken)
     {
         if (nativeStop is null)
         {
