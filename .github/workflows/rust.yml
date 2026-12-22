@@ -377,6 +377,17 @@ jobs:
           cargo test --locked -p openblade-platform-windows --features lighting-input --target ${{ matrix.target }}
           cargo clippy --locked -p openblade-platform-windows --features lighting-input --all-targets --target ${{ matrix.target }} -- -D warnings
 
+      # The Dynamic Lighting adapter is off by default too. Its tests script the
+      # HID interfaces and the registry results; none enumerates a device or
+      # reads a setting.
+      - name: Test and lint the Windows Dynamic Lighting adapter
+        if: runner.os == 'Windows' && !matrix.part
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked -p openblade-platform-windows --features dynamic-lighting --target ${{ matrix.target }}
+          cargo clippy --locked -p openblade-platform-windows --features dynamic-lighting --all-targets --target ${{ matrix.target }} -- -D warnings
+
       # The THX helper's default render output read shares the Core Audio
       # boundary with the lighting input adapters; alone and together they
       # build. Its tests check the property-store layout and the empty and
@@ -698,6 +709,11 @@ jobs:
           $agentMicrophoneMute = @('openblade-windows-agent-candidate', 'agent-microphone-mute-v1')
           # Both mute roles, which share the mute machine, loops and transport.
           $agentMicrophoneMuteInput = @('openblade-windows-agent-candidate', 'agent-lighting-input-v1,agent-microphone-mute-v1')
+          # The Dynamic Lighting observation role alone: which status is
+          # eligible, what an observation reports and when it runs again. Its
+          # tests script the interfaces, the setting, the clock and the Service
+          # replies, and enumerate no device and open no pipe.
+          $agentDynamicLighting = @('openblade-windows-agent-candidate', 'agent-dynamic-lighting-v1')
           # The special keys role alone: the binding file's reader and its changes, the
           # admission a status gives, the press queue, and the Service requests a
           # bound key sends. Its tests script the file, the clock and the Service
@@ -850,6 +866,10 @@ jobs:
           # lifecycle triggers, whose low-power gate refuses a uniform frame.
           $lightingPolicy = @('openblade-windows-service-candidate', 'service-lighting-policy-v1')
           $lightingPolicyTriggers = @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-profile-triggers-v1')
+          # The Windows Dynamic Lighting advisory, which composes the policy, the
+          # triggers and the live readings: managed's replies and published
+          # advisories, and that no lighting request reads them.
+          $dynamicLighting = @('openblade-windows-service-candidate', 'service-dynamic-lighting-v1')
           # Beside the writers whose publications project the lighting
           # preferences and the renderer ownership: Fan Stop, with the triggers
           # for its low-power read-only projection, and the firmware override,
@@ -1036,6 +1056,8 @@ jobs:
               ($agentMicrophoneMute + 'feature_lifetime'),
               # The playback and microphone roles share the mute loops.
               ($agentMicrophoneMuteInput + 'session_native::lighting'),
+              ($agentDynamicLighting + 'session_native::lighting'),
+              ($agentDynamicLighting + 'native_package'),
               # The special keys' own tests, and the shared pieces they ride on: the
               # status stream, both package readers and the feature lifetime.
               ($agentSpecialKeys + 'session_native::special_keys'),
@@ -1249,6 +1271,8 @@ jobs:
               ($lightingPolicy + 'fan_publication'),
               ($lightingPolicyTriggers + 'lighting'),
               ($lightingPolicyTriggers + 'thermal_policy'),
+              ($dynamicLighting + 'lighting'),
+              ($dynamicLighting + 'native_package'),
               ($lightingPolicyTriggers + 'lighting_suppression'),
               ($lightingPolicyFanStop + 'lighting_policy'),
               ($lightingPolicyFanStop + 'fan_publication'),
@@ -1487,7 +1511,7 @@ jobs:
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
-          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-function-row-v1,agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-performance-shortcut-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-thx-audio-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1', 'agent-snap-tap-windows-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1', 'agent-snap-tap-driver-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1,agent-snap-tap-driver-v1')) {
+          foreach ($features in @('agent-gpu-v1', 'agent-application-reporter-v1', 'agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1', 'agent-function-row-v1', 'agent-function-row-v1,agent-display-brightness-write-v1', 'agent-function-row-v1,agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1', 'agent-display-automation-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1', 'agent-power-mode-automation-v1', 'agent-session-power-relay-v1', 'agent-lighting-policy-v1', 'agent-lighting-input-v1', 'agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-special-keys-v1', 'agent-performance-shortcut-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1', 'agent-thx-audio-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1', 'agent-snap-tap-windows-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1', 'agent-snap-tap-driver-v1,agent-dynamic-lighting-v1', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1,agent-snap-tap-driver-v1,agent-dynamic-lighting-v1')) {
             cargo check --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-windows-agent-candidate --features $features
           }
 
@@ -1560,6 +1584,7 @@ jobs:
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-keyboard-driver-mode-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-profile-triggers-v1'),
+              @('openblade-windows-service-candidate', 'service-dynamic-lighting-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-fan-stop-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-fan-stop-v1,service-profile-triggers-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-policy-v1,service-firmware-override-v1'),
@@ -1581,7 +1606,7 @@ jobs:
               # The special-key binding capability alone and beside the widest
               # lighting and writer set.
               @('openblade-windows-service-candidate', 'service-special-key-bindings-v1'),
-              @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1'),
+              @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-dynamic-lighting-v1'),
               @('openblade-windows-service-candidate', 'service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-one-shot-laptop-controls-v1'),
               @('openblade-windows-service-candidate', 'service-lighting-v1,service-one-shot-laptop-controls-v1'),
@@ -1634,6 +1659,7 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-reactive-v1'),
               @('openblade-windows-agent-candidate', 'agent-microphone-mute-v1'),
+              @('openblade-windows-agent-candidate', 'agent-dynamic-lighting-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-input-v1,agent-microphone-mute-v1'),
               @('openblade-windows-agent-candidate', 'agent-special-keys-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1'),
@@ -1643,7 +1669,7 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-snap-tap-windows-v1'),
               @('openblade-windows-agent-candidate', 'agent-snap-tap-driver-v1'),
               @('openblade-windows-agent-candidate', 'agent-function-row-v1,agent-snap-tap-driver-v1'),
-              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1,agent-snap-tap-driver-v1'),
+              @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1,agent-snap-tap-driver-v1,agent-dynamic-lighting-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1'),
               @('openblade-windows-agent-candidate', 'agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1'),
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1'),

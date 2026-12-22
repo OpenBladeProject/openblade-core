@@ -250,6 +250,13 @@ microphone mute indicator request, as managed
 feature and the marker. See
 [Native Agent microphone mute indicator](../docs/windows-native-agent-microphone-mute.md).
 
+The `agent-dynamic-lighting-v1` build (marker `session-dynamic-lighting-v1`)
+tells the Service whether Windows Dynamic Lighting can override the keyboard
+lighting of a listed laptop, as managed `ServiceLampArrayObservationLoop` does.
+`service-dynamic-lighting-v1` publishes it. Both package readers refuse the
+features and the markers. See
+[Native Agent Windows Dynamic Lighting observation](../docs/windows-native-agent-dynamic-lighting.md).
+
 The `agent-special-keys-v1` build (marker `session-special-keys-v1`) reads the
 per-user special-key binding file and runs a bound key's action as the typed
 Service requests the Service already serves, as managed
