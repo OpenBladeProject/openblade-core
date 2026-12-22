@@ -182,6 +182,17 @@ a Fan Stop guardian process that runs from the install folder, a transaction
 sibling of it, or anywhere under %ProgramData%\OpenBlade.NativeEpochs, where an
 epoch keeps its images. It only observes; the guardian's owner ends it.
 
+### Lifecycle rehearsal
+
+`NativeLifecycleRehearsalTests` in OpenBlade.Setup.Tests runs a package's whole
+life through the real Setup: install over managed, repair, upgrade, failure at
+each step, handback and uninstall. The folders are temporary, and
+`RehearsedComputer` scripts the service control manager, processes, sign-in tasks
+and registry. After each step it asks both Services whether they may take
+control and requires the expected answer. A skipped test there is a known gap
+and names the code that causes it. The tests need
+`-p:OpenBladeNativePackageTests=true`.
+
 ### Failure before native startup
 
 A managed-to-native install that fails, or is canceled, before Setup submits the
