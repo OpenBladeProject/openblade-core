@@ -209,7 +209,9 @@ are opens that meet no holder's oplock or do not wait for one:
 `File.Exists` and `Directory.Exists` existence probes, which request
 attributes only; directory enumerations, which follow a successful
 share-accounted pin of the same directory; and Publish's rename and cleanup
-delete by handle, which are bounded separately (see below). With the flag:
+delete by handle, which are bounded separately (see below), as the native
+Service's renames and deletes of its sealed files are (`held_file`). With the
+flag:
 
 - an open that conflicts with the holder's share mode fails at once as a
   sharing violation (32);
@@ -305,7 +307,7 @@ means neither, because the entry's folder is private too.
 | `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
-| `<epoch>\attempts` and its launch/drain records | MS, SE, NS | L, read+write (directory) / R, read (records) | yes |
+| `<epoch>\attempts`, its launch/drain records and sealed launches | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames and deletes them, for one second at most | yes |
 | `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | oplock (private DACL, listable folder) |
 | `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |

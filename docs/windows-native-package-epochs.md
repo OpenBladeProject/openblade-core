@@ -248,9 +248,8 @@ The rules, for both languages:
 - `owner-runs.pending` and `launches.pending` are never evidence and are
   ignored whatever they hold. A stage exists only while the record files it
   was built from do.
-- A sealed owner file is followed by at least one whole run in record files.
-  The writer keeps the last run there, because a process continues that exact
-  file.
+- A sealed owner file is followed by at least one record file. The writer
+  keeps the whole last run there, because a process continues that exact file.
 - The only ending a run line names is `Retired`, and the only launch line is
   `Drained`. Any other word is refused.
 
@@ -260,14 +259,17 @@ The rules, for both languages:
    so nothing that is unresolved is ever folded.
 2. Delete the record files an interrupted seal left. Then, while more than 64
    closed runs are in record files, seal the first 64: write
-   `owner-runs.pending` with write-through, read it back, rename it without
-   replacing anything, read it back again, and only then delete the 256
-   records, in order, each after comparing it with the derived one. A start
-   seals at most four files, which catches up after failed seals.
+   `owner-runs.pending`, flush it, read it back, rename it without replacing
+   anything, confirm by its handle that it has the new name, flush it again,
+   and only then delete the 256 records, in order, each after comparing it
+   with the derived one. A start seals at most four files, which catches up
+   after failed seals.
 3. After each of those, whether it worked or failed, read the whole owner
    history again from the files and require the same last record. The process
-   stays recovery-only (`Unclean::OwnerSeal`) when that fails. A seal that
-   only failed to finish does not refuse the process, unless no run fits.
+   stays recovery-only (`Unclean::OwnerSeal`) when that fails. A file that
+   another program has open is tried again for one second. A history that was
+   read and refused, or that ends elsewhere, is not. A seal that only failed
+   to finish does not refuse the process, unless no run fits.
 4. Record this process's read run.
 5. Seal launches the same way while 64 drained ones are in record files. This
    process's own launch is never one of them, and neither is a launch without
@@ -275,9 +277,34 @@ The rules, for both languages:
    exists.
 6. Delete the read-run pairs of this generation's earlier processes that
    retired. A pair is deleted only when both files are complete and exact, the
-   acquired file first; an acquired file without its retired one is kept.
+   acquired file first; an acquired file without its retired one is kept. A
+   pair that is kept does not keep the later ones.
 
 Steps 5 and 6 are upkeep: a failure there changes nothing for this process.
+What failed in steps 2 to 6 is a warning in the exported diagnostics
+(`OpenBlade.NativeHistory`).
+
+Neither flush of step 2 may go. The first makes the sealed file complete
+before it can be found, and the second makes its name last before a record is
+deleted. No test without a power cut notices a missing one.
+
+A rename or a delete waits for whoever holds an oplock on the file, and any
+user who may list `attempts` can hold one there. Each therefore runs on a
+thread of its own and is cancelled after one second (`held_file`), as Setup's
+publication is. A cancelled rename or delete ends the fold it belongs to, and
+the next clean start repeats it. Each fold waits for one holder at most, so
+holders cost a start about five seconds in all. A deleted name goes at once,
+even while another program still has the file open.
+
+A call that does not end within five seconds of its cancellation is left on
+its thread with the handle, and its outcome is unknown: the fold ends and
+deletes nothing on the strength of it. That thread can still finish its one
+change until the process ends. A late rename puts a complete sealed file
+beside all the records it covers, and a late delete removes a record that was
+already compared with a sealed file in place, or an old stage. Both readers
+accept every one of these, and the thread cannot reach another file, because
+it holds this one. An owner file that such a thread still holds cannot be read
+again, so that process stays recovery-only. The next one is clean.
 
 A crash or a failure in any step leaves a history that both readers accept
 with the same meaning. A torn or complete stage is ignored and replaced by the

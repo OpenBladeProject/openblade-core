@@ -19,3 +19,5 @@ A process that found a clean end folds old closed owner runs (64 a file, `owner-
 - Recovery-only processes never seal, so 4,096 launches after an unclean end still refuse the next start until Setup retires the generation.
 - The thermal journal still grows with use and every start authenticates all of it, about 15 ms for each MiB in an optimized build.
 - A launch file sorts by the ordinal order of `pid-created.bin`, not by number.
+- Any user who may list `attempts` can hold a record there with an attribute-only oplock, which no share mode refuses, and then a rename or delete of it waits for as long as they like. Use `held_file` for both, never `rename_same_directory` or `mark_for_deletion` directly in such a folder.
+- Do not open a new file again by name after its rename: a scanner may have it open. Check the final path of the handle that renamed it.
