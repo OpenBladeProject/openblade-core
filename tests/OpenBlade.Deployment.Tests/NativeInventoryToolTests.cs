@@ -75,9 +75,8 @@ public sealed class NativeInventoryToolTests : IDisposable
         }
 
         Assert.Equal(new FileInfo(Installer).Length, verified.GetProperty("size").GetInt64());
-        // Setup and the five managed files that carry or steer code.
-        Assert.Equal(6, verified.GetProperty("managedFiles").GetInt32());
         long[] sizes = [.. Directory.GetFiles(Bundle, "*", SearchOption.AllDirectories).Select(path => new FileInfo(path).Length), 1];
+        Assert.Equal(sizes.Length - 1, verified.GetProperty("files").GetInt32());
         Assert.Equal(sizes.Length, Limit(verified, "files in the cabinet"));
         Assert.Equal(sizes.Sum(), Limit(verified, "expanded bytes"));
         Assert.Equal(sizes.Max(), Limit(verified, "bytes of the largest file"));
@@ -112,9 +111,12 @@ public sealed class NativeInventoryToolTests : IDisposable
     [InlineData(@"payload\native\" + ServiceName, @"does not hold the staged payload\native\" + ServiceName)]
     [InlineData(@"payload\native\" + InventoryName, @"does not hold the staged payload\native\" + InventoryName)]
     [InlineData(@"payload\native\extra.bin", @"does not hold the staged payload\native\extra.bin")]
-    [InlineData(@"payload\OpenBlade.Service.exe", "OpenBlade.Service.exe in the bundle differs")]
-    [InlineData("OpenBlade.Setup.exe", "OpenBlade.Setup.exe in the bundle differs")]
-    [InlineData(@"payload\added.txt", "holds 11 files; 11 were staged")]
+    [InlineData(@"payload\OpenBlade.Service.exe", @"does not hold the staged payload\OpenBlade.Service.exe")]
+    [InlineData("OpenBlade.Setup.exe", "does not hold the staged OpenBlade.Setup.exe")]
+    [InlineData(@"payload\Notice.txt", @"does not hold the staged payload\Notice.txt")]
+    [InlineData(@"payload\added.txt", @"does not hold the staged payload\added.txt")]
+    [InlineData(@"payload\notice.2.txt", @"does not hold the staged payload\notice.2.txt")]
+    [InlineData("OpenBlade.Extra.exe", "does not hold the staged OpenBlade.Extra.exe")]
     public void VerifyRefusesAStagedFileThatTheBundleDoesNotHold(string file, string expected)
     {
         _ = Accept("write", Images);
@@ -124,15 +126,16 @@ public sealed class NativeInventoryToolTests : IDisposable
     }
 
     [Theory]
-    [InlineData(@"payload\native\" + AgentName, @"payload\native\" + AgentName + " is in the bundle but was not staged")]
-    [InlineData(@"payload\OpenBlade.Service.dll", "OpenBlade.Service.dll in the bundle differs")]
-    [InlineData(@"payload\Notice.txt", "holds 11 files; 9 were staged")]
-    public void VerifyRefusesABundleFileThatWasNotStaged(string file, string expected)
+    [InlineData(@"payload\native\" + AgentName)]
+    [InlineData(@"payload\OpenBlade.Service.dll")]
+    [InlineData(@"payload\Notice.txt")]
+    [InlineData("OpenBlade.Setup.exe")]
+    public void VerifyRefusesABundleFileThatWasNotStaged(string file)
     {
         _ = Accept("write", Images);
         BuildInstaller();
         File.Delete(Path.Combine(Bundle, file));
-        Assert.Contains(expected, Refuse("verify", Installer), StringComparison.Ordinal);
+        Assert.Contains($"{file} is in the bundle but was not staged", Refuse("verify", Installer), StringComparison.Ordinal);
     }
 
     [Fact]
@@ -174,6 +177,13 @@ public sealed class NativeInventoryToolTests : IDisposable
         BuildInstaller(managed: many);
         Assert.Contains("refuse this bundle: files in the cabinet: 519, at most 512.", Refuse("verify", Installer), StringComparison.Ordinal);
 
+        // Two tables that only declare large files. Neither limit may hide behind the other.
+        const int maximum = 128 * 1024 * 1024;
+        File.WriteAllBytes(Installer, WithAttachedCabinet(bundle, BurnPayloadCabinetTests.LzxTable(maximum + 1)));
+        Assert.Contains("refuse this bundle: bytes of the largest file: 134217729, at most 134217728.", Refuse("verify", Installer), StringComparison.Ordinal);
+        File.WriteAllBytes(Installer, WithAttachedCabinet(bundle, BurnPayloadCabinetTests.LzxTable(maximum, maximum, 1)));
+        Assert.Contains("refuse this bundle: expanded bytes: 268435457, at most 268435456.", Refuse("verify", Installer), StringComparison.Ordinal);
+
         File.WriteAllBytes(Installer, bundle);
         using (FileStream role = File.OpenWrite(Path.Combine(Native, AgentName)))
         {
@@ -192,7 +202,7 @@ public sealed class NativeInventoryToolTests : IDisposable
         Assert.Equal(
             [("cabinet bytes", 128L << 20), ("files in the cabinet", 512), ("expanded bytes", 256L << 20),
                 ("bytes of the largest file", 128L << 20), ("bytes of the largest role image", 64L << 20)],
-            BundleLimits.Measure(bundle, Bundle).Select(limit => (limit.Name, limit.Maximum)));
+            BundleLimits.Measure(bundle, BurnBundle.Locate(bundle), Bundle).Select(limit => (limit.Name, limit.Maximum)));
 
         BundleLimits.Require([new("one", 5, 5)]);
         var failure = Assert.Throws<InvalidDataException>(() => BundleLimits.Require([new("one", 6, 5), new("two", 5, 5), new("three", 9, 1)]));
@@ -224,6 +234,13 @@ public sealed class NativeInventoryToolTests : IDisposable
     private void BuildInstaller(byte[]? service = null, byte[]? agent = null, Dictionary<string, byte[]>? managed = null) =>
         Put(Installer, WindowsNativeInventoryBurnExtractorTests.SeparateBundle(
             File.ReadAllBytes(Path.Combine(Native, InventoryName)), service ?? Service, agent ?? Agent, managed ?? Managed));
+
+    private static byte[] WithAttachedCabinet(byte[] bundle, byte[] cabinet)
+    {
+        byte[] result = [.. bundle.AsSpan(0, (int)BurnBundle.Locate(new MemoryStream(bundle)).AttachedOffset), .. cabinet];
+        BinaryPrimitives.WriteInt32LittleEndian(result.AsSpan(512 + 52), cabinet.Length);
+        return result;
+    }
 
     private JsonElement Accept(string command, string input)
     {

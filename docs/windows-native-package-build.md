@@ -31,9 +31,22 @@ powershell.exe -NoProfile -ExecutionPolicy Bypass -File build/Publish-NativePack
 | `-ManifestSigner` | `None` is the default. See [Signing](#signing) |
 | `-TpmKeyName` | The key for `-ManifestSigner LocalDev` |
 
-The script builds in `artifacts\np-*` in the checkout and always removes that
-folder. The output folder appears in one step at the end, so it always holds a
-complete, checked package. After a failure there is no output folder.
+The script builds in `artifacts\np-*` in the checkout and removes that folder at
+the end. If it cannot, a warning names the folder for you to delete; the package or
+the error stays what it was. The output folder appears in one step, so it always
+holds a complete, checked package. After a failure there is no output folder.
+
+Run it once at a time in a checkout. A second run stops at once. `Publish.ps1` does
+not know about this, so do not run it in the same checkout at the same time.
+
+The script stops when Git ignores a file that a build could read, such as a
+`.csproj.user` file. A development checkout may keep its build and test output:
+
+- `bin` and `obj` at the root or beside a project, and the preview output of the Tray;
+- the `target` folders of the three Rust workspaces;
+- `tests\*\TestResults` and the `__pycache__` folders under `tools`;
+- the root folders `artifacts`, `graft`, `raw`, `work`, `.claude`, `.superpowers`,
+  `.trail`, `.worktrees`, `.capture-control-*` and `.query-control-*`.
 
 ## Output
 
@@ -62,27 +75,51 @@ not inside it.
    this comes after signing.
 6. The installer.
 
-`Publish.ps1` also runs the installer window tests, the branding check, the
-Store report, an upgrade build and a start of the installer that only shows its
-help. This script leaves those out. Run `Publish.ps1` on the same commit for them.
+Every build gets each of its switches from the script: signing without a signer,
+and test and validation code always, are off. An environment variable cannot turn
+them on.
+
+`Publish.ps1` on the same commit also does the following, which this script leaves
+out:
+
+- the installer window tests, the branding check and the Store report;
+- the comparison of the native library with the managed code
+  (`rust/Compare-Shadow.ps1`) and the checks of
+  `tests/Build.Tests/NativePayload.Tests.ps1 -Payload`;
+- the developer tools and the check that they and the package use the same lighting
+  protocol;
+- an upgrade build, which the installer must accept as the same product;
+- the checks of the finished installer in `build/InstallerValidation.ps1`: its product
+  name and version, a start that only shows its help, the Windows and .NET
+  requirements, the registration, upgrade code and package commands, and a comparison
+  of every file after WiX has extracted it.
+
+This script compares the files with the installer's manifest instead, as described
+below.
 
 ## What is checked
 
-- The checkout is clean before and after the build.
+- The checkout is clean before and after the build, also of ignored build inputs.
+- The output folder can take the package. An empty folder is moved there first, so
+  that another volume or a missing right stops the script before the build.
 - The managed Service with the handoff has the files of the ordinary Service and
   two more, `OpenBlade.Deployment.dll` and `OpenBlade.DeploymentBroker.dll`. No
   other development-deployment file is in the package. The files that would
   start the broker as a program are left out.
 - Two programs that share a file have the same bytes in it.
 - The managed app has no `native` folder.
+- Every OpenBlade program file and the native library carry the version and revision
+  of this build. The installer window has no such version.
 - Each role image has the hash from its provenance before it is signed. The
   package reader admits a signed image again.
 - After signing, nothing in the package changes. Only the role images and the
   inventory are added.
 - `build/tools/OpenBlade.NativeInventory.Tool` opens the finished installer with
-  the production extractor. The native images, the inventory, and every managed
-  program and its configuration equal the staged files, and the number of files
-  is right.
+  the production extractor. The native images equal the inventory. Every staged file
+  has the size and SHA-512 hash that the installer's manifest declares for it, which
+  Burn checks before it installs the file. Apart from the prerequisites, the manifest
+  names no other file.
+- The installer is signed with the given certificate, or not at all without one.
 - The installer is within each limit of that extractor. When it is not, the error
   names the limit, its value and the maximum. The limits are the cabinet size, the
   number of files, the expanded size, the largest file and the largest role image.
@@ -95,7 +132,10 @@ the native images and the installer, and checks each signature.
 `-ManifestSigner LocalDev` signs the release manifest with your TPM key and puts
 the installer in the fixed inbox, through the same tool and arguments as
 `Invoke-LocalDevDeployment.ps1 -StageOnly`. It does not call the broker, so nothing
-is installed. This is the last step before the output folder appears.
+is installed. It is the last step, and works on the installer in the output folder.
+If it fails, the script removes that folder again, or names it in a warning. The
+inbox then holds the package only if the tool failed after it put the package there;
+check the inbox before you try again.
 
 `-ManifestSigner Stable` stops with "No Stable signing policy is configured."
 
@@ -106,4 +146,4 @@ The script takes the roles from the role build, which reads
 to that list; `Publish-NativePackage.ps1` needs no change. The inventory tool
 refuses a role that the readers do not admit yet. If a reader returns the new image
 separately, `NativeBundleVerifier` in the inventory tool must compare it too.
-Until it does, the tool refuses the package.
+Until it does, the script refuses the package.

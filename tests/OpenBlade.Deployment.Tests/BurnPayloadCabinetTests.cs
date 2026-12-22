@@ -77,6 +77,25 @@ public sealed class BurnPayloadCabinetTests
     }
 
     [Fact]
+    public void EveryFolderCountsTowardTheExpandedLimit()
+    {
+        byte[] bytes = Cabinet([new("a0", 0, 0, Large.Length), new("a1", 1, 0, Large.Length)], [Large, Large]);
+        _ = Open(bytes, maximum: 2 * Large.Length);
+        Assert.Contains("expanded size is invalid", Refuse(bytes, maximum: (2 * Large.Length) - 1), StringComparison.Ordinal);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void EveryMemberHasOnlyTheArchiveAttribute(int member)
+    {
+        byte[] bytes = Cabinet([new("a0", 0, 0, 5), new("a1", 0, 0, 5)], ["first"u8.ToArray()]);
+        // CFFILE.attribs, in entries of 19 bytes after the headers of the cabinet and its folder.
+        bytes[44 + (19 * member) + 14] = 0x21;
+        Assert.Contains("unsupported metadata", Refuse(bytes), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AFixtureCabinetCannotShareACopy()
     {
         byte[] bytes = Cabinet([new("a0", 0, 0, 5), new("a1", 0, 0, 5)], ["first"u8.ToArray()]);
@@ -104,9 +123,49 @@ public sealed class BurnPayloadCabinetTests
         // It has at most two folders, and a repeated file is in the folder of its first copy.
         CabinetEntry[] otherFolder = [new("0", 0, 0, 8), new("u0", 1, 0, 1), new("u1", 1, 1, 1), new("u2", 0, 1, 1)];
         Assert.Contains("overlap", Refuse(Cabinet(otherFolder, [manifest, [1, 2]]), ux: true), StringComparison.Ordinal);
+        CabinetEntry[] nextFolder = [new("0", 0, 0, 8), new("u0", 0, 8, 1), new("u1", 1, 8, 1)];
+        Assert.Contains("overlap", Refuse(Cabinet(nextFolder, [[.. manifest, 1], [2]]), ux: true), StringComparison.Ordinal);
         CabinetEntry[] threeFolders = [new("0", 0, 0, 8), new("u0", 1, 0, 1), new("u1", 2, 0, 1)];
         Assert.Equal(2, Open(Cabinet(threeFolders[..2], [manifest, [1]]), ux: true).Count);
         Assert.Contains("header", Refuse(Cabinet(threeFolders, [manifest, [1], [2]]), ux: true), StringComparison.Ordinal);
+    }
+
+    // The tables of a compressed cabinet with one folder. Its blocks hold no data that expands.
+    internal static byte[] LzxTable(params int[] sizes)
+    {
+        const int block = 32768, header = 36, folder = 8, file = 16;
+        long expanded = sizes.Sum(size => (long)size);
+        int blocks = (int)((expanded + block - 1) / block);
+        int data = header + folder + sizes.Select((_, index) => file + $"a{index}".Length + 1).Sum();
+        byte[] cabinet = new byte[data + (9 * blocks)];
+        "MSCF"u8.CopyTo(cabinet);
+        U32(cabinet, 8, (uint)cabinet.Length);
+        U32(cabinet, 16, header + folder);
+        cabinet[24] = 3;
+        cabinet[25] = 1;
+        U16(cabinet, 26, 1);
+        U16(cabinet, 28, (ushort)sizes.Length);
+        U32(cabinet, header, (uint)data);
+        U16(cabinet, header + 4, (ushort)blocks);
+        U16(cabinet, header + 6, 0x1203);
+        int cursor = header + folder;
+        uint offset = 0;
+        for (int index = 0; index < sizes.Length; index++)
+        {
+            U32(cabinet, cursor, (uint)sizes[index]);
+            U32(cabinet, cursor + 4, offset);
+            U16(cabinet, cursor + 14, 0x20);
+            cursor += file + Encoding.ASCII.GetBytes($"a{index}", cabinet.AsSpan(cursor + file)) + 1;
+            offset += (uint)sizes[index];
+        }
+
+        for (int index = 0; index < blocks; index++, cursor += 9)
+        {
+            U16(cabinet, cursor + 4, 1);
+            U16(cabinet, cursor + 6, (ushort)Math.Min(block, expanded - ((long)index * block)));
+        }
+
+        return cabinet;
     }
 
     private static BurnFixtureCabinet Open(byte[] cabinet, int maximum = Limit, bool authored = true, bool ux = false) =>

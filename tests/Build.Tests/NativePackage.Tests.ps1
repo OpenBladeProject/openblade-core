@@ -36,7 +36,8 @@ try {
         [void][IO.Directory]::CreateDirectory($parent)
         # The fixture lies below the real user folder, which the script refuses.
         $env:USERPROFILE = Join-Path $testRoot 'user'
-        Write-Fixture (Join-Path $repo '.gitignore') "artifacts/`nobj/`n"
+        Write-Fixture (Join-Path $repo '.gitignore') ([IO.File]::ReadAllText((Join-Path $repository '.gitignore')))
+        Write-Fixture (Join-Path $repo 'src\OpenBlade.Tray\OpenBlade.Tray.csproj') ''
         Write-Fixture (Join-Path $repo 'Directory.Build.props') ('<Project><PropertyGroup><OpenBladeVersion>1.2.3</OpenBladeVersion>' +
             '<OpenBladeMinimumDotNetRuntimeVersion>10.0.12</OpenBladeMinimumDotNetRuntimeVersion></PropertyGroup></Project>')
         $commit = {
@@ -46,6 +47,7 @@ try {
         }
         & git init --quiet $repo
         & git -C $repo config core.autocrlf false
+        Write-Fixture (Join-Path $repo '.git\info\exclude') ".trail/`n.claude/`n"
         & $commit
         $fixture = @{ Revision = & git -C $repo rev-parse HEAD }
         $version = '65535.1.2.3'
@@ -81,6 +83,18 @@ try {
         function Add-WindowsAppRuntimeNotificationResource {
             param([string]$Payload, [string]$RuntimeVersion)
             Write-Fixture (Join-Path $Payload 'Microsoft.WindowsAppRuntime.Insights.Resource.dll') $RuntimeVersion
+        }
+        # The fixture files have no version resource.
+        function Get-OpenBladeProductVersion {
+            param([string]$Path)
+            $checkedVersions.Add($Path.Substring($Path.IndexOf('\bundle\') + 8))
+            if ($case.ContainsKey('OtherVersion') -and $Path.EndsWith($case.OtherVersion)) { '65535.1.2.4+other' } else { "$($fixture.Version)+$($fixture.Revision)" }
+        }
+        $removeWork = ${function:Remove-ValidatedPublishPath}
+        function Remove-ValidatedPublishPath {
+            param([string]$Path, [string]$PermittedRoot)
+            $removed.Add("$Path in $PermittedRoot")
+            & $removeWork @PSBoundParameters
         }
         function Assert-ServicePublishPayload { param([string]$Payload) $steps.Add('check payload') }
         function Assert-ProductionBundleFootprint { param([string]$Bundle) $steps.Add('check footprint') }
@@ -146,6 +160,7 @@ try {
         function dotnet {
             $global:LASTEXITCODE = 0
             $line = $args -join ' '
+            if ($args -ccontains '--configuration') { $commands.Add(@($args)) }
             $output = if ($args -ccontains '--output') { $args[[Array]::IndexOf($args, '--output') + 1] } else { $null }
             $name = [IO.Path]::GetFileNameWithoutExtension([string]$args[1])
             switch -Regex ($line) {
@@ -173,7 +188,7 @@ try {
                 '^build .*Installer\.wixproj ' {
                     $steps.Add('build installer')
                     $installerArguments.AddRange([string[]]$args)
-                    $signed = if ($args -ccontains '--property:SignOutput=true' -and -not $case.ContainsKey('UnsignedInstaller')) { " signed by $thumbprint" }
+                    $signed = if (($args -ccontains '--property:SignOutput=true') -ne $case.ContainsKey('OtherInstallerSignature')) { " signed by $thumbprint" }
                     if (-not $case.ContainsKey('NoInstaller')) { Write-Fixture (Join-Path $output 'OpenBlade-Setup.exe') "installer$signed" }
                     if ($case.ContainsKey('OnInstaller')) { & $case.OnInstaller (Join-Path (Split-Path -Parent $output) 'bundle') }
                 }
@@ -192,7 +207,7 @@ try {
                     Assert-Same $args[4..5] @($fixture.Revision, $version) 'The check must name this build.'
                     $steps.Add('verify installer')
                     $result = [ordered]@{
-                        size = (Get-Item -LiteralPath $args[2]).Length; sha256 = Get-OpenBladeLowerSha256 $args[2]; managedFiles = 7
+                        size = (Get-Item -LiteralPath $args[2]).Length; sha256 = Get-OpenBladeLowerSha256 $args[2]; files = 7
                         roles = @(Get-ChildItem -LiteralPath (Join-Path $args[3] 'payload\native') -Filter '*.exe' | ForEach-Object {
                                 [ordered]@{ path = "payload\native\$($_.Name)"; size = $_.Length; sha256 = Get-OpenBladeLowerSha256 $_.FullName } })
                         limits = @([ordered]@{ name = 'cabinet bytes'; actual = 5; maximum = 9 })
@@ -201,11 +216,13 @@ try {
                     ConvertTo-Json -InputObject $result -Depth 5
                 }
                 '^run ' {
-                    Assert-Same $args @('run', '--project', "$repo\build\tools\OpenBlade.LocalDevDeployment.Tool\OpenBlade.LocalDevDeployment.Tool.csproj",
-                        '--configuration', 'Release', '--property:NuGetAudit=false', '--', 'stage', '--installer', $args[9], '--version', $version,
+                    $separator = [Array]::IndexOf($args, '--')
+                    Assert-Same $args[0..2] @('run', '--project', "$repo\build\tools\OpenBlade.LocalDevDeployment.Tool\OpenBlade.LocalDevDeployment.Tool.csproj") 'Another tool stages the package.'
+                    Assert-Same $args[($separator + 1)..($args.Count - 1)] @('stage', '--installer', $fixture.Installer, '--version', $version,
                         '--source-revision', $fixture.Revision, '--key-name', 'fixture-key') 'The staging command changed.'
-                    Assert-True ((Split-Path -Leaf $args[9]) -ceq 'OpenBlade-Setup.exe' -and (Test-Path -LiteralPath $args[9])) 'The checked installer must be staged.'
+                    Assert-Same (& $packageFiles (Split-Path -Leaf (Split-Path -Parent $fixture.Installer))) $expectedFiles 'Only a complete package may be staged.'
                     $steps.Add('sign and stage manifest')
+                    if ($case.ContainsKey('OnStage')) { & $case.OnStage }
                 }
             }
             if ($case.ContainsKey('Exit') -and $line -like $case.Exit) { $global:LASTEXITCODE = 7 }
@@ -220,9 +237,14 @@ try {
         $steps = [Collections.Generic.List[string]]::new()
         $publishes = [Collections.Generic.List[object]]::new()
         $installerArguments = [Collections.Generic.List[string]]::new()
+        $commands = [Collections.Generic.List[object]]::new()
+        $checkedVersions = [Collections.Generic.List[string]]::new()
+        $removed = [Collections.Generic.List[string]]::new()
         $build = {
             param([string]$Name, [hashtable]$Extra = @{})
-            foreach ($list in @($steps, $publishes, $installerArguments)) { $list.Clear() }
+            foreach ($list in @($steps, $publishes, $installerArguments, $commands, $checkedVersions, $removed)) { $list.Clear() }
+            $fixture.Version = $version
+            $fixture.Installer = Join-Path $parent "$Name\OpenBlade-Setup.exe"
             $request = @{ Repository = $repo; Output = (Join-Path $parent $Name); LocalDevVersion = $version }
             foreach ($key in $Extra.Keys) { $request[$key] = $Extra[$key] }
             New-OpenBladeNativePackage @request
@@ -232,7 +254,7 @@ try {
             Assert-True ((& $environmentText) -ceq $before) 'The environment must be restored.'
             Assert-True ((Get-Location).Path -ceq $location) 'The location must be restored.'
         }
-        $files = { param([string]$Name) @(Get-ChildItem -LiteralPath (Join-Path $parent $Name) | ForEach-Object { $_.Name } | Sort-Object) }
+        $packageFiles = { param([string]$Name) @(Get-ChildItem -LiteralPath (Join-Path $parent $Name) | ForEach-Object { $_.Name } | Sort-Object) }
         $expectedFiles = @('OpenBlade.NativePackage.provenance.json', 'OpenBlade.NativeRoles.crates.zip', 'OpenBlade.NativeRoles.NOTICE.txt',
             'OpenBlade.NativeRoles.provenance.json', 'OpenBlade.NativeRoles.source.zip', 'OpenBlade-Setup.exe') | Sort-Object
 
@@ -247,10 +269,14 @@ try {
                 'check openblade_ffi.dll signed=False', 'build roles', 'build tool', 'write inventory for agent.exe service.exe',
                 'build installer', 'verify installer')) 'The unsigned steps changed.'
         & $assertClean
-        Assert-Same (& $files 'unsigned') $expectedFiles 'The package files changed.'
+        Assert-True ($removed.Count -eq 1 -and $removed[0] -clike "$artifacts\np-???????? in $artifacts") 'Only the work folder may be removed, by the function that checks its path.'
+        Assert-Same @($checkedVersions | Sort-Object) @(@(@('CpuTemperature', 'FanStop.Guardian', 'Service', 'SessionAgent', 'Tray') | ForEach-Object { "payload\OpenBlade.$_.dll"; "payload\OpenBlade.$_.exe" }
+            @('Contracts', 'Deployment', 'DeploymentBroker') | ForEach-Object { "payload\OpenBlade.$_.dll" }
+            'OpenBlade.Setup.exe', 'payload\openblade_ffi.dll', 'payload\zh-CN\OpenBlade.Tray.Core.resources.dll') | Sort-Object) 'The version of every OpenBlade program file must be checked.'
+        Assert-Same (& $packageFiles 'unsigned') $expectedFiles 'The package files changed.'
         $provenance = Get-Content -LiteralPath (Join-Path $parent 'unsigned\OpenBlade.NativePackage.provenance.json') -Raw | ConvertFrom-Json
         Assert-True ($provenance.version -ceq $version -and $provenance.sourceRevision -ceq $fixture.Revision -and $provenance.channel -ceq 'LocalDev' -and
-            $null -eq $provenance.imageSigner -and $provenance.manifestSigner -ceq 'None' -and $provenance.managedFiles -eq 7 -and
+            $null -eq $provenance.imageSigner -and $provenance.manifestSigner -ceq 'None' -and $provenance.comparedFiles -eq 7 -and
             $provenance.readerLimits[0].name -ceq 'cabinet bytes' -and $provenance.readerLimits[0].actual -eq 5) 'The package provenance is incomplete.'
         Assert-Same @($provenance.roles | ForEach-Object { "$($_.role) $($_.sha256 -ceq $_.unsignedSha256)" }) @('service True', 'agent True') 'The unsigned role hashes must match.'
         Assert-Same @($provenance.files | ForEach-Object { "$($_.name) $($_.sha256)" }) @($expectedFiles | Where-Object { $_ -cne 'OpenBlade.NativePackage.provenance.json' } | ForEach-Object {
@@ -263,10 +289,13 @@ try {
         $published = & $propertiesOf $publishSource
         $packaged = & $propertiesOf $packageSource
         Assert-Same @($packaged | Where-Object { $_ -cnotin $published }) @(
-            '--property:openbladebundle=$bundle', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
-            '--property:openbladenativepayloaddirectory=$nativepayload', '--property:openbladenativestatusintegration=true',
-            '--property:openbladeprerequisites=$prerequisites', '--property:openbladesigningthumbprint=$(thumbprint)',
-            '--property:openbladesigntool=$(signtool)', '--property:openbladetimestampurl=$(timestampurl)', '--property:openbladeversion=$version'
+            '--property:openbladealgorithmtestimport=false', '--property:openbladebundle=$bundle', '--property:openbladecandidatereceiptfixture=false',
+            '--property:openbladedeveloperharness=false', '--property:openbladeembeddotnetruntime=no', '--property:openbladeinstallerui=$installerui',
+            '--property:openbladelocaldevdeployment=false', '--property:openbladelocalizationpreview=false', '--property:openbladenativepackagetests=false',
+            '--property:openbladenativepayloaddirectory=$nativepayload', '--property:openbladenativestatusintegration=false', '--property:openbladenativestatusintegration=true',
+            '--property:openbladepackageprooffixture=false', '--property:openbladeprerequisites=$prerequisites', '--property:openbladescratchnativereceiver=false',
+            '--property:openbladesigningthumbprint=$(thumbprint)', '--property:openbladesigntool=$(signtool)', '--property:openbladetimestampurl=$(timestampurl)',
+            '--property:openbladeversion=$version', '--property:signoutput=false'
         ) 'The package uses an option that Publish.ps1 does not.'
         Assert-Same @($published | Where-Object { $_ -cnotin $packaged }) @(
             '--property:baseintermediateoutputpath=$stagingupgradeprobeobj', '--property:msbuildprojectextensionspath=$stagingupgradeprobeobj',
@@ -288,7 +317,28 @@ try {
         foreach ($property in @('OpenBladeEmbedDotNetRuntime=no', "OpenBladeVersion=$version")) {
             Assert-True ($installerArguments.Contains("--property:$property")) "The installer needs $property."
         }
-        Assert-True (@($installerArguments | Where-Object { $_ -match 'Sign|Timestamp' }).Count -eq 0) 'An unsigned installer must not be given a signer.'
+        $signingOff = @('SignOutput=false', 'OpenBladeSigningThumbprint=', 'OpenBladeSignTool=', 'OpenBladeTimestampUrl=')
+        # Every switch of the product build is given in every command, so that none comes from the environment.
+        $switches = @(@('Directory.Build.props') + @('src', 'build\installer', 'build\tools' | ForEach-Object { & git -C $repository ls-files -- "$_/*.csproj" "$_/*.props" "$_/*.targets" "$_/*.wixproj" }) | ForEach-Object {
+                [regex]::Matches([IO.File]::ReadAllText((Join-Path $repository $_)), "'\$\((?<name>OpenBlade[A-Za-z]+)\)' == 'true'") } | ForEach-Object { $_.Groups['name'].Value } | Sort-Object -Unique)
+        # The library build sets this one where the package has a native library at all.
+        $switches = @($switches | Where-Object { $_ -cne 'OpenBladeNativeDevelopmentBuild' })
+        Assert-True ($switches.Count -gt 5) 'The product build switches were not found.'
+        $assertPinned = {
+            param([int]$Count, [string[]]$Signing)
+            Assert-True ($commands.Count -eq $Count) "Every build must be checked, but $($commands.Count) were."
+            foreach ($command in $commands) {
+                $name = [IO.Path]::GetFileNameWithoutExtension([string]($command | Where-Object { $_ -like '*proj' }))
+                foreach ($switch in $switches) {
+                    $on = ($switch -ceq 'OpenBladeLocalDevDeployment' -and $command -ccontains '--property:OpenBladeLocalDevDeployment=true') -or
+                        ($switch -ceq 'OpenBladeNativeStatusIntegration' -and $name -ceq 'OpenBlade.Setup')
+                    Assert-Same @($command | Where-Object { $_ -like "--property:$switch=*" }) @("--property:$switch=$(if ($on) { 'true' } else { 'false' })") "$name must be given $switch."
+                }
+                $expected = if ($name -ceq 'OpenBlade.Installer') { $Signing } else { $signingOff }
+                Assert-Same @($command | Where-Object { $_ -match '\A--property:(SignOutput|OpenBladeSign|OpenBladeTimestamp)' }) @($expected | ForEach-Object { "--property:$_" }) "$name must be given its signing properties."
+            }
+        }
+        & $assertPinned 10 $signingOff
 
         # With a certificate, the images are final before the inventory and the manifest exist.
         Set-Alias -Name $signTool -Value Invoke-FixtureSignTool
@@ -306,9 +356,7 @@ try {
         $provenance = Get-Content -LiteralPath (Join-Path $parent 'signed\OpenBlade.NativePackage.provenance.json') -Raw | ConvertFrom-Json
         Assert-True ($provenance.imageSigner -ceq $thumbprint.ToLowerInvariant() -and $provenance.manifestSigner -ceq 'LocalDev') 'The provenance must name the signers.'
         Assert-Same @($provenance.roles | ForEach-Object { "$($_.role) $($_.sha256 -ceq $_.unsignedSha256)" }) @('service False', 'agent False') 'Both hashes of a signed role must be recorded.'
-        foreach ($property in @('SignOutput=true', "OpenBladeSigningThumbprint=$thumbprint", "OpenBladeSignTool=$signTool", 'OpenBladeTimestampUrl=http://timestamp.digicert.com')) {
-            Assert-True ($installerArguments.Contains("--property:$property")) "A signed installer needs $property."
-        }
+        & $assertPinned 11 @('SignOutput=true', "OpenBladeSigningThumbprint=$thumbprint", "OpenBladeSignTool=$signTool", 'OpenBladeTimestampUrl=http://timestamp.digicert.com')
 
         # The script follows the role list; the inventory tool decides which roles the readers admit.
         $case = @{ Roles = @('service', 'agent', 'guardian') }
@@ -320,6 +368,9 @@ try {
         $props = Join-Path $repo 'Directory.Build.props'
         $propsText = [IO.File]::ReadAllText($props)
         $signing = @{ ImageSignerThumbprint = $thumbprint; SignTool = $signTool }
+        $away = Join-Path $testRoot 'away'
+        [void][IO.Directory]::CreateDirectory($away)
+        $held = @{}
         $case = @{ Roles = @('service', 'agent') }
         foreach ($refusal in @(
             @{ Expected = 'No Stable signing policy is configured.'; Extra = @{ ManifestSigner = 'Stable' } },
@@ -329,6 +380,7 @@ try {
             @{ Expected = '*-ImageSignerThumbprint together*'; Extra = @{ SignTool = $signTool } },
             @{ Expected = '*40 hexadecimal digits*'; Extra = @{ ImageSignerThumbprint = 'AB'; SignTool = $signTool } },
             @{ Expected = 'SignTool is missing*'; Extra = @{ ImageSignerThumbprint = $thumbprint; SignTool = (Join-Path $testRoot 'none.exe') } },
+            @{ Expected = '*ManifestSigner*'; Extra = @{ ManifestSigner = 'Release' } },
             @{ Expected = '*absolute path*'; Extra = @{ Output = 'package' } },
             @{ Expected = '*already exists*'; Extra = @{ Output = (Join-Path $parent 'unsigned\') } },
             @{ Expected = '*will hold the output does not exist*'; Extra = @{ Output = (Join-Path $parent 'none\package') } },
@@ -336,6 +388,16 @@ try {
             @{ Expected = '*reserved 65535*'; Extra = @{ LocalDevVersion = '1.2.3' } },
             @{ Expected = '*outside your user folder*'; Before = { $env:USERPROFILE = $testRoot }; After = { $env:USERPROFILE = Join-Path $testRoot 'user' } },
             @{ Expected = '*every change*'; Before = { [IO.File]::WriteAllText((Join-Path $repo 'late.txt'), '') }; After = { Remove-Item -LiteralPath (Join-Path $repo 'late.txt') } },
+            @{ Expected = '*Git ignores files that a build could read*OpenBlade.Tray.csproj.user'
+                Before = { Write-Fixture (Join-Path $repo 'src\OpenBlade.Tray\OpenBlade.Tray.csproj.user') '' }; After = { Remove-Item -LiteralPath (Join-Path $repo 'src\OpenBlade.Tray\OpenBlade.Tray.csproj.user') } },
+            @{ Expected = '*artifacts folder must not be a link*'
+                Before = { Remove-Item -LiteralPath $artifacts; [void](New-Item -ItemType Junction -Path $artifacts -Target $away) }; After = { [IO.Directory]::Delete($artifacts) } },
+            @{ Expected = '*could not be locked*'
+                Before = { [void][IO.Directory]::CreateDirectory($artifacts); $held.File = [IO.File]::Open((Join-Path $artifacts 'native-package.lock'), 'Create', 'ReadWrite', 'None') }
+                After = { $held.File.Dispose(); Remove-Item -LiteralPath (Join-Path $artifacts 'native-package.lock') } },
+            # Another volume and a folder without the right to add one fail in the same move.
+            @{ Expected = '*could not move to its output folder*'; Extra = @{ Output = (Join-Path $away 'package') }
+                Before = { & icacls.exe $away /deny '*S-1-1-0:(AD)' | Out-Null }; After = { & icacls.exe $away /remove:d '*S-1-1-0' | Out-Null } },
             @{ Expected = '*not the minimum that the product needs*'
                 Before = { [IO.File]::WriteAllText($props, $propsText.Replace('10.0.12', '10.0.13')); & $commit }; After = { [IO.File]::WriteAllText($props, $propsText); & $commit } }
         )) {
@@ -349,6 +411,20 @@ try {
         $fixture.Revision = & git -C $repo rev-parse HEAD
         Assert-Throws { & (Join-Path $repository 'build/Publish-NativePackage.ps1') -Output 'package' } '*absolute path*'
         Assert-Throws { & (Join-Path $repository 'build/Publish-NativePackage.ps1') -Output (Join-Path $parent 'other') -ManifestSigner Release } '*ManifestSigner*'
+
+        # Git hides a file that a build could read, but the usual leftovers of a development checkout are no inputs.
+        foreach ($file in @('OpenBlade.slnx.user', 'src\OpenBlade.Tray\Assets\Brand\Tray\x.ico', 'src\OpenBlade.Tray\Assets\bin\x.cs', 'src\OpenBlade.Tray\TestResults\x.cs',
+                'rust\crates\a\src\bin\x.rs', 'rust\crates\a\obj\x.rs', 'rust\crates\target.user', 'src\artifacts\x.cs')) {
+            Write-Fixture (Join-Path $repo $file) ''
+            Assert-Throws { Get-OpenBladePackageRevision -Repository $repo } '*Git ignores files that a build could read*'
+            Remove-Item -LiteralPath (Join-Path $repo $file)
+        }
+        $leftovers = @('bin\x', 'obj\x', 'artifacts\x', 'src\OpenBlade.Tray\bin\Debug\x.dll', 'src\OpenBlade.Tray\obj\project.assets.json', 'src\OpenBlade.Tray\bin-developer-harness\x',
+            'src\OpenBlade.Tray\bin-localization-preview\Debug\x', 'tests\OpenBlade.Tray.Tests\TestResults\x.trx', 'rust\target\x', 'raw\x', 'work\x', '.worktrees\x\y.csproj.user',
+            '.claude\x', '.trail\cache\x', '.query-control-battery\x', '.capture-control-fans\x', '.superpowers\x', 'graft\.cache\x', "artifacts\x$([char]0xE9)")
+        foreach ($file in $leftovers) { Write-Fixture (Join-Path $repo $file) '' }
+        Assert-True ((Get-OpenBladePackageRevision -Repository $repo) -ceq $fixture.Revision) 'A development checkout must be accepted.'
+        foreach ($file in $leftovers) { Remove-Item -LiteralPath (Join-Path $repo $file) }
 
         # Each later inconsistency stops the script at the named step and leaves nothing behind.
         $add = { param([string]$Program, [string]$File, [string]$Text = 'x') { param($name, $localDev, $output) if ($name -ceq "OpenBlade.$Program" -and $localDev) { Write-Fixture (Join-Path $output $File) $Text } }.GetNewClosure() }
@@ -371,6 +447,8 @@ try {
                 Case = @{ OnPublish = (& $add 'Tray' 'OpenBlade.DeploymentClient.exe') } },
             @{ Expected = '*only the named development-deployment files*OpenBlade-Local-Dev-Deployment.json*'; Last = 'publish OpenBlade.Installer.UI localDev=True'
                 Case = @{ OnPublish = (& $add 'Setup' 'OpenBlade-Local-Dev-Deployment.json') } },
+            @{ Expected = "payload\OpenBlade.Tray.exe has version '65535.1.2.4+other' instead of '$version+*'."; Last = 'check footprint'; Case = @{ OtherVersion = 'OpenBlade.Tray.exe' } },
+            @{ Expected = "payload\openblade_ffi.dll has version '65535.1.2.4+other'*"; Last = 'check footprint'; Case = @{ OtherVersion = 'openblade_ffi.dll' } },
             @{ Expected = 'Signing failed with exit code 5*openblade_ffi.dll'; Last = 'sign ffi\openblade_ffi.dll'; Case = @{ SignExit = 5 }; Extra = $signing },
             @{ Expected = '*did not validly sign*openblade_ffi.dll'; Last = 'sign ffi\openblade_ffi.dll'; Case = @{ BadSignature = $true }; Extra = $signing },
             @{ Expected = '*did not validly sign*openblade_ffi.dll'; Last = 'sign ffi\openblade_ffi.dll'; Case = @{ OtherSigner = $true }; Extra = $signing },
@@ -383,7 +461,8 @@ try {
             @{ Expected = "*refused the package while running 'write'*"; Last = 'write inventory for agent.exe service.exe'; Case = @{ Exit = '* write *'; WriteExit = $true } },
             @{ Expected = 'The installer build failed with exit code 7'; Last = 'build installer'; Case = @{ Exit = '*Installer.wixproj*' } },
             @{ Expected = '*produced no OpenBlade-Setup.exe*'; Last = 'build installer'; Case = @{ NoInstaller = $true } },
-            @{ Expected = '*did not validly sign*OpenBlade-Setup.exe'; Last = 'build installer'; Case = @{ UnsignedInstaller = $true }; Extra = $signing },
+            @{ Expected = '*did not validly sign*OpenBlade-Setup.exe'; Last = 'verify installer'; Case = @{ OtherInstallerSignature = $true }; Extra = $signing },
+            @{ Expected = 'The installer is signed, but no image signer was given.'; Last = 'verify installer'; Case = @{ OtherInstallerSignature = $true } },
             @{ Expected = 'The package holds a file that no step supplied: payload\native\extra.dll'; Last = 'build installer'
                 Case = @{ OnInstaller = { param($bundle) Write-Fixture (Join-Path $bundle 'payload\native\extra.dll') '' } } },
             @{ Expected = 'A packaged file changed after its last step: payload\OpenBlade.Service.exe'; Last = 'build installer'
@@ -397,6 +476,8 @@ try {
             @{ Expected = 'The installer changed after its check.'; Last = 'verify installer'; Case = @{ OnVerify = { param($result) $result.sha256 = 'f' * 64 } } },
             @{ Expected = '*every change*'; Last = 'verify installer'
                 Case = @{ OnVerify = { [IO.File]::WriteAllText((Join-Path $repo 'late.txt'), '') } }; After = { Remove-Item -LiteralPath (Join-Path $repo 'late.txt') } },
+            @{ Expected = '*Git ignores files that a build could read*'; Last = 'verify installer'
+                Case = @{ OnVerify = { Write-Fixture (Join-Path $repo 'late.user') '' } }; After = { Remove-Item -LiteralPath (Join-Path $repo 'late.user') } },
             @{ Expected = 'The source changed during the build.'; Last = 'verify installer'
                 Case = @{ OnVerify = { [IO.File]::WriteAllText((Join-Path $repo 'late.txt'), ''); & $commit } }; After = { $fixture.Revision = & git -C $repo rev-parse HEAD } },
             @{ Expected = 'Signing and staging the LocalDev manifest failed with exit code 7'; Last = 'sign and stage manifest'; Case = @{ Exit = 'run *' }
@@ -412,11 +493,29 @@ try {
             & $assertClean
         }
 
+        # A file in use blocks a cleanup. The package or its error stays, and a warning names the folder.
+        $hold = { param([string]$Path) $held.File = [IO.File]::Open($Path, 'Open', 'Read', 'Read') }
+        $case = @{ Roles = @('service', 'agent'); OnVerify = { & $hold (Get-ChildItem -Path "$artifacts\np-*\bundle\OpenBlade.Setup.exe").FullName } }
+        $warning = @(& $build 'complete' 3>&1 | Where-Object { $_ -is [Management.Automation.WarningRecord] })
+        $held.File.Dispose()
+        $work = @(Get-ChildItem -LiteralPath $artifacts)
+        Assert-True ($work.Count -eq 1 -and $warning.Count -eq 1 -and "$warning" -clike "The work folder could not be removed*$($work[0].FullName)*") 'A failed cleanup must be a warning that names the folder.'
+        Assert-Same (& $packageFiles 'complete') $expectedFiles 'A failed cleanup must leave the package.'
+        Remove-Item -LiteralPath $work[0].FullName -Recurse
+        $case = @{ Roles = @('service', 'agent'); Exit = 'run *'; OnStage = { & $hold $fixture.Installer } }
+        $caught = @{}
+        $warning = @(& { try { & $build 'unstaged' @{ ManifestSigner = 'LocalDev'; TpmKeyName = 'fixture-key' } } catch { $caught.Message = $_.Exception.Message } } 3>&1 |
+                Where-Object { $_ -is [Management.Automation.WarningRecord] })
+        $held.File.Dispose()
+        Assert-True ($caught.Message -clike 'Signing and staging the LocalDev manifest failed*' -and $warning.Count -eq 1 -and
+            "$warning" -clike "The package was not staged*$(Join-Path $parent 'unstaged')*") 'A package that was not staged and stays must be named.'
+        & $assertClean
+
         # An output folder that appears during the build is neither used nor staged for deployment.
         $taken = Join-Path $parent 'taken'
         $case = @{ Roles = @('service', 'agent'); OnVerify = { Write-Fixture (Join-Path $taken 'kept.txt') 'kept' } }
         Assert-Throws { & $build 'taken' @{ ManifestSigner = 'LocalDev'; TpmKeyName = 'fixture-key' } } '*already exists*'
-        Assert-True ($steps[$steps.Count - 1] -ceq 'verify installer' -and (& $files 'taken') -ceq 'kept.txt') 'An existing folder must stay as it is.'
+        Assert-True ($steps[$steps.Count - 1] -ceq 'verify installer' -and (& $packageFiles 'taken') -ceq 'kept.txt') 'An existing folder must stay as it is.'
         & $assertClean
 
         # A link in a build output could bring in bytes from elsewhere.
@@ -434,6 +533,16 @@ try {
     }
     $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('build/tools/OpenBlade.NativeInventory.Tool/BundleLimits.cs')
     Assert-True ($plan.TestProjects -ccontains 'tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj') 'The inventory tool must select its tests.'
+    # OpenBlade.Deployment compiles the package reader from another folder.
+    $rules = (Get-Content -LiteralPath (Join-Path $repository 'build/CiImpactManifest.json') -Raw | ConvertFrom-Json).testInputRules
+    $rule = @($rules | Where-Object { $_.patterns -ccontains 'src/OpenBlade.Deployment/*' })
+    $sources = [regex]::Matches([IO.File]::ReadAllText((Join-Path $repository 'src/OpenBlade.Deployment/OpenBlade.Deployment.csproj')), 'Include="(\.\./)+(?<path>build/development-deployment/[^"]+)"')
+    Assert-True ($rule.Count -eq 1 -and $sources.Count -gt 0) 'The package reader or the rule for its tests was not found.'
+    foreach ($source in $sources) {
+        $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($source.Groups['path'].Value)
+        $missing = @($rule.testProjects | Where-Object { $_ -cnotin $plan.TestProjects })
+        Assert-True ($missing.Count -eq 0) "$($source.Groups['path'].Value) must select the tests of OpenBlade.Deployment, but lacks $($missing -join ', ')."
+    }
 
     Write-Host 'Native package contracts passed (step order, signers, refusals, cleanup, Publish.ps1 parity, CI paths).'
 }

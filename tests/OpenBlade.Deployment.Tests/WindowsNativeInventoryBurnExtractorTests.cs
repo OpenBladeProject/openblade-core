@@ -1042,9 +1042,9 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         return cabinet;
     }
 
-    private static void U16(byte[] bytes, int offset, ushort value) =>
+    internal static void U16(byte[] bytes, int offset, ushort value) =>
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset), value);
-    private static void U32(byte[] bytes, int offset, uint value) =>
+    internal static void U32(byte[] bytes, int offset, uint value) =>
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset), value);
     private static int ReadU32(byte[] bytes, int offset) =>
         checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset)));
