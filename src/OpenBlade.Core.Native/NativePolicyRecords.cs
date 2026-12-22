@@ -14,7 +14,6 @@ internal struct NativeOptionalInt
     internal static NativeOptionalInt From(int? value) => new() { Value = value ?? 0, Present = value.HasValue ? (byte)1 : (byte)0 };
     internal static NativeOptionalInt From(bool? value) => From(value.HasValue ? value.Value ? 1 : 0 : null);
     internal readonly bool IsValid => Present <= 1 && Reserved0 == 0 && Reserved1 == 0 && Reserved2 == 0;
-    internal readonly int? OptionalValue => Present == 1 ? Value : null;
     internal readonly bool IsBoolean => IsValid && (Present == 0 || Value is 0 or 1);
 }
 
