@@ -11,11 +11,11 @@ const BALANCED: u8 = 0;
 const PERFORMANCE: u8 = 2;
 const BATTERY_SAVER: u8 = 3;
 const CUSTOM: u8 = 4;
-const SILENT: u8 = 5;
+pub(super) const SILENT: u8 = 5;
 const BATTERY_BALANCED: u8 = 6;
 /// Adapter readings: battery, and the full adapter.
 const ON_BATTERY: u8 = 0;
-const FULL: u8 = 15;
+pub(super) const FULL: u8 = 15;
 
 /// A rig on battery, read as such by the adapter and by Windows, whose
 /// battery profile's preset is Battery Saver.
@@ -33,30 +33,30 @@ fn unplugged(r: &Rig) {
     r.metadata.store(1, Ordering::Release);
 }
 /// Every fan setter sent from `from` on, as (command, payload).
-fn setters(r: &Rig, from: usize) -> Vec<(u8, Vec<u8>)> {
+pub(super) fn setters(r: &Rig, from: usize) -> Vec<(u8, Vec<u8>)> {
     r.port.state.lock().unwrap().sent[from..]
         .iter()
         .filter(|(class, command, _, _)| *class == 13 && matches!(command, 1 | 2))
         .map(|(_, command, payload, _)| (*command, payload.clone()))
         .collect()
 }
-fn sent(r: &Rig) -> usize {
+pub(super) fn sent(r: &Rig) -> usize {
     r.port.state.lock().unwrap().sent.len()
 }
-fn writes(r: &Rig) -> usize {
+pub(super) fn writes(r: &Rig) -> usize {
     r.port.state.lock().unwrap().writes
 }
-fn state_pair(selector: u8, manual: u8) -> Vec<(u8, Vec<u8>)> {
+pub(super) fn state_pair(selector: u8, manual: u8) -> Vec<(u8, Vec<u8>)> {
     vec![
         (2, vec![1, 1, selector, manual]),
         (2, vec![1, 2, selector, manual]),
     ]
 }
-fn target_pair(rpm: u16) -> Vec<(u8, Vec<u8>)> {
+pub(super) fn target_pair(rpm: u16) -> Vec<(u8, Vec<u8>)> {
     let target = (rpm / 100) as u8;
     vec![(1, vec![1, 1, target]), (1, vec![1, 2, target])]
 }
-fn progress(r: &Rig, n: u32) -> Vec<u64> {
+pub(super) fn progress(r: &Rig, n: u32) -> Vec<u64> {
     request_rows(r, n)
         .iter()
         .map(|row| row["progress"].as_u64().unwrap())
@@ -103,7 +103,13 @@ async fn manual_fans_enter_change_targets_and_return_on_battery() {
 /// manual fans can hold there.
 #[tokio::test]
 async fn an_automatic_request_on_battery_applies_the_battery_preset() {
-    for selector in [BALANCED, PERFORMANCE, BATTERY_SAVER, BATTERY_BALANCED] {
+    for selector in [
+        BALANCED,
+        PERFORMANCE,
+        SILENT,
+        BATTERY_SAVER,
+        BATTERY_BALANCED,
+    ] {
         let r = fan_rig(selector, 0);
         r.get().await;
         let out = r.request(fan_request(299, Some(1), 3700)).await;
@@ -215,12 +221,17 @@ async fn an_ordinary_selector_enters_no_manual_fans_on_battery() {
     }
 }
 
-/// Fans entered under Performance on AC keep their selector for new targets
-/// on battery, and leave it through Balanced.
+/// Fans entered under Performance or Silent on AC keep their selector for new
+/// targets on battery, and leave it through Balanced.
 #[tokio::test]
-async fn performance_fans_entered_on_ac_change_targets_and_leave_through_balanced() {
-    for targets in [false, true] {
-        let r = fan_rig(PERFORMANCE, 0);
+async fn ordinary_fans_entered_on_ac_change_targets_and_leave_through_balanced() {
+    for (selector, targets) in [
+        (PERFORMANCE, false),
+        (PERFORMANCE, true),
+        (SILENT, false),
+        (SILENT, true),
+    ] {
+        let r = fan_rig(selector, 0);
         r.get().await;
         let out = r.request(fan_request(304, Some(1), 3700)).await;
         assert_eq!(out["result"]["status"], 1, "{out}");
@@ -233,18 +244,22 @@ async fn performance_fans_entered_on_ac_change_targets_and_leave_through_balance
             let row = fan_rows(&r).last().unwrap().clone();
             assert_eq!(
                 (&row["fan"]["source"], &row["fan"]["selector"]),
-                (&json!(1), &json!(2))
+                (&json!(1), &json!(selector))
             );
         }
         let from = sent(&r);
         r.origin.stop();
         r.stop().await;
-        assert_eq!(setters(&r, from), state_pair(BALANCED, 0), "{targets}");
+        assert_eq!(
+            setters(&r, from),
+            state_pair(BALANCED, 0),
+            "{selector} {targets}"
+        );
         // The release row keeps the owner's recorded selector.
         let row = fan_rows(&r).last().unwrap().clone();
         assert_eq!(
             (&row["progress"], &row["fan"]["selector"]),
-            (&json!(50), &json!(2))
+            (&json!(50), &json!(selector))
         );
     }
 }

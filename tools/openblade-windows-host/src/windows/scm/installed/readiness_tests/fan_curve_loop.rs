@@ -122,8 +122,12 @@ fn saved_fan_control(rig: &Rig) -> Value {
 /// A Balanced rig on AC with the tick wired, the loop running, and the
 /// curve entered by an explicit request: both fans manual at maximum.
 async fn entered() -> (Rig, Script) {
+    entered_under(1).await
+}
+/// `entered` over a plugged-in profile of `preset`.
+async fn entered_under(preset: i32) -> (Rig, Script) {
     let files = MemoryFiles::default();
-    files.profiles(1);
+    files.profiles(preset);
     let rig = rig_at(files, 0);
     let script = Script::default();
     rig.runtime.run_fan_curve(Box::new(script.clone()));
@@ -361,6 +365,35 @@ async fn a_temporary_curve_is_not_reported_as_waiting_on_battery() {
     tick(&rig).await;
     assert_eq!(device(&rig), ([3; 2], [0; 2]));
     rig.stop().await;
+}
+
+/// Under Silent the curve enters with the state pair, steps with target pairs
+/// alone, and stops for Performance another controller sets. Stop hands the
+/// fans back under Silent.
+#[tokio::test]
+async fn a_curve_enters_steps_and_returns_under_silent() {
+    for moved_away in [false, true] {
+        let (rig, script) = entered_under(0).await;
+        assert_eq!(device(&rig), ([5; 2], [1; 2]));
+        let pairs = state_pairs(&rig);
+        step(&rig, &script, Some(60), Some(55)).await;
+        assert_eq!(last_pair(&rig), Some([37, 30]));
+        assert_eq!(state_pairs(&rig), pairs);
+        if moved_away {
+            moved(&rig, 2, 1);
+            observe(&rig, 2).await;
+            let written = writes(&rig);
+            step(&rig, &script, Some(80), Some(70)).await;
+            assert_eq!(writes(&rig), written);
+            assert!(rig.drain().await.is_err());
+            assert_eq!(writes(&rig), written);
+        } else {
+            let port = rig.port.state.clone();
+            rig.stop().await;
+            let state = port.lock().unwrap();
+            assert_eq!((state.selectors, state.fans), ([5; 2], [0; 2]));
+        }
+    }
 }
 
 /// The low-power gate stops the loop before any sample; Stop closes it, and

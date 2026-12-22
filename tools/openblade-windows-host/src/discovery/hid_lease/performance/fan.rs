@@ -112,9 +112,9 @@ impl<P: Port> Reader<P, ReadAdmission> {
             };
             // Automatic requested and already reported: a true no-op when the
             // plan is unchanged or no native plan exists (Automatic fans under
-            // Silent and Custom, or under a battery selector on unclassified
-            // power). Nothing is written; the reply names any saved destination
-            // left unapplied. A plan that changes the destination applies it.
+            // Custom, or under a battery selector on unclassified power).
+            // Nothing is written; the reply names any saved destination left
+            // unapplied. A plan that changes the destination applies it.
             // The permit refuses HyperBoost here (managed read parity).
             if !intent.manual() && automatic_handback(baseline) && plan.is_none_or(|p| p.unchanged)
             {

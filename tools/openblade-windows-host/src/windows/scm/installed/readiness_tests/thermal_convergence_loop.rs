@@ -455,7 +455,10 @@ async fn an_ambiguous_submission_is_unavailable_and_never_replayed() {
 /// A rig whose Game rule applies Performance with owned Fixed fans, with
 /// the loop running under Maintain.
 async fn fixed_fans() -> (Rig, Journal) {
-    let rule: Value = serde_json::from_str(PRESET_AND_FIXED).unwrap();
+    fixed_fans_under(serde_json::from_str(PRESET_AND_FIXED).unwrap()).await
+}
+/// `fixed_fans` with the Game rule `rule`.
+async fn fixed_fans_under(rule: Value) -> (Rig, Journal) {
     let rig = rig_at(files_with_game(rule), 0);
     report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
     wired(&rig).await;
@@ -475,10 +478,10 @@ fn fans(status: &Value) -> &Value {
 }
 
 /// D9 for fans, as managed projects them: saved fan intent native has no
-/// recipe for, ManualCurve on AC or Fixed under Silent, reads as Automatic
+/// recipe for, ManualCurve on AC or Fixed under Custom, reads as Automatic
 /// over Automatic fans. It contradicts nothing, spends no claim, and a
 /// real performance drift still converges alone. With the curve loop,
-/// ManualCurve on AC has a recipe, so only Fixed under Silent remains.
+/// ManualCurve on AC has a recipe, so only Fixed under Custom remains.
 #[tokio::test]
 async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_converges() {
     let cases: &[bool] = if cfg!(feature = "service-fan-curve-v1") {
@@ -486,11 +489,14 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
     } else {
         &[false, true]
     };
-    for &silent in cases {
-        let (preset, fan) = if silent { (0, 1) } else { (2, 2) };
+    for &custom in cases {
+        let (preset, fan) = if custom { (5, 1) } else { (2, 2) };
         let files = files_with_game(json!({"pluggedIn":{"performance":preset}}));
         let mut document = files.document("profiles.json");
         document["profiles"]["pluggedIn"]["fans"] = json!(fan);
+        if custom {
+            document["profiles"]["pluggedIn"]["customPerformance"] = json!({"cpu":2,"gpu":0});
+        }
         files.put("profiles.json", document);
         files.commit_configuration();
         let rig = rig_at(files, 0);
@@ -500,24 +506,24 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
         select(&rig, 0).await;
         let status = observe(&rig, 1).await;
         let saved = performance(&status).clone();
-        assert_eq!(fans(&status), 0, "{silent} {status}");
-        assert_eq!(convergence(&status)["state"], MATCHED, "{silent} {status}");
+        assert_eq!(fans(&status), 0, "{custom} {status}");
+        assert_eq!(convergence(&status)["state"], MATCHED, "{custom} {status}");
         let written = writes(&rig);
         tick(&rig).await;
         tick(&rig).await;
-        assert_eq!(writes(&rig), written, "{silent}");
-        moved(&rig, if silent { 2 } else { EXTERNAL }, 0);
+        assert_eq!(writes(&rig), written, "{custom}");
+        moved(&rig, if custom { 2 } else { EXTERNAL }, 0);
         let status = observe(&rig, 2).await;
         assert_eq!(
             convergence(&status)["state"],
             CONVERGING,
-            "{silent} {status}"
+            "{custom} {status}"
         );
         assert_eq!(convergence(&status)["affectedComponents"], json!([0]));
         tick(&rig).await;
         let status = observe(&rig, 3).await;
-        assert_eq!(performance(&status), &saved, "{silent} {status}");
-        assert_eq!(convergence(&status)["state"], MATCHED, "{silent} {status}");
+        assert_eq!(performance(&status), &saved, "{custom} {status}");
+        assert_eq!(convergence(&status)["state"], MATCHED, "{custom} {status}");
         let state = ledger(&rig);
         assert_eq!(state["tombstones"][0]["terminalDisposition"], 0, "{state}");
         assert_eq!(state["tombstones"][0]["contradiction"], 1, "{state}");
@@ -529,14 +535,14 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
         let status = observe(&rig, 4).await;
         // Firmware reports no preset under them, so only their topology
         // contradicts (managed `ManualTopologyOnly`).
-        assert_eq!(convergence(&status)["state"], PAUSED, "{silent} {status}");
-        assert_eq!(convergence(&status)["reason"], 16, "{silent} {status}");
+        assert_eq!(convergence(&status)["state"], PAUSED, "{custom} {status}");
+        assert_eq!(convergence(&status)["reason"], 16, "{custom} {status}");
         let (written, before) = (writes(&rig), raw(&rig, LEDGER));
         tick(&rig).await;
         assert_eq!(
             (writes(&rig), raw(&rig, LEDGER)),
             (written, before),
-            "{silent}"
+            "{custom}"
         );
         rig.stop().await;
     }
