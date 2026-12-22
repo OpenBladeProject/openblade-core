@@ -31,12 +31,21 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         switch (WindowsNativeEpochFiles.ObserveStore(productRoot))
         {
             case NativeStorePresence.Absent or NativeStorePresence.Foreign: return null;
+            case NativeStorePresence.DeletePending: throw WindowsNativeEpochFiles.StoreIsBeingDeleted(productRoot);
             case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
             default: throw new UnreachableException();
         }
         var files = WindowsNativeEpochFiles.OpenProductForSetup(productRoot);
-        try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
+        try { return await RecoverAndOpenForSetupAsync(trust, files, token, incoming); }
         catch { files.Dispose(); throw; }
+    }
+    // Setup's own first step on a store: what earlier runs left unfinished
+    // before they selected anything is out of the way before it is judged.
+    internal static Task<WindowsNativeInstalledSelection?> RecoverAndOpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
+    {
+        files.CompleteInterruptedBootstrap();
+        _ = WindowsNativeAbandonedPreparation.MoveAside(files);
+        return OpenForSetupAsync(trust, files, token, incoming, storage);
     }
     internal static async Task<WindowsNativeInstalledSelection?> OpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
     {

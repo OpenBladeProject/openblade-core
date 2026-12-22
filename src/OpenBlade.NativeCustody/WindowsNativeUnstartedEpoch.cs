@@ -14,8 +14,7 @@ internal static class WindowsNativeUnstartedEpoch
     internal static async Task RetireAsync(WindowsNativeEpochFiles files, IAuthenticatedNativePackage package, Guid request,
         NativeEpochReservation reservation, WindowsManagedMailboxTransfer? managedTransfer, CancellationToken token)
     {
-        if (reservation.Epoch is not { } epoch
-            || !WindowsNativeEpochTransaction.FinishPreparation(files, package, request, reservation, managedTransfer)) { return; }
+        if (reservation.Epoch is not { } epoch || !FinishOrMoveAside(files, package, request, reservation, managedTransfer)) { return; }
         var view = files.RetainView();
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
         view.PublishedForTests = files.PublishedForTests;
@@ -30,5 +29,22 @@ internal static class WindowsNativeUnstartedEpoch
             selection.RetireNeverStarted();
         }
         finally { selection?.Dispose(); view.Dispose(); }
+    }
+
+    // Whether the epoch has a selection to retire. A preparation that cannot be
+    // finished, for example on a full disk, is moved out of the store instead
+    // when it is proven that nothing was ever selected.
+    private static bool FinishOrMoveAside(WindowsNativeEpochFiles files, IAuthenticatedNativePackage package, Guid request,
+        NativeEpochReservation reservation, WindowsManagedMailboxTransfer? managedTransfer)
+    {
+        try { return WindowsNativeEpochTransaction.FinishPreparation(files, package, request, reservation, managedTransfer); }
+        catch (Exception failure) when (failure is IOException or InvalidDataException or UnauthorizedAccessException)
+        {
+            IReadOnlyCollection<string> moved;
+            try { moved = WindowsNativeAbandonedPreparation.MoveAside(files); }
+            catch (Exception refusal) { throw new AggregateException(failure, refusal); }
+            if (!moved.Contains(reservation.Epoch!)) { throw; }
+            return false;
+        }
     }
 }

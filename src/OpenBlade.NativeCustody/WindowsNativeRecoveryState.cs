@@ -21,7 +21,7 @@ internal static class WindowsNativeRecoveryState
     // Every entry Begin creates in an epoch folder before its frontier write,
     // in the order it creates them. A folder that holds exactly a prefix of
     // this list stopped before its frontier write.
-    private static readonly string[] PreparationOrder =
+    internal static readonly string[] PreparationOrder =
     [
         "app.reserved", "app", "verification.bin", "release.json", "release.sig", "package.bin", "roles.bin",
         @"app\OpenBlade.Service.exe", @"app\OpenBlade.SessionAgent.exe", "package.exe", "startup-owner.bin",

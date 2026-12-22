@@ -53,7 +53,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
             // others, so neither may stop the managed Agent. Setup lets Users
             // read the store it creates, and only administrators can point the
             // service into it, so the service decides whether it is in use.
-            case NativeStorePresence.Foreign or NativeStorePresence.Unreadable:
+            case NativeStorePresence.Foreign or NativeStorePresence.DeletePending or NativeStorePresence.Unreadable:
                 RequireServiceOutside(productRoot, readServiceCommand());
                 return null;
             case NativeStorePresence.Present: return Open(WindowsNativeEpochFiles.OpenProductForReading(productRoot), readServiceCommand);

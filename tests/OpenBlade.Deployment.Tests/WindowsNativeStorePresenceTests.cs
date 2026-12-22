@@ -46,8 +46,8 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     [InlineData("dangling-junction", "Foreign")]
     [InlineData("unreadable-folder", "Unreadable")]
     [InlineData("shared-with-administrators-only", "Unreadable")]
-    [InlineData("delete-pending-folder", "Unreadable")]
-    [InlineData("delete-pending-file", "Unreadable")]
+    [InlineData("delete-pending-folder", "DeletePending")]
+    [InlineData("delete-pending-file", "DeletePending")]
     [InlineData("windows-folder", "Present")]
     [InlineData("windows-junction", "Present")]
     public void EntryIsClassifiedByItsOwnDescriptor(string kind, string expected)
@@ -79,8 +79,6 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     [Theory]
     [InlineData("unreadable-folder")]
     [InlineData("shared-with-administrators-only")]
-    [InlineData("delete-pending-folder")]
-    [InlineData("delete-pending-file")]
     [InlineData("windows-folder")]
     [InlineData("windows-junction")]
     public async Task ManagedServiceAndSetupKeepRefusingAStoreTheyCannotTrust(string kind)
@@ -99,15 +97,28 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
     }
 
     // A deleted entry its creator still holds open is gone once that handle
-    // closes.
+    // closes. Until then the managed Service fails its start, so that SCM
+    // starts it again, and Setup names what to do. Neither takes it as absent.
     [Theory]
     [InlineData("delete-pending-folder")]
     [InlineData("delete-pending-file")]
-    public void ADeletePendingEntryIsAbsentOnceItsHandleCloses(string kind)
+    public async Task ADeletePendingEntryIsAbsentOnceItsHandleCloses(string kind)
     {
+        var trust = RefusingNativePackageAuthenticator.Instance;
         string path;
-        using (var entry = Create(kind)) { path = entry.Path; Assert.Equal(NativeStorePresence.Unreadable, WindowsNativeEpochFiles.ObserveStore(path)); }
+        using (var entry = Create(kind))
+        {
+            path = entry.Path;
+            int waits = 0;
+            var contention = Record.Exception(() => NativeCustodyAdmission.Admit(() => ManagedMailboxNativeCustody.Acquire(trust, path), trust, _ => waits++));
+            Assert.Equal(NativeCustodyAdmission.Failure.Contention, NativeCustodyAdmission.Classify(contention!, trust));
+            Assert.True(waits > 0);
+            string message = "Another program still holds the deleted folder " + path + " open. Nothing was changed. Restart the computer, then run Setup again.";
+            Assert.Equal(message, (await Assert.ThrowsAsync<IOException>(() => WindowsNativeInstalledSelection.OpenProductAsync(trust, path, CancellationToken.None))).Message);
+            Assert.Equal(message, Assert.Throws<IOException>(() => WindowsNativeEpochFiles.CreateStoreIfAbsent(path)).Message);
+        }
         Assert.Equal(NativeStorePresence.Absent, WindowsNativeEpochFiles.ObserveStore(path));
+        ManagedMailboxNativeCustody.Acquire(trust, path).Dispose();
     }
 
     // The Service's admission reads a denied owner through this seam. A test is
