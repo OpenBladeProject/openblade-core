@@ -40,7 +40,7 @@ impl Runtime {
 
     /// Managed's session check of a report: the caller controls the console
     /// session and is the user signed in to it.
-    pub(super) fn reports_for_console(&self, caller: Caller, sid: &str) -> bool {
+    pub(in super::super::super) fn reports_for_console(&self, caller: Caller, sid: &str) -> bool {
         caller.logon == Logon::Interactive
             && caller.control_session == Some(caller.session)
             && self.is_console_user(sid, caller.session)

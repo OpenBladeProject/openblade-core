@@ -182,6 +182,54 @@ async fn an_unnamed_console_user_reports_nothing() {
     rig.stop().await;
 }
 
+/// Managed's session check needs every one of its parts: an interactive
+/// caller, in the session it controls, signed in to the console as the
+/// reporting user.
+#[tokio::test]
+async fn a_report_comes_from_the_console_user_s_own_session() {
+    let (rig, _console) = verified("RZ09-0528").await;
+    let reports = |caller, sid| rig.runtime.reports_for_console(caller, sid);
+    assert!(reports(USER, SID));
+    assert!(!reports(USER, OTHER));
+    for (part, caller) in [
+        Caller {
+            logon: Logon::RemoteInteractive,
+            ..USER
+        },
+        Caller {
+            control_session: None,
+            ..USER
+        },
+        Caller {
+            control_session: Some(USER.session + 1),
+            ..USER
+        },
+        Caller {
+            session: USER.session + 1,
+            control_session: Some(USER.session + 1),
+            ..USER
+        },
+    ]
+    .into_iter()
+    .enumerate()
+    {
+        assert!(!reports(caller, SID), "{part}");
+    }
+    rig.stop().await;
+}
+
+/// An observation speaks for one laptop model. Another verified model is
+/// Unknown until its own report.
+#[tokio::test]
+async fn an_observation_does_not_speak_for_another_model() {
+    let (rig, _console) = verified("RZ09-0528").await;
+    rig.request(report(2, "RZ09-0528", 2)).await;
+    assert_eq!(rig.get().await["status"][ADVISORY], 2);
+    rig.reader.identify_laptop_for_tests("RZ09-0529");
+    assert_eq!(rig.get().await["status"][ADVISORY], 0);
+    rig.stop().await;
+}
+
 /// The codec refuses Unknown and an undefined advisory, so neither replaces
 /// what was recorded.
 #[tokio::test]
