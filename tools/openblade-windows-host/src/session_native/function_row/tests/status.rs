@@ -279,6 +279,71 @@ fn a_run_that_stops_reads_as_paused() {
     }
 }
 
+/// The hook thread installs the hook after the run started, so the row reads
+/// `Armed` only once it did, as managed evaluates after its hook installed. An
+/// install that fails and is retried never does.
+#[test]
+fn a_run_is_armed_only_with_its_hook_installed() {
+    let mut now = Instant::now();
+    let rig = Rig::new();
+    let installed = |installed: bool| rig.hooks.0.lock().unwrap().uninstalled = !installed;
+    installed(false);
+    rig.status("RZ09-0581", now);
+    let written = Written::default();
+    let mut supervisor = rig
+        .supervisor(local, ignore)
+        .publishing(written.publisher(ignore));
+    for attempt in 1..=2 {
+        supervisor.step(now, false).unwrap();
+        supervisor.step(now, false).unwrap();
+        assert_eq!(rig.starts(), attempt);
+        rig.finish(Retirement {
+            clean: true,
+            error: Some(HookError::Install(5)),
+        });
+        supervisor.step(now, false).unwrap();
+        now += 2 * RETRY;
+    }
+    supervisor.step(now, false).unwrap();
+    assert_eq!(rig.starts(), 3);
+    assert_eq!(written.take(), [State::Paused]);
+    installed(true);
+    supervisor.step(now, false).unwrap();
+    assert_eq!(written.take(), [State::Armed]);
+}
+
+/// The driver's owner released the row, but the hook run that serves the layer
+/// alone has not retired for one that owns the row: Fn+F1-F12 still pass.
+#[test]
+fn a_layer_only_run_never_reads_as_armed() {
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    let (guard, supervisor) = announced(&rig, Ownership::DriverHolds);
+    let written = Written::default();
+    let mut supervisor = supervisor.publishing(written.publisher(ignore));
+    supervisor.step(now, false).unwrap();
+    supervisor.step(now, false).unwrap();
+    assert_eq!(rig.starts(), 1);
+    assert_eq!(written.take(), [State::WaitingForRelease]);
+    // Published before the next handoff check is due.
+    set(&guard, Ownership::Clear, Some(false));
+    supervisor.step(now, false).unwrap();
+    assert_eq!(rig.hooks.0.lock().unwrap().stops, 0);
+    assert_eq!(written.take(), [State::Paused]);
+    supervisor.step(now + 2 * RETRY, false).unwrap();
+    assert_eq!(rig.hooks.0.lock().unwrap().stops, 1);
+    rig.finish(Retirement {
+        clean: true,
+        error: None,
+    });
+    supervisor.step(now + 2 * RETRY, false).unwrap();
+    assert_eq!(written.take(), []);
+    supervisor.step(now + 4 * RETRY, false).unwrap();
+    assert_eq!(rig.starts(), 2);
+    assert_eq!(written.take(), [State::Armed]);
+}
+
 /// The guard is read for the status once, not on every step.
 #[test]
 fn the_status_reads_the_guard_only_after_a_change() {

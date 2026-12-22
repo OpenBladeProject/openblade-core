@@ -512,6 +512,8 @@ struct HookState {
     finished: bool,
     retirement: Option<Retirement>,
     start_error: bool,
+    /// The run's hook thread has not installed its hook.
+    uninstalled: bool,
     /// What the hook last received when it was asked to stop.
     at_stop: Vec<Option<Published>>,
 }
@@ -544,6 +546,9 @@ impl Running for FakeRunning {
         let mut state = self.0.lock().unwrap();
         state.stops += 1;
         state.at_stop.push(self.1.last());
+    }
+    fn installed(&self) -> bool {
+        !self.0.lock().unwrap().uninstalled
     }
     fn finished(&self) -> bool {
         self.0.lock().unwrap().finished

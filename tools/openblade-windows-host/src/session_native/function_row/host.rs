@@ -97,6 +97,8 @@ pub(crate) trait Running {
     /// Stop admitting actions and retire (`HookControl::cancel`). Held releases
     /// and the worker's final reset still run.
     fn stop(&self);
+    /// The run's hook is installed (`HookControl::installed`).
+    fn installed(&self) -> bool;
     fn finished(&self) -> bool;
     fn join(self) -> Retirement;
 }
@@ -272,6 +274,10 @@ impl Running for WindowsRunning {
     fn stop(&self) {
         self.control.cancel();
         self.canceled.store(true, Release);
+    }
+
+    fn installed(&self) -> bool {
+        self.control.installed()
     }
 
     fn finished(&self) -> bool {
@@ -463,10 +469,10 @@ where
                 live: matches!(
                     &self.phase,
                     Phase::Running {
-                        row: Some(_),
+                        hook,
                         stopping: false,
-                        ..
-                    }
+                        row: Some(_),
+                    } if hook.installed()
                 ),
                 ownership,
             },
