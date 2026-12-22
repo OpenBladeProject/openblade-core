@@ -47,11 +47,15 @@ record. Only the process that activated that Store can publish its retirement.
 The older hardware-compile prototype authority remains unavailable and is not
 on this installed route.
 
-A restarted, already consumed epoch can obtain process-bound read-only recovery
-custody after acquiring the original exclusion and owner writer handles. Its
-separate recovery acquisition/retirement records do not certify the original
-process's retirement and cannot activate a writer. Valid unresolved owner history
-remains readable and prevents a new mutation reservation.
+A later process of a generation writes again only after a clean end: every
+earlier launch drained, the owner history Retired and the thermal journal
+settled ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+It then publishes its own Reserved and Active records after that Retired
+record. After any other end it obtains process-bound read-only recovery
+custody once it holds the original exclusion and owner writer handles. Its
+separate read-run records do not certify an earlier process's retirement and
+cannot activate a writer. Valid unresolved owner history remains readable and
+prevents a new mutation reservation.
 
 ### Low-power gate
 

@@ -105,6 +105,147 @@ bounded; history maintenance and privileged backup restoration must preserve the
 protocol. Injected failure tests establish software decisions, not physical
 power-loss durability or filesystem/kernel compatibility.
 
+## Restart continuity
+
+A generation's Service starts many times: at every boot and after every Stop.
+Each start is a new process. A process that follows a clean end may write to
+the laptop again; a process that follows anything else stays recovery-only,
+which reads and answers and never opens an owner run.
+
+The process decides once, in `ReadLease::acquire`, while it holds the three
+exclusive handles (`ManagedHandoff\exclusion.lock`, `owner\writer.lock` and
+its generation's `attempts\custody.lock`) and before it records its own read
+run. `continuity::clean_end` (`owner_continuity.rs`) returns the proof that
+`Store::activate_first` needs, so nothing opens an owner run without the
+decision. The end before a process is clean when all of these hold:
+
+- Every earlier launch of this generation has its drain record
+  (`require_launch_budget`). A process writes its drain only after it retired
+  its read lease, and a lease that had activated retires by publishing
+  Retiring and Retired, so a drained launch let go of the laptop itself.
+- The owner history is empty or ends Retired.
+- A whole run, four records, still fits the history's bound.
+- The thermal journal has no `.pending` stage, authenticates whole, ends in
+  a settled row and holds no fan change that is still owned. An interrupted
+  rollover does not authenticate here, as managed's retirement refuses it.
+
+A read that fails counts as an unclean end. The rule is the same for the
+first process of a generation and for every later one. The decision writes
+nothing, so a recovery-only process leaves the history exactly as it found it.
+
+The journal is part of the rule because Setup's exit classification
+(`WindowsNativeThermalHistory.Classify`) hands back an unsettled row or an
+owned fan change only when it belongs to the last owner. A run opened over
+another owner's unsettled row would break that if it then crashed. A retiring
+generation must meet the same journal conditions (`Rows` with
+`requireSettled`), so the first process of a new generation always finds
+them met. A Stop that leaves an unsettled row, an owned fan change or an
+interrupted rollover is therefore not a clean end: later processes of that
+generation stay recovery-only, as every restarted process did before.
+
+The Driver-mode record and the one-shot pending record are not part of the
+rule. They name no owner run, each pauses its own writer in every process,
+and the process that owns the writer resolves them with its existing
+read-only step.
+
+### Records
+
+An owner record chain is one history for the installation,
+`owner\owner-<sequence>.bin`. A Reserved record follows Retired in the same
+installation. Another generation names another epoch. A later process of the
+same generation keeps the epoch and the artifact and names another process
+and another nonce. A process opens one run of a generation anywhere in the
+history, and a nonce names one Active owner. `require_transition` and `Runs`
+(`native_owner_record.rs`) and `NativeOwnerCustody.cs` apply the same rule,
+and both read the 33 histories in
+`tools/openblade-windows-host/tests/data/native-owner-chain-v1.json`: clean
+restarts, gaps, forks, reused processes and nonces, foreign installations,
+torn records and runs that follow an unretired one. Retirement, handback,
+uninstall, rollback and managed custody all reach the history through
+`NativeOwnerCustody.AcquireRetiredOwner`.
+
+The first process of a generation records its read run as
+`read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in
+`ProgramData\OpenBlade\ManagedHandoff`. Each later process requires that first
+record with its exact mapping and epoch, and records
+`read-run-acquired-<epoch>-<pid>-<created>.bin` and its `read-run-retired-`
+pair (`read_run.rs`). These files bind a process's read admission. No reader
+takes write authority from them, and the managed handoff check looks for read
+markers only in the legacy root.
+
+### Bounds
+
+| Bound | Value | At the bound |
+| --- | --- | --- |
+| Launches of one generation | 4096 | The process refuses to start before it records a launch. Admitted drains still publish. Setup replaces the generation. |
+| Owner records of the installation, over all generations | 4096, four for each writing run, so 1024 writing runs | The process that would open the next run stays recovery-only and publishes nothing. The history still loads and retires. |
+| Read-run files of one generation | Two for each launch | Bounded by the launches. |
+| Thermal journal | 1 MiB active tail and sealed 1 MiB segments | Unchanged. |
+
+A process that never writes adds no owner record. Nothing shortens the owner
+history: no reader accepts a checkpoint in place of its records, so an
+installation that reaches 1024 writing runs needs a later stage or a new
+installation before it writes again. Each start reads the whole owner
+history and authenticates the whole thermal journal once more than before.
+
+### Exclusion
+
+Records never decide which process is alive. The three handles are opened
+with no sharing and stay held until the process ends, and the service control
+manager runs one process of the Service.
+
+- Two processes that start together: one opens `attempts\custody.lock` and
+  the other fails there and exits. The same holds for the owner writer.
+- A Stop that times out while its successor starts: the old process still
+  holds the handles, so the successor cannot acquire. When the old process is
+  then ended, its launch has no drain or its run is not Retired, and every
+  later process is recovery-only.
+- A process ended between retiring and draining leaves an undrained launch.
+- A reused process ID: a run names the process ID with its creation time,
+  and the launch record is create-new. The same pair again fails to record
+  its launch, and the owner history refuses a second run of that pair.
+- A clock change: nothing orders records by time. A creation time that
+  repeats with the same process ID is the case above.
+- Suspend and hibernation keep the process and its handles. Fast startup
+  hibernates session 0, so the same process resumes. A full shutdown is a
+  Stop, and a Stop that does not finish in its window is an unclean end.
+
+### Admitting a proven crash later
+
+This stage admits no crash. The chain already carries what a later stage
+needs: every run names its process and binds the exact record it follows,
+and read runs are per process. That stage would relax these checks and
+change no format:
+
+- `Unclean::UndrainedLaunch`, for a launch that has Setup's exit record, and
+  the launcher's refusal of the `exited-` name (`require_launch_budget`).
+- `Unclean::UnretiredOwner`, and the Retired predecessor that
+  `require_transition`, `Store::activate_bound` and `NativeOwnerCustody.cs`
+  require, for that process's run.
+- `Unclean::ThermalUnsettled` and `Unclean::FanOwned`, once a later process
+  can classify the rows it inherits.
+
+### Differences from managed
+
+- The managed Service has no owner history. It restarts freely and reconciles
+  from readback. Native writes again only after a clean end.
+- `NativeOwnerCustody.cs` now accepts a later run of the same generation and
+  refuses a second run of one process in a generation. The pinned predecessor
+  reader accepts neither, so an older Setup refuses a restarted history whole.
+- The Rust loader's bound is 4096 records, as managed's always was. It was
+  4095. The Rust grammar also reads the process ID as 32 bits, as managed
+  does.
+- A read-only composition keeps one read run for each generation; its second
+  process is refused as before.
+
+`owner_continuity_tests.rs` runs successive processes through the real
+loader, activation, journal and retirement over real files, each start order
+of two processes, every unclean ending and the bound.
+`NativeThermalHistoryTests.cs` reads the shared histories and retires a
+restarted generation through retirement, the generation proof and managed
+resolution. `ReadLease::acquire` itself needs the installed origin and is
+covered only by the private-root tests, which CI does not run.
+
 ## The Tray and the installed Session Agent
 
 The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
