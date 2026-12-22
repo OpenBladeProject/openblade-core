@@ -1917,6 +1917,7 @@ impl Runtime {
             policy_runtime.project_saved_members(
                 projected,
                 &store,
+                &layer,
                 policy_fresh.as_ref(),
                 &policy_sid,
                 caller.session,
@@ -2258,6 +2259,7 @@ impl Runtime {
             Ok(Some(self.project_saved_members(
                 projected,
                 &permit.storage,
+                &layer,
                 permit.fresh.as_ref(),
                 &sid,
                 caller.session,

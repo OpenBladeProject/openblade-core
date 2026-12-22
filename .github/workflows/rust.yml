@@ -1168,6 +1168,13 @@ jobs:
               @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'service_status::capability'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::capability'),
               ($lighting + 'service_status::capability'),
+              # The status members that say how much of it is confirmed, and the
+              # saved automation ones.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::observation'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'device_verification'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'unconfirmed_writes'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'saved_automation'),
+              ($lightingRestore + 'unconfirmed_writes'),
               ($hyperboost + 'service_status::capability'),
               ($hyperboostTriggers + 'service_status::capability'),
               ($gpuTuning + 'service_status::capability'),

@@ -31,8 +31,8 @@
 //!   the same native case.
 //! - The block another owner holds is a store fenced by an earlier submission
 //!   that may have reached the device, not an experimental write pause.
-//! - `unconfirmedWrites` is not published; the unresolved submission is
-//!   pinned by the fenced store and by what is never replayed.
+//! - The unresolved submission is pinned by the fenced store and by what is
+//!   never replayed; `unconfirmed_writes` covers the member that names it.
 //! - Each managed preset setter is the native pair's two 0D/02 setters.
 //! - Recovery is a read-only observation and a notice at the same source,
 //!   which replays nothing; the store stays fenced, where managed reopens

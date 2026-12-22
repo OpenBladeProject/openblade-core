@@ -45,6 +45,8 @@ mod pool_seed;
 mod profile_layer_lighting;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "saved_automation.rs"]
+mod saved_automation;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -54,6 +56,8 @@ mod tfc_release;
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
 mod unclassified_external;
+#[path = "unconfirmed_writes.rs"]
+mod unconfirmed_writes;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };

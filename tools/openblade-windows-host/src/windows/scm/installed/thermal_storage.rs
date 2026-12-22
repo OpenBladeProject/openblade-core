@@ -669,6 +669,10 @@ pub(super) struct ProfileLayer {
     context: ApplicationContext,
 }
 impl ProfileLayer {
+    /// The active saved application rule (`Snapshot::with_active_application`).
+    pub(super) fn active_application(&self) -> Option<&str> {
+        self.context.active().map(|active| active.id)
+    }
     /// Managed `Resolve`'s profile layer at class `power`, or `None` when no
     /// aggregate is stored. Confirmed firmware state is left unknown: it
     /// shapes only the observed fallback profile, which native never applies
@@ -957,6 +961,27 @@ impl Storage {
     pub(super) fn pending(&self) -> bool {
         self.state.lock().map_or(true, |s| {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
+        })
+    }
+    /// The subsystem whose write may have been submitted and is not settled
+    /// (`observation::subsystem`): the last row's, and every journaled one
+    /// while an intent row's publication or the row itself is unknown. A
+    /// configuration or preparation failure reached no submission
+    /// (`pending_reason_locked`).
+    pub(super) fn unconfirmed(&self) -> u8 {
+        use crate::service_status::observation::subsystem::JOURNALED;
+        self.state.lock().map_or(JOURNALED, |s| {
+            let row = s
+                .last
+                .as_ref()
+                .map_or(0, super::mailbox_read::entry_subsystem);
+            let unknown = s.intent_append_failed
+                || s.quarantined
+                    && !(s.configuration_failed
+                        || s.configuration_changed
+                        || s.preparation_failed
+                        || s.last.as_ref().is_some_and(|entry| entry.progress == 0));
+            if row != 0 || !unknown { row } else { JOURNALED }
         })
     }
     /// Whether a fence may hide a submitted setter (managed

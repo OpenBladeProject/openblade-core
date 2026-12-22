@@ -1,0 +1,152 @@
+//! The observation members against managed's recorded values.
+use super::observation::*;
+use super::*;
+use serde_json::json;
+
+fn vectors() -> Value {
+    serde_json::from_str(include_str!(
+        "../../tests/data/status-observation-vectors.json"
+    ))
+    .unwrap()
+}
+
+fn status(access: i32) -> Snapshot {
+    Snapshot::observed_read_only(0, access, false, false, vec![], None, String::new())
+}
+
+fn wire(status: &Snapshot) -> Value {
+    serde_json::to_value(status).unwrap()
+}
+
+#[test]
+fn firmware_compatibility_is_managed_s_for_the_exact_model_and_no_claim_elsewhere() {
+    let recorded = vectors();
+    let rows = recorded["firmware"].as_array().unwrap();
+    assert!(rows.len() >= 10);
+    for row in rows {
+        let bios = row["bios"].as_str();
+        let compatibility = firmware_compatibility(Some("RZ09-0581"), bios);
+        assert_eq!(json!(compatibility), row["compatibility"], "{row}");
+        let published = wire(&status(0).with_firmware_compatibility(compatibility));
+        assert_eq!(published["firmwareCompatibility"], row["compatibility"]);
+        for other in [
+            Some("RZ09-0528"),
+            Some("rz09-0581"),
+            Some("RZ09-05810"),
+            None,
+        ] {
+            assert_eq!(firmware_compatibility(other, bios), 0, "{other:?} {row}");
+        }
+    }
+}
+
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[test]
+fn unconfirmed_writes_are_ascending_distinct_subsystems() {
+    for (set, expected) in [
+        (0, json!([])),
+        (subsystem::PERFORMANCE, json!([0])),
+        (subsystem::FANS, json!([1])),
+        (subsystem::BATTERY, json!([2])),
+        (subsystem::LIGHTING, json!([3])),
+        (subsystem::JOURNALED, json!([0, 1, 2])),
+        (subsystem::LIGHTING | subsystem::PERFORMANCE, json!([0, 3])),
+    ] {
+        let published = wire(&status(0).with_unconfirmed_writes(set));
+        assert_eq!(published["unconfirmedWrites"], expected);
+    }
+}
+
+/// Every observation row managed recorded, from the facts that row's step
+/// established: the reason and AC presence, for the active client and for
+/// another session.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[test]
+fn the_reason_and_ac_presence_are_managed_s() {
+    let recorded = vectors();
+    let mut rows = 0;
+    for sequence in recorded["sequences"].as_array().unwrap() {
+        for step in sequence["steps"].as_array().unwrap() {
+            let transient = step["observationReason"]
+                .as_u64()
+                .filter(|reason| matches!(reason, 1 | 2))
+                .map(|reason| u8::try_from(reason).unwrap());
+            for (access, member) in [
+                (0, "externalPowerPresent"),
+                (1, "inactiveExternalPowerPresent"),
+            ] {
+                let mut base = status(access).with_external_power_presence(true);
+                base.device_verified = step["deviceVerified"] == true;
+                // The class is still retained under a transient reason.
+                if step["observationReason"] == 3 || transient.is_some() {
+                    base.power_class = PowerClass::Retained;
+                }
+                base.active_power_source = 0;
+                let published = wire(&base.with_observation(transient));
+                assert_eq!(published["observationReason"], step["observationReason"]);
+                assert_eq!(published["externalPowerPresent"], step[member], "{step}");
+            }
+            rows += 1;
+        }
+    }
+    assert!(rows >= 19);
+}
+
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[test]
+fn ac_presence_needs_windows_ac_and_the_active_client() {
+    let verified = |present: bool| {
+        let mut base = status(0).with_external_power_presence(present);
+        base.device_verified = true;
+        base.with_observation(None)
+    };
+    assert_eq!(wire(&verified(true))["externalPowerPresent"], true);
+    assert_eq!(wire(&verified(false))["externalPowerPresent"], false);
+    // A copy made for another caller withholds it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    for copy in [
+        verified(true).redact_private(),
+        verified(true).inactive_mutation(),
+    ] {
+        assert_eq!(wire(&copy)["externalPowerPresent"], false);
+    }
+}
+
+/// The one version the build embeds: `Directory.Build.props`', with the
+/// revision a bound build names.
+#[test]
+fn the_service_version_is_the_product_version() {
+    let props = include_str!("../../../../Directory.Build.props");
+    let version = product_version::defined(props).unwrap();
+    let revision = option_env!("OPENBLADE_NATIVE_SOURCE").unwrap_or_default();
+    assert_eq!(
+        wire(&status(0))["serviceVersion"],
+        product_version::informational(version, revision)
+    );
+    assert_ne!(version, env!("CARGO_PKG_VERSION"));
+
+    let element = |body: &str| format!("<P><OpenBladeVersion>{body}</OpenBladeVersion></P>");
+    assert_eq!(
+        product_version::defined(&element("1.2.3-nightly.4")),
+        Some("1.2.3-nightly.4")
+    );
+    for refused in [
+        String::new(),
+        "<P><OpenBladeVersion>1.2.3</P>".into(),
+        element(""),
+        element("1.2.3 "),
+        element("$(Version)"),
+        element(&"1".repeat(33)),
+        element("1.2.3") + &element("1.2.4"),
+    ] {
+        assert_eq!(product_version::defined(&refused), None, "{refused}");
+    }
+    assert_eq!(
+        product_version::informational("1.2.3", "0123456789abcdef"),
+        "1.2.3+01234567"
+    );
+    assert_eq!(product_version::informational("1.2.3", ""), "1.2.3");
+}
+
+#[path = "../product_version.rs"]
+mod product_version;

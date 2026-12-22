@@ -22,7 +22,7 @@ use super::{
     Caller, Logon,
     mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
     thermal_native::{SettleGuard, WindowsGuard},
-    thermal_storage::{Foreground, Override, Storage},
+    thermal_storage::{Foreground, Override, ProfileLayer, Storage},
 };
 #[cfg(not(test))]
 use crate::loaded_origin::Origin;
@@ -1202,6 +1202,10 @@ impl Runtime {
             return;
         };
         let captured = self.captured.clone();
+        #[cfg(feature = "service-lighting-v1")]
+        let lighting = self.lighting.clone();
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let gpu = self.gpu.clone();
         reader.retain_write_fence(Rc::new(move || {
             let store = captured.borrow().clone()?;
             #[cfg(all(
@@ -1214,9 +1218,22 @@ impl Runtime {
                 feature = "service-profile-triggers-v1"
             )))]
             let owns_hyperboost = false;
+            #[allow(unused_mut)]
+            let mut in_doubt = 0;
+            #[cfg(feature = "service-lighting-v1")]
+            if lighting.latched() {
+                in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+            }
+            // Managed's pending GPU clock confirmation is Performance's.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            if gpu.get().is_some_and(|lane| lane.uncertain()) {
+                in_doubt |= crate::service_status::observation::subsystem::PERFORMANCE;
+            }
             Some(super::mailbox_read::WriteFence {
                 pending: store.pending(),
                 owns_hyperboost,
+                unconfirmed: store.unconfirmed(),
+                in_doubt,
             })
         }));
     }
@@ -1770,6 +1787,7 @@ impl Runtime {
             runtime.project_saved_members(
                 projected,
                 &store,
+                &layer,
                 fresh.as_ref(),
                 &policy_sid,
                 session,
@@ -1798,17 +1816,21 @@ impl Runtime {
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
     /// managed's Fan Stop automation, the lighting override at `query`, the
-    /// committed lighting preferences and the firmware compatibility
-    /// override. The caller has compared the override document with
-    /// `store`'s bytes (`Storage::current_override`), so the lighting member
-    /// is the typed value the store holds. The saved preferences are read
-    /// once, and only when a member needs them; the lighting preferences read
-    /// their admitted form apart (`Storage::lighting_preferences`), which
-    /// masks a quarantined aggregate instead of defaulting it.
+    /// committed lighting preferences, the firmware compatibility override,
+    /// and the active application and laptop behaviour of `layer`. The caller
+    /// has compared the override document with `store`'s bytes
+    /// (`Storage::current_override`), so the lighting member is the typed
+    /// value the store holds. The saved preferences are read once, and only
+    /// when a member needs them; the lighting preferences read their admitted
+    /// form apart (`Storage::lighting_preferences`), which masks a quarantined
+    /// aggregate instead of defaulting it.
+    // Each caller has already read the profile layer it passes.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn project_saved_members(
         &self,
         projected: Snapshot,
         store: &Storage,
+        layer: &ProfileLayer,
         fresh: &dyn Fresh,
         sid: &str,
         session: u32,
@@ -1843,8 +1865,14 @@ impl Runtime {
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
-        let _ = (store, fresh, sid, session, query);
-        Ok(projected)
+        let _ = (store, fresh, sid, session);
+        projected.with_active_application(
+            layer.active_application(),
+            layer
+                .at(query)?
+                .map(|profile| profile.laptop_behavior)
+                .unwrap_or_default(),
+        )
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
     #[allow(clippy::too_many_arguments)]
@@ -3112,7 +3140,7 @@ impl RequestPermit {
         &self,
         power: i32,
         baseline: ObservedPerformance,
-        layer: &super::thermal_storage::ProfileLayer,
+        layer: &ProfileLayer,
     ) -> io::Result<Result<Override, Cause>> {
         // Managed `ExternalChanges` as confirmed drift publishes it.
         #[cfg(feature = "service-profile-triggers-v1")]

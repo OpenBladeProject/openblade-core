@@ -399,9 +399,10 @@ Off record for a zero brightness and null otherwise (managed
 `ReadStateCoreAsync`, ProductionLightingPort.cs 186), and
 `confirmedState.logoLighting` is the managed wire value. A member whose setter
 may have been submitted, or whose last read was outside the contract, is null
-until a read confirms it. The native status carries no `unconfirmedWrites`
-member, so the doubt is published only through those nulls and the pending
-refusal. A keepalive publishes nothing.
+until a read confirms it. The doubt also names Lighting in
+`unconfirmedWrites` until it is resolved, and does not set `writesBlocked`
+(see [Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)).
+A keepalive publishes nothing.
 
 Lighting records are written with `kind` first in every object
 (`openblade_domain::kind_first`): managed binds `LightingParameters` with a

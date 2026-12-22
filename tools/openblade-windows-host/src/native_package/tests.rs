@@ -2328,16 +2328,19 @@ fn the_identity_bounds_match_the_managed_and_build_script_bounds() {
     ] {
         assert_eq!(MANAGED_ARTIFACT.matches(&constant).count(), 1, "{constant}");
     }
-    // build.rs mounts the same module once and names the bound only in its
-    // assert, path-qualified. This is a text check: it catches a second module,
-    // import or binding named identity_bound written in build.rs (including
-    // another #[path] mount), another use of the bound, and a changed
-    // condition or message. It cannot see a name brought in by a macro or an
-    // include!, or a cfg-dependent definition inside identity_bound.rs.
+    // build.rs mounts the same module once, beside the product version's,
+    // and names the bound only in its assert, path-qualified. This is a text
+    // check: it catches a second module, import or binding named
+    // identity_bound written in build.rs (including another #[path] mount),
+    // another use of the bound, and a changed condition or message. It cannot
+    // see a name brought in by a macro or an include!, or a cfg-dependent
+    // definition inside identity_bound.rs.
     let build = include_str!("../../build.rs");
     let module = "#[path = \"src/native_package/identity_bound.rs\"]\nmod identity_bound;\n";
     assert_eq!(build.matches(module).count(), 1);
-    assert_eq!(build.matches("#[path").count(), 1);
+    let version = "#[path = \"src/product_version.rs\"]\nmod product_version;\n";
+    assert_eq!(build.matches(version).count(), 1);
+    assert_eq!(build.matches("#[path").count(), 2);
     assert_eq!(build.matches("identity_bound").count(), 4);
     assert_eq!(build.matches("MAX_IDENTITY_BYTES").count(), 2);
     assert_eq!(

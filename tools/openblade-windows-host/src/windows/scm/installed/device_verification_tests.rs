@@ -366,3 +366,111 @@ async fn a_copied_verified_status_is_withdrawn_with_the_verification() {
         assert_eq!(withdrawn["writesBlocked"], true, "{name}");
     }
 }
+
+/// A read job that starts and brings back no reading while reads stay
+/// admitted: the keyboard answers nothing.
+async fn unanswered_read(rig: &Rig) {
+    rig.io.silent.store(true, Ordering::Release);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let result = rig
+        .source
+        .observe(status(0), deadline, rig.publisher.clone())
+        .await;
+    assert!(matches!(result, Ok(None)));
+    rig.io.silent.store(false, Ordering::Release);
+}
+
+/// Managed's recorded reasons across failed probes and failed reads: one and
+/// two in a row publish it and stay verified, the third ends it, and a
+/// successful observation clears it. External power is present only beside a
+/// verified device under no transient reason, and never for another session.
+#[tokio::test]
+async fn failed_probes_and_reads_publish_managed_s_reasons() {
+    let recorded: Value = serde_json::from_str(include_str!(concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/tests/data/status-observation-vectors.json"
+    )))
+    .unwrap();
+    let mut replayed = 0;
+    for sequence in recorded["sequences"].as_array().unwrap() {
+        let steps = sequence["steps"].as_array().unwrap();
+        if steps.iter().any(|step| step["step"] == "classify") {
+            continue;
+        }
+        let rig = Rig::new();
+        rig.publisher.send_replace(Arc::new(Publication {
+            active: status(0).with_external_power_presence(true),
+            inactive: status(1).with_external_power_presence(true),
+        }));
+        read(&rig).await;
+        for step in steps {
+            match step["step"].as_str().unwrap() {
+                "probe" => {
+                    probed(&rig, false);
+                }
+                "read" => unanswered_read(&rig).await,
+                "observe" => {
+                    probed(&rig, true);
+                    read(&rig).await;
+                }
+                other => panic!("{other}"),
+            }
+            let [active, inactive] = rig.published();
+            for member in [
+                "deviceVerified",
+                "observationReason",
+                "externalPowerPresent",
+            ] {
+                assert_eq!(active[member], step[member], "{member} {step}");
+            }
+            assert_eq!(
+                inactive["externalPowerPresent"],
+                step["inactiveExternalPowerPresent"]
+            );
+            replayed += 1;
+        }
+        rig.assert_reads_only();
+    }
+    assert_eq!(replayed, 8);
+}
+
+/// A verified device whose read failed owes the next read at `RETRY`, so the
+/// reason ends: a read that succeeds clears it, and after the third failure
+/// none is owed and none is published.
+#[tokio::test]
+async fn a_failed_read_of_a_verified_device_is_owed_again_until_the_third() {
+    let rig = Rig::new();
+    read(&rig).await;
+    unanswered_read(&rig).await;
+    assert_eq!(rig.published()[0]["observationReason"], 2);
+    refreshed(&rig);
+    assert!(!owed_read(&rig).await);
+    rig.source.age_verification_for_tests(RETRY);
+    assert!(owed_read(&rig).await);
+    assert_eq!(rig.published()[0]["observationReason"], 0);
+    rig.source.age_verification_for_tests(RETRY * 4);
+    assert!(!owed_read(&rig).await);
+
+    for failures in 1..=MISSES {
+        unanswered_read(&rig).await;
+        let reason = if failures < MISSES { 2 } else { 0 };
+        assert_eq!(rig.published()[0]["observationReason"], reason);
+    }
+    rig.source.age_verification_for_tests(RETRY * 4);
+    assert_eq!(verified(&refreshed(&rig)), VERIFIED);
+    assert!(!owed_read(&rig).await);
+
+    // A read under a lost admission failed nothing.
+    let rig = Rig::new();
+    read(&rig).await;
+    low_power(&rig);
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let refused = rig
+        .source
+        .observe(status(0), deadline, rig.publisher.clone())
+        .await;
+    assert!(matches!(refused, Ok(None)));
+    assert_eq!(rig.published()[0]["observationReason"], 0);
+    rig.custody.live.store(true, Ordering::Release);
+    assert_eq!(refreshed(&rig)[0]["observationReason"], 0);
+}

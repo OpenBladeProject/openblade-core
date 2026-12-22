@@ -1,5 +1,7 @@
 //! Concrete read-only transfer. No firmware owner history or mutation authority.
 use super::{Observation, Snapshot, subscription::Publication};
+#[cfg(feature = "service-thermal-mutation-v1")]
+use crate::service_status::observation::subsystem;
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
     loaded_origin::Origin,
@@ -1442,10 +1444,31 @@ type ExpiryFn = Rc<dyn Fn() -> Option<Instant>>;
 /// What the saved store holds that refuses every write: an unsettled journal
 /// row, and whether native owns HyperBoost (`ReadSource::write_fence`).
 #[cfg(feature = "service-thermal-mutation-v1")]
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 pub(super) struct WriteFence {
     pub(super) pending: bool,
     pub(super) owns_hyperboost: bool,
+    /// The subsystems (`observation::subsystem`) of a journaled write that may
+    /// have been submitted and is not settled: a row, not a write in flight.
+    pub(super) unconfirmed: u8,
+    /// The same for a write no journal row records: the latched lighting doubt
+    /// and an uncertain GPU clock submission.
+    pub(super) in_doubt: u8,
+}
+/// The subsystem of the write `entry` leaves unconfirmed, or none: a settled
+/// row, and a Prepared one, which reached no submission (managed
+/// `SeedNativeHandback` holds neither).
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(super) fn entry_subsystem(entry: &crate::thermal_history::Entry) -> u8 {
+    if entry.progress == 0 || openblade_domain::thermal_mutation::settled(entry.progress) {
+        0
+    } else if entry.battery.is_some() || entry.tfc.is_some() {
+        subsystem::BATTERY
+    } else if entry.fan.is_some() {
+        subsystem::FANS
+    } else {
+        subsystem::PERFORMANCE
+    }
 }
 /// The runtime's cached store as a fence, or `None` before it has captured one.
 #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1961,7 +1984,9 @@ impl ReadSource {
     /// A publication that derives `writesBlocked` derives it before this
     /// step, which can only add a block.
     pub(super) fn project_device(&self, value: Snapshot) -> Snapshot {
-        let value = value.with_device_verification(self.retained_verified());
+        let value = value
+            .with_device_verification(self.retained_verified())
+            .with_observation(self.verification.transient());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
         value
@@ -2215,7 +2240,8 @@ impl ReadSource {
             let started = Instant::now();
             // Any caller's job under this admission settles the read the source
             // owes under it.
-            if let Some(admission) = source.lease.authorize() {
+            let admitted = source.lease.authorize();
+            if let Some(admission) = admitted {
                 source.verification.started(admission, started);
             }
             #[cfg(not(any(
@@ -2315,6 +2341,13 @@ impl ReadSource {
                 }
             };
             let Some(reading) = reading else {
+                // Managed `PublishObservationReadFailure`: a started job that
+                // brought back nothing is a read failure. One whose admission
+                // is gone is not, as managed's canceled observation is none.
+                if source.lease.authorize() == admitted && admitted.is_some() {
+                    source.verification.failed();
+                    source.decorate(&publisher, None)?;
+                }
                 return Ok(None);
             };
             // The samples are waited for together, each at most
@@ -2910,7 +2943,18 @@ impl ReadSource {
         let fence = self.write_fence();
         value
             .with_write_fence(fence.pending, fence.owns_hyperboost)
+            .with_unconfirmed_writes(self.unconfirmed(fence))
             .with_derived_writes_blocked(!self.settled())
+    }
+    /// Managed `UnconfirmedWrites` (`observation::subsystem` bits): the
+    /// journal's row, which names nothing while a write job is still running,
+    /// and the doubts no row records.
+    fn unconfirmed(&self, fence: WriteFence) -> u8 {
+        if self.phase.get() == MutationPhase::Active {
+            fence.in_doubt
+        } else {
+            fence.unconfirmed | fence.in_doubt
+        }
     }
     /// The runtime's fence, installed once as it is composed
     /// (`Runtime::retain_write_fence`), like the public projection: no request
@@ -2950,6 +2994,8 @@ impl ReadSource {
         const BLOCKED: WriteFence = WriteFence {
             pending: true,
             owns_hyperboost: false,
+            unconfirmed: subsystem::JOURNALED,
+            in_doubt: 0,
         };
         match self.lease.journal_read_release(true) {
             Ok(None) => {}
@@ -2960,14 +3006,18 @@ impl ReadSource {
             return (BLOCKED, false);
         };
         let journal = journal.unwrap_or_default();
-        let pending = crate::thermal_history::rows_with_owners(&journal, |_, _| Ok(())).map_or(
-            true,
-            |(_, last, _)| {
-                last.is_some_and(|entry| {
-                    !openblade_domain::thermal_mutation::settled(entry.progress)
-                })
-            },
-        );
+        let (pending, unconfirmed) =
+            crate::thermal_history::rows_with_owners(&journal, |_, _| Ok(())).map_or(
+                (true, subsystem::JOURNALED),
+                |(_, last, _)| {
+                    last.map_or((false, 0), |entry| {
+                        (
+                            !openblade_domain::thermal_mutation::settled(entry.progress),
+                            entry_subsystem(&entry),
+                        )
+                    })
+                },
+            );
         #[cfg(all(
             feature = "service-hyperboost-v1",
             feature = "service-profile-triggers-v1"
@@ -2982,6 +3032,8 @@ impl ReadSource {
             WriteFence {
                 pending,
                 owns_hyperboost,
+                unconfirmed,
+                in_doubt: 0,
             },
             true,
         )
@@ -3475,8 +3527,12 @@ mod tests {
             .unwrap()
             .unwrap();
         assert!(observed.has_fresh_mailbox_read());
-        assert!(observed.confirmed_performance().is_none()); // Preserve Agent's stronger meaning.
         let json = serde_json::to_value(&observed).unwrap();
+        // The Agent's stronger meaning also needs unblocked writes.
+        assert_eq!(
+            observed.confirmed_performance().is_none(),
+            json["writesBlocked"].as_bool().unwrap()
+        );
         assert_eq!(json["confirmedState"]["performance"], 2);
         assert_eq!(json["confirmedState"]["fans"], 0);
         assert_eq!(json["activePowerSource"], 1);
@@ -3508,6 +3564,32 @@ mod tests {
         source.stop().await.unwrap();
         source.confirm_drained().unwrap();
         assert_eq!(custody.releases.load(Ordering::Acquire), 1);
+    }
+
+    /// A row whose write is still running is not in doubt; a doubt no row
+    /// records stays named beside it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[tokio::test]
+    async fn a_write_in_flight_names_no_unconfirmed_subsystem() {
+        let (source, ..) = compose(BlockAt::Verify);
+        source.retain_write_fence(Rc::new(|| {
+            Some(WriteFence {
+                pending: true,
+                unconfirmed: subsystem::BATTERY,
+                in_doubt: subsystem::LIGHTING,
+                ..WriteFence::default()
+            })
+        }));
+        for (phase, expected) in [
+            (MutationPhase::Idle, serde_json::json!([2, 3])),
+            (MutationPhase::Active, serde_json::json!([3])),
+            (MutationPhase::Fenced, serde_json::json!([2, 3])),
+        ] {
+            source.phase.set(phase);
+            let value = serde_json::to_value(source.derive_writes_blocked(status(0))).unwrap();
+            assert_eq!(value["unconfirmedWrites"], expected);
+        }
+        source.phase.set(MutationPhase::Idle);
     }
 
     #[tokio::test]

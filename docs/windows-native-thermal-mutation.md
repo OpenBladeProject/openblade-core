@@ -1263,7 +1263,7 @@ Native differs from managed here in these ways:
   destination, so it sees a kind change only while one of those samples still
   shows it. Native does not track managed's separate last classified class per
   generation.
-- Native status carries no `externalPowerPresent`. `capabilities` is the
+- `capabilities` is the
   [capability record](windows-rust-development-service.md#capability-record) of the compiled groups. With no
   override its desired provenance stays the profile default; managed reports
   the confirmed firmware state.
@@ -1307,9 +1307,10 @@ status stripped of its read witness, a status redacted for another caller
 (`private_policy_unavailable`) and an inactive session's mutation reply.
 
 Deviations: native has no experimental write pause, so there is nothing to map.
-It has no transient-read label (`CheckingConnection`, `RefreshingControls`):
-its metadata refresh publishes no observation reason, so a read that failed
-reads as retained or unavailable, which is blocked. Windows AC presence changes
+A failed read or probe publishes managed's transient reason
+([Observation members of the status](windows-rust-development-service.md#observation-members-of-the-status)),
+but its status is retained or unavailable, which is blocked, where managed
+leaves the flag open for the first two. Windows AC presence changes
 the published `writesBlocked`, so unknown versus unclassified external power is
 a new status revision (it was not before). Managed's `HasFreshExternalPowerPresence`
 has a freshness window and no low-power gate; native uses the Windows AC state
@@ -1372,14 +1373,14 @@ Differences from managed:
   managed reports false after the release. The flag is never write authority.
 - The refused step publishes nothing, so during the conflict status shows the
   Windows source (3), where managed retains PluggedIn (0).
-- Native has no transient-read label, so both managed release cases replay
-  the same native case.
+- Managed's two release cases differ only in a transient reason their probe
+  leaves, so both replay the same native case.
 - The block another owner holds is a store fenced by an earlier submission
   that may have reached the device, not an experimental write pause. Its
   source is still published, and nothing is written.
-- `unconfirmedWrites` is not published. An unresolved destination submission
-  keeps the store fenced, and a read-only observation and a later notice
-  replay nothing; managed reopens write authority there.
+- An unresolved destination submission keeps the store fenced and stays in
+  `unconfirmedWrites`, and a read-only observation and a later notice replay
+  nothing; managed reopens write authority there.
 - An explicit request served before the next tick publishes the source of
   the last observation.
 - Managed has a second release path: its periodic 15 s observation
@@ -3332,8 +3333,8 @@ Native differs from managed in these ways:
   RestorePending and ReconciliationUnavailable states, and its budget,
   tombstone and HyperBoost-journal reasons, need that loop and are never
   published. Strict stays advisory either way.
-- Power. AC is classified only from this user's last step, as described
-  above; managed reads the adapter itself.
+- Power. Without that feature AC is classified only from this user's last
+  step, as described above; managed reads the adapter itself.
 - Absent member. The member is absent, where managed publishes a Paused
   row, whenever the projection's write capture is refused or no longer
   current: in low power, under a locked session, an unknown AC line, a
@@ -5503,8 +5504,8 @@ user's projection exists, which the request itself retains, so a value managed
 saved shows after the user's first storing request (an override, thermal or
 profile save, not `getStatus` or `observeState`, which leave the member
 absent after a restart). Until then it decodes as `false`. The reply is
-followed by a new revision carrying the value. `firmwareCompatibility` stays
-unpublished (see "Retired managed operations" in the Service guide).
+followed by a new revision carrying the value. `firmwareCompatibility` is
+the host's own and does not follow the override.
 
 ### Deviations from managed
 

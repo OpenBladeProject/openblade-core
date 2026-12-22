@@ -2,6 +2,8 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 #[path = "src/native_package/identity_bound.rs"]
 mod identity_bound;
+#[path = "src/product_version.rs"]
+mod product_version;
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_metadata_acquisition_probe)");
@@ -27,6 +29,7 @@ fn main() {
     {
         panic!("native binding requires a fresh 32-byte lowercase nonce and exact source revision");
     }
+    product_version::embed(&source);
     if !nonce.is_empty()
         && env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc")
         && !env::var("CARGO_CFG_TARGET_FEATURE")

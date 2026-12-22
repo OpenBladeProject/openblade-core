@@ -416,7 +416,7 @@ impl Session {
         Box::new(SystemRandom)
     }
 
-    fn latched(&self) -> bool {
+    pub(super) fn latched(&self) -> bool {
         self.doubt.get()
     }
 
