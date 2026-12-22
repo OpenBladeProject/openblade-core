@@ -179,6 +179,11 @@ fn the_agent_projects_each_managed_status_as_the_managed_hook_reads_it() {
                         .then(|| row["wire"]["firmware"]["modelNumber"].as_str())
                         .flatten()
                 ),
+                // The recorded RZ09-0484 statuses leave the host no control.
+                #[cfg(feature = "agent-snap-tap-driver-v1")]
+                host_row: (row["wire"]["deviceVerified"] == true
+                    && row["wire"]["firmware"]["modelNumber"] == "RZ09-0484")
+                    .then_some(None),
                 // The recorded statuses offer neither Service request.
                 service: Default::default(),
             },

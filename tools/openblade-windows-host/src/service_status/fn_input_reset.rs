@@ -46,10 +46,60 @@ pub(crate) struct FnInputResetRow {
     pub(crate) steps: Vec<(Step, bool)>,
 }
 
+/// What the managed loop gave the driver's function row on a RZ09-0484 after
+/// one recorded step.
+#[cfg(all(
+    test,
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) struct DriverRowStep {
+    /// The loop reset its Fn input.
+    pub(crate) reset: bool,
+    /// `IsBlade18DriverFunctionRowAdmitted`.
+    pub(crate) admitted: bool,
+    /// `ReadFunctionKeyPrimaryMode`.
+    pub(crate) primary: Option<openblade_domain::function_row::PrimaryMode>,
+}
+
+/// The driver rows of the same file, by name.
+#[cfg(all(
+    test,
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(crate) fn driver_row_vectors() -> Vec<(String, Vec<(Step, DriverRowStep)>)> {
+    use openblade_domain::function_row::PrimaryMode;
+    recorded("driverRows", Some("driverBase"), |expect| DriverRowStep {
+        reset: expect["reset"].as_bool().unwrap(),
+        admitted: expect["admitted"].as_bool().unwrap(),
+        primary: expect["primary"].as_i64().map(|mode| match mode {
+            0 => PrimaryMode::FunctionKeys,
+            1 => PrimaryMode::MultimediaKeys,
+            _ => panic!("primary mode {mode}"),
+        }),
+    })
+}
+
 /// The rows the managed loop recorded
 /// (`ServiceReactiveLightingLoopTests.NativeFnInputResetVectors`).
 #[cfg(test)]
 pub(crate) fn fn_input_reset_vectors() -> Vec<FnInputResetRow> {
+    recorded("rows", None, |reset| reset.as_bool().unwrap())
+        .into_iter()
+        .map(|(name, steps)| FnInputResetRow { name, steps })
+        .collect()
+}
+
+/// One section's rows, each frame the base with the section's own patch,
+/// if any, and then the step's.
+#[cfg(test)]
+fn recorded<E>(
+    section: &str,
+    patch: Option<&str>,
+    expect: impl Fn(&Value) -> E,
+) -> Vec<(String, Vec<(Step, E)>)> {
     fn merge(target: &mut Value, patch: &Value) {
         for (name, value) in patch.as_object().unwrap() {
             match (target.get_mut(name), value) {
@@ -60,41 +110,42 @@ pub(crate) fn fn_input_reset_vectors() -> Vec<FnInputResetRow> {
             }
         }
     }
+    let parse = |patch: &str| serde_json::from_str::<Value>(&patch.replace('\'', "\"")).unwrap();
 
     let recorded: Value =
         serde_json::from_str(include_str!("../../tests/data/fn-input-reset-vectors.json")).unwrap();
-    let base: Value = serde_json::from_str(recorded["base"].as_str().unwrap()).unwrap();
-    recorded["rows"]
+    let mut base: Value = serde_json::from_str(recorded["base"].as_str().unwrap()).unwrap();
+    if let Some(patch) = patch {
+        merge(
+            &mut base["status"],
+            &parse(recorded[patch].as_str().unwrap()),
+        );
+    }
+    recorded[section]
         .as_array()
         .unwrap()
         .iter()
         .map(|row| {
-            let expect = row["expect"].as_array().unwrap();
+            let expected = row["expect"].as_array().unwrap();
             let steps = row["steps"].as_array().unwrap();
-            assert_eq!(steps.len(), expect.len());
+            assert_eq!(steps.len(), expected.len());
             let steps = steps
                 .iter()
-                .zip(expect)
-                .map(|(step, reset)| {
+                .zip(expected)
+                .map(|(step, expected)| {
                     let step = match step.as_str().unwrap() {
                         "reconnect" => Step::Reconnect,
                         "fail" => Step::Fail,
                         patch => {
                             let mut status = base["status"].clone();
-                            merge(
-                                &mut status,
-                                &serde_json::from_str(&patch.replace('\'', "\"")).unwrap(),
-                            );
+                            merge(&mut status, &parse(patch));
                             Step::Status(Box::new(serde_json::from_value(status).unwrap()))
                         }
                     };
-                    (step, reset.as_bool().unwrap())
+                    (step, expect(expected))
                 })
                 .collect();
-            FnInputResetRow {
-                name: row["name"].as_str().unwrap().to_owned(),
-                steps,
-            }
+            (row["name"].as_str().unwrap().to_owned(), steps)
         })
         .collect()
 }

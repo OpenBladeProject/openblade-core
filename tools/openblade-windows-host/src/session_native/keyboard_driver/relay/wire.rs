@@ -7,7 +7,8 @@
 //! skipped or repaired.
 //!
 //! - **To the worker:** `Hello` opens a connection and names its nonce;
-//!   `Status` carries the Agent's current admission of the function row;
+//!   `Status` carries the Agent's current admission of the function row and
+//!   how often it has reset its Fn input;
 //!   `Reply` answers one request by its sequence number.
 //! - **To the Agent:** `Request` asks for one typed operation for the exact
 //!   device it names: a Service request, or one step of the panel through
@@ -17,8 +18,10 @@ use std::io;
 use openblade_domain::function_row::{Device, PrimaryMode};
 use tokio::io::{AsyncRead, AsyncReadExt as _};
 
-/// Version 2 added the panel step, its answer and its status flag.
-pub(crate) const VERSION: u8 = 2;
+/// Version 2 added the panel step, its answer and its status flag. Version 3
+/// added the Fn resets and the RZ09-0484's row admission to the status, whose
+/// flags became one byte.
+pub(crate) const VERSION: u8 = 3;
 /// The longest frame, its length byte included.
 pub(crate) const FRAME_MAX: usize = 32;
 const HEADER: usize = 2 + NONCE;
@@ -133,16 +136,30 @@ pub(crate) struct RowStatus {
     pub(crate) display_usage: bool,
     /// The Agent steps the panel through its own brightness route.
     pub(crate) panel_step: bool,
+    /// Managed `IsBlade18DriverFunctionRowAdmitted`: the RZ09-0484's Fn
+    /// input is admitted and its Service leaves `FunctionKeyPrimary` to the
+    /// host. Never set for another device, whose Driver mode decides.
+    pub(crate) host_row: bool,
+}
+
+/// What the Agent publishes at one moment.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct Published {
+    /// How often the Agent has reset its Fn input (managed
+    /// `ResetFunctionPInput`) up to `status`. A count, so a status that was
+    /// never sent hides no reset from the next one.
+    pub(crate) resets: u32,
+    /// The Agent's admission now; none when it admits nothing.
+    pub(crate) status: Option<RowStatus>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ToWorker {
     Hello,
-    /// The Agent's admission now; none when it admits nothing. Numbered
-    /// from 1 on each connection.
+    /// Numbered from 1 on each connection.
     Status {
         sequence: u32,
-        status: Option<RowStatus>,
+        published: Published,
     },
     Reply {
         sequence: u32,
@@ -208,14 +225,6 @@ fn device_of(code: u8) -> Result<Device, Malformed> {
         1 => Ok(Device::Rz09_0581),
         2 => Ok(Device::Rz09_0528),
         3 => Ok(Device::Rz09_0484),
-        _ => Err(Malformed),
-    }
-}
-
-fn flag(code: u8) -> Result<bool, Malformed> {
-    match code {
-        0 => Ok(false),
-        1 => Ok(true),
         _ => Err(Malformed),
     }
 }
@@ -286,9 +295,16 @@ fn outcome_of(code: [u8; 2]) -> Result<Outcome, Malformed> {
     })
 }
 
-const STATUS_BODY: usize = 6;
-/// A status frame's body: its number, then the status.
-const STATUS_FRAME: usize = 4 + STATUS_BODY;
+const STATUS_BODY: usize = 4;
+/// A status frame's body: its number, the resets, then the status.
+const STATUS_FRAME: usize = 8 + STATUS_BODY;
+const _: () = assert!(1 + HEADER + STATUS_FRAME <= FRAME_MAX);
+
+const KEYBOARD_BRIGHTNESS: u8 = 1;
+const DISPLAY_USAGE: u8 = 1 << 1;
+const PANEL_STEP: u8 = 1 << 2;
+const HOST_ROW: u8 = 1 << 3;
+const FLAGS: u8 = KEYBOARD_BRIGHTNESS | DISPLAY_USAGE | PANEL_STEP | HOST_ROW;
 
 fn status_body(status: Option<RowStatus>) -> [u8; STATUS_BODY] {
     let Some(status) = status else {
@@ -306,15 +322,25 @@ fn status_body(status: Option<RowStatus>) -> [u8; STATUS_BODY] {
             DriverMode::Inactive => 1,
             DriverMode::Active => 2,
         },
-        u8::from(status.keyboard_brightness),
-        u8::from(status.display_usage),
-        u8::from(status.panel_step),
+        [
+            (status.keyboard_brightness, KEYBOARD_BRIGHTNESS),
+            (status.display_usage, DISPLAY_USAGE),
+            (status.panel_step, PANEL_STEP),
+            (status.host_row, HOST_ROW),
+        ]
+        .into_iter()
+        .filter(|(set, _)| *set)
+        .fold(0, |flags, (_, flag)| flags | flag),
     ]
 }
 
 fn status_of(body: &[u8]) -> Result<Option<RowStatus>, Malformed> {
     if body == [0; STATUS_BODY] {
         return Ok(None);
+    }
+    let flags = body[3];
+    if flags & !FLAGS != 0 {
+        return Err(Malformed);
     }
     Ok(Some(RowStatus {
         device: device_of(body[0])?,
@@ -330,9 +356,10 @@ fn status_of(body: &[u8]) -> Result<Option<RowStatus>, Malformed> {
             2 => DriverMode::Active,
             _ => return Err(Malformed),
         },
-        keyboard_brightness: flag(body[3])?,
-        display_usage: flag(body[4])?,
-        panel_step: flag(body[5])?,
+        keyboard_brightness: flags & KEYBOARD_BRIGHTNESS != 0,
+        display_usage: flags & DISPLAY_USAGE != 0,
+        panel_step: flags & PANEL_STEP != 0,
+        host_row: flags & HOST_ROW != 0,
     }))
 }
 
@@ -340,10 +367,14 @@ impl ToWorker {
     pub(crate) fn encode(self, nonce: &Nonce) -> Frame {
         match self {
             Self::Hello => Frame::new(HELLO, nonce, &[]),
-            Self::Status { sequence, status } => {
+            Self::Status {
+                sequence,
+                published,
+            } => {
                 let mut body = [0u8; STATUS_FRAME];
                 body[..4].copy_from_slice(&sequence.to_le_bytes());
-                body[4..].copy_from_slice(&status_body(status));
+                body[4..8].copy_from_slice(&published.resets.to_le_bytes());
+                body[8..].copy_from_slice(&status_body(published.status));
                 Frame::new(STATUS, nonce, &body)
             }
             Self::Reply { sequence, outcome } => {
@@ -362,7 +393,10 @@ impl ToWorker {
             (HELLO, 0) => Self::Hello,
             (STATUS, STATUS_FRAME) => Self::Status {
                 sequence: word(body),
-                status: status_of(&body[4..])?,
+                published: Published {
+                    resets: word(&body[4..]),
+                    status: status_of(&body[8..])?,
+                },
             },
             (REPLY, 6) => Self::Reply {
                 sequence: word(body),

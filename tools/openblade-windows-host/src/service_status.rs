@@ -56,9 +56,21 @@ pub(crate) use lighting_input::LightingInputFields;
 ))]
 #[path = "service_status/fn_input_reset.rs"]
 mod fn_input_reset;
+#[cfg(all(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+#[path = "service_status/host_function_key.rs"]
+mod host_function_key;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(all(
+    test,
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(crate) use fn_input_reset::driver_row_vectors;
 #[cfg(all(
     test,
     any(

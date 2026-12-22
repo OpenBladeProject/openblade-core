@@ -22,6 +22,7 @@ const FN_UP: [u8; 3] = [0x04, 0x00, 0x00];
 fn hid(device: Device, bytes: &[u8]) -> Event<Device> {
     Event::Hid(Hid {
         device,
+        handle: 1,
         report: Report::new(bytes),
     })
 }
