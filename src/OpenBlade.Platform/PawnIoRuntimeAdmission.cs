@@ -59,10 +59,13 @@ public static class PawnIoRuntimeAdmission
                     ServiceConfig config = Marshal.PtrToStructure<ServiceConfig>(buffer);
                     string imagePath = Marshal.PtrToStringUni(config.BinaryPath) ?? string.Empty;
                     TraceObservation("ServiceConfiguration", $"ServiceType={config.ServiceType}; StartType={config.StartType}; ErrorControl={config.ErrorControl}; ImagePath={imagePath}");
+                    string windows = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                    if (ResolveLegacyDriverPath(config.ServiceType, config.StartType, imagePath, windows,
+                        Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles)) is { } legacyDriver)
+                    { return InspectLegacy(service, legacyDriver, cancellationToken); }
                     if (config.ServiceType != 1 || config.StartType != 3)
                     { throw new InvalidDataException("PawnIO is not the expected demand-start kernel service."); }
-                    string driver = NormalizeDriverPath(imagePath,
-                        Environment.GetFolderPath(Environment.SpecialFolder.Windows));
+                    string driver = NormalizeDriverPath(imagePath, windows);
                     TraceObservation("ReadDriverVersion", $"DriverPath={driver}");
                     FileVersionInfo info = FileVersionInfo.GetVersionInfo(driver);
                     Version version = new(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
@@ -96,6 +99,51 @@ public static class PawnIoRuntimeAdmission
             finally { CloseServiceHandle(service); }
         }
         finally { CloseServiceHandle(manager); }
+    }
+
+    /// <summary>
+    /// Returns the driver path only for the layout of PawnIO setups before 2.1.0:
+    /// an auto-start kernel service bound to the vendor's Program Files directory.
+    /// </summary>
+    internal static string? ResolveLegacyDriverPath(uint serviceType, uint startType, string imagePath,
+        string windows, string programFiles)
+    {
+        // Issue #1089: PawnIO 2.0.x predates the Root\PawnIO device and DriverStore
+        // package. It serves the same \Device\PawnIO load/execute interface, and the
+        // 2.2.0 installer documents in-place upgrade only from 2.1.0, so a trusted
+        // shared copy is reused rather than replaced.
+        if (serviceType != 1 || startType != 2) { return null; }
+        string path = WindowsDriverServiceImagePath.Resolve(imagePath, windows, allowSystem32Relative: false);
+        string expected = Path.Combine(programFiles, "PawnIO", "PawnIO.sys");
+        return Path.IsPathFullyQualified(expected) && string.Equals(path, expected, StringComparison.OrdinalIgnoreCase)
+            ? expected : null;
+    }
+
+    private static PawnIoInstallation InspectLegacy(nint service, string driver, CancellationToken cancellationToken)
+    {
+        FileVersionInfo info = FileVersionInfo.GetVersionInfo(driver);
+        Version version = new(info.FileMajorPart, info.FileMinorPart, info.FileBuildPart, info.FilePrivatePart);
+        TraceObservation("VerifyLegacySignature", $"DriverPath={driver}; FileVersion={version}");
+        // This layout has no package catalog. Require Microsoft's signature in the
+        // driver itself; it can follow the vendor's own primary signature.
+        string identity = WindowsDriverApiTrust.VerifyEmbeddedSignature(driver,
+            [WindowsDriverApiTrust.MicrosoftHardwareCompatibilityPublisher], cancellationToken);
+        using RegistryKey? root = Registry.LocalMachine.OpenSubKey(@"SYSTEM\CurrentControlSet\Enum\ROOT\PawnIO");
+        VerifyLegacyBinding(root?.GetSubKeyNames() ?? [],
+            (string id, out uint node) => CM_Locate_DevNode(out node, id, 0), cancellationToken);
+        if (!QueryServiceStatus(service, out ServiceStatus status))
+        { throw new Win32Exception(Marshal.GetLastWin32Error()); }
+        bool started = status.CurrentState == 4;
+        TraceObservation("AdmittedLegacy", $"FileVersion={version}; ServiceState={status.CurrentState}; Started={started}; ContentIdentity={identity}");
+        return new(version, started, identity);
+    }
+
+    internal static void VerifyLegacyBinding(string[] instances, DeviceNodeLocator locate, CancellationToken cancellationToken)
+    {
+        // A live PnP device means two PawnIO installations claim one service.
+        int present = LocatePresentDevices(instances, locate, cancellationToken).Count;
+        if (present != 0)
+        { throw new InvalidDataException($"PawnIO has both an older service and a Root\\PawnIO device (present: {present}). Uninstall PawnIO, restart Windows, then run setup again."); }
     }
 
     // Setup bridges Trace into its package log, which Burn retains on failure.

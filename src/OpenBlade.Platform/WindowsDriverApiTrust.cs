@@ -17,6 +17,7 @@ public static class WindowsDriverApiTrust
 
     internal const int MaximumMemberCount = 128;
     internal const int MaximumPathLength = 4096;
+    internal const uint MaximumEmbeddedSignatures = 4;
     internal const long MaximumFileLength = 256L * 1024 * 1024;
 
     private const long MaximumTotalLength = 1024L * 1024 * 1024;
@@ -29,6 +30,7 @@ public static class WindowsDriverApiTrust
     private const uint RevocationCheckChainExcludeRoot = 0x80;
     private const uint CacheOnlyUrlRetrieval = 0x1000;
     private const uint DisableMd2Md4 = 0x2000;
+    private const uint VerifySpecificSignature = 1;
     private const int TrustENoSignature = unchecked((int)0x800B0100);
 
     private static readonly Guid GenericVerify = new("00AAC56B-CD44-11d0-8CC2-00C04FC295EE");
@@ -99,6 +101,71 @@ public static class WindowsDriverApiTrust
         using LockedFile file = OpenLockedFile(normalizedPath);
         VerifyFileTrust(file, GenericVerify, publishers, "driver API file", cancellationToken);
         return ComputeObservedContentIdentity(new[] { file }, cancellationToken);
+    }
+
+    /// <summary>
+    /// Requires one valid embedded signature from an expected publisher, checking nested
+    /// signatures too. A vendor can sign a driver before Microsoft does, which leaves
+    /// Microsoft's signature nested; <see cref="VerifyAuthenticodeFile"/> reads only the primary.
+    /// </summary>
+    public static string VerifyEmbeddedSignature(string path, IReadOnlyList<string> expectedPublishers,
+        CancellationToken cancellationToken = default)
+    {
+        EnsureWindows();
+        cancellationToken.ThrowIfCancellationRequested();
+        string normalizedPath = NormalizeFilePath(path);
+        string[] publishers = ValidatePublishers(expectedPublishers);
+        using LockedFile file = OpenLockedFile(normalizedPath);
+        var info = new WinTrustFileInfo
+        {
+            Size = (uint)Marshal.SizeOf<WinTrustFileInfo>(),
+            Path = file.Path,
+            Handle = file.Handle.DangerousGetHandle(),
+        };
+        RequireSignatureFrom(publishers, index => QueryEmbeddedSignature(info, index, cancellationToken), cancellationToken);
+        return ComputeObservedContentIdentity(new[] { file }, cancellationToken);
+    }
+
+    // Each signature covers the whole file, so one trusted match is sufficient. An
+    // untrusted or unrelated signature must neither satisfy nor hide that match.
+    internal static void RequireSignatureFrom(IReadOnlyList<string> expectedPublishers,
+        Func<uint, (int Status, string? Publisher)> query, CancellationToken cancellationToken = default)
+    {
+        var statuses = new List<string>();
+        for (uint index = 0; index < MaximumEmbeddedSignatures; index++)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            (int status, string? publisher) = query(index);
+            cancellationToken.ThrowIfCancellationRequested();
+            if (status == 0 && publisher is not null && MatchesExpectedPublisher(publisher, expectedPublishers))
+            {
+                return;
+            }
+            statuses.Add($"0x{status:X8}");
+        }
+        throw new CryptographicException(
+            $"Windows found no trusted embedded driver signature from the required publisher ({string.Join(", ", statuses)}).");
+    }
+
+    private static (int Status, string? Publisher) QueryEmbeddedSignature(WinTrustFileInfo info, uint index,
+        CancellationToken cancellationToken)
+    {
+        nint settings = Marshal.AllocHGlobal(Marshal.SizeOf<WinTrustSignatureSettings>());
+        try
+        {
+            Marshal.StructureToPtr(new WinTrustSignatureSettings
+            {
+                Size = (uint)Marshal.SizeOf<WinTrustSignatureSettings>(),
+                Index = index,
+                Flags = VerifySpecificSignature,
+            }, settings, false);
+            return QueryObjectTrust(info, ChoiceFile, GenericVerify, readPublisher: true,
+                "embedded driver signature", settings, cancellationToken);
+        }
+        finally
+        {
+            Marshal.FreeHGlobal(settings);
+        }
     }
 
     internal static bool MatchesExpectedPublisher(string actualSubject, IReadOnlyList<string> expectedPublishers)
@@ -322,6 +389,19 @@ public static class WindowsDriverApiTrust
         IReadOnlyList<string>? expectedPublishers, string description,
         CancellationToken cancellationToken) where T : struct
     {
+        (int status, string? publisher) = QueryObjectTrust(info, choice, action, expectedPublishers is not null,
+            description, nint.Zero, cancellationToken);
+        if (status == 0 && expectedPublishers is not null && !MatchesExpectedPublisher(publisher!, expectedPublishers))
+        {
+            throw new CryptographicException($"The verified {description} publisher is not allowed.");
+        }
+        return status;
+    }
+
+    private static (int Status, string? Publisher) QueryObjectTrust<T>(T info, uint choice, Guid action,
+        bool readPublisher, string description, nint signatureSettings,
+        CancellationToken cancellationToken) where T : struct
+    {
         nint pointer = Marshal.AllocHGlobal(Marshal.SizeOf<T>());
         try
         {
@@ -335,23 +415,21 @@ public static class WindowsDriverApiTrust
                 Info = pointer,
                 StateAction = StateActionVerify,
                 ProviderFlags = RevocationCheckChainExcludeRoot | CacheOnlyUrlRetrieval | DisableMd2Md4,
+                SignatureSettings = signatureSettings,
             };
             try
             {
                 int status = WinVerifyTrust(new nint(-1), ref action, ref data);
+                string? publisher = null;
                 if (status == 0)
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    if (expectedPublishers is not null)
+                    if (readPublisher)
                     {
-                        string publisher = GetVerifiedPublisher(data.State, description);
-                        if (!MatchesExpectedPublisher(publisher, expectedPublishers))
-                        {
-                            throw new CryptographicException($"The verified {description} publisher is not allowed.");
-                        }
+                        publisher = GetVerifiedPublisher(data.State, description);
                     }
                 }
-                return status;
+                return (status, publisher);
             }
             finally
             {
@@ -517,6 +595,17 @@ public static class WindowsDriverApiTrust
         public uint ProviderFlags;
         public uint UiContext;
         public nint SignatureSettings;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct WinTrustSignatureSettings
+    {
+        public uint Size;
+        public uint Index;
+        public uint Flags;
+        public uint SecondarySignatureCount;
+        public uint VerifiedSignatureIndex;
+        public nint CryptoPolicy;
     }
 
     [DllImport("wintrust.dll", ExactSpelling = true)]

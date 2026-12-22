@@ -41,6 +41,56 @@ public sealed class WindowsDriverApiTrustTests
     }
 
     [Fact]
+    public void EmbeddedSignatureChecksRealFilesAgainstTheExpectedPublisher()
+    {
+        string systemFile = Path.Combine(Environment.SystemDirectory, "kernel32.dll");
+        string[] microsoft = [MicrosoftWindowsPublisher];
+
+        Assert.Equal(WindowsDriverApiTrust.VerifyAuthenticodeFile(systemFile, microsoft),
+            WindowsDriverApiTrust.VerifyEmbeddedSignature(systemFile, microsoft));
+        Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.VerifyEmbeddedSignature(
+            systemFile, [WindowsDriverApiTrust.MicrosoftHardwareCompatibilityPublisher]));
+
+        using var unsigned = new TemporaryFile("not a signed driver"u8.ToArray(), ".sys");
+        Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.VerifyEmbeddedSignature(unsigned.Path, microsoft));
+
+        // Changing signed content must invalidate every embedded signature.
+        byte[] changed = File.ReadAllBytes(systemFile);
+        changed[changed.Length / 2] ^= 0xFF;
+        using var tampered = new TemporaryFile(changed, ".dll");
+        Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.VerifyEmbeddedSignature(tampered.Path, microsoft));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(unchecked((int)0x800B0109))]
+    public void NestedSignatureFromTheExpectedPublisherIsAccepted(int vendorStatus)
+    {
+        // PawnIO signs its driver first, which leaves Microsoft's signature nested.
+        var queried = new List<uint>();
+        WindowsDriverApiTrust.RequireSignatureFrom([MicrosoftWindowsPublisher], index =>
+        {
+            queried.Add(index);
+            return index == 0 ? (vendorStatus, vendorStatus == 0 ? "CN=Vendor" : null) : (0, MicrosoftWindowsPublisher);
+        });
+        Assert.Equal([0u, 1u], queried);
+    }
+
+    [Fact]
+    public void ExpectedPublisherWithFailedTrustIsRejectedAfterBoundedQueries()
+    {
+        uint queries = 0;
+        var error = Assert.Throws<CryptographicException>(() => WindowsDriverApiTrust.RequireSignatureFrom(
+            [MicrosoftWindowsPublisher], _ =>
+            {
+                queries++;
+                return (unchecked((int)0x80096010), MicrosoftWindowsPublisher);
+            }));
+        Assert.Contains("0x80096010", error.Message);
+        Assert.Equal(WindowsDriverApiTrust.MaximumEmbeddedSignatures, queries);
+    }
+
+    [Fact]
     public void ReturnsAContentObservationRatherThanAReleaseAllowlistIdentity()
     {
         string kernelIdentity = WindowsDriverApiTrust.VerifyAuthenticodeFile(
