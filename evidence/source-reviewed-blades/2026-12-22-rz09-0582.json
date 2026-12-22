@@ -1,0 +1,1288 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-22",
+  "baseCoreRevision": "649d216e4f8c246f0cd87e0d505d1ad52cdd2664",
+  "supportPolicy": "Official source-reviewed support; physical validation pending per feature.",
+  "sourceHandling": "Static vendor sources, manifests and public reports were read as inert data. No vendor code, driver or installer was executed, and no laptop was read or written. Only hashes and short excerpts are recorded.",
+  "model": {
+    "modelNumber": "RZ09-0582",
+    "productName": "Blade 18 - RZ09-0582",
+    "manufacturer": "Razer",
+    "modelYear": 2026,
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "02E1"
+    },
+    "vendorProductId": 737,
+    "vendorCodename": "Kira12",
+    "vendorBuild": 2610270731,
+    "vendorRevision": "c7113c6ebadc7b51148d2ab2d0810f95459a7aa4",
+    "supportBasis": "SourceReviewed",
+    "physicalValidation": "Pending",
+    "identityEvidence": {
+      "names": [
+        {
+          "url": "https://raw.githubusercontent.com/omacom/omarchy-local-ai/4325c699/measurements/minimax-h3-sdcpp-cuda-x86-rtx5090-laptop.toml",
+          "bytes": 1425,
+          "sha256": "C83E6FE30EF27924F6B3D670F95B8FB3437C66D9F9B76D75A3E2AE5CCCE58B3F",
+          "excerpt": "system = \"Razer Blade 18 - RZ09-0582\"",
+          "note": "A benchmark run on this laptop records manufacturer and product name. Removing the manufacturer leaves \"Blade 18 - RZ09-0582\". It lists no USB ID, and the file does not say how the name was read."
+        }
+      ],
+      "pid": [
+        {
+          "url": "https://github.com/openrazer/openrazer/pull/2860",
+          "excerpt": "Adds keyboard support for the 2026 Razer Blade 18 (RZ09-0582)",
+          "note": "Merged as 4a4f5db0e6b8e678b8fe4b7317752202327d05f9. The author tested 1532:02E1 on the laptop and names the model number. The report does not include the Windows or DMI product name."
+        },
+        {
+          "url": "https://raw.githubusercontent.com/openrazer/openrazer/4a4f5db0e6b8e678b8fe4b7317752202327d05f9/driver/razerkbd_driver.h",
+          "bytes": 8684,
+          "sha256": "B0C753A9FD276E58E29B81D1E8BD91A1EAAC4DC51875395D612AAC75F3C35AE0",
+          "excerpt": "#define USB_DEVICE_ID_RAZER_BLADE_18_2026 0x02E1"
+        }
+      ],
+      "synapse": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "claim": "Product 737 installs the PID02e1 driver",
+          "utf16Start": 9738,
+          "utf16EndExclusive": 9762,
+          "utf8Start": 10672,
+          "utf8EndExclusive": 10696,
+          "text": "PID02e1Drv_v26.0.2.0.exe"
+        },
+        "Synapse product IDs equal the decimal USB PID: 0x02E1 is 737."
+      ],
+      "confidence": "Partial. The model number ties two public reports from two machines: one gives the product name, the other gives the USB ID. No report shows both on one machine. A wrong name would leave the laptop unrecognized; it would not send a command.",
+      "scope": "Exact product name and 1532:02E1 only. SKU and BIOS are diagnostic."
+    },
+    "transport": {
+      "reportId": 0,
+      "claimInterface": 2,
+      "protocolReportBytes": 90,
+      "nativeFeatureReportBytes": 91,
+      "minimumTransactionId": 1,
+      "maximumTransactionId": 31,
+      "transactionIdNote": "1-31 is the shared OpenBlade range. The pinned encoder cycles through 0-30."
+    },
+    "queryProfile": 1,
+    "presets": {
+      "Balanced": 0,
+      "Silent": 5,
+      "Turbo": 1,
+      "MaximumPower": 2,
+      "Custom": 4,
+      "BatteryBalanced": 6,
+      "BatterySaver": 3
+    },
+    "customCpuLevels": [
+      0,
+      1,
+      2
+    ],
+    "customGpuLevels": [
+      0,
+      1,
+      2
+    ],
+    "customLevelNote": "Synapse also shows a fourth level named Max (raw 3) for the CPU and the GPU. It is not admitted: levels 0-2 are, as on RZ09-0529, and OpenBlade has no Max GPU level.",
+    "manualFanRanges": {
+      "Balanced": {
+        "min": 3400,
+        "max": 5200,
+        "step": 100
+      },
+      "Silent": {
+        "min": 3400,
+        "max": 3800,
+        "step": 100
+      },
+      "Turbo": {
+        "min": 3300,
+        "max": 5400,
+        "step": 100
+      },
+      "MaximumPower": {
+        "min": 3300,
+        "max": 5400,
+        "step": 100
+      },
+      "Custom": {
+        "min": 4000,
+        "max": 5300,
+        "step": 100
+      },
+      "BatteryBalanced": {
+        "min": 3400,
+        "max": 5200,
+        "step": 100
+      }
+    },
+    "fanRangeBasis": "The overlap of the ranges in the pinned middleware and interface files, as first used for RZ09-0529. No EC image was available, so the wider ranges taken from the RZ09-0529 EC are not used here.",
+    "dynamicRange": "0D/83 class 0 size 12; min=B*100, default=D*100, max=F*100, intersected with these ranges.",
+    "fanRangeSources": [
+      {
+        "mode": "Balanced_Mode",
+        "middleware": {
+          "min": 3400,
+          "max": 5200,
+          "default": 4100
+        },
+        "interface": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "intersection": {
+          "min": 3400,
+          "max": 5200
+        },
+        "excerpts": [
+          {
+            "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+            "claim": "Balanced_Mode middleware range",
+            "utf16Start": 28510,
+            "utf16EndExclusive": 28579,
+            "utf8Start": 29420,
+            "utf8EndExclusive": 29489,
+            "text": "minFanSpeedValue:3400,maxFanSpeedValue:5200,defaultFanSpeedValue:4100"
+          },
+          {
+            "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+            "claim": "Balanced_Mode interface range",
+            "utf16Start": 465261,
+            "utf16EndExclusive": 465330,
+            "utf8Start": 465268,
+            "utf8EndExclusive": 465337,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          }
+        ]
+      },
+      {
+        "mode": "Silent_Mode",
+        "middleware": {
+          "min": 3400,
+          "max": 5200,
+          "default": 4100
+        },
+        "interface": {
+          "min": 2200,
+          "max": 3800,
+          "default": 3000
+        },
+        "intersection": {
+          "min": 3400,
+          "max": 3800
+        },
+        "excerpts": [
+          {
+            "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+            "claim": "Silent_Mode middleware range",
+            "utf16Start": 29831,
+            "utf16EndExclusive": 29900,
+            "utf8Start": 30741,
+            "utf8EndExclusive": 30810,
+            "text": "minFanSpeedValue:3400,maxFanSpeedValue:5200,defaultFanSpeedValue:4100"
+          },
+          {
+            "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+            "claim": "Silent_Mode interface range",
+            "utf16Start": 466582,
+            "utf16EndExclusive": 466650,
+            "utf8Start": 466589,
+            "utf8EndExclusive": 466657,
+            "text": "minFanSpeedValue:2200,maxFanSpeedValue:3800,defaultFanSpeedValue:3e3"
+          }
+        ]
+      },
+      {
+        "mode": "Performance_Mode",
+        "middleware": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "interface": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "intersection": {
+          "min": 3300,
+          "max": 5400
+        },
+        "excerpts": [
+          {
+            "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+            "claim": "Performance_Mode middleware range",
+            "utf16Start": 30524,
+            "utf16EndExclusive": 30593,
+            "utf8Start": 31434,
+            "utf8EndExclusive": 31503,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          },
+          {
+            "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+            "claim": "Performance_Mode interface range",
+            "utf16Start": 467274,
+            "utf16EndExclusive": 467343,
+            "utf8Start": 467281,
+            "utf8EndExclusive": 467350,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          }
+        ]
+      },
+      {
+        "mode": "Turbo_Mode",
+        "middleware": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "interface": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "intersection": {
+          "min": 3300,
+          "max": 5400
+        },
+        "excerpts": [
+          {
+            "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+            "claim": "Turbo_Mode middleware range",
+            "utf16Start": 31427,
+            "utf16EndExclusive": 31496,
+            "utf8Start": 32337,
+            "utf8EndExclusive": 32406,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          },
+          {
+            "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+            "claim": "Turbo_Mode interface range",
+            "utf16Start": 468177,
+            "utf16EndExclusive": 468246,
+            "utf8Start": 468184,
+            "utf8EndExclusive": 468253,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          }
+        ]
+      },
+      {
+        "mode": "Custom_Mode",
+        "middleware": {
+          "min": 4000,
+          "max": 5300,
+          "default": 4600
+        },
+        "interface": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "intersection": {
+          "min": 4000,
+          "max": 5300
+        },
+        "excerpts": [
+          {
+            "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+            "claim": "Custom_Mode middleware range",
+            "utf16Start": 32236,
+            "utf16EndExclusive": 32304,
+            "utf8Start": 33146,
+            "utf8EndExclusive": 33214,
+            "text": "minFanSpeedValue:4e3,maxFanSpeedValue:5300,defaultFanSpeedValue:4600"
+          },
+          {
+            "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+            "claim": "Custom_Mode interface range",
+            "utf16Start": 468986,
+            "utf16EndExclusive": 469055,
+            "utf8Start": 468993,
+            "utf8EndExclusive": 469062,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          }
+        ]
+      },
+      {
+        "mode": "Battery_Saver_Mode",
+        "middleware": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "interface": {
+          "min": 3300,
+          "max": 5400,
+          "default": 4300
+        },
+        "intersection": {
+          "min": 3300,
+          "max": 5400
+        },
+        "excerpts": [
+          {
+            "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+            "claim": "Battery_Saver_Mode middleware range",
+            "utf16Start": 33396,
+            "utf16EndExclusive": 33465,
+            "utf8Start": 34306,
+            "utf8EndExclusive": 34375,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          },
+          {
+            "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+            "claim": "Battery_Saver_Mode interface range",
+            "utf16Start": 470147,
+            "utf16EndExclusive": 470216,
+            "utf8Start": 470154,
+            "utf8EndExclusive": 470223,
+            "text": "minFanSpeedValue:3300,maxFanSpeedValue:5400,defaultFanSpeedValue:4300"
+          }
+        ]
+      }
+    ],
+    "batteryProtection": {
+      "chargeLimits": "50-80% in 5% steps, or off",
+      "commands": "07/92 and 07/12"
+    },
+    "lighting": {
+      "keyboardBrightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "logoProfile": 1,
+      "logoNote": "The shared path sends profile 1 for this laptop and profile 0 for the other reviewed logo rows.",
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "effectReview": "2026-12-22-rz09-0582-keyboard-effects.json",
+      "selectedClass": "rzDevice25LedMatrixBlade2",
+      "vaporChamber": "Absent: no hasVCLed, and isVcLightingSupported is false."
+    },
+    "maximumFans": "Absent: no hasMaxFanSpeedModeEnabled, and the page sets supportMaxFanSpeedModeEnabled to false.",
+    "hyperBoost": "Absent: raw mode 7 exists in the shared list, but no 737 file sets isHyperBoostSystem and the mode list omits it.",
+    "fanStop": "NotEstablished: no EC image was available.",
+    "observedOnly": [
+      {
+        "feature": "IntelCpuPowerLimits",
+        "state": "PL1 1-190 W, PL2 1-200 W and a 1-128 s window. Synapse writes them through a native Intel library."
+      },
+      {
+        "feature": "Intel core voltage offset",
+        "state": "Range +/-0.195 V, through the same native library."
+      },
+      {
+        "feature": "LocalDimmingFollowsWindowsHdr",
+        "state": "While Synapse runs, bit 08 follows Windows HDR. The display page has no switch. Read the bit and leave it alone; do not offer Clear."
+      },
+      {
+        "feature": "GPU mode",
+        "state": "hasGPUmode is set; 0D/89 and 0D/8A readers exist. Switching is not reviewed."
+      },
+      {
+        "feature": "THX (rznb12)",
+        "state": "Declared. The THX integration has no reviewed contract for this laptop."
+      }
+    ],
+    "notEstablished": [
+      "Fan Stop",
+      "Keyboard Driver mode",
+      "Per-key lighting and host-drawn frames",
+      "SnapTap through the Razer driver",
+      "Function Key Primary",
+      "Firmware Gaming Mode",
+      "Startup animation",
+      "Native brightness",
+      "Panel type: no 0D/8F reading exists; the files name only panel AUO31EB"
+    ],
+    "functionRow": {
+      "profile": "Modern without Insert, as for RZ09-0529",
+      "keys": "F1-F12, arrows, Fn+B, Fn+T, Fn+P and Fn+R. There is no Fn+Delete entry and, unlike product 711, no Fn+V entry.",
+      "excerpts": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+          "claim": "SYSTEM products use the default Hypershift keys 10 and 11",
+          "utf16Start": 988416,
+          "utf16EndExclusive": 988443,
+          "utf8Start": 988472,
+          "utf8EndExclusive": 988499,
+          "text": "KEYBOARD:[1],SYSTEM:[10,11]"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+          "claim": "Startup installs the default mappings by product category",
+          "utf16Start": 486618,
+          "utf16EndExclusive": 486669,
+          "utf8Start": 486640,
+          "utf8EndExclusive": 486691,
+          "text": "Et.A.setDefaultMappings(i,lt.A.DeviceInfo.category)"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "Fn+B toggles the charge limit",
+          "utf16Start": 34492,
+          "utf16EndExclusive": 34584,
+          "utf8Start": 35402,
+          "utf8EndExclusive": 35494,
+          "text": "isHyperShift:!0,inputType:\"KeyInput\",inputID:\"KEY_B\",bladeBatteryGroup:{assignment:\"toggle\"}"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "Fn+T toggles the touchpad",
+          "utf16Start": 34609,
+          "utf16EndExclusive": 34705,
+          "utf8Start": 35519,
+          "utf8EndExclusive": 35615,
+          "text": "isHyperShift:!0,inputType:\"KeyInput\",inputID:\"KEY_T\",trackpadGroup:{trackpadAssignment:\"toggle\"}"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "Fn+P selects the next performance mode",
+          "utf16Start": 34730,
+          "utf16EndExclusive": 34854,
+          "utf8Start": 35640,
+          "utf8EndExclusive": 35764,
+          "text": "isHyperShift:!0,inputType:\"KeyInput\",inputID:\"KEY_P\",bladePerformanceGroup:{performanceModeAssignment:\"nextPerformanceMode\"}"
+        }
+      ]
+    },
+    "hostManagedGamingMode": {
+      "admitted": false,
+      "basis": "functionLighting.gamingMode is true, so Synapse uses the firmware Gaming Mode command. The host-only rule for RZ09-0313 and RZ09-0484 does not apply."
+    },
+    "presetsAdmittedOnBattery": {
+      "BatteryBalanced": "Raw 6, Automatic or fixed fans. Synapse uses it for Balanced on battery.",
+      "BatterySaver": "Raw 3, Automatic fans only. Synapse offers it on battery only."
+    },
+    "batteryFans": {
+      "admission": "Admitted: fixed fans in Balanced on battery, 3400-5200 RPM. Curves stay on external power.",
+      "findings": [
+        {
+          "source": "mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "Balanced on battery has its own fixed fan setting",
+          "offsetUtf8": 44351,
+          "text": "battery:{mode:\"balanced\",balanced:{active:\"auto\",manualFanSpeed:3e3"
+        },
+        {
+          "source": "ui/static/js/7934.25938d65.chunk.js",
+          "claim": "The fixed fan slider sends its value for battery mode",
+          "offsetUtf8": 168451,
+          "text": "isBatteryMode:x"
+        },
+        {
+          "source": "ui/static/js/7934.25938d65.chunk.js",
+          "claim": "The fan control is hidden in Battery Saver",
+          "offsetUtf8": 164341,
+          "text": "BATTERY_SAVER:return!0"
+        }
+      ]
+    },
+    "temporaryFullCharge": {
+      "admission": "Admitted as source-reviewed temporary full charge without physical validation.",
+      "contract": "GET 07/8F [0], SET 07/0F [mask]. Bit 04 changes by read-modify-write, and the other bits are kept.",
+      "notEstablished": "Whether the firmware clears bit 04 at full charge, on unplugging or across a restart.",
+      "findings": [
+        {
+          "source": "mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+          "claim": "GET 07/8F, one-byte payload",
+          "offsetUtf8": 13786,
+          "text": "[1,7,143]"
+        },
+        {
+          "source": "mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+          "claim": "SET 07/0F, one-byte payload",
+          "offsetUtf8": 13814,
+          "text": "[1,7,15]"
+        },
+        {
+          "source": "mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+          "claim": "The reply decoder reads the override from bit 04",
+          "offsetUtf8": 20215,
+          "text": "oneTimeOverride:4&t.data[0]"
+        },
+        {
+          "source": "mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+          "claim": "The public setter sends the whole mask byte",
+          "offsetUtf8": 141038,
+          "text": "setPowerModeControl(t)"
+        },
+        {
+          "source": "mw/6737.fd73d47a440529775da0.js",
+          "claim": "Read-modify-write: the setter gets the OR of all four fields",
+          "offsetUtf8": 710699,
+          "text": "setPowerModeControl(o.cpuBoost|o.localDimming|o.maxFanSpeedMode|o.oneTimeOverride)"
+        },
+        {
+          "source": "mw/6737.fd73d47a440529775da0.js",
+          "claim": "The charge limiter task sets the override only while both settings are on",
+          "offsetUtf8": 1486914,
+          "text": "hasBatteryChargingOverrideEnabled&&(r&&c?yield(0,_._w)(ze.oneTimeOverride,ze.oneTimeOverrideEnabled)"
+        },
+        {
+          "source": "mw/6737.fd73d47a440529775da0.js",
+          "claim": "The charging override task writes the same field",
+          "offsetUtf8": 1489270,
+          "text": "yield(0,_._w)(ze.oneTimeOverride,t)"
+        },
+        {
+          "source": "mw/6737.fd73d47a440529775da0.js",
+          "claim": "Synapse clears the override from the host when the battery reports full",
+          "offsetUtf8": 570108,
+          "text": "CHARGE_BATTERY_FULL&&i>=100&&K()"
+        },
+        {
+          "source": "mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "The product enables the charging override",
+          "offsetUtf8": 78606,
+          "text": "hasBatteryChargingOverrideEnabled:!0"
+        },
+        {
+          "source": "ui/static/js/7934.25938d65.chunk.js",
+          "claim": "The battery page shows the charging override",
+          "offsetUtf8": 181015,
+          "text": "supportBatteryChargingOverrideEnabled:!0"
+        }
+      ]
+    },
+    "gpuClockOffsets": {
+      "admission": "Admitted through the NVIDIA driver, as Synapse does it.",
+      "findings": [
+        {
+          "source": "mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "The product enables the NVIDIA clock page",
+          "offsetUtf8": 65200,
+          "text": "isNvidiaOverclockUISupported:!0"
+        },
+        {
+          "source": "ui/static/js/7934.25938d65.chunk.js",
+          "claim": "Core -1000 to 400 MHz and memory -1000 to 3000 MHz, in steps of 1",
+          "offsetUtf8": 172911,
+          "text": "min:-1e3,max:400,default:0,step:1,recommend:0},vram:{min:-1e3,max:3e3,default:0,step:1,recommend:0}"
+        }
+      ]
+    },
+    "pinnedFiles": [
+      {
+        "file": "mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+        "bytes": 277459,
+        "sha256": "C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99"
+      },
+      {
+        "file": "mw/6737.fd73d47a440529775da0.js",
+        "bytes": 2448469,
+        "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68"
+      },
+      {
+        "file": "mw/main.f1fb6a3ef6248bea1114.js",
+        "bytes": 186284,
+        "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C"
+      },
+      {
+        "file": "ui/static/js/7934.25938d65.chunk.js",
+        "bytes": 437472,
+        "sha256": "39443A44A291CE5C1C8D4FFDC93817BE22C67116F0A80A70032F1A15A0408B68"
+      }
+    ]
+  },
+  "differencesFrom711": [
+    "hasLocalDimming is set, and the Blade series is 12 instead of 11, so Synapse sets local dimming from Windows HDR at startup",
+    "Logo writes use profile 1. Product 711 has no persistentInHardware setting, so the same code uses profile 0 there",
+    "No vapor-chamber light, and so no Fn+V default",
+    "Product 711 names a required BIOS version (2.01) and minimum versions for Battery Saver. Product 737 names no BIOS version, and its Battery Saver minimums are 0",
+    "THX names rznb12; product 711 names no THX product ID"
+  ],
+  "comparisonTo711": {
+    "rule": "Module text compared after removing build identifiers, short minified names and optional parentheses. The comparison finds differences only. Every value above is cited from a product 737 file.",
+    "files": [
+      {
+        "product737": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+        "product711": "https://apps.razer.com/synapse/products/711/mw/6737.c63928b0e4fd1b7673b4.js",
+        "product711Sha256": "3EF16C0BEB5E8399CDEE51E9995A717E029CDF2125324735440B68A34D2D7B88",
+        "result": "Different build tool. 532 modules match after normalization; the other 12 differ in build output only"
+      },
+      {
+        "product737": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+        "product711": "https://apps.razer.com/synapse/products/711/mw/rzDevice25.c8da1ead63e6cf002d32.js",
+        "product711Sha256": "02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9",
+        "result": "Same command modules"
+      },
+      {
+        "product737": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrix.65b985f3be480a3502d4.js",
+        "product711": "https://apps.razer.com/synapse/products/711/mw/rzDevice25LedMatrix.69e3b36effe3a85ab0de.js",
+        "product711Sha256": "65C1FD97AD41460B8AFE33B08C0F8051D990CAF15DCF40D23930583DBC85664F",
+        "result": "Same module"
+      },
+      {
+        "product737": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBlade.746eebe7488d4aac04f5.js",
+        "product711": "https://apps.razer.com/synapse/products/711/mw/rzDevice25LedMatrixBlade.1ac7639291bd0bca2295.js",
+        "product711Sha256": "CFD5529379EDE7C7EE0AA9C82A2726840DBB5B0B718C45024D8B7AD7486B7B85",
+        "result": "Same module"
+      },
+      {
+        "product737": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBlade2.b4c051296e29f34f1193.js",
+        "product711": "https://apps.razer.com/synapse/products/711/mw/rzDevice25LedMatrixBlade2.d678cb5b99e6382aebe0.js",
+        "product711Sha256": "62356152B59E6D172AF8D07677534EBA0BF9DBFEBA973AFE51BEC8437D031FD8",
+        "result": "Same module"
+      },
+      {
+        "product737": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+        "product711": "https://apps.razer.com/synapse/products/711/ui/static/js/892.12b29c32.chunk.js",
+        "product711Sha256": "FE1298AD9FAAE66301E76B439311F19393E4A46E1F8C5EB42B65350DA88F9100",
+        "result": "Same performance and display pages"
+      }
+    ]
+  },
+  "firmwareReview": "No BIOS, EC or keyboard MCU image for this laptop was available. Its fan limits, Fan Stop, keyboard frames and any firmware condition on the presets are therefore unreviewed.",
+  "sourceCompleteness": "The webpack runtimes name 70 middleware and 89 interface chunks. This review holds the 15 middleware chunks used by a wired Blade and the 37 numbered interface chunks. The rest are translations, key-mapping panels, on-board memory helpers and classes for other devices. The lighting-engine manifest for product 737 was not reviewed.",
+  "physicalValidation": "Pending: preset change and restoration, fan handback, charge limit, lighting, Fn layer and lifecycle behavior.",
+  "sources": [
+    {
+      "file": "manifest.json",
+      "url": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+      "bytes": 17743,
+      "sha256": "537103C195F8F26C949E9BABFBA57D3D25E43E3DD13D7B75C01305EBC0469B84"
+    },
+    {
+      "file": "main.f1fb6a3ef6248bea1114.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "bytes": 186284,
+      "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C"
+    },
+    {
+      "file": "6737.fd73d47a440529775da0.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "bytes": 2448469,
+      "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68"
+    },
+    {
+      "file": "rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "bytes": 277459,
+      "sha256": "C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99"
+    },
+    {
+      "file": "rzDevice25LedMatrix.65b985f3be480a3502d4.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrix.65b985f3be480a3502d4.js",
+      "bytes": 6445,
+      "sha256": "D8575B29AD2E443791C5610618D59B15684A0E4DAD0EB409CC886871E0C69C4C"
+    },
+    {
+      "file": "rzDevice25LedMatrixBlade.746eebe7488d4aac04f5.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBlade.746eebe7488d4aac04f5.js",
+      "bytes": 13034,
+      "sha256": "AEDE59A1182642F12BEFAB5D43F257C0186C91E3DFCD41DAA299FE6D30E30E6F"
+    },
+    {
+      "file": "rzDevice25LedMatrixBlade2.b4c051296e29f34f1193.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBlade2.b4c051296e29f34f1193.js",
+      "bytes": 20146,
+      "sha256": "C4E4D528CF40F898F6C58526A2C1424283AC3391945C321AD02A620D09E6EDE6"
+    },
+    {
+      "file": "rzDevice25LedMatrixBladeWattage.18e04bc15c35336fcb7a.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBladeWattage.18e04bc15c35336fcb7a.js",
+      "bytes": 2917,
+      "sha256": "6DC56F9AF3539FB7320946AC051A030E67FA6714EA5BC1FB87B396E926F52E2F"
+    },
+    {
+      "file": "onLoad.6c7367e2e5bc62d8a2d1.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/onLoad.6c7367e2e5bc62d8a2d1.js",
+      "bytes": 45679,
+      "sha256": "F58C72F223A7A973A24A3B20EB3754DDA1124AD0C988EDF3766C6317B8EDEBDD"
+    },
+    {
+      "file": "rzHardwareEventsProtocol25Parser.a57099d6e4a12345cd78.js",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzHardwareEventsProtocol25Parser.a57099d6e4a12345cd78.js",
+      "bytes": 9193,
+      "sha256": "74C21ED2EB4FFFD6B52C3CDA57CEAC63C6FC8A14EE259ECC67D5D9C1B82CB72F"
+    },
+    {
+      "file": "main.1516f62d.js",
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+      "bytes": 801701,
+      "sha256": "D3AF8FF79B7BF33516201FAA211FD89A2805B540EE7AC171CF0C6A51E05885FC"
+    },
+    {
+      "file": "8677.118d931f.chunk.js",
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/8677.118d931f.chunk.js",
+      "bytes": 1563,
+      "sha256": "0D4A87EECA66C470543CF9154C2481719C9F980E4E2D37B78AC317D47D128AFB"
+    },
+    {
+      "file": "7934.25938d65.chunk.js",
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "bytes": 437472,
+      "sha256": "39443A44A291CE5C1C8D4FFDC93817BE22C67116F0A80A70032F1A15A0408B68"
+    }
+  ],
+  "deviceExcerpts": [
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Exact product 737 binding",
+      "utf16Start": 25276,
+      "utf16EndExclusive": 25335,
+      "utf8Start": 25276,
+      "utf8EndExclusive": 25335,
+      "text": "productId:737,vendorId:5426,deviceName:E,backlightStep:6.25"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Product name",
+      "utf16Start": 25227,
+      "utf16EndExclusive": 25245,
+      "utf8Start": 25227,
+      "utf8EndExclusive": 25245,
+      "text": "E=\"Razer Blade 18\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Wave direction, SYSTEM category and interface 2",
+      "utf16Start": 25509,
+      "utf16EndExclusive": 25570,
+      "utf8Start": 25509,
+      "utf8EndExclusive": 25570,
+      "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Raw mode numbers",
+      "utf16Start": 171829,
+      "utf16EndExclusive": 172005,
+      "utf8Start": 172739,
+      "utf8EndExclusive": 172915,
+      "text": "{Balanced_Mode:0,Gaming_Mode:1,Productivity_Creator_Mode:2,BatterySaver_Ultrabook_LowPowerMode:3,Custom_Mode:4,Silent_Mode:5,Normal_Mode:6,Performance_Mode:2,Hyperboost_Mode:7}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Battery Saver maps to raw 3",
+      "utf16Start": 5443,
+      "utf16EndExclusive": 5521,
+      "utf8Start": 5443,
+      "utf8EndExclusive": 5521,
+      "text": "case a.mNQ.Battery_Saver_Mode:return a.IH3.BatterySaver_Ultrabook_LowPowerMode"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Turbo maps to raw 1",
+      "utf16Start": 5628,
+      "utf16EndExclusive": 5674,
+      "utf8Start": 5628,
+      "utf8EndExclusive": 5674,
+      "text": "case a.mNQ.Turbo_Mode:return a.IH3.Gaming_Mode"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Battery Saver is offered on battery only",
+      "utf16Start": 33353,
+      "utf16EndExclusive": 33395,
+      "utf8Start": 34263,
+      "utf8EndExclusive": 34305,
+      "text": "isShowOnBattery:!0,isAvoidShowOnPlugged:!0"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Performance configuration: Custom accepts manual fans; no hasMaxFanSpeedModeEnabled or hasCpuBoostEnabled",
+      "utf16Start": 77330,
+      "utf16EndExclusive": 77585,
+      "utf8Start": 78240,
+      "utf8EndExclusive": 78495,
+      "text": "hasLocalDimming:!0,requireBOENotification:!0,hasSystemMonitoringStatistics:!0,defaultACPerformanceMode:2,customModeSupportsMoreThanAuto:!0,minFanCurveCPUTemperature:40,minFanCurveGPUTemperature:30,maxFanCurveCPUTemperature:100,maxFanCurveGPUTemperature:90"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Charge limit, temporary full charge, Intel power limits, Blade series 12",
+      "utf16Start": 77621,
+      "utf16EndExclusive": 77789,
+      "utf8Start": 78531,
+      "utf8EndExclusive": 78699,
+      "text": "power:{hasSystemPower:!0,hasBatteryOptimizer:!0,hasIntelCPUOverclocking:!0,hasBatteryChargingOverrideEnabled:!0,hasCustomColorProfile:!0},deviceSetting:{bladeSeries:12}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Runtime flags; there is no isHyperBoostSystem or hasVCLed",
+      "utf16Start": 64137,
+      "utf16EndExclusive": 64367,
+      "utf8Start": 65047,
+      "utf8EndExclusive": 65277,
+      "text": "hasColorProfiles:!0,hasCustomPerformance:!0,hasAdapterWattageLevel:!0,hasGPUmode:!0,hasSystemTrackpad:!0,nativeDisplayMode:0,skuHardwareConfiguration:{},isNvidiaOverclockUISupported:!0,isBalancedDCSupported:!0,readSystemBattery:!0"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Selected device class",
+      "utf16Start": 77861,
+      "utf16EndExclusive": 77915,
+      "utf8Start": 78771,
+      "utf8EndExclusive": 78825,
+      "text": "useFeature(\"rzDeviceType\",\"rzDevice25LedMatrixBlade2\")"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Firmware Gaming Mode and function-key branches are open",
+      "utf16Start": 83330,
+      "utf16EndExclusive": 83444,
+      "utf8Start": 84240,
+      "utf8EndExclusive": 84354,
+      "text": "useFeature(\"functionLighting\",\"config\",{gamingMode:!0,micMute:!0,functionKey:!0,speakerMute:!0,touchpadStatus:!0})"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Battery Saver has no minimum firmware version",
+      "utf16Start": 83449,
+      "utf16EndExclusive": 83527,
+      "utf8Start": 84359,
+      "utf8EndExclusive": 84437,
+      "text": "useFeature(\"onBatteryBatterySaver\",\"config\",{BiosFW:\"0\",ECFW:\"0\",VBiosFW:\"0\"})"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "THX product identifier",
+      "utf16Start": 82930,
+      "utf16EndExclusive": 82965,
+      "utf8Start": 83840,
+      "utf8EndExclusive": 83875,
+      "text": "useFeature(\"thxProductID\",\"rznb12\")"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Report 4 is the Razer key report",
+      "utf16Start": 46413,
+      "utf16EndExclusive": 46471,
+      "utf8Start": 47323,
+      "utf8EndExclusive": 47381,
+      "text": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "90-byte protocol report with the transaction ID at byte 1",
+      "utf16Start": 112321,
+      "utf16EndExclusive": 112388,
+      "utf8Start": 112321,
+      "utf8EndExclusive": 112388,
+      "text": "const o=new Uint8Array(90),i=this._getTransactionId();o[0]=0,o[1]=i"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Transaction IDs cycle through 0-30",
+      "utf16Start": 112202,
+      "utf16EndExclusive": 112298,
+      "utf8Start": 112202,
+      "utf8EndExclusive": 112298,
+      "text": "_getTransactionId(){return 31===this.transactionId&&(this.transactionId=0),this.transactionId++}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Native feature report is 91 bytes",
+      "utf16Start": 111433,
+      "utf16EndExclusive": 111453,
+      "utf8Start": 111433,
+      "utf8EndExclusive": 111453,
+      "text": "this.reportLength=91"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Fan speed 0D/81 and 0D/01",
+      "utf16Start": 275898,
+      "utf16EndExclusive": 275953,
+      "utf8Start": 275898,
+      "utf8EndExclusive": 275953,
+      "text": "r=new Uint8Array([3,13,129]),a=new Uint8Array([3,13,1])"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Performance and fan mode 0D/82 and 0D/02",
+      "utf16Start": 276006,
+      "utf16EndExclusive": 276061,
+      "utf8Start": 276006,
+      "utf8EndExclusive": 276061,
+      "text": "c=new Uint8Array([4,13,130]),u=new Uint8Array([4,13,2])"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Fan information 0D/83",
+      "utf16Start": 276112,
+      "utf16EndExclusive": 276201,
+      "utf8Start": 276112,
+      "utf8EndExclusive": 276201,
+      "text": "v=new Uint8Array([12,13,131]),h=(new Uint8Array([12,13,3]),\"Get Thermal Fan Information\")"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Custom CPU level 0D/87 and 0D/07",
+      "utf16Start": 276464,
+      "utf16EndExclusive": 276552,
+      "utf8Start": 276464,
+      "utf8EndExclusive": 276552,
+      "text": "N=new Uint8Array([3,13,135]),C=new Uint8Array([3,13,7]),w=\"Get Thermal Advance Fan Mode\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Custom GPU level uses the same 0D/87 and 0D/07 pair",
+      "utf16Start": 276586,
+      "utf16EndExclusive": 276682,
+      "utf8Start": 276586,
+      "utf8EndExclusive": 276682,
+      "text": "E=new Uint8Array([3,13,135]),D=new Uint8Array([3,13,7]),_=\"Get Thermal Advance Fan Mode Wattage\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "0D/02 arguments: profile, zone, raw mode, manual flag",
+      "utf16Start": 3730,
+      "utf16EndExclusive": 3798,
+      "utf8Start": 3730,
+      "utf8EndExclusive": 3798,
+      "text": "s[0]=n,s[1]=e,s[2]=r,s[3]=c;const u=yield t.sendCommand(i.ZK,i.F8,s)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "0D/83 reply fields",
+      "utf16Start": 4338,
+      "utf16EndExclusive": 4410,
+      "utf8Start": 4338,
+      "utf8EndExclusive": 4410,
+      "text": "A:t.data[5],B:t.data[6],C:t.data[7],D:t.data[8],E:t.data[9],F:t.data[10]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Synapse replaces the static ranges with the 0D/83 reply",
+      "utf16Start": 472143,
+      "utf16EndExclusive": 472254,
+      "utf8Start": 472165,
+      "utf8EndExclusive": 472276,
+      "text": "o.minFanSpeedValue=100*i.jsonData.B,o.defaultFanSpeedValue=100*i.jsonData.D,o.maxFanSpeedValue=100*i.jsonData.F"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Balanced on battery uses the separate raw mode",
+      "utf16Start": 1389848,
+      "utf16EndExclusive": 1389952,
+      "utf8Start": 1389908,
+      "utf8EndExclusive": 1390012,
+      "text": "if(c&&M.A.getFeatureParam(\"isBalancedDCSupported\",\"yes\")&&r===_.KB?yield s.setThermalFanMode(o,n,_.jM,a)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Raw 6 on battery and raw 0 on AC for Balanced",
+      "utf16Start": 694220,
+      "utf16EndExclusive": 694231,
+      "utf8Start": 694274,
+      "utf8EndExclusive": 694285,
+      "text": "q=6,X=0,Z=1"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Custom keeps the chosen fan mode only when customModeSupportsMoreThanAuto is set",
+      "utf16Start": 1390379,
+      "utf16EndExclusive": 1390447,
+      "utf8Start": 1390439,
+      "utf8EndExclusive": 1390507,
+      "text": "const o=(null==Ke?void 0:Ke.customModeSupportsMoreThanAuto)?e:\"auto\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Custom levels are written on AC with adequate power",
+      "utf16Start": 1391713,
+      "utf16EndExclusive": 1391825,
+      "utf8Start": 1391773,
+      "utf8EndExclusive": 1391885,
+      "text": "yield s.setAdvFanMode(e,y.U08.CPU_Fan,t),yield s.setAdvFanModeWattage(e,y.U08.GPU_Fan,n.performanceSettings.gpu)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Performance page flags",
+      "utf16Start": 171571,
+      "utf16EndExclusive": 171783,
+      "utf8Start": 175073,
+      "utf8EndExclusive": 175285,
+      "text": "supportedPerformanceModes:u,isCPUBoost:!0,supportsShortcut:!0,supportCpuOverclocking:!0,supportFixedFanSpeed:!1,isMaxCpuSupported:!0,isMaxGpuSupported:!0,supportGpuOverclocking:!0,supportMaxFanSpeedModeEnabled:!1"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "The Max flags select the four-entry level lists",
+      "utf16Start": 94856,
+      "utf16EndExclusive": 94924,
+      "utf8Start": 96537,
+      "utf8EndExclusive": 96605,
+      "text": "ue=(0,S.useMemo)(()=>j?ps:T?ds:ms,[T]),he=(0,S.useMemo)(()=>P?hs:us)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "CPU levels 0-3",
+      "utf16Start": 91121,
+      "utf16EndExclusive": 91253,
+      "utf8Start": 92802,
+      "utf8EndExclusive": 92934,
+      "text": "ps=[{key:\"low\",name:y.luF,value:0},{key:\"medium\",name:y.wbE,value:1},{key:\"high\",name:y.jT4,value:2},{key:\"max\",name:y.ZuR,value:3}]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "GPU levels 0-3",
+      "utf16Start": 91358,
+      "utf16EndExclusive": 91492,
+      "utf8Start": 93039,
+      "utf8EndExclusive": 93173,
+      "text": "hs=[{key:\"low\",name:y.luF,value:0},{key:\"medium\",name:y.wbE,value:1},{key:\"linear\",name:y.jT4,value:2},{key:\"max\",name:y.ZuR,value:3}]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Manual fans are disabled in Battery Saver",
+      "utf16Start": 160830,
+      "utf16EndExclusive": 160863,
+      "utf8Start": 164330,
+      "utf8EndExclusive": 164363,
+      "text": "case Js.Fo.BATTERY_SAVER:return!0"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Charge limiter value: enabled bit 7 and percentage",
+      "utf16Start": 22230,
+      "utf16EndExclusive": 22282,
+      "utf8Start": 22230,
+      "utf8EndExclusive": 22282,
+      "text": "o[0]=n<<7|e;const r=yield t.sendCommand(i.lJ,i.FD,o)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Charge limiter commands 07/92 and 07/12",
+      "utf16Start": 14059,
+      "utf16EndExclusive": 14190,
+      "utf8Start": 14059,
+      "utf8EndExclusive": 14190,
+      "text": "new Uint8Array([1,7,146])),B=new Uint8Array([1,7,18]),H=\"Get Battery Charge Limiter Control\",K=\"Set Battery Charge Limiter Control\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Adapter reading 07/8C",
+      "utf16Start": 13546,
+      "utf16EndExclusive": 13603,
+      "utf8Start": 13546,
+      "utf8EndExclusive": 13603,
+      "text": "_=new Uint8Array([2,7,140]),R=\"Get Adapter Wattage Level\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Charge limit slider: 50-80% in 5% steps",
+      "utf16Start": 176473,
+      "utf16EndExclusive": 176493,
+      "utf8Start": 179975,
+      "utf8EndExclusive": 179995,
+      "text": "min:50,max:80,step:5"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Power Mode Control bits",
+      "utf16Start": 20166,
+      "utf16EndExclusive": 20267,
+      "utf8Start": 20166,
+      "utf8EndExclusive": 20267,
+      "text": "cpuBoost:1&t.data[0],maxFanSpeedMode:2&t.data[0],oneTimeOverride:4&t.data[0],localDimming:8&t.data[0]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Power Mode Control commands 07/8F and 07/0F",
+      "utf16Start": 13769,
+      "utf16EndExclusive": 13823,
+      "utf8Start": 13769,
+      "utf8EndExclusive": 13823,
+      "text": "j=new Uint8Array([1,7,143]),$=new Uint8Array([1,7,15])"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Temporary full charge sets bit 04 only with the limiter on and clears it otherwise",
+      "utf16Start": 1486890,
+      "utf16EndExclusive": 1487000,
+      "utf8Start": 1486950,
+      "utf8EndExclusive": 1487060,
+      "text": "r&&c?yield(0,_._w)(ze.oneTimeOverride,ze.oneTimeOverrideEnabled):yield(0,_._w)(ze.oneTimeOverride,ze.disabled)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Local dimming writes bit 08 on series 10-12",
+      "utf16Start": 1384617,
+      "utf16EndExclusive": 1384737,
+      "utf8Start": 1384677,
+      "utf8EndExclusive": 1384797,
+      "text": "[U.IwP.SERIES_10,U.IwP.SERIES_11,U.IwP.SERIES_12].includes(null==He?void 0:He.bladeSeries)?yield(0,_._w)(ze.localDimming"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "At startup series 12 sets local dimming to the Windows HDR state",
+      "utf16Start": 463794,
+      "utf16EndExclusive": 463930,
+      "utf8Start": 463816,
+      "utf8EndExclusive": 463952,
+      "text": "if(dt.A.isHDRModeEnable=e,(0,ot.aX)({type:c.uwr,payload:e}),![P.IwP.SERIES_10,P.IwP.SERIES_11].includes(null==no?void 0:no.bladeSeries))"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "The display page offers no local dimming switch",
+      "utf16Start": 201451,
+      "utf16EndExclusive": 201473,
+      "utf8Start": 204955,
+      "utf8EndExclusive": 204977,
+      "text": "supportLocalDimming:!1"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Two native display modes",
+      "utf16Start": 201490,
+      "utf16EndExclusive": 201601,
+      "utf8Start": 204994,
+      "utf8EndExclusive": 205105,
+      "text": "nativeDisplayModeFromDevice:[{id:0,rate:240,resolution:\"3840 X 2400\"},{id:1,rate:440,resolution:\"1920 X 1200\"}]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "NVIDIA clock offset ranges",
+      "utf16Start": 169400,
+      "utf16EndExclusive": 169509,
+      "utf8Start": 172902,
+      "utf8EndExclusive": 173011,
+      "text": "Zi={gpu:{min:-1e3,max:400,default:0,step:1,recommend:0},vram:{min:-1e3,max:3e3,default:0,step:1,recommend:0}}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Intel PL2 range",
+      "utf16Start": 120941,
+      "utf16EndExclusive": 120964,
+      "utf8Start": 122622,
+      "utf8EndExclusive": 122645,
+      "text": "min:1,max:200,step:.125"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Intel PL1 range",
+      "utf16Start": 121378,
+      "utf16EndExclusive": 121401,
+      "utf8Start": 123059,
+      "utf8EndExclusive": 123082,
+      "text": "min:1,max:190,step:.125"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "claim": "Intel time window range",
+      "utf16Start": 121770,
+      "utf16EndExclusive": 121790,
+      "utf8Start": 123451,
+      "utf8EndExclusive": 123471,
+      "text": "min:1,max:128,step:1"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/main.1516f62d.js",
+      "claim": "No vapor-chamber lighting; core voltage offset range",
+      "utf16Start": 464662,
+      "utf16EndExclusive": 464724,
+      "utf8Start": 464669,
+      "utf8EndExclusive": 464731,
+      "text": "isVcLightingSupported:!1,cpuVoltageOffset:{max:.195,min:-.195}"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Logo LED 4 and keyboard LED 5",
+      "utf16Start": 49102,
+      "utf16EndExclusive": 49128,
+      "utf8Start": 49102,
+      "utf8EndExclusive": 49128,
+      "text": "Logo_LED:4,Backlight_LED:5"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "03/03 brightness scaling",
+      "utf16Start": 27329,
+      "utf16EndExclusive": 27384,
+      "utf8Start": 27329,
+      "utf8EndExclusive": 27384,
+      "text": "a[0]=n,a[1]=e,r>=100&&(r=100),a[2]=Math.ceil(r/100*255)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Brightness commands 03/83 and 03/03",
+      "utf16Start": 43338,
+      "utf16EndExclusive": 43437,
+      "utf8Start": 43338,
+      "utf8EndExclusive": 43437,
+      "text": "f=new Uint8Array([3,3,131]),S=new Uint8Array([3,3,3]),A=\"Get LED Brightness\",I=\"Set LED Brightness\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "LED state commands 03/80 and 03/00",
+      "utf16Start": 43070,
+      "utf16EndExclusive": 43141,
+      "utf8Start": 43070,
+      "utf8EndExclusive": 43141,
+      "text": "o=new Uint8Array([3,3,128]),i=new Uint8Array([3,3,0]),r=\"Get LED State\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "claim": "Logo effect commands 03/82 and 03/02",
+      "utf16Start": 43246,
+      "utf16EndExclusive": 43318,
+      "utf8Start": 43246,
+      "utf8EndExclusive": 43318,
+      "text": "l=new Uint8Array([3,3,130]),m=new Uint8Array([3,3,2]),v=\"Get LED Effect\""
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Keyboard brightness uses profile 1",
+      "utf16Start": 1375721,
+      "utf16EndExclusive": 1375783,
+      "utf8Start": 1375781,
+      "utf8EndExclusive": 1375843,
+      "text": "yield l.setBrightness({profileId:1,regionId:y.h_p.BacklightLED"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Logo effect, then logo state",
+      "utf16Start": 1378569,
+      "utf16EndExclusive": 1378631,
+      "utf8Start": 1378629,
+      "utf8EndExclusive": 1378691,
+      "text": "yield o.setLedEffect(e,t,2===n?2:0),yield o.setLedState(e,t,i)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "claim": "Settings Synapse stores in the laptop, including the logo",
+      "utf16Start": 83020,
+      "utf16EndExclusive": 83152,
+      "utf8Start": 83930,
+      "utf8EndExclusive": 84062,
+      "text": "useFeature(\"persistentInHardware\",\"config\",{performanceMode:!0,fanSpeed:!0,oc:!0,logoLighting:!0,functionKeyState:!0,brightness:!0})"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "The logo uses profile 1 when logoLighting is set",
+      "utf16Start": 1378543,
+      "utf16EndExclusive": 1378589,
+      "utf8Start": 1378603,
+      "utf8EndExclusive": 1378649,
+      "text": "use profileId 0x01\"),e=1),yield o.setLedEffect"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Thermal commands use profile 1",
+      "utf16Start": 1546920,
+      "utf16EndExclusive": 1546959,
+      "utf8Start": 1546980,
+      "utf8EndExclusive": 1547019,
+      "text": "getPerformanceFanModeProfile(e,t,i,r=1)"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "claim": "Gaming Mode state choice in the firmware branch",
+      "utf16Start": 1466932,
+      "utf16EndExclusive": 1466976,
+      "utf8Start": 1466992,
+      "utf8EndExclusive": 1467036,
+      "text": "1!==e.originalState||void 0!==e.enableInGame"
+    }
+  ]
+}

@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-22",
+  "model": {
+    "modelNumber": "RZ09-0310",
+    "sku": "RZ09-03102",
+    "productName": "Blade Stealth 13 (Early 2020) - RZ09-0310",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "0252"
+    },
+    "vendorProductId": 594
+  },
+  "sourceHandling": "Static vendor sources were read as inert data. No vendor code, driver or installer was executed. Hashes are of the original served bytes.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/main.cd8f226c513dc421bee3.js",
+      "sha256": "3a5c00c3e8738b8e2cd39117c2d8a1694480b50a07cb5f73202f27ffd65235b0",
+      "finding": "The effect list has Audio Meter, Breathing, Spectrum and Static. LOGO_EFFECTS is empty. The device config declares category SYSTEM and claimInterface 2."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js",
+      "sha256": "f20ada167808ca4192d27afe2e5c786d537f92bde98059ae81730ff5f34e79e3",
+      "finding": "The 03/0A encoder: Off [0]; Static [6,R,G,B]; Breathing random [3,3], single [3,1,R,G,B], dual [3,2,R1,G1,B1,R2,G2,B2]; Spectrum [4]. The shared encoder also has Wave [1,direction], which this product does not list."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25LedMatrix.4ed4a5ee5c3c63c070d3.js",
+      "sha256": "6f981fb7bceb261d8f158f656c091427305128fea1d9a9a811b992c3d9dd3bb0",
+      "finding": "Effect selection and argument lengths for the matrix setter."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25LedMatrixBlade.22418a92b61ee5e5cbe9.js",
+      "sha256": "3eec2b4725baa9ba996de2d0c9616b28f6b29110a70e38a4e13c4cc8ac74a555",
+      "finding": "Brightness setter on the backlight LED and no matrix effect getter."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_594_0.json",
+      "sha256": "447d7dc4232314953f68b64444eae792b1ab9442192db9ed9984bb71ac50d1b8",
+      "finding": "Lighting-engine selection rzDevice25LedMatrix on interface 2; one LED zone (matrix 1x1, device grid 1x16); firmware effect 3 (Spectrum) when the engine exits."
+    }
+  ],
+  "productExcerpts": [
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/main.cd8f226c513dc421bee3.js",
+      "claim": "QUICK_EFFECTS: Audio Meter, Breathing, Spectrum and Static; no Wave or other entry",
+      "utf16Start": 144714,
+      "utf16EndExclusive": 144871,
+      "utf8Start": 144714,
+      "utf8EndExclusive": 144871,
+      "text": "f=[{name:n.ncy,id:r.AoV.Audio_Meter_Effect},{name:n.xkP,id:r.AoV.Breathing_Effect},{name:n.k9y,id:r.AoV.Spectrum_Effect},{name:n.DU0,id:r.AoV.Static_Effect}]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/main.cd8f226c513dc421bee3.js",
+      "claim": "Wave direction constant, SYSTEM category and interface 2",
+      "utf16Start": 142787,
+      "utf16EndExclusive": 142848,
+      "utf8Start": 142787,
+      "utf8EndExclusive": 142848,
+      "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js",
+      "claim": "Effect setter 03/0A and frame setter 03/0B",
+      "utf16Start": 37061,
+      "utf16EndExclusive": 37144,
+      "utf8Start": 37061,
+      "utf8EndExclusive": 37144,
+      "text": "new Uint8Array([80,3,10]),F=\"Set LED Matrix RGB Effect\",G=new Uint8Array([70,3,11])"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js",
+      "claim": "Effect values",
+      "utf16Start": 39295,
+      "utf16EndExclusive": 39373,
+      "utf8Start": 39295,
+      "utf8EndExclusive": 39373,
+      "text": "{Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js",
+      "claim": "Breathing arguments by color count",
+      "utf16Start": 26252,
+      "utf16EndExclusive": 26453,
+      "utf8Start": 26252,
+      "utf8EndExclusive": 26453,
+      "text": "case r.UE.Breathing:switch(m[1]=e,e){case 1:s=5,u.length>=3&&(m[2]=u[0],m[3]=u[1],m[4]=u[2]);break;case 2:s=8,u.length>=6&&(m[2]=u[0],m[3]=u[1],m[4]=u[2],m[5]=u[3],m[6]=u[4],m[7]=u[5]);break;case 3:s=2"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js",
+      "claim": "Static arguments",
+      "utf16Start": 26496,
+      "utf16EndExclusive": 26561,
+      "utf8Start": 26496,
+      "utf8EndExclusive": 26561,
+      "text": "case r.UE.Static:s=4,u.length>=3&&(m[1]=u[0],m[2]=u[1],m[3]=u[2])"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_594_0.json",
+      "claim": "Lighting-engine device selection",
+      "utf16Start": 786,
+      "utf16EndExclusive": 1012,
+      "utf8Start": 802,
+      "utf8EndExclusive": 1028,
+      "text": "\"rzDeviceConfig\": {\n    \"claimInterface\": 2,\n    \"maxRetryIn\": 30,\n    \"maxRetryOut\": 20,\n    \"rzDeviceName\": \"rzDevice25LedMatrix\",\n    \"sleepTimeBetweenIn\": 5,\n    \"sleepTimeBetweenOut\": 5,\n    \"sleepTimeBetweenOutIn\": 5\n  }"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_594_0.json",
+      "claim": "Firmware effect when the lighting engine exits",
+      "utf16Start": 1016,
+      "utf16EndExclusive": 1056,
+      "utf8Start": 1032,
+      "utf8EndExclusive": 1072,
+      "text": "\"quickEffectOnExit\": {\n    \"effectId\": 3"
+    }
+  ],
+  "firmwareSources": "No keyboard MCU image was reviewed for this laptop.",
+  "established": {
+    "effects": [
+      "Off",
+      "Static",
+      "Breathing",
+      "Spectrum"
+    ],
+    "breathingColorModes": [
+      "Random",
+      "Single",
+      "Dual"
+    ],
+    "command": "03/0A on interface 2; no effect getter in these sources.",
+    "state": "The effect is OpenBlade intent, never a confirmed readback. Brightness keeps its own 03/83 readback."
+  },
+  "openBladeFit": "Admitted: Off, Static, Breathing and Spectrum, without Wave. The row sets Wave: false, so OpenBlade neither offers nor sends it.",
+  "notEstablished": [
+    {
+      "feature": "Wave",
+      "reason": "Not in this product's effect list, and the keyboard is one zone."
+    },
+    {
+      "feature": "Host-drawn effects and frames (03/0B)",
+      "reason": "There is no effect getter, so no baseline to restore after frames end."
+    },
+    {
+      "feature": "Logo",
+      "reason": "LOGO_EFFECTS is empty."
+    },
+    {
+      "feature": "Reactive and Starlight",
+      "reason": "Not in this product's effect list."
+    }
+  ]
+}
