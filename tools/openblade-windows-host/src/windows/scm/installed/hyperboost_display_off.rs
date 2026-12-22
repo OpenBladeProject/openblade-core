@@ -30,7 +30,7 @@ use super::*;
 
 /// Whether `scope` may exit the HyperBoost the generation `entered` entered,
 /// from the generation `current`. A display-off exits only its own process's
-/// entry. An earlier process that could still hand its ownership to this one
+/// entry. An earlier generation that could still hand its ownership to this one
 /// ended in a completed drain, so HyperBoost on under its entry is one its
 /// Stop left on, which managed never adopts at an ordinary start, or one
 /// entered outside OpenBlade while the Service was down. Nothing durable

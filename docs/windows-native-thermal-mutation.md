@@ -796,7 +796,8 @@ Native differs from managed here in these ways:
   Service was down from the one it entered. Where the earlier process had
   seen HyperBoost off and could not settle the journal before it stopped, a
   HyperBoost active at the restart's first reading reads as owned and is
-  exited at the next boundary. The journal stays unsettled only where no
+  exited at the next boundary, by a Service that may write: one of a later
+  generation (below). The journal stays unsettled only where no
   write was admitted: an unsettled row, an owned fan change the Stop's
   handback could not close, no cleanup admission (a competing controller,
   unknown Windows power, a lease that never activated), a journal segment
@@ -970,7 +971,7 @@ Native differs from managed here in these ways:
     owned for the next display-off, battery boundary, suspend or Stop. A
     possible submission fences the store without replay.
   - Only HyperBoost this process entered is exited: the entry row's `owner`
-    must be this generation's. An earlier process that could hand its
+    must be this generation's. An earlier generation that could hand its
     ownership on ended in a completed drain, so HyperBoost still on under its
     entry was left by a refused Stop exit or entered outside OpenBlade while
     the Service was down, and nothing durable tells those apart. Managed's
@@ -994,7 +995,7 @@ Native differs from managed here in these ways:
   inherited fan ownership. A native session left active, by a refused Stop
   exit or a crash, is HyperBoost active without a managed ownership journal, which
   managed treats as an external change; a native restart after a refused Stop
-  reads its ownership again from the journal.
+  reads its ownership again from the journal, but cannot act on it (below).
 - Native has no unexpected-exit recovery for HyperBoost. Managed's next start
   exits a session it still owns (`ReconcileUnexpectedExitAsync`), after a
   crash and also after a Stop whose cleanup was refused, since both keep its
@@ -1008,11 +1009,15 @@ Native differs from managed here in these ways:
     is a wider change of custody than this exit. HyperBoost therefore stays on
     after a crash, an unplug included, until Setup hands the generation back to
     managed or the user turns it off elsewhere.
-  - After a refused Stop the next process does own the lane, but the journal
-    reads the same as when HyperBoost was turned off and entered outside
-    OpenBlade while the Service was down. Ending it at the first reading could
-    end that one, so the start exits nothing; the next battery boundary,
-    suspend, Stop or explicit exit does.
+  - After a refused Stop, a restart of the same installation keeps the epoch
+    it already consumed and reads through a recovery-only lease too. It writes
+    nothing at a battery boundary, suspend, display-off or Stop, and refuses
+    an explicit exit. HyperBoost stays on, as after a crash.
+  - Only a later generation that Setup activates over the retired one has a
+    writer. Its journal reads the same as when HyperBoost was turned off and
+    entered outside OpenBlade while the Service was down. Ending it at the
+    first reading could end that one, so the start exits nothing. The next
+    battery boundary, suspend, Stop or explicit exit does.
 - Without the lifecycle triggers, the native composition has no HyperBoost
   probes, so every request replies `HyperBoost control is unavailable right
   now.` before any read or write, and nothing natively enters HyperBoost

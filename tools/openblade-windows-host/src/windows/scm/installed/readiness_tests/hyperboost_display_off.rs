@@ -529,26 +529,28 @@ async fn firmware_already_out_settles_read_only_at_a_display_off() {
     rig.stop().await;
 }
 
-/// The next Service process over `files`: a generation of its own, whose
-/// journal rows carry another owner than the entry's.
-async fn next_process(files: MemoryFiles, selector: u8) -> Rig {
+/// The Service of a later generation that Setup activated over `files`, whose
+/// journal rows carry another owner than the entry's. The model's custody
+/// always writes; a restart of the same installation keeps its consumed epoch
+/// and gets a recovery-only custody, which writes nothing (`ReadLease`).
+async fn next_generation(files: MemoryFiles, selector: u8) -> Rig {
     let rig = restarted_at(files, selector).await;
     rig.custody.generation.store(8, Ordering::Release);
     rig
 }
 
-/// An entry of an earlier process is not this one's to exit at a
+/// An entry of an earlier generation is not this one's to exit at a
 /// display-off, though its battery, suspend and Stop exits still end it.
-/// That process ended in a completed drain whose exit was refused, or
+/// That generation ended in a completed drain whose exit was refused, or
 /// HyperBoost was entered outside OpenBlade since; nothing durable tells
 /// them apart, and managed adopts neither at an ordinary start. An entry
 /// this process makes itself is exited.
 #[tokio::test]
-async fn an_earlier_processs_entry_is_left_on_at_a_display_off() {
+async fn an_earlier_generations_entry_is_left_on_at_a_display_off() {
     let entered = owned().await;
     let files = entered.files.clone();
     entered.stop_in_hyperboost().await;
-    let rig = next_process(files, SELECTOR_HYPERBOOST).await;
+    let rig = next_generation(files, SELECTOR_HYPERBOOST).await;
     watched(&rig).await;
     let (rows, before) = (journal(&rig).len(), writes(&rig));
     display(&rig, 0);
@@ -559,9 +561,9 @@ async fn an_earlier_processs_entry_is_left_on_at_a_display_off() {
     assert!(!owns(&rig));
 }
 
-/// Each point a process can end at inside the exit, as the next process
-/// finds it in the journal: before its first row the entry is still an
-/// earlier process's; any unsettled row, the Prepared one with no setter
+/// Each point a process can end at inside the exit, as a process that may
+/// write finds it in the journal: before its first row the entry is still an
+/// earlier generation's; any unsettled row, the Prepared one with no setter
 /// behind it included, fences the store; and the Confirmed row ended the
 /// ownership. None of them sends a thermal setter at the next process's start, ticks or
 /// display-off, whether firmware still shows HyperBoost or not.
@@ -583,7 +585,7 @@ async fn no_point_the_exit_can_end_at_replays_a_setter() {
                 "thermal-mutation.journal".into(),
                 lines[..entry + written].concat(),
             );
-            let next = next_process(files, selector).await;
+            let next = next_generation(files, selector).await;
             watched(&next).await;
             let confirmed = written == EXIT_ROWS.len();
             assert_eq!(
