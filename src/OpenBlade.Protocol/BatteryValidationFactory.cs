@@ -1055,128 +1055,7 @@ public static class BatteryValidationFactory
             powerSourceOnly: true);
     }
 
-    internal static IPerformanceFanDiscriminatorQueryRunner
-        CreateWindowsRz090581Bios400HyperBoostObservationQuery()
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
-        ValidationActorFactory actorFactory = CreateActorFactory(
-            registry,
-            new RuntimeWindowsPlatformEvidenceSource(registry),
-            new RunningProcessSource(),
-            new WindowsServiceSource(),
-            native,
-            new OverlappedFeatureOperation(native),
-            TimeProvider.System,
-            DefaultExchangeTimeout,
-            ControllerExclusivityPolicy.Advisory);
-        return new PerformanceFanDiscriminatorQueryRunner(
-            static () => new ValidationRunContext(),
-            actorFactory,
-            TimeProvider.System,
-            DefaultExchangeTimeout,
-            DefaultCleanupDrainTimeout,
-            hyperBoostObservationOnly: true);
-    }
-
-
-    internal static SilentLowFanValidationRunner CreateWindowsSilentLowFanValidation(
-        Func<bool, CancellationToken, Task<string?>> admission,
-        Func<bool, bool> submissionAllowed,
-        Action<SilentLowFanProgress> journal)
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
-        var processes = new RunningProcessSource();
-        var services = new WindowsServiceSource();
-        var guard = new DirectFanValidationAccessGuard(
-            new WindowsHardwareAccessGuard(processes, services), processes, services);
-        var identity = new WindowsHostIdentitySource(
-            registry, new RuntimeWindowsPlatformEvidenceSource(registry));
-        var opener = new WindowsRazerHidSessionOpener(
-            identity, guard, native, ControllerExclusivityPolicy.Strict);
-        var actors = new ValidationActorFactory(opener, new OverlappedFeatureOperation(native),
-            guard, TimeProvider.System, DefaultExchangeTimeout, ControllerExclusivityPolicy.Strict,
-            BatteryFeatureReportSettleDelay);
-        DeviceCommandCatalog catalog = CapturedFixtureFile.LoadCatalog(
-            ProductionFixtureSource.Read()
-                ?? throw new UnvalidatedCommandException("The admitted thermal fixture is unavailable."),
-            TrustedFixtureHashRegistry.Production);
-        return new SilentLowFanValidationRunner(actors, catalog,
-            async (restoring, token) => !guard.Check().Safe
-                ? "ControllerOrValidationOwnerUnavailable"
-                : await admission(restoring, token).ConfigureAwait(false),
-            restoring => guard.Check().Safe && submissionAllowed(restoring), journal, TimeProvider.System, DefaultExchangeTimeout, DefaultCleanupDrainTimeout);
-    }
-
-
-    internal static BatterySaverLowFanValidationRunner CreateWindowsBatterySaverLowFanValidation(
-        Func<bool, CancellationToken, Task<string?>> admission,
-        Action<LowFanValidationProgress> journal,
-        Func<bool, bool> submissionAllowed,
-        bool confirmSpinningAt2000 = false,
-        bool useLowestNonzeroTarget = false)
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
-        var processes = new RunningProcessSource();
-        var services = new WindowsServiceSource();
-        var guard = new DirectFanValidationAccessGuard(
-            new WindowsHardwareAccessGuard(processes, services), processes, services);
-        var identity = new WindowsHostIdentitySource(
-            registry, new RuntimeWindowsPlatformEvidenceSource(registry));
-        var opener = new WindowsRazerHidSessionOpener(
-            identity, guard, native, ControllerExclusivityPolicy.Strict);
-        var actors = new ValidationActorFactory(opener, new OverlappedFeatureOperation(native),
-            guard, TimeProvider.System, DefaultExchangeTimeout, ControllerExclusivityPolicy.Strict,
-            BatteryFeatureReportSettleDelay);
-        DeviceCommandCatalog catalog = CapturedFixtureFile.LoadCatalog(
-            ProductionFixtureSource.Read()
-                ?? throw new UnvalidatedCommandException("The admitted thermal fixture is unavailable."),
-            TrustedFixtureHashRegistry.Production);
-        return new BatterySaverLowFanValidationRunner(actors, catalog,
-            async (restoring, token) => !guard.Check().Safe
-                ? "ControllerOrValidationOwnerUnavailable"
-                : await admission(restoring, token).ConfigureAwait(false),
-            journal, TimeProvider.System, DefaultExchangeTimeout, DefaultCleanupDrainTimeout,
-            submissionAllowed: restoring => guard.Check().Safe && submissionAllowed(restoring),
-            confirmSpinningAt2000: confirmSpinningAt2000,
-            useLowestNonzeroTarget: useLowestNonzeroTarget);
-    }
-
-    internal static DirectThermalTransitionValidationRunner CreateWindowsDirectThermalTransitionValidation()
-    {
-        var (actors, safety, native) = CreateDirectTransitionActors();
-        DeviceCommandCatalog catalog = CapturedFixtureFile.LoadCatalog(
-            ProductionFixtureSource.Read() ?? throw new UnvalidatedCommandException("The admitted thermal fixture is unavailable."),
-            TrustedFixtureHashRegistry.Production);
-        DeviceCommandCatalog hyperBoost = CapturedFixtureFile.LoadCatalog(
-            HyperBoostFixtureSource.Read() ?? throw new UnvalidatedCommandException("The admitted HyperBoost fixture is unavailable."),
-            TrustedFixtureHashRegistry.HyperBoostProduction,
-            new DeviceIdentity(TargetBladeDevice.Model, TargetBladeDevice.VendorId, TargetBladeDevice.ProductId, "4.00"));
-        return new DirectThermalTransitionValidationRunner(actors, safety, catalog, hyperBoost,
-            TimeProvider.System, DefaultExchangeTimeout, DefaultCleanupDrainTimeout,
-            new DirectHyperBoostTransitionSafetyGate(safety,
-                new PadAbsentHyperBoostSafetyGate(new WindowsCoolingPadPhysicalPresenceSource(native), DefaultExchangeTimeout)));
-    }
-
-    internal static DirectBatteryTransitionValidationRunner CreateWindowsDirectBatteryTransitionValidation()
-    {
-        var (actors, safety, _) = CreateDirectTransitionActors();
-        return new DirectBatteryTransitionValidationRunner(static () => new ValidationRunContext(),
-            actors, safety, TimeProvider.System, DefaultCleanupDrainTimeout);
-    }
-
     internal static IPerformanceFanDiscriminatorQueryRunner CreateWindowsDirectThermalStateQuery()
-    {
-        var (actors, _, _) = CreateDirectTransitionActors();
-        return new PerformanceFanDiscriminatorQueryRunner(static () => new ValidationRunContext(),
-            actors, TimeProvider.System, DefaultExchangeTimeout, DefaultCleanupDrainTimeout,
-            powerSourceOnly: true);
-    }
-
-    private static (ValidationActorFactory Actors, IPerformanceFanValidationSafetyGate Safety, WindowsHidNative Native)
-        CreateDirectTransitionActors()
     {
         var native = new WindowsHidNative();
         var registry = new WindowsRegistryValueSource();
@@ -1190,159 +1069,38 @@ public static class BatteryValidationFactory
         var actors = new ValidationActorFactory(opener, new OverlappedFeatureOperation(native),
             guard, TimeProvider.System, DefaultExchangeTimeout, ControllerExclusivityPolicy.Strict,
             BatteryFeatureReportSettleDelay);
-        return (actors, new DirectFanValidationSafetyGate(guard, DefaultExchangeTimeout), native);
+        return new PerformanceFanDiscriminatorQueryRunner(static () => new ValidationRunContext(),
+            actors, TimeProvider.System, DefaultExchangeTimeout, DefaultCleanupDrainTimeout,
+            powerSourceOnly: true);
     }
 
-    // Pad-less HyperBoost is a separate admitted path. Never substitute unknown pad
-    // presence or ordinary fan admission for its eligibility check.
-    private sealed class DirectHyperBoostTransitionSafetyGate(
-        IPerformanceFanValidationSafetyGate ownerAndPower,
-        IPerformanceFanValidationSafetyGate padEligibility) : IPerformanceFanValidationSafetyGate
+    internal static Rz090528StockBaselineQueries.Source CreateWindowsRz090528StockBaselineQueries(
+        Func<bool> isolated)
     {
-        public async Task<PerformanceFanValidationSafetyGateResult> ValidateAsync(
-            ValidationRunContext context, IRazerCommandSession session, CancellationToken cancellationToken)
-        {
-            PerformanceFanValidationSafetyGateResult owner = await ownerAndPower.ValidateAsync(
-                context, session, cancellationToken).ConfigureAwait(false);
-            return owner.Success ? await padEligibility.ValidateAsync(context, session, cancellationToken)
-                .ConfigureAwait(false) : owner;
-        }
-    }
-    internal static IPerformanceFanSetterValidationRunner CreateWindowsDirectFanEntryValidation()
-    {
+        ArgumentNullException.ThrowIfNull(isolated);
         var native = new WindowsHidNative();
         var registry = new WindowsRegistryValueSource();
-        var processes = new RunningProcessSource();
-        var services = new WindowsServiceSource();
-        var guard = new DirectFanValidationAccessGuard(
-            new WindowsHardwareAccessGuard(processes, services), processes, services);
         var identity = new WindowsHostIdentitySource(
-            registry, new RuntimeWindowsPlatformEvidenceSource(registry));
-        var opener = new WindowsRazerHidSessionOpener(
-            identity, guard, native, ControllerExclusivityPolicy.Strict);
-        var actorFactory = new ValidationActorFactory(
-            opener, new OverlappedFeatureOperation(native), guard, TimeProvider.System,
-            DefaultExchangeTimeout, ControllerExclusivityPolicy.Strict,
-            BatteryFeatureReportSettleDelay);
-        return new PerformanceFanSetterValidationRunner(
-            static () => new ValidationRunContext(), actorFactory, TimeProvider.System,
-            DefaultExchangeTimeout, DefaultCleanupDrainTimeout,
-            safetyGate: new DirectFanValidationSafetyGate(guard, DefaultExchangeTimeout),
-            requiredBaselineState: ThermalModeState.PerformanceAutomatic,
-            recheckSafetyBeforeEachWrite: true);
-    }
-    public static IPerformanceFanSetterValidationRunner
-        CreateWindowsPerformanceFanSetterValidation()
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
-        return CreateWindowsPerformanceFanSetterValidation(
             registry,
             new RuntimeWindowsPlatformEvidenceSource(registry),
-            new RunningProcessSource(),
-            new WindowsServiceSource(),
-            native,
-            new OverlappedFeatureOperation(native),
-            TimeProvider.System,
-            DefaultExchangeTimeout,
-            DefaultCleanupDrainTimeout);
-    }
-
-
-    internal static IPerformanceFanSetterValidationRunner
-        CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidation() =>
-            CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidationCore(
-                sustainedPlan: null,
-                thermalTelemetrySource: null,
-                externalWorkloadSource: null,
-                adapterTransitionPlan: null,
-                powerSourceBoundaryPlan: null);
-
-    internal static IPerformanceFanSetterValidationRunner
-        CreateWindowsRz090581Bios400PadAbsentHyperBoostSustainedValidation(
-            ReviewedHyperBoostThermalPlan sustainedPlan,
-            IHyperBoostThermalTelemetrySource thermalTelemetrySource) =>
-            CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidationCore(
-                sustainedPlan
-                    ?? throw new ArgumentNullException(nameof(sustainedPlan)),
-                thermalTelemetrySource
-                    ?? throw new ArgumentNullException(nameof(thermalTelemetrySource)),
-                externalWorkloadSource: null,
-                adapterTransitionPlan: null,
-                powerSourceBoundaryPlan: null);
-
-    internal static IPerformanceFanSetterValidationRunner
-        CreateWindowsRz090581Bios400PadAbsentHyperBoostReviewedLoadValidation(
-            ReviewedHyperBoostThermalPlan sustainedPlan,
-            IHyperBoostThermalTelemetrySource thermalTelemetrySource,
-            IHyperBoostExternalWorkloadSource externalWorkloadSource) =>
-            CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidationCore(
-                sustainedPlan
-                    ?? throw new ArgumentNullException(nameof(sustainedPlan)),
-                thermalTelemetrySource
-                    ?? throw new ArgumentNullException(nameof(thermalTelemetrySource)),
-                externalWorkloadSource
-                    ?? throw new ArgumentNullException(nameof(externalWorkloadSource)),
-                adapterTransitionPlan: null,
-                powerSourceBoundaryPlan: null);
-
-    internal static IHyperBoostAdapterTransitionValidationRunner
-        CreateWindowsRz090581Bios400PadAbsentHyperBoostAdapterTransitionValidation(
-            ReviewedHyperBoostAdapterTransitionPlan adapterTransitionPlan) =>
-            (IHyperBoostAdapterTransitionValidationRunner)
-                CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidationCore(
-                    sustainedPlan: null,
-                    thermalTelemetrySource: null,
-                    externalWorkloadSource: null,
-                    adapterTransitionPlan
-                        ?? throw new ArgumentNullException(nameof(adapterTransitionPlan)),
-                    powerSourceBoundaryPlan: null);
-
-    internal static IHyperBoostPowerSourceBoundaryValidationRunner
-        CreateWindowsRz090581Bios400PadAbsentHyperBoostPowerSourceBoundaryValidation(
-            ReviewedHyperBoostPowerSourceBoundaryPlan powerSourceBoundaryPlan) =>
-            (IHyperBoostPowerSourceBoundaryValidationRunner)
-                CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidationCore(
-                    sustainedPlan: null,
-                    thermalTelemetrySource: null,
-                    externalWorkloadSource: null,
-                    adapterTransitionPlan: null,
-                    powerSourceBoundaryPlan
-                        ?? throw new ArgumentNullException(
-                            nameof(powerSourceBoundaryPlan)));
-
-    private static IPerformanceFanSetterValidationRunner
-        CreateWindowsRz090581Bios400PadAbsentHyperBoostSetterValidationCore(
-            ReviewedHyperBoostThermalPlan? sustainedPlan,
-            IHyperBoostThermalTelemetrySource? thermalTelemetrySource,
-            IHyperBoostExternalWorkloadSource? externalWorkloadSource,
-            ReviewedHyperBoostAdapterTransitionPlan? adapterTransitionPlan,
-            ReviewedHyperBoostPowerSourceBoundaryPlan? powerSourceBoundaryPlan)
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
+            WindowsHostIdentitySource.Rz090528Identity with
+            {
+                FirmwareAdmission = FirmwareAdmissionScope.ExactVersions,
+            });
         var guard = new WindowsHardwareAccessGuard(
             new RunningProcessSource(),
             new WindowsServiceSource());
-        var hostIdentity = new WindowsHostIdentitySource(
-            registry,
-            new RuntimeWindowsPlatformEvidenceSource(registry),
-            new ExpectedHostIdentity(
-                "Razer",
-                "Blade 16 - RZ09-0581",
-                "RZ09-05819EN4",
-                Array.AsReadOnly(new[] { "4.00" })));
         var opener = new WindowsRazerHidSessionOpener(
-            hostIdentity,
+            identity,
             guard,
             native,
             ControllerExclusivityPolicy.Strict,
             new HidHandleIdentity(
                 VendorId: 0x1532,
-                ProductId: 0x02E0,
+                ProductId: 0x02C6,
                 UsagePage: 0x0001,
                 Usage: 0x0002,
-                FeatureReportByteLength: RazerReport.ReportLength + 1));
+                FeatureReportByteLength: 91));
         var actorFactory = new ValidationActorFactory(
             opener,
             new OverlappedFeatureOperation(native),
@@ -1351,21 +1109,10 @@ public static class BatteryValidationFactory
             DefaultExchangeTimeout,
             ControllerExclusivityPolicy.Strict,
             BatteryFeatureReportSettleDelay);
-        var safetyGate = new PadAbsentHyperBoostSafetyGate(
-            new WindowsCoolingPadPhysicalPresenceSource(native),
-            DefaultExchangeTimeout);
-        return new PerformanceFanSetterValidationRunner(
-            static () => new ValidationRunContext(),
+        return new(
             actorFactory,
-            TimeProvider.System,
-            DefaultExchangeTimeout,
-            DefaultCleanupDrainTimeout,
-            safetyGate: safetyGate,
-            sustainedPlan: sustainedPlan,
-            thermalTelemetrySource: thermalTelemetrySource,
-            externalWorkloadSource: externalWorkloadSource,
-            adapterTransitionPlan: adapterTransitionPlan,
-            powerSourceBoundaryPlan: powerSourceBoundaryPlan);
+            new WindowsHyperBoostEligibilitySource(native),
+            () => identity.ReadExactIdentity().Failure is null && isolated());
     }
 
     public static IProtectionOffValidationRunFactory CreateWindowsProtectionOffValidation()
@@ -1777,36 +1524,6 @@ public static class BatteryValidationFactory
             cleanupDrainTimeout);
     }
 
-    internal static IPerformanceFanSetterValidationRunner
-        CreateWindowsPerformanceFanSetterValidation(
-            IRegistryValueSource registry,
-            IWindowsPlatformEvidenceSource platform,
-            IRunningProcessSource processSource,
-            IWindowsServiceSource serviceSource,
-            IHidCandidateNative native,
-            IHidFeatureIo featureIo,
-            TimeProvider timeProvider,
-            TimeSpan exchangeTimeout,
-            TimeSpan cleanupDrainTimeout)
-    {
-        ValidationActorFactory actorFactory = CreateActorFactory(
-            registry,
-            platform,
-            processSource,
-            serviceSource,
-            native,
-            featureIo,
-            timeProvider,
-            exchangeTimeout,
-            ControllerExclusivityPolicy.Advisory);
-        return new PerformanceFanSetterValidationRunner(
-            static () => new ValidationRunContext(),
-            actorFactory,
-            timeProvider,
-            exchangeTimeout,
-            cleanupDrainTimeout);
-    }
-
     internal static IProtectionOffValidationRunFactory CreateWindowsProtectionOffValidation(
         IRegistryValueSource registry,
         IWindowsPlatformEvidenceSource platform,
@@ -2011,8 +1728,4 @@ public static class BatteryValidationFactory
             exclusivityPolicy,
             TemporaryFullChargeValidationFeatureReportSettleDelay);
     }
-
-    internal static ICoolingPadPhysicalPresenceSource
-        CreateWindowsCoolingPadPhysicalPresenceSource() =>
-        new WindowsCoolingPadPhysicalPresenceSource(new WindowsHidNative());
 }

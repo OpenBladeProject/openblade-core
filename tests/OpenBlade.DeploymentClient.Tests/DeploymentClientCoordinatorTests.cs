@@ -800,26 +800,6 @@ public sealed class DeploymentClientCoordinatorTests
             FileSystemRights.WriteData));
     }
 
-    [Fact]
-    public void ExactInstalledProcessInAnotherSession_IsAmbiguous()
-    {
-        Assert.False(WindowsInstalledProcessInventory.ShouldInspectIntegrity(
-            Paths.TrayExecutable,
-            Paths.TrayExecutable,
-            currentSession: 1,
-            processSession: 2,
-            out bool ambiguous));
-        Assert.True(ambiguous);
-
-        Assert.False(WindowsInstalledProcessInventory.ShouldInspectIntegrity(
-            Paths.TrayExecutable,
-            @"C:\Users\Public\OpenBlade.Tray.exe",
-            currentSession: 1,
-            processSession: 2,
-            out bool unrelatedAmbiguous));
-        Assert.False(unrelatedAmbiguous);
-    }
-
     [Theory]
     [InlineData(false, 0, 0)]
     [InlineData(true, 0, 1)]

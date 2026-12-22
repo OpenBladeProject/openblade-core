@@ -11,7 +11,7 @@ internal sealed record StockGpuTelemetry(DateTimeOffset StartedAtUtc, DateTimeOf
 
 internal static class StockGpuTelemetryReader
 {
-    internal static StockGpuTelemetry Read(INvidiaNvmlGpuClockOffsetValidationApi api,
+    internal static StockGpuTelemetry Read(INvidiaNvmlReadApi api,
         Func<nint, (int Status, uint Value)> utilization,
         Func<nint, (int Status, uint Value)> temperature)
     {
@@ -32,7 +32,7 @@ internal static class StockGpuTelemetryReader
             if (statuses["DeviceHandle"] != 0 || handle == 0) { failure = "ExactGpuHandleUnavailable"; return; }
             var name = new StringBuilder(96);
             statuses["DeviceName"] = api.GetDeviceName(handle, name, 96);
-            if (statuses["DeviceName"] != 0 || name.ToString() != GpuClockOffsetValidationPlan.Rz090528UiStep.ExpectedDeviceName)
+            if (statuses["DeviceName"] != 0 || name.ToString() != Rz090528StockLoadBaseline.ExpectedGpuName)
             { failure = "ExactGpuNameNotConfirmed"; return; }
             exact = true;
             var observedLoad = utilization(handle);

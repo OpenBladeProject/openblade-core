@@ -188,10 +188,6 @@ internal sealed partial class ExperimentalBladePort
             ? new HashSet<LogoLightingMode>(Enum.GetValues<LogoLightingMode>())
             : new HashSet<LogoLightingMode>();
 
-    internal static bool SupportsExperimentalBreathingColorSelection(
-        ExperimentalBladeModel model) => model.ProductId == 0x02A0
-            || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model);
-
     internal static bool SupportsExperimentalWaveDirectionSelection(
         ExperimentalBladeModel model) => model.ProductId == 0x02A0
             || SupportsExperimentalGridAnimation(model) || SupportsReviewedMcuLighting(model)

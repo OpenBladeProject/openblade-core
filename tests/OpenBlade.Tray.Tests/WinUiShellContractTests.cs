@@ -1162,11 +1162,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("Content=\"Import profiles\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Click=\"OnImportProfiles\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Import profiles from JSON\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.PluggedInProfilePresentation.PowerMode", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.BatteryProfilePresentation.LightingEffect", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.UsbCProfilePresentation.DisplayColorProfile", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.SelectedProfileComparisonOption", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.SelectedProfilePresentation.PowerMode", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsPluggedInProfileDraft", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsBatteryProfileDraft", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsUsbCProfileDraft", xaml, StringComparison.Ordinal);
@@ -2162,18 +2158,6 @@ public sealed class WinUiShellContractTests
         Assert.Contains("Grid.Row=\"1\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Grid.ColumnSpan=\"2\"", xaml, StringComparison.Ordinal);
         Assert.Contains("ItemWidth=\"190\"", xaml, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void ProfileComparisonIncludesCurrentLightingAndPowerPolicySettings()
-    {
-        string xaml = CanonicalLocalizedXaml.Read("MainWindow.xaml");
-
-        Assert.Contains("Laptop lid logo", xaml, StringComparison.Ordinal);
-        Assert.Contains("PluggedInProfilePresentation.LightingDisplayOff", xaml, StringComparison.Ordinal);
-        Assert.Contains("UsbCProfilePresentation.LightingDisplayOff", xaml, StringComparison.Ordinal);
-        Assert.Contains("BatteryProfilePresentation.LightingDisplayOff", xaml, StringComparison.Ordinal);
-        Assert.Contains("SelectedProfilePresentation.LightingIdle", xaml, StringComparison.Ordinal);
     }
 
     [Fact]

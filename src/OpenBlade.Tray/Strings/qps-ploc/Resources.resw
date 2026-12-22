@@ -943,9 +943,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockBatteryProtection2.Text" xml:space="preserve">
     <value>[!! Báttérý prótéctíón ~~~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockBatteryProtection3.Text" xml:space="preserve">
-    <value>[!! Báttérý prótéctíón ~~~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockBehavior.Text" xml:space="preserve">
     <value>[!! Béhávíór ~~~ !!]</value>
   </data>
@@ -961,16 +958,10 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockBlockAltTab2.Text" xml:space="preserve">
     <value>[!! Blóck Alt+Tab ~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockBlockAltTab3.Text" xml:space="preserve">
-    <value>[!! Blóck Alt+Tab ~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockBlockTheWindowsKey.Text" xml:space="preserve">
     <value>[!! Blóck thé Windows kéý ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockBlockWindowsKey.Text" xml:space="preserve">
-    <value>[!! Blóck Windows kéý ~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockBlockWindowsKey2.Text" xml:space="preserve">
     <value>[!! Blóck Windows kéý ~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockBreathingColors.Text" xml:space="preserve">
@@ -1001,9 +992,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Chárgé límít ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockChargeLimit2.Text" xml:space="preserve">
-    <value>[!! Chárgé límít ~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockChargeLimit3.Text" xml:space="preserve">
     <value>[!! Chárgé límít ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockCheckCurrentState.Text" xml:space="preserve">
@@ -1090,9 +1078,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockColorProfile2.Text" xml:space="preserve">
     <value>[!! Cólór prófílé ~~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockColorProfile3.Text" xml:space="preserve">
-    <value>[!! Cólór prófílé ~~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockConfirmedFnPResults.Text" xml:space="preserve">
     <value>[!! Cónfírméd Fn+P résúlts. ~~~~~~~ !!]</value>
   </data>
@@ -1132,9 +1117,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockDisplayTurnsOff.Text" xml:space="preserve">
     <value>[!! Díspláý túrns óff ~~~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockDisplayTurnsOff2.Text" xml:space="preserve">
-    <value>[!! Díspláý túrns óff ~~~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockDocumentation.Text" xml:space="preserve">
     <value>[!! Dócúméntátíón ~~~~~ !!]</value>
   </data>
@@ -1171,9 +1153,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockFans3.Text" xml:space="preserve">
     <value>[!! Fáns ~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockFans4.Text" xml:space="preserve">
-    <value>[!! Fáns ~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockFanSpeed.Text" xml:space="preserve">
     <value>[!! Fán spééd ~~~ !!]</value>
   </data>
@@ -1195,16 +1174,10 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockFunctionKeys.Text" xml:space="preserve">
     <value>[!! Fúnctíón kéýs ~~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockFunctionKeys2.Text" xml:space="preserve">
-    <value>[!! Fúnctíón kéýs ~~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockGamingMode.Text" xml:space="preserve">
     <value>[!! Gámíng módé ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockGamingMode2.Text" xml:space="preserve">
-    <value>[!! Gámíng módé ~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockGamingMode3.Text" xml:space="preserve">
     <value>[!! Gámíng módé ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockGPU.Text" xml:space="preserve">
@@ -1222,13 +1195,7 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockGPUTuning2.Text" xml:space="preserve">
     <value>[!! GPÚ túníng ~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockGPUTuning3.Text" xml:space="preserve">
-    <value>[!! GPÚ túníng ~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockHDR.Text" xml:space="preserve">
-    <value>[!! HDR ~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockHDR2.Text" xml:space="preserve">
     <value>[!! HDR ~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockImportPreset.Text" xml:space="preserve">
@@ -1238,9 +1205,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Ínáctívítý tíméóút ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockInactivityTimeout2.Text" xml:space="preserve">
-    <value>[!! Ínáctívítý tíméóút ~~~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockInactivityTimeout3.Text" xml:space="preserve">
     <value>[!! Ínáctívítý tíméóút ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockIncreaseHowStronglyAudioLevelsDriveThe.Text" xml:space="preserve">
@@ -1294,9 +1258,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockLaptopLidLogo.Text" xml:space="preserve">
     <value>[!! Láptóp líd lógó ~~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockLaptopLidLogo2.Text" xml:space="preserve">
-    <value>[!! Láptóp líd lógó ~~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockLaptopLogo.Text" xml:space="preserve">
     <value>[!! Láptóp lógó ~~~~ !!]</value>
   </data>
@@ -1304,9 +1265,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Láptóp pérfórmáncé ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockLaptopPerformance2.Text" xml:space="preserve">
-    <value>[!! Láptóp pérfórmáncé ~~~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockLaptopPerformance3.Text" xml:space="preserve">
     <value>[!! Láptóp pérfórmáncé ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockLatestRelease.Text" xml:space="preserve">
@@ -1465,9 +1423,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_TextBlockRefreshRate2.Text" xml:space="preserve">
     <value>[!! Réfrésh ráté ~~~~ !!]</value>
   </data>
-  <data name="MainWindow_TextBlockRefreshRate3.Text" xml:space="preserve">
-    <value>[!! Réfrésh ráté ~~~~ !!]</value>
-  </data>
   <data name="MainWindow_TextBlockReleaseNotes.Text" xml:space="preserve">
     <value>[!! Réléásé nótés ~~~~~ !!]</value>
   </data>
@@ -1559,9 +1514,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Stártúp ánímátíón ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockStartupAnimation2.Text" xml:space="preserve">
-    <value>[!! Stártúp ánímátíón ~~~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockStartupAnimation3.Text" xml:space="preserve">
     <value>[!! Stártúp ánímátíón ~~~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockStatusRow.Text" xml:space="preserve">
@@ -1679,9 +1631,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
     <value>[!! Windows pówér módé ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockWindowsPowerMode2.Text" xml:space="preserve">
-    <value>[!! Windows pówér módé ~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_TextBlockWindowsPowerMode3.Text" xml:space="preserve">
     <value>[!! Windows pówér módé ~~~~ !!]</value>
   </data>
   <data name="MainWindow_TextBlockYourDashboardIsEmpty.Text" xml:space="preserve">
@@ -2473,9 +2422,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_DisplayBrightnessTitle.Text" xml:space="preserve">
     <value>[!! Díspláý bríghtnéss ~~~~~~ !!]</value>
   </data>
-  <data name="MainWindow_ProfileDisplayBrightnessCompactTitle.Text" xml:space="preserve">
-    <value>[!! Díspláý bríghtnéss ~~~~~~ !!]</value>
-  </data>
   <data name="MainWindow_ProfileDisplayBrightnessTitle.Text" xml:space="preserve">
     <value>[!! Díspláý bríghtnéss ~~~~~~ !!]</value>
   </data>
@@ -3216,9 +3162,6 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   </data>
   <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
     <value>[!! Rémóvé fróm prófílé ~~~~~~ !!]</value>
-  </data>
-  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
-    <value>[!! Cóólíng pád ~~~~ !!]</value>
   </data>
   <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
     <value>[!! Cóólíng pád ~~~~ !!]</value>
