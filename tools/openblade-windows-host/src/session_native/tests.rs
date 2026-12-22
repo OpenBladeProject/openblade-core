@@ -19,7 +19,7 @@ fn only_the_signed_in_users_own_process_token_is_admitted() {
         |t| t.elevated = true,
         |t| t.primary = false,
         |t| t.token_session = 0,
-        |t| t.process_session += 1,
+        |t| t.token_session += 1,
         |t| t.sid = "S-1-5-18".into(),
         |t| t.sid = "S-1-5-19".into(),
         |t| t.sid = "S-1-5-20".into(),

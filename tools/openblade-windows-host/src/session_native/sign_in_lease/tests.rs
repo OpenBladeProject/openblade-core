@@ -254,7 +254,8 @@ fn the_rest_of_an_ending_agent_is_awaited_within_the_bound() {
             Duration::from_millis(100),
         );
         owned(refused);
-        assert!(started.elapsed() >= Duration::from_millis(100));
+        let waited = started.elapsed();
+        assert!(waited >= Duration::from_millis(100) && waited < Duration::from_secs(10));
         thread::scope(|scope| {
             scope.spawn(move || {
                 thread::sleep(Duration::from_millis(100));
@@ -332,7 +333,10 @@ async fn a_role_serves_beside_the_held_name_and_an_unserved_one_is_busy() {
             .open(format!(r"\\.\pipe\{}.{pipe:?}", sign_in.0))
     };
     let _client = client(SessionPipe::Display).unwrap();
-    served.connect().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(10), served.connect())
+        .await
+        .expect("the client reached another instance")
+        .unwrap();
     for pipe in [SessionPipe::Gpu, SessionPipe::Audio, SessionPipe::Battery] {
         assert_eq!(client(pipe).unwrap_err().raw_os_error(), Some(231));
     }
