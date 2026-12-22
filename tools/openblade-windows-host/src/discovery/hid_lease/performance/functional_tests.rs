@@ -24,8 +24,8 @@ enum Answer {
     Selectors(u8, u8),
     /// The selectors under this profile byte.
     Profile(u8),
-    /// The first channel's selector to both getters.
-    WrongChannel,
+    /// This channel's selector to both getters.
+    Channel(u8),
     /// A correlated reply with this status.
     Status(u8),
     /// A coherent reply that Windows returns under this report ID and length.
@@ -445,7 +445,7 @@ impl Port for CollectionPort {
         let frame = match answer {
             Answer::Selectors(mode, fan) => good([profile, channel, mode, fan]),
             Answer::Profile(other) => good([other, channel, 0, 0]),
-            Answer::WrongChannel => good([profile, 1, 0, 0]),
+            Answer::Channel(named) => good([profile, named, 0, 0]),
             Answer::Status(status) => reply(&request, status, &[profile, channel, 0, 0]),
             Answer::Length(length) => reply(&request, 2, &[profile, channel, 0, 0, 0][..length]),
             Answer::Framed(prefix, length) => {
@@ -711,17 +711,20 @@ async fn each_faulty_exchange_ends_that_candidate_and_no_other() {
         }
 
         // Managed judges the selectors only after both getters.
-        let laptop = Rc::new(Laptop::new(contract, &[Answer::WrongChannel]));
-        assert_eq!(laptop.outcome().await, Err(Refusal::NoAnswer));
-        let first = format!("{profile:02X}010000");
-        assert_eq!(
-            laptop.log(),
-            lines(&[
-                &line("c0 open"),
-                &laptop.exchanges(0, [&first, &first]),
-                &line("c0 release"),
-            ])
-        );
+        // Either one alone is refused.
+        for channel in [1, 2] {
+            let laptop = Rc::new(Laptop::new(contract, &[Answer::Channel(channel)]));
+            assert_eq!(laptop.outcome().await, Err(Refusal::NoAnswer));
+            let reply = format!("{profile:02X}{channel:02X}0000");
+            assert_eq!(
+                laptop.log(),
+                lines(&[
+                    &line("c0 open"),
+                    &laptop.exchanges(0, [&reply, &reply]),
+                    &line("c0 release"),
+                ])
+            );
+        }
     }
 }
 
@@ -1188,6 +1191,10 @@ async fn retirement_is_confirmed_or_discovery_fails() {
         let result = laptop.discover_within(Duration::from_secs(60)).await;
         assert!(result.is_err(), "{answers:?}");
         assert_eq!(laptop.ids.borrow().len(), sent, "{answers:?}");
+        // An unconfirmed retirement frees neither of its IDs, sent or not.
+        if sent == 1 {
+            assert_eq!(laptop.transactions.free(), 254 - 2);
+        }
         let log = laptop.log();
         for index in 0..3 {
             let end = if index == failing {
@@ -1199,6 +1206,14 @@ async fn retirement_is_confirmed_or_discovery_fails() {
             assert!(ends(end) && ends("release") != ends("leaked"), "{log:?}");
         }
     }
+    // The rest are closed after a failed one, whichever refusal came first.
+    let laptop = Laptop::new(contract, &[COHERENT, COHERENT, COHERENT])
+        .with(0, |c| c.retirement_fails = true)
+        .with(2, |c| c.unreadable = true);
+    let laptop = Rc::new(laptop);
+    let result = laptop.discover_within(Duration::from_secs(60)).await;
+    assert!(result.is_err());
+    assert_eq!(laptop.log()[3..], ["c0 leaked", "c1 release", "c2 release"]);
     // A foreign descriptor's too.
     let laptop = Rc::new(Laptop::new(contract, &[COHERENT, COHERENT]).with(0, |c| {
         c.feature_bytes = 90;
@@ -1252,11 +1267,11 @@ async fn a_silent_candidate_leaves_the_opened_session_its_own_ids() {
 /// stops while half of the model's IDs are left for a session.
 #[tokio::test(start_paused = true)]
 async fn repeated_silence_never_takes_the_sessions_half_of_the_ids() {
-    for contract in probed() {
-        let (last, burned) = match contract.wire.last_transaction {
-            0x1F => (0x1F, 15),
-            _ => (254, 127),
-        };
+    // Every model counts to one of these two.
+    assert!(probed().all(|row| [0x1F, 0xFF].contains(&row.wire.last_transaction)));
+    for (model, last, burned) in [("RZ09-0508", 0x1F, 15), ("RZ09-0483", 254, 127)] {
+        let contract = row(model);
+        assert_eq!(contract.wire.last_transaction.min(254), last);
         let laptop = Rc::new(Laptop::new(contract, &[Answer::Silence]));
         assert_eq!(laptop.discoveries(Err(Refusal::NoAnswer)).await, burned);
         assert_closed(&laptop.log());
@@ -1277,39 +1292,38 @@ async fn repeated_silence_never_takes_the_sessions_half_of_the_ids() {
 /// discovery while a pair is free, and no probe is issued it.
 #[tokio::test(start_paused = true)]
 async fn a_sessions_answered_and_held_ids_do_not_refuse_discovery() {
-    for contract in probed().filter(|row| row.wire.last_transaction == 0x1F) {
-        // The session keeps `answered` IDs of the range, and holds `held`.
-        let laptop = |answers: &[Answer], answered: u8, held: u8| {
-            let laptop = Laptop::new(contract, answers);
-            let pool = &laptop.transactions;
-            let ids = (0..(answered + held).div_ceil(2))
-                .flat_map(|_| pool.reserve_pair().unwrap())
-                .collect::<Vec<_>>();
-            for id in ids {
-                if id <= answered {
-                    assert!(pool.sent(id));
-                    pool.answered(id, 0x07, id);
-                } else if id > answered + held {
-                    pool.release(id);
-                }
+    let contract = row("RZ09-0508");
+    // The session keeps `answered` IDs of the range, and holds `held`.
+    let laptop = |answers: &[Answer], answered: u8, held: u8| {
+        let laptop = Laptop::new(contract, answers);
+        let pool = &laptop.transactions;
+        let ids = (0..(answered + held).div_ceil(2))
+            .flat_map(|_| pool.reserve_pair().unwrap())
+            .collect::<Vec<_>>();
+        for id in ids {
+            if id <= answered {
+                assert!(pool.sent(id));
+                pool.answered(id, 0x07, id);
+            } else if id > answered + held {
+                pool.release(id);
             }
-            Rc::new(laptop)
-        };
-        for (answered, held) in [(15, 0), (0, 15), (20, 9)] {
-            let laptop = laptop(&[COHERENT], answered, held);
-            assert_eq!(laptop.outcome().await, Ok(()), "{answered} {held}");
-            assert!(laptop.sent_ids().iter().all(|id| *id > answered + held));
         }
-        // Silence is still stopped at its half, wherever the session stands.
-        let quiet = laptop(&[Answer::Silence], 8, 6);
-        assert_eq!(quiet.discoveries(Err(Refusal::NoAnswer)).await, 15);
-        assert!(quiet.sent_ids().iter().all(|id| *id > 14));
-        // One free ID is not a pair.
-        let full = laptop(&[COHERENT], 20, 10);
-        assert_eq!(full.outcome().await, Err(Refusal::Exhausted));
-        assert_eq!(full.log(), ["c0 open", "c0 release"]);
-        assert!(full.sent_ids().is_empty());
+        Rc::new(laptop)
+    };
+    for (answered, held) in [(15, 0), (0, 15), (20, 9)] {
+        let laptop = laptop(&[COHERENT], answered, held);
+        assert_eq!(laptop.outcome().await, Ok(()), "{answered} {held}");
+        assert!(laptop.sent_ids().iter().all(|id| *id > answered + held));
     }
+    // Silence is still stopped at its half, wherever the session stands.
+    let quiet = laptop(&[Answer::Silence], 8, 6);
+    assert_eq!(quiet.discoveries(Err(Refusal::NoAnswer)).await, 15);
+    assert!(quiet.sent_ids().iter().all(|id| *id > 14));
+    // One free ID is not a pair.
+    let full = laptop(&[COHERENT], 20, 10);
+    assert_eq!(full.outcome().await, Err(Refusal::Exhausted));
+    assert_eq!(full.log(), ["c0 open", "c0 release"]);
+    assert!(full.sent_ids().is_empty());
 }
 
 /// The numbers `docs/windows-native-model-contracts.md` gives the Service:
