@@ -1553,10 +1553,11 @@ PawnIO and THX admission and are compared with .NET's own `Path`:
 `DriverPathNativeVectorsTests` records `IsPathFullyQualified` and `GetFullPath`,
 and the native replay checks each row. One deviation is stricter. `GetFullPath`
 drops a period that ends a folder name and the periods and spaces that end the
-last name, as Win32 opens do, and managed then checks the shortened path. The
-kernel reads a service's `ImagePath` as written, so native gives no full path
-for such a spelling and refuses it. A short (8.3) name is not expanded, where
-managed expands one that exists.
+last name, as Win32 opens do. Managed's PawnIO check refuses such a spelling,
+but its other checks go on with the shortened path. The kernel reads a
+service's `ImagePath` as written, so native gives no full path for it and
+refuses it everywhere. A short (8.3) name is not expanded, where managed
+expands one that exists.
 
 No driver build or hash is allowlisted, so a compatible update that keeps the
 binding and the trust is admitted. The usage then reaches RzCommon as one
