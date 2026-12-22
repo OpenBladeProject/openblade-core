@@ -1,6 +1,8 @@
 use std::path::Path;
 
-use super::{token::ProcessTokenEvidence, *};
+use std::cell::RefCell;
+
+use super::{exit::Owned, token::ProcessTokenEvidence, *};
 
 fn token() -> ProcessTokenEvidence {
     ProcessTokenEvidence {
@@ -47,8 +49,42 @@ fn the_evidence_is_read_from_this_process() {
     assert_eq!(evidence.token_session, evidence.process_session);
 }
 
+struct RestartLog<'a>(&'a RefCell<Vec<&'static str>>);
+
+impl restart::Api for RestartLog<'_> {
+    fn register(&self, _: Option<&[u16]>, _: u32) -> i32 {
+        self.0.borrow_mut().push("register");
+        0
+    }
+
+    fn unregister(&self) -> i32 {
+        self.0.borrow_mut().push("unregister");
+        0
+    }
+}
+
+#[test]
+fn a_restart_is_registered_only_once_the_lease_is_held() {
+    let log = RefCell::new(Vec::new());
+    let refused = become_the_agent(
+        || Err::<(), _>(exit::Failure::Quiet(Owned::StopEndpoint(183))),
+        RestartLog(&log),
+    );
+    assert!(matches!(refused, Err(exit::Failure::Quiet(_))));
+    assert!(log.borrow().is_empty());
+    let held = become_the_agent(
+        || {
+            log.borrow_mut().push("lease");
+            Ok(())
+        },
+        RestartLog(&log),
+    );
+    assert!(held.is_ok());
+    assert_eq!(*log.borrow(), ["lease", "register"]);
+}
+
 mod working_directory {
-    use std::{cell::RefCell, path::PathBuf};
+    use std::path::PathBuf;
 
     use super::*;
 

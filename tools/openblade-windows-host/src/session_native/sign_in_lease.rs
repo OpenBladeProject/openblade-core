@@ -37,9 +37,26 @@ use super::exit::{Failure, Owned};
 /// How long the names after Display may stay held once this Agent has Display.
 /// No Agent is running then: what still holds one is an Agent whose process is
 /// being torn down, or not an Agent.
-#[cfg_attr(test, allow(dead_code))]
 const SETTLE: Duration = Duration::from_secs(2);
 const POLL: Duration = Duration::from_millis(20);
+
+/// The time the settle runs on, so that a test can follow it exactly.
+trait Clock {
+    fn now(&self) -> Instant;
+    fn sleep(&self, duration: Duration);
+}
+
+struct SystemClock;
+
+impl Clock for SystemClock {
+    fn now(&self) -> Instant {
+        Instant::now()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        thread::sleep(duration);
+    }
+}
 
 /// The user's session pipes. A role gets its endpoint from the lease, so it
 /// can only serve a name that this Agent holds.
@@ -76,7 +93,7 @@ impl SignInLease {
     pub(super) fn current_user(image: &Path) -> Result<&'static Self, Failure> {
         let endpoints = Endpoints::current_user()
             .map_err(|error| Failure::Denied(super::listener_error(error)))?;
-        Self::hold(endpoints, &stop_event_name(image), SETTLE)
+        Self::hold(endpoints, &stop_event_name(image), &SystemClock)
     }
 
     /// Acquires the lease until the process ends. Nothing releases it earlier:
@@ -85,20 +102,29 @@ impl SignInLease {
     fn hold(
         endpoints: Endpoints,
         stop_event: &str,
-        settle: Duration,
+        clock: &impl Clock,
     ) -> Result<&'static Self, Failure> {
-        Self::acquire(endpoints, stop_event, settle).map(|lease| &*Box::leak(Box::new(lease)))
+        Self::acquire(endpoints, stop_event, clock).map(|lease| &*Box::leak(Box::new(lease)))
     }
 
     /// Takes every name or none: a refusal releases what it took, Display last.
-    fn acquire(endpoints: Endpoints, stop_event: &str, settle: Duration) -> Result<Self, Failure> {
-        // Not awaited: an Agent that holds Display is running.
+    fn acquire(
+        endpoints: Endpoints,
+        stop_event: &str,
+        clock: &impl Clock,
+    ) -> Result<Self, Failure> {
+        // Not awaited, as in managed: an Agent that holds Display is running or
+        // still ending.
         let display = claim(SessionPipe::Display, &endpoints.display)?;
-        let deadline = Instant::now() + settle;
-        let gpu = settled(deadline, || claim(SessionPipe::Gpu, &endpoints.gpu))?;
-        let audio = settled(deadline, || claim(SessionPipe::Audio, &endpoints.audio))?;
-        let battery = settled(deadline, || claim(SessionPipe::Battery, &endpoints.battery))?;
-        let stop = settled(deadline, || create_stop_event(stop_event))?;
+        // One deadline for all that follows.
+        let settle = Settle {
+            clock,
+            deadline: clock.now() + SETTLE,
+        };
+        let gpu = settle.take(|| claim(SessionPipe::Gpu, &endpoints.gpu))?;
+        let audio = settle.take(|| claim(SessionPipe::Audio, &endpoints.audio))?;
+        let battery = settle.take(|| claim(SessionPipe::Battery, &endpoints.battery))?;
+        let stop = settle.take(|| create_stop_event(stop_event))?;
         Ok(Self {
             endpoints,
             stop,
@@ -117,15 +143,22 @@ impl SignInLease {
     }
 }
 
-/// Repeats a refused `take` until the deadline. Any other failure is final.
-fn settled<T>(
+/// The wait for what an ending Agent still holds.
+struct Settle<'a, C> {
+    clock: &'a C,
     deadline: Instant,
-    mut take: impl FnMut() -> Result<T, Failure>,
-) -> Result<T, Failure> {
-    loop {
-        match take() {
-            Err(Failure::Quiet(_)) if Instant::now() < deadline => thread::sleep(POLL),
-            result => return result,
+}
+
+impl<C: Clock> Settle<'_, C> {
+    /// Repeats a refused `take` until the deadline. Any other failure is final.
+    fn take<T>(&self, mut take: impl FnMut() -> Result<T, Failure>) -> Result<T, Failure> {
+        loop {
+            match take() {
+                Err(Failure::Quiet(_)) if self.clock.now() < self.deadline => {
+                    self.clock.sleep(POLL);
+                }
+                result => return result,
+            }
         }
     }
 }
@@ -174,7 +207,6 @@ fn create_stop_event(name: &str) -> Result<OwnedHandle, Failure> {
 }
 
 /// Managed `SessionAgentShutdownEndpoint.ForExecutablePath` for a full path.
-#[cfg_attr(test, allow(dead_code))]
 fn stop_event_name(image: &Path) -> String {
     let upper: String = image.to_string_lossy().chars().map(managed_upper).collect();
     let digest = Sha256::digest(upper.as_bytes());

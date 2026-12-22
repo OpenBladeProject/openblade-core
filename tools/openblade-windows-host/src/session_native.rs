@@ -204,6 +204,19 @@ fn bind_working_directory(
     set(parent).map_err(|_| denied("native Agent working directory could not be bound"))
 }
 
+/// Nothing that acts for the user starts before the whole lease is held, and
+/// Windows is asked to restart only an Agent that holds it. Managed registers
+/// the same restart, best effort, once it owns its pipes.
+fn become_the_agent<L, A: restart::Api>(
+    lease: impl FnOnce() -> Result<L, exit::Failure>,
+    api: A,
+) -> Result<(L, restart::Registration<A>), exit::Failure> {
+    let lease = lease()?;
+    let mut restart = restart::Registration::new(api);
+    let _ = restart.try_register();
+    Ok((lease, restart))
+}
+
 #[cfg(not(test))]
 pub(crate) fn entry_installed(
     origin: std::sync::Arc<crate::loaded_origin::Origin>,
@@ -215,15 +228,14 @@ pub(crate) fn entry_installed(
         std::env::set_current_dir(parent)
     })
     .map_err(Denied)?;
-    // Nothing that acts for the user starts before the whole lease is held.
-    let lease = sign_in_lease::SignInLease::current_user(&origin.image)?;
+    let (lease, restart) = become_the_agent(
+        || sign_in_lease::SignInLease::current_user(&origin.image),
+        restart::Windows,
+    )?;
     // This standalone Agent owns process-wide COM security before any selected
     // supplier starts. Cache failures too; only brightness becomes unavailable.
     #[cfg(feature = "agent-display-query-v1")]
     let _com_security = openblade_platform_windows::brightness::initialize_process_security();
-    // Managed registers the same restart, best effort, once it owns its pipes.
-    let mut restart = restart::Registration::new(restart::Windows);
-    let _ = restart.try_register();
     installed_monitor::run(origin, lease, restart)
 }
 

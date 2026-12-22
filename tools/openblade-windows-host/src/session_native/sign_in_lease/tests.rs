@@ -3,6 +3,7 @@
 //! instances and the same one-SID descriptor.
 
 use std::{
+    cell::{Cell, RefCell},
     env,
     io::{BufRead, BufReader, Write},
     process::{Child, Command, Stdio},
@@ -26,8 +27,41 @@ const PIPES: [SessionPipe; 4] = [
     SessionPipe::Audio,
     SessionPipe::Battery,
 ];
-const NO_WAIT: Duration = Duration::ZERO;
 const MANAGED_INSTANCES: u32 = 2;
+
+/// Time that passes only while a start waits, and what a dying Agent lets go of
+/// on the way.
+struct TestClock {
+    start: Instant,
+    waited: Cell<Duration>,
+    held: RefCell<Vec<(Duration, OwnedHandle)>>,
+}
+
+impl TestClock {
+    fn new() -> Self {
+        Self::releasing(Vec::new())
+    }
+
+    fn releasing(held: Vec<(Duration, OwnedHandle)>) -> Self {
+        Self {
+            start: Instant::now(),
+            waited: Cell::default(),
+            held: RefCell::new(held),
+        }
+    }
+}
+
+impl Clock for TestClock {
+    fn now(&self) -> Instant {
+        self.start + self.waited.get()
+    }
+
+    fn sleep(&self, duration: Duration) {
+        let now = self.waited.get() + duration;
+        self.waited.set(now);
+        self.held.borrow_mut().retain(|(at, _)| *at > now);
+    }
+}
 
 /// One sign-in's names, and the stop events of the images started in it.
 struct SignIn(String);
@@ -61,7 +95,11 @@ impl SignIn {
     }
 
     fn start(&self, image: &str) -> Result<SignInLease, Failure> {
-        SignInLease::acquire(self.endpoints(), &self.stop(image), NO_WAIT)
+        self.start_on(image, &TestClock::new())
+    }
+
+    fn start_on(&self, image: &str, clock: &impl Clock) -> Result<SignInLease, Failure> {
+        SignInLease::acquire(self.endpoints(), &self.stop(image), clock)
     }
 
     /// Managed `TryAcquireStartupOwnership` of one pipe.
@@ -140,7 +178,7 @@ async fn a_managed_agent_refuses_a_native_one_until_it_ends() {
     drop(managed);
     // Tokio closes a pipe once its canceled completion has been drained.
     tokio::time::sleep(Duration::from_millis(50)).await;
-    drop(SignInLease::acquire(sign_in.endpoints(), &sign_in.stop("native"), SETTLE).unwrap());
+    drop(sign_in.start_on("native", &SystemClock).unwrap());
     drop(sign_in.managed_agent().unwrap());
 }
 
@@ -195,80 +233,77 @@ fn a_name_windows_cannot_create_is_a_failure_and_not_another_agent() {
     let sign_in = SignIn::new();
     let mut endpoints = sign_in.endpoints();
     endpoints.battery = Endpoint::new(r"\\.\not-a-pipe\battery".into(), 3).unwrap();
-    let started = Instant::now();
-    let failure = SignInLease::acquire(endpoints, &sign_in.stop("a"), Duration::from_secs(30))
+    let clock = TestClock::new();
+    let failure = SignInLease::acquire(endpoints, &sign_in.stop("a"), &clock)
         .err()
         .expect("an invalid name was held");
     assert!(matches!(failure, Failure::Denied(_)), "{failure:?}");
-    let failure = SignInLease::acquire(
-        sign_in.endpoints(),
-        r"Local\OpenBlade.Test\nested",
-        Duration::from_secs(30),
-    )
-    .err()
-    .expect("an invalid event name was held");
+    let failure = SignInLease::acquire(sign_in.endpoints(), r"Local\OpenBlade.Test\nested", &clock)
+        .err()
+        .expect("an invalid event name was held");
     assert!(matches!(failure, Failure::Denied(_)), "{failure:?}");
     // Neither is worth waiting for.
-    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(clock.waited.get(), Duration::ZERO);
     sign_in.assert_free();
 }
 
-/// A running Agent holds Display, so a duplicate never waits to replace it.
+/// A running or still ending Agent holds Display, so a duplicate never waits to
+/// replace it.
 #[test]
 fn a_running_agent_is_refused_at_once() {
     let sign_in = SignIn::new();
     let _running = sign_in.start("a").unwrap();
-    let started = Instant::now();
-    let refused = SignInLease::acquire(
-        sign_in.endpoints(),
-        &sign_in.stop("a"),
-        Duration::from_secs(30),
+    let clock = TestClock::new();
+    assert_eq!(
+        owned(sign_in.start_on("a", &clock)),
+        Owned::Pipe(SessionPipe::Display, 5)
     );
-    assert_eq!(owned(refused), Owned::Pipe(SessionPipe::Display, 5));
-    assert!(started.elapsed() < Duration::from_secs(15));
+    assert_eq!(clock.waited.get(), Duration::ZERO);
 }
 
-/// A dying Agent's handles close in any order. Once this one has Display, it
-/// waits for the rest, and the time it waits is bounded.
+/// A dying Agent's handles close in any order. A start that has Display waits
+/// for the rest, but no longer than two seconds.
 #[test]
 fn the_rest_of_an_ending_agent_is_awaited_within_the_bound() {
-    enum Rest {
-        Pipe(SessionPipe),
-        Stop,
-    }
-    for rest in [
-        Rest::Pipe(SessionPipe::Gpu),
-        Rest::Pipe(SessionPipe::Audio),
-        Rest::Pipe(SessionPipe::Battery),
-        Rest::Stop,
+    const BOUND: Duration = Duration::from_secs(2);
+    let sign_in = SignIn::new();
+    let hold = |part: Option<SessionPipe>| match part {
+        Some(pipe) => sign_in.endpoint(pipe, SESSION_INSTANCES).claim().unwrap(),
+        None => create_stop_event(&sign_in.stop("a")).unwrap(),
+    };
+    for part in [
+        Some(SessionPipe::Gpu),
+        Some(SessionPipe::Audio),
+        Some(SessionPipe::Battery),
+        None,
     ] {
-        let sign_in = SignIn::new();
-        let held = match rest {
-            Rest::Pipe(pipe) => sign_in.endpoint(pipe, 3).claim().unwrap(),
-            Rest::Stop => create_stop_event(&sign_in.stop("a")).unwrap(),
-        };
-        let started = Instant::now();
-        let refused = SignInLease::acquire(
-            sign_in.endpoints(),
-            &sign_in.stop("a"),
-            Duration::from_millis(100),
-        );
-        owned(refused);
-        let waited = started.elapsed();
-        assert!(waited >= Duration::from_millis(100) && waited < Duration::from_secs(10));
-        thread::scope(|scope| {
-            scope.spawn(move || {
-                thread::sleep(Duration::from_millis(100));
-                drop(held);
-            });
-            SignInLease::acquire(
-                sign_in.endpoints(),
-                &sign_in.stop("a"),
-                Duration::from_secs(30),
-            )
-            .unwrap();
-        });
+        for (released, starts) in [
+            (Duration::from_secs(1), true),
+            (BOUND, true),
+            (BOUND + POLL, false),
+        ] {
+            let clock = TestClock::releasing(vec![(released, hold(part))]);
+            assert_eq!(sign_in.start_on("a", &clock).is_ok(), starts, "{part:?}");
+            assert_eq!(clock.waited.get(), released.min(BOUND), "{part:?}");
+        }
     }
+    sign_in.assert_free();
+}
+
+/// The names share one bound: time spent on one is gone for the next.
+#[test]
+fn a_name_that_closes_late_leaves_less_time_for_the_next() {
+    let sign_in = SignIn::new();
+    let claim = |pipe| sign_in.endpoint(pipe, SESSION_INSTANCES).claim().unwrap();
+    let clock = TestClock::releasing(vec![
+        (Duration::from_secs(1), claim(SessionPipe::Gpu)),
+        (Duration::MAX, claim(SessionPipe::Audio)),
+    ]);
+    assert_eq!(
+        owned(sign_in.start_on("a", &clock)),
+        Owned::Pipe(SessionPipe::Audio, 5)
+    );
+    assert_eq!(clock.waited.get(), Duration::from_secs(2));
 }
 
 #[test]
@@ -390,7 +425,7 @@ fn holds_a_lease_until_it_is_killed() {
     };
     let sign_in = SignIn(names);
     let _lease: &'static SignInLease =
-        SignInLease::hold(sign_in.endpoints(), &sign_in.stop("a"), NO_WAIT).unwrap();
+        SignInLease::hold(sign_in.endpoints(), &sign_in.stop("a"), &SystemClock).unwrap();
     println!("held");
     std::io::stdout().flush().unwrap();
     thread::sleep(Duration::from_secs(60));
