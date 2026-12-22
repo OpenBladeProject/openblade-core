@@ -565,7 +565,8 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         internal List<string> Events { get; } = [];
         internal int ActiveSessions { get; private set; }
         internal int ClosedSessions { get; private set; }
-        public IReadOnlyList<string> EnumerateDevicePaths() => ["test"];
+        internal bool Present { get; set; } = true;
+        public IReadOnlyList<string> EnumerateDevicePaths() => Present ? ["test"] : [];
         public HidCandidateOpenResult TryOpen(string path, HidOpenParameters parameters) =>
             new(new OpenedCandidateHandle(new SafeFileHandle(new IntPtr(++nextHandle), ownsHandle: false)), null);
         public HidHandleIdentity ReadIdentity(OpenedCandidateHandle handle) => new(0x1532, ProductId, 1, 2, 91);

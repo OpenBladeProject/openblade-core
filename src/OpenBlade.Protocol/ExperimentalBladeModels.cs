@@ -729,17 +729,30 @@ internal static class ExperimentalBladeModels
             new ExpectedHostIdentity("Razer", model.ProductName, model.ModelNumber,
                 Array.Empty<string>(), FirmwareAdmissionScope.ModelScoped));
 
-    internal static ExperimentalBladeModel? FindCurrentHost()
+    // Windows product names that Razer also gave to laptops without a row here,
+    // such as 1532:0233 and 1532:020F ("Blade") or 1532:0205 ("Blade Stealth").
+    // The name identifies no model until its exact USB product is present.
+    internal static IReadOnlySet<string> NamesSharedByOtherLaptops { get; } =
+        new HashSet<string>(StringComparer.Ordinal) { "Blade", "Blade Stealth" };
+
+    internal static IReadOnlyList<ExperimentalBladeModel> FindCurrentHost()
     {
         if (!OperatingSystem.IsWindows())
         {
-            return null;
+            return [];
         }
         var registry = new WindowsRegistryValueSource();
-        var platform = new RuntimeWindowsPlatformEvidenceSource(registry);
-        return All.FirstOrDefault(model =>
-            CreateIdentity(model, registry, platform).ReadExactIdentity().Evidence is not null);
+        return FindHost(All, registry, new RuntimeWindowsPlatformEvidenceSource(registry));
     }
+
+    // Every model with this host's exact product name. The name alone does not
+    // choose between them; ExperimentalBladeFactory does, by exact USB product.
+    internal static IReadOnlyList<ExperimentalBladeModel> FindHost(IReadOnlyList<ExperimentalBladeModel> models,
+        IRegistryValueSource registry, IWindowsPlatformEvidenceSource platform) =>
+        models.FirstOrDefault(model => CreateIdentity(model, registry, platform).ReadExactIdentity().Evidence is not null)
+            is { } match
+            ? [.. models.Where(model => model.ProductName == match.ProductName)]
+            : [];
 }
 
 internal enum ExperimentalRecoveryScope
