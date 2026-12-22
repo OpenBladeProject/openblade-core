@@ -173,7 +173,7 @@ try {
                 '^build .*Installer\.wixproj ' {
                     $steps.Add('build installer')
                     $installerArguments.AddRange([string[]]$args)
-                    $signed = if ($args -ccontains '--property:SignOutput=true') { " signed by $thumbprint" }
+                    $signed = if ($args -ccontains '--property:SignOutput=true' -and -not $case.ContainsKey('UnsignedInstaller')) { " signed by $thumbprint" }
                     if (-not $case.ContainsKey('NoInstaller')) { Write-Fixture (Join-Path $output 'OpenBlade-Setup.exe') "installer$signed" }
                     if ($case.ContainsKey('OnInstaller')) { & $case.OnInstaller (Join-Path (Split-Path -Parent $output) 'bundle') }
                 }
@@ -383,6 +383,7 @@ try {
             @{ Expected = "*refused the package while running 'write'*"; Last = 'write inventory for agent.exe service.exe'; Case = @{ Exit = '* write *'; WriteExit = $true } },
             @{ Expected = 'The installer build failed with exit code 7'; Last = 'build installer'; Case = @{ Exit = '*Installer.wixproj*' } },
             @{ Expected = '*produced no OpenBlade-Setup.exe*'; Last = 'build installer'; Case = @{ NoInstaller = $true } },
+            @{ Expected = '*did not validly sign*OpenBlade-Setup.exe'; Last = 'build installer'; Case = @{ UnsignedInstaller = $true }; Extra = $signing },
             @{ Expected = 'The package holds a file that no step supplied: payload\native\extra.dll'; Last = 'build installer'
                 Case = @{ OnInstaller = { param($bundle) Write-Fixture (Join-Path $bundle 'payload\native\extra.dll') '' } } },
             @{ Expected = 'A packaged file changed after its last step: payload\OpenBlade.Service.exe'; Last = 'build installer'
