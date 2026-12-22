@@ -120,6 +120,21 @@ public sealed class NativeFirmwareQueryVectorTests
         });
     }
 
+    // ProductionBatteryPort also rejects a classified adapter state the model does not
+    // admit. RZ09-0581 admits SynapseAdapterStates, so that rejection has no case and the
+    // native record has none.
+    [Fact]
+    public void Rz090581AdmitsEveryAdapterStateManagedClassifies()
+    {
+        for (int value = 0; value <= ushort.MaxValue; value++)
+        {
+            Assert.True(AdapterPowerProtocol.TryDecodeQuery(
+                [(byte)(value >> 8), (byte)value], out AdapterPowerState state));
+            Assert.True(state == AdapterPowerState.Unknown
+                || AdapterPowerProtocol.SynapseAdapterStates.Contains(state));
+        }
+    }
+
     private static IEnumerable<Script> Scripts()
     {
         yield return new("no query", []);

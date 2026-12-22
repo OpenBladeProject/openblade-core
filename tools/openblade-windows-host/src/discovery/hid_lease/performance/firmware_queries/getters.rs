@@ -61,6 +61,8 @@ pub(super) static GETTERS: [Getter; 17] = [
     getter(0x03, 0x83, &[1, 5, 0], |_, id, reply| {
         BrightnessQuery::new(id).decode(reply).map(|_| true)
     }),
+    // RZ09-0581 admits every adapter state this classifies, so managed's
+    // model rejection of a classified one has no case.
     getter(0x07, 0x8C, &[0, 0], |_, id, reply| {
         AdapterPowerQuery::new(id)
             .decode(reply)

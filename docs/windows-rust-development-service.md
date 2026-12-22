@@ -1385,8 +1385,11 @@ record. It has one slot for each getter native sends on RZ09-0581 that managed
 managed refuses them, and native sends no serial number query. A composition
 records only the getters its features send. Each slot
 keeps the counts, the latest observation, the first and last failure and the
-last failure with a reply, with managed's outcomes, phases and faults. As in
-managed the reply payload, at most four bytes here, is kept only once the
+last failure with a reply, with managed's outcomes, phases and faults. The
+rejections of a valid reply are managed's too: an unrecognized adapter power,
+`0D/82` channels that disagree, High CPU with High GPU levels and a logo state
+and effect that name no mode. Managed's model rejection of a classified adapter
+power has no case, because RZ09-0581 admits every one. As in managed the reply payload, at most four bytes here, is kept only once the
 envelope, correlation, status and length passed, and the entry bypasses
 substring redaction. `NativeFirmwareQueryVectorTests` records the entry's text
 from managed's session, recorder and exporter for a failure at each phase, and
