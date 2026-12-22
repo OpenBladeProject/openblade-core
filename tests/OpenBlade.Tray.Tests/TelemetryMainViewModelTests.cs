@@ -611,8 +611,10 @@ public sealed class TelemetryMainViewModelTests : IDisposable
         await viewModel.StartTelemetryRecordingAsync("failed.csv", CancellationToken.None);
 
         failed.FailWriter(new IOException("The recording disk is full."));
+        // The view model clears the recording just before it sets the message.
         await WaitForAsync(() => !viewModel.IsTelemetryRecording
-            && viewModel.TelemetryRecordingPath is null);
+            && viewModel.TelemetryRecordingPath is null
+            && viewModel.TelemetryErrorMessage.Length > 0);
 
         Assert.Contains("failed.csv.partial", viewModel.TelemetryErrorMessage,
             StringComparison.Ordinal);
