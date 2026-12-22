@@ -208,7 +208,7 @@ async fn each_preset_is_one_direct_pair_from_every_confirmed_state() {
                 assert!(rows.iter().all(|r| r["destination"] == preset), "{case}");
                 assert!(rows.iter().all(|r| r["requested"]["value"] == preset));
                 // The private projection names the persistent override (source
-                // 4). Status metadata reports every external class as the one
+                // 4). Without `service-power-observation-v1` a status reports every external class as the one
                 // coarse class 3, where a battery preset is not eligible, so the
                 // projection then keeps its default slot; the override is kept.
                 let mut source = rig.source.lock().await;
@@ -218,7 +218,10 @@ async fn each_preset_is_one_direct_pair_from_every_confirmed_state() {
                 assert_eq!(projected["performanceOverride"]["value"], preset);
                 assert_eq!(
                     projected["desiredState"]["performance"],
-                    if actual == BATTERY || preset == SILENT.0 {
+                    if actual == BATTERY
+                        || preset == SILENT.0
+                        || cfg!(feature = "service-power-observation-v1")
+                    {
                         json!({"value": preset, "source": 4})
                     } else {
                         json!({"value": 1, "source": 1})

@@ -1872,6 +1872,8 @@ impl Runtime {
             if policy_fresh.authorize().is_none() {
                 return Ok(base.without_private_policy());
             }
+            #[cfg(feature = "service-power-observation-v1")]
+            let base = policy_runtime.classified(base, policy_fresh.as_ref(), &store)?;
             let power = base.thermal_power_source();
             // Saved intent is read at an unknown class without fresh AC
             // presence (see `status_query_power`).

@@ -732,6 +732,11 @@ pub(super) struct Runtime {
     // (`triggers::lifecycle`).
     #[cfg(feature = "service-profile-triggers-v1")]
     lifecycle: Rc<RefCell<Option<triggers::lifecycle::Tick>>>,
+    // What the last adapter classification means for the next lifecycle tick.
+    #[cfg(feature = "service-power-observation-v1")]
+    power_news: Rc<std::cell::Cell<triggers::lifecycle::power_class::PowerNews>>,
+    #[cfg(feature = "service-power-observation-v1")]
+    power_applied: Rc<std::cell::Cell<Option<triggers::lifecycle::power_class::Applied>>>,
     // The console session's interactive user, for the lifecycle tick's pair
     // when no report of that session was admitted and for its activation.
     // Unset reads the reporter and activates no one.
@@ -1034,14 +1039,16 @@ pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
 /// the class this user's last step classified from its own adapter reading
 /// (`Storage::observed_power`) stands in for it while the Windows power
 /// generation is unchanged, so the member classifies on PluggedIn or USB-C
-/// as that step did. No firmware is read here; managed reads the adapter
-/// periodically instead (a later slice).
+/// as that step did. No firmware is read here; `service-power-observation-v1`
+/// reads the adapter periodically, as managed does. A projected base may
+/// carry a retained class, which is no current one: it stays coarse too.
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) fn convergence_power(
     query: i32,
     fresh: &dyn Fresh,
     storage: &Storage,
 ) -> io::Result<i32> {
+    const EXTERNAL_UNKNOWN: i32 = 3;
     if query == 1 || query == UNKNOWN_POWER || fresh.on_battery() != Some(false) {
         return Ok(query);
     }
@@ -1049,8 +1056,8 @@ pub(super) fn convergence_power(
         Some(generation) => storage
             .observed_power(generation)?
             .filter(|class| matches!(class, 0 | 2))
-            .unwrap_or(query),
-        None => query,
+            .unwrap_or(EXTERNAL_UNKNOWN),
+        None => EXTERNAL_UNKNOWN,
     })
 }
 #[derive(Clone, serde::Serialize)]
@@ -1138,6 +1145,10 @@ impl Runtime {
             console_display: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             lifecycle: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_news: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_applied: Rc::default(),
             #[cfg(any(
                 feature = "service-profile-triggers-v1",
                 feature = "service-keyboard-driver-mode-v1",
@@ -1564,6 +1575,10 @@ impl Runtime {
             console_display: Rc::new(console_display.into()),
             #[cfg(feature = "service-profile-triggers-v1")]
             lifecycle: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_news: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_applied: Rc::default(),
             #[cfg(any(
                 feature = "service-profile-triggers-v1",
                 feature = "service-keyboard-driver-mode-v1",
@@ -1742,6 +1757,8 @@ impl Runtime {
                 #[cfg(not(feature = "service-fan-stop-v1"))]
                 return Ok(base);
             }
+            #[cfg(feature = "service-power-observation-v1")]
+            let base = runtime.classified(base, fresh.as_ref(), &store)?;
             let power = base.thermal_power_source();
             // The status base reports 3 for any power that is not battery,
             // Unknown included, and may be older than this read. A failed,

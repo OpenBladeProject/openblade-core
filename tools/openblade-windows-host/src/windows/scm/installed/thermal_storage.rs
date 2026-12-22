@@ -23,6 +23,8 @@ use openblade_domain::{
 use serde_json::{Value, json};
 
 use super::mailbox_read::CleanupScope;
+#[cfg(feature = "service-power-observation-v1")]
+use crate::service_status::observation::PowerClass;
 use std::{
     io,
     sync::{Arc, Mutex},
@@ -723,6 +725,13 @@ struct State {
         feature = "service-lighting-policy-v1"
     ))]
     power: Option<i32>,
+    // The last PluggedIn or UsbC class and its Windows power generation, and
+    // how the latest classification of a generation left it
+    // (`Storage::power_class`).
+    #[cfg(feature = "service-power-observation-v1")]
+    classified: Option<(i32, u64)>,
+    #[cfg(feature = "service-power-observation-v1")]
+    classification: Option<(u64, PowerClass)>,
     temporary_generation: Option<u64>,
     temporary_fan_generation: Option<u64>,
     battery_limit: Option<u8>,
@@ -862,6 +871,10 @@ impl Storage {
                     feature = "service-lighting-policy-v1"
                 ))]
                 power: None,
+                #[cfg(feature = "service-power-observation-v1")]
+                classified: None,
+                #[cfg(feature = "service-power-observation-v1")]
+                classification: None,
                 temporary_generation: None,
                 temporary_fan_generation: None,
                 battery_limit: None,
@@ -1046,6 +1059,18 @@ impl Storage {
         {
             s.power = Some(power);
         }
+        #[cfg(feature = "service-power-observation-v1")]
+        {
+            let state = if power == 3 {
+                PowerClass::Retained
+            } else {
+                PowerClass::Confirmed
+            };
+            s.classification = Some((generation, state));
+            if matches!(power, 0 | 2) {
+                s.classified = Some((power, generation));
+            }
+        }
         let s = &mut *s;
         s.temporary = s.temporary.take().and_then(|(value, saved)| {
             temporary_after(saved, s.temporary_generation, power, generation)
@@ -1076,7 +1101,33 @@ impl Storage {
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn observed_power(&self, generation: u64) -> io::Result<Option<i32>> {
         let s = self.state.lock().map_err(|_| denied())?;
+        #[cfg(feature = "service-power-observation-v1")]
+        if s.classification
+            .is_some_and(|(at, state)| at == generation && state != PowerClass::Confirmed)
+        {
+            return Ok(None);
+        }
         Ok(s.power.filter(|_| s.generation == Some(generation)))
+    }
+    /// An adapter classification at `generation` that found no class
+    /// (`power_class`): it reads and retires nothing, and a step's own
+    /// reading or the next classification replaces it.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn retain_power(&self, generation: u64, state: PowerClass) -> io::Result<()> {
+        self.state.lock().map_err(|_| denied())?.classification = Some((generation, state));
+        Ok(())
+    }
+    /// The last known class read at Windows power `generation`, and how the
+    /// latest reading at it left that class.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn power_class(&self, generation: u64) -> io::Result<(Option<i32>, PowerClass)> {
+        let s = self.state.lock().map_err(|_| denied())?;
+        let held = s.classified.filter(|(_, at)| *at == generation);
+        let state = s.classification.filter(|(at, _)| *at == generation);
+        Ok((
+            held.map(|(class, _)| class),
+            state.map_or(PowerClass::Confirmed, |(_, state)| state),
+        ))
     }
     /// The class the latest `observe_power` classified, whatever Windows
     /// power did since: the source managed's lighting power policy reads

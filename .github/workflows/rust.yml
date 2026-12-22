@@ -1457,6 +1457,8 @@ jobs:
           # the monitor's runs and the loop slot that starts them.
           $client = 'service-fan-stop-guardian-client-v1'
           $automatic = 'service-fan-stop-automatic-v1'
+          # The periodic adapter classification sends the client's supply query.
+          $classified = 'service-power-observation-v1'
           foreach ($lane in @(
               @($client, 'fan_stop'),
               @($client, 'mutation_fixture::fan_stop_entry_tests'),
@@ -1469,6 +1471,10 @@ jobs:
               @("service-live-readings-v1,$client", 'fan_stop'),
               @("service-live-readings-v1,$client", 'mcu_version_tests::an_unread_supply_query'),
               @("service-live-readings-v1,$client", 'fan_stop_temperatures'),
+              @($classified, 'power_observation'),
+              @($classified, 'power_class'),
+              @($classified, 'an_observe_state_waits_only_for_the_maintenance_read'),
+              @("service-lighting-restore-v1,$classified", 'power_class'),
               @($automatic, 'fan_stop'),
               @($automatic, 'fan_stop_guardian::automatic::'),
               @($automatic, 'fan_stop_monitor_loop'),
@@ -1617,6 +1623,7 @@ jobs:
               # The Fan Stop guardian backend alone and beside those writers.
               @('openblade-windows-service-candidate', 'service-fan-stop-guardian-client-v1'),
               @('openblade-windows-service-candidate', 'service-live-readings-v1,service-fan-stop-guardian-client-v1'),
+              @('openblade-windows-service-candidate', 'service-power-observation-v1'),
               @('openblade-windows-service-candidate', 'service-fan-stop-v1,service-profile-triggers-v1,service-one-shot-laptop-controls-v1,service-lighting-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-stop-guardian-client-v1'),
               # Automatic Stop alone and beside those writers.
               @('openblade-windows-service-candidate', 'service-fan-stop-automatic-v1'),

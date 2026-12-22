@@ -1039,6 +1039,12 @@ impl StatusSource for GuardedStatus {
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
+            // Managed classifies the adapter before anything else of its
+            // periodic pass, so a changed class is reconciled below.
+            #[cfg(feature = "service-power-observation-v1")]
+            if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                runtime.observe_power_class(reader, &publisher).await?;
+            }
             // The latest status is cloned only for an attempt that runs.
             let status = || publisher.borrow().active.clone();
             if let Some(status) = runtime.reconcile_lifecycle(&mailbox, status).await? {

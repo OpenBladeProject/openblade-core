@@ -2390,10 +2390,14 @@ async fn installed_temporary_clear_and_application_precedence_use_saved_canonica
     assert_eq!(status["status"]["writesBlocked"], true);
     assert_eq!(result["result"]["status"], 1);
     assert_eq!(status["status"]["confirmedState"]["performance"], 2);
-    assert_eq!(status["status"]["activePowerSource"], 3);
+    assert_eq!(status["status"]["activePowerSource"], STEP_POWER);
     // Typed mutation selected the application (confirmed 2 above), but later
-    // coarse external metadata cannot claim a resolved application power policy.
-    assert_eq!(status["status"]["desiredState"]["performance"]["source"], 1);
+    // coarse external metadata cannot claim a resolved application power
+    // policy. The class that step read, where it is published, does.
+    assert_eq!(
+        status["status"]["desiredState"]["performance"]["source"],
+        if STEP_POWER == 0 { 2 } else { 1 }
+    );
     assert!(status["status"]["performanceOverride"].is_null());
     rig.stop().await;
 }
@@ -3420,6 +3424,13 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
     assert!(result.is_ok());
     rig.stop().await;
 }
+/// The source a status reports once a step has read the full adapter: its
+/// class where the adapter is classified, else the coarse Windows source.
+const STEP_POWER: i32 = if cfg!(feature = "service-power-observation-v1") {
+    0
+} else {
+    3
+};
 #[tokio::test]
 async fn correction_unknown_external_metadata_preserves_temporary_intent_without_claiming_full_power()
  {
@@ -3434,7 +3445,7 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         }
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
-        assert_eq!(response["status"]["activePowerSource"], 3);
+        assert_eq!(response["status"]["activePowerSource"], STEP_POWER);
         // Windows AC is fresh presence for the unclassified source, so a fresh
         // read opens the controls; a retained or published status has no read.
         assert_eq!(

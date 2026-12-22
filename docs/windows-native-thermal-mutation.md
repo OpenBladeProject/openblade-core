@@ -1298,8 +1298,9 @@ The flag is true when any of these holds:
 | `hyperBoostJournalSafetyBlock`, `hyperBoostRestorePending` | managed's journal is not absent or Relinquished, or cannot be read (`HyperBoostStatus::journal_blocked`, `restore_pending`); an unreadable journal keeps the last answer, or blocks with none |
 | `laptopControlExecutor.RequiresReconciliation` | a pending one-shot record (`with_one_shot`) |
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
-| Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3 without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
-| Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3, with or without presence |
+| Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3, or a retained class, without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
+| Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3 or a retained class, with or without presence |
+| Conflicting adapter classes (`IsUnclassifiedExternalContext` false) | the last round's samples differed ([Periodic adapter classification](#periodic-adapter-classification)) |
 
 Still forced true: the initial and unavailable statuses, a retained read, a
 status stripped of its read witness, a status redacted for another caller
@@ -1390,8 +1391,70 @@ Differences from managed:
   (`request_triggers.rs`). If the first 07/8C reading after a plug-in
   conflicts and no further notice arrives, native keeps the previous profile
   until the next notice or request, where managed applies the destination
-  within about 15 s. A periodic native 07/8C observation is tracked
-  separately.
+  within about 15 s. With `service-power-observation-v1` native does too
+  ([Periodic adapter classification](#periodic-adapter-classification)).
+
+#### Periodic adapter classification
+
+`service-power-observation-v1` ports managed's
+`RefreshPowerSourceClassificationAsync` (`ServiceControlRuntime.cs`
+12887-13006), the first step of its 15 s periodic pass. It implies
+`service-profile-triggers-v1` and `service-fan-stop-guardian-client-v1`: it
+sends that client's read-only 07/8C query and applies a change as a lifecycle
+cause. Both package readers refuse it by name. Without it, a swap between the
+full and a USB-C adapter under unchanged Windows AC is noticed only by the next
+step that reads the adapter, and applies nothing.
+
+The origin tick runs it just before the lifecycle reconciliation
+(`Runtime::observe_power_class`, `power_class.rs`; the samples are
+`power_observation.rs`):
+
+- A round is due every 15 s on Windows AC, and at once for a Windows power
+  generation no round has ended under. Two agreeing known samples classify, two
+  different ones conflict, and five samples without either classify nothing.
+  One sample is one read job, at consecutive ticks.
+- The class whose saved intent was last applied at every class is kept with its
+  generation (`Runtime::power_applied`, managed's consumed
+  `Automation.PowerSource`). Another class is one lifecycle cause, whether the
+  round or a request's own step read it first. The same tick's reconciliation
+  applies it through its own fresh admission, journal and readback.
+- The same class writes nothing. After readings that classified nothing it
+  makes a parked cause due again.
+- A round without a class writes nothing. The last class stays published with
+  `observationReason` 3, thermal convergence sees no current class
+  (`Storage::observed_power`), and a conflict also sets `writesBlocked`.
+- With no class read under the current generation the status keeps source 3 and
+  reason 0.
+
+It takes no sample in low power, on battery or unknown Windows power, while a
+request holds the operation gate or a job holds the read lane, while the Fan
+Stop guardian owns the hardware, while the device is unverified or while the
+console pair's write capture is refused. A dark display does not stop it, as in
+managed. It asks for no live reading, so it never touches the GPU.
+
+Managed's other periodic steps already have native counterparts: the keyboard
+Driver-mode step, the lighting restore and renderer recovery, and the
+convergence loop's own read. Managed's periodic `ObserveAsync` runs only while
+a convergence observation or a pending drift is owed, which that loop covers.
+
+`status-observation-vectors.json` records managed's classifications, and
+`readiness_tests/power_class.rs` replays them. Differences from managed:
+
+- The samples are 500 ms apart, each with a thermal pair read before it, where
+  managed sends up to five queries in one pass.
+- A query that is sent and not answered ends its round and pauses the next for
+  15 s, doubling to 300 s, because it quarantines its transaction ID. Managed
+  samples again at once and at every pass. A failed thermal read ends the round
+  too.
+- A reply that names battery under Windows AC counts as unknown. Managed also
+  blocks writes in its status; native refuses every write whose own reading
+  disagrees with Windows power.
+- A locked session, another console user or a competing controller stops the
+  rounds, where managed still classifies. A class first read after a controller
+  left is taken as applied, so nothing overwrites what the user chose there.
+- A request's own write runs before the full reconciliation of a swapped
+  adapter, which follows at the next round. Managed reconciles first and then
+  serves the request.
 
 Resolution uses eligible manual intent, then the current application report's
 performance override, then the matching power profile. Desired performance
@@ -3322,8 +3385,8 @@ PluggedIn and USB-C as that step read them, and a fan request's own
 publication and the projection it retains agree. Before any such step, and
 after a change of the Windows power kind, AC is PowerUnsettled. A swap
 between full and limited adapters under unchanged AC presence is not seen
-until the next step. Full parity needs managed's periodic 07/8C adapter
-read in the status read job, a separate slice.
+until the next step, or with `service-power-observation-v1` until the next
+round ([Periodic adapter classification](#periodic-adapter-classification)).
 
 Native differs from managed in these ways:
 

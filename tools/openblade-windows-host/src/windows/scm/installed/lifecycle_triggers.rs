@@ -62,6 +62,10 @@
 use super::*;
 use std::sync::atomic::AtomicU64;
 
+#[cfg(feature = "service-power-observation-v1")]
+#[path = "power_class.rs"]
+pub(in super::super) mod power_class;
+
 /// An inter-tick gap this long is time the Service did not run, such as
 /// Modern Standby without a suspend notice: the reporter could not renew
 /// then either, so the lease is renewed as at a gate boundary. Every tick
@@ -319,6 +323,20 @@ impl Runtime {
                 let slept = now.saturating_duration_since(prior.at) >= SLEPT;
                 let expired = self.renew_or_expire_lease(causes.boundary || slept || low);
                 (causes, slept, expired, prior.pending)
+            }
+        };
+        // The adapter classification's own cause: a changed class is a power
+        // change, and one confirmed again makes a parked cause due, as
+        // managed reruns its deferred transition at the next observation.
+        #[cfg(feature = "service-power-observation-v1")]
+        let causes = {
+            let news = self.power_news.take();
+            if let Some(pending) = pending.as_mut().filter(|_| news.recovered) {
+                pending.tried = None;
+            }
+            Causes {
+                power: causes.power || news.changed,
+                ..causes
             }
         };
         // Managed's automatic Fan Stop pauses at the same transitions: a gap
@@ -608,6 +626,8 @@ impl Runtime {
             )
             .await?;
         let debt = reconciled.after(owed, attempts);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.applied_power(owed, debt, reconciled.unchanged, &storage)?;
         self.owe(key, debt);
         // A debt left owed ran nothing possibly submitted and has retries
         // left, or was deferred (`Reconciled::after`): a step the write epoch

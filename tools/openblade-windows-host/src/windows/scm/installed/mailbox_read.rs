@@ -70,6 +70,10 @@ mod live_readings;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "fan_stop_supply.rs"]
 pub(super) mod fan_stop_supply;
+// The adapter class managed observes periodically, on a read job of its own.
+#[cfg(feature = "service-power-observation-v1")]
+#[path = "power_observation.rs"]
+pub(super) mod power_observation;
 #[cfg(any(
     feature = "service-live-readings-v1",
     feature = "service-fan-stop-guardian-client-v1"
@@ -1611,6 +1615,8 @@ pub(super) struct ReadSource {
     cpu: Rc<cpu_temperature::Host>,
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     fan_stop_supply: Rc<fan_stop_supply::Supply>,
+    #[cfg(feature = "service-power-observation-v1")]
+    power_observer: Rc<power_observation::Observer>,
     metadata: Rc<RefCell<Option<Arc<Publication>>>>,
 }
 impl ReadSource {
@@ -1628,9 +1634,14 @@ impl ReadSource {
         // The Fan Stop supply query reads Windows power as a request
         // capture does.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let source = Self {
-            fan_stop_supply: Rc::new(fan_stop_supply::Supply::with_power(Arc::new(power))),
-            ..source
+        let source = {
+            let power: Arc<dyn fan_stop_supply::Power> = Arc::new(power);
+            Self {
+                fan_stop_supply: Rc::new(fan_stop_supply::Supply::with_power(power.clone())),
+                #[cfg(feature = "service-power-observation-v1")]
+                power_observer: Rc::new(power_observation::Observer::with_power(power)),
+                ..source
+            }
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
         let source = source.with_mutation(MutationFactories::native());
@@ -1756,6 +1767,8 @@ impl ReadSource {
             cpu: Rc::new(cpu_temperature::Host::none()),
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             fan_stop_supply: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_observer: Rc::default(),
             metadata: Rc::default(),
         }
     }
@@ -2036,6 +2049,38 @@ impl ReadSource {
         let current = publisher.borrow().active.clone();
         Some((deadline, self.observe(current, deadline, publisher.clone())))
     }
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn power_observer(&self) -> Rc<power_observation::Observer> {
+        self.power_observer.clone()
+    }
+    /// The Windows power generation an adapter sample is owed under at `now`:
+    /// only for a verified device whose reads are admitted, and not while the
+    /// Fan Stop guardian blocks them, as `verification_read`.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn power_class_due(&self, now: Instant) -> Option<u64> {
+        if self.fan_stop_startup.blocks() || !self.retained_verified() {
+            return None;
+        }
+        self.power_observer.due(now)
+    }
+    /// One read job carrying one adapter sample. It serves no ObserveState, so
+    /// it asks for no live reading.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn power_class_read(
+        &self,
+        publisher: &watch::Sender<Arc<Publication>>,
+        generation: u64,
+    ) -> (Instant, Observation) {
+        self.power_observer.ask(generation);
+        let deadline = Instant::now() + device_verification::BUDGET;
+        let current = publisher.borrow().active.clone();
+        (deadline, self.observe(current, deadline, publisher.clone()))
+    }
+    /// Publishes the retained status again after what it projects changed.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn republish(&self, publisher: &watch::Sender<Arc<Publication>>) -> io::Result<()> {
+        self.decorate(publisher, None)
+    }
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
     pub(super) fn idle_for_tests(&self) -> bool {
         self.phase.get() == MutationPhase::Idle
@@ -2146,6 +2191,9 @@ impl ReadSource {
         let observe_state = crate::service_status::serving_observe_state();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let refreshing = fan_stop_supply::refreshing();
+        // Set by `power_class_read` for the one job it creates.
+        #[cfg(feature = "service-power-observation-v1")]
+        let sampling = self.power_observer.take();
         Box::pin(async move {
             if source.lease.authorize().is_none() {
                 source.decorate(&publisher, None)?;
@@ -2171,10 +2219,22 @@ impl ReadSource {
             let Ok(_serial) = source.operation.try_lock() else {
                 return Ok(None);
             };
+            // The classification's read marks its hold as the maintenance read
+            // does: it waits on nothing an observation holds, either.
+            #[cfg(feature = "service-power-observation-v1")]
+            let refreshing_lane = refreshing || sampling;
+            #[cfg(all(
+                feature = "service-fan-stop-guardian-client-v1",
+                not(feature = "service-power-observation-v1")
+            ))]
+            let refreshing_lane = refreshing;
             // With a guardian, an ObserveState waits only for the Fan Stop
             // maintenance read, which waits on nothing an observation holds.
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-            let Some(_lane) = source.enter_observation(observe_state, refreshing).await else {
+            let Some(_lane) = source
+                .enter_observation(observe_state, refreshing_lane)
+                .await
+            else {
                 return Ok(None);
             };
             // The maintenance read bounds the next one from here, whatever
@@ -2236,6 +2296,8 @@ impl ReadSource {
                 None if observe_state => source.fan_stop_supply.query(Instant::now()),
                 None => None,
             };
+            #[cfg(feature = "service-power-observation-v1")]
+            let sample = sampling.then(|| source.power_observer.query()).flatten();
             // The worker runs one job at a time, so this orders the readings.
             let started = Instant::now();
             // Any caller's job under this admission settles the read the source
@@ -2274,8 +2336,18 @@ impl ReadSource {
                         fan_rpm: fan_query,
                         #[cfg(feature = "service-live-readings-v1")]
                         mcu_version: mcu_query,
-                        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+                        #[cfg(all(
+                            feature = "service-fan-stop-guardian-client-v1",
+                            not(feature = "service-power-observation-v1")
+                        ))]
                         fan_stop_supply: supply.as_ref().map(fan_stop_supply::Asked::query),
+                        // A classification's job serves no ObserveState and is
+                        // no maintenance read, so it carries no `supply`.
+                        #[cfg(feature = "service-power-observation-v1")]
+                        fan_stop_supply: supply
+                            .as_ref()
+                            .map(fan_stop_supply::Asked::query)
+                            .or(sample),
                     },
                 )
                 .await;
@@ -2289,6 +2361,14 @@ impl ReadSource {
                     _ => crate::discovery::performance::SupplyRead::NotRequested,
                 };
                 source.fan_stop_supply.settle(asked, read, Instant::now());
+            }
+            #[cfg(feature = "service-power-observation-v1")]
+            if sampling {
+                let read = match &result {
+                    Ok(Some(reading)) => Some(reading.fan_stop_supply),
+                    _ => None,
+                };
+                source.power_observer.settle(read, Instant::now());
             }
             // Any job that read a pair out of the Stop's scope drops the kept
             // class, whether or not it carried the query.

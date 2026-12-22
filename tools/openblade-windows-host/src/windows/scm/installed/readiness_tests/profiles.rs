@@ -712,6 +712,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // And its guardian client.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     let expected = format!("{expected},service-fan-stop-guardian-client-v1");
+    // The periodic adapter classification that sends the client's query.
+    #[cfg(feature = "service-power-observation-v1")]
+    let expected = format!("{expected},service-power-observation-v1");
     // GPU clock tuning, before the shortcut (build.rs).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     let expected = format!("{expected},service-gpu-clock-tuning-v1");

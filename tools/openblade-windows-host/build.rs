@@ -285,6 +285,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the periodic adapter classification, which starts reconciliations.
+        let capabilities = if role == "service" && has("service-power-observation-v1") {
+            format!("{capabilities},service-power-observation-v1")
+        } else {
+            capabilities
+        };
         // Nor GPU clock tuning, which writes NVIDIA driver state through NVML.
         let capabilities = if role == "service" && has("service-gpu-clock-tuning-v1") {
             format!("{capabilities},service-gpu-clock-tuning-v1")
