@@ -19,7 +19,7 @@ source-reviewed models and their different feature sets.
 
 | Laptop | Exact Windows product name | USB identity | Synapse product | Initial controls |
 | --- | --- | --- | --- | --- |
-| Blade 18 (2025), RZ09-0529 | `Blade 18 - RZ09-0529` | `1532:02C7` | 711 | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom Low/Medium/High, Automatic fans, GPU core and memory clock offsets, bounded charge limits, experimental temporary full charge; no Maximum Fans |
+| Blade 18 (2025), RZ09-0529 | `Blade 18 - RZ09-0529` | `1532:02C7` | 711 | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom CPU and GPU Low/Medium/High/Boost, Automatic fans, GPU core and memory clock offsets, bounded charge limits, experimental temporary full charge; no Maximum Fans |
 | Blade 14 (2024), RZ09-0508 | `Blade 14 - RZ09-0508` | `1532:02B6` | 694 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, bounded charge limits, experimental temporary full charge |
 | Blade 16 (2024), RZ09-0510 | `Blade 16 - RZ09-0510` | `1532:02B7` | 695 | Balanced, Silent, Turbo, Custom Low/Medium/High with CPU Boost, Automatic fans, Maximum Fans, [HyperBoost](experimental-hyperboost-evidence.md#blade-16-2024-exact-synapse-definitions), bounded charge limits, experimental temporary full charge |
 | Blade 18 (2024), RZ09-0509 | `Blade 18 - RZ09-0509` | `1532:02B8` | 696 | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic fans, Maximum Fans, bounded charge limits, experimental temporary full charge |
@@ -29,9 +29,19 @@ AC, except Battery Saver on Blade 18 (2025), which is a battery mode. Turbo is
 firmware mode 1; Maximum Power on product 711 is mode 2. Those modes remain
 distinct. Battery Balanced uses mode 6. Custom CPU and GPU levels include Low (0), Medium (1) and High (2).
 Blade 14 (2024) and Blade 16 (2024) additionally support CPU Boost (3), established
-by their exact-model CPU selector and direct thermal setter path. The two Blade 18
-models remain bounded to CPU levels 0–2; their native overclocking UI labelled
-Boost does not establish firmware level 3.
+by their exact-model CPU selector and direct thermal setter path. Blade 18 (2025)
+and Blade 18 (2026) support level 3 for the CPU and the GPU in every combination:
+their own performance pages list Max as value 3 for both and send it through the
+same level setter.
+Blade 18 (2024) remains bounded to CPU levels 0–2; its native overclocking UI
+labelled Boost does not establish firmware level 3.
+
+CPU level 4 is Synapse's overclocking level. On RZ09-0508, Synapse also stores it
+for a CPU power limit in Custom. OpenBlade never writes it. When Synapse left it
+active, the service reads Custom with unknown levels, and the next level you set
+replaces it, as Synapse's own CPU level setter does. The app keeps showing the
+levels you last chose, without a notice
+([review](../evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json)).
 
 Charge protection offers 50, 55, 60, 65, 70, 75 and 80 percent. The application's
 100% selection disables protection; it does not admit enabled thresholds from
@@ -171,7 +181,7 @@ range. See the [RZ09-0406 source review](source-reviewed-blades-issue-1048.md).
 | Blade Pro 17 (Early 2021), RZ09-0368 | `Blade Pro 17 (Early 2021) - RZ09-0368` | `1532:026E` | [622](source-reviewed-rz09-0368.md) | Balanced; Custom CPU 0–3, GPU 0–2 |
 | Blade 15 Base (Mid 2021), RZ09-0410 | `Blade 15 Base Model (Mid 2021) - RZ09-0410` | `1532:027A` | [634](source-reviewed-rz09-0410.md) | Balanced, Gaming, Creator; no Custom |
 | Blade 15 (2023), RZ09-0485 | `Blade 15 - RZ09-0485` | `1532:029E` | [670](source-reviewed-rz09-0485.md) | Balanced, Silent; Custom CPU 0–3, GPU 0–2; battery Balanced raw 6; charge limits |
-| Blade 18 (2026), RZ09-0582 | `Blade 18 - RZ09-0582` | `1532:02E1` | [737](source-reviewed-rz09-0582.md) | Balanced, Silent, Turbo, Maximum Power; Custom CPU/GPU 0–2; battery Balanced raw 6 and Battery Saver raw 3; charge limits, temporary full charge, clock offsets |
+| Blade 18 (2026), RZ09-0582 | `Blade 18 - RZ09-0582` | `1532:02E1` | [737](source-reviewed-rz09-0582.md) | Balanced, Silent, Turbo, Maximum Power; Custom CPU/GPU 0–3; battery Balanced raw 6 and Battery Saver raw 3; charge limits, temporary full charge, clock offsets |
 
 All use write profile 1. AC presets need external power; DC keeps Balanced
 unless the table names a battery preset. Several of these laptops report the plain

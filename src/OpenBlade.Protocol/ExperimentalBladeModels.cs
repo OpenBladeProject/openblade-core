@@ -44,6 +44,7 @@ internal static class ExperimentalBladeModels
             return [
                 new(!thermal.SupportsCustom ? thermal.SupportsCreator
                         ? "ThermalPresetsOnlyBalancedGamingCreator" : "ThermalPresetsOnlyBalancedGaming"
+                    : thermal.SupportsGpuBoost ? "PerformanceAndCustomLevels0To3"
                     : thermal.SupportsCpuBoost ? "PerformanceAndCustomCpu0To3Gpu0To2" : "PerformanceAndCustomLevels0To2",
                     "SynapseSourceBackedWithoutPhysicalValidation", sources),
                 // Products 581, 587 and 589 select the same Wattage device class; its

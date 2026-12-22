@@ -7,7 +7,7 @@ records the files, hashes and offsets.
 
 | Model | Windows product name | USB | Synapse | Custom levels |
 | --- | --- | --- | --- | --- |
-| RZ09-0582, Blade 18 (2026) | `Blade 18 - RZ09-0582` | `1532:02E1` | 737 | CPU/GPU 0–2 |
+| RZ09-0582, Blade 18 (2026) | `Blade 18 - RZ09-0582` | `1532:02E1` | 737 | CPU/GPU 0–3 |
 
 ## Identity
 
@@ -33,8 +33,8 @@ Each range is the overlap of the two ranges in the Synapse files. The laptop's
 own `0D/83` reply can narrow it further. The lower limits used for RZ09-0529
 came from its EC firmware and don't apply here.
 
-Synapse also shows a fourth Custom level, Max, for the CPU and GPU. OpenBlade
-offers levels 0–2.
+Synapse calls the fourth Custom level Max for the CPU and GPU. OpenBlade shows it
+as Boost ([review](../evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json)).
 
 ## Battery
 

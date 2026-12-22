@@ -56,7 +56,7 @@ public sealed partial class SourceReviewedBladeModelTests
             CustomCombinations: 12, Logo: false, Battery: true),
         new(0x02E1, "RZ09-0582", "Blade 18 - RZ09-0582",
             [PerformancePreset.Balanced, PerformancePreset.Silent, PerformancePreset.Turbo, PerformancePreset.MaximumPower, PerformancePreset.BatteryBalanced, PerformancePreset.BatterySaver, PerformancePreset.Custom],
-            CustomCombinations: 9, Logo: true, Battery: true),
+            CustomCombinations: 16, Logo: true, Battery: true),
     ];
 
     public static TheoryData<int> December2026Products => [.. December2026.Select(model => model.Product)];
@@ -163,9 +163,9 @@ public sealed partial class SourceReviewedBladeModelTests
 
         Assert.Equal(combinations > 0, await Accepts(new(CustomPerformanceLevel.High, CustomPerformanceLevel.High)));
         Assert.Equal(combinations > 0, await Accepts(new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Medium)));
-        // CPU level 3 only where the product's own page offers it with this contract.
-        Assert.Equal(combinations == 12, await Accepts(new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High)));
-        Assert.Throws<ArgumentException>(() => new CustomPerformanceSettings(CustomPerformanceLevel.High, CustomPerformanceLevel.Boost));
+        // Level 3 only where the product's own page offers it with this contract.
+        Assert.Equal(combinations >= 12, await Accepts(new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High)));
+        Assert.Equal(combinations == 16, await Accepts(new(CustomPerformanceLevel.High, CustomPerformanceLevel.Boost)));
         // RZ09-0485 has Maximum Fans in Synapse only with CPU Boost and GPU High; no row admits it.
         Assert.False(await Accepts(new(CustomPerformanceLevel.High, CustomPerformanceLevel.High) { MaximumFans = true }));
         Assert.False(await Accepts(new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High) { MaximumFans = true }));

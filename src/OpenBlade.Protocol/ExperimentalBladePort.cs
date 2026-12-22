@@ -460,6 +460,18 @@ internal sealed partial class ExperimentalBladePort(
     private async Task<ProductionPerformanceFanState> ReadPerformanceAsync(
         CancellationToken cancellationToken,
         bool allowTransitionalFanTargets = false,
+        bool readManualTargets = true) =>
+        (await ReadPerformanceWithLevelsAsync(cancellationToken, allowTransitionalFanTargets, readManualTargets)
+            .ConfigureAwait(false)).State;
+
+    /// <summary>
+    /// <c>Levels</c> is set only while Custom is active. A stored Synapse CPU overclocking
+    /// level is reported there and leaves <c>State.CustomPerformance</c> null, so Custom is
+    /// confirmed with unknown levels.
+    /// </summary>
+    private async Task<(ProductionPerformanceFanState State, StoredCustomLevels? Levels)> ReadPerformanceWithLevelsAsync(
+        CancellationToken cancellationToken,
+        bool allowTransitionalFanTargets = false,
         bool readManualTargets = true)
     {
         (ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second) =
@@ -507,8 +519,9 @@ internal sealed partial class ExperimentalBladePort(
             _ => UnsupportedPerformanceMode(first.Span),
         };
         FanMode fans = first.Span[3] == 0 ? FanMode.Automatic : FanMode.Fixed;
-        CustomPerformanceSettings? custom = mode == 4 && SupportsExperimentalCustom(model)
-            ? await ReadCustomPerformanceAsync(cancellationToken).ConfigureAwait(false) : null;
+        StoredCustomLevels? custom = mode == 4 && SupportsExperimentalCustom(model)
+            ? await ReadStoredCustomLevelsAsync(cancellationToken).ConfigureAwait(false)
+            : null;
         // Synapse runs mode-7 HyperBoost with manual fans at 3400-5200 RPM (main bytes
         // 28,478 for 671, 145,346 for 669 and 145,857 for 695). No admitted range covers
         // mode 7 on any of them, so report HyperBoost with manual fans and skip the
@@ -551,7 +564,7 @@ internal sealed partial class ExperimentalBladePort(
         {
             RecordQuery("Performance", "Confirmed", confirmed: $"{(hyperBoost ? "HyperBoost" : performance?.ToString())}/{fans}");
         }
-        return new(performance, fans) { HyperBoostActive = hyperBoost, CustomPerformance = custom };
+        return (new(performance, fans) { HyperBoostActive = hyperBoost, CustomPerformance = custom?.Settings }, custom);
     }
 
     private PerformancePreset? UnsupportedPerformanceMode(ReadOnlySpan<byte> payload)
@@ -584,7 +597,8 @@ internal sealed partial class ExperimentalBladePort(
         try
         {
             RequirePerformanceWriteAdmission(value);
-            ProductionPerformanceFanState baseline = await ReadPerformanceAsync(cancellationToken).ConfigureAwait(false);
+            (ProductionPerformanceFanState baseline, StoredCustomLevels? baselineLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
             policy.Record("Performance", "Baseline", "Confirmed", requested: value.ToString(),
                 confirmed: $"{(baseline.HyperBoostActive ? "HyperBoost" : baseline.Performance?.ToString())}/{baseline.Fans}");
             if (baseline.Performance == value)
@@ -603,7 +617,7 @@ internal sealed partial class ExperimentalBladePort(
                         : "Experimental performance changes require confirmed Automatic fans.");
             }
             if (baseline.Fans == FanMode.Fixed
-                && (baseline.HyperBoostActive || baseline.CustomPerformance?.MaximumFans == true))
+                && (baseline.HyperBoostActive || baselineLevels?.MaximumFans == true))
             {
                 throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
                     "The fixed-fan baseline conflicts with a firmware fan override.");

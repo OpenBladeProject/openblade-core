@@ -81,13 +81,14 @@ CPU поддерживаются 5000 об/мин. Проверка кривых
 
 | Ноутбук | Номер модели | Настройки |
 | --- | --- | --- |
-| Blade 18 (2025) | `RZ09-0529` | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom Low/Medium/High, Automatic, фиксированные обороты и кривые, смещения частот ядра и памяти GPU, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
+| Blade 18 (2025) | `RZ09-0529` | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom CPU и GPU Low/Medium/High/Boost, Automatic, фиксированные обороты и кривые, смещения частот ядра и памяти GPU, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 | Blade 14 (2024) | `RZ09-0508` | Balanced, Silent, Turbo, Custom Low/Medium/High с CPU Boost, Automatic, фиксированные обороты и кривые, Maximum Fans, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 | Blade 16 (2024) | `RZ09-0510` | Balanced, Silent, Turbo, Custom Low/Medium/High с CPU Boost, Automatic, фиксированные обороты и кривые, Maximum Fans, HyperBoost с подставкой и без неё, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 | Blade 18 (2024) | `RZ09-0509` | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic, фиксированные обороты и кривые, Maximum Fans, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 
 Все четыре модели предлагают уровни CPU/GPU Low, Medium и High в Custom.
-CPU Boost дополнительно доступен только на Blade 14 (2024) и Blade 16 (2024).
+На Blade 14 (2024) и Blade 16 (2024) также доступен CPU Boost. На Blade 18 (2025)
+уровень Boost доступен и для CPU, и для GPU; в Synapse он называется Max.
 
 Все четыре модели предлагают Balanced от аккумулятора. Остальные перечисленные
 режимы требуют подтверждённой полной мощности адаптера, кроме Battery Saver на
@@ -219,7 +220,7 @@ RZ09-0313 — в [обзоре RZ09-0313](../source-reviewed-rz09-0313.md).
 
 | Ноутбук | Номер модели | Режимы и диапазоны ручного управления вентиляторами |
 | --- | --- | --- |
-| [Blade 18 (2026)](../source-reviewed-rz09-0582.md) | `RZ09-0582` | Balanced 3400–5200, Silent 3400–3800, Turbo и Maximum Power 3300–5400 об/мин; Custom CPU/GPU Low/Medium/High, 4000–5300 об/мин; от аккумулятора — Balanced (3400–5200 об/мин) и Battery Saver; смещения частот ядра и памяти GPU; предел заряда 50–80 % с шагом 5 % или без ограничения; экспериментальная временная полная зарядка |
+| [Blade 18 (2026)](../source-reviewed-rz09-0582.md) | `RZ09-0582` | Balanced 3400–5200, Silent 3400–3800, Turbo и Maximum Power 3300–5400 об/мин; Custom CPU/GPU Low/Medium/High/Boost, 4000–5300 об/мин; от аккумулятора — Balanced (3400–5200 об/мин) и Battery Saver; смещения частот ядра и памяти GPU; предел заряда 50–80 % с шагом 5 % или без ограничения; экспериментальная временная полная зарядка |
 | [Blade 15 (2023)](../source-reviewed-rz09-0485.md) | `RZ09-0485` | Balanced и Silent 3400–5200 об/мин; Custom CPU Low/Medium/High/Boost и GPU Low/Medium/High; предел заряда 50–80 % с шагом 5 % или без ограничения |
 | [Blade 15 Base (Mid 2021)](../source-reviewed-rz09-0410.md) | `RZ09-0410` | Balanced 4200–5400, Gaming и Creator 4800–5400 об/мин |
 | [Blade 15 Advanced (Early 2021)](../source-reviewed-rz09-0367.md) | `RZ09-0367` | Balanced 3700–5300 об/мин; Custom CPU Low/Medium/High/Boost и GPU Low/Medium/High |
@@ -280,6 +281,9 @@ Blade 14 (2025) также
 - Уровни CPU/GPU в Custom: Low, Medium и High. Blade 16 (2023) также предлагает
   CPU Boost и сочетание High/High. Blade 18 (2023) поддерживает все 12 сочетаний,
   включая Boost/Medium и High/High, на основе независимого управления уровнями в Synapse.
+  Если в Synapse остался включён разгон CPU, при входе в Custom OpenBlade заменит его
+  уровень CPU выбранным. Настройки напряжения
+  и мощности Synapse при этом не меняются.
 - RZ09-0328 использует однозонную RGB-подсветку; Wave и управление логотипом
   не поддерживаются. Более новые модели предлагают яркость, встроенные эффекты
   и подсветку логотипа. Static RGB на обеих моделях Blade 14, Blade 16 (2023)
