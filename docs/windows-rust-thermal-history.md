@@ -235,31 +235,31 @@ This stage performs no producer activation, packaging default switch or install.
 
 ## Native-to-managed handback
 
-A thermal producer that crashed leaves its terminal owner record Active or
-Retiring. Setup's RetireRecoverableSelection, under the exact reacquired custody
-of that epoch, proves that process exited: its launch record exists and no drain
-does. The proof is held in memory as the expected
-attempts/exited-PID-CREATED.bin, with the lines OpenBlade.NativeAttemptExited.v1,
-epoch, launch-record SHA-256, PID and creation time. Attempt history, thermal
-classification, the handback record and the retirement proof are all validated
-with that in-memory exit. Nothing is written until every refusal check passes;
-a refused retirement leaves the attempts directory byte-identical. The commit
-sequence is then: handback record, proof snapshot, exit marker, retirement. The
-native launcher refuses the unknown marker name, so the marker is published only
-directly before retirement. A crash anywhere in the sequence reruns from the
-same evidence. A handback record already published is reused when it carries
-the same epoch and history commitment; any other existing record refuses. The
-proof snapshot and exit marker already published must be byte-identical and are
-reused. Other readers accept only an existing exact marker. Metadata-only
-producers never publish one, and only the custody holder of that epoch receives
-the exit.
+A thermal producer that crashed, or whose Stop found this journal in doubt,
+leaves its terminal owner record Active or Retiring. Setup's
+RetireRecoverableSelection, under the exact reacquired custody of that epoch,
+proves that process exited: its launch record exists and no drain does. The
+proof is held in memory as the expected attempts/exited-PID-CREATED.bin, with
+the lines OpenBlade.NativeAttemptExited.v1, epoch, launch-record SHA-256, PID
+and creation time. Attempt history, thermal classification, the handback record
+and the retirement proof are all validated with that in-memory exit. Nothing is
+written until every refusal check passes; a refused retirement leaves the
+attempts directory byte-identical. The commit sequence is then: handback record,
+proof snapshot, exit marker, retirement. The native launcher refuses the unknown
+marker name, so the marker is published only directly before retirement. A crash
+anywhere in the sequence reruns from the same evidence. A handback record
+already published is reused when it carries the same epoch and history
+commitment; any other existing record refuses. The proof snapshot and exit
+marker already published must be byte-identical and are reused. Other readers
+accept only an existing exact marker. Metadata-only producers never publish one,
+and only the custody holder of that epoch receives the exit.
 
 The handback is one-way. Native never settles the handed-back tail, and every
 reader without a proven exit requires settled history, so no later native
 generation can own firmware state after a handback; managed holds those
-obligations from then on. Two cases still refuse retirement and preserve
-history: a crash between an owner's Reserved and Active records, and a launch by
-a process other than the terminal owner that left no drain.
+obligations from then on. Which ends of a Service retire and which Setup refuses
+is one table in [the package
+guide](windows-native-package-epochs.md#how-a-process-ends).
 
 With that exit, the tail is classified instead of refused. Every unsettled or
 owned row must belong to the exited owner:
