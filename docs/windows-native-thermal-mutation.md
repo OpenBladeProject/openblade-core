@@ -869,7 +869,10 @@ Native differs from managed here in these ways:
     row and the GPU fence refuse it. So does an unconfirmed one-shot
     laptop-control write, before any read, as managed's is Blocked
     (ServiceControlRuntime.cs 6932): Stop then reports the exit as not made,
-    and the next boundary after the record is read back exits. Each setter is
+    and the next boundary after the record is read back exits. An ownership
+    a reading already ended is decided before that record and the guardian's
+    recovery, as managed's is (13257-13290): the Stop succeeds, and the
+    journal is settled where the cleanup admission allows its rows. Each setter is
     admitted on a classified class that agrees with Windows
     (`admits_restore_class`), behind its own durable row, and settles on its
     exact acknowledgement and the independent readback. The admission names no

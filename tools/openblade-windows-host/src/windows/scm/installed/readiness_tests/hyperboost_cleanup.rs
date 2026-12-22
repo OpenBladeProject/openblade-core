@@ -283,6 +283,95 @@ async fn a_pending_one_shot_record_exits_nothing_at_stop() {
     assert_left_owned(&rig, before, rows);
 }
 
+/// A refusal of the exit itself, and how it is arranged.
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[derive(Clone, Copy, Debug)]
+enum Refusal {
+    #[cfg(feature = "service-fan-stop-v1")]
+    Guardian,
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    OneShot,
+}
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+impl Refusal {
+    const ALL: &[Self] = &[
+        #[cfg(feature = "service-fan-stop-v1")]
+        Self::Guardian,
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        Self::OneShot,
+    ];
+    async fn arrange(self, rig: &Rig) {
+        match self {
+            #[cfg(feature = "service-fan-stop-v1")]
+            Self::Guardian => crate::installed::readiness::tests::mutation::fan_stop::fence(
+                rig,
+                openblade_domain::fan_stop::reservation::StartupDisposition::Unresolved,
+            ),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            Self::OneShot => {
+                crate::installed::readiness::tests::mutation::one_shot::pend(rig).await;
+            }
+        }
+    }
+}
+/// Takes a reading that shows firmware out of owned HyperBoost.
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+async fn seen_out(rig: &Rig) {
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+    observed(rig, 1).await;
+}
+
+/// Managed decides whether HyperBoost is still owned
+/// (ServiceControlRuntime.cs 13257-13290) before the guardian's recovery
+/// (6909) or an unconfirmed one-shot write (6932) can block the exit. A
+/// reading that ended the ownership therefore leaves the Stop nothing to
+/// report, whether firmware stayed out or a HyperBoost was entered outside
+/// OpenBlade since. Nothing is read or sent. The journal is settled under
+/// the cleanup admission and left as it was without one. The same refusals
+/// still hold an owned HyperBoost
+/// (`a_fenced_startup_exits_nothing_at_stop`,
+/// `a_pending_one_shot_record_exits_nothing_at_stop`).
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[tokio::test]
+async fn an_ended_ownership_precedes_the_exits_refusals_at_stop() {
+    for refusal in Refusal::ALL {
+        for (composed, selector) in [
+            (true, SELECTOR_BALANCED),
+            (true, SELECTOR_HYPERBOOST),
+            (false, SELECTOR_HYPERBOOST),
+        ] {
+            let case = format!("{refusal:?} {composed} {selector}");
+            let rig = owned().await;
+            if composed {
+                cleanup(&rig);
+            }
+            seen_out(&rig).await;
+            rig.port.state.lock().unwrap().selectors = [selector; 2];
+            refusal.arrange(&rig).await;
+            let (rows, from) = (journal(&rig).len(), sent(&rig));
+            stop(&rig).await.unwrap();
+            assert_eq!(thermal_sent(&rig, from), 0, "{case}");
+            assert_eq!(selectors(&rig), [selector; 2], "{case}");
+            let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
+            assert_eq!(rows_after(&rig, rows), settled, "{case}");
+            assert_eq!(owns(&rig), !composed, "{case}");
+            assert!(!pending(&rig), "{case}");
+        }
+    }
+}
+
 /// A competing controller that appears once the exit's job is running ends
 /// it at its next authorization: every row and exchange is admitted afresh
 /// under the cleanup admission, so nothing follows the lost admission. At
@@ -687,9 +776,9 @@ mod beside_the_keyboard {
     /// the fan handback still reaches firmware's own state: native's
     /// declared difference from managed, which pauses it
     /// (`one_shot_mutation`), since its writes touch none of the one-shot
-    /// controls and the handoff is reached directly. The Stop still reports
-    /// the HyperBoost exit, which the record refused before a reading could
-    /// show firmware already out.
+    /// controls and the handoff is reached directly. The fan request read
+    /// firmware out of HyperBoost, which ended that ownership, so the record
+    /// leaves the Stop no exit to refuse.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     #[tokio::test]
     async fn a_pending_one_shot_record_holds_the_keyboard_but_not_the_fans_at_stop() {
@@ -699,10 +788,10 @@ mod beside_the_keyboard {
         let fan = rig.request(fan_request(182, Some(1), 3700)).await;
         assert_eq!(fan["result"]["status"], 1, "{fan}");
         pend(&rig).await;
-        let error = stop(&rig).await.unwrap_err().to_string();
-        assert!(error.contains(NOT_EXITED), "{error}");
+        stop(&rig).await.unwrap();
         assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
         assert!(!rig.storage.outstanding_fan());
+        assert!(!owns(&rig));
         assert_eq!(keyboard(&rig), DRIVER);
         assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
     }
@@ -957,6 +1046,29 @@ mod beside_the_keyboard {
             (Some(Release::Restored), Some(Exit::Exited))
         );
         assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
+    }
+
+    /// An ended ownership precedes the exit's refusals at a suspend too: the
+    /// journal is settled, while the keyboard's release keeps its own.
+    #[cfg(any(
+        feature = "service-fan-stop-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    #[tokio::test]
+    async fn an_ended_ownership_precedes_the_exits_refusals_at_a_suspend() {
+        for refusal in Refusal::ALL {
+            let rig = owned_with_keyboard().await;
+            seen_out(&rig).await;
+            refusal.arrange(&rig).await;
+            let (rows, from) = (journal(&rig).len(), sent(&rig));
+            suspend(&rig);
+            keyboard_tick(&rig).await;
+            assert_eq!(prepared(&rig).1, Some(Exit::Settled), "{refusal:?}");
+            assert_eq!(keyboard(&rig), DRIVER, "{refusal:?}");
+            assert_eq!(thermal_sent(&rig, from), 0, "{refusal:?}");
+            assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{refusal:?}");
+            assert!(!owns(&rig) && !pending(&rig), "{refusal:?}");
+        }
     }
 
     /// A HyperBoost entered after a reading showed firmware out of the

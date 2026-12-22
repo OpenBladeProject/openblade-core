@@ -351,12 +351,20 @@ impl Runtime {
         if !storage.owns_hyperboost() {
             return Ok(CleanupExit::NotOwned);
         }
+        // A reading since the entry showed firmware out of HyperBoost
+        // (`Tracker::left_hyperboost`), so nothing is owned whatever
+        // firmware shows now: nothing is read or exited, and the outcome is
+        // the unowned one. Only the journal still names the entry; it is
+        // settled when this admission allows the rows. As managed does
+        // (ServiceControlRuntime.cs 13257-13290), this is decided before the
+        // refusals below, which stop only an exit.
+        let contradicted = self.left_hyperboost();
         // Managed exits through `SetHyperBoostCoreAsync(enabled: false)`,
         // which returns Blocked while the guardian startup requires recovery
-        // (ServiceControlRuntime.cs 6909), before it reads or writes: at Stop
-        // (13294) and at a low-power boundary alike. Nothing is read or
-        // sent, and the journal keeps the ownership for the next start.
-        if reader.fan_stop_fenced() {
+        // (6909), before it reads or writes: at Stop (13294) and at a
+        // low-power boundary alike. Nothing is read or sent, and the journal
+        // keeps the ownership for the next start.
+        if !contradicted && reader.fan_stop_fenced() {
             return Ok(CleanupExit::Refused);
         }
         // After the guardian it returns Blocked while a one-shot
@@ -364,15 +372,9 @@ impl Runtime {
         // `laptopControlExecutor.RequiresReconciliation`), at every boundary:
         // no other write follows one that may have been submitted until a
         // read settles it.
-        if reader.laptop_control_pause().is_some() {
+        if !contradicted && reader.laptop_control_pause().is_some() {
             return Ok(CleanupExit::Refused);
         }
-        // A reading since the entry showed firmware out of HyperBoost
-        // (`Tracker::left_hyperboost`), so nothing is owned whatever
-        // firmware shows now: nothing is read or exited, and the outcome is
-        // the unowned one. Only the journal still names the entry; it is
-        // settled when this admission allows the rows.
-        let contradicted = self.left_hyperboost();
         let exit = self
             .exit_recorded_hyperboost(reader, scope, deadline, (storage, probes), contradicted)
             .await?;
