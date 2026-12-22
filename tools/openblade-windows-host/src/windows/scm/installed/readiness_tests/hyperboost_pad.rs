@@ -149,10 +149,12 @@ async fn a_refused_exit_is_tried_again() {
     assert_eq!(again["result"]["status"], 1, "{again}");
     report_pad(&rig, &pad, Connection::Absent).await;
     observe(&rig, Pad::Absent);
-    let journal = std::mem::replace(
-        &mut *rig.hyperboost.journal.lock().unwrap(),
-        Some(Some(managed_journal(1))),
-    );
+    let journal = rig
+        .hyperboost
+        .journal
+        .lock()
+        .unwrap()
+        .replace(Some(managed_journal(1)));
     retried(&rig).await;
     assert_eq!(writes(&rig), before);
     *rig.hyperboost.journal.lock().unwrap() = journal;
