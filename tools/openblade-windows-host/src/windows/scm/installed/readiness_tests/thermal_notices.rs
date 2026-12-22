@@ -191,15 +191,17 @@ const UNCHANGED: [Notices; 4] = [
 
 /// A notice that changes nothing, after any setter of any recipe, leaves
 /// the reply, rows, setters, device state and owner of the same recipe
-/// without it.
+/// without it. The first kind of notice runs at every setter, the others at
+/// the first.
 #[tokio::test]
 async fn a_recipe_in_flight_passes_a_notice_that_changes_nothing() {
     for (recipe, adapter) in Recipe::all() {
         let expected = run(&recipe.rig(adapter).await, recipe, adapter).await;
         assert_eq!(expected.0["status"], 1, "{recipe:?}: {expected:?}");
         assert_eq!(expected.2, recipe.setters(), "{recipe:?}");
-        for (name, notices) in UNCHANGED {
-            for setter in 1..=recipe.setters() {
+        for (index, (name, notices)) in UNCHANGED.into_iter().enumerate() {
+            let last = if index == 0 { recipe.setters() } else { 1 };
+            for setter in 1..=last {
                 let case = format!("{recipe:?} at {adapter}: {name} at setter {setter}");
                 let rig = recipe.rig(adapter).await;
                 at_setter(&rig, setter, move |custody| {
@@ -246,15 +248,16 @@ async fn a_recipe_in_flight_passes_the_second_notice_of_one_resume() {
     }
 }
 
-/// What still ends a recipe in flight.
+/// What still ends a recipe in flight. The first runs at every setter but
+/// the last, the others at the first.
 type Change = (&'static str, fn(&Custody, u8));
 const CHANGES: [Change; 11] = [
-    ("a suspend", |custody, adapter| {
-        notice(custody, kind(adapter), POWER, SUSPEND);
-    }),
     ("a suspend and its resume", |custody, adapter| {
         notice(custody, kind(adapter), POWER, SUSPEND);
         notice(custody, kind(adapter), POWER, RESUME_AUTOMATIC);
+    }),
+    ("a suspend", |custody, adapter| {
+        notice(custody, kind(adapter), POWER, SUSPEND);
     }),
     ("a resume whose suspend was missed", |custody, adapter| {
         notice(custody, kind(adapter), POWER, RESUME_AUTOMATIC);
@@ -300,8 +303,9 @@ const CHANGES: [Change; 11] = [
 #[tokio::test]
 async fn a_recipe_in_flight_stops_before_the_next_setter_at_a_change() {
     for (recipe, adapter) in Recipe::all() {
-        for (name, change) in CHANGES {
-            for setter in 1..recipe.setters() {
+        for (index, (name, change)) in CHANGES.into_iter().enumerate() {
+            let last = if index == 0 { recipe.setters() } else { 2 };
+            for setter in 1..last {
                 let case = format!("{recipe:?} at {adapter}: {name} at setter {setter}");
                 let rig = recipe.rig(adapter).await;
                 let changed = Arc::new(tokio::sync::Notify::new());

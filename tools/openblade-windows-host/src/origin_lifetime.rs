@@ -115,7 +115,7 @@ fn pack_view(view: Option<View>) -> u64 {
 }
 #[cfg(any(test, feature = "service-thermal-mutation-v1"))]
 mod in_flight;
-#[cfg(any(test, feature = "service-thermal-mutation-v1"))]
+#[cfg(feature = "service-thermal-mutation-v1")]
 pub(crate) use in_flight::InFlight;
 mod suspend_hold;
 use suspend_hold::SuspendHold;
