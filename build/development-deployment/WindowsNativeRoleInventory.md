@@ -72,8 +72,27 @@ The reader then refuses:
 Reading the managed files of such a bundle applies the same rules, leaves the
 native files out of the result, and does not extract them. A reader from before
 this layout refuses the bundle, because the inventory is not at the path it
-knows. Setup still copies the whole payload, including this folder, so
-packaging must not use the layout until Setup excludes the folder.
+knows.
+
+## What Setup does with the native folder
+
+Setup copies the payload folder to Program Files without `payload\native`, in any
+letter case. It does not read, record or verify what is in it, so a link or an
+undeclared file inside is not followed. The package reader takes the native
+images from the authenticated bundle, not from this folder. The folder name is
+`NativePayloadFolder.Name`.
+
+- Only the top-level folder is left out. A `native` folder deeper in the payload
+  is copied like any other.
+- A `native` folder that is itself a link is still refused, like any other link
+  in the payload.
+- A staged tree is verified whole: a `native` folder that appears there fails the
+  copy.
+- A `Program Files\OpenBlade\native` folder left by an earlier Setup is part of
+  the previous installation. An upgrade or repair removes it when it commits, a
+  rollback puts it back with the other files, and uninstall removes it.
+- The offline candidate receipt expects both native roles beside the managed
+  files, so it refuses a package that keeps them in this folder.
 
 ## Phase 9l offline package reader
 

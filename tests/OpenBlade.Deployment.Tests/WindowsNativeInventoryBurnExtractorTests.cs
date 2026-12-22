@@ -87,6 +87,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             var proof = await WindowsNativePackageRoleProof.ReadFixtureAsync(path, signed.ManifestBytes,
                 signed.SignatureBytes, signed.Policy, selected, profile);
             Assert.Equal(selected, proof.Identity);
+            Assert.False(proof.KeepsRolesInNativeFolder);
             Assert.Equal(("OpenBlade.Service.exe", serviceMember, 337920, ServiceSha256),
                 (proof.Service.InstalledName, proof.Service.CabinetMember, proof.Service.Length, proof.Service.Sha256));
             Assert.Equal(("OpenBlade.SessionAgent.exe", agentMember, 144896, AgentSha256),
