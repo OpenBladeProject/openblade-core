@@ -256,6 +256,21 @@ impl Store {
         self.activated_here = true;
         Ok(())
     }
+    /// Ends the runs of this process at Stop: its owner run, then its read run,
+    /// whose record `publish` writes, and `drained` only over both. An owner
+    /// run left in doubt therefore keeps the read run open, and the process
+    /// never reports itself drained.
+    pub(in crate::installed) fn retire_runs(
+        &mut self,
+        publish: impl FnOnce() -> io::Result<()>,
+        drained: impl FnOnce(),
+    ) -> io::Result<()> {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        self.retire_active()?;
+        publish()?;
+        drained();
+        Ok(())
+    }
     /// Whether the record files of a whole run still fit in their bound. A
     /// run that did not would leave a history neither reader could load or
     /// retire.

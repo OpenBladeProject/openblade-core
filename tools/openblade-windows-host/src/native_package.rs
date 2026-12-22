@@ -133,10 +133,12 @@ fn attempt_refusal(reason: AttemptRefusal) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
 /// Reads the generation's attempt history and admits the launch of `process`. An
-/// undrained older launch is retained. The result is not a drain certificate;
-/// recovery still refuses it, including after a later original's clean stop.
-/// The caller learns whether any is left: a later process may write only
-/// after every earlier one drained (`InstalledPackage::earlier_launches_drained`).
+/// undrained older launch is retained, and the result does not say how it
+/// ended: only Setup can, once it holds this custody and finds no doubt a
+/// process that had already ended would have to answer for
+/// (WindowsNativeAttemptHistory.cs). The caller learns whether any is left: a
+/// later process may write only after every earlier one drained
+/// (`InstalledPackage::earlier_launches_drained`).
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,

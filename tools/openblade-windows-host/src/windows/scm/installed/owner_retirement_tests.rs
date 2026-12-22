@@ -88,6 +88,38 @@ fn a_run_retires_over_a_settled_journal_only() {
     }
 }
 
+/// What Stop did beside the owner records: the read run's retirement and the
+/// drained state. `publishes` says whether that retirement can be written.
+fn stop(store: &mut Store, publishes: bool) -> (bool, Vec<&'static str>) {
+    let steps = std::cell::RefCell::new(vec![]);
+    let ended = store.retire_runs(
+        || {
+            steps.borrow_mut().push("read run");
+            publishes.then_some(()).ok_or_else(deny)
+        },
+        || steps.borrow_mut().push("drained"),
+    );
+    (ended.is_ok(), steps.into_inner())
+}
+
+/// The read run stays open and the process never drained while the owner run
+/// is in doubt. That doubt settles, or a later start and Setup find it.
+#[test]
+fn a_stop_over_doubt_leaves_the_read_run_open_and_reports_no_drain() {
+    let rows = Ends::read().rows("confirmed", &"4".repeat(64), 1);
+    let root = OwnerRoot::new("retire-runs");
+    let mut store = root.active('4');
+    append(&store, &first(&rows, 3));
+    let before = on_disk(&root);
+    assert_eq!(stop(&mut store, true), (false, vec![]));
+    assert!(on_disk(&root) == before);
+    append(&store, &rows[first(&rows, 3).len()..]);
+    // A read run that could not be ended is not drained either.
+    assert_eq!(stop(&mut store, false), (false, vec!["read run"]));
+    assert_eq!(store.last.as_ref().unwrap().phase, Phase::Retired);
+    assert_eq!(stop(&mut store, true), (true, vec!["read run", "drained"]));
+}
+
 #[test]
 fn a_run_that_owns_the_fans_is_not_retired() {
     let chains: serde_json::Value = serde_json::from_str(include_str!(

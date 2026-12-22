@@ -901,20 +901,16 @@ impl ReadLease {
         }
         self.revoke();
         let mut resources = self.resources.lock().map_err(|_| deny())?;
-        let held = resources.as_mut().ok_or_else(deny)?;
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        held._owner.retire_active()?;
-        create_attempt_record(
-            &held.root,
-            &self.retirement_name,
-            &read_run::Run {
-                epoch: &self.origin.epoch,
-                pid: self.origin.pid,
-                created: self.origin.created,
-            }
-            .retirement(),
+        let Resources { root, _owner, .. } = resources.as_mut().ok_or_else(deny)?;
+        let run = read_run::Run {
+            epoch: &self.origin.epoch,
+            pid: self.origin.pid,
+            created: self.origin.created,
+        };
+        _owner.retire_runs(
+            || create_attempt_record(root, &self.retirement_name, &run.retirement()),
+            || self.state.store(2, Ordering::Release),
         )?;
-        self.state.store(2, Ordering::Release);
         resources.take();
         Ok(())
     }
