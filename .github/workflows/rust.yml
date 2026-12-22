@@ -1527,6 +1527,7 @@ jobs:
               @('openblade-windows-service-candidate', 'service-live-readings-v1,service-fan-mutation-v2'),
               # The diagnostic export for the same reason, beside each write
               # and read it composes with.
+              @('openblade-windows-service-candidate', 'service-diagnostics-export-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-live-readings-v1,service-profiles-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-profile-triggers-v1'),

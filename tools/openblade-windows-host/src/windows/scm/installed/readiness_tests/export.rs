@@ -941,7 +941,8 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
                     status["capabilities"]["hyperBoostEntryRestriction"] = json!(0);
                     status["capabilities"]["firmwareGamingGpuOverclockAccess"] = json!(2);
                 }),
-                ..Served::default()
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                owner: None,
             },
             history: Vec::new(),
             tokens: &[],
@@ -968,7 +969,8 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
                         .unwrap()["record"]
                         .clone();
                 }),
-                ..Served::default()
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                owner: None,
             },
             history: Vec::new(),
             tokens: &[],
