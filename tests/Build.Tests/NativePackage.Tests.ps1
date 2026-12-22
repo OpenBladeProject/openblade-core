@@ -39,6 +39,7 @@ try {
         Write-Fixture (Join-Path $repo '.gitignore') ([IO.File]::ReadAllText((Join-Path $repository '.gitignore')))
         Write-Fixture (Join-Path $repo 'src\OpenBlade.Tray\OpenBlade.Tray.csproj') ''
         Write-Fixture (Join-Path $repo 'build\installer\OpenBlade.Installer.wixproj') ''
+        Write-Fixture (Join-Path $repo 'tools\firmware\.gitignore') "__pycache__/`n"
         Write-Fixture (Join-Path $repo 'Directory.Build.props') ('<Project><PropertyGroup><OpenBladeVersion>1.2.3</OpenBladeVersion>' +
             '<OpenBladeMinimumDotNetRuntimeVersion>10.0.12</OpenBladeMinimumDotNetRuntimeVersion></PropertyGroup></Project>')
         $commit = {
@@ -275,6 +276,7 @@ try {
             @('Contracts', 'Deployment', 'DeploymentBroker') | ForEach-Object { "payload\OpenBlade.$_.dll" }
             'OpenBlade.Setup.exe', 'payload\openblade_ffi.dll', 'payload\zh-CN\OpenBlade.Tray.Core.resources.dll') | Sort-Object) 'The version of every OpenBlade program file must be checked.'
         Assert-Same (& $packageFiles 'unsigned') $expectedFiles 'The package files changed.'
+        Assert-Same @(Get-ChildItem -LiteralPath $parent | ForEach-Object { $_.Name }) @('unsigned') 'Only the package may appear beside other packages.'
         $provenance = Get-Content -LiteralPath (Join-Path $parent 'unsigned\OpenBlade.NativePackage.provenance.json') -Raw | ConvertFrom-Json
         Assert-True ($provenance.version -ceq $version -and $provenance.sourceRevision -ceq $fixture.Revision -and $provenance.channel -ceq 'LocalDev' -and
             $null -eq $provenance.imageSigner -and $provenance.manifestSigner -ceq 'None' -and $provenance.comparedFiles -eq 7 -and
@@ -394,8 +396,7 @@ try {
             @{ Expected = '*artifacts folder must not be a link*'
                 Before = { Remove-Item -LiteralPath $artifacts; [void](New-Item -ItemType Junction -Path $artifacts -Target $away) }; After = { [IO.Directory]::Delete($artifacts) } },
             @{ Expected = '*could not be locked*'
-                Before = { [void][IO.Directory]::CreateDirectory($artifacts); $held.File = [IO.File]::Open((Join-Path $artifacts 'native-package.lock'), 'Create', 'ReadWrite', 'None') }
-                After = { $held.File.Dispose(); Remove-Item -LiteralPath (Join-Path $artifacts 'native-package.lock') } },
+                Before = { $held.File = Enter-OpenBladePackageCheckout -Artifacts $artifacts }; After = { $held.File.Dispose() } },
             # Another volume and a folder without the right to add one fail in the same move.
             @{ Expected = '*could not move to its output folder*'; Extra = @{ Output = (Join-Path $away 'package') }
                 Before = { & icacls.exe $away /deny '*S-1-1-0:(AD)' | Out-Null }; After = { & icacls.exe $away /remove:d '*S-1-1-0' | Out-Null } },
@@ -422,7 +423,7 @@ try {
         }
         $leftovers = @('bin\x', 'obj\x', 'build\installer\obj\x', 'artifacts\x', 'src\OpenBlade.Tray\bin\Debug\x.dll', 'src\OpenBlade.Tray\obj\project.assets.json', 'src\OpenBlade.Tray\bin-developer-harness\x',
             'src\OpenBlade.Tray\bin-localization-preview\Debug\x', 'tests\OpenBlade.Tray.Tests\TestResults\x.trx', 'rust\target\x', 'raw\x', 'work\x', '.worktrees\x\y.csproj.user',
-            '.claude\x', '.trail\cache\x', '.query-control-battery\x', '.capture-control-fans\x', '.superpowers\x', 'graft\.cache\x', "artifacts\x$([char]0xE9)")
+            '.claude\x', '.trail\cache\x', '.query-control-battery\x', '.capture-control-fans\x', '.superpowers\x', 'graft\.cache\x', 'tools\firmware\blade_firmware\__pycache__\x.pyc', "artifacts\x$([char]0xE9)")
         foreach ($file in $leftovers) { Write-Fixture (Join-Path $repo $file) '' }
         Assert-True ((Get-OpenBladePackageRevision -Repository $repo) -ceq $fixture.Revision) 'A development checkout must be accepted.'
         foreach ($file in $leftovers) { Remove-Item -LiteralPath (Join-Path $repo $file) }

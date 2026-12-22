@@ -565,7 +565,7 @@ function Publish-OpenBladePackageOutput {
         [string]$TpmKeyName
     )
 
-    if (Test-Path -LiteralPath $Output) { throw 'The output folder already exists.' }
+    # Fails when the output folder has appeared since the start.
     [IO.Directory]::Move($Staged, $Output)
     if ($ManifestSigner -ne 'LocalDev') { return }
     # The inbox gets only a package that is complete in its output folder. Without a
