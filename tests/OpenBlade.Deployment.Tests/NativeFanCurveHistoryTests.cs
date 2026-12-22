@@ -125,7 +125,7 @@ public sealed class NativeFanCurveHistoryTests
         Add("fan 2 below range", f => f["targets"] = new JsonArray(3000, 1900));
         Add("fan 1 off step", f => f["targets"] = new JsonArray(3050, 3000));
         Add("fan 2 off step", f => f["targets"] = new JsonArray(3000, 3010));
-        Add("v4 under Silent", f => f["selector"] = 5);
+        Add("v4 under Custom", f => f["selector"] = 4);
         Add("v4 on battery", f => f["source"] = 1);
         Add("v4 with Custom levels", f => f["custom"] = new JsonArray(1, 1));
         Add("v4 requested Fixed", f => f["requested"]!["value"]!["value"] = 1);
