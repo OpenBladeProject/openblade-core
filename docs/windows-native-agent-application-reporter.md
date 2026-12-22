@@ -89,10 +89,13 @@ subscription and decoding the profile list of each status. Only `Stored` and
   restart an Agent that crashed or hung after running at least 60 seconds, and
   after an update or reboot, to which the 60 second rule does not apply. Whether
   crash restarts need user consent, and whether Windows restarts after the
-  fail-fast, is expected behaviour pending attended validation. Managed registers
-  `--application-restart`. Native Origin admission accepts no arguments, so it
-  registers no command line (NULL) and the restarted Agent starts with none.
-  Like managed, a crash loop is bounded only by Windows' own restart budget.
+  fail-fast, is expected behaviour pending attended validation, as is whether the
+  restarted Agent can meet a lease the old process still holds (see
+  [Pending attended checks](windows-native-agent-sign-in-lease.md#pending-attended-checks)).
+  Managed registers `--application-restart`. Native Origin admission accepts no
+  arguments, so it registers no command line (NULL) and the restarted Agent
+  starts with none. Like managed, a crash loop is bounded only by Windows' own
+  restart budget.
 - The installed Agent is a GUI-subsystem executable, as the managed Agent is a
   WinExe, so a sign-in task or a restart opens no console window.
 - Windows cannot give a restarted process the sign-in action's working directory,

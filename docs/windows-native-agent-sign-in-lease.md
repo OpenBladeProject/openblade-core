@@ -20,7 +20,7 @@ Agent's image.
 | Pipe `OpenBlade.Session.Display.v1.<sign-in>.Battery.v1` | Singleton, taken last | In the lease |
 | Event `Local\OpenBlade.SessionAgent.Shutdown.<image>` | Created, or opened when it exists | In the lease, only if it is new |
 | Mutexes `Local\OpenBlade.SnapTap.<backend>.<session>.<user>` and `Local\OpenBlade.SnapTapPair.<session>.<user>` | Taken by the SnapTap helper | Taken by the SnapTap roles |
-| Mutex `Local\OpenBlade.KeyboardDriver.HookMutation` | Held while driver hooks change | Not taken |
+| Mutex `Local\OpenBlade.KeyboardDriver.HookMutation` | Held while driver hooks change | The same, by its driver helper |
 | Trace log mutexes, SnapTap and THX helper pipes and events | Named after a file or the parent process, so they exclude nobody | Not taken |
 
 Before this lease a native Agent took the stop event and only the pipes of the
@@ -41,8 +41,8 @@ replay them. Regenerate the file with
 2. It checks its token and binds its working directory.
 3. It takes the lease: Display, GPU, audio and battery pipe, then the stop
    event.
-4. It sets the process's COM security and registers for Windows Application
-   Restart.
+4. It registers for Windows Application Restart and sets the process's COM
+   security.
 5. It starts the runtime and the roles.
 
 Nothing before step 3 acts for the user. The image also runs as the THX and
@@ -64,10 +64,11 @@ role, registers no restart and exits 0, as managed does. It leaves one line in
 the Agent's log that names the held part and the Windows error:
 `PipeAlreadyOwned(Gpu, 5)` or `StopEndpointAlreadyOwned(183)`.
 
-- Display held: refused at once. An Agent is running.
+- Display held: refused at once. An Agent is running, or has not finished
+  ending.
 - Another part held once this Agent has Display: tried again for up to 2
-  seconds, then refused. No Agent is running in this case. What holds the name
-  is an Agent whose handles are still being closed, or something else.
+  seconds in all, then refused. No Agent is running in this case. What holds the
+  name is an Agent whose handles are still being closed, or something else.
 - An existing stop event is never adopted. It may be signaled already, and
   whoever created it can signal or reset it.
 - Any other error, such as a name Windows cannot create, is a failure with exit
@@ -94,6 +95,11 @@ as it can for managed. It can stop the Agent directly too.
 5. The Agent writes its diagnostic, and fails fast after a fault or a panic.
 6. The process ends, and Windows releases the stop event and the pipes.
 
+A start that meets an Agent which is still ending is refused, and nothing tries
+it again: the Tray starts the Agent once, and so does the sign-in task. The next
+one is the next Tray start or sign-in. This is the same in managed. Setup is not
+affected, because it waits for the old process to end.
+
 The lease is never released earlier. After a panic the roles are not drained,
 and a hook or write thread can still be running while Windows Error Reporting
 collects the crash.
@@ -104,7 +110,7 @@ collects the crash.
 | --- | --- |
 | Managed Agent running, native one starts | Refused at Display. |
 | Native Agent running, managed one starts | Managed exits 0: every one of its four names is held. |
-| Either one crashes | Windows closes its names with the process. The next Agent starts, after waiting for a name that closes late. |
+| Either one crashes | Windows closes its names with the process. A start before Display is free is refused at once. After that, a native Agent waits up to 2 seconds for the other names, and a managed one does not wait. |
 | Upgrade, or a change between managed and native | The images have different stop events but the same pipes, so the new Agent starts only once the old process has ended. |
 | Fast user switch, or a second session of the same user | Other names, so each sign-in has its own Agent, as in managed. |
 | A native build from before this lease | It is seen if it has a pipe role. A build without one holds only its own stop event. No such build was released. |
@@ -129,6 +135,15 @@ Agent closes. This is the same in managed.
 - Managed exits when a pipe after Display is held, without waiting.
 - Managed releases each pipe as its server is disposed. Native keeps all four
   until the process ends.
+
+## Pending attended checks
+
+- Whether Windows Application Restart can start the new Agent before the crashed
+  process has released Display. Windows Error Reporting keeps that process, and
+  so the lease, while it collects the crash. The restarted Agent would then be
+  refused, and none would run. If this happens, Display can share the 2 second
+  wait. A duplicate start would then be refused 2 seconds later.
+- A real sign-in, fast user switch and upgrade on an installed product.
 
 ## Managed gap
 
