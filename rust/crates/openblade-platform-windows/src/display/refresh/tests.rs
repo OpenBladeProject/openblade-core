@@ -372,3 +372,33 @@ fn rational_keeps_representable_terms_and_reduces_only_on_overflow() {
     assert_eq!(terms(edid::rational(0, 1)), None);
     assert_eq!(terms(edid::rational(1, 0)), None);
 }
+
+/// Recorded from the managed parser; `EdidDetailedTimingParityFixtureTests`
+/// keeps the file equal to it.
+const EDID_TIMINGS: &str =
+    include_str!("../../../../../../tests/Fixtures/Parity/display-edid-timings.psv");
+
+#[test]
+fn managed_edid_timing_vectors_match_rust() {
+    let mut cases = 0;
+    for row in EDID_TIMINGS.lines().filter(|line| !line.starts_with('#')) {
+        let fields: Vec<_> = row.split('|').collect();
+        let [case, hex, expected] = fields[..] else {
+            panic!("malformed EDID vector: {row}");
+        };
+        let hex = hex.strip_prefix('-').unwrap_or(hex);
+        let bytes: Vec<_> = (0..hex.len())
+            .step_by(2)
+            .map(|at| u8::from_str_radix(&hex[at..at + 2], 16).unwrap())
+            .collect();
+        let actual = edid::detailed_timings(&bytes);
+        if expected == "overflow" {
+            assert_eq!(actual, Err(DisplayReadError::RefreshRateOverflow), "{case}");
+        } else {
+            assert_eq!(actual, Ok(timings(expected)), "{case}");
+        }
+        cases += 1;
+    }
+    // A truncated fixture must not pass by replaying nothing.
+    assert_eq!(cases, 145);
+}
