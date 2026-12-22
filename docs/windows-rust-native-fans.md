@@ -246,7 +246,9 @@ writes, whose own owners take them again at the new epoch.
 Managed's `ScopedThermalWriteBlockReason` compares no notice count for these
 recipes, so it also continues. It checks the low-power gate only as it stands,
 so it writes on after a suspend and resume between two setters, and it does not
-look at the lock state, so it writes on after a lock. Native stops at both.
+look at the lock state, so it writes on after a lock. Native stops at both. Its
+HyperBoost transition also stops at a changed power source
+(`TransitionWriteBlockReason`), as native does.
 
 ## Fans on battery
 
