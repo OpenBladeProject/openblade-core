@@ -63,6 +63,7 @@ public sealed class HybridLightingExportTests
     [InlineData(17, false)]
     [InlineData(18, true)]
     [InlineData(19, true)]
+    [InlineData(20, true)]
     public void ExportPreservesIndependentFieldsWithTheirOriginalAuthority(
         int schema, bool controlsKeyboardEffect)
     {
