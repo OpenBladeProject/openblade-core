@@ -463,7 +463,7 @@ fn running_from(service: &Service, binary: &str) -> Result<bool, Fault> {
 
 /// Whether a service process's `image` is its configured `binary`, each as
 /// `Path.GetFullPath` gives it, compared as `OrdinalIgnoreCase`.
-fn runs_from(image: &str, binary: &str) -> bool {
+pub(crate) fn runs_from(image: &str, binary: &str) -> bool {
     eq_ci(
         &super::driver_api::full_or_self(image),
         &super::driver_api::full_or_self(binary),

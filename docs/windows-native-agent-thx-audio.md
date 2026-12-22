@@ -38,9 +38,10 @@ Session Agent (see [Later stages](#later-stages)).
 Native paths, all under
 `tools/openblade-windows-host/src/session_native/thx_audio/`:
 
-- `thx_audio.rs`: the endpoint. One listener on the managed pipe name and
-  protected one-SID ACL (`pipe::Endpoint::current_user_audio`), one request
-  per connection, the managed frame bounds and timeouts, peer authorization
+- `thx_audio.rs`: the endpoint. The managed pipe name and protected one-SID
+  ACL (`pipe::Endpoint::current_user_audio`), the next listener open while a
+  request runs, as managed has it (`pipe::Listener`), one request per
+  connection, the managed frame bounds and timeouts, peer authorization
   before dispatch and before the reply, and origin verification.
 - `wire.rs`: managed `SessionAudioIpcCodec` (request parsing, response
   validation and the 64 KiB frame) and the typed messages.
@@ -148,7 +149,10 @@ request, and a newer notice supersedes an unpublished one.
   is used; this order holds whether or not the client tracks its security
   context dynamically. The helper restricts its DLL search to System32,
   connects at identification level within 5 s, and requires that the pipe
-  server is its Toolhelp parent and runs its own image. The pipe carries
+  server is its Toolhelp parent and runs its own image. The two image paths are
+  compared as managed compares them, as full paths under `OrdinalIgnoreCase`,
+  so an install folder with letters outside ASCII is accepted in any case; an
+  image path that is not valid Unicode is refused. The pipe carries
   managed's line protocol: one `ThxAudioHelperRequest` line (`operation`
   first, then the request's members, `version` and `endpoint`) and one
   `ThxAudioHelperResponse` line back, each bounded at 64 KiB. A read has 8 s

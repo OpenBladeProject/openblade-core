@@ -895,7 +895,12 @@ marker by name. A build without the feature still refuses the request with
   - BIOS, EC and model: the `HARDWARE\DESCRIPTION\System\BIOS` registry values
     `BIOSVersion`, `ECFirmwareMajorRelease` and `ECFirmwareMinorRelease`
     (`major.minor` with a two-digit minor, each an int that is a byte), and
-    `SystemSKU`, mapped to the catalog's model number by its prefix.
+    `SystemSKU`, mapped to the catalog's model number by its prefix. A string
+    value stored with an odd byte count is decoded as .NET's
+    `RegistryKey.GetValue` decodes it: the last byte is one more character.
+    One difference stays: `RegGetValueW` returns a value of a single byte as
+    empty text, where .NET reads one character. Device property strings and
+    lists drop an odd byte, as managed's own reader does.
   - VBIOS and GPU name: the one NVIDIA adapter under
     `SYSTEM\CurrentControlSet\Control\Video`, whose adapter and BIOS strings
     must both be text, without a leading "Version".

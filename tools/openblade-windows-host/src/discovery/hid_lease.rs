@@ -80,6 +80,9 @@ impl Selection {
                 .is_none_or(|usage| descriptor.usage == usage)
     }
 
+    /// Both paths come from Windows' own HID interface list. Their device and
+    /// instance IDs are printable ASCII, so ASCII case is the whole rule;
+    /// managed has no such comparison.
     fn same_candidate(&self, other: &Self) -> bool {
         self.model == other.model
             && self.hint.path.eq_ignore_ascii_case(&other.hint.path)
