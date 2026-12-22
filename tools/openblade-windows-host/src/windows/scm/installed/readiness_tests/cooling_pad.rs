@@ -248,10 +248,15 @@ async fn the_active_profile_names_its_pad_settings() {
         let report = json!({"instanceId": "cccccccc-bbbb-cccc-dddd-000000000003", "sequence": sequence, "executablePath": path});
         rig.request(request("reportApplicationContext", report))
             .await;
-        rig.get().await;
-        let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
-        let (_, settings) = policy.profile.unwrap();
-        assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?}");
+        // The step's own publication, then the next status read.
+        for read in [false, true] {
+            if read {
+                rig.get().await;
+            }
+            let policy = rig.active().await.cooling_pad_policy(SID).unwrap();
+            let (_, settings) = policy.profile.unwrap();
+            assert_eq!(settings.unwrap().fixed_rpm, rpm, "{path:?} {read}");
+        }
     }
     rig.stop().await;
 }
