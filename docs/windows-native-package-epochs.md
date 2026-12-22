@@ -173,6 +173,11 @@ binding denies. After attempted native activation, errors preserve unresolved
 state and bypass the managed runner's automatic restoration/fallback sequence.
 The default managed path keeps its previous behavior.
 
+Before Setup changes or removes anything, SetupGuardianQuiescenceGuard refuses
+a Fan Stop guardian process that runs from the install folder, a transaction
+sibling of it, or anywhere under %ProgramData%\OpenBlade.NativeEpochs, where an
+epoch keeps its images. It only observes; the guardian's owner ends it.
+
 No production constructor selects this wrapper yet. The next integrated stage
 must connect immutable generation layout to SCM/Agent launch, eagerly acquire
 loaded origin before dispatch, and supply the real status/ownership provider.
