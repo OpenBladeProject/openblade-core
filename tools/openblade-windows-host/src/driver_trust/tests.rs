@@ -1,6 +1,7 @@
 //! Managed `WindowsRazerDriverApiDiscovery` and `WindowsDriverApiTrust`
 //! parity for the pure parts and for `package::capture` over a scripted
-//! machine. No Windows call is reached.
+//! machine. No Windows call is reached but the lexical path normalization of
+//! `paths::full_path`, which opens nothing.
 
 use std::{
     cell::{Cell, RefCell},
@@ -102,7 +103,7 @@ fn paths_resolve_managed_aliases_and_refuse_relative_or_ambiguous_images() {
     assert_eq!(combine(r"C:\", "x"), r"C:\x");
     assert_eq!(
         full_path(r"c:/Windows//System32\.\drivers\..\drivers\x.sys").as_deref(),
-        Some(r"C:\Windows\System32\drivers\x.sys")
+        Some(r"c:\Windows\System32\drivers\x.sys")
     );
     assert_eq!(full_path(r"C:\..\..").as_deref(), Some(r"C:\"));
     assert_eq!(full_path(r"\\server\share\x"), None);
@@ -110,6 +111,76 @@ fn paths_resolve_managed_aliases_and_refuse_relative_or_ambiguous_images() {
     assert_eq!(parent(r"C:\a\b.sys"), Some(r"C:\a"));
     assert_eq!(parent(r"C:\b.sys"), Some(r"C:\"));
     assert_eq!(parent(r"C:\"), None);
+}
+
+/// .NET's own `Path`, recorded by `DriverPathNativeVectorsTests`. Where
+/// `full_path` gives a path it is `GetFullPath`'s; it gives none for a
+/// relative, UNC or device path, or for one Windows would trim.
+#[test]
+fn path_rules_replay_the_recorded_dotnet_path() {
+    let vectors: serde_json::Value =
+        serde_json::from_str(include_str!("../../tests/data/driver-path-vectors.json")).unwrap();
+    let mut refused = HashMap::<&str, usize>::new();
+    for row in vectors["paths"].as_array().unwrap() {
+        let path = row["path"].as_str().unwrap();
+        assert_eq!(
+            is_fully_qualified(path),
+            row["qualified"].as_bool().unwrap(),
+            "{path:?}"
+        );
+        let expected = match row.get("refused").map(|reason| reason.as_str().unwrap()) {
+            Some(reason) => {
+                *refused.entry(reason).or_default() += 1;
+                None
+            }
+            None => Some(row["full"].as_str().unwrap()),
+        };
+        assert_eq!(full_path(path).as_deref(), expected, "{path:?}");
+    }
+    let mut reasons: Vec<_> = refused.into_keys().collect();
+    reasons.sort_unstable();
+    assert_eq!(reasons, ["notDrive", "relative", "trimmed"]);
+}
+
+/// A period or space Windows would drop never brings an image or a package
+/// into its protected directory, and never gives it the expected name.
+#[test]
+fn trimmed_spellings_are_never_admitted() {
+    let drivers = r"C:\Windows\System32\drivers";
+    for image in [
+        r"C:\Windows\System32\drivers\RzCommon.sys.",
+        r"C:\Windows\System32\drivers\RzCommon.sys. .",
+        r"C:\Windows\System32\drivers.\RzCommon.sys",
+        r"C:\Windows.\System32\drivers\RzCommon.sys",
+        r"\SystemRoot\System32\drivers.\RzCommon.sys",
+    ] {
+        assert_eq!(
+            resolve_service_image(Some(image), WINDOWS, SERVICE)
+                .unwrap_err()
+                .reason,
+            "UnprotectedPath",
+            "{image}"
+        );
+    }
+    assert_eq!(
+        require_under(r"C:\Windows\System32\drivers\RzCommon.sys ", drivers)
+            .unwrap_err()
+            .reason,
+        "UnprotectedPath"
+    );
+    // A device prefix counts as fully qualified, but is under no directory.
+    for device in [
+        r"\?\C:\Windows\System32\drivers\RzCommon.sys",
+        r"/??/C:/Windows/System32/drivers/RzCommon.sys",
+    ] {
+        assert_eq!(
+            resolve_service_image(Some(device), WINDOWS, SERVICE)
+                .unwrap_err()
+                .reason,
+            "UnprotectedPath",
+            "{device}"
+        );
+    }
 }
 
 #[test]
@@ -951,12 +1022,21 @@ fn normalize_admits_only_bounded_local_drive_paths_without_streams() {
         "Driver API paths must use a bounded local drive path without alternate streams.";
     assert_eq!(
         normalize(r"c:/Windows\System32\.\drivers\..\drivers\x.sys").as_deref(),
-        Ok(r"C:\Windows\System32\drivers\x.sys")
+        Ok(r"c:\Windows\System32\drivers\x.sys")
     );
     for unqualified in ["", "   ", r"x.sys", r"C:x.sys", r"\Windows\x.sys"] {
         assert_eq!(normalize(unqualified), Err(UNQUALIFIED), "{unqualified:?}");
     }
-    for not_local in [r"\\server\share\x.sys", r"\\?\C:\x.sys", r"C:\x.sys:stream"] {
+    for not_local in [
+        r"\\server\share\x.sys",
+        r"\\?\C:\x.sys",
+        r"\??\C:\x.sys",
+        r"/?/C:/x.sys",
+        r"C:\x.sys:stream",
+        r"C:\x.sys.",
+        r"C:\x.sys ",
+        r"C:\Windows.\x.sys",
+    ] {
         assert_eq!(normalize(not_local), Err(NOT_LOCAL), "{not_local:?}");
     }
     // The bound counts UTF-16 units, as managed's string length does, not
