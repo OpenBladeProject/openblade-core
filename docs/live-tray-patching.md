@@ -32,6 +32,9 @@ administrator elevation.
    Session Agent after verifying their executable paths are exactly under
    `%ProgramFiles%\OpenBlade`. Stopping only the tray leaves Tray.Core locked
    by `OpenBlade.SessionAgent.exe`.
+   The tray also loads `OpenBlade.NativeCustody.dll`, which the running Service
+   holds open. If that file differs from the installed one, do a coordinated full
+   install instead.
 4. Use two deployment phases:
    - A normal-integrity parent launches one short-lived PowerShell child with
      `Start-Process -Verb RunAs -Wait`.
@@ -48,6 +51,10 @@ administrator elevation.
      the installation directory, confirms that it remains alive with the
      expected shared-DLL versions, then starts the installed tray from that same
      working directory.
+   - When a [native installation](windows-native-package-epochs.md#the-tray-and-the-installed-session-agent)
+     is selected, the Session Agent runs from its own folder. Do not stop or
+     start the `%ProgramFiles%` Session Agent. Start only the tray, which starts
+     the right one, and look for that Session Agent in the checks below.
 5. Do not start the long-lived tray or Session Agent from the elevated child.
    They inherit elevation, Computer Use cannot inspect them normally, and the
    parent `-Wait` can remain blocked on the elevated process tree until those

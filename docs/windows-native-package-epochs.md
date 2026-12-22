@@ -105,6 +105,56 @@ bounded; history maintenance and privileged backup restoration must preserve the
 protocol. Injected failure tests establish software decisions, not physical
 power-loss durability or filesystem/kernel compatibility.
 
+## The Tray and the installed Session Agent
+
+The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
+the active backend. WindowsNativeSelectedAgent (OpenBlade.NativeCustody) answers
+which one that is, and ActiveSessionAgent (OpenBlade.Tray) is its only caller.
+It runs with the signed-in user's token, reads only what the public root lets
+Users read, takes no writer or custody lock, and writes nothing.
+
+| Store and service configuration | Session Agent |
+| --- | --- |
+| No ProgramData\OpenBlade.NativeEpochs | The one beside the Tray. Nothing else is read. |
+| No selection, Retired or Unresolved, and the service is outside the store | The one beside the Tray. Setup restores the managed service when an install stops before native startup, and leaves that epoch Unresolved. |
+| Committed, and the service runs the epoch's Service image | The epoch's Agent. |
+| Provisional, a frontier ahead of the selection, or a service that names another backend | None: the installation is changing or was interrupted. |
+| Any record, folder or image that is missing, malformed, untrusted or a reparse point | None. |
+
+For a committed epoch it requires the exact public root recipe, the protected
+owner and DACL of every entry, matching selection, frontier, phase and origin
+records, no Retired record, the package and role records by digest, an app
+folder with exactly the two images, and the Agent image's size and SHA-256. The
+epoch folder and that image stay open until the process exists, and the
+selection and frontier are read again immediately before the launch.
+
+Decisions that differ from the managed Tray or need a reason:
+
+- The reader does not authenticate the signed package. That needs the enrolled
+  key and the exclusive writer lock, which a standard user must not have. It
+  trusts the installer's protected custody, as the Rust reader does, and the
+  native Agent authenticates its package when it starts.
+- A refusal starts no Agent and is never treated as a managed installation. The
+  reason goes to the Tray's trace. A standard user can create the store's folder
+  in ProgramData where none exists. That stops the Agent on that PC until the
+  folder is removed, and runs nothing from it.
+- Launch keeps the managed process settings: no shell, no verb and no arguments,
+  so the Agent has the Tray's user and integrity. Only the path and working
+  directory differ.
+- Complete shutdown signals the Agent beside the Tray first, without any check,
+  and then the selected epoch's Agent. Both can be running after a backend
+  change. When the selection is refused, an epoch's Agent is not signalled; the
+  Tray traces the reason and still exits.
+- About shows the package version and source revision from roles.bin for both
+  components, because the native images carry no version resource. It shows
+  Unavailable when the selection is refused.
+- THX setup keeps its managed host in %ProgramFiles% for either backend (see
+  [THX audio](windows-native-agent-thx-audio.md)), but does not start while the
+  selection is refused.
+
+The Tray resolves the Agent once at each start and stop. If it started while
+Setup was changing the installation, start the Tray again after Setup finishes.
+
 ## Setup and next boundary
 
 SetupNativePackageTransaction wraps the existing concrete payload transaction.

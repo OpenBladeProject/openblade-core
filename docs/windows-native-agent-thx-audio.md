@@ -801,8 +801,8 @@ THX setup is ported in slices, and this stage is S1, the base-audio
 diagnostic proof. Until the open decisions below are made at packaging, the
 managed Session Agent stays the THX setup host: the Tray keeps starting
 `%ProgramFiles%\OpenBlade\OpenBlade.SessionAgent.exe
---request-thx-audio-provisioning`, and nothing native elevates, downloads or
-installs. Each slice extends `agent-thx-audio-v1`, records its vectors from
+--request-thx-audio-provisioning`, unless the native selection is invalid or
+changing, and nothing native elevates, downloads or installs. Each slice extends `agent-thx-audio-v1`, records its vectors from
 the real managed code, and keeps every Windows call behind suppliers that
 never run in development.
 
