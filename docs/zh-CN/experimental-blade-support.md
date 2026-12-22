@@ -227,6 +227,22 @@ Blade 14 (2025) 在电池供电时还提供电池节能和电池平衡模式。
 - 充电上限每次可调整 1%，设为 100% 时会关闭充电保护。
   Blade 15 不支持充电上限。Blade 18 和 Blade 14 (2025) 在成功读取状态后支持实验性的临时充满；开启时需要已启用充电上限，且不能覆盖其他 Power Mode Control 选项。在 Blade 18 (2025) 和 Blade 14 (2025) 上，Synapse 可能会随 Windows HDR 开启局部调光（属于这些选项之一）。如果 Synapse 正在运行，请关闭 Windows HDR，再关闭 Synapse，然后重试。
 
+<a id="gpu-mode-and-panel-mode"></a>
+
+## GPU 模式和屏幕模式
+
+“显示”页面按笔记本电脑报告的内容显示这些设置。该值可能与当前使用的模式不同，例如在重启之前。
+
+| 设置 | 笔记本 | 值 |
+| --- | --- | --- |
+| GPU 模式 | `RZ09-0330`、`RZ09-0421`、`RZ09-0423`、`RZ09-0427`、`RZ09-0484`、`RZ09-0508`、`RZ09-0509`、`RZ09-0510`、`RZ09-0529` | NVIDIA Optimus、仅独立 GPU 或 Advanced Optimus |
+| 屏幕模式 | `RZ09-0484` 和 `RZ09-0510`（笔记本报告为 mini-LED 屏幕时） | 3840 × 2400、120 Hz 或 1920 × 1200、240 Hz |
+| 屏幕模式 | `RZ09-0529` | 3840 × 2400、240 Hz 或 1920 × 1200、440 Hz |
+
+OpenBlade 在连接笔记本时读取一次，并在睡眠唤醒后再读取一次。**未知**表示笔记本没有返回 OpenBlade 可识别的值；其他控制仍可使用。如果 Synapse 会引导该型号的用户前往 NVIDIA 控制面板更改模式，页面会注明 NVIDIA 控制面板。
+
+OpenBlade 无法更改这两项设置。Synapse 使用的命令是已知的，但更改后屏幕不亮时如何恢复尚不清楚。固定的 Synapse 文件和待解决的问题见[源代码审阅](../../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json)。实机验证尚未完成。
+
 ## 仅显示的 Synapse 功能
 
 OpenBlade 会在诊断信息中报告以下 Synapse 功能。Synapse 通过其自带的本机组件更改这些设置，因此 OpenBlade 不会更改它们。请在 Synapse 中调整这些设置。

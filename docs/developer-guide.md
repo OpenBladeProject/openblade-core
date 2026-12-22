@@ -454,6 +454,20 @@ Current admissions:
 Source pins are in
 [the observed-feature review](../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json).
 
+### GPU mode and native panel mode
+
+`DisplayModeProtocol` holds the exact-model table for the read-only `0D/89`,
+`0D/8A` and `0D/8B` GPU queries and the `0D/8E` panel query. The service reads
+them once per verified device and once after resume, after the observation has
+published its state. A failed or unexpected reply leaves only that value
+unknown; it never pauses writes and is not retried until the next session. No
+further query starts once the read has taken two seconds, so a silent controller
+can't hold up other changes for long. The
+setters `0D/09` and `0D/0E` are known but have no code path. Before adding one,
+answer the open questions in
+[the source review](../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json),
+above all how to recover when the display stays dark.
+
 ### RZ09-0581 lighting cadence validator
 
 The RZ09-0581 cadence validator measures whether the admitted `1532:02E0`
