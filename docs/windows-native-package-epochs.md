@@ -296,7 +296,8 @@ each file opened and its protection checked:
 | 18,250 launches of one generation | refused | 190 to 320 ms |
 
 A start that seals one owner file (one start in 64) took 0.1 to 0.6 s longer
-on a busy machine. Publishing Retiring and Retired at Stop reads one record
+on a busy machine, and one that caught up with four files took 2 to 4 s
+longer. Publishing Retiring and Retired at Stop reads one record
 and took 4 to 6 ms over 1000 and 18,250 runs alike, with one outlier of 45 ms.
 Setup reads the same files. For 1000 runs and 1000 launches its two proofs
 took 2.1 s over record files and 0.3 s over sealed ones, and 1.1 s for 18,250
