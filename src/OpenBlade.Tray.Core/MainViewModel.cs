@@ -5196,37 +5196,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
     }
 
-    private static string FormatObservedRange(DeviceNumericRange? range, string unit)
-    {
-        if (range?.IsWellFormed != true)
-        {
-            return UnavailableLabel;
-        }
-
-        string suffix = string.IsNullOrEmpty(unit)
-            ? string.Empty
-            : TrayText.Format(" {0}", unit);
-        string step = range.Step.HasValue
-            ? TrayText.Format(", {0}{1} steps", range.Step.Value, suffix)
-            : TrayText.Get(", step not yet validated");
-        return TrayText.Format(
-            "{0}–{1}{2}{3}",
-            range.Minimum,
-            range.Maximum,
-            suffix,
-            step);
-    }
-
-    private static string FormatFeatureAccess(
-        DeviceFeatureAccess? access,
-        string observedOnlyText) => access switch
-        {
-            DeviceFeatureAccess.ReadWrite => TrayText.Get("Available"),
-            DeviceFeatureAccess.ReadOnly => TrayText.Get("Read-only"),
-            DeviceFeatureAccess.ObservedOnly => observedOnlyText,
-            _ => UnavailableLabel,
-        };
-
     private bool CanSetFanMode(object? parameter)
     {
         if (parameter is not FanMode value
@@ -9234,16 +9203,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private static string FormatTemperatureValue(int? celsius) => celsius is int value
         ? TrayText.Format("{0} °C", value)
         : TrayText.Get("Unavailable");
-
-    private string LiveReadingValue(LiveReadingItemKind kind) => kind switch
-    {
-        LiveReadingItemKind.BatteryPower => BatteryPowerFlowLabel,
-        LiveReadingItemKind.CpuTemperature => CpuTemperatureValue,
-        LiveReadingItemKind.GpuTemperature => GpuTemperatureValue,
-        LiveReadingItemKind.Fan1Speed => Fan1RpmValue,
-        LiveReadingItemKind.Fan2Speed => Fan2RpmValue,
-        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-    };
 
     private bool DashboardTelemetryEnabled(LiveReadingItemKind kind) =>
         DashboardTelemetryItems.Any(option => option.Kind == kind && option.IsEnabled);

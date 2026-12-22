@@ -2426,37 +2426,81 @@ public sealed class CapabilityPresentationTests
         Assert.Equal("16,14,60,14", Attribute(content, "Margin"));
     }
 
-    [Fact]
-    public void ProfileComparisonRowsUseNamedNativeButtonsInBothLayouts()
+    [Theory]
+    [InlineData("ProfileComparisonRowTemplate", "Title", "AccessibleName", "ProfileValuePresentationTemplate", "PluggedIn", "UsbC", "Battery")]
+    [InlineData("CompactProfileComparisonRowTemplate", "CompactTitle", "CompactAccessibleName", "CompactProfileValuePresentationTemplate", "Selected")]
+    public void ProfileComparisonRowsUseNamedNativeButtonsInBothLayouts(
+        string template, string title, string accessibleName, string valueTemplate, params string[] values)
     {
         XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
-        string[]? wideDestinations = null;
-        foreach (string layout in new[] { "ProfilesComparisonLayout", "ProfilesCompactLayout" })
+        XElement button = Assert.Single(Assert.Single(document.Descendants(), element =>
+            element.Name.LocalName == "DataTemplate" && Attribute(element, "Key") == template).Elements());
+        Assert.Equal("Button", button.Name.LocalName);
+        Assert.Equal("{StaticResource ProfileNavigationButtonStyle}", Attribute(button, "Style"));
+        Assert.Equal("OnProfileSettingClick", Attribute(button, "Click"));
+        Assert.Equal("{x:Bind Setting}", Attribute(button, "Tag"));
+        Assert.Equal("{x:Bind IsVisible, Mode=OneWay}", Attribute(button, "Visibility"));
+        Assert.Equal($"{{x:Bind {accessibleName}, Mode=OneWay}}", Attribute(button, "AutomationProperties.Name"));
+        XElement border = Assert.Single(button.Elements());
+        Assert.Equal("Border", border.Name.LocalName);
+        Assert.Equal("{StaticResource SettingsRowStyle}", Attribute(border, "Style"));
+        XElement label = Assert.Single(border.Descendants(), element => element.Name.LocalName == "TextBlock");
+        Assert.Equal($"{{x:Bind {title}}}", Attribute(label, "Text"));
+        Assert.Equal("{StaticResource CardTitleStyle}", Attribute(label, "Style"));
+        XElement[] cells = border.Descendants().Where(element => element.Name.LocalName == "ContentControl").ToArray();
+        Assert.Equal(
+            values.Select((value, index) => ($"{index + 1}", $"{{x:Bind {value}, Mode=OneWay}}")),
+            cells.Select(cell => (Attribute(cell, "Grid.Column")!, Attribute(cell, "Content")!)));
+        Assert.All(cells, cell =>
         {
-            XElement root = NamedElement(document, "StackPanel", layout);
-            XElement[] buttons = root.Descendants().Where(element =>
-                Attribute(element, "Click") == "OnProfileSettingClick").ToArray();
-            Assert.Equal(22, buttons.Length);
-            Assert.All(buttons, button =>
-            {
-                Assert.Equal("Button", button.Name.LocalName);
-                Assert.Equal("{StaticResource ProfileNavigationButtonStyle}", Attribute(button, "Style"));
-                Assert.False(string.IsNullOrWhiteSpace(Attribute(button, "AutomationProperties.Name")));
-                Assert.DoesNotContain("ViewModel.", Attribute(button, "AutomationProperties.Name"), StringComparison.Ordinal);
-                Assert.Contains(".Content", Attribute(button, "AutomationProperties.Name"), StringComparison.Ordinal);
-                Assert.Equal("Border", button.Elements().Single().Name.LocalName);
-                Assert.Contains(Attribute(button.Elements().Single(), "Style"),
-                    new[] { "{StaticResource SettingsRowStyle}", "{StaticResource SettingsLastRowStyle}" });
-            });
-            string[] destinations = buttons.Select(button => Attribute(button, "Tag")!).ToArray();
-            if (wideDestinations is null)
-            {
-                wideDestinations = destinations;
-            }
-            else
-            {
-                Assert.Equal(wideDestinations.Order(), destinations.Order());
-            }
+            Assert.Null(Attribute(cell, "Grid.ColumnSpan"));
+            Assert.Equal($"{{StaticResource {valueTemplate}}}", Attribute(cell, "ContentTemplate"));
+            Assert.Equal("Stretch", Attribute(cell, "HorizontalContentAlignment"));
+        });
+    }
+
+    [Fact]
+    public void ProfileLayoutsShowEverySettingRowInOrder()
+    {
+        XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
+        XElement[] headings = NamedElement(document, "StackPanel", "ProfilesComparisonLayout").Elements()
+            .Where(element => Attribute(element, "Style") == "{StaticResource SectionHeaderStyle}").ToArray();
+        Assert.Equal(
+            [
+                ("Power and cooling", "ProfilePowerAndCoolingRows"),
+                ("Battery", "ProfileBatteryRows"),
+                ("Keyboard lighting", "ProfileKeyboardLightingRows"),
+                ("Display", "ProfileDisplayRows"),
+                ("Laptop behavior", "ProfileLaptopBehaviorRows"),
+            ],
+            headings.Select(heading => (Attribute(heading, "Text")!, RowsName(heading.ElementsAfterSelf().First()))));
+        Assert.Equal("ProfileCompactRows",
+            RowsName(NamedElement(document, "StackPanel", "ProfilesCompactLayout").Elements().Last()));
+
+        // Every section reaches its own panel and the compact layout takes the unfiltered list.
+        string source = ReadTraySource("MainWindow.ProfileNavigation.cs");
+        Assert.Equal(
+            Enum.GetNames<ProfileSettingSection>().Select(section => (section, section)),
+            Regex.Matches(source, @"\(Profile(\w+)Rows, ProfileSettingSection\.(\w+)\)")
+                .Select(match => (match.Groups[1].Value, match.Groups[2].Value)));
+        Assert.Contains(
+            "AddRows(panel, \"ProfileComparisonRowTemplate\", profileSettingRows.Where(row => row.Section == section));",
+            source, StringComparison.Ordinal);
+        Assert.Contains("AddRows(ProfileCompactRows, \"CompactProfileComparisonRowTemplate\", profileSettingRows);",
+            source, StringComparison.Ordinal);
+        Assert.Contains("\"SettingsLastRowStyle\"", source, StringComparison.Ordinal);
+        Assert.Contains("ProfileSettingRow.Refresh(profileSettingRows, ViewModel);", source, StringComparison.Ordinal);
+        Assert.Contains("ViewModel.PropertyChanged += OnProfilePresentationChanged;", source, StringComparison.Ordinal);
+        string window = ReadTraySource("MainWindow.xaml.cs");
+        Assert.Contains("InitializeProfileSettingRows();", window, StringComparison.Ordinal);
+        Assert.Contains("ViewModel.PropertyChanged -= OnProfilePresentationChanged;", window, StringComparison.Ordinal);
+
+        static string RowsName(XElement group)
+        {
+            Assert.Equal("{StaticResource SettingsGroupStyle}", Attribute(group, "Style"));
+            XElement rows = Assert.Single(group.Elements());
+            Assert.Empty(rows.Elements());
+            return Attribute(rows, "Name")!;
         }
     }
 
@@ -2545,12 +2589,6 @@ public sealed class CapabilityPresentationTests
         Assert.DoesNotContain("ProfileChargeLimitEditor", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsBatteryProfileActive", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsUsbCProfileActive", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.PluggedInProfilePresentation.PowerMode", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.PluggedInProfilePresentation.WindowsPowerMode", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.UsbCProfilePresentation.LightingEffect", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.BatteryProfilePresentation.DisplayRefreshRate", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.SelectedProfilePresentation.PowerMode", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.SelectedProfilePresentation.WindowsPowerMode", xaml, StringComparison.Ordinal);
         XElement profileValueTemplate = Assert.Single(document.Descendants(), element =>
             element.Name.LocalName == "DataTemplate"
             && Attribute(element, "Key") == "ProfileValuePresentationTemplate");
@@ -2616,72 +2654,6 @@ public sealed class CapabilityPresentationTests
             compactProfileValueTemplate.Descendants(),
             element => element.Name.LocalName == "RichTextBlock");
         Assert.Equal("Right", Attribute(compactValueText, "TextAlignment"));
-        XElement[] comparisonValues = comparisonProfiles.Descendants()
-            .Where(element => element.Name.LocalName == "ContentControl"
-                && Attribute(element, "ContentTemplate")
-                    == "{StaticResource ProfileValuePresentationTemplate}")
-            .ToArray();
-        XElement[] compactValues = compactProfiles.Descendants()
-            .Where(element => element.Name.LocalName == "ContentControl"
-                && Attribute(element, "ContentTemplate")
-                    == "{StaticResource CompactProfileValuePresentationTemplate}")
-            .ToArray();
-        Assert.Equal(66, comparisonValues.Length);
-        Assert.Equal(22, compactValues.Length);
-        string[] expectedProperties =
-        [
-            "PowerMode",
-            "WindowsPowerMode",
-            "GpuTuning",
-            "CoolingPad",
-            "Fans",
-            "BatteryProtection",
-            "LightingEffect",
-            "LightingBrightness",
-            "LightingColor",
-            "LogoLighting",
-            "LightingDisplayOff",
-            "LightingIdle",
-            "DisplayRefreshRate",
-            "DisplayHdr",
-            "DisplayColorProfile",
-            "DisplayBrightness",
-            "FunctionKeyBehavior",
-            "GamingMode",
-            "GamingModeWindowsKey",
-            "GamingModeAltTab",
-            "StartupAnimation",
-        ];
-        foreach (string property in expectedProperties)
-        {
-            Assert.Equal(3, comparisonValues.Count(value =>
-                Attribute(value, "Content")?.Contains(
-                    $"ProfilePresentation.{property},",
-                    StringComparison.Ordinal) is true));
-            Assert.Single(compactValues, value =>
-                Attribute(value, "Content")?.Contains(
-                    $"ProfilePresentation.{property},",
-                    StringComparison.Ordinal) is true);
-        }
-        XElement[] chargeLimitValues = comparisonValues
-            .Where(value => Attribute(value, "Content")?.Contains(
-                "BatteryPolicyPresentation,",
-                StringComparison.Ordinal) is true)
-            .ToArray();
-        Assert.Equal(3, chargeLimitValues.Length);
-        Assert.Equal(
-            ["1", "2", "3"],
-            chargeLimitValues.Select(value => Attribute(value, "Grid.Column")!));
-        Assert.All(chargeLimitValues, value =>
-            Assert.Null(Attribute(value, "Grid.ColumnSpan")));
-        Assert.Single(compactValues, value =>
-            Attribute(value, "Content")?.Contains(
-                "BatteryPolicyPresentation,",
-                StringComparison.Ordinal) is true);
-        Assert.All(comparisonValues, value =>
-            Assert.Equal("Stretch", Attribute(value, "HorizontalContentAlignment")));
-        Assert.All(compactValues, value =>
-            Assert.Equal("Stretch", Attribute(value, "HorizontalContentAlignment")));
         Assert.DoesNotContain("ViewModel.AvailableUsbCPerformanceOptions", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("ViewModel.AvailableUsbCFanModes", xaml, StringComparison.Ordinal);
 

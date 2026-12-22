@@ -26,13 +26,6 @@ public sealed class ProfileStore
     internal const int PreviousSchemaVersion = 12;
     internal const int FormerSchemaVersion = 11;
     internal const int OlderSchemaVersion = 10;
-    internal const int OldestSupportedSchemaVersion = 9;
-    internal const int EarlierSupportedSchemaVersion = 8;
-    internal const int EarliestSupportedSchemaVersion = 7;
-    internal const int AncientSupportedSchemaVersion = 6;
-    internal const int PrehistoricSupportedSchemaVersion = 5;
-    internal const int ArchaicSupportedSchemaVersion = 4;
-    internal const int AntiqueSupportedSchemaVersion = 3;
     internal const int ObsoleteSupportedSchemaVersion = 2;
     internal const int LegacySchemaVersion = 1;
     internal const int BatteryProtectionProfileSchemaVersion = 11;
