@@ -56,6 +56,39 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
+    public void DisplayModeRowsAreReadOnlyAndReuseTheSharedRows()
+    {
+        XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
+        XElement card = NamedElement(document, "Border", "DisplayModesCard");
+        XElement host = NamedElement(document, "StackPanel", "DisplayCardsHost");
+        XElement gpu = NamedElement(document, "Border", "GpuModeRow");
+        XElement panel = NamedElement(document, "Border", "PanelModeRow");
+
+        // The section host removes children it does not know, so the card is a sibling.
+        Assert.DoesNotContain(host, card.Ancestors());
+        Assert.Equal(host.Parent, card.Parent);
+        Assert.Equal("{StaticResource SettingsGroupStyle}", Attribute(card, "Style"));
+        Assert.Equal("{x:Bind ViewModel.ShowDisplayModes, Mode=OneWay}", Attribute(card, "Visibility"));
+        Assert.Equal("{StaticResource SettingsLastRowStyle}", Attribute(gpu, "Style"));
+        Assert.Equal("{StaticResource SettingsLastNeutralSubcardStyle}", Attribute(panel, "Style"));
+        Assert.Equal("{x:Bind ViewModel.ShowGpuMode, Mode=OneWay}", Attribute(gpu, "Visibility"));
+        Assert.Equal("{x:Bind ViewModel.ShowNativePanelMode, Mode=OneWay}", Attribute(panel, "Visibility"));
+        foreach ((XElement row, string value) in new[] { (gpu, "GpuMode"), (panel, "PanelMode") })
+        {
+            Assert.Contains(card, row.Ancestors());
+            Assert.Null(Attribute(row, "Background"));
+            Assert.Null(Attribute(row, "Padding"));
+            XElement text = NamedElement(document, "TextBlock", value + "Value");
+            Assert.Contains(row, text.Ancestors());
+            Assert.Equal("{StaticResource AppDataTextStyle}", Attribute(text, "Style"));
+        }
+        // There is no setter, so the card holds text and layout only.
+        Assert.All(card.Descendants().Where(element => !element.Name.LocalName.Contains('.')),
+            element => Assert.Contains(element.Name.LocalName,
+                new[] { "StackPanel", "Border", "Grid", "ColumnDefinition", "TextBlock" }));
+    }
+
+    [Fact]
     public void WindowsBatteryReportLivesOutsideCollectionControlsAndKeepsDetailsOptional()
     {
         XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
@@ -2322,7 +2355,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("Text=\"Windows power mode\"", xaml, StringComparison.Ordinal);
         Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsEmphasizedSubcardStyle}\""));
         Assert.Equal(2, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEmphasizedSubcardStyle}\""));
-        Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastNeutralSubcardStyle}\""));
+        Assert.Equal(4, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastNeutralSubcardStyle}\""));
         Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEditorSubcardStyle}\""));
         Assert.DoesNotContain("x:Key=\"SettingsSubcardStyle\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("x:Key=\"SettingsLastSubcardStyle\"", xaml, StringComparison.Ordinal);

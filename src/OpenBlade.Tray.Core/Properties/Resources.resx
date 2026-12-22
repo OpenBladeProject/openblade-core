@@ -1949,4 +1949,25 @@ Details: {1}</value>
   <data name="This power profile uses the settings saved on this page." xml:space="preserve">
     <value>This power profile uses the settings saved on this page.</value>
   </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>NVIDIA Optimus</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>Dedicated GPU only</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>Advanced Optimus</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>{0} × {1}, {2} Hz</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel.</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it.</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>OpenBlade doesn’t have a reading for this setting.</value>
+  </data>
 </root>

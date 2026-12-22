@@ -3180,4 +3180,10 @@ OpenBlade 将重新检查并停止正在运行的 Razer 控制服务，并结束
   <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
     <value>当前电源配置</value>
   </data>
+  <data name="MainWindow_DisplayGpuModeTitle.Text" xml:space="preserve">
+    <value>GPU 模式</value>
+  </data>
+  <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
+    <value>屏幕模式</value>
+  </data>
 </root>

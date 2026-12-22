@@ -3229,4 +3229,10 @@ OpenBlade wíll réchéck ánd stóp rúnníng Razer cóntróllér sérvícés �
   <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
     <value>[!! Áctívé pówér prófílé ~~~~~~~ !!]</value>
   </data>
+  <data name="MainWindow_DisplayGpuModeTitle.Text" xml:space="preserve">
+    <value>[!! GPÚ módé ~~~ !!]</value>
+  </data>
+  <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
+    <value>[!! Pánél módé ~~~~ !!]</value>
+  </data>
 </root>

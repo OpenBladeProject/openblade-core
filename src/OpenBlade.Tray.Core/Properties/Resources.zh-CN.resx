@@ -1949,4 +1949,25 @@
   <data name="This power profile uses the settings saved on this page." xml:space="preserve">
     <value>此电源配置使用本页保存的设置。</value>
   </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>NVIDIA Optimus</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>仅独立 GPU</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>Advanced Optimus</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>{0} × {1}，{2} Hz</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>笔记本电脑报告的模式，可能与当前使用的模式不同。可在 NVIDIA 控制面板中更改。</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>笔记本电脑报告的模式，可能与当前使用的模式不同。OpenBlade 无法更改此设置。</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>OpenBlade 尚未读取到此设置。</value>
+  </data>
 </root>
