@@ -2953,10 +2953,14 @@ mod guardian_identity {
         for role in ["service", "agent"] {
             assert!(capabilities(2, role, f[4], f[7]).is_err(), "{role}");
         }
-        // Cargo adds this crate's own dev-only feature to a test build, and
-        // with it the image is not the one build the role takes.
+        // Cargo adds this crate's own dev-only features to a test build, and
+        // with them the image is not the one build the role takes.
         assert!(capabilities(2, GUARDIAN, f[4], f[7]).is_err());
-        let features = f[4].replace("fan-stop-client-test-support,", "");
+        let features: Vec<_> = f[4]
+            .split(',')
+            .filter(|&f| !["fan-stop-client-test-support", "session-test-support"].contains(&f))
+            .collect();
+        let features = features.join(",");
         assert_eq!(features, GUARDIAN_FEATURES);
         assert!(capabilities(2, GUARDIAN, &features, f[7]).is_ok());
     }
