@@ -201,6 +201,58 @@ public sealed partial class SetupCommandRunnerTests
         }
     }
 
+    // Records the current behavior, which is an open decision. No native code
+    // ran in any of these cases, but the epoch left behind fences the managed
+    // Service that Setup restored. Once payload activation was entered, Setup
+    // does not restore the Service at all. Retiring the epoch with the existing
+    // recovery, which proves that nothing was submitted, lifts the fence.
+    [Theory]
+    [InlineData("reserved", true, false)]
+    [InlineData("frontier-written", true, true)]
+    [InlineData("evidence-retained", true, true)]
+    [InlineData("canceled-after-preparation", true, true)]
+    [InlineData("payload-activation", false, true)]
+    public async Task FailureBeforeNativeStartupFencesTheManagedServiceUntilTheEpochIsRetired(string failure, bool restored, bool retirable)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        using var cancel = new CancellationTokenSource();
+        var trust = LocalDevNativePackageTrust.Default;
+        ManagedMailboxNativeCustody AdmitManagedService() => NativeCustodyAdmission.Admit(() =>
+        {
+            var custody = ManagedMailboxNativeCustody.AcquireForTests(trust, files.RetainFixtureView());
+            try { custody.RequireSafe(); return custody; }
+            catch { custody.Dispose(); throw; }
+        }, trust);
+        AdmitManagedService().Dispose();
+        var native = new SetupNativePackageTransaction(new NativePayload { FailActivation = failure == "payload-activation" },
+            files.RetainFixtureView(), package, Guid.NewGuid(), reached =>
+            {
+                if (failure == "reserved" && reached == NativeEpochBoundary.Reserved
+                    || failure == "frontier-written" && reached == NativeEpochBoundary.FrontierWritten
+                    || failure == "evidence-retained" && reached == NativeEpochBoundary.EvidenceRetained)
+                { throw new IOException("prepare failed"); }
+                if (failure == "canceled-after-preparation" && reached == NativeEpochBoundary.EvidenceRetained) { cancel.Cancel(); }
+            });
+        var platform = new RecordingSetupPlatform
+        {
+            PayloadOverride = native,
+            ServiceExists = true,
+            Transaction = new RecordingPayloadTransaction(true)
+        };
+        Assert.NotNull(await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], cancel.Token)));
+        Assert.False(native.RequiresExplicitNativeRecovery);
+        Assert.DoesNotContain("service-install", platform.Operations);
+        Assert.Equal(restored, platform.Operations.Contains("service-restore"));
+        Assert.Empty(Directory.EnumerateFiles(files.Root, "submission.bin", SearchOption.AllDirectories));
+        Assert.Throws<NativeCustodyFenceException>(() => AdmitManagedService().Dispose());
+        if (!retirable) { return; }
+
+        using (var selection = await WindowsNativeInstalledSelection.OpenForSetupAsync(trust, files.RetainFixtureView(), CancellationToken.None))
+        { selection!.RetireRecoverableSelection(); }
+        AdmitManagedService().Dispose();
+    }
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

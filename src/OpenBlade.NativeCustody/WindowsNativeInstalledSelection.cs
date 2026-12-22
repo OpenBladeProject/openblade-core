@@ -20,10 +20,14 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     private INativePackageAuthenticator Trust => package?.Authenticator ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     private WindowsNativeInstalledSelection(WindowsNativeEpochFiles files, byte[] selected)
     { this.files = files; this.selected = selected; Record = NativeEpochRecord.Parse(selected); }
-    internal static async Task<WindowsNativeInstalledSelection?> OpenProductAsync(INativePackageAuthenticator trust, CancellationToken token, IAuthenticatedNativePackage? incoming = null)
+    internal static Task<WindowsNativeInstalledSelection?> OpenProductAsync(INativePackageAuthenticator trust, CancellationToken token, IAuthenticatedNativePackage? incoming = null) =>
+        OpenProductAsync(trust, WindowsNativeEpochFiles.ProductRoot, token, incoming);
+    // An entry Setup did not create selects nothing. A native install still
+    // refuses it when it opens the store, before Setup changes anything.
+    internal static async Task<WindowsNativeInstalledSelection?> OpenProductAsync(INativePackageAuthenticator trust, string productRoot, CancellationToken token, IAuthenticatedNativePackage? incoming = null)
     {
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return null; }
-        var files = WindowsNativeEpochFiles.OpenProductForSetup();
+        if (WindowsNativeEpochFiles.ObserveStore(productRoot) != NativeStorePresence.Present) { return null; }
+        var files = WindowsNativeEpochFiles.OpenProductForSetup(productRoot);
         try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
         catch { files.Dispose(); throw; }
     }

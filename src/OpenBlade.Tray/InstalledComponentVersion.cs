@@ -1,10 +1,43 @@
 using System.Diagnostics;
+using OpenBlade.Contracts;
 
 namespace OpenBlade.Tray;
 
 internal static class InstalledComponentVersion
 {
-    internal static string ReadSibling(string fileName)
+    /// <summary>
+    /// Reads the Session Agent and service versions of the installed backend. Both
+    /// belong to one package when a native installation is selected.
+    /// </summary>
+    internal static (string SessionAgent, string Service) ReadBackend(bool siblingsOnly) =>
+        (siblingsOnly ? null : ReadNative(ActiveSessionAgent.Resolve))
+            ?? (ReadSibling(ActiveSessionAgent.FileName), ReadSibling("OpenBlade.Service.exe"));
+
+    /// <summary>Null when the managed backend is active.</summary>
+    internal static (string SessionAgent, string Service)? ReadNative(Func<ActiveSessionAgent> resolve)
+    {
+        try
+        {
+            using ActiveSessionAgent agent = resolve();
+            if (agent.NativeVersion is not { } version)
+            {
+                return null;
+            }
+
+            string native = Format(version);
+            return (native, native);
+        }
+        catch (SessionAgentUnavailableException exception)
+        {
+            DiagnosticTrace.TraceException(
+                nameof(InstalledComponentVersion),
+                nameof(ReadNative),
+                exception);
+            return (Unavailable(), Unavailable());
+        }
+    }
+
+    private static string ReadSibling(string fileName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(fileName);
 

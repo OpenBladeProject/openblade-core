@@ -234,6 +234,31 @@ Service. A byte-range lock fails the read with 33, never the open. Each of
 these is covered on private fixtures with real oplocks, both acknowledged
 promptly and never acknowledged.
 
+### Store presence
+
+ProgramData lets any user create a folder, file or junction named
+`OpenBlade.NativeEpochs`. One check, `WindowsNativeEpochFiles.ObserveStore`,
+decides what that entry is for the managed Service's admission, enrollment
+maintenance, Setup and the Tray. It opens the entry itself, never a junction's
+target, for its descriptor only:
+
+| Result | Entry | Managed Service, enrollment and Setup's selection | Native install | Tray |
+| --- | --- | --- | --- | --- |
+| Absent | explicitly not found | no native history | creates the store | managed Agent |
+| Foreign | readable owner other than SYSTEM, Administrators or TrustedInstaller | no native history | refuses and names the entry | managed Agent, unless the Service runs from it |
+| Present | everything else, including an unreadable descriptor | every store check applies | every store check applies | every store check applies |
+
+Setup creates the store owned by Administrators in one call, and a standard user
+cannot assign a trusted owner, so a foreign entry holds no history. It is never
+adopted, repaired or removed. A trusted-owned store with a wrong DACL is Present
+and keeps its fence, because its hardware-write history is real.
+
+The owner of an entry can still make it Present by denying SYSTEM the right to
+read its descriptor, which fences the managed Service until an administrator
+removes the entry. The same holds for a trusted-owned folder that its DACL lets
+a user rename into place. An administrator who takes ownership of the real store
+with a user account makes it Foreign, which drops its fence.
+
 ### Admission opens and who can hold them
 
 R = read data (`GENERIC_READ` or `FILE_GENERIC_READ`), L = list and
@@ -249,6 +274,7 @@ means neither, because the entry's folder is private too.
 | Entry | Opened by | Access, share | Users |
 | --- | --- | --- | --- |
 | `C:\`, `%ProgramData%` (and fixture ancestors) | all | A, all | yes; no effect |
+| `OpenBlade.NativeEpochs` presence check | MS, SE, Tray | A, all | yes; no effect |
 | `OpenBlade.NativeEpochs` root | MS, SE, NS, NA | L, read+write (Rust R) | yes |
 | `root.bin`, the `selection-*` frontier | MS, SE, NS, NA | R, read | yes |
 | `current.bin` | MS, SE, NS, NA | R, read+delete | yes |
@@ -458,7 +484,10 @@ stopped:
 
 A kept folder still counts for the managed custody (`ManagedMailboxNativeCustody`),
 which fences on any unretired preparation, as it already did for a folder an
-upgrade left behind.
+upgrade left behind. The same fence stops the managed Service after any
+managed-to-native install that fails before native startup, even when Setup
+restores that Service, because the epoch stays Provisional or Unresolved.
+Whether Setup should retire such an epoch is an open decision.
 
 A file kept in the staging directory has the staging directory's private
 DACL, or its record's if it was held after the DACL write. It is never read
