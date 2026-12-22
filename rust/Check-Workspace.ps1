@@ -107,9 +107,10 @@ try {
         # suppression, Raw Input and Raw HID vectors. performance_shortcut_vectors reads the
         # managed performance-shortcut Raw HID and key decoder vectors and the trigger pump's
         # coalescing schedules. default_fn_layer_vectors reads the managed shared default
-        # Fn layer catalog, assignment, topology, Fn source and latch vectors.
+        # Fn layer catalog, assignment, topology, Fn source and latch vectors. model_contracts
+        # reads the managed exact-model contract rows and compares them with the protocol codecs.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
-            'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
+            'low_power_gate_vectors', 'model_contracts', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
@@ -255,6 +256,14 @@ try {
                 }
                 $dev += $dependency.name
             }
+            # The domain's tests compare its model tables with the protocol crate's codecs.
+            # Its library never sees them.
+            elseif ($package.name -ceq 'openblade-domain' -and $dependency.name -ceq 'openblade-protocol' -and
+                $dependency.kind -ceq 'dev' -and $null -ne $dependency.PSObject.Properties['path'] -and
+                $null -eq $dependency.source -and $dependency.uses_default_features -and
+                @($dependency.features).Count -eq 0) {
+                $dev += $dependency.name
+            }
             else {
                 throw "Unreviewed dependency kind, source or version: $($package.name)/$($dependency.name)"
             }
@@ -270,7 +279,9 @@ try {
             throw "Production dependency boundary changed for $($package.name): $($normal -join ',')"
         }
         $expectedDev = if ($package.name -cin $fixtureReaderPackages) {
-            @($expectedDevDependencies.Keys | Sort-Object) -join ','
+            $names = @($expectedDevDependencies.Keys)
+            if ($package.name -ceq 'openblade-domain') { $names += 'openblade-protocol' }
+            @($names | Sort-Object) -join ','
         } else { '' }
         if ((@($dev | Sort-Object) -join ',') -cne $expectedDev) {
             throw "Fixture-reader dev dependencies changed for $($package.name)"
