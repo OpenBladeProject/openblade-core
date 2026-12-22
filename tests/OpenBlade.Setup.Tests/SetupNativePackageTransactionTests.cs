@@ -289,6 +289,7 @@ public sealed partial class SetupCommandRunnerTests
     [InlineData("payload-reports-nothing")]
     [InlineData("submission-on-disk")]
     [InlineData("launch-on-disk")]
+    [InlineData("custody-held")]
     [InlineData("retired-not-published")]
     [InlineData("unresolved-not-published")]
     public async Task UncertainRollbackKeepsTheFenceAndAsksForRepair(string failure)
@@ -297,6 +298,7 @@ public sealed partial class SetupCommandRunnerTests
         using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
         var transactionFiles = files.RetainFixtureView();
         string? directory = null;
+        FileStream? custody = null;
         var payload = new NativePayload
         {
             FailActivation = true,
@@ -312,6 +314,7 @@ public sealed partial class SetupCommandRunnerTests
             directory = Path.Combine(files.Root, record.Epoch);
             if (failure == "submission-on-disk") { files.Publish(Path.Combine(directory, "submission.bin"), [1]); }
             if (failure == "launch-on-disk") { NativeRecoveryTests.AddAttempt(files, record, 17, 1, false); }
+            if (failure == "custody-held") { custody = files.AcquireServiceCustody(Path.Combine(directory, "attempts", "custody.lock")); }
         };
         transactionFiles.PublishedForTests = path =>
         {
@@ -325,14 +328,20 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(unknownPayload, native.IsActivated);
         Assert.True(native.FencesManagedService);
         Assert.Contains(unknownPayload ? "Setup could not restore the previous payload during rollback" : RepairNeeded, reported.Message, StringComparison.Ordinal);
-        // The graphical installer shows it whole, although it cuts long text.
+        // The graphical installer cuts each message at 240 characters and all of
+        // them together at 512. The next step comes first and survives both.
         if (!unknownPayload)
-        { Assert.Contains(RepairNeeded, SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ActivateFiles), reported).Arguments[3], StringComparison.Ordinal); }
+        {
+            string shown = SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ActivateFiles), reported).Arguments[3];
+            Assert.StartsWith(RepairNeeded, shown, StringComparison.Ordinal);
+            if (failure == "custody-held") { Assert.Equal(SetupFailureDetails.MaximumArgumentLength, shown.Length); }
+        }
         Assert.DoesNotContain("service-restore", platform.Operations);
         Assert.DoesNotContain(platform.Operations, operation => operation.Contains("startup-restore", StringComparison.Ordinal));
         Assert.Equal(failure == "unresolved-not-published" ? 0 : 1, payload.Rollbacks);
         await native.DisposeAsync();
         RequireFenced(files);
+        custody?.Dispose();
 
         // The next Setup run settles what it can prove, and nothing else.
         transactionFiles.PublishedForTests = null;
