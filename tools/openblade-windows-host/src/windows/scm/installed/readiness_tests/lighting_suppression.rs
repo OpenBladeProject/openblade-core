@@ -1414,6 +1414,47 @@ mod triggers {
             }
         }
 
+        /// Another controller makes the attempt yield, which spends it: the
+        /// write stays recorded for the next request, as after any yield, and
+        /// no pass tries again once the controller is gone.
+        #[tokio::test]
+        async fn an_owed_attempt_that_yields_is_spent() {
+            let (name, lose) = LOSSES[0];
+            let rig = refused_on(name, lose).await;
+            lose(&rig, false);
+            rig.custody.controller.store(true, Ordering::Release);
+            let before = setters(&rig);
+            pass(&rig).await;
+            assert!(!rig.runtime.display_owed_for_tests());
+            assert!(rig.runtime.suppressions_for_tests().write_pending());
+            rig.custody.controller.store(false, Ordering::Release);
+            pass(&rig).await;
+            assert_eq!(setters(&rig), before);
+            rig.stop().await;
+        }
+
+        /// A write an Agent request recorded in low power belongs to the
+        /// next request: the pass makes no attempt of its own for it.
+        #[tokio::test]
+        async fn a_write_an_agent_request_recorded_is_not_attempted() {
+            let rig = Rig::new(files(true, false, false));
+            wired(&rig);
+            rig.get().await;
+            rig.start_static_renderer().await;
+            rig.custody.lifecycle.ingress(POWER, 4);
+            assert_eq!(
+                reply(&rig.request(suppression(2, DISPLAY, true)).await),
+                (0, DEFERRED_LOW_POWER)
+            );
+            rig.custody.lifecycle.ingress(POWER, 18);
+            let before = setters(&rig);
+            pass(&rig).await;
+            assert_eq!(setters(&rig), before);
+            assert!(rig.runtime.suppressions_for_tests().write_pending());
+            assert!(!is_dark(&rig));
+            rig.stop().await;
+        }
+
         /// A user activation clears the table, and with it the debt.
         #[tokio::test]
         async fn an_activation_drops_the_owed_attempt() {
