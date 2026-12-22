@@ -669,6 +669,9 @@ for provenance, notices and upgrade behavior, and the [active product contract](
 for mandatory loading. Installed and developer payloads carry the native DLL,
 provenance and notices.
 
+`build/Build-NativeRoles.ps1` builds the native Service and Session Agent images
+the same way; see [building the native role images](../docs/windows-native-role-build.md).
+
 Run the pure comparison against a trusted, explicitly built Windows DLL:
 
 ```powershell
