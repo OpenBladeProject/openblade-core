@@ -61,9 +61,10 @@ foreach ($requiredContract in @(
 }
 
 $global:OpenBladeMockDotNetCalls = [Collections.Generic.List[object]]::new()
+$global:OpenBladeMockDotNetFailure = ''
 function global:dotnet {
     $global:OpenBladeMockDotNetCalls.Add([string[]]$args)
-    $global:LASTEXITCODE = 0
+    $global:LASTEXITCODE = if ($args[0] -eq $global:OpenBladeMockDotNetFailure) { 5 } else { 0 }
 }
 $nativeCalls = [Collections.Generic.List[object]]::new()
 $nativeExitCode = 0
@@ -122,6 +123,40 @@ try {
         'Quality must fail when the interop runner fails.' -Action {
         & $runner -Lane Quality -PlanJson $nativePlan
     }
+
+    # Setup's own tests run first. The second run compiles the native package
+    # fixtures and selects only the tests that need them.
+    $global:OpenBladeMockDotNetCalls.Clear()
+    $setupProject = 'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj'
+    $setupPlan = [ordered]@{
+        mode = 'affected'
+        qualityProjects = @($setupProject)
+        testProjects = @($setupProject)
+    } | ConvertTo-Json -Compress
+    & $runner -Lane Quality -PlanJson $setupPlan
+    $setupVerbs = @($global:OpenBladeMockDotNetCalls | ForEach-Object { $_[0] })
+    Assert-Equal 'restore,format,build,test,restore,build,test' ($setupVerbs -join ',') `
+        'Quality must rehearse the native Setup lifecycle after Setup''s own tests.'
+    foreach ($call in @($global:OpenBladeMockDotNetCalls | Select-Object -Last 3)) {
+        if ($call -notcontains '-p:OpenBladeNativePackageTests=true') {
+            throw "The native Setup lifecycle must $($call[0]) with the native package fixtures."
+        }
+    }
+    $lifecycleTest = @($global:OpenBladeMockDotNetCalls)[-1]
+    $lifecycleFilter = $lifecycleTest[[Array]::IndexOf($lifecycleTest, '--filter') + 1]
+    Assert-Equal ('FullyQualifiedName~.NativeLifecycleRehearsalTests.|FullyQualifiedName~.SetupHistoryCompatibilityTests.|' +
+        'FullyQualifiedName~.SetupNativePackageTransactionTests.') $lifecycleFilter `
+        'Only the tests that need the native package fixtures may run a second time.'
+    if ($lifecycleTest -notcontains 'RunConfiguration.TreatNoTestsAsError=true') {
+        throw 'A lifecycle filter that selects nothing must fail.'
+    }
+    $lifecycleScript = Join-Path $repository 'build/Test-NativeSetupLifecycle.ps1'
+    foreach ($verb in @('restore', 'build', 'test')) {
+        $global:OpenBladeMockDotNetFailure = $verb
+        Assert-ThrowsLike -Pattern "*lifecycle $(if ($verb -eq 'test') { 'tests' } else { $verb }) failed with exit code 5*" -Message `
+            "A failed lifecycle $verb must fail the lane." -Action { & $lifecycleScript }
+    }
+    $global:OpenBladeMockDotNetFailure = ''
 
     $global:OpenBladeMockDotNetCalls.Clear()
     $contractPlan = [ordered]@{
@@ -191,7 +226,7 @@ try {
 }
 finally {
     Remove-Item Function:\dotnet
-    Remove-Variable OpenBladeMockDotNetCalls -Scope Global
+    Remove-Variable OpenBladeMockDotNetCalls, OpenBladeMockDotNetFailure -Scope Global
     $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
     $resolvedSystemTemporaryRoot = [IO.Path]::GetFullPath(
         [IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar

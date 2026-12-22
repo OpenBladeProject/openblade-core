@@ -1,0 +1,438 @@
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+using System.Reflection;
+using System.Security.Cryptography;
+using System.Text;
+using OpenBlade.Deployment;
+using OpenBlade.Deployment.Tests;
+using OpenBlade.NativeCustody;
+
+namespace OpenBlade.Setup.Tests;
+
+internal enum LaptopOwner { None, Managed, Native }
+
+// The Setups a user can run. Program binds the existing native selection before
+// every command only when it is built with native support. An ordinary Setup
+// recognizes a native Service without that, and one from a release before the
+// native backend takes every Service for a managed one.
+internal enum SetupBuild { Ordinary, WithNativeSupport, Released }
+
+// One private computer for a rehearsal of Setup. Program Files, ProgramData and
+// the native store are temporary folders, and Windows is RehearsedWindows. The
+// command runner, the platform, the payload and native transactions and every
+// custody record are the real ones.
+internal sealed class RehearsedComputer : IDisposable
+{
+    private const string UserSid = "S-1-5-21-1-2-3-1001";
+    private const char HandoffRequest = '6';
+    private readonly SetupPayloadTransactionTests.TestTree tree = new();
+    private readonly WindowsNativeEpochFiles epochs = ManagedMailboxCorrectionTests.Bootstrap();
+    private WindowsNativeEpochFiles handoff = ManagedMailboxCorrectionTests.Handoff();
+    private readonly IReadOnlyDictionary<string, string> savedData;
+
+    internal RehearsedComputer()
+    {
+        Windows = new RehearsedWindows(tree.Paths, epochs, AdmitsManaged);
+        // Windows always has these folders, and Setup deletes old shortcuts from it.
+        Directory.CreateDirectory(tree.Paths.StartupRoot);
+        Directory.CreateDirectory(tree.Paths.CommonStartupRoot);
+        Save(Path.Combine(tree.Paths.MachineDataDirectory, "users", UserSid, "profiles.json"), "profiles");
+        Save(Path.Combine(tree.Paths.MachineDataDirectory, "users", UserSid, "manual-overrides.json"), "overrides");
+        Save(Path.Combine(tree.Paths.MachineDataDirectory, "hyperboost-ownership.json"), "journal");
+        Save(Path.Combine(tree.Paths.UserDataDirectory, "preferences.json"), "preferences");
+        savedData = SavedData();
+
+        static void Save(string path, string text)
+        {
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, text);
+        }
+    }
+
+    internal RehearsedWindows Windows { get; }
+    internal WindowsNativeEpochFiles Epochs => epochs;
+    internal string ProgramFiles => tree.ProgramFiles;
+
+    internal NativeEpochRecord? Selected => epochs.ReadCurrent() is { } bytes ? NativeEpochRecord.Parse(bytes) : null;
+
+    // Every installed file by relative path and content.
+    internal IReadOnlyDictionary<string, string> InstalledFiles() => Contents(tree.Install);
+
+    // Folders an interrupted payload transaction left beside the installation.
+    internal string[] PayloadLeftovers() =>
+        [.. Directory.EnumerateDirectories(tree.ProgramFiles).Select(path => Path.GetFileName(path)!.Split('.')).Where(name => name.Length > 1).Select(name => name[1])];
+
+    private void WritePayload(string release)
+    {
+        tree.CreateCompletePayload();
+        foreach (string file in new[] { "OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe", "OpenBlade.Tray.exe" })
+        { File.WriteAllText(Path.Combine(tree.Payload, file), release + " " + file); }
+    }
+
+    internal Task<int> InstallManagedAsync(string release, SetupBuild setup = SetupBuild.Ordinary)
+    {
+        WritePayload(release);
+        return RunAsync(["install"], setup, null);
+    }
+
+    internal async Task<int> InstallNativeAsync(char build, Action<NativeEpochBoundary>? preparation = null)
+    {
+        WritePayload("native " + build);
+        var package = await WindowsNativeEpochTests.Package(epochs, nonce: build, schema: 2);
+        return await RunAsync(["install"], SetupBuild.WithNativeSupport, package, payload =>
+            new(payload, epochs.RetainFixtureView(), package, Guid.NewGuid(), preparation, Windows.Readiness));
+    }
+
+    // A build that the managed Service hands its hardware access to, and that
+    // may write to the laptop. Setup would ask the running managed Service for
+    // the handoff; here it has already confirmed one and stopped.
+    internal async Task<int> InstallNativeAfterHandoffAsync()
+    {
+        WritePayload("native handoff");
+        using var packages = await ManagedMailboxCorrectionTests.Packages(mutation: true);
+        Guid request = Guid.ParseExact(new string(HandoffRequest, 32), "N");
+        var run = new ManagedMailboxRun(new string('1', 32), "17:100", new string('2', 64), new string('3', 64), new string('4', 32));
+        return await RunAsync(["install"], SetupBuild.WithNativeSupport, packages.Native, payload =>
+        {
+            var native = new SetupNativePackageTransaction(payload, epochs.RetainFixtureView(), packages.Native, request,
+                readiness: Windows.Readiness, mailboxStorage: HandoffStorage);
+            native.BindManagedHandoff(ManagedMailboxCorrectionTests.SignedTransfer(handoff, packages, run, HandoffRequest));
+            return native;
+        });
+    }
+
+    internal async Task<int> UninstallAsync(bool removeData = false, SetupBuild setup = SetupBuild.WithNativeSupport)
+    {
+        int result = await RunAsync(removeData ? ["uninstall", "--purge"] : ["uninstall"], setup, null);
+        if (removeData)
+        {
+            // The product keeps this store inside the machine data that Setup
+            // just removed, and creates it again when a Service starts.
+            handoff.Dispose();
+            handoff = ManagedMailboxCorrectionTests.Handoff();
+        }
+        return result;
+    }
+
+    private async Task<int> RunAsync(string[] command, SetupBuild setup, IAuthenticatedNativePackage? incoming,
+        Func<ISetupPayloadTransaction, SetupNativePackageTransaction>? select = null)
+    {
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
+            serviceControl: Windows, processOperations: Windows, healthProbe: Windows, shortcutWriter: Windows,
+            uninstallRegistration: Windows, bundleOwnershipRegistration: Windows, installedUninstallerWriter: Windows,
+            dynamicLightingIdentityRegistration: Windows, pawnIoPrerequisite: Windows, signInTaskScheduler: Windows,
+            paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid);
+        platform.ReadPredecessorService = Windows.Readiness.ReadService;
+        platform.RetainPredecessorProcess = Windows.RetainServiceProcess;
+        // A released Setup does not look for native images at all.
+        platform.NativeStoreDirectory = setup == SetupBuild.Released ? Path.Combine(tree.Root, "unknown") : epochs.Root;
+        // The same order as Setup's Program: the incoming package, then the
+        // existing selection, then the command.
+        using var existing = setup == SetupBuild.WithNativeSupport
+            ? await WindowsNativeInstalledSelection.OpenForSetupAsync(LocalDevNativePackageTrust.Default, epochs.RetainFixtureView(), CancellationToken.None, incoming, HandoffStorage)
+            : null;
+        platform.BindExistingNativeSelection(existing);
+        Windows.SetupIsRunning = true;
+        try
+        {
+            return await new SetupCommandRunner(select is null ? platform : NativeStaging.Over(platform, select))
+                .RunAsync(command, CancellationToken.None);
+        }
+        finally { Windows.SetupIsRunning = false; }
+    }
+
+    private ManagedMailboxStorage HandoffStorage => new(() => false, () => throw new InvalidOperationException("no legacy root"), handoff.RetainFixtureView);
+
+    // The managed Service's own start, up to the point where it may open the
+    // laptop. It throws when the native store does not let it take control.
+    internal ManagedMailboxStartup.Admission StartManaged(INativePackageAuthenticator? trust = null)
+    {
+        trust ??= LocalDevNativePackageTrust.Default;
+        return NativeCustodyAdmission.Admit(() => ManagedMailboxStartup.Open(
+            () => ManagedMailboxNativeCustody.AcquireForTests(trust, epochs.RetainFixtureView()),
+            native => WindowsManagedMailboxRun.AcquireLegacyExclusion(native, HandoffStorage), _ => null,
+            native => WindowsManagedMailboxRun.AcquireUnenrolledExclusion(native, HandoffStorage)), trust, _ => { });
+    }
+
+    private bool AdmitsManaged()
+    {
+        try { StartManaged().Dispose(); return true; }
+        catch (NativeCustodyFenceException) { return false; }
+    }
+
+    // The one backend Windows can start and that would then take control. Both
+    // Services decide from the same store, so both are asked every time, and
+    // the Tray and the sign-in tasks must agree with the answer.
+    internal void RequireOwner(LaptopOwner owner, bool running = true, bool agentTaskLeft = false)
+    {
+        var selected = Selected;
+        // The native launcher starts only a committed epoch once Setup is gone.
+        bool managedAdmitted = AdmitsManaged(), nativeAdmitted = selected?.Phase == NativeEpochPhase.Committed;
+        Assert.False(managedAdmitted && nativeAdmitted, "both backends may take control");
+        string epoch = selected is null ? "none" : Path.Combine(epochs.Root, selected.Epoch, "app");
+        LaptopOwner actual = Windows.ServicePath is not { } path || !File.Exists(path) ? LaptopOwner.None
+            : managedAdmitted && path == Path.Combine(tree.Install, "OpenBlade.Service.exe") ? LaptopOwner.Managed
+            : nativeAdmitted && path == Path.Combine(epoch, "OpenBlade.Service.exe") ? LaptopOwner.Native
+            : LaptopOwner.None;
+        Assert.Equal(owner, actual);
+        Assert.Equal(running ? Windows.ServicePath : null, Windows.RunningImage);
+        if (owner == LaptopOwner.None)
+        {
+            Assert.Equal(agentTaskLeft ? Path.Combine(epoch, "OpenBlade.SessionAgent.exe") : null, Windows.SignInAgent);
+            Assert.False(Windows.TrayStartsAtSignIn);
+        }
+        else
+        {
+            string app = owner == LaptopOwner.Native ? epoch : tree.Install;
+            Assert.Equal(Path.Combine(app, "OpenBlade.SessionAgent.exe"), Windows.SignInAgent);
+            Assert.True(File.Exists(Windows.SignInAgent));
+            Assert.True(Windows.TrayStartsAtSignIn);
+            Assert.Equal(owner == LaptopOwner.Native ? Windows.SignInAgent : null, TraySelectedAgent());
+            Assert.Empty(PayloadLeftovers());
+        }
+    }
+
+    // The Agent that the Tray starts: null is the one beside the Tray.
+    internal string? TraySelectedAgent()
+    {
+        using var agent = WindowsNativeSelectedAgent.Open(epochs.RetainFixtureView(), () => Windows.CommandLine);
+        return agent?.AgentPath;
+    }
+
+    internal void RequireSavedDataUntouched() => Assert.Equal(savedData, SavedData());
+    internal void RequireSavedDataRemoved() => Assert.Empty(SavedData());
+
+    private Dictionary<string, string> SavedData()
+    {
+        var found = Contents(tree.Paths.MachineDataDirectory);
+        foreach (var (name, bytes) in Contents(tree.Paths.UserDataDirectory)) { found.Add(@"user\" + name, bytes); }
+        return found;
+    }
+
+    private static Dictionary<string, string> Contents(string directory) => !Directory.Exists(directory) ? []
+        : Directory.EnumerateFiles(directory, "*", SearchOption.AllDirectories)
+            .ToDictionary(path => Path.GetRelativePath(directory, path), path => Convert.ToHexString(File.ReadAllBytes(path)));
+
+    public void Dispose()
+    {
+        handoff.Dispose();
+        epochs.Dispose();
+        tree.Dispose();
+    }
+
+    // WindowsSetupPlatform always gives its native transaction the readiness
+    // checks of the installed product. This forwards every step to the real
+    // platform and only wraps the payload it staged with the scripted ones.
+    internal class NativeStaging : DispatchProxy
+    {
+        private WindowsSetupPlatform platform = null!;
+        private Func<ISetupPayloadTransaction, SetupNativePackageTransaction> select = null!;
+
+        internal static ISetupPlatform Over(WindowsSetupPlatform platform, Func<ISetupPayloadTransaction, SetupNativePackageTransaction> select)
+        {
+            var proxy = Create<ISetupPlatform, NativeStaging>();
+            ((NativeStaging)proxy).platform = platform;
+            ((NativeStaging)proxy).select = select;
+            return proxy;
+        }
+
+        protected override object? Invoke(MethodInfo? method, object?[]? arguments) =>
+            method!.Name == nameof(ISetupPlatform.StagePayloadAsync) ? StageAsync((CancellationToken)arguments![0]!)
+                : method.Invoke(platform, BindingFlags.DoNotWrapExceptions, null, arguments, null);
+
+        private async Task<ISetupPayloadTransaction> StageAsync(CancellationToken token)
+        {
+            var native = select(await platform.StagePayloadAsync(token));
+            platform.BindSelectedNativeTransaction(native);
+            return native;
+        }
+    }
+}
+
+// The scripted Windows of a RehearsedComputer: the service control manager with
+// the one process it runs, the sign-in tasks, the shortcuts and the registry
+// entries that Setup writes.
+internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles epochs, Func<bool> admitsManaged) : ISetupServiceControl, ISetupProcessOperations,
+    ISetupServiceHealthProbe, ISignInTaskScheduler, IStartupShortcutWriter, IUninstallRegistration, IBundleOwnershipRegistration,
+    IDynamicLightingIdentityRegistration, IInstalledUninstallerWriter, IPawnIoPrerequisite
+{
+    private sealed record ServiceProcess(string Image, uint Id, long Created);
+
+    private readonly Dictionary<string, SignInTaskDefinition> tasks = [];
+    private ServiceProcess? process;
+    private uint lastProcessId = 100;
+    private bool uninstallEntry;
+
+    // The step that fails, by the name each member gives it below, and what
+    // the failure throws. It fails once, as an interrupted run does.
+    internal string? FailingStep { get; set; }
+
+    // The native launcher starts a provisional epoch only for a live Setup.
+    internal bool SetupIsRunning { get; set; }
+
+    // The configured service image, or null while no service is registered.
+    internal string? ServicePath { get; private set; }
+    internal string? CommandLine => ServicePath is null ? null : $"\"{ServicePath}\"";
+    internal string? RunningImage => process?.Image;
+    internal uint? RunningProcessId => process?.Id;
+    internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
+    internal bool TrayStartsAtSignIn => tasks.GetValueOrDefault(SignInTaskNames.Tray)?.ExecutablePath == Path.Combine(paths.InstallDirectory, "OpenBlade.Tray.exe");
+
+    internal SetupNativeReadinessAdapters Readiness => new(
+        _ => Task.FromResult(new SetupCandidateServiceObservation(process?.Id ?? 0, process is not null, 0x10, 2, "LocalSystem", CommandLine!)),
+        (service, path, digest) =>
+        {
+            var retained = Retain(service, path, digest);
+            return (retained.Launch, retained);
+        },
+        async (candidate, token) =>
+        {
+            Step("readiness");
+            await candidate.VerifyLaunchAsync(token);
+        });
+
+    internal ISetupOriginalManagedProcess RetainServiceProcess(SetupCandidateServiceObservation service, string path, string digest) => Retain(service, path, digest);
+
+    // The product opens the process that Windows reports and refuses any other
+    // image than the selected one.
+    private RetainedLaunch Retain(SetupCandidateServiceObservation service, string path, string digest)
+    {
+        Assert.Equal((process!.Id, process.Image, CommandLine), (service.ProcessId, path, service.CommandLine));
+        Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(File.ReadAllBytes(path))), digest);
+        return new(this, new(process.Id, process.Created, path, digest));
+    }
+
+    private sealed class RetainedLaunch(RehearsedWindows windows, SetupCandidateLaunch launch) : ISetupRetainedCandidateLaunch, ISetupOriginalManagedProcess
+    {
+        public SetupCandidateLaunch Launch => launch;
+        private bool Lives => windows.process?.Id == launch.ProcessId;
+        public ValueTask<SetupCandidateLaunch?> ReadLiveAsync(CancellationToken token) => ValueTask.FromResult(Lives ? launch : null);
+        public Task WaitForExitAsync(TimeSpan budget, CancellationToken token)
+        {
+            windows.Step("service-exit");
+            return Lives ? Task.FromException(new TimeoutException("The Service still runs.")) : Task.CompletedTask;
+        }
+        public void Dispose() { }
+    }
+
+    private void Step(string name)
+    {
+        if (FailingStep != name) { return; }
+        FailingStep = null;
+        throw new IOException("injected failure at " + name);
+    }
+
+    // Windows starts whatever the service names. The managed Service then asks
+    // custody and stops when it is refused; the native one records its launch
+    // before it runs, and only for the epoch that is selected.
+    internal void Start()
+    {
+        Assert.Null(process);
+        Assert.True(File.Exists(ServicePath), "the configured Service image is missing");
+        var started = new ServiceProcess(ServicePath!, ++lastProcessId, lastProcessId);
+        if (!ServicePath!.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.Equal(Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"), ServicePath);
+            if (admitsManaged()) { process = started; }
+            return;
+        }
+        var selected = NativeEpochRecord.Parse(epochs.ReadCurrent()!);
+        Assert.Equal(Path.Combine(epochs.Root, selected.Epoch, "app", "OpenBlade.Service.exe"), ServicePath);
+        if (selected.Phase != NativeEpochPhase.Committed && !(SetupIsRunning && selected.Phase == NativeEpochPhase.Provisional)) { return; }
+        NativeRecoveryTests.AddAttempt(epochs, selected, started.Id, started.Created, drain: false);
+        process = started;
+    }
+
+    // The Service stops itself: a native one records that it drained.
+    internal void Stop()
+    {
+        if (process is not { } stopping) { return; }
+        process = null;
+        string directory = Path.GetDirectoryName(Path.GetDirectoryName(stopping.Image))!;
+        string name = $"{stopping.Id}-{stopping.Created}.bin";
+        string launch = Path.Combine(directory, "attempts", "launch-" + name);
+        if (!stopping.Image.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase)) { return; }
+        epochs.Publish(Path.Combine(directory, "attempts", "drain-" + name), NativeCanonical.Lines("OpenBlade.NativeStatusDrain.v2",
+            Path.GetFileName(directory), NativeCanonical.Digest(File.ReadAllBytes(launch)), stopping.Id.ToString(), stopping.Created.ToString()));
+    }
+
+    internal void Restart() { Stop(); Start(); }
+
+    // The native Service dies after it sent a performance change and before it
+    // recorded the result.
+    internal void CrashDuringPerformanceChange()
+    {
+        NativeHandbackTests.AddUnsettledOwner(epochs, NativeEpochRecord.Parse(epochs.ReadCurrent()!), $"{process!.Id}:{process.Created}", progress: 2);
+        process = null;
+    }
+
+    public Task<bool> ExistsAsync(string serviceName, CancellationToken cancellationToken) => Task.FromResult(ServicePath is not null);
+    public Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken) =>
+        Task.FromResult<SetupServiceState?>(ServicePath is null ? null : process is null ? SetupServiceState.Stopped : SetupServiceState.Running);
+    public Task<SetupServiceStatus?> GetStatusAsync(string serviceName, CancellationToken cancellationToken) =>
+        Task.FromResult(ServicePath is null ? null : new SetupServiceStatus(process is null ? SetupServiceState.Stopped : SetupServiceState.Running, (int?)process?.Id));
+    public Task RunAsync(IReadOnlyList<string> arguments, IReadOnlyCollection<int> toleratedExitCodes, CancellationToken cancellationToken)
+    {
+        Assert.Equal(OpenBlade.Contracts.OpenBladeWindowsService.Name, arguments[1]);
+        switch (arguments[0])
+        {
+            case "create" or "config":
+                Assert.Equal(arguments[0] == "config", ServicePath is not null);
+                Step("service-configuration");
+                ServicePath = arguments[3].Trim('"');
+                break;
+            case "description" or "failure" or "failureflag": break;
+            case "start": Step("service-start"); Start(); break;
+            case "stop": Stop(); break;
+            case "delete": Assert.Null(process); ServicePath = null; break;
+            default: throw new NotSupportedException(arguments[0]);
+        }
+        return Task.CompletedTask;
+    }
+    public Task WaitForStateAsync(string serviceName, SetupServiceState state, TimeSpan timeout, CancellationToken cancellationToken) =>
+        state == SetupServiceState.Running == process is not null ? Task.CompletedTask
+            : Task.FromException(new TimeoutException($"The service did not become {state}."));
+    public Task WaitForDeletionAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken)
+    { Assert.Null(ServicePath); return Task.CompletedTask; }
+
+    public IReadOnlyList<ISetupProcess> GetProcessesByName(string processName) =>
+        processName == "OpenBlade.Service" && process is not null ? [GetProcessById((int)process.Id)] : [];
+    public ISetupProcess GetProcessById(int processId)
+    {
+        Assert.Equal((uint)processId, process?.Id);
+        var found = new ServiceExitProcess(process!.Image) { Id = processId };
+        found.Exit.SetResult();
+        return found;
+    }
+    public bool TrySignalEvent(string eventName) => throw new InvalidOperationException("No process may be signaled.");
+
+    Task ISetupServiceHealthProbe.VerifyAsync(CancellationToken cancellationToken)
+    { Step("health"); return process is not null ? Task.CompletedTask : Task.FromException(new TimeoutException("The Service did not answer.")); }
+
+    public SignInTaskState GetState(string taskName) => tasks.ContainsKey(taskName) ? SignInTaskState.Enabled : SignInTaskState.Missing;
+    public void Register(SignInTaskDefinition definition) { Step(definition.TaskName); tasks[definition.TaskName] = definition; }
+    public void Delete(string taskName) => tasks.Remove(taskName);
+
+    public Task CreateAsync(ShortcutRequest request, CancellationToken cancellationToken)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(request.ShortcutPath)!);
+        return File.WriteAllTextAsync(request.ShortcutPath, request.TargetPath, Encoding.UTF8, cancellationToken);
+    }
+    public Task WriteVerifiedAsync(InstalledUninstallerWriteRequest request, CancellationToken cancellationToken)
+    { Step("uninstaller"); return File.WriteAllTextAsync(request.DestinationExecutable, "uninstaller", cancellationToken); }
+
+    public bool Exists() => uninstallEntry;
+    public void Install(UninstallRegistrationRequest request) => uninstallEntry = true;
+    void IUninstallRegistration.Remove() => uninstallEntry = false;
+
+    // The rehearsal runs the standalone Setup, which writes no bundle owner.
+    BundleOwnershipIdentity? IBundleOwnershipRegistration.Capture() => null;
+    bool IBundleOwnershipRegistration.IsOwnedByCurrentBuild(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
+    void IBundleOwnershipRegistration.Install() => throw new NotSupportedException();
+    void IBundleOwnershipRegistration.Restore(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
+    void IBundleOwnershipRegistration.Remove() => throw new NotSupportedException();
+    Task<bool> IDynamicLightingIdentityRegistration.IsRegisteredAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => Task.FromResult(false);
+    Task IDynamicLightingIdentityRegistration.InstallIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => throw new NotSupportedException();
+    Task IDynamicLightingIdentityRegistration.RemoveIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => Task.CompletedTask;
+    Task<bool> IPawnIoPrerequisite.EnsureAsync(string stagedPayloadDirectory, CancellationToken cancellationToken) => Task.FromResult(false);
+}
+#endif

@@ -72,6 +72,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/power-only-release-vectors.json" Link="power-only-release-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/lifecycle-reconcile-vectors.json" Link="lifecycle-reconcile-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-curve-vectors.json" Link="fan-curve-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/shared-user-data-vectors.json" Link="shared-user-data-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -414,6 +414,67 @@ public sealed class WindowsSetupPlatformServiceTests
         Assert.Empty(serviceControl.Operations);
     }
 
+    // Every published release registers the quoted path in Program Files. A
+    // computer's owner may have changed the service by hand since, and Setup
+    // still replaces it. Only an image in the native store is a native Service.
+    [Theory]
+    [InlineData("\"{install}\\OpenBlade.Service.exe\"", 2, "LocalSystem", false)]
+    [InlineData("{install}\\OpenBlade.Service.exe", 2, "LocalSystem", false)]
+    [InlineData("\"{install}\\OpenBlade.Service.exe\" --verbose", 3, "LocalSystem", false)]
+    [InlineData("\"{install}\\OpenBlade.Service.exe\"", 4, "NT AUTHORITY\\LocalService", false)]
+    [InlineData("\"D:\\Tools\\OpenBlade\\OpenBlade.Service.exe\"", 2, "LocalSystem", false)]
+    [InlineData("\"{store}.old\\0123456789abcdef0123456789abcdef\\app\\OpenBlade.Service.exe\"", 2, "LocalSystem", false)]
+    [InlineData("", 2, "LocalSystem", false)]
+    [InlineData("\"{store}\\0123456789abcdef0123456789abcdef\\app\\OpenBlade.Service.exe\"", 2, "LocalSystem", true)]
+    [InlineData("\"{STORE}\\0123456789ABCDEF0123456789ABCDEF\\APP\\OPENBLADE.SERVICE.EXE\"", 2, "LocalSystem", true)]
+    [InlineData("\"{store}\\0123456789abcdef0123456789abcdef\\app\\OpenBlade.Service.exe\"", 3, "NT AUTHORITY\\LocalService", true)]
+    public async Task CaptureInstallLifecycle_RecognizesOnlyANativeServiceItDidNotOpen(
+        string commandLine, uint startType, string account, bool native)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Directory.CreateDirectory(tree.Paths.NativeStoreDirectory);
+        RecordingServiceControl serviceControl = new() { State = SetupServiceState.Stopped };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl, paths: tree.Paths);
+        string command = commandLine.Replace("{install}", tree.Paths.InstallDirectory, StringComparison.Ordinal)
+            .Replace("{store}", tree.Paths.NativeStoreDirectory, StringComparison.Ordinal)
+            .Replace("{STORE}", tree.Paths.NativeStoreDirectory.ToUpperInvariant(), StringComparison.Ordinal);
+        platform.ReadPredecessorService = _ => Task.FromResult(
+            new SetupCandidateServiceObservation(0, false, 0x10, startType, account, command));
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal(native ? SetupServicePredecessorKind.UnopenedNative : SetupServicePredecessorKind.Managed, prior.Service.Kind);
+        Assert.Empty(serviceControl.Operations);
+    }
+
+    // The platform under test throws when it reads the service configuration.
+    [Theory]
+    [InlineData(true, false, SetupServicePredecessorKind.Managed)]
+    [InlineData(false, true, SetupServicePredecessorKind.Absent)]
+    public async Task CaptureInstallLifecycle_ReadsTheServiceConfigurationOnlyWithAServiceAndAStore(
+        bool service, bool store, SetupServicePredecessorKind expected)
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        if (store) { Directory.CreateDirectory(tree.Paths.NativeStoreDirectory); }
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(
+            new RecordingServiceControl { Exists = service }, paths: tree.Paths);
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal(expected, prior.Service.Kind);
+    }
+
+    [Fact]
+    public async Task TestPlatform_NeverReachesTheInstalledServiceUnscripted()
+    {
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(paths: UserPaths());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => platform.ReadPredecessorService(CancellationToken.None));
+        Assert.Throws<InvalidOperationException>(() => platform.RetainPredecessorProcess(new(1, true, 0x10, 2, "LocalSystem", "unused"), "unused", "unused"));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => platform.InstallServiceAsync(CancellationToken.None));
+        await Assert.ThrowsAsync<InvalidOperationException>(() => platform.VerifyServiceHealthAsync(CancellationToken.None));
+    }
+
     [Fact]
     public async Task CaptureInstallLifecycle_ReadsShortcutExistenceWithoutMutatingIt()
     {
