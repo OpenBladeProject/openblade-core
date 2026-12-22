@@ -309,7 +309,7 @@ OpenBlade читает каждое значение один раз при по
 OpenBlade не может изменить эти настройки. Команды Synapse известны, но
 неизвестно, как восстановить изображение, если после изменения экран останется
 тёмным. Закреплённые файлы Synapse и открытые вопросы перечислены в
-[проверке исходников](../../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json).
+[обзоре источников](../../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json).
 Физическая проверка пока не выполнена.
 
 ## Функции Synapse без управления
@@ -346,7 +346,7 @@ Synapse. Каждое изменение проверяется новым чт�
 не удалось, управление ноутбуком приостанавливается, пока вы не проверите
 дисплей и не выберете **Возобновить управление ноутбуком**.
 
-Закреплённые файлы Synapse перечислены в [проверке исходников](../../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json).
+Закреплённые файлы Synapse перечислены в [обзоре источников](../../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json).
 Физическая проверка пока не выполнена.
 
 <a id="windows-dynamic-lighting"></a>

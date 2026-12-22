@@ -236,12 +236,12 @@ Blade 14 (2025) 在电池供电时还提供电池节能和电池平衡模式。
 | 设置 | 笔记本 | 值 |
 | --- | --- | --- |
 | GPU 模式 | `RZ09-0330`、`RZ09-0421`、`RZ09-0423`、`RZ09-0427`、`RZ09-0484`、`RZ09-0508`、`RZ09-0509`、`RZ09-0510`、`RZ09-0529` | NVIDIA Optimus、仅独立 GPU 或 Advanced Optimus |
-| 屏幕模式 | `RZ09-0484` 和 `RZ09-0510`（笔记本报告为 mini-LED 屏幕时） | 3840 × 2400、120 Hz 或 1920 × 1200、240 Hz |
-| 屏幕模式 | `RZ09-0529` | 3840 × 2400、240 Hz 或 1920 × 1200、440 Hz |
+| 屏幕模式 | `RZ09-0484` 和 `RZ09-0510`（笔记本报告为 mini-LED 屏幕时） | 3840 × 2400（120 Hz）或 1920 × 1200（240 Hz） |
+| 屏幕模式 | `RZ09-0529` | 3840 × 2400（240 Hz）或 1920 × 1200（440 Hz） |
 
-OpenBlade 在连接笔记本时读取一次，并在睡眠唤醒后再读取一次。**未知**表示笔记本没有返回 OpenBlade 可识别的值；其他控制仍可使用。如果 Synapse 会引导该型号的用户前往 NVIDIA 控制面板更改模式，页面会注明 NVIDIA 控制面板。
+OpenBlade 在连接笔记本时读取一次这些值，睡眠唤醒后再读取一次。**未知**表示笔记本没有返回 OpenBlade 可识别的值；其他控制仍可使用。如果 Synapse 会引导该型号的用户前往 NVIDIA 控制面板更改模式，“显示”页面也会这样提示。
 
-OpenBlade 无法更改这两项设置。Synapse 使用的命令是已知的，但更改后屏幕不亮时如何恢复尚不清楚。固定的 Synapse 文件和待解决的问题见[源代码审阅](../../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json)。实机验证尚未完成。
+OpenBlade 无法更改这两项设置。Synapse 使用的命令是已知的，但更改后屏幕不亮时如何恢复尚不清楚。固定版本的 Synapse 文件和待解决的问题见[来源审核](../../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json)。实机验证尚未完成。
 
 ## 仅显示的 Synapse 功能
 
@@ -260,7 +260,7 @@ Intel 型号所列的范围来自 RZ09-0510、RZ09-0509 和 RZ09-0529 的设置�
 
 在 `RZ09-0510` 和 `RZ09-0509` 上，如果笔记本报告为 mini-LED 屏幕且局部调光已开启，“显示”页面会显示**局部调光**和**关闭**按钮。OpenBlade 只能关闭局部调光。最大风扇或 Synapse 自身的 CPU boost 设置开启时不会关闭（这不是 OpenBlade 自定义模式中的 CPU Boost 等级）。卡片会注明是哪项设置：请在 Synapse 中将其关闭，然后重试。局部调光开启时，OpenBlade 的最大风扇和平衡模式更改也会等待，因此如果两者都开启，请在 Synapse 中更改其中一项。每次更改都会通过新的读回确认。如果无法确认结果，笔记本控制会暂停，直到你检查屏幕并选择**恢复笔记本控制**。
 
-固定的 Synapse 文件见[源代码审阅](../../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json)。实机验证尚未完成。
+固定版本的 Synapse 文件见[来源审核](../../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json)。实机验证尚未完成。
 
 <a id="windows-dynamic-lighting"></a>
 
