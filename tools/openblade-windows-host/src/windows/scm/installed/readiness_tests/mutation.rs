@@ -957,8 +957,7 @@ impl ReadCustody for Custody {
 }
 impl Fresh for Custody {
     fn on_battery(&self) -> Option<bool> {
-        let port = self.port.lock().unwrap();
-        port.windows_on_battery.unwrap_or(Some(port.actual == 0))
+        self.port.lock().unwrap().sample_windows()
     }
     // The same kind mapping as `WindowsGuard::power_generation`; the SCM
     // power-notice sample is `Rig::notice` (unclassified_external.rs).
