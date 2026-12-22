@@ -92,8 +92,11 @@ public static class RazerBladeModelCatalog
     /// several USB products share the number: a caller that knows the USB product
     /// must use it, and any other caller must not guess.
     /// </summary>
-    public static RazerBladeModelInfo? Find(string? modelNumber) =>
-        FindAll(Models, modelNumber) is [var model] ? model : null;
+    public static RazerBladeModelInfo? Find(string? modelNumber) => Find(Models, modelNumber);
+
+    internal static RazerBladeModelInfo? Find(
+        IReadOnlyList<RazerBladeModelInfo> models, string? modelNumber) =>
+        FindAll(models, modelNumber) is [var model] ? model : null;
 
     /// <summary>The support basis that every model with this number has.</summary>
     public static BladeSupportBasis FindSupportBasis(string? modelNumber) =>
@@ -105,7 +108,7 @@ public static class RazerBladeModelCatalog
 
     // The most specific model number wins, so RZ09-03102 can have its own row
     // beside RZ09-0310. Rows with the same number are all returned.
-    internal static IReadOnlyList<RazerBladeModelInfo> FindAll(
+    private static IReadOnlyList<RazerBladeModelInfo> FindAll(
         IReadOnlyList<RazerBladeModelInfo> models, string? modelNumber)
     {
         string candidate = modelNumber?.Trim() ?? string.Empty;

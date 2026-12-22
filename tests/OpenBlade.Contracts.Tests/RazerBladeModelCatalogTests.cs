@@ -150,16 +150,14 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData("RZ09-0313", "RZ09-03135", "RZ09-03137EN2", "024B")]
     [InlineData("RZ09-0313", "RZ09-0313", "RZ09-03137EN2", null)]
     [InlineData("RZ09-0313", "RZ09-0313", "RZ09-03135EN2", null)]
-    public void FindAll_NeverChoosesBetweenLaptopsWithOneNumber(
+    public void Find_NeverChoosesBetweenLaptopsWithOneNumber(
         string firstNumber, string secondNumber, string sku, string? expectedProductId)
     {
         RazerBladeModelInfo[] rows = firstNumber == "RZ09-0310"
             ? [Row(firstNumber, "024A"), Row(secondNumber, "0252")]
             : [Row(firstNumber, "024B"), Row(secondNumber, "024D")];
 
-        IReadOnlyList<RazerBladeModelInfo> found = RazerBladeModelCatalog.FindAll(rows, sku);
-
-        Assert.Equal(expectedProductId, found.Count == 1 ? found[0].UsbProductId : null);
+        Assert.Equal(expectedProductId, RazerBladeModelCatalog.Find(rows, sku)?.UsbProductId);
 
         static RazerBladeModelInfo Row(string number, string productId) =>
             new(number, number, 2020) { UsbVendorId = "1532", UsbProductId = productId };
