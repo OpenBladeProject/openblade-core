@@ -7,11 +7,11 @@
   "trigger": "A Blade 18 (2025), RZ09-0529, tester reported an error when enabling Custom. The diagnostics export did not contain the failed attempt or the stored levels, so which of the two levels below was stored is not known.",
   "findings": {
     "maxLevels": "Product 711 offers Max (3) for the CPU and the GPU independently. This is a thermal level sent through 0D/07; native overclocking is a separate control.",
-    "overclockLevel": "Level 4 is the CPU level Synapse stores while CPU overclocking is on. Every reviewed module also writes it briefly before the requested CPU level and replaces it directly through 0D/07."
+    "overclockLevel": "Level 4 is the CPU level Synapse stores while CPU overclocking is on. When the stored CPU level already equals the requested one, every reviewed module also writes level 4 first. In both cases Synapse replaces it directly through 0D/07. Synapse's overclocking option also covers voltage and power settings, which OpenBlade does not change here."
   },
   "decisions": [
     "RZ09-0529 admits CPU and GPU levels 0-3 in every combination. No other model admits GPU level 3.",
-    "A stored CPU level 4 no longer blocks entering Custom, changing its levels or leaving it. The first level write replaces it and is confirmed by 0D/87. State reads still reject it, and OpenBlade never writes it.",
+    "A stored CPU level 4 no longer blocks entering Custom, changing its levels or leaving it. The first level write replaces it and is confirmed by 0D/87. While it is active, OpenBlade reports Custom with unknown levels, so observation, fan control and recovery after an interrupted change keep working. OpenBlade never reports 4 as a level and never writes it.",
     "Other stored values outside the model's levels still stop Custom before any write."
   ],
   "sources": [
@@ -32,6 +32,12 @@
       "url": "https://apps.razer.com/synapse/products/711/mw/main.1f8e0c604f19af3ea24c.js",
       "bytes": 184695,
       "sha256": "C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E"
+    },
+    {
+      "id": "711-device",
+      "url": "https://apps.razer.com/synapse/products/711/mw/rzDevice25.c8da1ead63e6cf002d32.js",
+      "bytes": 279417,
+      "sha256": "02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9"
     }
   ],
   "snippets": [
@@ -73,7 +79,7 @@
     },
     {
       "source": "711-policy",
-      "claim": "The CPU level setter writes kS, reads it back, then writes the requested level",
+      "claim": "The CPU level setter writes kS and reads it back only while the stored level equals the requested one, then writes the requested level",
       "offsetUtf8": 1977324,
       "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS),yield(0,g.yy)(100*Math.pow(2,r))"
     },
@@ -88,6 +94,18 @@
       "claim": "g is 4",
       "offsetUtf8": 125203,
       "text": ",g=4,C=window"
+    },
+    {
+      "source": "711-device",
+      "claim": "The CPU level setter header: three argument bytes, class 0D, command 07",
+      "offsetUtf8": 66563,
+      "text": "C=new Uint8Array([3,13,7])"
+    },
+    {
+      "source": "711-device",
+      "claim": "The GPU level setter uses the same header",
+      "offsetUtf8": 66685,
+      "text": "D=new Uint8Array([3,13,7])"
     }
   ],
   "overclockLevelByModel": [
