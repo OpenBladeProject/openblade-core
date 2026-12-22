@@ -214,20 +214,58 @@ record cannot be published. Custody accepts nothing new.
 Each interruption leaves a state that an earlier rule already covers. Up to the
 frontier it is one of Begin's own abandoned preparations, which stays fenced
 (see [what a later Begin does with it](windows-native-origin-status.md)). From
-the frontier on, the next Setup run finishes the publication and retires the
-epoch. After Retired, the managed Service is admitted.
+the frontier on, the next run of the native installer closes the epoch when
+nothing started from it:
 
-Setup reports "The previous version of OpenBlade was restored" with the reason
-for the failure, or "Repair is needed". On the next run, a Retired selection is
-history when Windows still runs the fixed managed Service: that Service is the
-predecessor, so another failure restores it again.
+- A package without a mailbox handoff finishes the publication, retires the
+  epoch in PrepareServiceForInstallAsync and continues the install.
+- A mailbox package takes over only from a running managed Service, which the
+  open epoch keeps from starting. When Windows does not run the Service, that
+  run retires the epoch with RetireNeverStarted, before the handoff capture, and
+  stops. It does not start or restore the managed Service. Install the previous
+  version, then run the native installer again. An epoch with any sign of a
+  start keeps the handoff capture's refusal and is not changed.
 
-Limits:
+After Retired, the managed Service is admitted. The previous installer is a
+managed Setup that never opens the native store, so it repairs the installation
+only after the epoch is Retired.
 
-- A crash, unlike a failure, before the frontier leaves the fence. A later
-  managed install does not lift it.
-- A failed write of a held evidence file removes the file, so a full disk does
-  not leave a torn one. A power loss can.
+What Setup reports:
+
+| Message | State |
+| --- | --- |
+| "The previous version of OpenBlade was restored" | The managed Service runs and passed its health check, or it is "left stopped, as it was before". |
+| "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
+| "Setup closed the records of an install that did not finish" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+
+On the next run, a Retired selection is history when Windows still runs the
+fixed managed Service: that Service is the predecessor, so another failure
+restores it again.
+
+Limits. Nothing closes the first two states today. On a first native install
+Setup opens the store before it changes anything and refuses as described here.
+After an earlier native generation it can still open the store, but the
+abandoned folder fences the managed Service in the same way.
+
+- A torn preparation: Begin failed before the frontier, and an entry it left
+  holds different bytes than this package and request produce. The run reports
+  "Repair is needed", but the same installer then refuses to run again ("Incoming
+  package cannot renew retained mailbox preparation history." for a package
+  without a mailbox handoff), and uninstall is refused too. The managed Service
+  stays fenced. A failed write of a held evidence file removes the file, so a
+  full disk does not cause this. A power loss can.
+- A crash or power loss, not a failure, before the frontier. No message is
+  shown. The managed Service is fenced and uninstall is refused, whichever entry
+  was the last one. When that was release.sig or an earlier one, installing is
+  refused too. From package.bin on, a package without a mailbox handoff can
+  install again, but the abandoned folder still fences the managed Service after
+  that run is closed. A mailbox package cannot, because it needs that Service
+  running.
+- An entry that was deleted while its creator keeps it open fences the managed
+  Service until the handle closes and the Service is started again (see
+  [store presence](windows-native-origin-status.md)).
+- A staging, rollback or failed folder that Setup could not delete stops every
+  later Setup run until it is inspected and removed.
 - A managed Service build without a native trust domain refuses every retained
   epoch, including a Retired one.
 
