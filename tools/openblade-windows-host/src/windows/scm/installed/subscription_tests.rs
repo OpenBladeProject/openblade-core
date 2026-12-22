@@ -163,6 +163,40 @@ async fn in_memory_observe_state_refusal_coexists_with_get_status_and_subscripti
     result.unwrap();
 }
 
+/// An event no frame holds drops its subscriber, as managed's writer does;
+/// the loop keeps serving and a later subscription receives a smaller one.
+#[tokio::test(start_paused = true)]
+async fn installed_subscription_drops_only_the_subscriber_of_an_event_over_the_frame_limit() {
+    let [_, expected_initial, expected_event] = replay();
+    let initial = frame_value(expected_initial)["status"].clone();
+    let event = frame_value(expected_event)["status"].clone();
+    let mut oversized = event.clone();
+    oversized["message"] = json!("x".repeat(70_000));
+    let mut smaller = event.clone();
+    smaller["revision"] = json!(event["revision"].as_i64().unwrap() + 1);
+    let (publications, feed) = watch::channel(publication(initial));
+    let events = Events::default();
+    let (ports, tx) = ports_with_feed(Fault::None, &events, Some(feed));
+    let (shutdown, stop) = oneshot::channel();
+    let (failed, _failure) = oneshot::channel();
+    let (_, driver) = prepare(PID, stop, failed, Ok(ports)).await.unwrap();
+    let clients = async {
+        let mut client = connect(&tx, 65536);
+        assert_eq!(send_subscribe(&mut client).await["success"], true);
+        publications.send_replace(publication(oversized));
+        assert_eof(&mut client).await;
+        get_status(&tx).await;
+        publications.send_replace(publication(smaller.clone()));
+        let mut client = connect(&tx, 65536);
+        let reply = send_subscribe(&mut client).await;
+        assert_eq!(reply["status"]["revision"], smaller["revision"]);
+        shutdown.send(()).unwrap();
+        assert_eof(&mut client).await;
+    };
+    let (result, ()) = tokio::join!(driver, clients);
+    result.unwrap();
+}
+
 #[tokio::test(start_paused = true)]
 async fn installed_subscription_coalesces_slow_readers_and_times_out_blocked_writes() {
     let initial = frame_value(replay()[1]);

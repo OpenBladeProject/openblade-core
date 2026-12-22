@@ -1444,7 +1444,7 @@ impl StatusResponse {
             error_code: None,
         }
     }
-    #[cfg(feature = "installed-service-candidate")]
+
     pub(crate) fn success(request: &StatusRequest, status: Snapshot) -> Self {
         Self {
             frame: Frame::Response,
@@ -1576,9 +1576,15 @@ impl<'a> Event<'a> {
     }
 }
 
+/// The subscription event that carries `status`.
 #[cfg(feature = "installed-service-candidate")]
+pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + '_ {
+    Event::of(status)
+}
+
+#[cfg(all(test, feature = "installed-service-candidate"))]
 pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
-    crate::service_frame::encode(&Event::of(status))
+    crate::service_frame::encode(&status_event(status))
 }
 
 #[cfg(feature = "native-agent-entry-compile-check")]

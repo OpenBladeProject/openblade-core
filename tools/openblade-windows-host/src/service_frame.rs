@@ -80,7 +80,8 @@ pub(crate) async fn write_payload(
     .await?
 }
 
-fn frame_length(payload: &[u8]) -> io::Result<i32> {
+/// The length prefix of `payload`, refused past the frame limit.
+pub(crate) fn frame_length(payload: &[u8]) -> io::Result<i32> {
     i32::try_from(payload.len())
         .ok()
         .filter(|length| (1..=MAX_FRAME_BYTES).contains(length))

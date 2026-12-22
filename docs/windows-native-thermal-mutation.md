@@ -2157,12 +2157,17 @@ store refuses to discard either.
 ### Status frame limit
 
 Every status carries every saved profile, and a status over 64 KiB reaches no
-client. Natively it is worse than in managed: encoding it is a runtime failure
-that ends the Service's connection loop, so the next start would fail at its
-first status read too. Managed `EnsureProfilesFitStatusFrameAsync` therefore
-refuses a save before anything is written, and so does native
+client. Managed `EnsureProfilesFitStatusFrameAsync` therefore refuses a save
+before anything is written, and so does native
 (`service_status/profile_frame.rs`), with managed's message and `Failed`
 status. The check only refuses, so it has no feature of its own.
+
+A reply or event that does not fit a frame ends only its own connection, as
+managed `WriteServerFrameAsync` does: the Service stays up, a subscriber whose
+event does not fit is dropped, and later requests are served, so a smaller
+`updateProfiles` repairs the state. Only a value that cannot be serialized ends
+the Service. Saved profiles and lighting are published to their owner alone, so
+the start's self-probe and every other reader still get a status.
 
 The frame is the status event this service would write, length prefix
 included, at most 65,536 bytes less managed's 2,560 byte reserve. It is this
@@ -2199,7 +2204,10 @@ Deviations from managed:
 - Managed's measurement holds no fan control or capability record beyond the
   current status's.
 - Saving lighting by hand is not measured, as in managed: an override larger
-  than every saved lighting is counted only from the next save.
+  than every saved lighting is counted only from the next save. If it no longer
+  fits, status reads and subscriptions get a closed connection until the
+  override is cleared or the profiles are made smaller, and the Service stays up
+  to take either request.
 
 `profile-frame-limit-vectors.json` records managed's answers around its limit
 (`ServiceControlRuntimeTests.NativeProfileFrameVectors`), and the native test

@@ -16,7 +16,7 @@ use tokio::{
 use super::{Readiness, denied};
 use crate::{
     scm_host::startup_stopped,
-    service_frame::{FRAME_TIMEOUT, encode, read_payload, write_payload},
+    service_frame::{FRAME_TIMEOUT, read_payload, write_payload},
     service_status::{
         PIPE_NAME, PROTOCOL_VERSION, Snapshot, StatusRequest, StatusResponse, UnservedRequest,
         exchange, production_path, request_id as probe_id,
@@ -1049,6 +1049,15 @@ enum ExchangeError {
     Runtime(io::Error),
 }
 
+/// The bytes of a frame for one connection. A frame over the limit reaches no
+/// client and ends only that connection, as managed `WriteServerFrameAsync`
+/// does; a frame that cannot be serialized is the Service's failure.
+fn encode_frame(frame: &impl serde::Serialize) -> Result<Vec<u8>, ExchangeError> {
+    let payload = serde_json::to_vec(frame).map_err(|e| ExchangeError::Runtime(e.into()))?;
+    crate::service_frame::frame_length(&payload).map_err(ExchangeError::Client)?;
+    Ok(payload)
+}
+
 impl From<ExchangeError> for io::Error {
     fn from(value: ExchangeError) -> Self {
         match value {
@@ -1328,7 +1337,7 @@ async fn serve_observation(
             )
         }
     };
-    write_payload(stream, &encode(&response).map_err(Runtime)?)
+    write_payload(stream, &encode_frame(&response)?)
         .await
         .map_err(Client)
 }
@@ -1373,7 +1382,7 @@ async fn serve_unserved(
 ) -> Result<(), ExchangeError> {
     use ExchangeError::{Client, Runtime};
     caller.access().map_err(Client)?;
-    let payload = encode(&StatusResponse::unsupported(request)).map_err(Runtime)?;
+    let payload = encode_frame(&StatusResponse::unsupported(request))?;
     guard().map_err(Runtime)?;
     write_payload(stream, &payload).await.map_err(Client)?;
     guard().map_err(Runtime)
@@ -1462,9 +1471,7 @@ async fn status_payload(
     #[cfg(not(feature = "service-thermal-mutation-v1"))]
     let _ = stream;
     let response = StatusResponse::success(request, status);
-    // Encoding errors (including oversized source data) are runtime failures,
-    // while an individual client disconnect or write timeout is isolated.
-    crate::service_frame::encode(&response).map_err(Runtime)
+    encode_frame(&response)
 }
 
 #[cfg(test)]
@@ -1722,7 +1729,7 @@ async fn serve_mutation(
         request,
         serde_json::to_value(outcome).map_err(|e| Runtime(e.into()))?,
     );
-    write_payload(stream, &encode(&response).map_err(Runtime)?)
+    write_payload(stream, &encode_frame(&response)?)
         .await
         .map_err(Client)?;
     source.lock().await.verify_origin().map_err(Runtime)
