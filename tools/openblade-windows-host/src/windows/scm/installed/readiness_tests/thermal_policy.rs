@@ -468,6 +468,22 @@ fn the_member_uses_only_a_class_classified_at_this_generation() {
         assert_eq!(class(3, None, Some(7)), 3, "{observed}");
     }
     storage.observe_power(2, 7).unwrap();
+    // A class the projected base retains is no current one.
+    assert_eq!(class(2, Some(false), Some(8)), 3);
+    #[cfg(feature = "service-power-observation-v1")]
+    {
+        use crate::service_status::observation::PowerClass;
+        for state in [PowerClass::Retained, PowerClass::Conflicting] {
+            storage.retain_power(7, state).unwrap();
+            assert_eq!(class(2, Some(false), Some(7)), 3, "{state:?}");
+            assert_eq!(storage.power_class(7).unwrap(), (Some(2), state));
+            // Neither the class nor its state outlives its generation.
+            let later = (None, PowerClass::Confirmed);
+            assert_eq!(storage.power_class(8).unwrap(), later);
+            storage.observe_power(2, 7).unwrap();
+            assert_eq!(class(3, Some(false), Some(7)), 2);
+        }
+    }
     assert_eq!(class(1, Some(true), Some(7)), 1);
     assert_eq!(class(-1, Some(false), Some(7)), -1);
 }

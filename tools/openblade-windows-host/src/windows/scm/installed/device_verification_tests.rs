@@ -473,4 +473,51 @@ async fn a_failed_read_of_a_verified_device_is_owed_again_until_the_third() {
     assert_eq!(rig.published()[0]["observationReason"], 0);
     rig.custody.live.store(true, Ordering::Release);
     assert_eq!(refreshed(&rig)[0]["observationReason"], 0);
+
+    // Nor did one whose admission was lost while it ran.
+    let mut reading = std::pin::pin!(unanswered_read(&rig));
+    // The first poll starts the job, which its worker then runs.
+    let started =
+        std::future::poll_fn(|cx| std::task::Poll::Ready(reading.as_mut().poll(cx).is_pending()));
+    assert!(started.await);
+    low_power(&rig);
+    reading.await;
+    rig.custody.live.store(true, Ordering::Release);
+    assert_eq!(refreshed(&rig)[0]["observationReason"], 0);
+}
+
+/// An adapter sample is owed only for a verified device, and not while the
+/// Fan Stop guardian owns the hardware.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn an_adapter_sample_needs_a_verified_device_and_undelegated_hardware() {
+    use openblade_domain::fan_stop::reservation::StartupDisposition;
+    struct Ac;
+    impl fan_stop_supply::Power for Ac {
+        fn on_battery(&self) -> Option<bool> {
+            Some(false)
+        }
+        fn generation(&self) -> Option<u64> {
+            Some(1)
+        }
+    }
+    let rig = Rig::new();
+    assert!(
+        rig.source
+            .power_observer()
+            .power_for_tests(std::sync::Arc::new(Ac))
+    );
+    let due = || rig.source.power_class_due(Instant::now());
+    assert_eq!(due(), None);
+    read(&rig).await;
+    assert_eq!(due(), Some(1));
+    let startup = rig.source.fan_stop_startup();
+    startup.set(StartupDisposition::Unresolved);
+    assert_eq!(due(), None);
+    startup.set(StartupDisposition::Clear);
+    assert_eq!(due(), Some(1));
+    for _ in 0..MISSES {
+        probed(&rig, false);
+    }
+    assert_eq!(due(), None);
 }

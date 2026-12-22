@@ -57,7 +57,14 @@ fn observer(rig: &Rig) -> Rc<Observer> {
 fn adapter(rig: &Rig, actual: Option<u8>) {
     let mut port = rig.port.state.lock().unwrap();
     port.power_status = if actual.is_some() { 0 } else { REJECTED };
-    port.actual = actual.unwrap_or(port.actual);
+    // The rig reports Windows AC by a level other than 0.
+    port.actual = actual.unwrap_or(FULL);
+}
+/// One origin tick on a held clock (`Rig::held`), so a loaded host spends none of
+/// its jobs' budgets.
+async fn tick(rig: &Rig) {
+    rig.held(HeldClock::CatchUp, Box::pin(super::tick(rig)))
+        .await;
 }
 /// The ticks of one whole round, `INTERVAL` after the last one ended, and
 /// some that must find nothing owed.
@@ -198,20 +205,15 @@ async fn a_swap_a_request_read_first_is_applied_once_by_the_next_round() {
 /// once, with no notice in between.
 #[tokio::test]
 async fn an_adapter_classified_after_the_retries_are_spent_is_applied_once() {
-    let rig = observed().await;
-    unplug(&rig);
-    tick(&rig).await;
-    assert_eq!(
-        performance(&rig.get().await),
-        &saved_battery_performance(&rig)
-    );
-    adapter(&rig, None);
-    rig.metadata.store(0, Ordering::Release);
-    power_notice(&rig);
-    for _ in 0..3 {
-        round(&rig).await;
-        age(&rig, pace());
+    // The cause is parked while the write epoch stands, and settled without
+    // an apply once it has moved past the retries.
+    for moved in [false, true] {
+        classified_late(moved).await;
     }
+}
+async fn classified_late(moved: bool) {
+    let rig = observed().await;
+    unclassified(&rig, moved).await;
     rig.get().await;
     let active = status(&rig);
     assert_eq!(active["activePowerSource"], 3);
@@ -228,6 +230,117 @@ async fn an_adapter_classified_after_the_retries_are_spent_is_applied_once() {
     assert_eq!(performance(&rig.get().await), 0);
     round(&rig).await;
     assert_eq!(writes(&rig), applied);
+    rig.stop().await;
+}
+/// AC returns on an adapter that classifies nothing, and the change's own
+/// attempts end: parked under one write epoch, or spent as it moves.
+async fn unclassified(rig: &Rig, moved: bool) {
+    unplug(rig);
+    tick(rig).await;
+    assert_eq!(
+        performance(&rig.get().await),
+        &saved_battery_performance(rig)
+    );
+    adapter(rig, None);
+    rig.metadata.store(0, Ordering::Release);
+    power_notice(rig);
+    for _ in 0..4 {
+        round(rig).await;
+        age(rig, pace());
+        if moved {
+            power_notice(rig);
+        }
+    }
+    assert_eq!(owed(rig), (!moved).then_some(1));
+}
+
+/// The parked cause runs again once the adapter is recognized, also when its
+/// class is the one last applied.
+#[tokio::test]
+async fn a_parked_cause_runs_once_the_class_is_confirmed_again() {
+    let rig = observed().await;
+    unclassified(&rig, false).await;
+    rig.runtime
+        .applied_power_for_tests(true, true, true, &stored(&rig, Some(2)));
+    let before = writes(&rig);
+    adapter(&rig, Some(USB_C));
+    round(&rig).await;
+    assert!(writes(&rig) > before);
+    assert_eq!(owed(&rig), None);
+    rig.stop().await;
+}
+
+/// A store whose last class at this Windows power generation is `class`.
+fn stored(rig: &Rig, class: Option<i32>) -> Arc<Storage> {
+    let files = MemoryFiles::default();
+    files.profiles_with(1, Some(0));
+    let storage = Storage::open(Box::new(files), SID).unwrap();
+    if let Some(class) = class {
+        let generation = Fresh::power_generation(rig.custody.as_ref()).unwrap();
+        storage.observe_power(class, generation).unwrap();
+    }
+    storage
+}
+
+/// Only a settled reconciliation at every class applied the class its steps
+/// read, or any class when it found nothing to change: the round that then
+/// classifies USB-C applies its profile wherever that is still owed.
+#[tokio::test]
+async fn a_class_counts_as_applied_only_after_a_settled_reconciliation_at_every_class() {
+    for (every, settled, unchanged, class, applies) in [
+        (true, true, false, Some(2), false),
+        (false, true, false, Some(2), true),
+        (true, false, false, Some(2), true),
+        (true, true, true, None, false),
+        (true, true, false, None, true),
+    ] {
+        let rig = observed().await;
+        rig.runtime
+            .applied_power_for_tests(every, settled, unchanged, &stored(&rig, class));
+        adapter(&rig, Some(USB_C));
+        let before = writes(&rig);
+        round(&rig).await;
+        assert_eq!(status(&rig)["activePowerSource"], 2);
+        assert_eq!(
+            writes(&rig) > before,
+            applies,
+            "{every} {settled} {unchanged} {class:?}"
+        );
+        rig.stop().await;
+    }
+}
+
+/// An ObserveState that arrives while a sample holds the read lane waits for
+/// it, as for the Fan Stop maintenance read, and is answered with a reading.
+#[tokio::test]
+async fn an_observe_state_waits_for_a_sample() {
+    let rig = observed().await;
+    rig.get().await;
+    observer(&rig).age_for_tests(INTERVAL, false);
+    let held = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut port = rig.port.state.lock().unwrap();
+        port.held_read = Some(held.clone());
+        port.holding.clone()
+    };
+    let pass = super::tick(&rig);
+    tokio::pin!(pass);
+    tokio::select! {
+        () = &mut pass => panic!("the held sample completed"),
+        () = holding.notified() => {}
+    }
+    let request = fresh_observe(&rig);
+    tokio::pin!(request);
+    tokio::select! {
+        reply = &mut request => panic!("answered while the sample is held: {reply}"),
+        () = &mut pass => panic!("the held sample completed"),
+        () = tokio::time::sleep(std::time::Duration::from_millis(200)) => {}
+    }
+    held.store(true, Ordering::Release);
+    rig.port.state.lock().unwrap().held_read = None;
+    let (reply, ()) = tokio::join!(request, pass);
+    assert_eq!(reply["success"], true, "{reply}");
+    assert_eq!(reply["status"]["writesBlocked"], false, "{reply}");
     rig.stop().await;
 }
 
@@ -269,10 +382,12 @@ async fn rounds_are_skipped_only_where_managed_skips_them() {
             "low power" => {
                 suspend(&rig);
                 round(&rig).await;
+                assert!(observer(&rig).due(tokio::time::Instant::now()).is_some());
             }
             "gate" => {
                 let _held = rig.runtime.hold_mutation_gate();
                 round(&rig).await;
+                assert!(observer(&rig).due(tokio::time::Instant::now()).is_some());
             }
             "controller" => {
                 rig.custody.controller.store(true, Ordering::Release);
@@ -286,6 +401,9 @@ async fn rounds_are_skipped_only_where_managed_skips_them() {
                 observer(&rig).due(tokio::time::Instant::now() + INTERVAL),
                 None
             );
+            if case == "unknown" {
+                assert_eq!(rig.get().await["status"]["activePowerSource"], 3);
+            }
         } else {
             assert_eq!(sent(&rig), exchanges, "{case}");
         }

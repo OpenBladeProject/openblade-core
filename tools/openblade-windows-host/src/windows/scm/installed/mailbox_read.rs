@@ -3608,10 +3608,11 @@ mod tests {
             .unwrap();
         assert!(observed.has_fresh_mailbox_read());
         let json = serde_json::to_value(&observed).unwrap();
-        // The Agent's stronger meaning also needs unblocked writes.
+        // The Agent's stronger meaning also needs unblocked writes and the
+        // Fan Stop status, which only a composition with Fan Stop publishes.
         assert_eq!(
-            observed.confirmed_performance().is_none(),
-            json["writesBlocked"].as_bool().unwrap()
+            observed.confirmed_performance().is_some(),
+            json["writesBlocked"] == false && !json["fanStopStatus"].is_null()
         );
         assert_eq!(json["confirmedState"]["performance"], 2);
         assert_eq!(json["confirmedState"]["fans"], 0);

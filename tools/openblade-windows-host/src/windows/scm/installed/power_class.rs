@@ -136,6 +136,30 @@ impl Runtime {
         Ok(())
     }
 
+    /// `applied_power` after a reconciliation at every class or at USB-C
+    /// alone, settled or still owed.
+    #[cfg(test)]
+    pub(in crate::installed::readiness) fn applied_power_for_tests(
+        &self,
+        every: bool,
+        settled: bool,
+        unchanged: bool,
+        storage: &Storage,
+    ) {
+        let classes = if every {
+            Classes::ALL
+        } else {
+            Classes::of([2])
+        };
+        let debt = if settled {
+            Debt::Settled
+        } else {
+            Debt::owed(classes)
+        };
+        self.applied_power(classes, debt, unchanged, storage)
+            .unwrap();
+    }
+
     /// Another controller dropped the owed cause: the class there is now is
     /// not applied over what the user chose in it, as managed's blocked
     /// transition consumes the class it classified.

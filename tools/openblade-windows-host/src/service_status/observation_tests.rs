@@ -92,6 +92,33 @@ fn the_reason_and_ac_presence_are_managed_s() {
     assert!(rows >= 19);
 }
 
+/// Only a verified device's known class is retained, and only a verified
+/// device is in transient doubt.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[test]
+fn an_unverified_device_and_an_unknown_source_give_no_reason() {
+    for (verified, source, transient, expected) in [
+        (true, 0, None, 3),
+        (true, 2, None, 3),
+        (true, 3, None, 0),
+        (true, 1, None, 0),
+        (false, 0, None, 0),
+        (true, 3, Some(1), 1),
+        (false, 3, Some(1), 0),
+        (false, 0, Some(2), 0),
+    ] {
+        let mut base = status(0);
+        base.device_verified = verified;
+        base.active_power_source = source;
+        base.power_class = PowerClass::Retained;
+        assert_eq!(
+            wire(&base.with_observation(transient))["observationReason"],
+            expected,
+            "{verified} {source} {transient:?}"
+        );
+    }
+}
+
 #[cfg(feature = "service-mailbox-observation-v1")]
 #[test]
 fn ac_presence_needs_windows_ac_and_the_active_client() {
