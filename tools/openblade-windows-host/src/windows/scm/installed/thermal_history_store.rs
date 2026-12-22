@@ -227,6 +227,20 @@ impl Store {
         history::inspect(&b, &view, |e, r| self.join_row(e, r))?;
         Ok(view.physical.map(|_| view.tail))
     }
+    /// The rows after the last roll, for an end that has no time to
+    /// authenticate the history. It publishes nothing and refuses a stage or
+    /// a roll that did not finish.
+    pub(super) fn journal_tail(&self) -> io::Result<Vec<u8>> {
+        let b = ReleaseHistory(History(self));
+        if b.read("thermal-mutation.journal.pending", SEGMENT + 2048)?
+            .is_some()
+        {
+            return Err(deny());
+        }
+        let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
+        b.namespace(view.sequence)?;
+        Ok(view.tail)
+    }
     pub(super) fn join_row(&self, entry: &Entry, _raw: &[u8]) -> io::Result<()> {
         let original = self.runs.owner(&entry.owner).ok_or_else(|| {
             crate::installed::readiness::thermal_mutation::fatal_admission(

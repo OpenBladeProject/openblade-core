@@ -1,6 +1,9 @@
 //! Sealed launches: what both readers accept (NativeSealedHistoryTests.cs
 //! reads the same vectors) and a seal ended at each of its steps.
-use super::{super::require_launch_budget, *};
+use super::{
+    super::{ATTEMPT_STAGE, require_launch_budget},
+    *,
+};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -202,6 +205,51 @@ fn both_readers_judge_the_shared_sealed_launches_alike() {
     }
 }
 
+/// The launches of the ends that NativeHandbackTests.UncleanEnds.cs and
+/// `owner_continuity_tests` judge: whether all of them drained.
+#[test]
+fn both_readers_judge_the_launches_of_an_unclean_end_alike() {
+    #[derive(serde::Deserialize)]
+    struct Ends {
+        cases: Vec<End>,
+    }
+    #[derive(serde::Deserialize)]
+    struct End {
+        name: String,
+        launches: Vec<(String, bool)>,
+        #[serde(default)]
+        files: Vec<(String, String, String)>,
+        next: Option<String>,
+    }
+    let ends: Ends =
+        serde_json::from_str(include_str!("../../tests/data/native-unclean-ends-v1.json")).unwrap();
+    let generation = generation(&vectors().launch_known);
+    for end in &ends.cases {
+        let mut files = Files::from([("custody.lock".into(), Vec::new())]);
+        for (process, drained) in &end.launches {
+            let (pid, created) = process.split_once(':').unwrap();
+            let process = (pid.parse().unwrap(), created.parse().unwrap());
+            let launch = generation.launch(process);
+            if *drained {
+                files.insert(drain_name(process), generation.drain(&launch, process));
+            }
+            files.insert(launch_name(process), launch);
+        }
+        let mut changed = false;
+        for (_, name, text) in end.files.iter().filter(|(at, ..)| at == "attempts") {
+            files.insert(name.clone(), text.clone().into_bytes());
+            changed = true;
+        }
+        let history = read(&generation, &files);
+        if changed && end.next.as_deref() == Some("unreadable") {
+            assert!(history.is_err(), "{}", end.name);
+            continue;
+        }
+        let drained = end.launches.iter().all(|(_, drained)| *drained);
+        assert_eq!(history.unwrap().drained, drained, "{}", end.name);
+    }
+}
+
 #[test]
 fn a_sealed_file_is_one_spelling_and_a_generation_holds_a_bounded_number() {
     let vectors = vectors();
@@ -263,6 +311,89 @@ fn a_sealed_file_is_one_spelling_and_a_generation_holds_a_bounded_number() {
 /// A seal that ends at any step leaves a history that reads as before, and
 /// the next clean start finishes it.
 #[cfg(feature = "service-thermal-mutation-v1")]
+/// A launch or drain record that is cut has not happened: a later start reads
+/// the generation as it was, and the next publication replaces the stage.
+#[test]
+fn a_cut_inside_a_launch_or_drain_record_leaves_the_generation_readable() {
+    use crate::sealed_files::Folder;
+    use std::os::windows::fs::OpenOptionsExt;
+    use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+
+    let generation = generation(&vectors().launch_known);
+    let path = std::env::temp_dir().join(format!(
+        "openblade-attempt-{}-{}",
+        module_path!().len(),
+        std::process::id()
+    ));
+    let _ = std::fs::remove_dir_all(&path);
+    std::fs::create_dir(&path).unwrap();
+    std::fs::write(path.join("custody.lock"), b"").unwrap();
+    let root = std::fs::OpenOptions::new()
+        .read(true)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(&path)
+        .unwrap();
+    let on_disk = || -> Files {
+        std::fs::read_dir(&path)
+            .unwrap()
+            .map(|entry| entry.unwrap().path())
+            .map(|path| {
+                let name = path.file_name().unwrap().to_str().unwrap().to_owned();
+                (name, std::fs::read(path).unwrap())
+            })
+            .collect()
+    };
+    let publish = |name: &str, bytes: &[u8], end: &str| {
+        Folder {
+            directory: &root,
+            check: &|_| Ok(()),
+            boundary: &|stage| {
+                if stage == end {
+                    return Err(io::ErrorKind::Interrupted.into());
+                }
+                Ok(())
+            },
+        }
+        .publish(ATTEMPT_STAGE, name, bytes)
+    };
+    let steps = [
+        ("cleared", false),
+        ("created", false),
+        ("written", false),
+        ("flushed", false),
+        ("readback", false),
+        ("renamed", true),
+        ("verified", true),
+    ];
+    for (count, (step, published)) in (1..).zip(steps) {
+        let process = (count, u64::from(count));
+        let launch = generation.launch(process);
+        let drain = generation.drain(&launch, process);
+        for (name, bytes, drained) in [
+            (launch_name(process), &launch, !published),
+            (drain_name(process), &drain, published),
+        ] {
+            assert!(publish(&name, bytes, step).is_err(), "{name} {step}");
+            let left = on_disk();
+            assert_eq!(left.get(&name), published.then_some(bytes), "{name} {step}");
+            assert_eq!(
+                read(&generation, &left).unwrap().drained,
+                drained,
+                "{name} {step}"
+            );
+            if !published {
+                publish(&name, bytes, "").unwrap();
+            }
+            assert!(!on_disk().contains_key(ATTEMPT_STAGE), "{name} {step}");
+            // A record that exists is never replaced.
+            assert!(publish(&name, b"other", "").is_err());
+            assert!(on_disk().get(&name) == Some(bytes));
+        }
+    }
+    drop(root);
+    std::fs::remove_dir_all(&path).unwrap();
+}
+
 #[test]
 fn a_launch_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
     use crate::sealed_files::Folder;

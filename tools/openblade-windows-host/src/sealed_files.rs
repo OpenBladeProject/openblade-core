@@ -1,11 +1,15 @@
-//! Folding small protected records into one sealed file of the same
-//! directory: the sealed file is written, renamed into place and read back
-//! before any record it stands for is deleted.
+//! Publishing small protected records, and folding them into one sealed file
+//! of the same directory.
 //!
-//! A crash at any point leaves the records, or the sealed file with any
-//! subset of them, and at most a stage. A stage is never evidence, so the
-//! next fold replaces it. What may be folded, and when, is the caller's
-//! decision (`owner_seal`, `native_package::sealed_launches`).
+//! A record is written to a stage, flushed, read back and renamed into
+//! place, so its name never holds less than all of it: a crash leaves either
+//! the whole record or a stage. A stage is never evidence, so the next
+//! publication replaces it.
+//!
+//! A sealed file is published the same way before any record it stands for
+//! is deleted, so a crash leaves the records, or the sealed file with any
+//! subset of them. What may be folded, and when, is the caller's decision
+//! (`owner_seal`, `native_package::sealed_launches`).
 use crate::windows_protected_path::{self as paths, denied, missing_leaf};
 use std::{
     ffi::OsStr,
@@ -22,7 +26,7 @@ use windows_sys::{
 /// The largest record or sealed file read here.
 const BYTES: u64 = 16384;
 
-/// The directory whose records are folded, under its retained custody.
+/// The directory of the records, under its retained custody.
 pub(crate) struct Folder<'a> {
     pub(crate) directory: &'a File,
     /// Whether a file has the protection of a record.
@@ -33,7 +37,8 @@ pub(crate) struct Folder<'a> {
 
 impl Folder<'_> {
     /// Publishes `bytes` as the new file `target` through `stage`. A target
-    /// that exists refuses, and a stage left by an earlier fold is replaced.
+    /// that exists refuses, and a stage left by an earlier publication is
+    /// replaced. When it fails, the target may still have been published.
     pub(crate) fn publish(&self, stage: &str, target: &str, bytes: &[u8]) -> io::Result<()> {
         match self.open(stage, FILE_OPEN) {
             Ok(left) => paths::mark_for_deletion(&left)?,
@@ -49,7 +54,7 @@ impl Folder<'_> {
         (self.boundary)("flushed")?;
         file.rewind()?;
         if read(&mut file)? != bytes {
-            return Err(denied("a sealed file differs from its stage"));
+            return Err(denied("a published record differs from its stage"));
         }
         (self.boundary)("readback")?;
         paths::rename_same_directory(&file, target, false)?;
@@ -57,7 +62,7 @@ impl Folder<'_> {
         file.sync_all()?;
         drop(file);
         if self.read(target)? != bytes {
-            return Err(denied("a sealed file differs after its publication"));
+            return Err(denied("a record differs after its publication"));
         }
         (self.boundary)("verified")
     }

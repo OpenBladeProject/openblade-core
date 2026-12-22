@@ -30,6 +30,9 @@ use windows_sys::{
 #[path = "owner_history.rs"]
 mod history;
 #[cfg(feature = "service-thermal-mutation-v1")]
+#[path = "owner_retirement.rs"]
+mod retirement;
+#[cfg(feature = "service-thermal-mutation-v1")]
 #[path = "owner_seal.rs"]
 mod seal;
 
@@ -94,6 +97,9 @@ pub(in crate::installed) struct Store {
     files: history::Files,
     activated_here: bool,
     activation_started: bool,
+    /// Whether an owner record later than a reservation failed to publish, so
+    /// the phase of this process's run on disk is not known.
+    phase_unknown: bool,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_producers:
         Mutex<std::collections::BTreeMap<String, crate::native_package::HistoricalBatteryProducer>>,
@@ -139,6 +145,7 @@ impl Store {
             files: Default::default(),
             activated_here: false,
             activation_started: false,
+            phase_unknown: false,
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -178,6 +185,7 @@ impl Store {
             files: Default::default(),
             activated_here: false,
             activation_started: false,
+            phase_unknown: false,
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_producers: Default::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
@@ -230,9 +238,6 @@ impl Store {
             return Err(deny());
         }
         if let Some(prior) = &self.last {
-            if prior.phase != Phase::Retired {
-                return Err(deny());
-            }
             reservation.sequence = prior.sequence.checked_add(1).ok_or_else(deny)?;
             reservation.predecessor = digest(&prior.bytes());
             // What `publish` would refuse is refused here, before anything
@@ -261,14 +266,6 @@ impl Store {
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn reserved_before(&self, reservation: &Record) -> bool {
         self.runs.opened(reservation) || self.runs.owner(&reservation.nonce).is_some()
-    }
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(in crate::installed) fn retire_active(&mut self) -> io::Result<()> {
-        if self.activated_here && self.last.as_ref().is_some_and(|r| r.phase == Phase::Active) {
-            self.advance(Phase::Retiring)?;
-            self.advance(Phase::Retired)?;
-        }
-        Ok(())
     }
     fn reserve(&mut self, origin: &Origin, artifact: String, nonce: String) -> io::Result<()> {
         origin.verify()?;
@@ -312,7 +309,7 @@ impl Store {
             paths::check_regular_file(&self.lock)?;
             self.check(&self.lock, Policy::Record)?;
             if let Some(last) = &self.last {
-                let mut file = self.open_record(&history::record_name(last.sequence), false)?;
+                let mut file = self.open_record(&history::record_name(last.sequence))?;
                 if bounded(&mut file)? != last.bytes() {
                     return Err(deny());
                 }
@@ -467,25 +464,28 @@ impl Store {
         }
         paths::verify_security(file, policy)
     }
-    fn open_record(&self, name: &str, create: bool) -> io::Result<File> {
+    fn open_record(&self, name: &str) -> io::Result<File> {
         let file = paths::open_relative(
             &self.root,
             OsStr::new(name),
             FILE_GENERIC_READ | FILE_GENERIC_WRITE,
             0,
-            if create { FILE_CREATE } else { FILE_OPEN },
+            FILE_OPEN,
             FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
         )?;
+        self.check_record(&file)?;
+        Ok(file)
+    }
+    fn check_record(&self, file: &File) -> io::Result<()> {
         let protection =
-            paths::check_regular_file(&file).and_then(|_| self.check(&file, Policy::Record));
+            paths::check_regular_file(file).and_then(|_| self.check(file, Policy::Record));
         #[cfg(feature = "service-thermal-mutation-v1")]
         let protection = protection.map_err(|_| {
             crate::installed::readiness::thermal_mutation::fatal_admission(
                 "Protected owner record identity or protection changed.",
             )
         });
-        protection?;
-        Ok(file)
+        protection
     }
     fn publish(&mut self, next: Record) -> io::Result<()> {
         // Nothing is written that the loader would then refuse: a nonce of an
@@ -500,18 +500,24 @@ impl Store {
         if let Some(prior) = &self.last {
             require_transition(prior, &next)?;
         }
-        let mut file = self.open_record(&history::record_name(next.sequence), true)?;
         self.files.records += 1;
-        let bytes = next.bytes();
-        // A partial record is intentionally retained as an unresolved fence.
-        file.write_all(&bytes)?;
-        file.sync_all()?;
-        file.rewind()?;
-        if bounded(&mut file)? != bytes {
-            return Err(deny());
+        // Whatever fails from here on, the record may be in place. A
+        // reservation alone opened nothing, but any later phase leaves the
+        // state of this run unknown.
+        self.phase_unknown = next.phase != Phase::Reserved;
+        crate::sealed_files::Folder {
+            directory: &self.root,
+            check: &|file| self.check_record(file),
+            boundary: &|stage| self.boundary("owner", stage),
         }
+        .publish(
+            history::RECORD_STAGE,
+            &history::record_name(next.sequence),
+            &next.bytes(),
+        )?;
         self.runs.admit(&next)?;
         self.last = Some(next);
+        self.phase_unknown = false;
         Ok(())
     }
 }

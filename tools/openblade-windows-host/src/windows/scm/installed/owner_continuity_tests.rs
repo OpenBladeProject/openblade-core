@@ -2,7 +2,7 @@
 //! processes of one generation through the real history loader, activation,
 //! journal and retirement, and every ending that leaves the next process
 //! recovery-only. Only the security verifier is injected (`OwnerRoot`).
-use super::super::fixture::OwnerRoot;
+use super::super::fixture::{Ends, OwnerRoot};
 use super::*;
 use crate::native_owner_record::digest;
 
@@ -198,16 +198,37 @@ fn an_undrained_launch_is_an_unclean_end_over_any_history() {
     assert_eq!(found(false, &mut store), Some(Unclean::UndrainedLaunch));
 }
 
-/// A run that did not reach Retired is never continued: not by the next
-/// process, and not by any process after it. The refused activation
-/// publishes nothing and does not count as started.
+/// A run that was only reserved wrote nothing: any later process goes on
+/// after it, of this generation or another.
+#[test]
+fn a_run_that_was_only_reserved_is_followed_by_the_next_process() {
+    let root = OwnerRoot::new("continuity-reserved");
+    history(
+        &root,
+        &[
+            (EPOCH, 1, RUN),
+            (EPOCH, 2, &RUN[..1]),
+            (EPOCH, 3, &RUN[..1]),
+        ],
+    );
+    let mut store = root.store().unwrap();
+    assert_eq!(found(true, &mut store), None);
+    // Its process and nonce are used up all the same.
+    assert!(store.activate_injected(reservation(EPOCH, 2)).is_err());
+    store.activate_injected(reservation(EPOCH, 4)).unwrap();
+    store.retire_active().unwrap();
+    drop(store);
+    let mut store = root.store().unwrap();
+    assert_eq!(found(true, &mut store), None);
+    assert_eq!(store.last.as_ref().unwrap().sequence, 10);
+}
+
+/// A run that became Active and did not reach Retired is never continued:
+/// not by the next process, and not by any process after it. The refused
+/// activation publishes nothing and does not count as started.
 #[test]
 fn an_unretired_run_keeps_every_later_process_recovery_only() {
-    for (tag, phases) in [
-        ("reserved", &RUN[..1]),
-        ("active", &RUN[..2]),
-        ("retiring", &RUN[..3]),
-    ] {
+    for (tag, phases) in [("active", &RUN[..2]), ("retiring", &RUN[..3])] {
         let root = OwnerRoot::new(&format!("continuity-unretired-{tag}"));
         history(&root, &[(EPOCH, 1, RUN), (EPOCH, 2, phases)]);
         let before = records(&root);
@@ -451,18 +472,36 @@ fn both_readers_judge_the_shared_owner_histories_alike() {
     }
 }
 
-/// The journal decides too. Each state is left by a process that retired
-/// and drained, so only the journal makes the end unclean.
+/// The ends NativeHandbackTests.UncleanEnds.cs judges from the same file: what a later
+/// start finds. `sealed_launches_tests` reads the launches of each.
+#[test]
+fn a_later_start_finds_what_an_end_left() {
+    let ends = Ends::read();
+    for (index, end) in ends.cases.iter().enumerate() {
+        let root = OwnerRoot::new(&format!("continuity-end-{index}"));
+        ends.write(end, &root);
+        let store = root.store();
+        assert_eq!(store.is_err(), end.unreadable("owner"), "{}", end.name);
+        if let Ok(mut store) = store
+            && !end.unreadable("attempts")
+        {
+            let drained = end.launches.iter().all(|(_, drained)| *drained);
+            let found = found(drained, &mut store).map(|reason| format!("{reason:?}"));
+            assert_eq!(found, end.next, "{}", end.name);
+        }
+    }
+}
+
+/// The journal decides too, whatever the owner records and the drains say. A
+/// Stop never retires over these states (`owner_retirement`), so they are
+/// written as files here.
 #[test]
 fn a_journal_in_doubt_is_an_unclean_end() {
     let owner = nonce(EPOCH, 1);
     let left = |tag: &str, rows: &[u8]| {
         let root = OwnerRoot::new(&format!("continuity-journal-{tag}"));
-        let mut first = root.store().unwrap();
-        first.activate_injected(reservation(EPOCH, 1)).unwrap();
-        append(&first, rows);
-        first.retire_active().unwrap();
-        drop(first);
+        history(&root, &[(EPOCH, 1, RUN)]);
+        std::fs::write(root.path("thermal-mutation.journal"), rows).unwrap();
         root
     };
     let settled = request(&owner, 1, CONFIRMED);
@@ -540,9 +579,9 @@ fn an_owned_fan_is_an_unclean_end() {
             ..reservation(EPOCH, 1)
         })
         .unwrap();
-    append(&first, rows.as_bytes());
     first.retire_active().unwrap();
     drop(first);
+    std::fs::write(root.path("thermal-mutation.journal"), rows).unwrap();
     assert_eq!(
         found(true, &mut root.store().unwrap()),
         Some(Unclean::FanOwned)

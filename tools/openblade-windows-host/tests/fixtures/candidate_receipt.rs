@@ -23,6 +23,10 @@ mod scratch_receipt_policy;
 #[path = "../../src/scratch_receiver_closure.rs"]
 mod scratch_receiver_closure;
 #[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../../src/sealed_files.rs"]
+mod sealed_files;
+#[cfg(windows)]
 #[path = "../../src/service_frame.rs"]
 mod service_frame;
 #[cfg(windows)]

@@ -893,6 +893,8 @@ impl ReadLease {
             .state
             .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
     }
+    // A run whose journal is in doubt is not retired (`owner_retirement`). The
+    // lease then keeps its resources and never reports drained.
     fn retire(&self) -> io::Result<()> {
         if self.state.load(Ordering::Acquire) == 2 {
             return Ok(());
@@ -2428,11 +2430,12 @@ impl ReadSource {
         // terminal bookkeeping is unresolved. Never retry the retained permit.
         let worker = self.worker.borrow().clone();
         worker.stop().await?;
-        self.lease.retire()?;
+        let retired = self.lease.retire();
+        // A lease that stays unretired is what an unresolved settlement
+        // leaves, so the settlement is the error to report.
         #[cfg(feature = "service-thermal-mutation-v1")]
-        return settlement;
-        #[cfg(not(feature = "service-thermal-mutation-v1"))]
-        Ok(())
+        settlement?;
+        retired
     }
     pub(super) fn confirm_drained(&self) -> io::Result<()> {
         self.lease.confirm_drained()

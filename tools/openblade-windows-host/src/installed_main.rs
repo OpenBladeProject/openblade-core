@@ -103,7 +103,11 @@ fn main() -> std::process::ExitCode {
 
 #[cfg(windows)]
 mod native_owner_record;
-#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+#[cfg(windows)]
+#[cfg_attr(
+    not(feature = "service-thermal-mutation-v1"),
+    allow(dead_code) // Only the mutation composition folds records.
+)]
 mod sealed_files;
 
 #[cfg(all(windows, feature = "service-thermal-mutation-v1"))]

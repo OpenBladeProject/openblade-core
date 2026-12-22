@@ -30,6 +30,9 @@ mod retained_process;
 #[path = "windows/scm/identity.rs"]
 mod scm_identity;
 #[cfg(windows)]
+#[allow(dead_code)] // Shared with the Service entry, which folds records.
+mod sealed_files;
+#[cfg(windows)]
 mod service_frame;
 #[cfg(windows)]
 #[allow(dead_code)] // Shared with the Service entry, which resolves its install location.

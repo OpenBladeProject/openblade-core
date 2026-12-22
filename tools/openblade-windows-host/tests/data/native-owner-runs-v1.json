@@ -62,7 +62,7 @@
       "open" : [
         "Reserved"
       ],
-      "retired" : false,
+      "retired" : true,
       "runs" : 2,
       "sealed" : [
         2
@@ -94,6 +94,146 @@
       "sealed" : [
         2
       ]
+    },
+    {
+      "loads" : true,
+      "name" : "a sealed run that never became active",
+      "reserved" : [
+        2
+      ],
+      "retired" : true,
+      "runs" : 4,
+      "sealed" : [
+        3
+      ]
+    },
+    {
+      "loads" : true,
+      "name" : "the last sealed run never became active",
+      "reserved" : [
+        2
+      ],
+      "retired" : true,
+      "runs" : 3,
+      "sealed" : [
+        2
+      ]
+    },
+    {
+      "loads" : true,
+      "name" : "only runs that never became active",
+      "reserved" : [
+        1,
+        2,
+        3,
+        4,
+        5
+      ],
+      "retired" : true,
+      "runs" : 5,
+      "sealed" : [
+        2,
+        2
+      ],
+      "split" : 3
+    },
+    {
+      "covered" : [
+        [
+          4,
+          6
+        ]
+      ],
+      "loads" : true,
+      "name" : "a sealed run that never became active is covered",
+      "reserved" : [
+        2
+      ],
+      "retired" : true,
+      "runs" : 4,
+      "sealed" : [
+        3
+      ]
+    },
+    {
+      "fault" : {
+        "from" : "Reserved 2:1002 ",
+        "kind" : "change-sealed",
+        "number" : 1,
+        "to" : "Retired 2:1002 "
+      },
+      "loads" : false,
+      "name" : "a sealed run that never became active is named retired",
+      "reserved" : [
+        2
+      ],
+      "retired" : false,
+      "runs" : 4,
+      "sealed" : [
+        3
+      ]
+    },
+    {
+      "fault" : {
+        "from" : "Retired 2:1002 ",
+        "kind" : "change-sealed",
+        "number" : 1,
+        "to" : "Reserved 2:1002 "
+      },
+      "loads" : false,
+      "name" : "a retired run is named reserved",
+      "retired" : false,
+      "runs" : 4,
+      "sealed" : [
+        3
+      ]
+    },
+    {
+      "change" : {
+        "3" : {
+          "nonce" : "0000000000000000000000000000000000000000000000000000000000000002",
+          "process" : "2:1002"
+        }
+      },
+      "loads" : false,
+      "name" : "a run goes on after its sealed reservation",
+      "open" : [
+        "Active"
+      ],
+      "reserved" : [
+        2
+      ],
+      "retired" : false,
+      "runs" : 2,
+      "sealed" : [
+        2
+      ]
+    },
+    {
+      "fault" : {
+        "kind" : "file",
+        "name" : "owner-record.pending",
+        "text" : "OpenBlade.NativeOwner.v1\nReserved\n"
+      },
+      "loads" : true,
+      "name" : "the stage of a record holds anything",
+      "retired" : true,
+      "runs" : 3,
+      "sealed" : [
+        2
+      ]
+    },
+    {
+      "fault" : {
+        "kind" : "file",
+        "name" : "owner-record.pending",
+        "text" : ""
+      },
+      "loads" : true,
+      "name" : "the stage of a record is empty",
+      "retired" : true,
+      "runs" : 3,
+      "sealed" : []
     },
     {
       "loads" : false,

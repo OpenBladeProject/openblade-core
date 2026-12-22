@@ -88,33 +88,35 @@ pub(crate) fn encode64(bytes: &[u8]) -> String {
     }
     out
 }
+/// Where a launch, drain or read-run record is written before it is renamed
+/// into place. It is never evidence: the record it would become does not
+/// exist yet, and nothing that waits for that record has happened.
+const ATTEMPT_STAGE: &str = "attempt.pending";
+/// Publishes the new record `name` in `parent`, whose custody the caller
+/// holds. An existing record is never replaced.
 pub(crate) fn create_attempt_record(parent: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    // CREATE-only: an incomplete attempt survives; never replay or overwrite it.
-    let mut file = paths::open_relative(
-        parent,
-        OsStr::new(name),
-        windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ
-            | windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE,
-        0,
-        windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
-        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-    )?;
-    paths::check_regular_file(&file)?;
-    paths::verify_security(&file, Policy::Record)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    if read_bytes(&mut file, 16384)? != bytes {
-        return Err(deny());
+    attempt_folder(parent, &|file| paths::verify_security(file, Policy::Record)).publish(
+        ATTEMPT_STAGE,
+        name,
+        bytes,
+    )
+}
+fn attempt_folder<'a>(
+    directory: &'a File,
+    check: &'a dyn Fn(&File) -> io::Result<()>,
+) -> crate::sealed_files::Folder<'a> {
+    crate::sealed_files::Folder {
+        directory,
+        check,
+        boundary: &|_| Ok(()),
     }
-    Ok(())
 }
 
 // One custody record plus 4096 launch/drain pairs, beside the sealed files and
-// their stage, is the shared C#/Rust limit. Admission reserves the final drain
-// slot; drain publication never checks it.
+// the two stages, is the shared C#/Rust limit. Admission reserves the final
+// drain slot; drain publication never checks it.
 const MAXIMUM_ATTEMPTS: usize = 4096;
-const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 1;
+const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 2;
 #[derive(Debug, PartialEq)]
 enum AttemptRefusal {
     BudgetExhausted,
@@ -158,7 +160,7 @@ fn require_launch_budget(
             custody = true;
             continue;
         }
-        if name == sealed_launches::STAGE {
+        if name == sealed_launches::STAGE || name == ATTEMPT_STAGE {
             continue;
         }
         if let Some(number) = sealed_launches::number(&name) {
@@ -1822,11 +1824,9 @@ impl InstalledPackage {
         let attempt = self.service_attempt.as_mut().ok_or_else(deny)?;
         attempt.foldable.seal(
             &attempt.generation,
-            &crate::sealed_files::Folder {
-                directory: &attempt.attempts,
-                check: &|file| paths::verify_security(file, Policy::Record),
-                boundary: &|_| Ok(()),
-            },
+            &attempt_folder(&attempt.attempts, &|file| {
+                paths::verify_security(file, Policy::Record)
+            }),
         )
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {

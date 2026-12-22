@@ -5,8 +5,9 @@
 //! record files after them are admitted by one `Chain`, so order, identity
 //! and reuse are judged alike on both sides of a seal. A record file that a
 //! sealed file covers is what an interrupted deletion left: it must equal
-//! the derived record and adds nothing. The stage of a sealed file is never
-//! evidence. NativeOwnerCustody.cs reads a history the same way.
+//! the derived record and adds nothing. The stages of a record and of a
+//! sealed file are never evidence. NativeOwnerCustody.cs reads a history the
+//! same way.
 use super::*;
 use crate::native_owner_record::{
     Chain,
@@ -26,6 +27,9 @@ pub(super) struct Files {
     pub(super) covered: Vec<(u64, String)>,
 }
 
+/// Where an owner record is written before it is renamed into place.
+pub(super) const RECORD_STAGE: &str = "owner-record.pending";
+
 /// The file name of owner record `sequence`.
 pub(super) fn record_name(sequence: u64) -> String {
     format!("owner-{sequence:020}.bin")
@@ -41,7 +45,9 @@ impl Store {
             let name = entry?.file_name().into_string().map_err(|_| deny())?;
             // Both families are bounded as NativeOwnerCustody.cs bounds them.
             // The thermal namespace never consumes or refills owner capacity.
-            if name == "writer.lock" || name == sealed::STAGE || separately_validated(&name) {
+            if matches!(name.as_str(), "writer.lock" | RECORD_STAGE | sealed::STAGE)
+                || separately_validated(&name)
+            {
                 continue;
             } else if let Some(number) = sealed::number(&name) {
                 segments.push(number);
@@ -72,7 +78,7 @@ impl Store {
             for derived in segment.derive()? {
                 files.through = derived.record.sequence;
                 if let Some(name) = names.next_if_eq(&record_name(files.through)) {
-                    if bounded(&mut self.open_record(&name, false)?)? != derived.bytes {
+                    if bounded(&mut self.open_record(&name)?)? != derived.bytes {
                         return Err(deny());
                     }
                     files.covered.push((files.through, derived.digest.clone()));
@@ -86,9 +92,12 @@ impl Store {
             return Err(deny());
         }
         for name in names {
-            let bytes = bounded(&mut self.open_record(&name, false)?)?;
+            let bytes = bounded(&mut self.open_record(&name)?)?;
             let record = Record::parse(&bytes)?;
-            if name != record_name(record.sequence) {
+            // A sealed file ends in a whole run, so a run starts after it.
+            if name != record_name(record.sequence)
+                || record.sequence == files.through + 1 && record.phase != Phase::Reserved
+            {
                 return Err(deny());
             }
             chain.admit(record, digest(&bytes))?;
@@ -100,7 +109,7 @@ impl Store {
     }
 
     fn read_sealed(&self, number: u64) -> io::Result<Vec<u8>> {
-        let mut file = self.open_record(&sealed::name(number), false)?;
+        let mut file = self.open_record(&sealed::name(number))?;
         if file.metadata()?.len() > sealed::BYTES as u64 {
             return Err(deny());
         }

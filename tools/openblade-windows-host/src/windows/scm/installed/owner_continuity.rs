@@ -4,17 +4,20 @@
 //! A native generation outlives its Service process: the process ends at
 //! Stop or with Windows, and a later process of the same generation starts.
 //! That process may write again only after a clean end of every process
-//! before it: each left its drain record, the owner history is empty or ends
-//! Retired, and the thermal journal holds nothing in doubt. An earlier
-//! process that drained had already retired its owner run and its read run
-//! (`ReadLease::confirm_drained`), so the drain record stands for both.
+//! before it: each left its drain record, the last owner run ended Retired
+//! or never became Active, and the thermal journal holds nothing in doubt.
+//! An earlier process that drained had already retired its owner run and its
+//! read run (`ReadLease::confirm_drained`), so the drain record stands for
+//! both. A run that was only reserved wrote nothing and has nothing to
+//! retire.
 //!
 //! Anything else is an unclean end, and the process stays recovery-only for
 //! its whole life: it reads and never opens a run. Nothing here proves a
-//! crash or admits one. A later stage that does would relax, without a new
-//! record format: `Unclean::UndrainedLaunch` for a launch that has its exit
-//! record (`attempts\exited-PID-CREATED.bin`, which the launcher refuses
-//! today), `Unclean::UnretiredOwner` together with the phase check in
+//! crash or admits one: Setup does that, once it holds the attempt custody
+//! (WindowsNativeAttemptHistory.cs). A later stage that does would relax,
+//! without a new record format: `Unclean::UndrainedLaunch` for a launch that
+//! has its exit record (`attempts\exited-PID-CREATED.bin`, which the launcher
+//! refuses today), `Unclean::UnretiredOwner` together with the phase check in
 //! `native_owner_record::require_transition` for that process's run, and
 //! `Unclean::ThermalUnsettled` and `Unclean::FanOwned` for rows of that run,
 //! once a successor can classify them.
@@ -45,7 +48,7 @@ use openblade_domain::thermal_mutation::settled;
 pub(in crate::installed) enum Unclean {
     /// An earlier process of this generation left no drain record.
     UndrainedLaunch,
-    /// The last owner record is not Retired.
+    /// The last owner run became Active and was not Retired.
     UnretiredOwner,
     /// The owner history did not read as before once its old runs were
     /// sealed.
@@ -102,7 +105,7 @@ fn settled_end(launches_drained: bool, owner: &Store) -> Result<Settled, Unclean
     if owner
         .last
         .as_ref()
-        .is_some_and(|last| last.phase != Phase::Retired)
+        .is_some_and(|last| matches!(last.phase, Phase::Active | Phase::Retiring))
     {
         return Err(Unclean::UnretiredOwner);
     }
@@ -121,18 +124,22 @@ impl Store {
         let Ok(tail) = self.journal_read_release(false) else {
             return Some(Unclean::ThermalHistory);
         };
-        // A roll closes only a settled segment with no owned fan
-        // (`thermal_history::inspect_prefix`), so the tail decides.
-        let Ok((_, last, owners)) =
-            crate::thermal_history::rows_with_owners(&tail.unwrap_or_default(), |_, _| Ok(()))
-        else {
-            return Some(Unclean::ThermalHistory);
-        };
-        if last.is_some_and(|row| !settled(row.progress)) {
-            return Some(Unclean::ThermalUnsettled);
-        }
-        owners.fan.map(|_| Unclean::FanOwned)
+        rows_in_doubt(&tail.unwrap_or_default())
     }
+}
+
+/// What the rows after the last roll leave in doubt. A roll closes only a
+/// settled segment with no owned fan (`thermal_history::inspect_prefix`), so
+/// they decide for the whole journal.
+pub(super) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
+    let Ok((_, last, owners)) = crate::thermal_history::rows_with_owners(tail, |_, _| Ok(()))
+    else {
+        return Some(Unclean::ThermalHistory);
+    };
+    if last.is_some_and(|row| !settled(row.progress)) {
+        return Some(Unclean::ThermalUnsettled);
+    }
+    owners.fan.map(|_| Unclean::FanOwned)
 }
 
 #[cfg(test)]

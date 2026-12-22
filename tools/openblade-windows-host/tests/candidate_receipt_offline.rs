@@ -8,6 +8,8 @@ mod candidate_receipt;
 mod scratch_receipt_policy;
 #[path = "../src/scratch_receiver_closure.rs"]
 mod scratch_receiver_closure;
+#[path = "../src/sealed_files.rs"]
+mod sealed_files;
 #[path = "../src/service_image.rs"]
 mod service_image;
 #[path = "../src/service_install_identity.rs"]

@@ -609,7 +609,8 @@ fn private_pending_terminal_file_preserves_intact_original_owner_custody() {
         std::fs::read(machine.path.join("thermal-mutation.journal.pending")).unwrap(),
         pending
     );
-    custody.0.lock().unwrap().retire_active().unwrap();
+    // A journal in doubt keeps the run unretired.
+    assert!(custody.0.lock().unwrap().retire_active().is_err());
 }
 
 #[test]
@@ -914,7 +915,8 @@ fn verify_fan_protected_history(vector: Value, terminal: &str) {
         .unwrap_err();
     assert!(crate::thermal_history::known_capacity_refusal(&refusal));
     assert_eq!(owner.journal_read(false).unwrap().unwrap(), owned);
-    owner.retire_active().unwrap();
+    // A run that owns the fans is not retired.
+    assert!(owner.retire_active().is_err());
     drop(owner);
     let owner = machine.owner().unwrap();
     assert_eq!(owner.journal_read(false).unwrap().unwrap(), owned);
@@ -972,7 +974,8 @@ fn battery_v1_protected_history_requires_original_producer_and_retains_interleav
             .journal_reserve(Some(mixed), crate::thermal_history::SEGMENT)
             .unwrap_err()
     ));
-    owner.retire_active().unwrap();
+    // Nor is one that owns the fans.
+    assert!(owner.retire_active().is_err());
     drop(owner);
     let mut owner = machine.owner().unwrap();
     owner.battery_producer_fixture =

@@ -13,7 +13,7 @@ use crate::{
     sealed_files::Folder,
 };
 
-/// The records of one sealed file.
+/// The most records one sealed file stands for.
 const RECORDS: u64 = sealed::RUNS as u64 * RUN_RECORDS;
 /// The most files one start seals. Each start adds one run, so this catches
 /// up after failed seals and still bounds what a start does.
@@ -42,14 +42,33 @@ impl Store {
         Ok(())
     }
 
-    /// Whether more than one sealed file's worth of closed runs is in record
-    /// files, so that a run is left behind it.
+    /// Whether record files hold more than one sealed file can stand for, so
+    /// that a run is left behind it. Runs that never became Active have fewer
+    /// records and wait longer; what a start costs is bounded either way.
     fn seal_due(&self) -> bool {
         self.files.sealed < sealed::MAXIMUM
             && self
                 .last
                 .as_ref()
                 .is_some_and(|last| last.sequence - self.files.through > RECORDS)
+    }
+
+    /// The records of the first `count` runs in record files.
+    fn closed_runs(&self, count: usize) -> io::Result<Vec<Record>> {
+        let mut records = Vec::new();
+        let mut runs = 0;
+        for sequence in self.files.through + 1.. {
+            let bytes = bounded(&mut self.open_record(&record_name(sequence))?)?;
+            let record = Record::parse(&bytes)?;
+            if record.phase == Phase::Reserved {
+                if runs == count {
+                    break;
+                }
+                runs += 1;
+            }
+            records.push(record);
+        }
+        Ok(records)
     }
 
     fn fold(&self, due: bool) -> io::Result<()> {
@@ -66,13 +85,7 @@ impl Store {
         if !due {
             return Ok(());
         }
-        let first = self.files.through + 1;
-        let records = (first..first + RECORDS)
-            .map(|sequence| {
-                let bytes = bounded(&mut self.open_record(&record_name(sequence), false)?)?;
-                Record::parse(&bytes)
-            })
-            .collect::<io::Result<Vec<_>>>()?;
+        let records = self.closed_runs(sealed::RUNS)?;
         let segment = Segment::seal(self.files.sealed + 1, &records)?;
         folder.publish(
             sealed::STAGE,
