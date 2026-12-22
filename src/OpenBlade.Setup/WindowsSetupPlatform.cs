@@ -80,11 +80,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private sealed record IncomingMailbox(string Installation, string Package, INativePackageAuthenticator Trust);
     private IncomingMailbox? incomingMailbox;
     public SetupServiceTransition ServiceTransition { get; private set; }
-    // Tests substitute a scripted Windows for the installed Service, its
-    // running process and the store that holds native images.
+    // Tests substitute a scripted Windows for the installed Service and its
+    // running process.
     internal Func<CancellationToken, Task<SetupCandidateServiceObservation>> ReadPredecessorService { get; set; } = WindowsSetupCandidateService.ReadAsync;
     internal Func<SetupCandidateServiceObservation, string, string, ISetupOriginalManagedProcess> RetainPredecessorProcess { get; set; } = WindowsSetupRetainedNativeLaunch.Capture;
-    internal string NativeStoreDirectory { get; set; }
     // Tests substitute private fixtures for the machine native and handoff stores.
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
@@ -136,7 +135,6 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     {
         options ??= new();
         paths = options.Paths ?? SetupPaths.CreateForCurrentIdentity();
-        NativeStoreDirectory = paths.NativeStoreDirectory;
         payloadDirectory = options.PayloadDirectory ?? Path.Combine(AppContext.BaseDirectory, "payload");
         payloadFileSystem = options.PayloadFileSystem ?? new WindowsSetupPayloadFileSystem();
         serviceControl = options.ServiceControl ?? new ScSetupServiceControl();
@@ -278,8 +276,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     // a managed one that was reconfigured by hand is still replaced. Without a
     // store there is no native Service, and the configuration is not read.
     private async Task<bool> IsNativeServiceAsync(CancellationToken cancellationToken) =>
-        WindowsNativeEpochFiles.ObserveStore(NativeStoreDirectory) != NativeStorePresence.Absent
-        && WindowsNativeEpochFiles.RunsFromStore(NativeStoreDirectory, (await ReadPredecessorService(cancellationToken)).CommandLine);
+        WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) != NativeStorePresence.Absent
+        && WindowsNativeEpochFiles.RunsFromStore(paths.NativeStoreDirectory, (await ReadPredecessorService(cancellationToken)).CommandLine);
 
     private string ManagedServicePath => Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe");
     private bool IsManagedService(SetupCandidateServiceObservation observed) =>

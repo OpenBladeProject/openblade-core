@@ -1,6 +1,7 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using System.Reflection;
 using System.Security.Cryptography;
+using System.Security.Principal;
 using System.Text;
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
@@ -25,12 +26,13 @@ internal sealed class RehearsedComputer : IDisposable
     private const string UserSid = "S-1-5-21-1-2-3-1001";
     private const char HandoffRequest = '6';
     private readonly SetupPayloadTransactionTests.TestTree tree = new();
-    private readonly WindowsNativeEpochFiles epochs = ManagedMailboxCorrectionTests.Bootstrap();
+    private readonly WindowsNativeEpochFiles epochs;
     private WindowsNativeEpochFiles handoff = ManagedMailboxCorrectionTests.Handoff();
     private readonly IReadOnlyDictionary<string, string> savedData;
 
     internal RehearsedComputer()
     {
+        epochs = CreateNativeStore(tree.Paths);
         Windows = new RehearsedWindows(tree.Paths, epochs, AdmitsManaged);
         // Windows always has these folders, and Setup deletes old shortcuts from it.
         Directory.CreateDirectory(tree.Paths.StartupRoot);
@@ -46,6 +48,16 @@ internal sealed class RehearsedComputer : IDisposable
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
             File.WriteAllText(path, text);
         }
+    }
+
+    // The store is where Setup looks for it on this computer.
+    private static WindowsNativeEpochFiles CreateNativeStore(SetupPaths paths)
+    {
+        Directory.CreateDirectory(paths.MachineDataRoot);
+        using var user = WindowsIdentity.GetCurrent();
+        WindowsNativeEpochFiles.FixtureFactoryForTests.Value = () => WindowsNativeEpochFiles.CreateSuppliedPrivateFixture(paths.NativeStoreDirectory, user.User!.Value);
+        try { return ManagedMailboxCorrectionTests.Bootstrap(); }
+        finally { WindowsNativeEpochFiles.FixtureFactoryForTests.Value = null; }
     }
 
     internal RehearsedWindows Windows { get; }
@@ -121,10 +133,11 @@ internal sealed class RehearsedComputer : IDisposable
             uninstallRegistration: Windows, bundleOwnershipRegistration: Windows, installedUninstallerWriter: Windows,
             dynamicLightingIdentityRegistration: Windows, pawnIoPrerequisite: Windows, signInTaskScheduler: Windows,
             paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid);
-        platform.ReadPredecessorService = Windows.Readiness.ReadService;
+        // A released Setup does not look at where the Service's image is.
+        platform.ReadPredecessorService = setup == SetupBuild.Released
+            ? async token => await Windows.Readiness.ReadService(token) with { CommandLine = string.Empty }
+            : Windows.Readiness.ReadService;
         platform.RetainPredecessorProcess = Windows.RetainServiceProcess;
-        // A released Setup does not look for native images at all.
-        platform.NativeStoreDirectory = setup == SetupBuild.Released ? Path.Combine(tree.Root, "unknown") : epochs.Root;
         // The same order as Setup's Program: the incoming package, then the
         // existing selection, then the command.
         using var existing = setup == SetupBuild.WithNativeSupport
