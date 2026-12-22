@@ -47,12 +47,13 @@ record. Only the process that activated that Store can publish its retirement.
 The older hardware-compile prototype authority remains unavailable and is not
 on this installed route.
 
-A later process of a generation writes again only after a clean end: every
-earlier launch drained, the owner history Retired and the thermal journal
-settled ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
-It then publishes its own Reserved and Active records after that Retired
-record. After any other end it obtains process-bound read-only recovery
-custody once it holds the original exclusion and owner writer handles. Its
+A later process of a generation writes again only after a clean end: the
+owner history is empty or ends Retired and the thermal journal is settled
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+It then publishes its own Reserved and Active records, after that Retired
+record when there is one. After any other end it obtains process-bound
+read-only recovery custody once it holds the original exclusion and owner
+writer handles. Its
 separate read-run records do not certify an earlier process's retirement and
 cannot activate a writer. Valid unresolved owner history remains readable and
 prevents a new mutation reservation.
@@ -1304,6 +1305,7 @@ The flag is true when any of these holds:
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
 | Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3 without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
 | Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3, with or without presence |
+| None: managed keeps no owner history | the process is recovery-only (`with_recovery_only`, [restart continuity](windows-native-package-epochs.md#restart-continuity)); it stays true for the life of the process |
 
 Still forced true: the initial and unavailable statuses, a retained read, a
 status stripped of its read witness, a status redacted for another caller

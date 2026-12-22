@@ -112,36 +112,57 @@ Each start is a new process. A process that follows a clean end may write to
 the laptop again; a process that follows anything else stays recovery-only,
 which reads and answers and never opens an owner run.
 
-The process decides once, in `ReadLease::acquire`, while it holds the three
+The process decides once, as its read run begins (`Run::begin` in
+`read_run.rs`, which `ReadLease::acquire` calls), while it holds the three
 exclusive handles (`ManagedHandoff\exclusion.lock`, `owner\writer.lock` and
 its generation's `attempts\custody.lock`) and before it records its own read
 run. `continuity::clean_end` (`owner_continuity.rs`) returns the proof that
 `Store::activate_first` needs, so nothing opens an owner run without the
 decision. The end before a process is clean when all of these hold:
 
-- Every earlier launch of this generation has its drain record
-  (`require_launch_budget`). A process writes its drain only after it retired
-  its read lease, and a lease that had activated retires by publishing
-  Retiring and Retired, so a drained launch let go of the laptop itself.
-- The owner history is empty or ends Retired.
+- The owner history is empty or ends Retired. A lease that had activated
+  retires by publishing Retiring and Retired, so a Retired run let go of the
+  laptop itself.
 - A whole run, four records, still fits the history's bound.
 - The thermal journal has no `.pending` stage, authenticates whole, ends in
   a settled row and holds no fan change that is still owned. An interrupted
   rollover does not authenticate here, as managed's retirement refuses it.
 
+A launch without its drain record (`require_launch_budget`) is not an unclean
+end by itself. A process that opened no owner run sent no firmware setter,
+because Active is published first, and one whose run is Retired had let go of
+the laptop, so the next process writes after either. An undrained launch
+counts only while its own run is still open. `clean_end` then reports
+`Unclean::UndrainedLaunch` in place of `Unclean::UnretiredOwner`, which
+refuses the same history. Losing the owner records of a run that wrote a
+journal row does not make its process look like one that opened none: the row
+names its owner, and a journal with a row of an unknown owner does not
+authenticate.
+
 A read that fails counts as an unclean end. The rule is the same for the
 first process of a generation and for every later one. The decision writes
 nothing, so a recovery-only process leaves the history exactly as it found it.
+Every status of a recovery-only process reports `writesBlocked` and adds to
+`message` that the controls are off, why, and what to do
+(`Unclean::message`). The diagnostics export carries both.
 
-The journal is part of the rule because Setup's exit classification
+The journal is part of the rule because its rows belong to the run that
+wrote them. Setup's exit classification
 (`WindowsNativeThermalHistory.Classify`) hands back an unsettled row or an
-owned fan change only when it belongs to the last owner. A run opened over
-another owner's unsettled row would break that if it then crashed. A retiring
-generation must meet the same journal conditions (`Rows` with
-`requireSettled`), so the first process of a new generation always finds
-them met. A Stop that leaves an unsettled row, an owned fan change or an
-interrupted rollover is therefore not a clean end: later processes of that
-generation stay recovery-only, as every restarted process did before.
+owned fan change only for the last owner, and only while that owner's run is
+not Retired. A run opened over another owner's unsettled row would put the
+row out of its reach. A Stop that leaves an unsettled row, an owned fan
+change or an interrupted rollover is therefore not a clean end, although it
+retires its run: later processes of that generation stay recovery-only. A
+later generation does not always start clean either. After Setup hands back
+a generation whose owner had exited, the history still ends in that owner's
+open run over its unsettled journal, and the first process of the next
+native generation finds that.
+
+Setup cannot yet resolve every unclean end: it refuses to upgrade, roll back
+or uninstall a generation that has an undrained launch other than its last
+unretired owner's, a Retired owner over an unsettled row or an owned fan
+change, or an owner history that ends Reserved or in a torn record.
 
 The Driver-mode record and the one-shot pending record are not part of the
 rule. They name no owner run, each pauses its own writer in every process,
@@ -177,10 +198,10 @@ markers only in the legacy root.
 
 | Bound | Value | At the bound |
 | --- | --- | --- |
-| Launches of one generation | 4096 | The process refuses to start before it records a launch. Admitted drains still publish. Setup replaces the generation. |
+| Launches of one generation | 4096 | The process refuses to start before it records a launch. Admitted drains still publish. Setup replaces the generation only when every launch has its drain or exit record. |
 | Owner records of the installation, over all generations | 4096, four for each writing run, so 1024 writing runs | The process that would open the next run stays recovery-only and publishes nothing. The history still loads and retires. |
 | Read-run files of one generation | Two for each launch | Bounded by the launches. |
-| Thermal journal | 1 MiB active tail and sealed 1 MiB segments | Unchanged. |
+| Thermal journal | 1 MiB active tail and sealed 1 MiB segments, with no bound on their number | Each journal row reads and authenticates every sealed segment again. Restarts now let the segments accumulate, and a request or the fan handback at Stop can then run out of its time. |
 
 A process that never writes adds no owner record. Nothing shortens the owner
 history: no reader accepts a checkpoint in place of its records, so an
@@ -198,9 +219,9 @@ manager runs one process of the Service.
   the other fails there and exits. The same holds for the owner writer.
 - A Stop that times out while its successor starts: the old process still
   holds the handles, so the successor cannot acquire. When the old process is
-  then ended, its launch has no drain or its run is not Retired, and every
-  later process is recovery-only.
-- A process ended between retiring and draining leaves an undrained launch.
+  then ended with its run still open, every later process is recovery-only.
+- A process ended between retiring and draining leaves an undrained launch
+  over a Retired run. The next process writes if the journal is settled.
 - A reused process ID: a run names the process ID with its creation time,
   and the launch record is create-new. The same pair again fails to record
   its launch, and the owner history refuses a second run of that pair.
@@ -240,11 +261,16 @@ change no format:
 
 `owner_continuity_tests.rs` runs successive processes through the real
 loader, activation, journal and retirement over real files, each start order
-of two processes, every unclean ending and the bound.
-`NativeThermalHistoryTests.cs` reads the shared histories and retires a
-restarted generation through retirement, the generation proof and managed
-resolution. `ReadLease::acquire` itself needs the installed origin and is
-covered only by the private-root tests, which CI does not run.
+of two processes, every unclean ending and the bound. The tests in
+`read_run.rs` begin read runs over real files with the decision: a first and
+a later process, an undrained launch, a foreign mapping and a create-new
+clash. `rust.yml` runs both in the `ownership::durable` and
+`mailbox_read::read_run` lanes. `NativeThermalHistoryTests.cs` reads the
+shared histories and retires a restarted generation through retirement, the
+generation proof and managed resolution. No test reaches
+`ReadLease::acquire`, `Origin::undrained_launches` or
+`Store::activate_first`: they need the installed origin and its protected
+roots. The private-root tests use an injected store and a custody double.
 
 ## The Tray and the installed Session Agent
 
