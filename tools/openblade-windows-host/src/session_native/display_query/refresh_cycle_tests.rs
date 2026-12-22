@@ -18,6 +18,9 @@ const VECTORS: &str = include_str!("../../../tests/data/refresh-cycle-vectors.js
 type Cycled = (Status, Option<()>);
 const CHANGED: Cycled = (Status::Succeeded, Some(()));
 
+/// Makes the panel's host refuse a submission.
+type Refuse = fn(&mut Host<Panel>);
+
 fn press(rig: &Rig, host: &mut Host<Panel>, canceled: &AtomicBool) -> Cycled {
     cycle(&rig.recovery, &Gate::default(), host, &rig.owner, canceled).unwrap()
 }
@@ -104,7 +107,7 @@ fn a_press_that_may_not_start_records_and_submits_nothing() {
 
 #[test]
 fn a_refused_submission_leaves_the_schedule_as_it_was() {
-    let refusals: [(fn(&mut Host<Panel>), Status, usize); 3] = [
+    let refusals: [(Refuse, Status, usize); 3] = [
         // The power context, session or Origin moved after the read.
         (|host| host.admit = false, Status::Blocked, 1),
         (|host| host.changed = true, Status::Blocked, 1),
