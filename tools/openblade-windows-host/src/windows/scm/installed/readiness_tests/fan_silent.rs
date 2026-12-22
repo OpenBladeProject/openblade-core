@@ -397,34 +397,67 @@ async fn an_ambiguous_silent_hand_back_is_not_replayed() {
 }
 
 /// A journal cut after any row, as a crash leaves it: every unsettled row
-/// fences the restarted Service, only a proven Automatic row ends the
-/// ownership a mode-proven entry took, and the restart writes nothing.
+/// fences the restarted Service, the ownership a mode-proven entry took lasts
+/// until a proven Automatic row, and the restart writes nothing. One journal
+/// ends with Stop's hand-back, the other with new targets and an explicit
+/// return.
 #[tokio::test]
 async fn a_restart_after_each_silent_row_fences_what_may_have_been_sent() {
+    for (changes, length) in [(&[][..], 16), (&[(1, 4200), (0, 3700)][..], 22)] {
+        let r = entered(FULL).await;
+        for (n, (mode, rpm)) in (415..).zip(changes) {
+            let out = r.request(fan_request(n, Some(*mode), *rpm)).await;
+            assert_eq!(out["result"]["status"], 1, "{mode}: {out}");
+        }
+        r.origin.stop();
+        r.stop().await;
+        let journal = r.files.read("thermal-mutation.journal").unwrap().unwrap();
+        let rows: Vec<&[u8]> = journal.split_inclusive(|b| *b == b'\n').collect();
+        assert_eq!(rows.len(), length);
+        let mut owned = false;
+        for count in 1..=rows.len() {
+            let files = MemoryFiles::default();
+            let mut bytes = r.files.bytes.lock().unwrap().clone();
+            bytes.insert("thermal-mutation.journal".into(), rows[..count].concat());
+            *files.bytes.lock().unwrap() = bytes;
+            let last: Value = serde_json::from_slice(rows[count - 1]).unwrap();
+            let progress = last["progress"].as_u64().unwrap();
+            let case = format!("row {count} of {length}, {progress}");
+            owned = progress == 30 || owned && progress != 50;
+            let restarted = Rig::restarted(files);
+            let pending = !matches!(progress, 30 | 50);
+            assert_eq!(restarted.storage.pending(), pending, "{case}");
+            assert_eq!(restarted.storage.outstanding_fan(), owned, "{case}");
+            if pending {
+                let out = restarted.request(fan_request(417, Some(0), 3700)).await;
+                assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+            }
+            assert_eq!(writes(&restarted), 0, "{case}");
+        }
+    }
+}
+
+/// A saved GPU clock effect has no native pair, so an explicit return leaves
+/// the fans under Silent and the reply says the saved preset was not applied.
+#[tokio::test]
+async fn a_return_beside_a_saved_gpu_clock_effect_keeps_silent() {
     let r = entered(FULL).await;
+    let mut desired = value(PERFORMANCE_PRESET, 1);
+    desired["gpuClockTuning"] =
+        json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
+    assert_eq!(r.set(231, desired).await["result"]["status"], 2);
+    let from = sent(&r);
+    let out = r.request(fan_request(418, None, 0)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    assert_eq!(setters(&r, from), state_pair(SILENT, 0));
+    assert!(
+        out["result"]["message"].as_str().unwrap().ends_with(
+            " The saved performance intent was not applied: GPU clock handling is incomplete."
+        ),
+        "{out}"
+    );
+    assert_eq!(*progress(&r, 418).last().unwrap(), 50);
+    assert!(!r.storage.outstanding_fan());
     r.origin.stop();
     r.stop().await;
-    let journal = r.files.read("thermal-mutation.journal").unwrap().unwrap();
-    let rows: Vec<&[u8]> = journal.split_inclusive(|b| *b == b'\n').collect();
-    assert_eq!(rows.len(), 16);
-    for count in 1..=rows.len() {
-        let files = MemoryFiles::default();
-        let mut bytes = r.files.bytes.lock().unwrap().clone();
-        bytes.insert("thermal-mutation.journal".into(), rows[..count].concat());
-        *files.bytes.lock().unwrap() = bytes;
-        let last: Value = serde_json::from_slice(rows[count - 1]).unwrap();
-        let progress = last["progress"].as_u64().unwrap();
-        let restarted = Rig::restarted(files);
-        assert_eq!(
-            restarted.storage.pending(),
-            !matches!(progress, 30 | 50),
-            "{progress}"
-        );
-        assert_eq!(
-            restarted.storage.outstanding_fan(),
-            (30..50).contains(&progress),
-            "{progress}"
-        );
-        assert_eq!(writes(&restarted), 0);
-    }
 }

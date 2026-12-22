@@ -530,6 +530,25 @@ mod tests {
             }
         }
     }
+    /// Automatic fans under Silent still take another saved preset, in its own
+    /// pair, and write nothing for Silent itself.
+    #[test]
+    fn automatic_fans_under_silent_write_only_another_saved_preset() {
+        use crate::thermal_mutation::Preset;
+        let auto = FanIntent::checked(0, 3700).unwrap();
+        for source in [0, 2, 3] {
+            for (preset, selector, setters) in [
+                (Preset::Silent, 5, 0),
+                (Preset::Performance, 2, 2),
+                (Preset::Balanced, 0, 2),
+            ] {
+                let plan =
+                    Plan::select_toward(O::SilentAutomatic, auto, source, Some(preset.into()))
+                        .unwrap();
+                assert_eq!((plan.selector, plan.setters()), (selector, setters));
+            }
+        }
+    }
     #[test]
     fn a_return_on_battery_takes_only_a_battery_preset() {
         use crate::thermal_mutation::Preset;
