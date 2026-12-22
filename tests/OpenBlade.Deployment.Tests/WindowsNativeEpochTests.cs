@@ -689,6 +689,22 @@ public sealed class WindowsNativeEpochTests
     }
 
     [Fact]
+    public void FanStopGuardianImageIsRefusedAsAPackagedRole()
+    {
+        string source = new('a', 40);
+        // What build.rs records for the guardian binary: its own role, and the host build's marker.
+        const string features = "driver-api-trust,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1";
+        byte[] guardian = Image("guardian", schema: 2, features: features, capabilities: "service-fan-stop-guardian-host-v1");
+        var unknown = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], "guardian", source));
+        Assert.Equal("Unknown native artifact role.", unknown.Message);
+        foreach (string slot in (string[])["service", "agent"])
+        {
+            var error = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], slot, source));
+            Assert.Equal("Native artifact build identity is unbound or differs from its authenticated role/build.", error.Message);
+        }
+    }
+
+    [Fact]
     public void FanStopServiceIsNotAdmittedByFeatureOrMarker()
     {
         string source = new('a', 40);

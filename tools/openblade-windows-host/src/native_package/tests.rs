@@ -2876,3 +2876,37 @@ fn the_fan_stop_guardian_is_never_admitted_by_feature_or_marker() {
         }
     }
 }
+
+/// The identity build.rs generates for the guardian binary, in the build that
+/// compiles the guardian.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+mod guardian_identity {
+    use super::*;
+
+    include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));
+
+    #[test]
+    fn the_guardian_identity_is_read_like_the_other_roles_and_admitted_as_none() {
+        let include = r#"include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));"#;
+        assert!(include_str!("../fan_stop_guardian_main.rs").contains(include));
+        let image = bound_image(&NATIVE_ARTIFACT_IDENTITY);
+        assert_eq!(compiled_record(&image).unwrap(), NATIVE_ARTIFACT_IDENTITY);
+        let f = lines(&NATIVE_ARTIFACT_IDENTITY, "OpenBlade.NativeArtifact.v2", 8).unwrap();
+        let id = match option_env!("OPENBLADE_NATIVE_BUILD_NONCE") {
+            Some(nonce) if !nonce.is_empty() => format!("{nonce}-guardian"),
+            _ => "unbound".into(),
+        };
+        assert_eq!((f[0], f[1]), (id.as_str(), "guardian"));
+        assert_eq!(f[7], "service-fan-stop-guardian-host-v1");
+        assert!(f[4].split(',').any(|feature| feature == f[7]));
+        assert!(startup_policy(&NATIVE_ARTIFACT_IDENTITY).is_err());
+        for role in ["service", "agent", "guardian"] {
+            assert!(capabilities(2, role, f[4], f[7]).is_err(), "{role}");
+        }
+        // The role itself is unknown, whatever the record claims: the same
+        // empty composition is a valid Agent.
+        let agent = "native-agent-entry-compile-check";
+        assert!(capabilities(2, "agent", agent, "none").is_ok());
+        assert!(capabilities(2, "guardian", agent, "none").is_err());
+    }
+}

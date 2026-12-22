@@ -4674,7 +4674,12 @@ terminal rule are the engine's.
     148-150, `Program.cs` 332-359).
 - The binary requires `service-fan-stop-guardian-host-v1`. That feature
   still does not imply `installed-service-candidate` and cannot build with
-  a Service or Agent feature.
+  a Service or Agent feature. The image carries the
+  same `.obid` build identity section as those two, with role `guardian`
+  and the capability `service-fan-stop-guardian-host-v1`. Both package
+  readers read the format and refuse the image: they know no guardian role,
+  and they refuse the guardian features by name. A packaging stage has to
+  admit both before a package can carry it.
 
 The composition tests run the owner role over the host's own constructor
 with fakes below its seams: a channel and a temperature source that touch
