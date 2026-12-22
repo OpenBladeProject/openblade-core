@@ -1360,7 +1360,10 @@ jobs:
               ($fanCurve + 'capability_tests'),
               ($fanCurve + 'fan_v2'),
               ($fanCurve + 'fan_battery'),
-              ($fanCurve + 'fan_silent'),
+              # Every fan request, drift and settle test, those under Silent included.
+              ($fanCurve + 'mutation::fan_'),
+              ($fanCurve + 'a_fan_request'),
+              ($fanCurve + 'thermal_drift'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
               ($fanCurveWide + 'live_readings::tests'),
