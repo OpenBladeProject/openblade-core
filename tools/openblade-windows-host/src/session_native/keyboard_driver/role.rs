@@ -9,10 +9,8 @@
 //! - A launch waits for the Windows-hook SnapTap to transfer A/D
 //!   (`hook.can_transfer_ownership`) and for the function row's Windows
 //!   hook to retire every run that may own the row (`WINDOWS_ROW_HOOKS`).
-//!   The worker of this image builds no function-row context yet
-//!   (`system::ROW_CONTEXT`), so a function-row launch still publishes
-//!   `WaitingForRelease`; the rest of driver slice 7 in
-//!   `docs/windows-native-agent-snap-tap.md` lifts that.
+//!   In a build without the function row, whose worker builds no context for
+//!   it (`coordinator::ROW_CONTEXT`), such a launch always waits.
 //! - Every ownership change of the helper is announced through the owner's
 //!   flags, which the function row reads to refresh its guard.
 //! - At the Agent's stop the helper gets `RETIRE_WAIT` to end, not the full
@@ -45,7 +43,6 @@ use super::{
     coordinator::{Coordinator, Helpers, Running, STOP_TIMEOUT, Surroundings, transfer_gate},
     preference::{self, Selection},
     process::{self, Event, stop_name},
-    system::ROW_CONTEXT,
 };
 use crate::session_native::{
     driver_journal::Features,
@@ -269,7 +266,7 @@ impl Surroundings for WindowsSurroundings {
     }
 
     fn can_start(&mut self, features: Features) -> bool {
-        transfer_gate(features, &self.hook, &WINDOWS_ROW_HOOKS, ROW_CONTEXT)
+        transfer_gate(features, &self.hook, &WINDOWS_ROW_HOOKS)
     }
 
     fn ownership_changed(&mut self, cleanup_confirmed: bool) {

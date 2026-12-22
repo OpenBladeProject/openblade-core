@@ -1335,6 +1335,7 @@ fn layers_heard() -> Vec<Event<u8>> {
         named_key(),
         Event::Hid(Hid {
             device: WANTED,
+            handle: KEYBOARD as u64,
             report: Report::new(&[0x04, 0x0A, 0xD3]),
         }),
         Event::Reset(Reset::PacketFailed),

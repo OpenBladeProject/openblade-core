@@ -278,9 +278,10 @@ on the exact SnapTap profiles, with the managed ownership marker, status file,
 mutexes and latch rules. The `agent-snap-tap-driver-v1` build (marker
 `session-snap-tap-driver-v1`) adds the Razer-driver backend: the Agent's
 driver coordinator and the helper and worker modes of the Agent image, with
-the managed job, signals, mutexes and journals; the function row's driver
-selection is not ported yet. Both package readers refuse both features and
-their markers. See
+the managed job, signals, mutexes and journals. Built with
+`agent-function-row-v1` too, it serves the function row's driver selection on
+RZ09-0581, RZ09-0528 and RZ09-0484. Both package readers refuse both features
+and their markers. See
 [Native Agent SnapTap](../docs/windows-native-agent-snap-tap.md).
 
 The `agent-thx-audio-v1` build (marker `session-thx-audio-v1`) serves THX

@@ -113,6 +113,7 @@ impl Rig {
     fn report(&self, device: Device, bytes: &[u8]) {
         self.event(Event::Hid(Hid {
             device,
+            handle: 1,
             report: Report::new(bytes),
         }));
     }
@@ -245,6 +246,7 @@ fn each_condition_alone_lets_the_key_through() {
     rig.bind(BIND_M1);
     rig.observe_fn(&Event::Hid(Hid {
         device: Device::Rz09_0581,
+        handle: 1,
         report: Report::new(&FN_DOWN),
     }));
     assert_eq!(rig.fn_state(), Some(true));
@@ -947,6 +949,7 @@ async fn the_hook_runs_while_page_up_or_down_is_overridden_and_only_then() {
         let fn_down = || {
             Event::Hid(Hid {
                 device: Device::Rz09_0581,
+                handle: 1,
                 report: Report::new(&FN_DOWN),
             })
         };

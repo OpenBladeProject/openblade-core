@@ -15,10 +15,11 @@ The Razer-driver backend builds with `agent-snap-tap-driver-v1`, which
 implies the Windows-hook feature and records the marker
 `session-snap-tap-driver-v1`; both package readers refuse it by name too.
 It adds the Agent's driver coordinator and the helper and worker modes of
-the Agent image. The function row hands its keys to that coordinator, but
-the worker builds no function-row context over Windows parts yet
-(`system::ROW_CONTEXT`), so a driver function-row selection still waits as
-`WaitingForRelease` and a native Agent runs only SnapTap on the driver.
+the Agent image. Built with `agent-function-row-v1` too, its worker also
+serves the function row (`coordinator::ROW_CONTEXT`): a driver selection of
+the row starts the helper once the Windows hook has let the row go. A build
+without the function row has no Service relay for it, so there that selection
+waits as `WaitingForRelease`.
 
 The Windows-hook role touches no hardware, sends no Service request and
 installs no driver. It owns only its own A/D low-level hook. The driver
@@ -224,10 +225,11 @@ The driver supervisor (`keyboard_driver::supervisor`) differs in:
 
 The Agent's driver coordinator and the helper and worker modes differ in:
 
-- A function-row launch waits as `WaitingForRelease` while this image's
-  worker builds no function-row context (`system::ROW_CONTEXT`), so no
-  helper with the function row starts and its exit never holds the row in
-  recovery.
+- In a build without the function row, whose worker builds no context for
+  it (`coordinator::ROW_CONTEXT`), a function-row launch waits as
+  `WaitingForRelease`, so no helper starts whose exit could hold the row
+  in recovery. SnapTap selected on the driver beside it waits too, as one
+  helper serves both.
 - A launch records its keys in its `InputOwner` flags before it asks the
   gate, and withdraws them when refused; managed asks `canStartChild` first.
   The function row's Windows hook registers each run in `RowHooks` before
@@ -316,9 +318,14 @@ devices or creates the mutation gate.
 `FunctionRowDriverContext`, its action guard and stop outcome, the driver
 Fn reads of `WindowsReactiveKeyboardSource` and
 `WindowsFunctionRowOwnershipTracker`, holds the context's readiness,
-failure, Fn-read, stop and description rows and the tracker's registrations.
-The Agent replays them (`context` and `input_owner` filters) and runs the
-worker over the real context with simulated parts.
+failure, Fn-read, stop and description rows and the tracker's registrations,
+and every sequence of up to four reports, resets, invalidations and stroke
+reads over the RZ09-0484's `SynapseFnLayerInputState`. The Agent replays
+them (`context`, `input_owner` and `row::tests::blade18` filters) and runs
+the worker over the real context with simulated parts. The driver rows of
+`fn-input-reset-vectors.json` record what the managed
+`ServiceReactiveLightingLoop` gives that row for a RZ09-0484 (its admission,
+primary mode and Fn resets), which the Agent's relayed status replays.
 `snap-tap-driver-coordinator-vectors.txt` also records the coordinator's
 `OwnershipChanged` events and the function row's union changes.
 
@@ -451,9 +458,27 @@ Remaining:
      `NotApplied`); the worker's request names the exact device and one of
      keyboard brightness down/up, display usage released/held down/up, or
      a panel step down/up, flagged when it starts a press. Wire version 2
-     added the panel step, its answer and the status's panel-step flag. A
-     reply of the other kind for its request ends the connection as
+     added the panel step, its answer and the status's panel-step flag;
+     version 3 the Fn resets and the status's RZ09-0484 row admission
+     (below). A reply of the other kind for its request ends the connection as
      malformed, and the request is `Uncertain`.
+   - RZ09-0484: the status names this model although the Windows hook
+     never serves it. Its row admission is the default Fn layer's own
+     (`fn_input_reset::Resets::admitted`, managed
+     `IsBlade18FnInputAdmitted`) with `FunctionKeyPrimary` among the
+     Service's host-managed laptop controls. The Service reports no
+     primary mode for this model, so the Agent takes the active power
+     source's profile's, as managed does, and function keys without one.
+     Its display brightness HID usage is never offered: managed's transport
+     admits only the RZ09-0581's and RZ09-0528's driver stacks. So F8 and F9
+     take the panel step there.
+   - Fn resets: every status frame carries how often the Agent has reset
+     its Fn input (managed `ResetFunctionPInput`: a status whose model,
+     control access, power source or admission changed, a reconnect and a
+     failed status stream), counted under the same lock as the status. A
+     reset is pushed at once rather than with the next period, with or
+     without a status left. The worker compares counts, so a missed frame
+     cannot hide a reset.
    - Admission: a request for another device or an operation the Agent's
      current status does not offer is `Denied` unsent, with two
      exceptions. The release the Agent owes is admitted without the usage
@@ -529,7 +554,9 @@ Remaining:
      The Agent pushes no status while it serves a request, so a step longer
      than the one-second lease lapses the worker's lease: until the next
      status, new presses of the function row pass through as plain keys,
-     and a held key's release still goes out.
+     and a held key's release still goes out. A Fn reset during a request
+     likewise follows its reply, so an earlier Fn press can still count
+     until then, for at most what is left of that lease.
    - Retirement: the coordinator drops a helper's relay with the helper.
      At the Agent's stop it first waits up to four seconds for the helper
      (`RETIRE_WAIT`), and dropping the relay can then add up to 3.25 s. The
@@ -591,7 +618,11 @@ Remaining:
      On the RZ09-0581 and RZ09-0528 Fn is the shared report-4 observation
      (`function_key`, decoded by `special_keys::fn_report`) from one
      subscription of the process's Raw Input sink that names only that
-     device's internal keyboard; it starts released. A second subscription
+     device's internal keyboard; it starts released. A moved count of the
+     Agent's Fn resets assumes it released again as the status arrives, on
+     the relay's thread and before that status is readable, and the next
+     report 4 wins (managed `ResetFunctionKeyKnowledge`), so a missed
+     release cannot stick. A second subscription
      of the same sink feeds the delivery check every real keyboard's
      packets with the sink's caught-up mark after them
      (`reactive_input::watch_keyboards_caught_up`, managed
@@ -600,6 +631,23 @@ Remaining:
      registration. Either subscription ending or failing to open ends the
      Fn source. The observer's stop leaves the sink on its own thread
      within the step's bound.
+   - The RZ09-0484's Fn (`row::blade18`, managed
+     `SynapseFnLayerInputState` as the driver reads it): the domain
+     `FnSource` over a subscription of the same sink that names every
+     profiled laptop keyboard. It starts unknown. The sink's thread owns
+     it: each packet first applies the Agent's pending resets and the
+     last pushed row admission, then binds the first report-4 collection
+     of exactly this model at its exact length; a second one is ambiguous
+     until the next reset, and another profiled keyboard's report, a wrong
+     length on the bound collection, a failed packet, a device change and a
+     session change forget Fn. It publishes one atomic word with a serial,
+     so a stroke takes no lock and allocates nothing: it reads the word,
+     then checks the leased admission, that this session is the console's
+     and that the bound collection's device name is still this model's
+     keyboard (one `GetRawInputDeviceInfoW` query into a stack buffer),
+     and answers only if neither the word nor the reset count moved
+     meanwhile. A refused check forgets that Fn, never a newer one. An
+     unknown Fn, a pending reset and a lapsed lease pass keys through.
 
    Deviations from managed in the worker's function row:
 
@@ -622,22 +670,31 @@ Remaining:
      (`RelayUncertain`, `RelayDenied`, `RelayNotSent`, `RelayRefused`,
      `NotApplied`, `InputRefused`, `InputPartial`) under managed's
      `InvalidOperationException`, not a .NET exception type.
-   - Fn is reset only by the sink's own resets (a failed packet, a device
-     change, a session change); the relay's status does not reset it.
+   - On the RZ09-0484, a lapsed lease hides Fn without forgetting it, as
+     managed has no lease and every report meanwhile is still observed; a
+     packet's admission is the last pushed status's, lapsed or not; a
+     packet of a keyboard outside the profile catalog does not apply a
+     pending reset, though every stroke read honors it; a session change
+     resets the source, where managed's stroke read alone refuses it; and
+     the local session is the active console one, without managed's
+     remote-protocol query.
+   - The primary mode's profile fallback serves the RZ09-0484 only. For the
+     other two models an absent mode stays unknown and passes keys through.
    - A keyboard packet whose device name cannot be read is not fed to the
      delivery check; managed counts any packet with a device handle.
 
    Remaining, in order, before the product switch:
 
-   - The RZ09-0484's driver row: its admission needs `FunctionKeyPrimary`
-     among the Service's host-managed controls, which the relay's status
-     does not carry, and its Fn needs `default_fn_layer::fn_source` with
-     its collection and local-session admission. Until both are ported its
-     context reads no Fn and is never ready.
    - Settling the row after an unclean hook run stays a known limit: a run
      that owned the row and retired uncleanly counts in `RowHooks` for the
      Agent's lifetime, as in managed's tracker, so a later driver
      selection of the row waits until the Agent restarts. No reviewed
      evidence shows that run's outstanding release was resolved.
-   - Then `ROW_CONTEXT` turns true, and the function row is admitted in
-     both package readers with the rest of `agent-snap-tap-driver-v1`.
+   - Both package readers still refuse `agent-snap-tap-driver-v1`. The
+     function row is admitted there with the rest of it.
+   - Live Windows validation. These parts run only in a build with both
+     features and have so far run only through their seams: the context's
+     Raw Input subscriptions and the device-name query of a stroke read
+     (`row::windows`), its injected keys, the Agent's launch of a helper
+     with the row and that helper's relay over a real second process, and
+     the subscribed F1-F12 strokes of the installed driver.

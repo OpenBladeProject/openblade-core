@@ -8,9 +8,10 @@ namespace OpenBlade.SessionAgent.Tests;
 // The native Session Agent releases its shared Fn observation where the real
 // managed loop runs ResetFunctionPInput. Each row delivers native Service
 // status frames, reconnects and a failed status stream to the loop and
-// records, per step, whether the loop reset its source's Fn input. The Rust
-// openblade-domain fn_input_reset tests and the Agent's roles replay the same
-// file.
+// records, per step, whether the loop reset its source's Fn input. The driver
+// rows also record what the loop gives the driver's function row on a
+// RZ09-0484. The Rust openblade-domain fn_input_reset tests and the Agent's
+// roles replay the same file.
 public sealed partial class ServiceReactiveLightingLoopTests
 {
     private const string NativeFnInputResets = "fn-input-reset-vectors.json";
@@ -22,7 +23,9 @@ public sealed partial class ServiceReactiveLightingLoopTests
         + "special-key-native-subscription-frames.json frame (a native Service RZ09-0581 status), writable, "
         + "plugged in, with Driver mode active. A step is reconnect (the status watcher reconnects), fail "
         + "(the status stream fails, only as a row's last step) or a patch whose frame is base with that patch, delivered to the real ServiceReactiveLightingLoop. "
-        + "expect holds, per step, whether the loop called its source's ResetFunctionPInput.";
+        + "expect holds, per step, whether the loop called its source's ResetFunctionPInput. "
+        + "driverRows are rows whose frames are base with driverBase and then the step's patch: expect holds, per step, "
+        + "that reset, IsBlade18DriverFunctionRowAdmitted and ReadFunctionKeyPrimaryMode (null when unknown).";
 
     private const string RecordedFnInputBase =
         "{'writesBlocked':false,'activePowerSource':0,'keyboardDriverModeActive':true,'externalPowerPresent':false,"
@@ -72,6 +75,52 @@ public sealed partial class ServiceReactiveLightingLoopTests
                 "{'firmware':{'modelNumber':'RZ09-0484'}}"]),
     ];
 
+    private const string RecordedDriverRowBase =
+        "{'firmware':{'modelNumber':'RZ09-0484'},'capabilities':{'hostManagedLaptopControls':[1,2],'oneShotLaptopControls':[]}}";
+
+    private static readonly (string Name, string[] Steps)[] NativeDriverRowRows =
+    [
+        ("the status names the mode",
+            ["{}", "{'functionKeyPrimary':0}", "{'functionKeyPrimary':1}", "{}",
+                "{'functionKeyPrimary':0," + RecordedPluggedIn + "}"]),
+        ("the power source's profile names it",
+            ["{" + RecordedPluggedIn + "}", "{'activePowerSource':1," + RecordedPluggedIn + "}",
+                "{'activePowerSource':1,'profiles':{'battery':{'laptopBehavior':" + Behavior(mode: "1") + "}}}",
+                "{'activePowerSource':2,'profiles':{'usbC':{'laptopBehavior':" + Behavior(mode: "1") + "}}}",
+                "{'activePowerSource':2," + RecordedPluggedIn + "}"]),
+        ("the effective behavior overrides the profile",
+            ["{'effectiveLaptopBehavior':" + Behavior(mode: "1") + "}",
+                "{'effectiveLaptopBehavior':" + Behavior(mode: "0") + "," + RecordedPluggedIn + "}",
+                "{'effectiveLaptopBehavior':" + Behavior(gaming: "false") + "," + RecordedPluggedIn + "}",
+                "{'effectiveLaptopBehavior':" + Behavior(startup: "true") + "," + RecordedPluggedIn + "}",
+                "{'effectiveLaptopBehavior':" + Behavior(policy: "{'blockWindowsKey':false,'blockAltTab':false}")
+                    + "," + RecordedPluggedIn + "}",
+                "{'effectiveLaptopBehavior':" + Behavior() + "," + RecordedPluggedIn + "}"]),
+        ("the power source is not classified",
+            ["{'activePowerSource':3,'externalPowerPresent':true," + RecordedPluggedIn + "}",
+                "{'activePowerSource':3," + RecordedPluggedIn + "}",
+                "{'observationReason':3," + RecordedPluggedIn + "}",
+                "{'observationReason':3,'externalPowerPresent':true," + RecordedPluggedIn + "}",
+                "{" + RecordedPluggedIn + "}"]),
+        ("the control is not the host's",
+            ["{'capabilities':{'hostManagedLaptopControls':[2]}}", "{}",
+                "{'capabilities':{'hostManagedLaptopControls':[]}}",
+                "{'capabilities':{'hostManagedLaptopControls':[1]}}"]),
+        ("admission leaves and returns",
+            ["{}", "{'controlAccess':1}", "{}", "{'writesBlocked':true}", "{}", "{'deviceVerified':false}", "{}",
+                "{'keyboardDriverModeActive':false}", "{'keyboardDriverModeActive':null}"]),
+        ("reconnect", ["{}", "reconnect", "{}", "{}"]),
+        ("status stream fails", ["{}", "fail"]),
+    ];
+
+    private static string RecordedPluggedIn =>
+        "'profiles':{'pluggedIn':{'laptopBehavior':" + Behavior(mode: "1") + "}}";
+
+    private static string Behavior(
+        string startup = "null", string mode = "null", string gaming = "null", string policy = "null") =>
+        "{'startupAnimationEnabled':" + startup + ",'functionKeyPrimary':" + mode + ",'gamingModeEnabled':" + gaming
+        + ",'gamingModeKeyPolicy':" + policy + "}";
+
     [Fact]
     public async Task NativeFnInputResetVectors_MatchTheManagedLoop()
     {
@@ -88,13 +137,16 @@ public sealed partial class ServiceReactiveLightingLoopTests
         Assert.True(JsonNode.DeepEquals(FnInputResetInputsOnly(root), FnInputResetInputsOnly(expected)));
 
         string baseFrame = (string)root["base"]!;
+        string driverFrame = PatchedStatusFrame(baseFrame, (string)root["driverBase"]!);
         var failures = new List<string>();
-        foreach (JsonNode? entry in root["rows"]!.AsArray())
+        foreach (JsonNode? entry in root["rows"]!.AsArray().Concat(root["driverRows"]!.AsArray()))
         {
             JsonObject row = entry!.AsObject();
+            bool driver = ReferenceEquals(row.Parent, root["driverRows"]);
             JsonArray observed = await RecordFnInputResetsAsync(
-                baseFrame,
-                row["steps"]!.AsArray().Select(step => (string)step!).ToArray());
+                driver ? driverFrame : baseFrame,
+                row["steps"]!.AsArray().Select(step => (string)step!).ToArray(),
+                driver ? ObserveDriverRow : ObserveReset);
             if (!string.IsNullOrEmpty(output))
             {
                 row["expect"] = observed;
@@ -114,6 +166,10 @@ public sealed partial class ServiceReactiveLightingLoopTests
                 .Append(root["base"]!.ToJsonString())
                 .Append(",\n\"rows\":[\n")
                 .AppendJoin(",\n", root["rows"]!.AsArray().Select(row => row!.ToJsonString()))
+                .Append("\n],\n\"driverBase\":")
+                .Append(root["driverBase"]!.ToJsonString())
+                .Append(",\n\"driverRows\":[\n")
+                .AppendJoin(",\n", root["driverRows"]!.AsArray().Select(row => row!.ToJsonString()))
                 .Append("\n]\n}\n");
             File.WriteAllText(path, text.ToString(), new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         }
@@ -121,7 +177,26 @@ public sealed partial class ServiceReactiveLightingLoopTests
         Assert.Empty(failures);
     }
 
-    private static async Task<JsonArray> RecordFnInputResetsAsync(string baseFrame, string[] steps)
+    private static string PatchedStatusFrame(string baseFrame, string patch)
+    {
+        JsonObject frame = JsonNode.Parse(baseFrame)!.AsObject();
+        Merge(frame["status"]!.AsObject(), JsonNode.Parse(patch.Replace('\'', '"'))!.AsObject());
+        return frame.ToJsonString();
+    }
+
+    private static JsonNode ObserveReset(RecordingSource source, bool reset) => reset;
+
+    private static JsonNode ObserveDriverRow(RecordingSource source, bool reset) => new JsonObject
+    {
+        ["reset"] = reset,
+        ["admitted"] = source.IsBlade18DriverFunctionRowAdmitted(),
+        ["primary"] = (int?)source.ReadFunctionKeyPrimaryMode(),
+    };
+
+    private static async Task<JsonArray> RecordFnInputResetsAsync(
+        string baseFrame,
+        string[] steps,
+        Func<RecordingSource, bool, JsonNode> observe)
     {
         var client = new WatchClient();
         var factory = new RecordingSourceFactory();
@@ -145,7 +220,7 @@ public sealed partial class ServiceReactiveLightingLoopTests
                 Assert.Equal(steps.Length - 1, index);
                 client.FailWatch(new IOException("The status stream failed."));
                 await WaitUntilAsync(() => !failures.IsEmpty);
-                resets.Add(Volatile.Read(ref source.FunctionPResetCount) != before);
+                resets.Add(observe(source, Volatile.Read(ref source.FunctionPResetCount) != before));
                 break;
             }
 
@@ -155,15 +230,13 @@ public sealed partial class ServiceReactiveLightingLoopTests
             }
             else
             {
-                JsonObject frame = JsonNode.Parse(baseFrame)!.AsObject();
-                Merge(frame["status"]!.AsObject(), JsonNode.Parse(steps[index].Replace('\'', '"'))!.AsObject());
-                client.Publish(await DecodeNativeStatusAsync(frame.ToJsonString()));
+                client.Publish(await DecodeNativeStatusAsync(PatchedStatusFrame(baseFrame, steps[index])));
             }
 
             // The loop has applied the update once it asks for the next one.
             int delivered = index + 1;
             await WaitUntilAsync(() => client.DeliveryCount == delivered);
-            resets.Add(Volatile.Read(ref source.FunctionPResetCount) != before);
+            resets.Add(observe(source, Volatile.Read(ref source.FunctionPResetCount) != before));
         }
 
         // One source served every step.
@@ -176,31 +249,31 @@ public sealed partial class ServiceReactiveLightingLoopTests
     private static JsonObject NativeFnInputResetInputs()
     {
         string subscription = File.ReadAllText(Path.Combine(AppContext.BaseDirectory, NativeSpecialKeyFrames));
-        JsonObject frame = JsonNode.Parse((string)JsonNode.Parse(subscription)!["frames"]![0]!["frame"]!)!.AsObject();
-        Merge(frame["status"]!.AsObject(), JsonNode.Parse(RecordedFnInputBase.Replace('\'', '"'))!.AsObject());
-        var rows = new JsonArray();
-        foreach ((string name, string[] steps) in NativeFnInputResetRows)
-        {
-            rows.Add(new JsonObject
-            {
-                ["name"] = name,
-                ["steps"] = new JsonArray(steps.Select(step => (JsonNode)step).ToArray()),
-            });
-        }
-
+        string frame = PatchedStatusFrame(
+            (string)JsonNode.Parse(subscription)!["frames"]![0]!["frame"]!,
+            RecordedFnInputBase);
         return new JsonObject
         {
             ["comment"] = NativeFnInputResetComment,
-            ["base"] = frame.ToJsonString(),
-            ["rows"] = rows,
+            ["base"] = frame,
+            ["rows"] = RowInputs(NativeFnInputResetRows),
+            ["driverBase"] = RecordedDriverRowBase,
+            ["driverRows"] = RowInputs(NativeDriverRowRows),
         };
+
+        static JsonArray RowInputs((string Name, string[] Steps)[] rows) =>
+            new(rows.Select(static row => (JsonNode)new JsonObject
+            {
+                ["name"] = row.Name,
+                ["steps"] = new JsonArray(row.Steps.Select(static step => (JsonNode)step).ToArray()),
+            }).ToArray());
     }
 
     private static JsonObject FnInputResetInputsOnly(JsonObject root)
     {
         var inputs = (JsonObject)root.DeepClone();
         inputs.Remove("comment");
-        foreach (JsonNode? row in inputs["rows"]!.AsArray())
+        foreach (JsonNode? row in inputs["rows"]!.AsArray().Concat(inputs["driverRows"]!.AsArray()))
         {
             row!.AsObject().Remove("expect");
         }
