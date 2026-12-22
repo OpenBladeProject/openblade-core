@@ -182,16 +182,51 @@ a Fan Stop guardian process that runs from the install folder, a transaction
 sibling of it, or anywhere under %ProgramData%\OpenBlade.NativeEpochs, where an
 epoch keeps its images. It only observes; the guardian's owner ends it.
 
+### An ordinary Setup over a native version
+
+Only a Setup built with native support opens the store, so only that Setup can
+stop a native Service and retire its epoch. Any other Setup asks one question
+before its first change: when the store exists, does the installed Service run an
+image inside it? RunsFromStore gives the answer from the path alone. Setup puts
+native images nowhere else, and the Tray applies the same rule.
+
+| Installed Service | Ordinary Setup |
+| --- | --- |
+| None, or no store on the computer | As before. The service configuration is not read. |
+| Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
+| Inside the store, running or stopped | Install and uninstall stop and say that this installer cannot replace or remove the installed version. |
+| Its configuration cannot be read, and a store exists | Setup stops with the read error, before any change. |
+
+Uninstall refuses too. Removing the Service and the program files succeeds, but
+the epoch stays Committed and every managed Service is then refused, so the
+reported success would leave no version that can be installed except a native
+one. The native install registered its own Setup in Windows Installed apps, and
+that one retires the epoch.
+
+The refusal comes after the check that ignores a superseded bundle's uninstall.
+Burn runs that uninstall after a native bundle replaced a managed one, and it
+must still succeed.
+
+Setups that were released before this check do not have it. Their install points
+the Service at the managed version and fails; their uninstall removes the
+Service. A native Setup recovers from both.
+
 ### Lifecycle rehearsal
 
 `NativeLifecycleRehearsalTests` in OpenBlade.Setup.Tests runs a package's whole
 life through the real Setup: install over managed, repair, upgrade, failure at
-each step, handback and uninstall. The folders are temporary, and
-`RehearsedComputer` scripts the service control manager, processes, sign-in tasks
-and registry. After each step it asks both Services whether they may take
-control and requires the expected answer. A skipped test there is a known gap
-and names the code that causes it. The tests need
-`-p:OpenBladeNativePackageTests=true`.
+each step, handback, uninstall, and an ordinary or released Setup run over it.
+The folders are temporary, and `RehearsedComputer` scripts the service control
+manager, processes, sign-in tasks and registry. The test platform throws when a
+test reaches a part of Windows that it did not script, so no test asks about the
+computer it runs on. After each step the rehearsal asks both Services whether
+they may take control and requires the expected answer. A skipped test there is
+a known gap and names the code that causes it.
+
+The tests need `-p:OpenBladeNativePackageTests=true`, which the solution build
+does not set. `build/Test-NativeSetupLifecycle.ps1` builds and runs them. CI
+runs it after the solution tests, and after the Setup tests when a change
+selects those.
 
 `shared-user-data-vectors.json` covers the files that both backends write for a
 user: profiles, preferences, manual overrides and the thermal convergence
