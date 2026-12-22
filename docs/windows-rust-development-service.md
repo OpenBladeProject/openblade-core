@@ -1383,35 +1383,49 @@ record. It has one slot for each getter native sends on RZ09-0581 that managed
 `03/83`, `07/8C`, `07/8F`, `07/92`, both selectors of `0D/82`, `0D/87` and
 `0D/88`, and `0F/98`. The `00/86` layout query and every setter are refused, as
 managed refuses them, and native sends no serial number query. A composition
-records only the getters its features send. Each slot
-keeps the counts, the latest observation, the first and last failure and the
-last failure with a reply, with managed's outcomes, phases and faults. The
-rejections of a valid reply are managed's too: an unrecognized adapter power,
-`0D/82` channels that disagree, High CPU with High GPU levels and a logo state
-and effect that name no mode. Managed's model rejection of a classified adapter
-power has no case, because RZ09-0581 admits every one. As in managed the reply payload, at most four bytes here, is kept only once the
-envelope, correlation, status and length passed, and the entry bypasses
-substring redaction. `NativeFirmwareQueryVectorTests` records the entry's text
-from managed's session, recorder and exporter for a failure at each phase, and
-the Rust tests replay the same exchanges and compare it byte for byte.
+records only the getters its features send, and another model needs its own
+catalog and rejection rules. Each slot keeps the counts, the latest observation,
+the first and last failure and the last failure with a reply, with managed's
+outcomes, phases and faults.
+
+The rejections of a valid reply are managed's too: an unrecognized adapter
+power, `0D/82` channels that disagree, High CPU with High GPU levels and a logo
+state and effect that name no mode. Managed's model rejection of a classified
+adapter power has no case, because RZ09-0581 admits every one. As in managed the
+reply payload, at most four bytes here, is kept only once the envelope,
+correlation, status and length passed, and the entry bypasses substring
+redaction.
+
+`NativeFirmwareQueryVectorTests` records the entry's text from managed's
+session, recorder and exporter for failures before the SET and at the SET
+completion, GET completion and protocol validation phases, and the Rust tests
+replay the same exchanges and compare it byte for byte. Managed writes the
+`SetSubmit` and `GetSubmit` phases only for an exception with its `HRESULT`,
+which native has no equal of, so native tests alone cover those two.
 
 Deviations from managed:
 
+- A getter refused before its SET has no observation: the job was canceled or
+  expired, the admission or device identity check failed, or too few transaction
+  IDs were free. Managed records each as a failure, because its callers hand the
+  command to the session, which then refuses it. Native's Reader refuses before
+  the getter's frame exists, in the checkpoint every step shares and in the ID
+  pool, which do not know which getter would follow. The entry then keeps its
+  last observation, which may be a success, so read its `timestamp` too.
 - Native checks its admission again between a getter's SET and its GET, which
   managed does not. A refusal there is recorded as `Canceled` at
   `SetCompletion`, or as `Timeout` once the deadline has passed.
 - A canceled or expired operation is recorded when the exchange is given up,
   before the driver confirms the cancellation. It has no Win32 error or byte
-  count, as managed records one the driver has not completed. Managed records
-  the driver's own code, usually 995, when that arrives first.
+  count. Managed waits for the driver after an accepted cancellation, so it
+  normally records 995 and 0 bytes, and has neither value only when Windows
+  refuses the cancellation.
 - A failed completion's byte count is 0: native's completion path reports the
   Win32 error alone. An error without a Win32 code has neither value, where
   managed prints a negative `HRESULT`.
 - Native reads `0D/82` channel 2 and the `03/82` logo effect after a first
   reply whose value is not recognized, so the second getter also has an
   observation. Managed stops at the first.
-- The Fan Stop guardian is another process. The `07/8C` queries it sends under
-  its lease are not in the Service's record.
 
 `hid-descriptors.json` is the managed report (`HidDescriptorDiagnostics`) and
 is built on the same blocking thread, after the host metadata. Only a catalog

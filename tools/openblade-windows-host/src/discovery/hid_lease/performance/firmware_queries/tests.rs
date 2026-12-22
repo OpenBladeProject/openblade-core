@@ -102,6 +102,13 @@ impl Port for Driver<'_> {
             Transfer::ReceiveReply => {
                 self.received += 1;
                 match self.fault {
+                    Some("GetPortRefused") => return Err(blocked("firmware HID lease retired")),
+                    Some("GetPortLimited") => return Err(io::ErrorKind::Interrupted.into()),
+                    Some("GetPortExpired") => {
+                        expire();
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    Some("GetAborted") => return Err(io::Error::from_raw_os_error(995)),
                     Some("GetRefused") => return Err(io::Error::from_raw_os_error(31)),
                     Some("GetFailed" | "GetFailedCanceled") => {
                         Some(Err(io::Error::from_raw_os_error(1167)))
@@ -114,8 +121,13 @@ impl Port for Driver<'_> {
                 self.sent.push(frame);
                 match self.fault {
                     Some("SetRefused") => return Err(io::Error::from_raw_os_error(31)),
-                    Some("PortLimited") => return Err(io::ErrorKind::Interrupted.into()),
-                    Some("PortRefused") => return Err(blocked("firmware HID lease retired")),
+                    Some("SetPortRefused") => return Err(blocked("firmware HID lease retired")),
+                    Some("SetPortLimited") => return Err(io::ErrorKind::Interrupted.into()),
+                    Some("SetPortExpired") => {
+                        expire();
+                        return Err(io::ErrorKind::TimedOut.into());
+                    }
+                    Some("SetTimedOut") => return Err(io::Error::from_raw_os_error(121)),
                     Some("SetFailed" | "SetFailedCanceled") => {
                         Some(Err(io::Error::from_raw_os_error(1167)))
                     }
@@ -564,22 +576,66 @@ async fn a_refused_checkpoint_ends_the_exchange_it_interrupts() {
         }
     );
 
-    // Nothing is sent or recorded without an admission.
+    // A getter refused before its SET is never handed to the transfer, so
+    // unlike managed it has no entry (docs/windows-rust-development-service.md).
     let record = self::record();
     let (_, sent, _) = observe(Script::pair([0, 0]), record, &mut || None).await;
     assert!(sent.is_empty() && record.snapshot().is_empty());
 }
 
 // The port's own refusal has no Win32 code, so it submitted nothing. Its limit
-// is the exchange's: refusing for it is giving up before a submission.
+// is the exchange's, so refusing for it gives the exchange up where it stood.
+// The driver's refusal keeps its code, also one std reads as a timeout.
 #[tokio::test(start_paused = true)]
-async fn a_port_refusal_is_a_failed_or_a_canceled_submission() {
-    for (fault, expected) in [
+async fn a_refused_submission_is_recorded_by_who_refused_it() {
+    use FailureKind::{Canceled, NativeIoFailure, Timeout};
+    use Phase::{GetCompletion, GetSubmit, SetCompletion, SetSubmit};
+    let sent = Some(FRAME_LENGTH);
+    for (fault, kind, phase, win32_error, transferred) in [
         (
-            "PortRefused",
-            (FailureKind::NativeIoFailure, Some(Phase::SetSubmit)),
+            "SetPortRefused",
+            NativeIoFailure,
+            Some(SetSubmit),
+            None,
+            None,
         ),
-        ("PortLimited", (FailureKind::Canceled, None)),
+        ("SetPortLimited", Canceled, None, None, None),
+        ("SetPortExpired", Timeout, None, None, None),
+        (
+            "SetTimedOut",
+            NativeIoFailure,
+            Some(SetCompletion),
+            Some(121),
+            Some(0),
+        ),
+        (
+            "GetPortRefused",
+            NativeIoFailure,
+            Some(GetSubmit),
+            None,
+            None,
+        ),
+        (
+            "GetPortLimited",
+            Canceled,
+            Some(SetCompletion),
+            Some(0),
+            sent,
+        ),
+        (
+            "GetPortExpired",
+            Timeout,
+            Some(SetCompletion),
+            Some(0),
+            sent,
+        ),
+        (
+            "GetAborted",
+            NativeIoFailure,
+            Some(GetCompletion),
+            Some(995),
+            Some(0),
+        ),
     ] {
         let record = record();
         let cancelled = AtomicBool::new(false);
@@ -588,10 +644,16 @@ async fn a_port_refusal_is_a_failed_or_a_canceled_submission() {
         reader.port.fault = Some(fault);
         let frame = getter_frame(1, "07/92", "00");
         let reply = exchange(&mut reader, Transfer::SendGetter(frame), &cancelled).await;
-        assert!(reply.is_none() && reader.poisoned);
-        let fault = record.snapshot()[0].latest.fault.unwrap();
-        assert_eq!((fault.kind, fault.phase), expected);
-        assert_eq!((fault.win32_error, fault.transferred), (None, None));
+        assert!(reply.is_none() && reader.poisoned, "{fault}");
+        let expected = super::Fault {
+            kind,
+            phase,
+            validation: None,
+            win32_error,
+            transferred,
+            status: None,
+        };
+        assert_eq!(record.snapshot()[0].latest.fault, Some(expected), "{fault}");
     }
 }
 
