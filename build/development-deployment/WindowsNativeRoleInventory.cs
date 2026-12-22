@@ -52,7 +52,6 @@ internal sealed record WindowsNativeInventorySnapshot(
 internal sealed class WindowsNativeRoleInventory
 {
     internal const string ResourceName = "OpenBlade.WindowsNativeRoleInventory.bin";
-    internal const string ResourcePath = @"payload\" + ResourceName;
     internal const int MaximumRoleImageBytes = 64 * 1024 * 1024;
     private const int RevisionBytes = 20;
     private const int BuildBytes = RevisionBytes + (4 * sizeof(ushort));
@@ -89,8 +88,6 @@ internal sealed class WindowsNativeRoleInventory
         WindowsNativeRole.FanStopGuardian => "openblade-fan-stop-guardian.exe",
         _ => throw new ArgumentOutOfRangeException(nameof(role)),
     };
-
-    internal static string PayloadPath(WindowsNativeRole role) => @"payload\" + FileName(role);
 
     internal static string InstalledFileName(WindowsNativeRole role) => role switch
     {
@@ -177,7 +174,8 @@ internal sealed class WindowsNativeRoleInventory
         WindowsNativePayloadIdentity identity, ImmutableArray<WindowsNativeInventoryEntry> entries)
     {
         if (entries.IsDefaultOrEmpty || entries.Length != 1
-            || !string.Equals(entries[0].FilePath, ResourcePath, StringComparison.Ordinal)
+            || (entries[0].FilePath != WindowsNativePayloadPaths.Separate.Inventory
+                && entries[0].FilePath != WindowsNativePayloadPaths.SharedAuthored.Inventory)
             || !string.Equals(entries[0].OwnerPackageId, "OpenBladeSetup", StringComparison.Ordinal)
             || !string.Equals(entries[0].AttachedContainerId, "WixAttachedContainer", StringComparison.Ordinal))
         {

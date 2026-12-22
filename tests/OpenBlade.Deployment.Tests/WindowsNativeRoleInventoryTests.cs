@@ -193,6 +193,17 @@ public sealed class WindowsNativeRoleInventoryTests
     private static readonly WindowsNativeBuildIdentity LocalDevBuild = new(new string('a', 40), new(65535, 1, 2, 3));
 
     [Fact]
+    public async Task ReadsInventoryFromTheSeparateNativeFolder()
+    {
+        var resource = Resource(LocalDevBuild);
+        using var fixture = new ScratchPackage(
+            SetupEntry(resource) with { FilePath = WindowsNativePayloadPaths.Separate.Inventory });
+
+        var snapshot = await fixture.ReadAsync();
+        Assert.Equal(resource.AsSpan().ToArray(), snapshot.Resource.AsSpan().ToArray());
+    }
+
+    [Fact]
     public async Task RejectsAnInventoryVersionThatProductionDoesNotAdmit()
     {
         using var fixture = new ScratchPackage(SetupEntry(GuardianResource(LocalDevBuild)));
@@ -292,7 +303,7 @@ public sealed class WindowsNativeRoleInventoryTests
     }
 
     private static WindowsNativeInventoryEntry SetupEntry(ImmutableArray<byte> resource) =>
-        new(WindowsNativeRoleInventory.ResourcePath, "OpenBladeSetup", "WixAttachedContainer", resource);
+        new(WindowsNativePayloadPaths.SharedFixture.Inventory, "OpenBladeSetup", "WixAttachedContainer", resource);
 
     // This test-only container is a byte fixture. It does not model the Burn file format.
     private static ImmutableArray<WindowsNativeInventoryEntry> ExtractFixture(Stream stream)

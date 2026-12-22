@@ -24,7 +24,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
     private const string SignedFixtureSha256 = "cc01de2afa4b92cf4756d0565eb2baddd1a50344b900f483405badbfa8f5b5b6";
     private const string ProductSizeFixtureSha256 = "65c49b47ab7421f7316f52dd1dde3a257e008b8ae1fbb0d5c74162800e596fda";
     private const string InventorySha256 = "c11e8bd73c0f9926e76f69b9df9af1bb510d4c0fe4413fbe22e3e7964ecdba09";
-    private const string CanonicalPath = WindowsNativeRoleInventory.ResourcePath;
+    private static readonly string CanonicalPath = WindowsNativePayloadPaths.SharedFixture.Inventory;
     private const int PeOffset = 128;
     private const int Optional = PeOffset + 24;
     private const int BurnOffset = 512;
@@ -171,7 +171,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
                 case "duplicate-owner": net.Add(new XElement(Reference("Agent"))); break;
                 case "setup-external": PayloadWithId("OpenBladeSetup").SetAttributeValue("Packaging", "external"); break;
                 case "wrong-role-name":
-                    service.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service));
+                    service.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service));
                     break;
                 case "case-alias":
                     service.SetAttributeValue("FilePath", @"payload\OPENBLADE.SERVICE.EXE");
@@ -570,11 +570,11 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             switch (mutation)
             {
                 case "swapped":
-                    service.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.SessionAgent));
-                    agent.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service));
+                    service.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.SessionAgent));
+                    agent.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service));
                     break;
                 case "alias":
-                    service.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service).ToUpperInvariant());
+                    service.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service).ToUpperInvariant());
                     break;
                 case "external": service.SetAttributeValue("Packaging", "external"); break;
                 case "length": service.SetAttributeValue("FileSize", 8); break;
@@ -620,7 +620,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         }
     }
 
-    private static byte[] Resource() =>
+    internal static byte[] Resource() =>
         [.. "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8,
          .. Convert.FromHexString(new string('a', 40)),
          255, 255, 1, 0, 2, 0, 3, 0,
@@ -763,6 +763,32 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         return Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent);
     }
 
+    // The layout to author: the native files in their own folder beside a whole managed payload.
+    internal static byte[] SeparateBundle(byte[] inventory, byte[] service, byte[] agent,
+        IReadOnlyDictionary<string, byte[]> managedFiles, Action<XElement>? editManifest = null) =>
+        Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent,
+            managedFiles: managedFiles, editManifest: root =>
+            {
+                var paths = WindowsNativePayloadPaths.Separate;
+                foreach (var (id, path) in new[]
+                {
+                    ("Inventory", paths.Inventory), ("Service", paths.Role(WindowsNativeRole.Service)),
+                    ("Agent", paths.Role(WindowsNativeRole.SessionAgent)),
+                })
+                {
+                    root.Elements(Burn + "Payload").Single(element => (string?)element.Attribute("Id") == id)
+                        .SetAttributeValue("FilePath", path);
+                }
+
+                editManifest?.Invoke(root);
+            });
+
+    internal static byte[] ManagedOnlyBundle(IReadOnlyDictionary<string, byte[]> managedFiles) =>
+        Bundle(Resource(), includeRoles: true, authored: true, managedFiles: managedFiles, omitInventory: true);
+
+    internal static byte[] SharedBundle(byte[] inventory, IReadOnlyDictionary<string, byte[]> managedFiles) =>
+        Bundle(inventory, includeRoles: true, authored: true, managedFiles: managedFiles);
+
     private static byte[] Bundle(byte[] resource, Action<XElement>? editManifest = null,
         Action<byte[]>? editCabinet = null, bool extraMember = false, bool includeRoles = false, bool authored = false,
         byte[]? serviceImage = null, byte[]? agentImage = null,
@@ -803,8 +829,8 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         if (includeRoles)
         {
             root.Element(Burn + "Registration")!.SetAttributeValue("Version", LocalDevVersion);
-            root.Add(Payload("Service", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service), "a2", service),
-                Payload("Agent", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.SessionAgent), "a3", agent));
+            root.Add(Payload("Service", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service), "a2", service),
+                Payload("Agent", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.SessionAgent), "a3", agent));
             XElement owner = root.Element(Burn + "Chain")!.Element(Burn + "ExePackage")!;
             owner.Elements().Last().Remove();
             owner.AddFirst(new XElement(Burn + "PayloadRef", new XAttribute("Id", "OpenBladeSetup")));
