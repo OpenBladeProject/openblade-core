@@ -1362,6 +1362,9 @@ jobs:
               ($fanCurve + 'fan_battery'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
+              # A power or session notice inside each thermal recipe.
+              ($fanCurve + 'thermal_notices'),
+              ($fanCurveWide + 'thermal_notices'),
               ($fanCurveWide + 'live_readings::tests'),
               ($fanCurveWide + 'profiles::'),
               @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'capability_tests'),
