@@ -3,7 +3,7 @@ using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupCommandRunnerTests
+public sealed class SetupCommandRunnerTests
 {
     [Theory]
     [InlineData(false)]
@@ -1179,7 +1179,7 @@ public sealed partial class SetupCommandRunnerTests
         Assert.Equal(expected, actual.Skip(actual.Count - expected.Count));
     }
 
-    private sealed class RecordingSetupPlatform : ISetupPlatform
+    internal sealed class RecordingSetupPlatform : ISetupPlatform
     {
         public bool PrerequisiteFails { get; init; }
         public Exception? PrerequisiteFailure { get; init; }
@@ -1483,7 +1483,7 @@ public sealed partial class SetupCommandRunnerTests
         }
     }
 
-    private sealed class RecordingPayloadTransaction(
+    internal sealed class RecordingPayloadTransaction(
         bool hadExistingInstall,
         Exception? rollbackFailure = null,
         string? commitWarning = null,
