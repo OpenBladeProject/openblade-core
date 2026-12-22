@@ -590,7 +590,7 @@ fn the_feed_keeps_sent_edges_per_connection() {
 
 // The status members the loop reads.
 
-const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v93.frames");
 
 /// The fixture status, on `source` with `policies` saved for the three
 /// profiles and `reason` as its observation reason.
@@ -745,7 +745,7 @@ fn the_request_is_what_managed_writes() {
     };
     assert_eq!(
         String::from_utf8(request.encode().unwrap()).unwrap(),
-        r#"{"operation":"setLightingSuppression","version":92,"requestId":"11111111-1111-1111-1111-111111111111","reason":1,"suppressed":true}"#
+        r#"{"operation":"setLightingSuppression","version":93,"requestId":"11111111-1111-1111-1111-111111111111","reason":1,"suppressed":true}"#
     );
     let empty = wire::Request {
         request_id: [0; 16],
@@ -769,7 +769,7 @@ fn a_reply_is_a_status_or_a_refusal() {
     const ID: &str = "11111111-1111-1111-1111-111111111111";
     let reply = |success: bool, result: Value, error: Value, code: Value| {
         serde_json::to_vec(&json!({
-            "frame": "response", "version": 92, "requestId": ID, "success": success,
+            "frame": "response", "version": 93, "requestId": ID, "success": success,
             "error": error, "status": null, "result": result, "archive": null,
             "errorCode": code,
         }))

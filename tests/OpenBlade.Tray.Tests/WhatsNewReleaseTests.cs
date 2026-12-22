@@ -136,6 +136,7 @@ public sealed class WhatsNewReleaseTests : IDisposable
     [InlineData("## [0.44.0] - 2026-10-29\n### Fixed\n- Old fix.")]
     [InlineData("## [Unreleased]\n\n## [0.44.0] - 2026-10-29\n### Fixed\n- Old fix.")]
     [InlineData("## [0.45.0]\n\n## [0.44.0] - 2026-10-29\n### Fixed\n- Old fix.")]
+    [InlineData("## [0.45.0] - 2026-10-30\n\nStable release of 0.45.0-nightly.106.\n\n## [0.45.0-nightly.106] - 2026-10-29\n### Fixed\n- Nightly fix.")]
     public void EmptyOrMissingApplicableNotes_ReturnNoSections(string changelog)
     {
         var release = new WhatsNewRelease("0.45.0", changelog);
@@ -191,10 +192,13 @@ public sealed class WhatsNewReleaseTests : IDisposable
             .GetManifestResourceStream("OpenBlade.Changelog.md")
             ?? throw new InvalidOperationException("The bundled changelog is missing.");
         using var reader = new StreamReader(stream);
+        // A stable release that only promotes a nightly has a summary paragraph, and
+        // What's New links to the full changelog. Check the newest one with categories.
         Match publishedHeading = Regex.Match(
-            reader.ReadToEnd(), @"^## \[(?<version>\d+\.\d+\.\d+(?:-[^\]\r\n]+)?)\]",
+            reader.ReadToEnd(),
+            @"^## \[(?<version>\d+\.\d+\.\d+(?:-[^\]\r\n]+)?)\][^\n]*\n(?:(?!##).*\n)*### ",
             RegexOptions.Multiline | RegexOptions.CultureInvariant);
-        Assert.True(publishedHeading.Success, "The bundled changelog must contain a published release.");
+        Assert.True(publishedHeading.Success, "The bundled changelog must contain a published release with notes.");
 
         WhatsNewRelease release = WhatsNewRelease.Load(publishedHeading.Groups["version"].Value);
 

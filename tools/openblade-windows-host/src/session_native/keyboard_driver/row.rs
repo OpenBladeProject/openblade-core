@@ -8,11 +8,13 @@
 //!   action guard.
 //! - `observer`: the relay's leased status for the exact device, the
 //!   report-4 Fn observer and the delivery feed.
+//! - `blade18`: the RZ09-0484's own Fn source.
 //! - `windows`: the context over Windows parts.
 //!
 //! Every part is injected, so the tests drive them without a device, a
 //! relay or Raw Input.
 pub(crate) mod actions;
+pub(crate) mod blade18;
 pub(crate) mod observer;
 pub(crate) mod pump;
 pub(crate) mod queue;

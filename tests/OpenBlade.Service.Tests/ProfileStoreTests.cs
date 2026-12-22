@@ -70,6 +70,45 @@ public sealed class ProfileStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CoolingPadSettingsRoundTripAndArriveWithTheirOwnSchema()
+    {
+        var store = new ProfileStore(Path.Combine(storeDirectory, "profiles.json"));
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.Fixed, FixedRpm = 900 };
+        ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
+        var game = new ApplicationProfileDefinition(Guid.NewGuid(), "Game", @"C:\Games\game.exe",
+            ApplicationActivationMode.Foreground,
+            new ApplicationProfileOverrideSet { Battery = new() { CoolingPad = pad with { FixedRpm = 2400 } } });
+        ProfileSet power = defaults with { PluggedIn = defaults.PluggedIn with { CoolingPad = pad } };
+        ProfileSet application = defaults with { ApplicationProfiles = [game] };
+        await store.SaveAsync(power with { ApplicationProfiles = [game] }, default);
+        ProfileSet loaded = (await store.LoadAsync(default)).Profiles;
+        Assert.Equal(pad, loaded.PluggedIn.CoolingPad);
+        Assert.Null(loaded.Battery.CoolingPad);
+        Assert.Equal(2400, Assert.Single(loaded.ApplicationProfiles).Overrides.Battery!.CoolingPad!.FixedRpm);
+
+        // An earlier schema had no such entry, so one there was not written by OpenBlade.
+        foreach (ProfileSet profiles in new[] { power, application })
+        {
+            Assert.Throws<InvalidDataException>(() => store.ReadDocument(JsonSerializer.SerializeToUtf8Bytes(
+                new ProfileDocument(27, profiles), ProfileStore.SerializerOptions), out _));
+        }
+        Assert.Null(store.ReadDocument(JsonSerializer.SerializeToUtf8Bytes(
+            new ProfileDocument(27, defaults), ProfileStore.SerializerOptions), out bool migrated).PluggedIn.CoolingPad);
+        Assert.True(migrated);
+
+        // Out-of-range values, entries that manage nothing, and the app permission are refused.
+        foreach (CoolingPadSettings invalid in new[]
+        {
+            pad with { FixedRpm = 100_000 }, CoolingPadSettings.Default, pad with { AllowDemandApi = true },
+        })
+        {
+            await Assert.ThrowsAnyAsync<Exception>(() => store.SaveAsync(
+                defaults with { Battery = defaults.Battery with { CoolingPad = invalid } }, default));
+        }
+        Assert.Equal(pad, (await store.LoadAsync(default)).Profiles.PluggedIn.CoolingPad);
+    }
+
+    [Fact]
     public async Task SaveThenLoad_RoundTripsProfiles()
     {
         string path = Path.Combine(storeDirectory, "profiles.json");

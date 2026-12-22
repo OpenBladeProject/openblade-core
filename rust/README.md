@@ -43,7 +43,10 @@ The isolated `openblade-platform-windows` crate reads active internal display
 topology, identity and the distinct desktop and physical refresh rates from
 the current Windows desktop. Its read-only refresh projection also reads GDI
 modes and target-bound preferred timing and EDID evidence for the managed v2
-QueryDisplay options and current key. The HDR read records support, the user
+QueryDisplay options and current key. The EDID timings are those managed reads:
+the base block and CTA-861 detailed timing descriptors and DisplayID Type 7,
+each once and ordered by rate. Vectors recorded from the managed parser over
+synthetic EDIDs pin them. The HDR read records support, the user
 preference and bits per channel using the target-bound INFO_2 packet. The
 crate uses locked Windows SDK bindings and has no production caller.
 
@@ -278,9 +281,10 @@ on the exact SnapTap profiles, with the managed ownership marker, status file,
 mutexes and latch rules. The `agent-snap-tap-driver-v1` build (marker
 `session-snap-tap-driver-v1`) adds the Razer-driver backend: the Agent's
 driver coordinator and the helper and worker modes of the Agent image, with
-the managed job, signals, mutexes and journals; the function row's driver
-selection is not ported yet. Both package readers refuse both features and
-their markers. See
+the managed job, signals, mutexes and journals. Built with
+`agent-function-row-v1` too, it serves the function row's driver selection on
+RZ09-0581, RZ09-0528 and RZ09-0484. Both package readers refuse both features
+and their markers. See
 [Native Agent SnapTap](../docs/windows-native-agent-snap-tap.md).
 
 The `agent-thx-audio-v1` build (marker `session-thx-audio-v1`) serves THX

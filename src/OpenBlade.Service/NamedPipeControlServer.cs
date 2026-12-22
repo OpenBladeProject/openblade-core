@@ -433,6 +433,11 @@ public sealed class NamedPipeControlServer
         {
             // A disconnect or stalled writer affects only this connection.
         }
+        catch (InvalidDataException exception)
+        {
+            // Nor does a frame over the message limit: it must not stop the service's other work.
+            DiagnosticTrace.TraceException(nameof(NamedPipeControlServer), nameof(ServeConnectionAsync), exception);
+        }
         finally
         {
             if (ownsPersistentSlot)

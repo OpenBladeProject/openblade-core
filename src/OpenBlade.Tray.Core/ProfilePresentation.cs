@@ -43,4 +43,6 @@ public sealed record ProfilePresentation(
     ProfileValuePresentation StartupAnimation)
 {
     public ProfileValuePresentation DisplayBrightness { get; init; } = new(string.Empty, string.Empty, string.Empty);
+
+    public ProfileValuePresentation CoolingPad { get; init; } = new(string.Empty, string.Empty, string.Empty);
 }

@@ -34,7 +34,7 @@ use tokio::sync::watch;
 
 use super::{
     endpoint::Port,
-    wire::{Direction, Operation, Outcome, Panel, RowStatus},
+    wire::{Direction, Operation, Outcome, Panel, Published},
 };
 use crate::session_native::{
     function_row::STOP_REPLY_GRACE, service_client::REPORT_CONNECT_BUDGET,
@@ -145,8 +145,12 @@ impl<P> Fenced<P> {
 }
 
 impl<P: Port> Port for Fenced<P> {
-    fn status(&self) -> Option<RowStatus> {
-        self.port.status()
+    fn published(&self) -> Published {
+        self.port.published()
+    }
+
+    async fn reset(&mut self) {
+        self.port.reset().await;
     }
 
     async fn send(&mut self, operation: Operation) -> Outcome {

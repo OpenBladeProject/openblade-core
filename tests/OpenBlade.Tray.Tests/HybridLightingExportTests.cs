@@ -52,7 +52,7 @@ public sealed class HybridLightingExportTests
             UsbC = defaults.UsbC with { Lighting = legacyOff },
         };
         JsonNode document = CurrentDocument(source);
-        Assert.Equal(18, document["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(19, document["schemaVersion"]!.GetValue<int>());
         ProfileSet loaded = ProfileExportSerializer.Deserialize(document.ToJsonString());
         Assert.Equal(typed, loaded.PluggedIn.Lighting);
         Assert.Equal(legacyOff with { Parameters = LightingSettingsFactory.Off().Parameters }, loaded.UsbC.Lighting);
@@ -62,6 +62,7 @@ public sealed class HybridLightingExportTests
     [Theory]
     [InlineData(17, false)]
     [InlineData(18, true)]
+    [InlineData(19, true)]
     public void ExportPreservesIndependentFieldsWithTheirOriginalAuthority(
         int schema, bool controlsKeyboardEffect)
     {
@@ -124,7 +125,7 @@ public sealed class HybridLightingExportTests
         document["profiles"]!["pluggedIn"]!["lighting"]!["controlsKeyboardEffect"] = "true";
         Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
         document["profiles"]!["pluggedIn"]!["lighting"]!.AsObject().Remove("controlsKeyboardEffect");
-        document["schemaVersion"] = 19;
+        document["schemaVersion"] = 20;
         Assert.Throws<InvalidDataException>(() => ProfileExportSerializer.Deserialize(document.ToJsonString()));
     }
 

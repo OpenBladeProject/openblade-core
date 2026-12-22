@@ -982,12 +982,51 @@ public sealed class NamedPipeControlServerTests
         return data;
     }
 
+    [Fact]
+    public async Task StatusOverTheMessageLimit_EndsOnlyItsConnection()
+    {
+        // An unhandled failure here ends the listener, and with it every other service loop.
+        var pad = new CoolingPadSettings { FanMode = CoolingPadFanMode.HostCurve };
+        ServiceStatusSnapshot status = CreateStatus(0);
+        TestServer context = CreateServer(status: status with
+        {
+            Profiles = status.Profiles with { ApplicationProfiles = CoolingPadApplications(60, pad) },
+        });
+        using CancellationTokenSource timeout = new(TimeSpan.FromSeconds(5));
+        foreach (ServiceRequest request in new ServiceRequest[]
+        {
+            new GetStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+            new SubscribeStatusRequest(OpenBladeIpc.ProtocolVersion, Guid.NewGuid()),
+        })
+        {
+            (Stream serverConnection, Stream client) = await CreateDuplexPairAsync(timeout.Token);
+            await using (serverConnection)
+            await using (client)
+            {
+                Task serverTask = context.Server.ServeConnectionAsync(serverConnection, timeout.Token);
+                await IpcMessageCodec.WriteRequestAsync(client, request, timeout.Token);
+                await serverTask;
+            }
+        }
+    }
+
+    internal static ApplicationProfileDefinition[] CoolingPadApplications(int count, CoolingPadSettings pad) =>
+        Enumerable.Range(0, count).Select(index => new ApplicationProfileDefinition(Guid.NewGuid(), $"Game {index}",
+            ApplicationProfileDefinition.NormalizeExecutablePath($@"C:\Games\game-{index}.exe"),
+            ApplicationActivationMode.Foreground, new ApplicationProfileOverrideSet
+            {
+                PluggedIn = new() { CoolingPad = pad },
+                Battery = new() { CoolingPad = pad },
+                UsbC = new() { CoolingPad = pad },
+            })).ToArray();
+
     private static TestServer CreateServer(
         TimeProvider? timeProvider = null,
-        ServiceStartupTiming? timing = null)
+        ServiceStartupTiming? timing = null,
+        ServiceStatusSnapshot? status = null)
     {
         string pipeName = $"OpenBlade.Tests.{Guid.NewGuid():N}";
-        var runtime = new StubRuntime(CreateStatus(0));
+        var runtime = new StubRuntime(status ?? CreateStatus(0));
         TimeProvider time = timeProvider ?? TimeProvider.System;
         var hub = new StatusSubscriptionHub(runtime.Status, time);
         var server = new NamedPipeControlServer(

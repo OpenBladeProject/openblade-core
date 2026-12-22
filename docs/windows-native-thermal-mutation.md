@@ -16,7 +16,7 @@ selection and Setup handoff consumers retain the same authenticated mailbox
 handoff requirement. A correctly authenticated role inventory can carry this
 composition. There is no new default native publishing or installation path.
 
-The installed v92 dispatcher accepts typed `setPerformanceOverride` and
+The installed v93 dispatcher accepts typed `setPerformanceOverride` and
 `reportApplicationContext` requests only in this composition. The SID comes
 from the actual named-pipe peer token, with active interactive session continuity
 checked before and after the operation. The real supplier independently matches
@@ -525,7 +525,7 @@ Native differs from managed here in these ways:
   stored. Hardware result: Performance write is indeterminate: <stage
   message>` and reconciles from its own fresh readback, leaving no write
   pending. Native replies Blocked with the reconciliation reason and fences the
-  store until read-only reconciliation, the existing deviation for an
+  store until the handback, the existing deviation for an
   uncertain submission (see [reply parity](#reply-parity-with-managed)).
 - Storage reserves a battery row's longest legal chain, the restore chain,
   even for a direct battery pair, which leaves four rows unspent.
@@ -939,7 +939,7 @@ Native differs from managed here in these ways:
 ##### Status members and the recovery request
 
 The managed contract carries the three HyperBoost status members and
-`recoverHyperBoostRestore` at protocol 92, so native fills and serves them
+`recoverHyperBoostRestore` at protocol 93, so native fills and serves them
 with no protocol change. The metadata observer reads the members with each
 status, on its own thread and for every caller
 (`status_source::observe_hyperboost`):
@@ -1332,8 +1332,8 @@ reads as retained or unavailable, which is blocked. Windows AC presence changes
 the published `writesBlocked`, so unknown versus unclassified external power is
 a new status revision (it was not before). Managed's `HasFreshExternalPowerPresence`
 has a freshness window and no low-power gate; native uses the Windows AC state
-of the latest status, with no window. A saved row stays pending until a write
-reconciles it, where managed clears its unconfirmed write at an independent
+of the latest status, with no window. A saved row stays pending until the
+handback, where managed clears its unconfirmed write at an independent
 readback, so the flag stays true longer than managed's after an unresolved
 submission. Battery publications read the same fence live.
 
@@ -1451,7 +1451,7 @@ ineligible saved request also replies Blocked with that prefix, even when the
 policy-selected preset is confirmed; the hardware result then says that the
 policy selects another destination. Requested override, effective
 selected value/provenance, and observed state remain distinct. Mutation success
-frames contain only the operation result, as required by the unchanged v92
+frames contain only the operation result, as required by the unchanged v93
 single-body response contract. Status travels separately through GetStatus,
 ObserveState and subscriptions.
 
@@ -2087,12 +2087,21 @@ The typed model, codec and validator are in
   `Capabilities::rz09_0581()`, the capabilities the managed battery and
   lighting factories admit for that model.
 - `document`, `preferences`: `ProfileStore.ReadDocument` and
-  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 27, and the
+  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 28, and the
   documents managed writes back.
 - `migrate`: the rewrite `BatteryConfigurationStore.LoadCoreAsync` makes when
   the store opens, for a committed aggregate and for the schema-less legacy
   profile. See [Migration when the store opens](#migration-when-the-store-opens).
 - `update`: the intent half of `UpdateProfilesAsync`.
+
+Profile schema 28 adds an optional `coolingPad` to each power profile and
+application override. The settings type is `openblade_domain::cooling_pad`;
+`profile_set` refuses an entry that is not a `CoolingPadSettings.IsProfileEntry`,
+refuses any entry below schema 28, omits an absent one and lets an application's
+entry replace the baseline's whole. The native Service controls no pad yet: it
+reads, keeps, publishes and writes back these settings, and nothing applies
+them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
+without checking its values, as they do for `thxAudio`.
 
 A request is handled in managed's order:
 
@@ -2140,8 +2149,8 @@ store refuses to discard either.
 
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:
-`profile-set-vectors-v27.json` (decode, validation, reply and stored bytes),
-`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 27),
+`profile-set-vectors-v28.json` (decode, validation, reply and stored bytes),
+`profile-aggregate-vectors.json` (loading and migrating schemas 1 to 28),
 `profile-migration-vectors.json` (what opening the store leaves on disk),
 `profile-ordinal-ignore-case.json` (the comparison that finds duplicates) and
 `profile-capabilities-rz09-0581.json`. The managed tests
@@ -2268,10 +2277,10 @@ pin the placement.
 
 Two sources migrate, through `profile_set::migrate`:
 
-- A committed aggregate at schemas 1 to 27 that `read_aggregate` reports as
-  migrated: every schema below 27, and a schema 27 aggregate that
+- A committed aggregate at schemas 1 to 28 that `read_aggregate` reports as
+  migrated: every schema below 28, and a schema 28 aggregate that
   normalisation changes. This is managed's chain. `ProfileStore.ReadDocument`
-  (`ProfileStore.cs:182-310`) rejects lighting members newer than the document
+  (`ProfileStore.cs:182-310`) rejects lighting and cooling pad members newer than the document
   (`:205-216`) and normalises the battery profile
   (`NormalizeLegacyBatteryProfile`, `:384-437`), taking the protection default
   from the preferences below schema 11 (`:228-234`). It clears Windows power
@@ -2363,7 +2372,7 @@ the open fails:
 - If the restore cannot be confirmed, the record stays: `Configuration
   transaction recovery is required. ...`, and every later open is refused.
 
-Schemas 25 and 26 used to open without a write. Now a migration of them, or of
+Schemas 25 to 27 used to open without a write. Now a migration of them, or of
 any older aggregate, that cannot be written fails the open, and every thermal,
 fan, battery and profile request answers from that failed open. A failed open
 is not kept, so each request opens again and retries an I/O failure, as
@@ -2373,10 +2382,10 @@ another file under one of the change's backup names, fails every attempt the
 same way until it is removed. The only failure managed holds, the
 verification failure, is held as described above.
 
-`profile-migration-vectors.json` holds 120 cases recorded from
+`profile-migration-vectors.json` holds 125 cases recorded from
 `BatteryConfigurationStore.LoadAsync` by
 `ServiceControlRuntimeTests.NativeProfileMigrationVectors`: every schema from 1
-to 26, schema 27 left alone and schema 27 rewritten, boundary values, 54
+to 27, schema 28 left alone and schema 28 rewritten, boundary values, 54
 legacy profiles and the envelopes managed preserves, each with the files left
 on disk and their digests. Ten rows carry `nativeDifference`: managed's
 outcome is still their expectation, and the native readers pin their own
@@ -2748,10 +2757,9 @@ Two debt drops were left by the low-power slice:
   settles and a later class is not applied after resume. This is the
   unfinished form of the deferral after a possibly submitted step above.
   It is kept: owing that class again would re-run a step whose
-  submission is unknown, and the store stays fenced until read-only
-  reconciliation settles the row. Once it has, a lifecycle power-kind
-  change or lease expiry owes every class again, as does the next changed
-  report.
+  submission is unknown, and the store stays fenced until the handback, so
+  a lifecycle power-kind change, a lease expiry or a later changed report
+  owes every class again but writes nothing.
 - A fencing notice that does not move the gate generation, such as a
   repeated resume or a power-status change inside a step, refuses that
   step's write admission as lost admission rather than a deferral. Such a
@@ -3049,9 +3057,8 @@ budget is the debt's own, as a report's is:
   (`PACE`) after them, and epoch moves within that time only mark the cause
   due, so a burst of notices takes one retry and cannot use up the debt's
   budget before an adapter classifies.
-- A fenced store stays fenced across those retries until read-only
-  reconciliation settles its row, so a possibly submitted step never runs
-  again.
+- A fenced store stays fenced across those retries until the handback, so a
+  possibly submitted step never runs again.
 
 A boundary, low power, or a gap of at least 5 s since the last tick
 (`SLEPT`) renews the lease instead of expiring it. Windows `Instant` counts
@@ -3252,10 +3259,10 @@ Remaining residuals:
 
 Not ported:
 
-- Managed's display-off work (`ReportConsoleDisplayState`,
-  `PrepareOwnedHyperBoostForDisplayOffAsync` and lighting suppression).
-  Native composes no HyperBoost or lighting renderer, and display-off never
-  sets the gate in either.
+- Managed's HyperBoost display-off preparation
+  (`PrepareOwnedHyperBoostForDisplayOffAsync`). The display state report and
+  its lighting suppression are ported (`observe_console_display`), and
+  display-off never sets the gate.
 - A swap between the classified external classes, full and limited adapter,
   under an unchanged Windows AC line status. Detecting it needs a firmware
   adapter read on a notice and a record of the last applied class; the next
@@ -3565,7 +3572,7 @@ A tombstone or a spent budget suppresses its contradiction, and the status
 publishes Suppressed with its components, `Tombstoned` or `BudgetExhausted`
 and `explicitReapplyRequired`, as managed does. With
 `service-thermal-convergence-v1`, native serves managed's
-`reapplyChangedSettings` at protocol 92 (`thermal_reapply.rs`), its only
+`reapplyChangedSettings` at protocol 93 (`thermal_reapply.rs`), its only
 exit. It needs no wire change: the request carries only its version and
 request ID, and the reply is an ordinary operation result with the status
 the request published.
@@ -3687,7 +3694,7 @@ message, and the capability record of an identified status carries
 without the feature keeps the no-evidence status and both flags false.
 
 `ServiceControlRuntimeTests.NativeFanStopVectors` records managed's replies
-and statuses for each case through the real runtime and the v92 codec into
+and statuses for each case through the real runtime and the v93 codec into
 `tests/data/fan-stop-vectors.json`, and the evidence flags from the
 production factory's own predicates. The native readiness tests replay every
 row through the framed dispatcher (`readiness_tests/fan_stop.rs`) and the
@@ -3791,11 +3798,12 @@ and status keep the one-shot pause alone. The readiness tests pin the replies
 through the recorded Fan Stop vectors (`startup` rows) and one test per
 writer (`a_fenced_startup_*`).
 
+Nothing reconciles the store in this composition, so the fence lasts for the
+process, as managed's does: its guardian client inspects the store once, when
+it is created, and nothing clears a disposition that was not Clear.
+
 ### Deviations from managed
 
-- Nothing reconciles the store in this composition, so the fence lasts for
-  the process; managed clears it only through the guardian, which is not run
-  here.
 - The store directory must pass the plain directory policy; managed accepts
   any directory whose owner and mutation rights are trusted. An inherit-only
   grant of GENERIC_ALL or GENERIC_WRITE counts as a mutation right, which
@@ -4986,13 +4994,17 @@ Deviations from managed:
 - A system shutdown allows the Service about 5 s. A Stop still held then is
   handed back by the owner on its own, and the next start finds its
   reservation unresolved.
+- At a suspend, managed tries the keyboard release first and, if the guardian
+  blocked it, retries it once after the owner's release
+  (`ServiceControlRuntime.cs`, after `ReleaseFanStopForLifecycleAsync`).
+  Native returns the Stop to Auto first, in what the window holds beyond the
+  keyboard's 0.9 s share, and does not retry: an owner that has not released
+  by then leaves the keyboard release refused for that suspend
+  (`low_power_cleanup.rs`). At a Service stop native also returns the Stop to
+  Auto first, under its 60 s budget.
 
 Left for later: the guardian's NVML refusal diagnostics. Automatic Stop
-entry is [Automatic Stop](#automatic-stop-slice-7e). The fixture replay
-`fan_stop_guardian.rs` still coexists with
-this backend, driven only by the development host's Fan Stop scenario; its
-retirement is a later item: until then the two models of the policy must be
-kept in step.
+entry is [Automatic Stop](#automatic-stop-slice-7e).
 
 ### Fan Stop temperatures in the Service (slice 7d)
 
@@ -5752,7 +5764,7 @@ ProtectedFiles, with only the security verifier injected, in a private directory
 under the temporary directory, through a refused rename, leftover and held staging files, a recorded transaction
 and exact-byte deletion. Constructors take those inputs before any default
 root resolution. Real controller/token/session/SCM/HID suppliers are compiled,
-not executed. Managed tests parse emitted native replies with the actual v92 codec
+not executed. Managed tests parse emitted native replies with the actual v93 codec
 and inspect explicit artifact capabilities and conservative recovery refusal.
 The native test marker emits the original received UTF-8 payload, preserving
 property order and the leading polymorphic discriminator. Extraction retains

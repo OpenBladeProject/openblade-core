@@ -167,15 +167,6 @@ impl run::Machine for SupervisorMachine {
     }
 }
 
-/// Whether the Agent's coordinator launches this worker with the function
-/// row (`coordinator::transfer_gate`). Not yet: the worker builds its
-/// context (`row`) over the Agent's relay, but the RZ09-0484's admission
-/// and Fn source are not ported and the product switch is not made
-/// (`docs/windows-native-agent-snap-tap.md`, driver slice 7). Until then a
-/// function-row launch waits, so the row's uncertain exit never holds it in
-/// recovery.
-pub(crate) const ROW_CONTEXT: bool = false;
-
 #[cfg(not(feature = "agent-function-row-v1"))]
 mod no_row {
     use openblade_domain::function_row::{Actions, Device, Event, PrimaryMode};

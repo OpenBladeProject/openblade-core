@@ -275,7 +275,7 @@ fan-stop-client-test-support = []
 # guardian process will host for one owned Stop, over injected seams (byte
 # port factory, admission readers, journal files, power reader, safety
 # sampler, clock). It holds the driver pin and the EC duty session; the
-# Service's `fan_stop_guardian` client is only its proxy. It must never be
+# Service's `fan_stop_client` is only its proxy. It must never be
 # compiled into the Service or the Session Agent: the library refuses it
 # beside either entry, and no packaged composition implies it.
 service-fan-stop-guardian-v1 = ["openblade-domain/fan-stop"]

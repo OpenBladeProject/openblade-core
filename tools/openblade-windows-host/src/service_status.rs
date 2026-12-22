@@ -1,4 +1,4 @@
-//! The managed ServiceMessages v92 shape shared by the installed Service and Agent candidates.
+//! The managed ServiceMessages v93 shape shared by the installed Service and Agent candidates.
 //! Preserve rich feature records verbatim; readiness consumes the core snapshot
 //! and never interprets feature data as independent device or write evidence.
 
@@ -59,9 +59,21 @@ pub(crate) use lighting_input::LightingInputFields;
 ))]
 #[path = "service_status/fn_input_reset.rs"]
 mod fn_input_reset;
+#[cfg(all(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+#[path = "service_status/host_function_key.rs"]
+mod host_function_key;
 #[cfg(feature = "agent-lighting-reactive-v1")]
 #[path = "service_status/lighting_reactive.rs"]
 mod lighting_reactive;
+#[cfg(all(
+    test,
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(crate) use fn_input_reset::driver_row_vectors;
 #[cfg(all(
     test,
     any(
@@ -1495,7 +1507,7 @@ impl StatusResponse {
             request_id: request.header().1.to_ascii_lowercase(),
             success: true,
             error: None,
-            // v92 success frames carry exactly one body. Status is published
+            // v93 success frames carry exactly one body. Status is published
             // separately through GetStatus, ObserveState and subscriptions.
             status: None,
             result: Some(outcome),
@@ -1666,7 +1678,7 @@ pub(crate) async fn read_status_event(
 
     // With `arbitrary_precision` a `Number` keeps the exact text, so this reads
     // an Int32 as managed `TryGetInt32` does: `-0` is 0, while `-0.0`, a
-    // float such as `92.0` and out-of-range integers are refused. A visitor
+    // float such as `93.0` and out-of-range integers are refused. A visitor
     // would see `-0` and `-0.0` as the same float. The scan refuses a private-token object first.
     fn event_version<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<i32, D::Error> {
         serde_json::Number::deserialize(deserializer)?
@@ -1697,7 +1709,7 @@ pub(crate) async fn read_status_event(
 mod record;
 pub(crate) use record::FeatureRecord;
 
-// Internal diagnostic provenance never crosses the v92 wire. Battery updates
+// Internal diagnostic provenance never crosses the v93 wire. Battery updates
 // replace one family; private policy text is dropped at the redaction boundary.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[derive(Clone, Copy)]
@@ -1970,7 +1982,7 @@ impl Snapshot {
             confirmed_state: None,
             profiles,
             desired_state,
-            // v92 has no fully unknown power source. Use its conservative
+            // v93 has no fully unknown power source. Use its conservative
             // unresolved encoding for both unknown and unclassified external.
             active_power_source: if on_battery {
                 BATTERY
@@ -2223,7 +2235,7 @@ impl Snapshot {
     pub(crate) fn firmware_versions(&self) -> Option<FirmwareVersions> {
         serde_json::from_value(self.feature_fields.get("firmware")?.clone()).ok()
     }
-    /// The v92 power source this status was built with.
+    /// The v93 power source this status was built with.
     #[cfg(all(windows, feature = "service-live-readings-v1"))]
     pub(crate) fn active_power_source(&self) -> i32 {
         self.active_power_source
@@ -2653,7 +2665,7 @@ impl Snapshot {
             .get("modelNumber")?
             .as_str()
     }
-    // Use only for a direct, admitted ObserveState reply. v92 can retain
+    // Use only for a direct, admitted ObserveState reply. v93 can retain
     // fields during failed observations. Require the managed completion
     // guards and explicit absence of observation or write uncertainty.
     pub(crate) fn confirmed_performance(&self) -> Option<ConfirmedPerformance> {
@@ -2705,7 +2717,7 @@ impl Snapshot {
                 .iter()
                 .any(|value| !(0..=3).contains(value))
         {
-            return Err(invalid("invalid v92 status snapshot"));
+            return Err(invalid("invalid v93 status snapshot"));
         }
         // Capabilities stay opaque, but a laptop control set that is present
         // and not an array is malformed, as managed `IsWellFormed` refuses a
@@ -2715,7 +2727,7 @@ impl Snapshot {
                 .into_iter()
                 .any(|set| capabilities.get(set).is_some_and(|value| !value.is_array()))
         {
-            return Err(invalid("invalid v92 status snapshot"));
+            return Err(invalid("invalid v93 status snapshot"));
         }
         ThermalConvergence::decode(self.feature_fields.get("thermalConvergence"))?;
         Ok(())

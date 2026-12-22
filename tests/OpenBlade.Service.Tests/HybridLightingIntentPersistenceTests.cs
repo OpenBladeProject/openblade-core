@@ -28,6 +28,7 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
     [Theory]
     [InlineData(26, false)]
     [InlineData(27, true)]
+    [InlineData(28, true)]
     public void ProfilesPreserveIndependentAuthorityForPowerAndApplicationProfiles(
         int schema, bool controlsKeyboardEffect)
     {
@@ -96,7 +97,7 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
         var store = new ProfileStore(Path.Combine(directory, "profiles.json"));
         Assert.Throws<JsonException>(() => store.ReadDocument(JsonSerializer.SerializeToUtf8Bytes(document)));
         document["profiles"]!["pluggedIn"]!["lighting"]!.AsObject().Remove("controlsKeyboardEffect");
-        document["schemaVersion"] = 28;
+        document["schemaVersion"] = ProfileStore.CurrentSchemaVersion + 1;
         Assert.Throws<InvalidDataException>(() => store.ReadDocument(JsonSerializer.SerializeToUtf8Bytes(document)));
     }
 
@@ -191,7 +192,7 @@ public sealed class HybridLightingIntentPersistenceTests : IDisposable
         Assert.False(migrated.Recovered);
         Assert.False(migrated.Preferences.LastKnownLighting!.ControlsKeyboardEffect);
         Assert.Equal(baseline, migrated.Preferences.LastKnownLighting);
-        Assert.Equal(27, JsonNode.Parse(await File.ReadAllTextAsync(markerPath))!["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(28, JsonNode.Parse(await File.ReadAllTextAsync(markerPath))!["schemaVersion"]!.GetValue<int>());
     }
 
     public void Dispose()

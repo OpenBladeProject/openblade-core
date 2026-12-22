@@ -20,7 +20,6 @@ const ALLOWED: &[&str] = &[
     "battery_runtime/thermal.rs",
     "diagnostic_export/sections.rs",
     "fan_runtime.rs",
-    "fan_stop_fixture.rs",
     "performance_runtime.rs",
     "runtime.rs",
     "service_status.rs",
