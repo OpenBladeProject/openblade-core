@@ -70,6 +70,8 @@ internal static class WindowsNativeFanHistory
         if (t.ValueKind != JsonValueKind.Array || t.GetArrayLength() != 2 || !Speed(t[0]) || !Speed(t[1])) { throw Denied(); }
         return [Number(t[0]), Number(t[1])];
     }
+    /// <summary>Performance (2) and Silent (5), as Rust <c>fan_recipe::is_ac_preset</c>.</summary>
+    private static bool IsAcPreset(int selector) => selector is 2 or 5;
     private static int Setters(JsonElement f) => f.GetProperty("entry").GetBoolean() || f.TryGetProperty("custom", out _) ? 4 : 2;
     internal static byte[] Canonical(JsonElement f)
     {
@@ -93,7 +95,7 @@ internal static class WindowsNativeFanHistory
         bool destination = (source, selector, custom) switch
         {
             (1, 0 or 3 or 6, null) => !curve,
-            (1, 2 or 5, null) => !curve && mode != 0 && !entry,
+            (1, _, null) => IsAcPreset(selector) && !curve && mode != 0 && !entry,
             (0 or 2 or 3, 0 or 2 or 5, null) => true,
             (0 or 2, 3 or 6, null) => true,
             (0 or 2 or 3, 4, not null) => mode == 0,
@@ -106,7 +108,7 @@ internal static class WindowsNativeFanHistory
         var requested = f.GetProperty("requested");
         if (requested.GetProperty("value").ValueKind != JsonValueKind.Null) { int requestedMode = Number(requested.GetProperty("value").GetProperty("value")); int requestedRpm = requested.GetProperty("settings").ValueKind == JsonValueKind.Null ? 3700 : Number(requested.GetProperty("settings").GetProperty("fixedSpeedRpm")); if (mode != requestedMode || rpm != (mode is 2 or 3 ? 5400 : requestedRpm)) { throw Denied(); } }
         int setters = Setters(f);
-        if (f.GetProperty("preflight").GetArrayLength() != 2 || f.GetProperty("ids").GetArrayLength() != setters + 1 + (entry && selector is 2 or 5 ? 1 : 0) + (custom is null ? 0 : 1) || f.GetProperty("cleanup").GetArrayLength() != (mode == 0 ? 0 : 5)) { throw Denied(); }
+        if (f.GetProperty("preflight").GetArrayLength() != 2 || f.GetProperty("ids").GetArrayLength() != setters + 1 + (entry && IsAcPreset(selector) ? 1 : 0) + (custom is null ? 0 : 1) || f.GetProperty("cleanup").GetArrayLength() != (mode == 0 ? 0 : 5)) { throw Denied(); }
         var seen = new HashSet<int>();
         foreach (string key in new[] { "preflight", "ids", "cleanup" })
         {

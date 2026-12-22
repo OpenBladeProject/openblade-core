@@ -113,6 +113,7 @@ public sealed class NativeFanBatteryHistoryTests
         Add("return to Custom on battery", Custom(4, 1));
         Add("return to Battery Saver with Custom levels on battery", Custom(3, 1));
         Add("targets under an unknown selector on battery", Fan(1, entry: false, 1, 1));
+        Add("targets under Custom on battery", Fan(1, entry: false, 4, 1));
         Add("entry under HyperBoost on battery", Fan(1, entry: true, 7, 1));
         Add("curve entry on battery", Curve(entry: true, 3, 1));
         Add("curve step under Balanced on battery", Curve(entry: false, 0, 1));

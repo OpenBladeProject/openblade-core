@@ -1,7 +1,7 @@
 //! Versioned exact0581 fan evidence. Owned mode proof is deliberately unsettled
 //! until independent Automatic release; callback retirement alone cannot hand back.
 use crate::{
-    fan_recipe::FanIntent,
+    fan_recipe::{FanIntent, is_ac_preset},
     thermal_history::{deny, digest},
 };
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ impl FanRecord {
             || self.ids.len()
                 != self.setters()
                     + 1
-                    + usize::from(self.entry && matches!(self.selector, 2 | 5))
+                    + usize::from(self.entry && is_ac_preset(self.selector))
                     + usize::from(self.custom.is_some())
             || self.cleanup.len() != if self.intent.manual() { 5 } else { 0 }
         {
@@ -130,8 +130,7 @@ impl FanRecord {
                 && self.contract != CURVE_CONTRACT
                 && match self.selector {
                     0 | 3 | 6 => true,
-                    2 | 5 => !automatic && !self.entry,
-                    _ => false,
+                    selector => is_ac_preset(selector) && !automatic && !self.entry,
                 };
         }
         if !matches!(self.source, 0 | 2 | UNCLASSIFIED_EXTERNAL) {

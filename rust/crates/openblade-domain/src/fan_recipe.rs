@@ -72,6 +72,12 @@ pub const ORDINARY_ENTRY_ON_BATTERY: &str =
 /// unclassified external power.
 pub const BATTERY_SELECTOR_UNCLASSIFIED: &str =
     "Unclassified external power does not admit selecting a battery performance preset.";
+/// The Performance (2) and Silent (5) selectors, managed's `acPreset` without
+/// Custom: an entry under one reads the pair back before its targets, and
+/// battery admits no entry under one.
+pub(crate) fn is_ac_preset(selector: u8) -> bool {
+    matches!(selector, 2 | 5)
+}
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Plan {
     pub intent: FanIntent,
@@ -115,7 +121,7 @@ impl Plan {
             intent,
             selector,
             entry: intent.manual() && !manual,
-            intermediate: intent.manual() && !manual && matches!(selector, 2 | 5),
+            intermediate: intent.manual() && !manual && is_ac_preset(selector),
             source,
             unchanged: !intent.manual() && !manual,
             destination: None,
@@ -142,7 +148,7 @@ impl Plan {
             (0 | 2, 0 | 2 | 3 | 5 | 6)
             | (UNCLASSIFIED_EXTERNAL, 0 | 2 | 5)
             | (BATTERY, 0 | 3 | 6) => Some(observed),
-            (BATTERY, 2 | 5) if manual == wanted => Some(observed),
+            (BATTERY, _) if is_ac_preset(observed) && manual == wanted => Some(observed),
             (BATTERY, _) if manual && !wanted => Some(0),
             _ => None,
         }
@@ -284,11 +290,8 @@ impl Plan {
     /// (`thermal_mutation::admits_class`).
     pub fn pins_class(self) -> bool {
         self.destination.is_none()
-            && match self.selector {
-                3 | 6 => true,
-                2 | 5 => self.entry || !self.intent.manual(),
-                _ => false,
-            }
+            && (matches!(self.selector, 3 | 6)
+                || is_ac_preset(self.selector) && (self.entry || !self.intent.manual()))
     }
     /// The target pair's channel values.
     pub fn target_pair(self) -> [u16; 2] {
