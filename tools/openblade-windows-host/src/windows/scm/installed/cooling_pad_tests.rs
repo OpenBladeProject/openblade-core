@@ -455,12 +455,52 @@ async fn another_console_user_gets_the_pad_restored_first() {
     bench
         .run_until(|bench| bench.disk.ownership().is_none())
         .await;
-    bench.run_for(Duration::from_millis(100)).await;
+    bench
+        .run_until(|bench| bench.pad_status().requested == Settings::default())
+        .await;
     assert!(!bench.pad_status().active);
-    assert_eq!(bench.pad_status().requested, Settings::default());
     let writes = bench.pad.pad().writes.len();
     bench.run_for(Duration::from_millis(150)).await;
     assert_eq!(bench.pad.pad().writes.len(), writes);
+}
+
+/// The choices of the user before do not decide for the next one.
+#[tokio::test]
+async fn another_users_choices_are_forgotten() {
+    let bench = Bench::new();
+    bench.show(status(USER, None));
+    bench
+        .run_until(|bench| bench.port.pad.policy.borrow().is_some())
+        .await;
+    bench.port.pad.activate(&(OTHER.into(), SESSION)).await;
+    assert!(bench.port.pad.policy.borrow().is_none());
+}
+
+/// Stop closes the next write of an operation it finds in progress.
+#[tokio::test]
+async fn stop_ends_control_before_the_operation_in_progress_does() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    bench.world.script().owns_stop = true;
+    let (release, held) = std::sync::mpsc::channel::<()>();
+    let (entered, entries) = std::sync::mpsc::channel();
+    bench.pad.pad().hook = Some(Box::new(move |_| {
+        let _ = entered.send(());
+        let _ = held.recv();
+    }));
+    let request = Operation::Read {
+        user: USER.to_owned(),
+    };
+    let read = bench.port.pad.submit(request, Cancel::default());
+    entries.recv().unwrap();
+    assert!(bench.pad_status().active);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let stopping = bench.port.pad.clone().begin_stop(deadline);
+    assert!(!bench.pad_status().active);
+    drop(release);
+    assert!(read.reply().await.is_ok());
+    stopping.finish().await.unwrap();
+    assert!(bench.disk.ownership().is_none());
 }
 
 #[tokio::test]

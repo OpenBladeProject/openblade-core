@@ -121,6 +121,24 @@ fn a_fixed_speed_is_applied_and_released_to_the_exact_original() {
 }
 
 #[test]
+fn a_release_that_is_not_admitted_writes_nothing_and_can_be_repeated() {
+    let mut bench = controlling(&fixed(2000));
+    bench.world.state().admitted = false;
+    let reply = bench.release(true);
+    assert_eq!(reply.outcome, Outcome::Blocked);
+    assert_eq!(
+        reply.message,
+        "Cooling pad restoration is not currently admitted."
+    );
+    let status = bench.status();
+    assert!(!status.active && status.recovery_required && !status.writes_paused);
+    assert_eq!(bench.writes(), []);
+    bench.world.state().admitted = true;
+    assert_eq!(bench.release(true).outcome, Outcome::Applied);
+    assert!(bench.disk.ownership().is_none());
+}
+
+#[test]
 fn an_applied_setting_starts_again_after_a_handback_and_a_restart() {
     let mut bench = controlling(&fixed(1500));
     // Sleep: the pad is handed back and the wake applies the settings again.

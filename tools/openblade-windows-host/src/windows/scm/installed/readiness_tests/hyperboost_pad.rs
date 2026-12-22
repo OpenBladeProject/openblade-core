@@ -162,6 +162,51 @@ async fn a_refused_exit_is_tried_again() {
     rig.stop().await;
 }
 
+/// Low power belongs to its own cleanup: no attempt is made or spent.
+#[tokio::test]
+async fn low_power_makes_no_attempt() {
+    let (rig, pad) = owned_with_pad().await;
+    report_pad(&rig, &pad, Connection::Absent).await;
+    observe(&rig, Pad::Absent);
+    const POWER: u32 = windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
+    const SUSPEND: u32 = 4;
+    rig.custody.lifecycle.ingress(POWER, SUSPEND);
+    assert!(
+        rig.custody
+            .lifecycle
+            .low_power()
+            .is_some_and(|transition| transition.suspending())
+    );
+    let (due, before) = (rig.runtime.leave_without_pad_due(), writes(&rig));
+    assert!(due.is_some());
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    let left = rig
+        .runtime
+        .leave_without_pad(&mailbox, || unreachable!())
+        .await;
+    assert!(left.unwrap().is_none());
+    assert_eq!(rig.runtime.leave_without_pad_due(), due);
+    assert_eq!(writes(&rig), before);
+}
+
+/// An exit whose setter may have been submitted is the one attempt.
+#[tokio::test]
+async fn an_uncertain_exit_is_not_tried_again() {
+    let (rig, pad) = owned_with_pad().await;
+    let before = writes(&rig);
+    rig.port.state.lock().unwrap().fail_write = Some(before + 1);
+    report_pad(&rig, &pad, Connection::Absent).await;
+    observe(&rig, Pad::Absent);
+    retried(&rig).await;
+    assert_eq!(writes(&rig), before + 1);
+    assert!(pending(&rig));
+    assert_eq!(rig.runtime.leave_without_pad_due(), None);
+    retried(&rig).await;
+    assert_eq!(writes(&rig), before + 1);
+    assert!(rig.drain().await.is_err());
+    rig.source.lock().await.confirm_drained().unwrap();
+}
+
 /// Ownership that ended another way leaves nothing to exit.
 #[tokio::test]
 async fn an_ended_session_is_forgotten() {

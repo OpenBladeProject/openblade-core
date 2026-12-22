@@ -125,8 +125,15 @@ fn another_renderers_custom_frame_is_not_replaced() {
 #[test]
 fn an_uncertain_device_sends_no_further_command() {
     use crate::cooling_pad::pad_model::Trouble;
+    // A session that ended itself, and one that only read another setting.
+    for trouble in [Trouble::SetLost, Trouble::Ignored] {
+        uncertain_after(trouble);
+    }
+}
+
+fn uncertain_after(trouble: crate::cooling_pad::pad_model::Trouble) {
     let pad = Handle::default();
-    pad.pad().fail((0x0D, 0x10), 0, Trouble::SetLost);
+    pad.pad().fail((0x0D, 0x10), 0, trouble);
     let mut device = pad.device();
     let cancel = Cancel::default();
     let lost = device.set_fan(FanMode::Off, None, None, OPEN, &cancel);

@@ -59,6 +59,12 @@ impl Runtime {
         }
     }
 
+    /// When the exit may next be tried; None without a session to end.
+    #[cfg(test)]
+    pub(in super::super::super) fn leave_without_pad_due(&self) -> Option<Instant> {
+        self.pad_session.borrow().as_ref().map(|held| held.next)
+    }
+
     /// Keeps which path a confirmed entry took. A request that found
     /// HyperBoost already active took none and changes nothing.
     pub(super) fn entered_with_pad(&self, status: u8, (path, sid, session): (Path, String, u32)) {
