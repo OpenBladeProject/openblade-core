@@ -219,7 +219,10 @@ impl<S: ProbeSource> Port for Probe<'_, S> {
 }
 
 /// The one collection that answered, still open on the Reader that asked it.
-/// Dropping it closes nothing: `retire` it.
+/// Dropping it closes nothing and reports nothing: its handle, removal watch
+/// and any outstanding operation stay for the life of the process. `retire` it
+/// before the `OCCUPIED` guard is released.
+#[must_use = "a dropped collection stays open: retire it"]
 pub(super) struct Found<'s, S: ProbeSource, A: ObservationProof> {
     contract: &'static ModelContract,
     reader: Reader<Probe<'s, S>, A>,
@@ -245,7 +248,8 @@ impl<S: ProbeSource, A: ObservationProof> Found<'_, S, A> {
 
 /// Finds the control collection of the exact host. Call it on the owned
 /// firmware thread under the process-wide `OCCUPIED` guard, and run it to
-/// completion: a dropped discovery leaves its handles unconfirmed.
+/// completion: a dropped discovery leaves its handles open, as a dropped
+/// `Found` does.
 ///
 /// An error means that a candidate's retirement is unconfirmed, so the caller
 /// must keep that guard, as for every other firmware job. Every candidate that

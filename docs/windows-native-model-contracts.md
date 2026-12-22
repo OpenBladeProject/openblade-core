@@ -116,6 +116,14 @@ Nothing calls `discover` yet. The stage that does follows these rules:
   earlier verdicts of the others, which costs no ID. Only a changed set runs a
   full discovery.
 - It gives discovery a limit that allows for every candidate that may stay silent.
+- It runs `discover` to completion on the owned firmware thread, under the
+  process-wide `OCCUPIED` guard, and never inside a `select!` or a timeout that
+  can drop it. A dropped discovery, or a dropped `Found`, leaves its handles open
+  for the life of the process, and nothing reports it. It calls `Found::retire`
+  before it releases the guard, and keeps the guard when that fails.
+- The pool keeps one ID for each class and command until that command is answered
+  again. On a `1F` model, a session that uses many different commands can
+  therefore run out of IDs sooner when probes were silent.
 
 ### Deviations from managed
 
