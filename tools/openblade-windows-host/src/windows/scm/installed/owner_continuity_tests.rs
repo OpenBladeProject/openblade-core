@@ -5,6 +5,7 @@
 use super::super::fixture::OwnerRoot;
 use super::*;
 use crate::native_owner_record::digest;
+use crate::native_package::Undrained;
 
 const EPOCH: char = '2';
 
@@ -24,9 +25,25 @@ fn reservation(epoch: char, pid: u64) -> Record {
 }
 
 /// Why the process holding `store` stays recovery-only, `None` when it may
-/// open the next run.
+/// open the next run. Without `launches_drained`, none of the first nine
+/// processes left its drain record.
 fn found(launches_drained: bool, store: &Store) -> Option<Unclean> {
-    clean_end(launches_drained, store).err()
+    let undrained: &[u64] = if launches_drained {
+        &[]
+    } else {
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9]
+    };
+    left(undrained, store)
+}
+
+/// `found` after the processes `undrained` left no drain record.
+fn left(undrained: &[u64], store: &Store) -> Option<Unclean> {
+    let processes: Vec<String> = undrained
+        .iter()
+        .map(|pid| reservation(EPOCH, *pid).process)
+        .collect();
+    let processes: Vec<&str> = processes.iter().map(String::as_str).collect();
+    clean_end(&Undrained::of(&processes), store).err()
 }
 
 fn nonce(epoch: char, pid: u64) -> String {
@@ -182,20 +199,35 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
     assert_eq!(records(&root).len(), 4);
 }
 
-/// An earlier launch without its drain record is an unclean end whatever
-/// the owner history holds: that process may have been killed after it
-/// retired, or may never have opened a run.
+/// A launch without its drain record ends native control only while its own
+/// owner run is open. A process that opened no run sent no setter, and one
+/// whose run is Retired had let go of the laptop: the next process writes.
 #[test]
-fn an_undrained_launch_is_an_unclean_end_over_any_history() {
+fn an_undrained_launch_counts_only_with_its_own_open_run() {
+    // No run at all: a first start that ended before it took the laptop.
     let root = OwnerRoot::new("continuity-undrained");
-    assert_eq!(
-        found(false, &root.store().unwrap()),
-        Some(Unclean::UndrainedLaunch)
-    );
+    assert_eq!(found(false, &root.store().unwrap()), None);
+    // Its run is Retired, and the next process opens the next one.
     history(&root, &[(EPOCH, 1, RUN)]);
-    let store = root.store().unwrap();
-    assert_eq!(found(true, &store), None);
-    assert_eq!(found(false, &store), Some(Unclean::UndrainedLaunch));
+    let mut second = root.store().unwrap();
+    assert_eq!(found(false, &second), None);
+    second.activate_injected(reservation(EPOCH, 2)).unwrap();
+    drop(second);
+    // Its run is open: the launch is why the next process never writes.
+    for (tag, phases) in [
+        ("reserved", &RUN[..1]),
+        ("active", &RUN[..2]),
+        ("retiring", &RUN[..3]),
+    ] {
+        let root = OwnerRoot::new(&format!("continuity-undrained-{tag}"));
+        history(&root, &[(EPOCH, 1, RUN), (EPOCH, 2, phases)]);
+        let store = root.store().unwrap();
+        assert_eq!(left(&[2], &store), Some(Unclean::UndrainedLaunch), "{tag}");
+        assert_eq!(found(false, &store), Some(Unclean::UndrainedLaunch));
+        // Another process's undrained launch is not: the history's end is.
+        assert_eq!(left(&[1], &store), Some(Unclean::UnretiredOwner), "{tag}");
+        assert_eq!(found(true, &store), Some(Unclean::UnretiredOwner));
+    }
 }
 
 /// A run that did not reach Retired is never continued: not by the next
@@ -427,7 +459,7 @@ fn both_readers_judge_the_shared_owner_histories_alike() {
         let store = root.store();
         assert_eq!(store.is_ok(), case.loads, "{}", case.name);
         assert_eq!(
-            store.is_ok_and(|store| clean_end(true, &store).is_ok()),
+            store.is_ok_and(|store| found(true, &store).is_none()),
             case.retired,
             "{}",
             case.name

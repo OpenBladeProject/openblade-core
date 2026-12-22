@@ -1,6 +1,6 @@
 //! Concrete read-only transfer. No firmware owner history or mutation authority.
 #[cfg(feature = "service-thermal-mutation-v1")]
-use super::ownership::durable::continuity::{CleanEnd, Unclean, clean_end};
+use super::ownership::durable::continuity::{CleanEnd, Unclean};
 use super::{Observation, Snapshot, subscription::Publication};
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
@@ -795,30 +795,35 @@ impl ReadLease {
             return Err(deny());
         }
         held.push(original);
-        // One read run per process, each create-new (`read_run`). An observing
-        // composition has one read run per generation: its second process
-        // finds the first run's record and is refused here.
+        // One read run per process, each create-new (`read_run`). The
+        // exclusion and owner writer handles are already held, so with
+        // mutation the run's beginning also decides, once, whether this
+        // process may ever write (`Run::begin`).
         let run = read_run::Run {
             epoch: &origin.epoch,
             pid: origin.pid,
             created: origin.created,
         };
-        let acquisition = run.acquisition(&mapping);
-        let names = run.first();
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let names = match record(&root, &names.acquired, &mut held) {
-            // The exclusion and owner writer handles are already held, so the
-            // process of that first run is gone, whatever it left.
-            Ok(first) => run.later(&first, &mapping)?,
-            Err(error) if matches!(error.raw_os_error(), Some(2 | 3)) => names,
-            Err(error) => return Err(error),
+        let read_run::Begun {
+            acquisition,
+            retired,
+            clean_end,
+        } = run.begin(
+            &mapping,
+            &origin.undrained_launches()?,
+            &owner,
+            |name| record(&root, name, &mut held),
+            |name, bytes| create_attempt_record(&root, name, bytes),
+        )?;
+        // An observing composition has one read run per generation: its
+        // second process finds the first run's record and is refused here.
+        #[cfg(not(feature = "service-thermal-mutation-v1"))]
+        let (acquisition, retired) = {
+            let (acquisition, names) = (run.acquisition(&mapping), run.first());
+            create_attempt_record(&root, &names.acquired, &acquisition)?;
+            (acquisition, names.retired)
         };
-        // Whether this process may ever write is decided here, once, from
-        // what the processes before it left (`continuity`), and never from
-        // the read run it records next.
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        let clean_end = clean_end(origin.earlier_launches_drained()?, &owner);
-        create_attempt_record(&root, &names.acquired, &acquisition)?;
         let proof = ReadAdmission {
             lifecycle: 1,
             generation: Sha256::digest(&acquisition).into(),
@@ -835,7 +840,7 @@ impl ReadLease {
                 _build: build,
             })),
             proof,
-            retirement_name: names.retired,
+            retirement_name: retired,
             #[cfg(feature = "service-thermal-mutation-v1")]
             clean_end,
             state: AtomicU8::new(0),

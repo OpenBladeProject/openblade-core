@@ -3,18 +3,21 @@
 //!
 //! A native generation outlives its Service process: the process ends at
 //! Stop or with Windows, and a later process of the same generation starts.
-//! That process may write again only after a clean end of every process
-//! before it: each left its drain record, the owner history is empty or ends
-//! Retired, and the thermal journal holds nothing in doubt. An earlier
-//! process that drained had already retired its owner run and its read run
-//! (`ReadLease::confirm_drained`), so the drain record stands for both.
+//! That process may write again only after a clean end before it: the owner
+//! history is empty or ends Retired, a whole run still fits its bound, and
+//! the thermal journal holds nothing in doubt. A launch without a drain
+//! record does not end native control by itself: a process that opened no
+//! run sent no setter, and one whose run is Retired had let go of the
+//! laptop. Only an undrained launch whose own run is still open counts
+//! (`Unclean::UndrainedLaunch`), as a second guard beside the history's end.
 //!
 //! Anything else is an unclean end, and the process stays recovery-only for
 //! its whole life: it reads and never opens a run. Nothing here proves a
 //! crash or admits one. A later stage that does would relax, without a new
-//! record format: `Unclean::UndrainedLaunch` for a launch that has its exit
-//! record (`attempts\exited-PID-CREATED.bin`, which the launcher refuses
-//! today), `Unclean::UnretiredOwner` together with the phase check in
+//! record format:
+//! `Unclean::UndrainedLaunch` for a launch that has its exit record
+//! (`attempts\exited-PID-CREATED.bin`, which the launcher refuses today),
+//! `Unclean::UnretiredOwner` together with the phase check in
 //! `native_owner_record::require_transition` for that process's run, and
 //! `Unclean::ThermalUnsettled` and `Unclean::FanOwned` for rows of that run,
 //! once a successor can classify them.
@@ -22,13 +25,15 @@
 //! The journal is part of the decision because its rows belong to the run
 //! that wrote them. No other owner can settle a row or hand back a fan
 //! (`thermal_history::rows`), and Setup classifies unsettled rows only for
-//! the last, exited run of a history (WindowsNativeThermalHistory.cs). A run
-//! opened only over a settled journal keeps every unsettled row and owned
-//! fan in the last run, where both can still be resolved. The keyboard
-//! Driver-mode record and the one-shot pending record are not part of it:
-//! each names no run, pauses its own writers in every process, and is
-//! resolved read-only by whichever process owns the writer
-//! (`driver_mode_ledger`, `one_shot_mutation`).
+//! the last run of a history, and only while that run is not Retired
+//! (WindowsNativeThermalHistory.cs). A run opened only over a settled
+//! journal keeps every unsettled row and owned fan in the run that wrote
+//! it. Nothing settles them once that run is Retired: a Stop that retires
+//! its run over one leaves every later process recovery-only, and Setup
+//! refuses that history as well. The keyboard Driver-mode record and the
+//! one-shot pending record are not part of it: each names no run, pauses
+//! its own writers in every process, and is resolved read-only by whichever
+//! process owns the writer (`driver_mode_ledger`, `one_shot_mutation`).
 //!
 //! The decision is taken once, when read custody is acquired, under the
 //! exclusive handles of a live process: this generation's attempt custody,
@@ -36,12 +41,14 @@
 //! change the evidence between the decision and the activation it admits.
 //! It writes nothing.
 use super::*;
+use crate::native_package::Undrained;
 use openblade_domain::thermal_mutation::settled;
 
 /// Why a process may not open the next owner run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::installed) enum Unclean {
-    /// An earlier process of this generation left no drain record.
+    /// An earlier process of this generation left no drain record and its
+    /// owner run is not Retired: it ended while it could write.
     UndrainedLaunch,
     /// The last owner record is not Retired.
     UnretiredOwner,
@@ -67,21 +74,23 @@ pub(in crate::installed) enum Unclean {
 pub(in crate::installed) struct CleanEnd(());
 
 /// Whether the process holding `owner` may open the history's next run: the
-/// proof that it may, or why it stays recovery-only. `launches_drained` is
-/// whether every earlier process of this generation left its drain record
-/// (`Origin::earlier_launches_drained`).
+/// proof that it may, or why it stays recovery-only. `undrained` names the
+/// earlier processes of this generation that left no drain record
+/// (`Origin::undrained_launches`).
 pub(in crate::installed) fn clean_end(
-    launches_drained: bool,
+    undrained: &Undrained,
     owner: &Store,
 ) -> Result<CleanEnd, Unclean> {
-    if !launches_drained {
-        return Err(Unclean::UndrainedLaunch);
-    }
-    if owner
+    let open = owner
         .last
         .as_ref()
-        .is_some_and(|last| last.phase != Phase::Retired)
-    {
+        .filter(|last| last.phase != Phase::Retired);
+    // The second guard: the process of the open run never drained. A launch
+    // with no run, or with a Retired one, leaves nothing in doubt.
+    if open.is_some_and(|last| undrained.holds(&last.process)) {
+        return Err(Unclean::UndrainedLaunch);
+    }
+    if open.is_some() {
         return Err(Unclean::UnretiredOwner);
     }
     if !owner.run_fits() {

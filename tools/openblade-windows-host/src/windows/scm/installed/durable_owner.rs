@@ -59,7 +59,7 @@ mod laptop_pending_store;
 mod driver_mode_record_absent_tests;
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 #[path = "durable_owner_fixture.rs"]
-mod fixture;
+pub(in crate::installed) mod fixture;
 
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 type RecordCheck = Arc<dyn Fn(&Record, bool) -> io::Result<()> + Send + Sync>;
