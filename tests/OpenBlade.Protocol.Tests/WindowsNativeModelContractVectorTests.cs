@@ -25,7 +25,11 @@ public sealed class WindowsNativeModelContractVectorTests
 
     private static readonly RgbColor Red = new(0x90, 0x10, 0x20);
     private static readonly RgbColor Blue = new(0x10, 0x20, 0x90);
-    private static readonly PowerSource[] Sources = [PowerSource.PluggedIn, PowerSource.UsbC, PowerSource.Battery];
+    private static readonly PowerSource[] Sources =
+        [PowerSource.PluggedIn, PowerSource.UsbC, PowerSource.ExternalUnknown, PowerSource.Battery];
+    // Every defined 07/8F reply, and one with an undefined bit, which every
+    // reader rejects.
+    private static readonly byte[] PowerModeControls = [.. Enumerable.Range(0x00, 0x11).Select(value => (byte)value)];
 
     private static readonly JsonSerializerOptions CapabilityOptions = new(JsonSerializerDefaults.Web)
     {
@@ -76,7 +80,7 @@ public sealed class WindowsNativeModelContractVectorTests
         };
         await RecordThermalAsync(row, create, enabled);
         row["fanMetadataBounds"] = await RecordFanMetadataAsync(model, enabled);
-        await RecordPowerAsync(row, create, enabled);
+        await RecordPowerAsync(row, create, enabled, sourceReviewed: true);
         row["localDimmingMiniLed"] = new JsonObject
         {
             ["enabled"] = Project(ExperimentalBladePort.WithLocalDimmingAdmission(
@@ -122,7 +126,7 @@ public sealed class WindowsNativeModelContractVectorTests
             },
         };
         await RecordThermalAsync(row, model.Create, model.Capabilities);
-        await RecordPowerAsync(row, model.Create, model.Capabilities);
+        await RecordPowerAsync(row, model.Create, model.Capabilities, sourceReviewed: false);
         row["fanStop"] = RecordFanStop(model.ModelNumber, model.Handle.ProductId, model.ProductName);
         return row;
     }
@@ -190,6 +194,7 @@ public sealed class WindowsNativeModelContractVectorTests
         }
         row["readableCustomLevels"] = Text(string.Join(' ', readable));
 
+        row["maximumFans"] = await RecordMaximumFansAsync(create, capabilities);
         row["queryProfiles"] = await RecordQueryProfilesAsync(create, capabilities);
         row["acknowledgement"] = await RecordAcknowledgementsAsync(create, capabilities);
 
@@ -200,6 +205,64 @@ public sealed class WindowsNativeModelContractVectorTests
                 row[$"fans{mode}{source}"] = await RecordFanEntryAsync(create, capabilities, presets, source, mode);
             }
         }
+    }
+
+    // The 07/0F byte that turns the Custom maximum fans on or off over each 07/8F
+    // byte, or what managed does instead of writing it. Custom cannot be set on
+    // battery; leaving it for the battery preset still turns them off there.
+    private static async Task<JsonNode?> RecordMaximumFansAsync(PortFactory create, DeviceCapabilities capabilities)
+    {
+        if (capabilities.CustomPerformance?.SupportsMaximumFans != true)
+        {
+            return null;
+        }
+        var outcomes = new JsonObject();
+        foreach (PowerSource source in Sources)
+        {
+            foreach (bool enable in source == PowerSource.Battery ? new[] { true } : [true, false])
+            {
+                CustomPerformanceSettings settings =
+                    new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low) { MaximumFans = enable };
+                outcomes[$"{(enable ? "on" : "off")}/{source}"] = await RecordAsync(
+                    source, port => port.SetCustomPerformanceAsync(settings, CancellationToken.None));
+            }
+        }
+        if (capabilities.PerformancePresets.Contains(PerformancePreset.BatteryBalanced))
+        {
+            outcomes[$"leave/{PowerSource.Battery}"] = await RecordAsync(PowerSource.Battery,
+                port => port.SetPerformanceAsync(PerformancePreset.BatteryBalanced, CancellationToken.None));
+        }
+        return outcomes;
+
+        Task<JsonNode?> RecordAsync(PowerSource source, Func<IProductionBatteryPort, Task> operation) =>
+            RecordByPowerModeControlAsync(flags => OutcomeAsync(create,
+                new Firmware { Mode = [4, 4], PowerModeControl = flags }, source, 0x0F, operation));
+    }
+
+    private static async Task<JsonNode?> RecordByPowerModeControlAsync(Func<byte, Task<string>> outcome,
+        Func<byte, bool>? recorded = null)
+    {
+        var outcomes = new List<string>();
+        foreach (byte flags in PowerModeControls.Where(flags => recorded?.Invoke(flags) != false))
+        {
+            outcomes.Add($"{flags:X2}={await outcome(flags)}");
+        }
+        return Text(string.Join(' ', outcomes));
+    }
+
+    // The one class 07 byte an operation writes. "InEffect" finished without that
+    // write, and "Refused" stopped before any write.
+    private static async Task<string> OutcomeAsync(PortFactory create, Firmware firmware, PowerSource source,
+        byte commandId, Func<IProductionBatteryPort, Task> operation)
+    {
+        await using IProductionBatteryPort port = create(firmware, source);
+        if (!await AttemptAsync(firmware, () => operation(port)))
+        {
+            return "Refused";
+        }
+        Write[] writes = [.. firmware.Writes.Where(write => write.Class == 0x07 && write.Id == commandId)];
+        return writes.Length == 0 ? "InEffect"
+            : Assert.Single(writes).Arguments[0].ToString("X2", CultureInfo.InvariantCulture);
     }
 
     // Presets whose confirmed state admits this fan mode, with the selector byte
@@ -358,7 +421,14 @@ public sealed class WindowsNativeModelContractVectorTests
         return cases;
     }
 
-    private static async Task RecordPowerAsync(JsonObject row, PortFactory create, DeviceCapabilities capabilities)
+    // The Service decides some battery requests before the port of the two
+    // validated models sees them: it drops a request already in effect
+    // (BatteryOperationPlanner), refuses a charge-limit change while temporary
+    // full charge is active or unread, and starts that charge only over a limit
+    // and off battery (ServiceControlRuntime). Their rows hold what the port
+    // decides. The port of the other models repeats every one of these rules.
+    private static async Task RecordPowerAsync(JsonObject row, PortFactory create, DeviceCapabilities capabilities,
+        bool sourceReviewed)
     {
         if (capabilities.ChargeLimits.Count == 0)
         {
@@ -406,7 +476,34 @@ public sealed class WindowsNativeModelContractVectorTests
                 ["writes"] = Text(string.Join(' ', wires)),
                 ["disable"] = $"{await WriteAsync(0xC6, port => port.SetProtectionOffAsync(CancellationToken.None)):X2}",
                 ["reads"] = Text(string.Join(' ', reads)),
+                ["independentOfTemporaryFullCharge"] = capabilities.ChargePolicyIndependentOfTemporaryFullCharge,
+                ["repeated"] = sourceReviewed ? Text(await ChargeAsync(0xC6, 0x00, limit: 70)
+                    + " " + await ChargeAsync(0x50, 0x00, limit: null)) : null,
+                ["limitByPowerModeControl"] = await RecordByPowerModeControlAsync(
+                    flags => ChargeAsync(0xC6, flags, limit: 60), PortDecidesLimit),
+                ["disableByPowerModeControl"] = await RecordByPowerModeControlAsync(
+                    flags => ChargeAsync(0xC6, flags, limit: null), PortDecidesLimit),
+                // The last readable 07/8F, before the reply stops being valid.
+                ["limitAfterUnreadable"] = await RecordByPowerModeControlAsync(
+                    flags => ChargeAsync(0xC6, 0x10, limit: 60, lastReadable: flags),
+                    flags => sourceReviewed && flags is 0x00 or 0x04),
             };
+
+            bool PortDecidesLimit(byte flags) => sourceReviewed || (flags & 0x14) == 0;
+            Task<string> ChargeAsync(byte baseline, byte flags, int? limit, byte? lastReadable = null)
+            {
+                var firmware = new Firmware { Battery = baseline, PowerModeControl = lastReadable ?? flags };
+                return OutcomeAsync(create, firmware, PowerSource.PluggedIn, 0x12, async port =>
+                {
+                    if (lastReadable is not null)
+                    {
+                        _ = await port.QueryTemporaryFullChargeAsync(CancellationToken.None);
+                        firmware.PowerModeControl = flags;
+                    }
+                    await (limit is { } percent ? port.SetChargeLimitAsync(percent, CancellationToken.None)
+                        : port.SetProtectionOffAsync(CancellationToken.None));
+                });
+            }
         }
 
         if (!capabilities.SupportsTemporaryFullCharge)
@@ -414,28 +511,27 @@ public sealed class WindowsNativeModelContractVectorTests
             row["temporaryFullCharge"] = null;
             return;
         }
-        var admitted = new List<string>();
-        foreach (PowerSource source in Sources)
+        // The written byte by requested state, charge policy and power source.
+        var charges = new JsonObject();
+        foreach (bool enable in new[] { true, false })
         {
-            foreach (bool enable in new[] { true, false })
+            foreach (byte battery in sourceReviewed ? new byte[] { 0xC6, 0x50 } : [0xC6])
             {
-                foreach (byte other in new byte[] { 0x00, 0x01, 0x02, 0x08 })
+                foreach (PowerSource source in Sources)
                 {
-                    var firmware = new Firmware
+                    if (!sourceReviewed && enable && source == PowerSource.Battery)
                     {
-                        Battery = 0xC6,
-                        PowerModeControl = (byte)(other | (enable ? 0 : 4)),
-                    };
-                    await using IProductionBatteryPort port = create(firmware, source);
-                    if (await AttemptAsync(firmware,
-                        () => port.SetTemporaryFullChargeAsync(enable, CancellationToken.None)))
-                    {
-                        admitted.Add($"{source}/{(other | (enable ? 0 : 4)):X2}={firmware.PowerModeControl:X2}");
+                        continue;
                     }
+                    charges[$"{(enable ? "on" : "off")}/{battery:X2}/{source}"] =
+                        await RecordByPowerModeControlAsync(flags => OutcomeAsync(create,
+                            new Firmware { Battery = battery, PowerModeControl = flags }, source, 0x0F,
+                            port => port.SetTemporaryFullChargeAsync(enable, CancellationToken.None)),
+                            flags => sourceReviewed || (flags & 4) != 0 != enable);
                 }
             }
         }
-        row["temporaryFullCharge"] = Text(string.Join(' ', admitted));
+        row["temporaryFullCharge"] = charges;
     }
 
     private static async Task<JsonObject> RecordLightingAsync(ExperimentalBladeModel model)
@@ -452,32 +548,20 @@ public sealed class WindowsNativeModelContractVectorTests
             _ = await port.ReadIndependentLightingAsync(CancellationToken.None);
         }
 
+        DeviceCapabilities capabilities = ExperimentalBladePort.CreateCapabilities(model, enabled: true);
         var setters = new JsonObject();
-        foreach (LightingSettings settings in new[]
+        foreach ((string name, LightingSettings[] variants) in EffectRequests(capabilities.KeyboardLightingLayoutId))
         {
-            LightingSettingsFactory.Off(),
-            LightingSettingsFactory.Static(Blue, 60),
-            LightingSettingsFactory.SpectrumCycling(60),
-            LightingSettingsFactory.BreathingRandom(60),
-            LightingSettingsFactory.Wave(LightingDirection.Rightward, 60),
-        })
-        {
-            if (!ExperimentalBladePort.CreateExperimentalLightingEffects(model, enabled: true).Contains(settings.Effect))
+            if (!capabilities.LightingEffects.Contains(variants[0].Effect))
             {
                 continue;
             }
-            // Start from an effect the request differs from, so a setter is due.
-            var firmware = new Firmware { Effect = settings.Effect == LightingEffect.Spectrum ? (byte)2 : (byte)3 };
-            await using ExperimentalBladePort port = CreateExperimental(model, firmware, PowerSource.PluggedIn);
-            if (port.RequiresLightingRendererOwnership(settings) && settings.Effect != LightingEffect.Static)
-            {
-                setters[settings.Effect.ToString()] = "HostFrames";
-                continue;
-            }
-            await port.SetLightingAsync(settings, CancellationToken.None);
-            setters[settings.Effect.ToString()] = string.Join(' ', firmware.Writes
-                .Where(write => write is { Class: 0x0F } or { Class: 0x03, Id: 0x0A or 0x0B })
-                .Select(write => $"{write.Class:X2}{write.Id:X2}").Distinct());
+            // Off is the one effect with, and only with, no brightness.
+            byte[] levels = name == "Off" ? [0] : [1, 60, 100];
+            string[] routes = await Task.WhenAll(variants
+                .SelectMany(settings => levels.Select(value => settings with { Brightness = value }))
+                .Select(settings => RouteEffectAsync(model, settings)));
+            setters[name] = Assert.Single(routes.Distinct());
         }
 
         return new JsonObject
@@ -491,6 +575,73 @@ public sealed class WindowsNativeModelContractVectorTests
             ["effectSetters"] = setters,
             ["frame"] = await RecordFrameAsync(model),
         };
+    }
+
+    // Every effect with each of its settings. A name holds the settings that must
+    // share one route on every model; breathing colors and wave direction choose
+    // the command, so each of those has its own name.
+    private static IEnumerable<(string Name, LightingSettings[] Variants)> EffectRequests(string? layoutId)
+    {
+        const byte brightness = 60;
+        LightingDirection[] directions = Enum.GetValues<LightingDirection>();
+        StarlightLightingDuration[] stars = Enum.GetValues<StarlightLightingDuration>();
+        yield return ("Off", [LightingSettingsFactory.Off()]);
+        yield return ("Static", [LightingSettingsFactory.Static(Blue, brightness),
+            LightingSettingsFactory.Static(default, brightness)]);
+        yield return ("Spectrum", [LightingSettingsFactory.SpectrumCycling(brightness)]);
+        yield return ("Breathing/Random", [LightingSettingsFactory.BreathingRandom(brightness)]);
+        yield return ("Breathing/Single", [LightingSettingsFactory.BreathingSingle(Blue, brightness)]);
+        yield return ("Breathing/Dual", [LightingSettingsFactory.BreathingDual(Blue, Red, brightness)]);
+        foreach (LightingDirection direction in directions)
+        {
+            yield return ($"Wave/{direction}", [LightingSettingsFactory.Wave(direction, brightness)]);
+        }
+        yield return ("Reactive", [.. Enum.GetValues<ReactiveLightingDuration>()
+            .Select(duration => LightingSettingsFactory.Reactive(Blue, brightness, duration))]);
+        yield return ("Tidal", [.. directions.SelectMany(direction => new[] { false, true }
+            .Select(random => LightingSettingsFactory.Tidal(Blue, Red, random, direction, brightness)))]);
+        yield return ("Starlight", [.. stars.SelectMany(duration => new[]
+        {
+            LightingSettingsFactory.StarlightSingle(Blue, brightness, duration),
+            LightingSettingsFactory.StarlightDual(Blue, Red, brightness, duration),
+            LightingSettingsFactory.StarlightRandom(brightness, duration),
+        })]);
+        yield return ("Wheel", [.. Enum.GetValues<LightingRotationDirection>()
+            .Select(direction => LightingSettingsFactory.Wheel(direction, brightness))]);
+        yield return ("Ripple", [LightingSettingsFactory.Ripple(Blue, brightness)]);
+        yield return ("AmbientAwareness", [.. Enum.GetValues<AmbientAwarenessRegion>()
+            .Select(region => LightingSettingsFactory.AmbientAwareness(region, brightness))]);
+        yield return ("AudioMeter", [LightingSettingsFactory.AudioMeter(1, brightness),
+            LightingSettingsFactory.AudioMeter(4, brightness)]);
+        yield return ("Fire", [LightingSettingsFactory.Fire(brightness)]);
+        if (layoutId is not null)
+        {
+            int slots = layoutId == KeyboardLightingLayoutIds.Rz09_0529
+                ? Rz090529KeyboardLightingLayout.SlotCount : AmbientLightingFrame.SlotCount;
+            string timeline = KeyboardLightingSequenceCodec.Encode([new(100, new RgbColor[slots])], layoutId);
+            yield return ("Sequence", [.. new[] { false, true }
+                .Select(loop => LightingSettingsFactory.Sequence(layoutId, timeline, loop, brightness))]);
+        }
+    }
+
+    // The commands one effect request sends, "HostFrames" when the host renders
+    // it, or "Refused" when the model does not offer that setting.
+    private static async Task<string> RouteEffectAsync(ExperimentalBladeModel model, LightingSettings settings)
+    {
+        // Start from an effect the request differs from, so a setter is due.
+        var firmware = new Firmware { Effect = settings.Effect == LightingEffect.Spectrum ? (byte)2 : (byte)3 };
+        await using ExperimentalBladePort port = CreateExperimental(model, firmware, PowerSource.PluggedIn);
+        if (port.RequiresLightingRendererOwnership(settings) && settings.Effect != LightingEffect.Static)
+        {
+            return "HostFrames";
+        }
+        if (!await AttemptAsync(firmware, () => port.SetLightingAsync(settings, CancellationToken.None)))
+        {
+            return "Refused";
+        }
+        return string.Join(' ', firmware.Writes
+            .Where(write => write is { Class: 0x0F } or { Class: 0x03, Id: 0x0A or 0x0B })
+            .Select(write => $"{write.Class:X2}{write.Id:X2}").Distinct());
     }
 
     // The volatile keyboard frame: rows, row payload bytes, whether each row uses
@@ -845,7 +996,11 @@ public sealed class WindowsNativeModelContractVectorTests
                 Store(key, arguments);
                 reply = StatusOnly == key ? [] : arguments;
             }
-            return Task.FromResult(new HidSessionResult<ReadOnlyMemory<byte>>(reply, null));
+            return Task.FromResult(new HidSessionResult<ReadOnlyMemory<byte>>(reply, null)
+            {
+                // As the real session marks every completed adapter reply.
+                UnclassifiedAdapterResponseAvailable = OrdinaryThermalPowerAdmission.IsAdapterQuery(command),
+            });
         }
 
         public Task<HidSessionResult<ReadOnlyMemory<byte>>> SubmitAsync(RazerCommandSpec command,
@@ -881,6 +1036,7 @@ public sealed class WindowsNativeModelContractVectorTests
             {
                 PowerSource.Battery => [0x00, 0x11],
                 PowerSource.UsbC => [0x07, 0x11],
+                PowerSource.ExternalUnknown => [0x10, 0x10],
                 _ => [0x11, 0x11],
             },
             (0x0F, 0x98) => arguments.Length == 1 ? [startupDisabled] : [arguments[0], startupDisabled],
@@ -941,6 +1097,8 @@ public sealed class WindowsNativeModelContractVectorTests
                         [4] => [0, 5, 3, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                         [1, byte direction] => [0, 5, 4, direction, 40, 0, 0, 0, 0, 0, 0, 0],
                         [3, 3] => [0, 5, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+                        [3, 1, byte red, byte green, byte blue] => [0, 5, 2, 0, 0, 1, red, green, blue, 0, 0, 0],
+                        [3, 2, .. { Length: 6 } colors] => [0, 5, 2, 0, 0, 2, .. colors],
                         [6, byte red, byte green, byte blue] => [0, 5, 1, 0, 0, 1, red, green, blue, 0, 0, 0],
                         [0] => [0, 5, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
                         _ => effect,
@@ -948,6 +1106,10 @@ public sealed class WindowsNativeModelContractVectorTests
                     if (arguments is [6, byte r, byte g, byte b])
                     {
                         standardEffect = [6, r, g, b, 0];
+                    }
+                    else if (arguments is [3, 1, _, _, _])
+                    {
+                        standardEffect = arguments;
                     }
                     break;
                 case (0x03, 0x0B or 0x02 or 0x00) or (0x0F, 0x03):

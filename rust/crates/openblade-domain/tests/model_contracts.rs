@@ -9,14 +9,20 @@ use openblade_domain::{
     fan_recipe::FanIntent,
     model::{
         ALL, Basis, ControlCollection, ModelContract,
-        fans::{OnBattery, Range, Ranges, STEP_RPM},
+        fans::{Range, Ranges, STEP_RPM},
         features::{
             CpuPowerLimit, CpuVoltageOffset, GpuOffsets, GpuTuning, HyperBoost, LaptopControl,
             REFUSED_SKU_INDEX, ThxStack,
         },
         find,
-        lighting::{BreathingColors, Effect, FrameSelection, Keyboard, Setter},
-        power::{Charging, LocalDimming, TemporaryFullCharge},
+        lighting::{
+            BreathingColors, BreathingMode, Effect, EffectRequest, FrameSelection, Keyboard,
+            Setter, WaveDirection,
+        },
+        power::{
+            BytePlan, Charging, FullChargeReading, LocalDimming, MAXIMUM_FANS,
+            TEMPORARY_FULL_CHARGE, TemporaryFullCharge,
+        },
         served::{Area, NATIVE_SERVED, serves},
         thermal::{Mode, PowerSource, Preset, Readback},
         wire::Acknowledgement,
@@ -30,26 +36,47 @@ use serde_json::{Map, Value, json};
 
 const ROWS: &str =
     include_str!("../../../../tools/openblade-windows-host/tests/data/native-model-contracts.json");
-const SOURCES: [PowerSource; 3] = [
-    PowerSource::PluggedIn,
-    PowerSource::UsbC,
-    PowerSource::Battery,
+/// Every power source, with the recorded managed name.
+const SOURCES: [(PowerSource, &str); 4] = [
+    (PowerSource::PluggedIn, "PluggedIn"),
+    (PowerSource::UsbC, "UsbC"),
+    (PowerSource::UnclassifiedExternal, "ExternalUnknown"),
+    (PowerSource::Battery, "Battery"),
 ];
-const EFFECTS: [Effect; 14] = [
-    Effect::Off,
-    Effect::Static,
-    Effect::Spectrum,
-    Effect::Breathing,
-    Effect::Reactive,
-    Effect::Tidal,
-    Effect::Starlight,
-    Effect::Wave,
-    Effect::Wheel,
-    Effect::Ripple,
-    Effect::AmbientAwareness,
-    Effect::AudioMeter,
-    Effect::Fire,
-    Effect::Sequence,
+/// Every effect request, with its recorded name.
+const REQUESTS: [(EffectRequest, &str); 17] = [
+    (EffectRequest::Off, "Off"),
+    (EffectRequest::Static, "Static"),
+    (EffectRequest::Spectrum, "Spectrum"),
+    (
+        EffectRequest::Breathing(BreathingMode::Random),
+        "Breathing/Random",
+    ),
+    (
+        EffectRequest::Breathing(BreathingMode::Single),
+        "Breathing/Single",
+    ),
+    (
+        EffectRequest::Breathing(BreathingMode::Dual),
+        "Breathing/Dual",
+    ),
+    (EffectRequest::Reactive, "Reactive"),
+    (EffectRequest::Tidal, "Tidal"),
+    (EffectRequest::Starlight, "Starlight"),
+    (
+        EffectRequest::Wave(WaveDirection::Leftward),
+        "Wave/Leftward",
+    ),
+    (
+        EffectRequest::Wave(WaveDirection::Rightward),
+        "Wave/Rightward",
+    ),
+    (EffectRequest::Wheel, "Wheel"),
+    (EffectRequest::Ripple, "Ripple"),
+    (EffectRequest::AmbientAwareness, "AmbientAwareness"),
+    (EffectRequest::AudioMeter, "AudioMeter"),
+    (EffectRequest::Fire, "Fire"),
+    (EffectRequest::Sequence, "Sequence"),
 ];
 const AREAS: [Area; 10] = [
     Area::Performance,
@@ -119,6 +146,37 @@ fn range(value: Range) -> String {
 
 fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|byte| format!("{byte:02X}")).collect()
+}
+
+/// A 07/8F byte through the one decoder, in a complete reply.
+fn power_flags(raw: u8) -> Option<u8> {
+    let mut reply = RazerReport::create(1, 0x07, 0x8F, &[raw])
+        .expect("reply")
+        .encode();
+    reply[0] = 2;
+    battery::power_flags(&battery::temporary_query(1), &reply).ok()
+}
+
+/// What a plan does over each recorded 07/8F byte. A byte the decoder rejects
+/// leaves the request without a confirmed one, which refuses it.
+fn by_power_mode_control(recorded: impl Fn(u8) -> bool, plan: impl Fn(u8) -> BytePlan) -> Value {
+    (0x00..=0x10)
+        .filter(|raw| recorded(*raw))
+        .map(|raw| {
+            let plan = power_flags(raw).map_or(BytePlan::Refused, &plan);
+            format!("{raw:02X}={}", outcome(plan))
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+        .into()
+}
+
+fn outcome(plan: BytePlan) -> String {
+    match plan {
+        BytePlan::InEffect => "InEffect".to_owned(),
+        BytePlan::Write(raw) => format!("{raw:02X}"),
+        BytePlan::Refused => "Refused".to_owned(),
+    }
 }
 
 struct Members(Map<String, Value>);
@@ -194,7 +252,6 @@ impl From<Members> for Value {
 }
 
 fn device_capabilities(row: &ModelContract) -> Members {
-    let validated = row.basis == Basis::PhysicallyValidated;
     let mut members = Members(Map::new());
     let presets: Vec<Preset> = row
         .thermal
@@ -349,58 +406,7 @@ fn device_capabilities(row: &ModelContract) -> Members {
             ]),
         );
     }
-    let (source, trial) = fan_stop_evidence(row);
-    assert!(validated || !trial);
-    members.flag("hasFanStopSourceEvidence", source);
-    members.flag("hasFanStopTrialEvidence", trial);
     members
-}
-
-/// The Fan Stop contracts need the `fan-stop` feature. Without it the recorded
-/// members stand for themselves, and only their agreement is checked.
-#[cfg(feature = "fan-stop")]
-fn fan_stop(row: &ModelContract) -> Vec<(String, bool)> {
-    row.fan_stop()
-        .map(|contract| {
-            let (major, minor) = contract.ec_version();
-            let ssid = contract
-                .board_ssid()
-                .map_or("-".to_owned(), |ssid| format!("0x{ssid:04X}"));
-            let validated = contract.physically_validated();
-            let line = format!(
-                "{};EC={major}.{minor};SSID={ssid};Validated={};Contract={}",
-                contract.firmware_identity(),
-                if validated { "True" } else { "False" },
-                contract.contract_sha256().to_lowercase(),
-            );
-            (line, validated)
-        })
-        .collect()
-}
-#[cfg(not(feature = "fan-stop"))]
-fn fan_stop(row: &ModelContract) -> Vec<(String, bool)> {
-    let recorded = rows()
-        .into_iter()
-        .find(|recorded| recorded["model"] == row.model)
-        .expect("recorded model");
-    recorded["fanStop"]
-        .as_array()
-        .expect("fanStop")
-        .iter()
-        .map(|line| {
-            let line = line.as_str().expect("contract").to_owned();
-            let validated = line.contains(";Validated=True;");
-            (line, validated)
-        })
-        .collect()
-}
-
-fn fan_stop_evidence(row: &ModelContract) -> (bool, bool) {
-    let contracts = fan_stop(row);
-    (
-        !contracts.is_empty(),
-        contracts.iter().any(|(_, validated)| *validated),
-    )
 }
 
 fn cpu_power_limit(row: &ModelContract) -> Option<(&'static str, Value)> {
@@ -568,7 +574,7 @@ fn thermal(row: &ModelContract, members: &mut Members) {
         "transactionIds",
         format!("1..{}", row.wire.last_transaction),
     );
-    for source in SOURCES {
+    for (source, name) in SOURCES {
         let selectors = thermal
             .presets
             .iter()
@@ -577,7 +583,7 @@ fn thermal(row: &ModelContract, members: &mut Members) {
                 Some(format!("{preset:?}={selector}"))
             })
             .collect();
-        members.set(&format!("presetSelectors{source:?}"), text(selectors));
+        members.set(&format!("presetSelectors{name}"), text(selectors));
         let mut decoded = Vec::new();
         for selector in 0..=8 {
             for manual in 0..=2 {
@@ -597,8 +603,8 @@ fn thermal(row: &ModelContract, members: &mut Members) {
                 }
             }
         }
-        members.set(&format!("decode{source:?}"), text(decoded));
-        for (name, curve) in [("Fixed", false), ("ManualCurve", true)] {
+        members.set(&format!("decode{name}"), text(decoded));
+        for (mode, curve) in [("Fixed", false), ("ManualCurve", true)] {
             let admitted = thermal
                 .presets
                 .iter()
@@ -606,29 +612,24 @@ fn thermal(row: &ModelContract, members: &mut Members) {
                 .map(|(preset, _)| {
                     let range = row.fans.range(*preset).expect("manual range");
                     let target = if curve { range.maximum } else { range.minimum };
-                    let selector = held_selector(row, *preset, source);
+                    let selector = thermal.fan_selector(*preset, source);
+                    let selector = selector.expect("manual selector");
                     format!("{preset:?}={selector}@{target}")
                 })
                 .collect();
-            members.set(&format!("fans{name}{source:?}"), text(admitted));
+            members.set(&format!("fans{mode}{name}"), text(admitted));
         }
         let automatic = thermal
             .presets
             .iter()
-            .map(|(preset, _)| {
-                let selector = match (source, row.fans.on_battery) {
-                    (PowerSource::Battery, OnBattery::FixedAndCurve(_))
-                        if !matches!(preset, Preset::BatterySaver | Preset::BatteryBalanced) =>
-                    {
-                        0
-                    }
-                    _ => held_selector(row, *preset, source),
-                };
-                format!("{preset:?}={selector}")
+            .filter_map(|(preset, _)| {
+                let selector = thermal.fan_selector(*preset, source)?;
+                Some(format!("{preset:?}={selector}"))
             })
             .collect();
-        members.set(&format!("fansAutomatic{source:?}"), text(automatic));
+        members.set(&format!("fansAutomatic{name}"), text(automatic));
     }
+    members.set("maximumFans", maximum_fans(row));
     let refused = [([0, 0], [5, 0]), ([0, 0], [0, 1])].map(|(first, second)| {
         thermal
             .decode(first, second, PowerSource::PluggedIn)
@@ -696,18 +697,42 @@ fn thermal(row: &ModelContract, members: &mut Members) {
     );
 }
 
-/// The selector a fan write repeats for a preset already in effect. The decode
-/// names the byte that means Balanced on battery on two models.
-fn held_selector(row: &ModelContract, preset: Preset, source: PowerSource) -> u8 {
-    let external = row
-        .thermal
-        .selector(preset, PowerSource::PluggedIn)
-        .expect("preset");
-    let alias = row
-        .thermal
-        .decode([6, 0], [6, 0], source)
-        .is_some_and(|reading| reading.mode == Mode::Preset(preset));
-    if alias { 6 } else { external }
+fn maximum_fans(row: &ModelContract) -> Value {
+    let plan = |on, source| {
+        by_power_mode_control(
+            |_| true,
+            |flags| row.thermal.plan_maximum_fans(on, flags, source),
+        )
+    };
+    if !row.thermal.custom.is_some_and(|custom| custom.maximum_fans) {
+        let refused = by_power_mode_control(|_| true, |_| BytePlan::Refused);
+        for (source, _) in SOURCES {
+            for on in [true, false] {
+                assert_eq!(plan(on, source), refused);
+            }
+        }
+        return Value::Null;
+    }
+    let mut outcomes = Members(Map::new());
+    for (source, name) in SOURCES {
+        outcomes.set(&format!("on/{name}"), plan(true, source));
+        // Managed takes no Custom request on battery. A change to the battery
+        // preset is what turns the fans off there.
+        let off = if source == PowerSource::Battery {
+            "leave"
+        } else {
+            "off"
+        };
+        if source != PowerSource::Battery
+            || row
+                .thermal
+                .selector(Preset::BatteryBalanced, source)
+                .is_some()
+        {
+            outcomes.set(&format!("{off}/{name}"), plan(false, source));
+        }
+    }
+    outcomes.into()
 }
 
 fn fan_metadata(row: &ModelContract) -> Value {
@@ -743,59 +768,112 @@ fn fan_metadata(row: &ModelContract) -> Value {
 }
 
 fn power(row: &ModelContract, members: &mut Members) {
-    members.set(
-        "chargeLimit",
-        row.power.charge_limit.map(|charge| {
-            let writes = charge
-                .limits
-                .iter()
-                .map(|limit| {
-                    let current = if *limit == 70 { 0xCB } else { 0xC6 };
-                    let raw = charge.encode(*limit, current).expect("admitted limit");
-                    format!("{limit}={raw:02X}")
-                })
-                .collect();
-            let reads = [
-                0x00, 0x46, 0x50, 0xB1, 0xB2, 0xB3, 0xC6, 0xD0, 0xD1, 0xD5, 0xE3, 0xE4, 0xE5,
-            ]
-            .map(|raw| {
-                let state = match charge.decode(raw) {
-                    None => "Rejected".to_owned(),
-                    Some(Charging::Unlimited) => "Off".to_owned(),
-                    Some(Charging::Limited(percent)) => percent.to_string(),
-                };
-                format!("{raw:02X}={state}")
-            });
-            json!({
-                "writes": text(writes),
-                "disable": format!("{:02X}", charge.disabled(0xC6)),
-                "reads": reads.join(" "),
-            })
-        }),
-    );
-    let mut admitted = Vec::new();
-    for source in SOURCES {
-        for enable in [true, false] {
-            for other in [0x00, 0x01, 0x02, 0x08] {
-                let current = other | if enable { 0 } else { 4 };
-                let encoded = row
-                    .power
-                    .temporary_full_charge
-                    .encode(enable, current, source);
-                if let Some(raw) = encoded {
-                    admitted.push(format!("{source:?}/{current:02X}={raw:02X}"));
+    let validated = row.basis == Basis::PhysicallyValidated;
+    members.set("chargeLimit", charge_limit(row));
+    let mut outcomes = Members(Map::new());
+    if row.power.temporary_full_charge != TemporaryFullCharge::NotEstablished {
+        for (on, requested) in [(true, "on"), (false, "off")] {
+            for (charging, name) in [(Charging::Limited(70), "C6"), (Charging::Unlimited, "50")] {
+                for (source, source_name) in SOURCES {
+                    let recorded = !validated
+                        || charging != Charging::Unlimited
+                            && !(on && source == PowerSource::Battery);
+                    if !recorded {
+                        continue;
+                    }
+                    let outcome = by_power_mode_control(
+                        |raw| !validated || (raw & 4 != 0) != on,
+                        |flags| {
+                            row.power
+                                .plan_temporary_full_charge(on, charging, flags, source)
+                        },
+                    );
+                    outcomes.set(&format!("{requested}/{name}/{source_name}"), outcome);
                 }
             }
         }
     }
-    members.set("temporaryFullCharge", text(admitted));
     members.set(
-        "fanStop",
-        fan_stop(row)
-            .into_iter()
-            .map(|(line, _)| line)
-            .collect::<Vec<_>>(),
+        "temporaryFullCharge",
+        if outcomes.0.is_empty() {
+            Value::Null
+        } else {
+            outcomes.into()
+        },
     );
+}
+
+/// What a writer knows of temporary full charge after the reply `raw`.
+fn full_charge(row: &ModelContract, raw: u8, last_seen_active: bool) -> FullChargeReading {
+    if row.power.temporary_full_charge == TemporaryFullCharge::NotEstablished {
+        return FullChargeReading::NotEstablished;
+    }
+    match power_flags(raw) {
+        Some(flags) if flags & TEMPORARY_FULL_CHARGE != 0 => FullChargeReading::Active,
+        Some(_) => FullChargeReading::Inactive,
+        None => FullChargeReading::Unreadable { last_seen_active },
+    }
+}
+
+fn charge_limit(row: &ModelContract) -> Value {
+    let validated = row.basis == Basis::PhysicallyValidated;
+    let temporary = row.power.temporary_full_charge;
+    let Some(charge) = row.power.charge_limit else {
+        return Value::Null;
+    };
+    let plan = |request, current, raw| {
+        row.power
+            .plan_charge_limit(request, current, full_charge(row, raw, false))
+    };
+    let by_flags = |request| {
+        (0x00..=0x10)
+            // The Service refuses the other bytes before the validated port.
+            .filter(|raw| !validated || raw & 0x14 == 0)
+            .map(|raw| format!("{raw:02X}={}", outcome(plan(request, 0xC6, raw))))
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let writes = charge
+        .limits
+        .iter()
+        .map(|limit| {
+            let current = if *limit == 70 { 0xCB } else { 0xC6 };
+            let request = charge.request(*limit).expect("admitted limit");
+            format!("{limit}={}", outcome(plan(request, current, 0)))
+        })
+        .collect();
+    let reads = [
+        0x00, 0x46, 0x50, 0xB1, 0xB2, 0xB3, 0xC6, 0xD0, 0xD1, 0xD5, 0xE3, 0xE4, 0xE5,
+    ]
+    .map(|raw| {
+        let state = match charge.decode(raw) {
+            None => "Rejected".to_owned(),
+            Some(Charging::Unlimited) => "Off".to_owned(),
+            Some(Charging::Limited(percent)) => percent.to_string(),
+        };
+        format!("{raw:02X}={state}")
+    });
+    let repeated = [(Charging::Limited(70), 0xC6), (Charging::Unlimited, 0x50)]
+        .map(|(request, current)| outcome(plan(request, current, 0)))
+        .join(" ");
+    let unreadable = [(0x00, false), (0x04, true)].map(|(last, last_seen_active)| {
+        let plan = row.power.plan_charge_limit(
+            Charging::Limited(60),
+            0xC6,
+            full_charge(row, 0x10, last_seen_active),
+        );
+        format!("{last:02X}={}", outcome(plan))
+    });
+    json!({
+        "writes": text(writes),
+        "disable": outcome(plan(Charging::Unlimited, 0xC6, 0)),
+        "reads": reads.join(" "),
+        "independentOfTemporaryFullCharge": temporary == TemporaryFullCharge::Independent,
+        "repeated": (!validated).then_some(repeated),
+        "limitByPowerModeControl": by_flags(Charging::Limited(60)),
+        "disableByPowerModeControl": by_flags(Charging::Unlimited),
+        "limitAfterUnreadable": (!validated).then(|| unreadable.join(" ")),
+    })
 }
 
 fn local_dimming(row: &ModelContract) -> Value {
@@ -835,33 +913,27 @@ fn hyperboost_entry(row: &ModelContract) -> Value {
 fn lighting_wire(row: &ModelContract) -> Value {
     let lighting = &row.lighting;
     let mut setters = Members(Map::new());
-    for effect in [
-        Effect::Off,
-        Effect::Static,
-        Effect::Spectrum,
-        Effect::Breathing,
-        Effect::Wave,
-    ] {
-        if let Some(setter) = lighting.setter(effect) {
-            setters.set(
-                &format!("{effect:?}"),
-                match setter {
-                    Setter::Extended => "0F02",
-                    Setter::Standard => "030A",
-                    Setter::Frame => "030B 030A",
-                    Setter::HostFrames => "HostFrames",
-                },
-            );
+    for (request, name) in REQUESTS {
+        let setter = lighting.setter(request);
+        if !lighting.effects.contains(&request.effect()) {
+            assert_eq!(setter, None, "{} {name}", row.model);
+            continue;
         }
-    }
-    for effect in EFFECTS {
-        assert_eq!(
-            lighting.setter(effect).is_some(),
-            lighting.effects.contains(&effect),
-            "{} {effect:?}",
-            row.model
+        setters.set(
+            name,
+            match setter {
+                None => "Refused",
+                Some(Setter::Extended) => "0F02",
+                Some(Setter::Standard) => "030A",
+                Some(Setter::Frame) => "030B 030A",
+                Some(Setter::HostFrames) => "HostFrames",
+            },
         );
     }
+    assert_eq!(
+        lighting.wave_direction,
+        lighting.effects.contains(&Effect::Wave)
+    );
     let effect_query = match lighting.keyboard {
         Keyboard::SavedBank {
             effect_query_length,
@@ -910,12 +982,61 @@ fn lighting_wire(row: &ModelContract) -> Value {
     })
 }
 
+/// A recorded row without its Fan Stop facts, and those facts. The contracts
+/// exist with the `fan-stop` feature only, and
+/// `every_fan_stop_fact_is_managed_s` checks them there.
+fn split_fan_stop(mut row: Value) -> (Map<String, Value>, [Value; 3]) {
+    let row = row.as_object_mut().expect("row");
+    let contracts = row.remove("fanStop").expect("fanStop");
+    let capabilities = ["capabilities", "capabilitiesEnabled"]
+        .into_iter()
+        .find(|name| row.contains_key(*name))
+        .expect("capabilities");
+    let capabilities = row[capabilities].as_object_mut().expect("capabilities");
+    let [source, trial] = ["hasFanStopSourceEvidence", "hasFanStopTrialEvidence"]
+        .map(|name| capabilities.remove(name).unwrap_or(false.into()));
+    (std::mem::take(row), [contracts, source, trial])
+}
+
+#[cfg(feature = "fan-stop")]
+#[test]
+fn every_fan_stop_fact_is_managed_s() {
+    for (recorded, row) in rows().into_iter().zip(&ALL) {
+        let (_, facts) = split_fan_stop(recorded);
+        let contracts: Vec<String> = row
+            .fan_stop()
+            .map(|contract| {
+                let (major, minor) = contract.ec_version();
+                let ssid = contract
+                    .board_ssid()
+                    .map_or("-".to_owned(), |ssid| format!("0x{ssid:04X}"));
+                format!(
+                    "{};EC={major}.{minor};SSID={ssid};Validated={};Contract={}",
+                    contract.firmware_identity(),
+                    if contract.physically_validated() {
+                        "True"
+                    } else {
+                        "False"
+                    },
+                    contract.contract_sha256().to_lowercase(),
+                )
+            })
+            .collect();
+        let source = !contracts.is_empty();
+        let trial = row
+            .fan_stop()
+            .any(|contract| contract.physically_validated());
+        let native = [json!(contracts), source.into(), trial.into()];
+        assert_eq!(facts, native, "{}", row.model);
+    }
+}
+
 #[test]
 fn every_row_is_managed_s() {
     let recorded = rows();
     assert_eq!(recorded.len(), ALL.len());
-    for (recorded, row) in recorded.iter().zip(&ALL) {
-        let recorded = recorded.as_object().expect("row");
+    for (recorded, row) in recorded.into_iter().zip(&ALL) {
+        let (recorded, _) = split_fan_stop(recorded);
         let expected = expected(row);
         for name in recorded.keys().chain(expected.keys()) {
             assert_eq!(
@@ -1125,24 +1246,158 @@ fn the_rz09_0581_row_equals_the_native_fan_constants() {
 fn the_rz09_0581_row_equals_the_native_power_constants() {
     let row = rz09_0581();
     let charge = row.power.charge_limit.expect("charge limit");
+    let plan_limit =
+        |request, current, reading| row.power.plan_charge_limit(request, current, reading);
     for value in 0..=u8::MAX {
         assert_eq!(
-            charge.limits.contains(&value),
+            charge.request(value).is_some(),
             battery::admitted_limit(value)
         );
-        assert_eq!(charge.encode(value, 0xC6), battery::target(true, value));
         assert_eq!(charge.decode(value).is_some(), battery::valid_policy(value));
-        assert_eq!(Some(charge.disabled(value)), battery::target(false, 50));
-        for source in SOURCES {
-            for enable in [true, false] {
-                assert_eq!(
-                    row.power
-                        .temporary_full_charge
-                        .encode(enable, value, source),
-                    battery::temporary_write_admitted(value)
-                        .then(|| argument(&battery::temporary_setter(1, enable), 0)),
-                );
+        let limit = plan_limit(Charging::Limited(value), 0x50, FullChargeReading::Inactive);
+        assert_eq!(
+            limit,
+            battery::target(true, value).map_or(BytePlan::Refused, BytePlan::Write)
+        );
+        // No limit goes out unless 07/8F shows temporary full charge off.
+        let flags = power_flags(value);
+        assert_eq!(
+            plan_limit(Charging::Limited(60), 0xC6, full_charge(row, value, false)),
+            if flags.is_some_and(|flags| flags & TEMPORARY_FULL_CHARGE == 0) {
+                BytePlan::Write(0xBC)
+            } else {
+                BytePlan::Refused
             }
+        );
+        let native = battery::temporary_write_admitted(value);
+        for on in [true, false] {
+            let plan = row.power.plan_temporary_full_charge(
+                on,
+                Charging::Limited(70),
+                value,
+                PowerSource::PluggedIn,
+            );
+            let setter = argument(&battery::temporary_setter(1, on), 0);
+            assert_eq!(
+                plan,
+                match (native, value == setter) {
+                    (true, false) => BytePlan::Write(setter),
+                    (true, true) => BytePlan::InEffect,
+                    (false, _) if (value & TEMPORARY_FULL_CHARGE != 0) == on => BytePlan::InEffect,
+                    (false, _) => BytePlan::Refused,
+                },
+                "{value:02X} {on}"
+            );
+        }
+    }
+    assert_eq!(
+        plan_limit(Charging::Unlimited, 0xC6, FullChargeReading::Inactive),
+        battery::target(false, 50).map_or(BytePlan::Refused, BytePlan::Write)
+    );
+}
+
+/// What the Service decides for RZ09-0581 and RZ09-0528 before the port sees a
+/// request, so their recorded rows cannot hold it.
+#[test]
+fn the_validated_rows_hold_the_service_s_battery_rules() {
+    for row in &ALL[..2] {
+        assert_eq!(row.basis, Basis::PhysicallyValidated);
+        let limit = |full_charge| {
+            row.power
+                .plan_charge_limit(Charging::Limited(60), 0xC6, full_charge)
+        };
+        let charge = |on, charging, flags, source| {
+            row.power
+                .plan_temporary_full_charge(on, charging, flags, source)
+        };
+        assert_eq!(limit(FullChargeReading::Active), BytePlan::Refused);
+        for last_seen_active in [false, true] {
+            assert_eq!(
+                limit(FullChargeReading::Unreadable { last_seen_active }),
+                BytePlan::Refused
+            );
+        }
+        assert_eq!(limit(FullChargeReading::NotEstablished), BytePlan::Refused);
+        let limited = Charging::Limited(70);
+        assert_eq!(
+            charge(true, limited, 0x00, PowerSource::Battery),
+            BytePlan::Refused
+        );
+        assert_eq!(
+            charge(true, Charging::Unlimited, 0x00, PowerSource::PluggedIn),
+            BytePlan::Refused
+        );
+        assert_eq!(
+            charge(true, limited, 0x04, PowerSource::PluggedIn),
+            BytePlan::InEffect
+        );
+        assert_eq!(
+            charge(false, limited, 0x00, PowerSource::Battery),
+            BytePlan::InEffect
+        );
+        assert_eq!(
+            row.power
+                .plan_charge_limit(limited, 0xC6, FullChargeReading::Inactive),
+            BytePlan::InEffect
+        );
+    }
+}
+
+/// The protocol crate holds the one decoder of the shared byte, and this crate
+/// cannot call it. The two must agree on every byte: which bit is temporary full
+/// charge, and that no row writes over, or writes, a byte the decoder rejects.
+#[test]
+fn the_power_mode_rules_agree_with_the_one_decoder_on_every_byte() {
+    for raw in 0..=u8::MAX {
+        let flags = power_flags(raw);
+        let mut reply = RazerReport::create(1, 0x07, 0x8F, &[raw])
+            .expect("reply")
+            .encode();
+        reply[0] = 2;
+        assert_eq!(
+            battery::temporary(&battery::temporary_query(1), &reply).ok(),
+            flags.map(|flags| flags & TEMPORARY_FULL_CHARGE != 0)
+        );
+        for row in &ALL {
+            for (source, _) in SOURCES {
+                for on in [true, false] {
+                    let fans = row.thermal.plan_maximum_fans(on, raw, source);
+                    let charge = row.power.plan_temporary_full_charge(
+                        on,
+                        Charging::Limited(70),
+                        raw,
+                        source,
+                    );
+                    for (plan, bit) in [(fans, MAXIMUM_FANS), (charge, TEMPORARY_FULL_CHARGE)] {
+                        let BytePlan::Write(target) = plan else {
+                            continue;
+                        };
+                        assert_eq!(flags, Some(raw), "{} {raw:02X}", row.model);
+                        assert_eq!(power_flags(target), Some(target));
+                        assert_eq!(raw ^ target, bit);
+                        assert_eq!(target, if on { bit } else { 0 });
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// An unread charge policy leaves nothing to plan over.
+#[test]
+fn no_model_plans_over_a_charge_policy_it_cannot_decode() {
+    for row in &ALL {
+        for current in 0..=u8::MAX {
+            let plan = row.power.plan_charge_limit(
+                Charging::Unlimited,
+                current,
+                FullChargeReading::Inactive,
+            );
+            let readable = row
+                .power
+                .charge_limit
+                .is_some_and(|limit| limit.decode(current).is_some());
+            assert_eq!(plan == BytePlan::Refused, !readable, "{}", row.model);
         }
     }
 }

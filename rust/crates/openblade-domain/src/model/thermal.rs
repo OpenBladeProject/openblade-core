@@ -1,6 +1,8 @@
 //! Performance presets, their 0D/02 selector bytes, Custom levels, and what a
 //! pair of 0D/82 replies means on each model.
 
+use super::power::{BytePlan, MAXIMUM_FANS, plan_power_mode};
+
 /// Managed `PerformancePreset`, with its wire values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -33,11 +35,15 @@ pub enum Level {
 }
 use Level::{Boost, High, Low, Medium};
 
-/// A classified power source, after the adapter reading and Windows agree.
+/// The power source, after the adapter reading and Windows agree.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum PowerSource {
     PluggedIn,
     UsbC,
+    /// Windows reports external power, and the adapter's completed reply names
+    /// no known class. It is never full power: only the ordinary thermal
+    /// controls take it (managed `OrdinaryThermalPowerAdmission`).
+    UnclassifiedExternal,
     Battery,
 }
 
@@ -96,15 +102,61 @@ pub struct Reading {
     pub manual_fans: bool,
 }
 
+impl Preset {
+    /// The two presets for battery power.
+    #[must_use]
+    pub const fn is_battery(self) -> bool {
+        matches!(self, BatterySaver | BatteryBalanced)
+    }
+}
+
 impl Thermal {
     /// The selector a preset request writes, or none when the model lacks the
     /// preset or the power source refuses it. Battery takes only the two
-    /// battery presets.
+    /// battery presets, and unclassified external power takes only the others.
     #[must_use]
     pub fn selector(&self, preset: Preset, source: PowerSource) -> Option<u8> {
-        if source == PowerSource::Battery && !matches!(preset, BatterySaver | BatteryBalanced) {
-            return None;
+        match source {
+            PowerSource::Battery if !preset.is_battery() => None,
+            PowerSource::UnclassifiedExternal if preset.is_battery() => None,
+            _ => self.byte(preset),
         }
+    }
+
+    /// The selector a fan write repeats beside its manual byte while `preset` is
+    /// in effect, or none when the model lacks the preset or the source refuses
+    /// it. `Fans::manual` decides whether the preset takes manual fans at all.
+    #[must_use]
+    pub fn fan_selector(&self, preset: Preset, source: PowerSource) -> Option<u8> {
+        let held = match (source, self.readback) {
+            (PowerSource::UnclassifiedExternal, _) if preset.is_battery() => return None,
+            (PowerSource::Battery, Readback::IndependentBatteryBalanced) if preset == Balanced => {
+                return self.byte(preset).map(|_| BALANCED_ON_BATTERY);
+            }
+            // The validated backends return to Balanced on battery from every
+            // preset but the two battery ones. Only Automatic fans leave the
+            // others, which take no manual fans there.
+            (PowerSource::Battery, Readback::Linked) if !preset.is_battery() => Balanced,
+            _ => preset,
+        };
+        self.byte(preset).and(self.byte(held))
+    }
+
+    /// Plans the 07/0F Custom maximum-fans bit over the confirmed 07/8F byte
+    /// `flags`, which `battery::power_flags` decoded. Battery only turns it off,
+    /// on a model that has a battery preset to go to.
+    #[must_use]
+    pub fn plan_maximum_fans(&self, on: bool, flags: u8, source: PowerSource) -> BytePlan {
+        let supported = self.custom.is_some_and(|custom| custom.maximum_fans);
+        let leaves_for_battery = !on && self.selector(BatteryBalanced, source).is_some();
+        if supported && (source != PowerSource::Battery || leaves_for_battery) {
+            plan_power_mode(flags, MAXIMUM_FANS, on)
+        } else {
+            BytePlan::Refused
+        }
+    }
+
+    fn byte(&self, preset: Preset) -> Option<u8> {
         self.presets
             .iter()
             .find(|(candidate, _)| *candidate == preset)
@@ -127,7 +179,9 @@ impl Thermal {
             (Readback::IndependentBatteryBalanced, BALANCED_ON_BATTERY) => {
                 Mode::Preset(match source {
                     PowerSource::Battery => Balanced,
-                    PowerSource::PluggedIn | PowerSource::UsbC => BatteryBalanced,
+                    PowerSource::PluggedIn
+                    | PowerSource::UsbC
+                    | PowerSource::UnclassifiedExternal => BatteryBalanced,
                 })
             }
             _ => {

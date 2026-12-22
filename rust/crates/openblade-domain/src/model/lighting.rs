@@ -25,12 +25,79 @@ use Effect::{
     Starlight, Static, Tidal, Wave, Wheel,
 };
 
+/// Managed `BreathingColorMode`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum BreathingMode {
+    Random,
+    Single,
+    Dual,
+}
+
+/// Managed `LightingDirection`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WaveDirection {
+    Leftward,
+    Rightward,
+}
+
+/// One effect with every setting that chooses its command. The settings left
+/// out, such as colors, brightness and duration, change only the bytes.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EffectRequest {
+    Off,
+    Static,
+    Spectrum,
+    Breathing(BreathingMode),
+    Reactive,
+    Tidal,
+    Starlight,
+    Wave(WaveDirection),
+    Wheel,
+    Ripple,
+    AmbientAwareness,
+    AudioMeter,
+    Fire,
+    Sequence,
+}
+
+impl EffectRequest {
+    #[must_use]
+    pub const fn effect(self) -> Effect {
+        match self {
+            Self::Off => Off,
+            Self::Static => Static,
+            Self::Spectrum => Spectrum,
+            Self::Breathing(_) => Breathing,
+            Self::Reactive => Reactive,
+            Self::Tidal => Tidal,
+            Self::Starlight => Starlight,
+            Self::Wave(_) => Wave,
+            Self::Wheel => Wheel,
+            Self::Ripple => Ripple,
+            Self::AmbientAwareness => AmbientAwareness,
+            Self::AudioMeter => AudioMeter,
+            Self::Fire => Fire,
+            Self::Sequence => Sequence,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum BreathingColors {
     Random,
     RandomOrSingle,
     /// Random, one color or two colors.
     All,
+}
+
+impl BreathingColors {
+    const fn offers(self, mode: BreathingMode) -> bool {
+        match mode {
+            BreathingMode::Random => true,
+            BreathingMode::Single => !matches!(self, Self::Random),
+            BreathingMode::Dual => matches!(self, Self::All),
+        }
+    }
 }
 
 /// The reviewed keyboard backend. Its commands are the model's own; no variant
@@ -42,12 +109,15 @@ pub enum Keyboard {
     Validated,
     /// Brightness only. Effects are observed in the sources and not written.
     BrightnessOnly,
-    /// 0F/02 effects with 0F/82 readback of the saved bank. Static is a frame.
+    /// 0F/02 effects with 0F/82 readback of the saved bank. Managed uses it for
+    /// random breathing and the rightward wave only: the host renders breathing
+    /// in chosen colors and the leftward wave. Static is a frame.
     SavedBank {
         /// Argument bytes of the 0F/82 query, all zero after the first two.
         effect_query_length: u8,
     },
-    /// 0F/02 effects, a 03/0A color, and 03/8A color readback.
+    /// 0F/02 effects, 03/0A Static and breathing in one color, and 03/8A color
+    /// readback.
     SingleZone,
     /// 03/0A effects. The keyboard has no effect readback.
     WithoutEffectReadback,
@@ -57,7 +127,7 @@ pub enum Keyboard {
     McuExtendedSetter,
 }
 
-/// The command that sets one built-in effect.
+/// The command that starts one effect.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Setter {
     /// 0F/02.
@@ -100,6 +170,7 @@ pub struct Lighting {
     /// Effects the vendor sources show, writable or not.
     pub observed_effects: &'static [Effect],
     pub breathing: BreathingColors,
+    /// Managed offers both wave directions. Every model with Wave does.
     pub wave_direction: bool,
     pub frame: Option<Frame>,
     /// Byte 0 of every 03/80, 03/82, 03/00 and 03/02 logo command. `None` means
@@ -128,27 +199,44 @@ impl Keyboard {
 }
 
 impl Lighting {
-    /// The setter of one built-in effect, or none when managed does not write it
-    /// or the validated backend owns it.
+    /// The command that starts an effect, or none when managed does not write
+    /// this request or the validated backend owns it.
     #[must_use]
-    pub fn setter(&self, effect: Effect) -> Option<Setter> {
-        if !self.effects.contains(&effect) {
+    pub fn setter(&self, request: EffectRequest) -> Option<Setter> {
+        use EffectRequest as Request;
+        if !self.effects.contains(&request.effect())
+            || matches!(request, Request::Breathing(mode) if !self.breathing.offers(mode))
+        {
             return None;
         }
-        if !matches!(effect, Off | Static | Spectrum | Breathing | Wave) {
-            return Some(Setter::HostFrames);
-        }
-        Some(match (self.keyboard, effect) {
-            (Keyboard::Validated | Keyboard::BrightnessOnly, _) => return None,
-            (Keyboard::SavedBank { .. }, Static) => Setter::Frame,
-            (Keyboard::SingleZone, Static) => Setter::Standard,
-            // This firmware has no built-in Spectrum.
-            (Keyboard::McuExtendedSetter, Spectrum) => Setter::HostFrames,
+        let built_in = match self.keyboard {
+            Keyboard::Validated | Keyboard::BrightnessOnly => return None,
+            Keyboard::SavedBank { .. } | Keyboard::SingleZone | Keyboard::McuExtendedSetter => {
+                Setter::Extended
+            }
+            Keyboard::WithoutEffectReadback | Keyboard::McuStandardSetter => Setter::Standard,
+        };
+        Some(match (self.keyboard, request) {
+            (Keyboard::SavedBank { .. }, Request::Static) => Setter::Frame,
             (
-                Keyboard::SavedBank { .. } | Keyboard::SingleZone | Keyboard::McuExtendedSetter,
+                Keyboard::SavedBank { .. },
+                Request::Breathing(BreathingMode::Single | BreathingMode::Dual)
+                | Request::Wave(WaveDirection::Leftward),
+            ) => Setter::HostFrames,
+            (Keyboard::SingleZone, Request::Static | Request::Breathing(BreathingMode::Single)) => {
+                Setter::Standard
+            }
+            // This firmware has no built-in Spectrum.
+            (Keyboard::McuExtendedSetter, Request::Spectrum) => Setter::HostFrames,
+            (
                 _,
-            ) => Setter::Extended,
-            (Keyboard::WithoutEffectReadback | Keyboard::McuStandardSetter, _) => Setter::Standard,
+                Request::Off
+                | Request::Static
+                | Request::Spectrum
+                | Request::Breathing(_)
+                | Request::Wave(_),
+            ) => built_in,
+            _ => Setter::HostFrames,
         })
     }
 }

@@ -48,10 +48,12 @@ $env:OPENBLADE_REGENERATE_NATIVE_MODEL_CONTRACTS = "1"
 dotnet test tests/OpenBlade.Protocol.Tests --filter "FullyQualifiedName~WindowsNativeModelContractVectorTests"
 ```
 
-Without the variable the test compares and fails on any difference. The Rust
-test `model_contracts` rebuilds the complete record from the tables, so a new
-recorded fact fails until the tables hold it. It also compares the RZ09-0581 row
-with the constants the native Service already uses.
+Without the variable the test compares and fails on any difference. Refused
+requests are recorded too, as `Refused`, and `InEffect` marks one that needs no
+write. The Rust test `model_contracts` rebuilds the complete record from the
+tables, so a new recorded fact fails until the tables hold it. It also compares
+the RZ09-0581 row with the constants the native Service already uses. The Fan
+Stop facts need the `fan-stop` feature and are compared only with it.
 
 The tables leave out five recorded facts that only RZ09-0581 and RZ09-0528
 have: the playback-mute indicator, special-key access, lamp-array access,
@@ -67,11 +69,61 @@ their values.
   read `0x50` only. RZ09-0483, RZ09-0482, RZ09-0530 and RZ09-0484 write `0x50`
   and read any byte without bit 7 as no limit. The other models clear bit 7 and
   keep the stored limit.
-- **Temporary full charge** is refused while any other bit of the shared 07/0F
-  byte is set. RZ09-0530, RZ09-0484 and RZ09-0529 start it on external power
-  only.
+- **Temporary full charge** starts on external power and over an enabled charge
+  limit only. Canceling it needs neither.
+- **A charge limit** is not written while temporary full charge is active. When
+  07/8F cannot be read, RZ09-0581 and RZ09-0528 refuse the limit. RZ09-0530,
+  RZ09-0484 and RZ09-0529 still take it, unless the charge was active when last
+  seen. The other models have no temporary full charge and do not ask.
 - **Selector 6** means Balanced on battery and Battery Balanced on external power
-  on RZ09-0483 and RZ09-0482.
+  on RZ09-0483 and RZ09-0482. A fan write on battery repeats it there
+  (`Thermal::fan_selector`).
+- **Unclassified external power** (`PowerSource::UnclassifiedExternal`) means that
+  Windows reports external power and the adapter's completed reply names no known
+  class. Every model takes its ordinary presets, Custom levels, maximum fans and
+  fans there. The two battery presets, selectors 3 and 6, are refused. It must
+  not be mapped to `PluggedIn`, which admits them.
+- **Lighting variants choose the command.** `Lighting::setter` takes an
+  `EffectRequest`, which carries the breathing colors and the wave direction.
+  RZ09-0483, RZ09-0482, RZ09-0530 and RZ09-0484 set random breathing and the
+  rightward wave with 0F/02, and the host renders one-color and two-color
+  breathing and the leftward wave. RZ09-0328 sets random breathing with 0F/02 and
+  one-color breathing with 03/0A, and refuses two colors. No other setting changes
+  the command: the recorder asks for every direction, duration, region, color
+  source and loop setting of each effect at three brightness levels and requires
+  one answer.
 - **RZ09-0528** reads the High CPU with Medium GPU pair and does not write it.
 - **HyperBoost SKU check** refuses a listed character only. A SKU that is missing
   or too short passes, as in Synapse.
+
+## The shared 07/0F byte
+
+07/8F reads one Power Mode Control byte and 07/0F replaces all of it, for CPU
+boost (`01`), maximum fans (`02`), temporary full charge (`04`) and local dimming
+(`08`). `openblade_protocol::battery::power_flags` is its one decoder, and a byte
+it rejects is an unread state. The rows take a byte it decoded.
+
+`Thermal::plan_maximum_fans`, `Power::plan_temporary_full_charge` and
+`Power::plan_charge_limit` answer with `InEffect`, the byte to write, or
+`Refused`. Both 07/0F plans share one rule: any other set bit refuses the write,
+whatever it means. No table returns a raw 07/0F or 07/12 byte without them.
+
+`openblade-domain` cannot depend on `openblade-protocol`. A test that sees both
+compares them on all 256 bytes.
+
+The managed port of RZ09-0581 and RZ09-0528 leaves four battery refusals to the
+Service: a request already in effect, a limit during temporary full charge or
+without a 07/8F reading, and temporary full charge on battery or without a limit.
+The tables refuse them for every model, and the recorded rows of these two leave
+those cases out.
+
+## Not in the tables yet
+
+Each slice below adds the fact and its recorded cases together with its writer.
+
+| Fact | Slice |
+| --- | --- |
+| Local dimming Clear on RZ09-0510 and RZ09-0509: the 0D/8F mini-LED panel reading that admits it (bit `02`, and no bit above `04`), the byte it writes and its status-only reply. | Local dimming Clear (H1) |
+| Setter profile byte. Every 0D setter sends profile `01`, also on the three models whose getters send `00`: RZ09-0483, RZ09-0482 and RZ09-0484. | Session parameters (F2) |
+| Extra lighting writes. RZ09-0510, RZ09-0509 and RZ09-0529 need a random breathing write before a repeated Off and before new colors for the same breathing mode. RZ09-0509 also needs it before a new Static color. | Keyboard MCU lighting (E2), and RZ09-0529 zones (E4) |
+| Power sources that admit HyperBoost. Unclassified external power does not. | HyperBoost (G) |
