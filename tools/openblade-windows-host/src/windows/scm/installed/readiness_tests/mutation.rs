@@ -10689,7 +10689,8 @@ impl Rig {
     feature = "service-temporary-charge-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
-    feature = "service-one-shot-laptop-controls-v1"
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
 ))]
 async fn frozen<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     tokio::time::pause();
@@ -11003,7 +11004,8 @@ where
     feature = "service-battery-policy-v1",
     feature = "service-keyboard-driver-mode-v1",
     feature = "service-lighting-v1",
-    feature = "service-one-shot-laptop-controls-v1"
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
 ))]
 async fn hold_clock<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     const PER_EXIT: u32 = 4;

@@ -17,11 +17,12 @@ fn sent_len(r: &Rig) -> usize {
     r.port.state.lock().unwrap().sent.len()
 }
 /// Reads until the pool has issued every ID at least once more since now,
-/// and returns the IDs those reads sent.
+/// and returns the IDs those reads sent. Each read runs frozen: a loaded host
+/// spends none of its deadline, however many reads it takes.
 async fn read_every_round(r: &Rig) -> Vec<u8> {
     let since = sent_len(r);
     for _ in 0..400 {
-        assert_eq!(fresh_observe(r).await["success"], true);
+        assert_eq!(frozen(&r.port, fresh_observe(r)).await["success"], true);
         if sent_len(r) - since > 2 * 254 {
             return sent_ids(r, since);
         }

@@ -29,11 +29,12 @@ fn fan_named(row: &Value) -> Vec<u8> {
 }
 
 /// The IDs `r` sends over enough reads to issue every free ID at least twice.
+/// Each read runs frozen: a loaded host spends none of its deadline.
 #[cfg(feature = "service-fan-mutation-v2")]
 async fn reads_over_two_rounds(r: &Rig) -> Vec<u8> {
     let since = r.port.state.lock().unwrap().sent.len();
     loop {
-        assert_eq!(fresh_observe(r).await["success"], true);
+        assert_eq!(frozen(&r.port, fresh_observe(r)).await["success"], true);
         let sent = &r.port.state.lock().unwrap().sent[since..];
         if sent.len() > 2 * 254 {
             return sent.iter().map(|(_, _, _, id)| *id).collect();
