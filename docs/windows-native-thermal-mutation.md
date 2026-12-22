@@ -1252,10 +1252,11 @@ Native differs from managed here in these ways:
   battery with a battery reading. Managed applies the carried preset through
   `SetPerformanceAsync`, which admits a battery preset's selectors on Windows
   battery unchecked (`allowBattery: IsBatterySelectorCommand`).
-- An explicit performance request on battery is refused while OpenBlade owns
-  manual fans there. Managed writes the battery preset's pair, which returns
-  the fans too. A reconciliation on battery defers the preset instead, as
-  managed does
+- An explicit performance request on battery is stored while OpenBlade owns
+  manual fans there and the saved fans are manual; the request that returns
+  the fans applies it. Managed writes the battery preset's pair at once, which
+  returns the fans too. A reconciliation on battery leaves the preset for that
+  return whatever the fans are, as managed does
   ([Fans on battery](windows-rust-native-fans.md#fans-on-battery)).
 - A battery preset's setter on Windows battery: managed admits it without an
   adapter query; native queries 07/8C and needs a battery reading, with
@@ -1452,6 +1453,7 @@ unapplied intent:
 | --- | --- |
 | External power (PluggedIn, limited USB-C or unclassified) with current-manual plus desired-manual fans, when a native destination resolves | Stored, `Performance intent was stored and will be applied when fans return to Automatic.` |
 | The same manual-fan state with no native destination (for example a clear under a High/High Custom profile) | Blocked, `Performance override was cleared. Hardware result: No supported performance destination...` |
+| Battery, manual fans OpenBlade owns and manual saved fans | Stored, the same text. Managed writes the preset, which returns the fans |
 | Confirmed HyperBoost and a Battery Saver or Battery Balanced destination, without `service-thermal-hyperboost-exit-v1` | Blocked, `Performance override intent was stored. Hardware result: Leaving HyperBoost for a battery preset needs the HyperBoost restore sequence, which this build does not submit; no thermal setter was submitted.` |
 | OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
 | GPU effect, ineligible policy, power change, admission, capacity, storage or transport cause after the intent was saved | Blocked, `Performance override intent was stored. Hardware result: <cause>` |
@@ -3500,11 +3502,14 @@ Native differs from managed in these ways:
   the driver's offsets with the saved tuning, `ThermalConvergenceClassifier.cs`
   90-105, and native reads no offsets for it, so the loop could neither detect
   a GPU contradiction nor judge its own write; a reconciliation applies the
-  tuning instead) or an owned fan change still to hand back; for fans, fan
-  intent native has no recipe for (ManualCurve without the curve loop, Stop, or
-  Fixed and Maximum on battery or under a destination other than Balanced or
-  Performance) or an owned fan row no live owner holds; for either, no saved
-  fan intent. Before reserving, a fan contradiction over an owned fan row also needs the
+  tuning instead) or an owned fan change still to hand back, unless the
+  attempt leaves the preset for the fans' return to Automatic (manual fans
+  saved on battery); for fans, fan
+  intent native has no recipe for (ManualCurve without the curve loop or on
+  battery, Stop, or Fixed and Maximum under a destination whose selector
+  enters no manual fans on that power class) or an owned fan row no live owner
+  holds; for either, no saved fan intent. Before reserving, a fan contradiction
+  over an owned fan row also needs the
   continuity the fan step itself checks (`Runtime::holds_fan_continuity`:
   the live owner, its proof generation, custody and authentication), so the
   attempt is never reserved only for its fan step to refuse it. Managed
@@ -5572,7 +5577,12 @@ Every admitted preset uses its destination directly when current admission
 permits it. Exact0581 external-power current-manual plus effective-desired-manual
 fan policy stores the request without setters; it does not restore per-preset
 fans. The fan request that later returns the fans to Automatic applies it.
-Automatic-active plus saved fixed fan intent remains direct. No blanket
+Automatic-active plus saved fixed fan intent remains direct there: managed's
+reconciliation instead leaves the preset for the return to Automatic, whatever
+the fans are. Native keeps the external-power order because it has no reviewed
+manual state pair for Silent or Custom, so fans saved manual could not be
+entered from either without the preset first. On battery native follows
+managed. No blanket
 Balanced/Automatic reset is an entry prerequisite.
 The same native port worker and finite process transaction allocator are used;
 all write, per-command power and final readback identifiers are reserved before

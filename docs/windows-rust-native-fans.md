@@ -239,7 +239,7 @@ The sources, all for the exact RZ09-0581:
 | `03/00` and `06/00`, and `00/00` | the reviewed production fixture `Rz09_0581_02e0_3_01_BatteryProduction.json` (`performance-battery-saver`, `performance-battery-balanced`, `performance-balanced`) |
 | `03/01` and `06/01`, each followed by the speed command | Synapse product 736's policy bundle, which keeps the fan flag for every selector and substitutes only Balanced AC with Balanced DC ([fan power-source policy](fan-power-source-policy.md), pinned by SHA-256) |
 | `03/01`, targets, exact `03/00` restore, physically on battery | the developer runs in [Battery Saver low-target observations](battery-saver-low-fan-validation.md) (BIOS 4.01); not run through this Service |
-| `00/01` and the targets | the fixture's `fan-maximum` state and target entries |
+| `00/01` with its targets, and `00/00` as a fan return, on battery | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync` alone, which sends them there. The bytes are the fixture's `fan-maximum` and `performance-balanced` entries, which name no power source. The vendor path differs: on battery it replaces Balanced AC with Balanced DC (selector 6) |
 | The state-to-selector choice, the refusals and the return through Balanced | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`, recorded |
 | No curve | `FanControlPowerPolicy.IsAvailable` and the same policy bundle, whose battery settings hold no curve |
 
@@ -256,9 +256,17 @@ source, manual fans before the preset as managed `DeviceSubsystemOrder` orders
 them:
 
 - A saved Fixed or Maximum override keeps running: the reconciliation writes
-  its targets again and defers the battery preset while the fans stay manual
-  (managed's latent manual-fan intent). An explicit performance request on
-  battery is not deferred.
+  its targets again.
+- Whenever the saved fans are manual, the reconciliation leaves the battery
+  preset for the return to Automatic, whether the fans are manual now or not
+  (managed `ControlCoordinator`, `latentManualPerformanceIntent`). Automatic
+  fans enter under the selector they are found with, so an unplug from
+  Balanced writes `00/01` and the targets, and no preset. From Performance,
+  Silent or Custom nothing is written and the fans stay in firmware Automatic,
+  because no AC selector but Balanced enters manual fans on battery. An
+  explicit battery preset still applies there, and the fans can then enter.
+- `reapplyChangedSettings` applies each changed setting on its own, as
+  managed's does, so it writes the preset from Automatic fans.
 - A saved curve override waits on battery (`thermal_storage::curve_waits`,
   managed `ProfileAutomationState.Resolve`). The battery profile's fans apply:
   Automatic fans return with that profile's preset. The override stays saved
@@ -282,24 +290,34 @@ battery entry back under the owner's selector, and an owned curve with its
 recorded targets. A curve entered under Performance and left on battery returns
 through Balanced.
 
-Deviations from managed, each the stricter side:
+Deviations from managed:
 
 - Every battery recipe reads 07/8C before each setter and needs the adapter
   and Windows to agree on battery. Managed admits fan commands on Windows
   battery without a reading. A battery preset that an Automatic request
   carries over an external reading is refused; managed writes it.
 - A change between battery and external power stops every recipe before its
-  next setter, and nothing is replayed. Managed continues one from Balanced and
-  a target-only change under Performance, Silent or Custom.
+  next setter. Managed continues one from Balanced and a target-only change
+  under Performance, Silent or Custom. A stop before the first setter leaves
+  nothing behind. A stop after it leaves the row unsettled: the fans stay as
+  the last setter left them, and later thermal writes, Stop's hand-back and a
+  restart write nothing. Nothing in the native Service settles such a row yet.
+  This is a known gap, on external power too.
 - New targets over manual fans under Silent or Custom are refused; managed
   writes the target pair.
-- An explicit performance request over manual fans OpenBlade owns is refused
-  on battery until the fans return to Automatic, because their record must
-  close first. Managed writes the battery preset's pair, which also returns
-  the fans. An Automatic fan request applies the same preset in the same pair.
-- A replug to external power enters the curve after the external preset was
-  written; managed enters it first and leaves the preset for the return to
-  Automatic.
+- An explicit performance request on battery, over manual fans OpenBlade owns
+  and saves manual, is stored and writes nothing: the owner's record is open,
+  and the journal admits no performance row over it. An Automatic fan request
+  then applies the preset in its own pair. Managed writes that pair at once,
+  which returns the fans, and keeps the saved manual fans without entering
+  them again: it counts them as changed outside OpenBlade until a fan request,
+  a reapply, the Maintain policy or the next start.
+- On external power, a reconciliation of saved manual fans that finds
+  Automatic fans writes the external preset first and then enters the fans, so
+  a replug writes the preset before the curve. Managed enters the fans first
+  and leaves the preset for the return to Automatic. Native writes two more
+  setters. It keeps this order because it has no reviewed manual state pair
+  for Silent or Custom, from which the fans could not be entered otherwise.
 - Stop hands back only under the selector the owner recorded. If firmware
   changed the selector of manual fans, Stop writes nothing and keeps the
   owner's evidence, as on external power.
@@ -429,7 +447,9 @@ Deviations from managed:
 - A step stopped between its two setters, by Stop for example, leaves one
   channel at the new target and its journal row unsettled. The loop halts,
   and Stop refuses to hand the fans back ("Fan submission remains
-  unresolved at Stop.") until a read-only reconciliation settles the row.
+  unresolved at Stop."). No read-only reconciliation settles that row yet, so
+  the fans stay as they are and thermal writes stay blocked, after a restart
+  too. This is a known gap, for a step on external power as for any other.
 
 Validation is offline: injected temperatures, the scripted mutation fixture
 and held test clocks (`readiness_tests/fan_curve_loop.rs`). No hardware
