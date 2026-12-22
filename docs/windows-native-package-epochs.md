@@ -110,6 +110,8 @@ power-loss durability or filesystem/kernel compatibility.
 The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
 the active backend. WindowsNativeSelectedAgent (OpenBlade.NativeCustody) answers
 which one that is, and ActiveSessionAgent (OpenBlade.Tray) is its only caller.
+The local-development deployment client links that file, so it expects the Agent
+the Tray starts (see [the deployment broker](unattended-deployment-broker.md)).
 It runs with the signed-in user's token, reads only what the public root lets
 Users read, takes no writer or custody lock, and writes nothing.
 
