@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reviewDate": "2026-11-13",
-  "scope": "Feature-by-feature lighting pass across all 22 supported profiles, with exact-model MCU evidence first and pinned upstream fallback where no exact keyboard MCU was located.",
+  "scope": "Feature-by-feature lighting pass across all supported profiles, with exact-model MCU evidence first and pinned upstream fallback where no exact keyboard MCU was located.",
   "physicalValidationPerformed": false,
   "knownCustomState": {
     "mode": 8,
@@ -91,6 +91,62 @@
     {
       "path": "2026-12-17-rz09-0313-keyboard-effects.json",
       "sha256": "7dd99e906f8f546dfe9e08d3f0d7aa25da0296d187ee11a0cbeaf4d18d2fef39"
+    },
+    {
+      "path": "2026-12-22-rz09-0238-0233-keyboard-effects.json",
+      "sha256": "d82272c501f050e19043cd428a7d3bf5dce1155c39a7864575d27426a53388be"
+    },
+    {
+      "path": "2026-12-22-rz09-0281-keyboard-effects.json",
+      "sha256": "ab44d99f8b0ea89c9b6217f87ea2a205d97b57298d532326f2654bcb82fa0bfe"
+    },
+    {
+      "path": "2026-12-22-rz09-0288-keyboard-effects.json",
+      "sha256": "b654803f2eb8ad419eafa7a5cd5de3143137498d7255c3e2d1b8b1029f373059"
+    },
+    {
+      "path": "2026-12-22-rz09-0270-keyboard-effects.json",
+      "sha256": "4cfa57347a7fbaa62e1afa7f2d0bd5b573a9012967def58def544754f69a03dd"
+    },
+    {
+      "path": "2026-12-22-rz09-0238-0240-keyboard-effects.json",
+      "sha256": "e6c343cd66b0b7f0b783a17d82b499c75a0c86ca1d8896d59d959973a8d0eb44"
+    },
+    {
+      "path": "2026-12-22-rz09-0310-024a-keyboard-effects.json",
+      "sha256": "c2723bc6f49c2b266b4460aa87e00f4e9ed4530998171831107baaefa815b48a"
+    },
+    {
+      "path": "2026-12-22-rz09-0313-024d-keyboard-effects.json",
+      "sha256": "276bf7803d2832cbded4f54a9f17c20704451e6b4e7e9380b881e92961f47cc3"
+    },
+    {
+      "path": "2026-12-22-rz09-0310-0252-keyboard-effects.json",
+      "sha256": "b13f0b907224287931711e0d162a0ecf7cb73d2d048c51bc9183bc14b2081881"
+    },
+    {
+      "path": "2026-12-22-rz09-0329-keyboard-effects.json",
+      "sha256": "66847fa8500fcdff576de5b75e3b567a6f1d7dc6f94033dd491ece3b7e079f62"
+    },
+    {
+      "path": "2026-12-22-rz09-0327-keyboard-effects.json",
+      "sha256": "c7039a7f8520784811b515f9a23bacf09ed9673e0929a494e63a2b089679a61d"
+    },
+    {
+      "path": "2026-12-22-rz09-0367-keyboard-effects.json",
+      "sha256": "bc08d9580db64cb915c7f723857b186ae921e4548123d4afe794b5d3d8338458"
+    },
+    {
+      "path": "2026-12-22-rz09-0368-keyboard-effects.json",
+      "sha256": "a9b4b3a888ba78819eeabbc61e5ccd2116130a69fcc53ffa9e3f8c357ca01f34"
+    },
+    {
+      "path": "2026-12-22-rz09-0410-keyboard-effects.json",
+      "sha256": "35a322658d3a8c36495aa90fa7de7da5ea4a96fba3c20d4ac1f59a3a65ea3d05"
+    },
+    {
+      "path": "2026-12-22-rz09-0582-keyboard-effects.json",
+      "sha256": "bfa91241dd16d0a593b382a44fda6a87125e3131d71f500cd0bf8ce1b7ae4876"
     }
   ],
   "models": [
@@ -1077,6 +1133,428 @@
         "Host-drawn frames are not admitted: no restore baseline."
       ],
       "physicalValidation": "Pending for these additions."
+    },
+    {
+      "model": "RZ09-0238",
+      "pid": "0233",
+      "primaryEvidence": "Exact-model Synapse product 563 brightness and logo fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0238-0233.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0238-0233-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0238-0233-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 563; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness and logo read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0281",
+      "pid": "0239",
+      "primaryEvidence": "Exact-model Synapse product 569 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0281.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0281-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0281-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 569; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Wave is not in this product's effect list."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0288",
+      "pid": "023A",
+      "primaryEvidence": "Exact-model Synapse product 570 brightness and logo fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0288.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0288-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0288-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 570; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness and logo read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0270",
+      "pid": "023B",
+      "primaryEvidence": "Exact-model Synapse product 571 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0270.json.",
+      "mcuAvailabilityRecord": "No vendor firmware image for this model was in the reviewed set. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0270-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 571; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Wave is not in this product's effect list."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0238",
+      "pid": "0240",
+      "primaryEvidence": "Exact-model Synapse product 576 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0238-0240.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0238-0233-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0238-0240-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 576; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0310",
+      "pid": "024A",
+      "primaryEvidence": "Exact-model Synapse product 586 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0310-024a.json.",
+      "mcuAvailabilityRecord": "No vendor firmware image for this model was in the reviewed set. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0310-024a-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 586; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Wave is not in this product's effect list."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-03135",
+      "pid": "024D",
+      "primaryEvidence": "Exact-model Synapse product 589 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0313-024d.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0313-024d-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0313-024d-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 589; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-03102",
+      "pid": "0252",
+      "primaryEvidence": "Exact-model Synapse product 594 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0310-0252.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0310-0252-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0310-0252-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 594; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Wave is not in this product's effect list."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0329",
+      "pid": "0256",
+      "primaryEvidence": "Exact-model Synapse product 598 brightness and logo fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0329.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0329-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0329-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 598; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness and logo read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0327",
+      "pid": "0259",
+      "primaryEvidence": "Exact-model Synapse product 601 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0327.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0327-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0327-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 601; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Wave is not in this product's effect list."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0367",
+      "pid": "026D",
+      "primaryEvidence": "Exact-model Synapse product 621 brightness and logo fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0367.json.",
+      "mcuAvailabilityRecord": "No vendor firmware image for this model was in the reviewed set. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0367-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 621; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness and logo read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0368",
+      "pid": "026E",
+      "primaryEvidence": "Exact-model Synapse product 622 brightness and logo fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0368.json.",
+      "mcuAvailabilityRecord": "No vendor firmware image for this model was in the reviewed set. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0368-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 622; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness and logo read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0410",
+      "pid": "027A",
+      "primaryEvidence": "Exact-model Synapse product 634 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0410.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0410-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0410-keyboard-effects.json",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 634; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Wave is not in this product's effect list."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0485",
+      "pid": "029E",
+      "primaryEvidence": "Exact-model Synapse product 670 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0485.json.",
+      "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0485-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "brightness": true,
+      "logo": [],
+      "writableEffects": [],
+      "independentFieldControls": true,
+      "frameTransport": "Not admitted: no keyboard firmware was available to check how the declared effects behave.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness read back on their own.",
+      "restoration": "Field-specific baseline and readback.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "Keyboard effects are observed only."
+      ],
+      "physicalValidation": "Pending."
+    },
+    {
+      "model": "RZ09-0582",
+      "pid": "02E1",
+      "primaryEvidence": "Exact-model Synapse product 737 brightness and logo fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0582.json.",
+      "mcuAvailabilityRecord": "No vendor firmware image for this model was in the reviewed set. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0582-keyboard-effects.json",
+      "brightness": true,
+      "logo": [
+        "Off",
+        "Static",
+        "Breathing"
+      ],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "independentFieldControls": true,
+      "frameTransport": "Built-in 03/0A effects from Synapse 737; no host-drawn frames.",
+      "geometry": "Not admitted for host frames.",
+      "keyMap": "No exact physical input-to-light map admitted.",
+      "readback": "Brightness and logo read back on their own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
+      "gaps": [
+        "No exact-model keyboard MCU image reviewed.",
+        "No firmware effect getter, so effect state cannot be confirmed or restored."
+      ],
+      "physicalValidation": "Pending."
     }
   ]
 }
