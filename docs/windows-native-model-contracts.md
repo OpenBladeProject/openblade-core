@@ -102,6 +102,10 @@ for each job would spend an ID per silent candidate each time.
   complete candidate set and the asked descriptor again. Any change refuses the
   discovery. Managed checks one descriptor once before its probe, skips that
   candidate when it changed, and treats a vanished one as not answering.
+- One of those checks stands between a getter and its reply. When the 3 s limit
+  ends after Windows accepted the getter and before the reply was requested, the
+  candidate was not heard. The discovery then refuses as `TimedOut`, and no reply
+  is requested late. A requested reply that does not come is still silence.
 - Transaction IDs come from the process pool. Managed starts again at 1 for each
   session and cannot run out.
 - Native waits without a limit until a closed candidate's operation and removal

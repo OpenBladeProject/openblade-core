@@ -48,6 +48,8 @@ struct Collection {
     usage: Cell<Option<(u16, u16)>>,
     feature_bytes: u16,
     answer: Answer,
+    /// How long Windows takes to complete a getter's submission.
+    accepted_after: Duration,
     open_denied: bool,
     /// Descriptor reads that succeed with the first version, then the rest.
     stable_reads: usize,
@@ -79,6 +81,8 @@ struct Laptop {
     cancel_in: Cell<Option<Source>>,
     host_reads: Cell<usize>,
     scans: Cell<usize>,
+    /// The scan, counted from 1, that takes this long.
+    stall: Cell<(usize, Duration)>,
     transactions: Transactions,
     /// Every ID sent, in order, with its collection.
     ids: RefCell<Vec<(usize, u8)>>,
@@ -106,6 +110,7 @@ impl Laptop {
                 usage: Cell::new(Some((1, 2))),
                 feature_bytes: 91,
                 answer: *answer,
+                accepted_after: Duration::ZERO,
                 open_denied: false,
                 stable_reads: usize::MAX,
                 unreadable: false,
@@ -124,6 +129,7 @@ impl Laptop {
             cancel_in: Cell::new(None),
             host_reads: Cell::new(0),
             scans: Cell::new(0),
+            stall: Cell::default(),
             transactions: Transactions::new(),
             ids: RefCell::default(),
             unanswered: RefCell::default(),
@@ -291,6 +297,11 @@ impl DiscoverySource for Rc<Laptop> {
         }
         check_cancelled(cancelled)?;
         self.scans.set(self.scans.get() + 1);
+        if let (scan, time) = self.stall.get()
+            && scan == self.scans.get()
+        {
+            spend(time);
+        }
         for index in self.listed.borrow().iter() {
             let collection = &self.collections[*index];
             let (vendor, product) = collection.hinted;
@@ -326,6 +337,7 @@ impl ProbeSource for Rc<Laptop> {
             index,
             request: None,
             pending: None,
+            ready: Instant::now(),
             canceled: false,
             retired: false,
         })
@@ -352,6 +364,7 @@ struct CollectionPort {
     request: Option<Frame>,
     /// `Some(None)` is an operation that never completes by itself.
     pending: Option<Option<(usize, Frame)>>,
+    ready: Instant,
     canceled: bool,
     retired: bool,
 }
@@ -404,6 +417,7 @@ impl Port for CollectionPort {
                 }
                 self.request = Some(frame);
                 self.pending = Some(Some((0, frame)));
+                self.ready = Instant::now() + self.laptop.collections[self.index].accepted_after;
                 return Ok(());
             }
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -446,6 +460,9 @@ impl Port for CollectionPort {
     }
 
     fn poll(&mut self) -> Option<io::Result<(usize, Frame)>> {
+        if Instant::now() < self.ready {
+            return None;
+        }
         let completion = (*self.pending.as_ref()?)?;
         self.pending = None;
         Some(Ok(completion))
@@ -481,6 +498,14 @@ impl Drop for CollectionPort {
             self.laptop.record(format!("c{} leaked", self.index));
         }
     }
+}
+
+/// Lets the paused clock run on inside a synchronous scan.
+fn spend(time: Duration) {
+    let mut advance = std::pin::pin!(tokio::time::advance(time));
+    let _ = advance
+        .as_mut()
+        .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
 }
 
 const COHERENT: Answer = Answer::Selectors(0, 0);
@@ -1014,6 +1039,71 @@ async fn the_callers_deadline_ends_discovery_as_a_timeout() {
     let laptop = Rc::new(Laptop::new(contract, &[COHERENT]));
     let found = laptop.discover_within(EXCHANGE + SETTLE).await.unwrap();
     found.ok().unwrap().retire().await.unwrap();
+}
+
+/// Discovery's own scan between a getter and its reply can outlast the
+/// exchange. The candidate was not read, so it did not stay silent: the
+/// discovery refuses, and no reply is requested past managed's limit.
+#[tokio::test(start_paused = true)]
+async fn a_scan_that_outlasts_an_exchange_is_not_a_candidates_silence() {
+    let contract = row("RZ09-0508");
+    let stalled = |answers: &[Answer], scan, time| {
+        let laptop = Laptop::new(contract, answers);
+        laptop.stall.set((scan, time));
+        Rc::new(laptop)
+    };
+    // Scan 1 lists the candidates, 2 precedes the first getter, 3 and 5 stand
+    // between a getter and its reply, 4 and 6 follow a reply, 7 ends it.
+    let short = EXCHANGE_TIMEOUT - SETTLE - Duration::from_millis(1);
+    for scan in 1..=7 {
+        let between = [3, 5].contains(&scan);
+        for (time, expected) in [
+            (short, Ok(())),
+            (
+                EXCHANGE_TIMEOUT - SETTLE,
+                if between {
+                    Err(Refusal::TimedOut)
+                } else {
+                    Ok(())
+                },
+            ),
+        ] {
+            let laptop = stalled(&[COHERENT], scan, time);
+            assert_eq!(laptop.outcome().await, expected, "{scan} {time:?}");
+            assert_eq!(laptop.stall.get().0, scan);
+            assert!(laptop.scans.get() >= scan);
+            // The getter was sent and its reply never requested.
+            let replies = laptop
+                .log()
+                .iter()
+                .filter(|line| line.contains(" G "))
+                .count();
+            let sent = laptop.ids.borrow().len();
+            assert_eq!(replies, sent - usize::from(expected.is_err()), "{scan}");
+            assert_closed(&laptop.log());
+        }
+    }
+    // It hides no second answer: 8 stands between that one's first getter and
+    // its reply.
+    let laptop = stalled(&[COHERENT, COHERENT], 8, EXCHANGE_TIMEOUT);
+    assert_eq!(laptop.outcome().await, Err(Refusal::TimedOut));
+    assert_eq!(*laptop.ids.borrow(), [(0, 1), (0, 2), (1, 3)]);
+    assert_closed(&laptop.log());
+
+    // A getter that Windows completes too late is the candidate's own time.
+    // One that leaves no time to settle was accepted, so it refuses.
+    for (accepted_after, expected) in [
+        (EXCHANGE_TIMEOUT - SETTLE - POLL, Ok(())),
+        (EXCHANGE_TIMEOUT - SETTLE / 2, Err(Refusal::TimedOut)),
+        (EXCHANGE_TIMEOUT, Err(Refusal::NoAnswer)),
+    ] {
+        let laptop = Laptop::new(contract, &[COHERENT]).with(0, |collection| {
+            collection.accepted_after = accepted_after;
+        });
+        let laptop = Rc::new(laptop);
+        assert_eq!(laptop.outcome().await, expected, "{accepted_after:?}");
+        assert_closed(&laptop.log());
+    }
 }
 
 /// A candidate drains before the next getter, and an unconfirmed retirement

@@ -71,7 +71,9 @@ pub(super) enum Refusal {
     /// Another probe could take the IDs a session needs.
     Exhausted,
     Canceled,
-    /// The caller's time ended. One candidate's timeout is only `NoAnswer`.
+    /// The caller's time ended, or this host's own checks used up an exchange
+    /// before its reply was requested. A candidate's own timeout is only
+    /// `NoAnswer`.
     TimedOut,
 }
 
@@ -436,10 +438,17 @@ impl<S: ProbeSource, A: ObservationProof> Attempt<'_, Probe<'_, S>, A> {
             let mut frame = [0; FRAME_LENGTH];
             frame[1..].copy_from_slice(&query.request().encode());
             let sent = self.transfer(Transfer::SendGetter(frame), exchange).await;
-            if sent.is_err() || exchange.wait(SETTLE).await.is_err() {
+            if sent.is_err() {
                 return Ok(false);
             }
+            // The candidate accepted the getter, so an exchange that ends
+            // before its reply was requested is no silence of its own: the
+            // checkpoint's scan ran into it. That refuses the discovery. A
+            // late request would pass managed's limit, and a skipped one
+            // could hide a second answer.
+            exchange.wait(SETTLE).await?;
             self.checkpoint(authorize, admission, limit)?;
+            exchange.check()?;
             let Ok((length, frame)) = self.transfer(Transfer::ReceiveReply, exchange).await else {
                 return Ok(false);
             };
