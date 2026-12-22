@@ -3,7 +3,7 @@
 This layer authenticates a native package and publishes its installation epoch.
 It does not prove which executable a process loaded, issue native ownership,
 certify worker drain, activate the native backend, or replace the C# product.
-It changes neither Contracts nor IPC, which is version 80. Windows is the only target in scope.
+It changes neither Contracts nor IPC. Windows is the only target in scope.
 
 ## Trust and artifact identity
 
@@ -36,8 +36,9 @@ not trust; only the authenticated package and protected publisher establish its
 accepted mapping. The publishing caller is responsible for honest exact-source
 build inputs, like the existing release process.
 
-The version 1 app-local recipe contains exactly the Service and Session Agent
-executables. Both must be native x64 PE images without CLR or delay-import
+The app-local recipe contains exactly the Service and Session Agent
+executables; [three-role packages](#three-role-packages) describes the version
+that adds the Fan Stop guardian. Both must be native x64 PE images without CLR or delay-import
 contracts. C# and Rust inspect the compiled section and canonical import names.
 The fresh app directory has exactly those two files. Both link the C runtime
 statically, so their only external imports are reviewed inbox Windows system DLLs,
@@ -60,8 +61,8 @@ readiness and live-owner nonce. Cross-language known-answer data is checked in a
 tools/openblade-windows-host/tests/data/native-package-v1.json. Its public test
 scalar is deliberately known and is never enrolled.
 
-The fixed protected namespace is ProgramData/OpenBlade/NativeEpochs. The installer
-may provision that root only below the existing protected OpenBlade parent. Each
+The fixed protected namespace is ProgramData\OpenBlade.NativeEpochs, which only
+the installer provisions. Each
 preparation reserves and keeps a fresh generation name, then creates its own app
 directory. Rollback always receives a new epoch/path, even for identical package
 bytes. Package evidence is immutable and separate from mutable current.bin.
@@ -104,6 +105,51 @@ record conflicts with the append-only frontier and denies. Reader history is
 bounded; history maintenance and privileged backup restoration must preserve the
 protocol. Injected failure tests establish software decisions, not physical
 power-loss durability or filesystem/kernel compatibility.
+
+## Three-role packages
+
+A package version fixes which role images a package has. Both languages can read
+and write a version that adds the Fan Stop guardian. Production admits the
+two-role version only.
+
+| | Two roles | Three roles |
+| --- | --- | --- |
+| roles.bin | `OpenBlade.WindowsNativeRoles` v1, two digests, 132 bytes | v2, three digests, 164 bytes |
+| package.bin | `OpenBlade.NativePackage.v2`, 12 fields | `OpenBlade.NativePackage.v3`, 13 fields: the guardian's artifact record is appended |
+| Recipe name | `two-executables-static-crt-system-imports-v2` | `three-executables-static-crt-system-imports-v3` |
+| Epoch records | `OpenBlade.NativeEpoch.v1`, 11 fields | `OpenBlade.NativeEpoch.v2`, 12 fields: the guardian's artifact ID is appended |
+| app folder | The Service and Session Agent | Those two and `OpenBlade.FanStop.Guardian.exe` |
+
+The header of package.bin selects the version. One table in each language turns
+it into the image list, the recipe name, the epoch version and the inventory
+layout: `NativePackageRecipe` in C# and `native_package/recipe.rs` in Rust.
+native-package-v3.json holds the two tables and their records to each other.
+Records of the two-role version keep their exact bytes.
+
+The guardian's whole artifact record is stored, like the other two. With the
+measured release images package.bin grows from 3156 to 4002 bytes. With the
+Service and Agent identities at their 4096-byte bound it still fits the
+16384-byte record bound.
+
+A reader takes the guardian's image only when all of this holds:
+
+- package.bin, the epoch records and roles.bin have the matching versions.
+- The three artifact IDs share one build nonce, and the three digests differ.
+- The image has the features and the capability of a build with
+  `service-fan-stop-guardian-host-v1` and no others. The Service and Session
+  Agent roles still refuse the guardian's features by name.
+- The app folder of a selected epoch has exactly the version's files.
+
+The image is held, checked and retained like the other two, also when Setup
+finishes and retires an epoch that never started.
+
+One closed constant in each language keeps the version out of production:
+`NativePackageRecipe.GuardianAdmitted` and `GUARDIAN_ADMITTED`. While they are
+closed, the bundle reader refuses the guardian's file and a v2 inventory, the
+publisher refuses the package before it reserves an epoch, and every reader
+refuses the package and epoch records by their header. The stage that admits
+Fan Stop opens both together. It also has to launch the guardian from the held
+image and admit the Service's guardian client.
 
 ## The Tray and the installed Session Agent
 
@@ -276,7 +322,8 @@ abandoned folder fences the managed Service in the same way.
 - A managed Service build without a native trust domain refuses every retained
   epoch, including a Retired one.
 
-No production constructor selects this wrapper yet. The next integrated stage
+WindowsSetupPlatform selects this wrapper when the installer carries an
+authenticated native package. The next integrated stage
 must connect immutable generation layout to SCM/Agent launch, eagerly acquire
 loaded origin before dispatch, and supply the real status/ownership provider.
 The native reader is already called by installed Service admission and can return
