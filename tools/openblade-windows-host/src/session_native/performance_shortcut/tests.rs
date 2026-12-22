@@ -657,6 +657,7 @@ fn a_status_reset_keeps_the_rz09_0581_s_own_fn() {
     let hid = |bytes: &[u8]| {
         Input::Hid(Hid {
             device: Device::Rz09_0581,
+            handle: 1,
             report: Report::new(bytes),
         })
     };
