@@ -668,26 +668,31 @@ public sealed class WindowsNativeEpochTests
             [.. Image("agent", schema: 2, features: feature, capabilities: temporary)], "agent", source));
     }
 
-    [Fact]
-    public void FanStopGuardianIsNotAdmittedByFeatureOrMarker()
+    [Theory]
+    [InlineData("service-fan-stop-guardian-v1")]
+    [InlineData("service-fan-stop-guardian-host-v1")]
+    public void FanStopGuardianIsNotAdmittedByFeatureOrMarker(string name)
     {
         string source = new('a', 40);
         const string message = "The Fan Stop guardian is not admitted for packaging.";
-        // The guardian process's owner feature cannot build beside either entry. A record that
-        // claims it anyway is refused by name; an Agent record carrying it is refused as well.
+        // Neither feature of the guardian process can build beside either entry. A Service or
+        // Agent record that claims one anyway is refused by name.
         const string admitted = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
         const string temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
         Assert.Equal("service-temporary-charge-v1", NativeArtifact.Inspect(
             [.. Image("service", schema: 2, features: admitted, capabilities: temporary)], "service", source).StartupPolicy);
-        string feature = admitted.Replace("service-fan-mutation-v2,", "service-fan-mutation-v2,service-fan-stop-guardian-v1,", StringComparison.Ordinal);
-        var byFeature = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
-            [.. Image("service", schema: 2, features: feature, capabilities: temporary)], "service", source));
-        Assert.Equal(message, byFeature.Message);
-        var byMarker = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
-            [.. Image("service", schema: 2, features: admitted, capabilities: temporary + ",service-fan-stop-guardian-v1")], "service", source));
-        Assert.Equal(message, byMarker.Message);
-        Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
-            [.. Image("agent", schema: 2, features: feature, capabilities: temporary)], "agent", source));
+        string feature = admitted.Replace("service-fan-mutation-v2,", $"service-fan-mutation-v2,{name},", StringComparison.Ordinal);
+        const string agent = "native-agent-entry-compile-check";
+        Assert.Equal("none", NativeArtifact.Inspect([.. Image("agent", schema: 2, features: agent, capabilities: "none")], "agent", source).Capabilities);
+        foreach (var (role, features, capabilities) in new[]
+        {
+            ("service", feature, temporary), ("service", admitted, $"{temporary},{name}"),
+            ("agent", $"{agent},{name}", "none"), ("agent", agent, name),
+        })
+        {
+            Assert.Equal(message, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+                [.. Image(role, schema: 2, features: features, capabilities: capabilities)], role, source)).Message);
+        }
     }
 
     [Fact]

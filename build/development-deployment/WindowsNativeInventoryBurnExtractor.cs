@@ -41,7 +41,7 @@ internal static class WindowsNativeInventoryBurnExtractor
     private const int CertificateAlignment = 8;
     private const int CertificateHeaderSize = 8;
     private const string SeparateLayoutRule = @"A file in payload\native selects the separate native layout, "
-        + "which needs exactly the inventory and both roles in that folder.";
+        + "which needs exactly the inventory and the roles it lists in that folder.";
     private static readonly int TwoRoleInventory = WindowsNativeRoleInventory.ResourceSize(WindowsNativeInventoryVersion.ServiceAndAgent);
     private static readonly int ThreeRoleInventory = WindowsNativeRoleInventory.ResourceSize(WindowsNativeInventoryVersion.WithFanStopGuardian);
     private static readonly XNamespace Burn = "http://wixtoolset.org/schemas/v4/2008/Burn";

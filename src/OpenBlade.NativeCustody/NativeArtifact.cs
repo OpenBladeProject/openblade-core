@@ -20,7 +20,7 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
     internal const int MaximumIdentityBytes = 4096;
     // Largest base64 artifact record a package carries. An identity at
     // MaximumIdentityBytes plus its size, digest and imports fits. The
-    // package's 16384-byte record bound limits the pair. Rust states the same
+    // package's 16384-byte record bound limits all of them. Rust states the same
     // MAX_ARTIFACT_RECORD_BASE64.
     internal const int MaximumRecordBase64 = 10924;
     // The record bytes that base64 holds (8193). Encode refuses a longer record
@@ -119,9 +119,10 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         if (features.Contains("service-profile-triggers-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-profile-triggers-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Automatic profile reconciliation is not admitted for packaging."); }
         // The Fan Stop guardian owner holds InpOut and the duty session in its own process; the native
-        // library refuses to build it beside either entry. Refuse its feature and its capability marker
-        // by name too, so no record can carry it into a package.
-        if (features.Contains("service-fan-stop-guardian-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-stop-guardian-v1", StringComparer.Ordinal))
+        // library refuses to build it beside either entry. Refuse the features of the owner and of its
+        // process, and their capability markers, by name too, so no record can carry them into a package.
+        if (((string[])["service-fan-stop-guardian-v1", GuardianCapabilities]).Any(name =>
+            features.Contains(name, StringComparer.Ordinal) || capabilities.Split(',').Contains(name, StringComparer.Ordinal)))
         { throw new InvalidDataException("The Fan Stop guardian is not admitted for packaging."); }
         // The Service's guardian client launches the guardian process and delegates the control
         // hardware to it for an owned Stop. No packaging stage has admitted it. Refuse its feature

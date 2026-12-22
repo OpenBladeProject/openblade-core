@@ -12,6 +12,9 @@ fn recipes() -> [&'static Recipe; 2] {
 
 /// One inert role image and its artifact record.
 fn role_image(role: &str, nonce: char) -> (Vec<u8>, Vec<u8>) {
+    role_image_importing(role, nonce, &["kernel32.dll"])
+}
+fn role_image_importing(role: &str, nonce: char, imports: &[&str]) -> (Vec<u8>, Vec<u8>) {
     let (features, capabilities) = match role {
         "service" => (
             SERVICE_FEATURES,
@@ -37,6 +40,12 @@ fn role_image(role: &str, nonce: char) -> (Vec<u8>, Vec<u8>) {
             capabilities,
         ],
     ));
+    // bound_image imports kernel32.dll.
+    let image = if imports == ["kernel32.dll"] {
+        image
+    } else {
+        with_imports(image, imports)
+    };
     let (size, sha) = (image.len().to_string(), digest(&image));
     let record = encode(
         "OpenBlade.NativeArtifactRecord.v2",
@@ -50,7 +59,7 @@ fn role_image(role: &str, nonce: char) -> (Vec<u8>, Vec<u8>) {
             "release",
             &size,
             &sha,
-            "kernel32.dll",
+            &imports.join(","),
             capabilities,
         ],
     );
@@ -488,6 +497,68 @@ fn the_guardian_role_takes_its_exact_host_build_only() {
             "{claimed}"
         );
     }
+}
+
+/// The import table of a release guardian image, read without executing it.
+/// The managed `NativeGuardianPackageTests` pins the same set.
+const REAL_GUARDIAN_IMPORTS: [&str; 17] = [
+    "advapi32.dll",
+    "api-ms-win-core-synch-l1-2-0.dll",
+    "bcryptprimitives.dll",
+    "cfgmgr32.dll",
+    "combase.dll",
+    "crypt32.dll",
+    "dxgi.dll",
+    "gdi32.dll",
+    "hid.dll",
+    "kernel32.dll",
+    "ntdll.dll",
+    "ole32.dll",
+    "pdh.dll",
+    "setupapi.dll",
+    "shell32.dll",
+    "user32.dll",
+    "wintrust.dll",
+];
+
+/// The guardian's GPU sampler imports two DLLs that nobody has reviewed for a
+/// package yet, so even a reader that admits the guardian refuses its image.
+#[test]
+fn the_real_guardian_is_refused_until_its_imports_are_reviewed() {
+    let release = vector_release();
+    let accepts = |unreviewed: &[&str]| {
+        let imports: Vec<_> = REAL_GUARDIAN_IMPORTS
+            .into_iter()
+            .filter(|name| !["dxgi.dll", "pdh.dll"].contains(name) || unreviewed.contains(name))
+            .collect();
+        let (image, record) = role_image_importing(GUARDIAN, 'b', &imports);
+        inspect_artifact(&record, &image, GUARDIAN, &release).is_ok()
+    };
+    assert!(accepts(&[]));
+    for unreviewed in [&["dxgi.dll", "pdh.dll"][..], &["dxgi.dll"], &["pdh.dll"]] {
+        assert!(!accepts(unreviewed), "{unreviewed:?}");
+    }
+}
+
+#[test]
+fn only_a_service_identity_has_a_startup_policy() {
+    for (role, policy) in [
+        ("service", Some("service-metadata-only-v1")),
+        ("agent", None),
+        (GUARDIAN, None),
+    ] {
+        let (image, _) = role_image(role, 'b');
+        let identity = compiled_record(&image).unwrap();
+        assert_eq!(startup_policy(identity).ok(), policy, "{role}");
+    }
+    let v1 = |role| {
+        let fields = [
+            "id", role, "target", "source", "features", "compiler", "release",
+        ];
+        startup_policy(&encode("OpenBlade.NativeArtifact.v1", &fields)).ok()
+    };
+    assert_eq!(v1("service"), Some("metadata-only-no-firmware"));
+    assert_eq!((v1("agent"), v1(GUARDIAN)), (None, None));
 }
 
 #[test]

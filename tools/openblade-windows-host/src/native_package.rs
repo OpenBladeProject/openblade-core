@@ -31,7 +31,7 @@ use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
 /// Largest base64 artifact record a package carries: up to 8193 bytes of
 /// record, which the managed encoder also refuses to exceed. An identity at
 /// `MAX_IDENTITY_BYTES` plus its size, digest and imports fits. The package's
-/// 16384-byte record bound limits the pair. The managed
+/// 16384-byte record bound limits all of them. The managed
 /// `NativeArtifact.MaximumRecordBase64` states the same value.
 const MAX_ARTIFACT_RECORD_BASE64: usize = 10924;
 
@@ -491,7 +491,6 @@ fn require_role_images(
     if recipe != epoch.recipe()
         || images.len() != recipe.images.len()
         || digests.len() != images.len()
-        || epoch.artifacts().count() != images.len()
     {
         return Err(deny());
     }
@@ -859,13 +858,13 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     }
     // The Fan Stop guardian owner holds InpOut and the duty session in its
     // own process (`fan_stop_process`); the library refuses to build it
-    // beside either entry. Refuse its feature and marker by name too, so no
-    // record can carry it into a package.
-    const FAN_STOP_GUARDIAN: &str = "service-fan-stop-guardian-v1";
-    if has(FAN_STOP_GUARDIAN)
-        || value
-            .split(',')
-            .any(|capability| capability == FAN_STOP_GUARDIAN)
+    // beside either entry. Refuse the features of the owner and of its
+    // process, and their markers, by name too, so no record can carry them
+    // into a package.
+    const FAN_STOP_GUARDIAN: [&str; 2] = ["service-fan-stop-guardian-v1", GUARDIAN_HOST];
+    if FAN_STOP_GUARDIAN
+        .iter()
+        .any(|&name| has(name) || value.split(',').any(|capability| capability == name))
     {
         return Err(deny());
     }
@@ -1488,9 +1487,14 @@ pub(crate) fn ends_with_marker_for_tests(capabilities: &str, marker: &str) -> bo
     stripped.ends_with(&format!(",{marker}"))
 }
 
+/// What the Service of this compiled identity may do at startup. No other
+/// role has a startup policy.
 fn startup_policy(identity: &[u8]) -> io::Result<&'static str> {
     if identity.starts_with(b"OpenBlade.NativeArtifact.v2\n") {
         let f = lines(identity, "OpenBlade.NativeArtifact.v2", 8)?;
+        if f[1] != "service" {
+            return Err(deny());
+        }
         capabilities(2, f[1], f[4], f[7])?;
         Ok(
             if f[7] == "private-service-custody-v1,service-metadata-only-v1" {
@@ -1518,7 +1522,10 @@ fn startup_policy(identity: &[u8]) -> io::Result<&'static str> {
             },
         )
     } else {
-        lines(identity, "OpenBlade.NativeArtifact.v1", 7)?;
+        let f = lines(identity, "OpenBlade.NativeArtifact.v1", 7)?;
+        if f[1] != "service" {
+            return Err(deny());
+        }
         Ok("metadata-only-no-firmware")
     }
 }

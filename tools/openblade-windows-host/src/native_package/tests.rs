@@ -2292,25 +2292,28 @@ fn real_agent_imports_are_reviewed_system_contracts_and_others_are_not() {
     }
 }
 
-/// The vector's Agent image with its import section grown to 0x400 bytes:
+/// An inert image with its import section, the last one, grown to 0x400 bytes:
 /// one descriptor per name, the terminator, then the names, like the managed
 /// `WindowsNativeEpochTests.Image(imports:)`.
 fn with_imports(mut image: Vec<u8>, imports: &[&str]) -> Vec<u8> {
-    const IDATA: usize = 0x800;
+    let get = |image: &[u8], at: usize| {
+        u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize
+    };
     let put = |image: &mut Vec<u8>, at: usize, value: usize| {
         image[at..at + 4].copy_from_slice(&u32::try_from(value).unwrap().to_le_bytes());
     };
-    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    let pe = get(&image, 60);
     let section = pe + 24 + 240 + 40;
     assert_eq!(&image[section..section + 8], b".idata\0\0");
-    image.truncate(IDATA);
-    image.resize(IDATA + 0x400, 0);
+    let (address, idata) = (get(&image, section + 12), get(&image, section + 20));
+    image.truncate(idata);
+    image.resize(idata + 0x400, 0);
     put(&mut image, section + 8, 0x400);
     put(&mut image, section + 16, 0x400);
     put(&mut image, pe + 24 + 124, 20 * (imports.len() + 1));
-    let mut name = IDATA + 20 * (imports.len() + 1);
+    let mut name = idata + 20 * (imports.len() + 1);
     for (index, import) in imports.iter().enumerate() {
-        put(&mut image, IDATA + 20 * index + 12, 0x2000 + name - IDATA);
+        put(&mut image, idata + 20 * index + 12, address + name - idata);
         image[name..name + import.len()].copy_from_slice(import.as_bytes());
         name += import.len() + 1;
     }
@@ -2892,23 +2895,31 @@ fn the_fan_stop_guardian_client_is_never_admitted_by_feature_or_marker() {
 
 #[test]
 fn the_fan_stop_guardian_is_never_admitted_by_feature_or_marker() {
-    // The guardian process's owner feature cannot build beside either entry;
-    // a record that claims it anyway is refused by name in either role or
+    // Neither feature of the guardian process can build beside either entry;
+    // a record that claims one anyway is refused by name in either role or
     // schema, before the Fan Stop service feature.
-    const MARKER: &str = "service-fan-stop-guardian-v1";
     let profiles = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
     let temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
     assert!(capabilities(2, "service", profiles, temporary).is_ok());
-    let feature = profiles.replace(
-        "service-fan-mutation-v2,",
-        "service-fan-mutation-v2,service-fan-stop-guardian-v1,",
-    );
-    let marked = format!("{temporary},{MARKER}");
-    for role in ["service", "agent"] {
-        for schema in [1, 2] {
-            assert!(capabilities(schema, role, &feature, temporary).is_err());
-            assert!(capabilities(schema, role, profiles, &marked).is_err());
+    // An Agent record is refused by the name alone as well.
+    let agent = "native-agent-entry-compile-check";
+    assert!(capabilities(2, "agent", agent, "none").is_ok());
+    for name in [
+        "service-fan-stop-guardian-v1",
+        "service-fan-stop-guardian-host-v1",
+    ] {
+        let feature = profiles.replace(
+            "service-fan-mutation-v2,",
+            &format!("service-fan-mutation-v2,{name},"),
+        );
+        let marked = format!("{temporary},{name}");
+        for role in ["service", "agent"] {
+            for schema in [1, 2] {
+                assert!(capabilities(schema, role, &feature, temporary).is_err());
+                assert!(capabilities(schema, role, profiles, &marked).is_err());
+            }
         }
+        assert!(capabilities(2, "agent", &format!("{agent},{name}"), "none").is_err());
     }
 }
 

@@ -22,8 +22,8 @@ public sealed class NativeGuardianPackageTests
         "attempts.reserved", "attempts", @"attempts\custody.lock", "startup-policy.bin", "origin.bin", "Provisional.bin",
     ];
 
-    private static byte[] Guardian(char nonce = 'b', byte marker = 3) => WindowsNativeEpochTests.Image("guardian", nonce, marker, schema: 2,
-        features: NativeArtifact.GuardianFeatures, capabilities: NativeArtifact.GuardianCapabilities);
+    private static byte[] Guardian(char nonce = 'b', byte marker = 3, string[]? imports = null) => WindowsNativeEpochTests.Image("guardian", nonce, marker, schema: 2,
+        features: NativeArtifact.GuardianFeatures, capabilities: NativeArtifact.GuardianCapabilities, imports: imports);
 
     private static byte[] Inventory(byte[] service, byte[] agent, byte[]? guardian) => [.. WindowsNativeRoleInventory.CreateResource(
         new(new string('a', 40), Version.Parse("65535.1.2.3")),
@@ -39,8 +39,8 @@ public sealed class NativeGuardianPackageTests
         return WindowsNativeInventoryBurnExtractorTests.SeparateBundle(inventory ?? Inventory(service, agent, guardian), service, agent, managed, edit);
     }
 
-    private static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 3) => WindowsNativeEpochTests.Open(files,
-        Bundle(WindowsNativeEpochTests.Image("service", nonce, schema: 2), WindowsNativeEpochTests.Image("agent", nonce, 2, schema: 2), Guardian(nonce, marker)));
+    private static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 3, string[]? imports = null) => WindowsNativeEpochTests.Open(files,
+        Bundle(WindowsNativeEpochTests.Image("service", nonce, schema: 2), WindowsNativeEpochTests.Image("agent", nonce, 2, schema: 2), Guardian(nonce, marker, imports)));
 
     private static NativeEpochRecord Current(WindowsNativeEpochFiles files) => NativeEpochRecord.Parse(files.ReadCurrent()!);
 
@@ -236,18 +236,30 @@ public sealed class NativeGuardianPackageTests
     [InlineData("changed", false)]
     [InlineData("missing-below-later-entries", false)]
     [InlineData("extra", false)]
+    [InlineData("origin", true)]
+    [InlineData("two-role-origin", false)]
     public async Task AnAbandonedPreparationIsSupersededOnlyWithItsOwnThirdImage(string? change, bool superseded)
     {
         NativePackageRecipe.AdmitGuardianForTest();
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await Package(files);
-        Fail(files, package, Guid.NewGuid(), change == "missing-below-later-entries" ? NativeEpochBoundary.OriginWritten : NativeEpochBoundary.PackageWritten);
+        Fail(files, package, Guid.NewGuid(), change is "missing-below-later-entries" or "origin" or "two-role-origin" ? NativeEpochBoundary.OriginWritten : NativeEpochBoundary.PackageWritten);
         string directory = Directory.EnumerateDirectories(files.Root).Single(path => Path.GetFileName(path) != "owner");
         string guardian = Path.Combine(directory, GuardianEntry);
         if (change is "missing") { File.Delete(guardian); File.Delete(Path.Combine(directory, "package.exe")); }
         if (change is "missing-below-later-entries") { File.Delete(guardian); }
         if (change is "changed") { File.WriteAllBytes(guardian, Guardian(marker: 9)); }
         if (change is "extra") { File.WriteAllBytes(Path.Combine(directory, "app", "extra.dll"), [1]); }
+        if (change is "two-role-origin")
+        {
+            RewriteOrigin(directory, origin => origin with { GuardianId = null });
+            // The policy names the origin it was written for, so only the guardian differs.
+            const string header = "OpenBlade.NativeStartupPolicy.v1";
+            string policy = Path.Combine(directory, "startup-policy.bin");
+            string[] fields = NativeCanonical.ParseLines(File.ReadAllBytes(policy), header, 5);
+            fields[1] = NativeCanonical.Digest(File.ReadAllBytes(Path.Combine(directory, "origin.bin")));
+            File.WriteAllBytes(policy, NativeCanonical.Lines(header, fields));
+        }
         if (superseded)
         {
             using var next = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid());
@@ -266,6 +278,7 @@ public sealed class NativeGuardianPackageTests
     [InlineData("extra-file")]
     [InlineData("two-role-package")]
     [InlineData("two-role-epoch")]
+    [InlineData("two-role-origin")]
     [InlineData("two-role-inventory")]
     public async Task ASelectionThatIsNotOneWholePackageVersionStartsNoAgent(string damage)
     {
@@ -298,6 +311,7 @@ public sealed class NativeGuardianPackageTests
                 Rewrite(record => record with { Package = NativeCanonical.Digest(two.Record) }, two.Record);
                 break;
             case "two-role-epoch": Rewrite(record => record with { GuardianId = null }); break;
+            case "two-role-origin": RewriteOrigin(directory, origin => origin with { GuardianId = null }); break;
             case "two-role-inventory":
                 File.WriteAllBytes(Path.Combine(directory, "roles.bin"), two.Inventory);
                 byte[] swapped = Encode(package.Record, fields => fields[7] = NativeCanonical.Digest(two.Inventory));
@@ -312,6 +326,12 @@ public sealed class NativeGuardianPackageTests
             var setup = await Record.ExceptionAsync(async () => (await WindowsNativeInstalledSelection.OpenForSetupAsync(Trust, files.RetainFixtureView(), default))?.Dispose());
             Assert.True(setup is IOException or InvalidDataException or NativeRecoveryException, setup?.ToString() ?? "admitted");
         }
+    }
+
+    private static void RewriteOrigin(string directory, Func<NativeEpochRecord, NativeEpochRecord> change)
+    {
+        string path = Path.Combine(directory, "origin.bin");
+        File.WriteAllBytes(path, change(NativeEpochRecord.Parse(File.ReadAllBytes(path))).Encode());
     }
 
     private static byte[] Encode(byte[] packageRecord, Action<string[]> change)
@@ -387,9 +407,63 @@ public sealed class NativeGuardianPackageTests
     {
         NativePackageRecipe.AdmitGuardianForTest();
         byte[] service = WindowsNativeEpochTests.Image("service", schema: 2), agent = WindowsNativeEpochTests.Image("agent", marker: 2, schema: 2), guardian = Guardian();
-        using var bundle = new MemoryStream(Bundle(service, agent, listed ? null : guardian, Inventory(service, agent, listed ? guardian : null)));
-        var error = Assert.Throws<InvalidDataException>(() => WindowsNativeInventoryBurnExtractor.ExtractRoles(bundle, WindowsNativeBurnProfile.AuthoredOpenBlade, "65535.1.2.3", default));
+        var error = Assert.Throws<InvalidDataException>(() => Extract(Bundle(service, agent, listed ? null : guardian, Inventory(service, agent, listed ? guardian : null))));
         Assert.StartsWith("The native role images are not the ones the inventory lists.", error.Message, StringComparison.Ordinal);
+    }
+
+    private static WindowsNativeInventoryBurnExtractor.RoleExtraction Extract(byte[] bundle)
+    {
+        using var stream = new MemoryStream(bundle);
+        return WindowsNativeInventoryBurnExtractor.ExtractRoles(stream, WindowsNativeBurnProfile.AuthoredOpenBlade, "65535.1.2.3", default);
+    }
+
+    // The managed product installs its own guardian, under the name the native one gets in an epoch.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void TheManagedGuardianIsNeverARole(bool admitted)
+    {
+        NativePackageRecipe.AdmitGuardianForTest(admitted);
+        byte[] service = WindowsNativeEpochTests.Image("service", schema: 2), agent = WindowsNativeEpochTests.Image("agent", marker: 2, schema: 2);
+        foreach (string file in (string[])[GuardianFile, "openblade-fan-stop-guardian.exe"])
+        {
+            var managed = new Dictionary<string, byte[]> { [file] = [9], ["OpenBlade.Service.dll"] = [5] };
+            Assert.Null(Extract(WindowsNativeInventoryBurnExtractorTests.SharedBundle(WindowsNativeInventoryBurnExtractorTests.Resource(), managed)).Guardian);
+        }
+        Assert.Null(Extract(WindowsNativeInventoryBurnExtractorTests.SeparateBundle(Inventory(service, agent, null), service, agent,
+            new Dictionary<string, byte[]> { [GuardianFile] = [9], ["OpenBlade.Service.dll"] = [5] })).Guardian);
+    }
+
+    [Theory]
+    [InlineData("openblade-fan-stop-guardian.exe", true)]
+    [InlineData("FixtureBA2.exe", false)]
+    public void ABootstrapperFileMayNotCarryTheGuardiansName(string name, bool refused)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        byte[] bundle = Bundle(WindowsNativeEpochTests.Image("service", schema: 2), WindowsNativeEpochTests.Image("agent", marker: 2, schema: 2), Guardian(),
+            edit: root => root.Descendants().Single(e => (string?)e.Attribute("Id") == "UX1").SetAttributeValue("FilePath", name));
+        if (refused) { Assert.StartsWith("The Burn UX payload mapping", Assert.Throws<InvalidDataException>(() => Extract(bundle)).Message, StringComparison.Ordinal); }
+        else { Assert.NotNull(Extract(bundle).Guardian); }
+    }
+
+    // The import table of a release guardian image, read without executing it.
+    // native_package/guardian_role_tests.rs pins the same set for the Rust inspector.
+    private static readonly string[] RealGuardianImports = ["advapi32.dll", "api-ms-win-core-synch-l1-2-0.dll", "bcryptprimitives.dll", "cfgmgr32.dll", "combase.dll",
+        "crypt32.dll", "dxgi.dll", "gdi32.dll", "hid.dll", "kernel32.dll", "ntdll.dll", "ole32.dll", "pdh.dll", "setupapi.dll", "shell32.dll", "user32.dll", "wintrust.dll"];
+
+    // Its GPU sampler imports two DLLs that nobody has reviewed for a package yet.
+    [Fact]
+    public async Task TheRealGuardianIsRefusedUntilItsImportsAreReviewed()
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        string[] reviewed = [.. RealGuardianImports.Except(["dxgi.dll", "pdh.dll"])];
+        using (var package = await Package(files, imports: reviewed)) { Assert.Equal(string.Join(',', reviewed), package.Guardian!.Imports); }
+        foreach (string[] imports in (string[][])[RealGuardianImports, [.. reviewed, "dxgi.dll"], [.. reviewed, "pdh.dll"]])
+        {
+            Assert.Equal("Unreviewed external import contract.",
+                (await Assert.ThrowsAsync<InvalidDataException>(async () => (await Package(files, imports: imports)).Dispose())).Message);
+        }
     }
 
     [Fact]
