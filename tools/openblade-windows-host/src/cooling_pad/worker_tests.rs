@@ -1,0 +1,166 @@
+use super::*;
+use crate::cooling_pad::{
+    pad_model::{Disk, Handle, USER},
+    store::Store,
+};
+use openblade_domain::{cooling_pad::FanMode, fan_curve::Temperatures};
+use std::{
+    rc::Rc,
+    sync::mpsc as channel,
+    time::{Duration, Instant},
+};
+
+fn worker(pad: &Handle) -> Worker {
+    let pad = pad.clone();
+    Worker::start(Arc::default(), move |shared| {
+        Runtime::new(
+            pad,
+            Store::new(Box::new(Disk::default())),
+            Box::new(|_, _, _| Temperatures::default()),
+            Box::new(|| None),
+            Rc::new(|| 0),
+            shared,
+        )
+    })
+    .unwrap()
+}
+
+fn yes() -> Authority {
+    Arc::new(|| true)
+}
+
+fn apply(rpm: i32) -> Operation {
+    Operation::Apply {
+        user: USER.to_owned(),
+        settings: Settings {
+            fan_mode: FanMode::Fixed,
+            fixed_rpm: rpm,
+            ..Settings::default()
+        },
+        admission: yes(),
+        continued: yes(),
+        profile: None,
+    }
+}
+
+fn block_on<T>(future: impl Future<Output = T>) -> T {
+    tokio::runtime::Builder::new_current_thread()
+        .build()
+        .unwrap()
+        .block_on(future)
+}
+
+fn wait(until: impl Fn() -> bool) {
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !until() {
+        assert!(Instant::now() < deadline);
+        std::thread::sleep(Duration::from_millis(1));
+    }
+}
+
+/// Holds the thread inside the first set until the sender is dropped.
+fn hold(pad: &Handle) -> (channel::Sender<()>, channel::Receiver<()>) {
+    let (release, held) = channel::channel::<()>();
+    let (entered, entries) = channel::channel();
+    let mut first = true;
+    pad.pad().hook = Some(Box::new(move |_| {
+        if std::mem::take(&mut first) {
+            entered.send(()).unwrap();
+            let _ = held.recv();
+        }
+    }));
+    (release, entries)
+}
+
+#[test]
+fn operations_run_in_the_order_they_were_queued() {
+    let pad = Handle::default();
+    let mut worker = worker(&pad);
+    let (release, entered) = hold(&pad);
+    let first = worker.submit(apply(900), Cancel::default());
+    entered.recv().unwrap();
+    let second = worker.submit(apply(1000), Cancel::default());
+    let handback = Operation::Release {
+        user: None,
+        admission: yes(),
+    };
+    let last = worker.submit(handback, Cancel::default());
+    drop(release);
+    block_on(async {
+        for pending in [last, second, first] {
+            let reply = pending.reply().await.unwrap().unwrap();
+            assert_eq!(reply.outcome, super::super::runtime::Outcome::Applied);
+        }
+    });
+    let writes = pad.pad().writes.clone();
+    assert_eq!(
+        writes,
+        [(0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x10), (0x0D, 0x01)]
+    );
+    assert_eq!(pad.pad().fans[1], [1, 20]);
+    worker.stop();
+    wait(|| worker.ended());
+}
+
+#[test]
+fn a_dropped_caller_cancels_and_a_submitted_write_stays_paused() {
+    let pad = Handle::default();
+    let worker = worker(&pad);
+    let entered = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (release, held) = channel::channel::<()>();
+    let sent = entered.clone();
+    pad.pad().hook = Some(Box::new(move |code| {
+        if code == (0x0D, 0x10) {
+            sent.store(true, std::sync::atomic::Ordering::SeqCst);
+            let _ = held.recv();
+        }
+    }));
+    let pending = worker.submit(apply(900), Cancel::default());
+    wait(|| entered.load(std::sync::atomic::Ordering::SeqCst));
+    drop(pending);
+    drop(release);
+    wait(|| worker.shared().status().writes_paused);
+    assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
+    // The thread serves the next operation.
+    let user = USER.to_owned();
+    let read = worker.submit(Operation::Read { user }, Cancel::default());
+    assert!(block_on(read.reply()).unwrap().is_some());
+}
+
+#[test]
+fn a_stopped_worker_accepts_nothing_and_closes_the_pad() {
+    let pad = Handle::default();
+    let mut worker = worker(&pad);
+    block_on(worker.submit(apply(900), Cancel::default()).reply()).unwrap();
+    assert!(worker.shared().status().active);
+    worker.stop();
+    assert!(!worker.shared().status().active);
+    let late = worker.submit(apply(1000), Cancel::default());
+    assert!(matches!(block_on(late.reply()), Err(Fault::Other(_))));
+    wait(|| worker.ended());
+    assert_eq!(pad.pad().writes, [(0x0D, 0x10)]);
+}
+
+#[test]
+fn a_full_queue_refuses_instead_of_growing() {
+    let pad = Handle::default();
+    let worker = worker(&pad);
+    let (release, entered) = hold(&pad);
+    let first = worker.submit(apply(900), Cancel::default());
+    entered.recv().unwrap();
+    let queued: Vec<Pending> = (0..QUEUE + 1)
+        .map(|_| {
+            let user = USER.to_owned();
+            worker.submit(Operation::SetUser(user), Cancel::default())
+        })
+        .collect();
+    drop(release);
+    block_on(async {
+        first.reply().await.unwrap();
+        let mut refused = 0;
+        for pending in queued {
+            refused += usize::from(pending.reply().await.is_err());
+        }
+        assert_eq!(refused, 1);
+    });
+}

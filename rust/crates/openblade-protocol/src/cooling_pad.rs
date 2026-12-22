@@ -10,7 +10,7 @@
 //! feature, which only the host's `service-cooling-pad-v1` composition
 //! enables, and in this module's tests.
 use crate::{MAXIMUM_PAYLOAD_LENGTH, RazerReport, ReportPayload};
-use openblade_types::ProtocolValidationFailure;
+pub use openblade_types::ProtocolValidationFailure;
 
 /// `CoolingPadProtocol.LedCount`.
 pub const LED_COUNT: usize = 18;

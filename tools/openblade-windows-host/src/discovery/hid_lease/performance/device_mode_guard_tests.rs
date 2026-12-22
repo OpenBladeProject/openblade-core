@@ -61,6 +61,11 @@ const CONSTRUCTIONS: &[(&str, usize)] = &[
         "tools/openblade-windows-host/src/discovery/hid_lease/performance.rs",
         1,
     ),
+    // The scripted replies of the test-only cooling pad.
+    (
+        "tools/openblade-windows-host/src/cooling_pad/pad_model.rs",
+        2,
+    ),
     // The scripted reply encoder of the test-only mutation fixture.
     (
         "tools/openblade-windows-host/src/discovery/hid_lease/performance/mutation_fixture.rs",

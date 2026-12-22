@@ -165,6 +165,11 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         // packaging decision. Refuse the feature and its capability marker by name (docs/windows-rust-native-fans.md).
         if (features.Contains("service-fan-curve-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-curve-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("The manual fan curve is not admitted for packaging."); }
+        // The cooling pad writes a second USB device, the RC21-0230, and keeps its restoration state in its own
+        // machine directory, which no packaged handback has been reviewed with. Admitting it is a separate
+        // packaging decision. Refuse the feature and its capability marker by name (docs/windows-native-cooling-pad.md).
+        if (features.Contains("service-cooling-pad-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-cooling-pad-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The cooling pad is not admitted for packaging."); }
         // Keyboard lighting writes the 03/03, 03/00 and 03/02 setters, which no admitted composition sends,
         // and its attended RZ09-0581 validation is outstanding. Admitting it is a separate packaging decision.
         // Refuse the feature and its capability marker by name (docs/windows-native-lighting.md).
