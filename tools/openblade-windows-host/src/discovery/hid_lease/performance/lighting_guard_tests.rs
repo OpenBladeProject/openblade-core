@@ -393,7 +393,7 @@ fn the_host_rendered_effects_build_no_command() {
         scanned.push_str(production);
     }
     // The scan reaches code defined late in the largest file.
-    assert!(scanned.contains("fn starlight("), "the scan is truncated");
+    assert!(scanned.contains("fn twinkle("), "the scan is truncated");
     // The set of lighting job and setter users is unchanged by the effects.
     assert_eq!(JOB_USERS.len(), 2);
     assert_eq!(SETTER_USERS.len(), 3);

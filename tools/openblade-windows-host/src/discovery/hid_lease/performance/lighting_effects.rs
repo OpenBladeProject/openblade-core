@@ -42,12 +42,7 @@ pub(crate) const SPECTRUM_CYCLE: i64 = 377_088_020;
 const BREATHING_CYCLE: i64 = 7 * TICKS_PER_SECOND;
 /// Managed `SoftwareFirePattern`'s cycle.
 const FIRE_CYCLE: i64 = 12 * TICKS_PER_SECOND;
-const WAVE_WHEEL_FRAMES: usize = 25;
-const WAVE_WHEEL_CYCLE: i64 = TICKS_PER_SECOND;
-const WAVE_WHEEL_INTERVAL: i64 = 40 * 10_000;
-const TIDAL_FRAMES: usize = 100;
 pub(crate) const TIDAL_CYCLE: i64 = 5 * TICKS_PER_SECOND;
-const TIDAL_INTERVAL: i64 = 50 * 10_000;
 
 /// Managed `LightingRefreshRate`: the selectable animated cadence.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -453,7 +448,7 @@ impl Animation {
             random,
             #[cfg(feature = "service-lighting-effects-v2")]
             host: Host {
-                pulses: host::Pulses::new(),
+                pulses: host::Pulses::new(&host::PULSE_REFUSED),
                 timeline: None,
                 session: None,
             },
@@ -616,7 +611,7 @@ impl Animation {
                 } else {
                     &oracle.wave_leftward
                 };
-                interpolate_rgb(template, elapsed)
+                WAVE_WHEEL.loops.frame(elapsed, |at| template[at], to_byte)
             }
             Effect::Wheel { counterclockwise } => {
                 let oracle = wave_wheel()?;
@@ -625,7 +620,7 @@ impl Animation {
                 } else {
                     &oracle.wheel_clockwise
                 };
-                interpolate_rgb(template, elapsed)
+                WAVE_WHEEL.loops.frame(elapsed, |at| template[at], to_byte)
             }
             Effect::Tidal {
                 primary,
@@ -634,7 +629,7 @@ impl Animation {
                 rightward,
             } => {
                 let (first, second) = if random {
-                    tidal_pair(&self.seed, elapsed / TIDAL_CYCLE)
+                    palette_pair(&PALETTE, &self.seed, elapsed / TIDAL_CYCLE)
                 } else {
                     (primary, secondary)
                 };
@@ -644,7 +639,11 @@ impl Animation {
                 } else {
                     &oracle.leftward
                 };
-                interpolate_tidal(template, elapsed, first, second)
+                TIDAL.loops.frame(
+                    elapsed,
+                    |at| tidal_color(template[at], first, second),
+                    to_byte,
+                )
             }
             Effect::Starlight {
                 mode,
@@ -655,7 +654,12 @@ impl Animation {
                 let mut slots = [Rgb::default(); SLOT_COUNT];
                 for (slot, value) in slots.iter_mut().enumerate() {
                     if !is_canvas_hole(slot) {
-                        *value = starlight(slot, elapsed, mode, primary, secondary, duration);
+                        *value = twinkle(slot, elapsed, duration)
+                            .map(|(intensity, event)| {
+                                let color = event_color(event, mode, primary, secondary, &PALETTE);
+                                scale(color, to_byte(intensity * 255.0))
+                            })
+                            .unwrap_or_default();
                     }
                 }
                 MatrixFrame::new(slots, false)
@@ -671,7 +675,7 @@ impl Animation {
             }
             #[cfg(feature = "service-lighting-effects-v2")]
             Effect::Reactive { color, fade } => {
-                host::reactive(&self.host.pulses, elapsed, color, fade)
+                host::reactive(&self.host.pulses, elapsed, color, fade, to_byte)
             }
             #[cfg(feature = "service-lighting-effects-v2")]
             Effect::Ripple { color } => host::ripple(&self.host.pulses, elapsed, color),
@@ -723,8 +727,8 @@ fn scale(color: Rgb, intensity: u8) -> Rgb {
     }
 }
 
-/// Managed `InterpolateColor`.
-fn interpolate(from: Rgb, to: Rgb, fraction: f64) -> Rgb {
+/// Managed `InterpolateColor`, with the model's own rounding.
+fn interpolate(from: Rgb, to: Rgb, fraction: f64, to_byte: impl Fn(f64) -> u8) -> Rgb {
     let channel = |from: u8, to: u8| {
         to_byte(f64::from(from) + (f64::from(i32::from(to) - i32::from(from)) * fraction))
     };
@@ -745,6 +749,7 @@ fn spectrum_color(phase: f64) -> Rgb {
         SPECTRUM_ANCHORS[lower],
         SPECTRUM_ANCHORS[lower + 1],
         fraction,
+        to_byte,
     )
 }
 
@@ -783,48 +788,54 @@ fn breathing_delay(elapsed: i64, cycle: i64) -> i64 {
     quarter - offset + ANIMATED_FRAME_INTERVAL
 }
 
-/// Managed `Pid02E0WaveWheelOracle.Render`.
-fn interpolate_rgb(template: &[Rgb], elapsed: i64) -> MatrixFrame {
-    let position = (elapsed % WAVE_WHEEL_CYCLE) as f64 / WAVE_WHEEL_INTERVAL as f64;
-    let lower = position.floor() as usize;
-    let upper = (lower + 1) % WAVE_WHEEL_FRAMES;
-    let fraction = position - lower as f64;
-    let mut slots = [Rgb::default(); SLOT_COUNT];
-    for (slot, value) in slots.iter_mut().enumerate() {
-        *value = interpolate(
-            template[lower * SLOT_COUNT + slot],
-            template[upper * SLOT_COUNT + slot],
-            fraction,
-        );
-    }
-    MatrixFrame::new(slots, false)
+/// A captured animation that repeats: how many frames it has, and the ticks of
+/// one cycle and between two frames.
+struct Loop {
+    frames: usize,
+    cycle: i64,
+    interval: i64,
 }
 
-/// Managed `Pid02E0TidalOracle.Render`.
-fn interpolate_tidal(template: &[i16], elapsed: i64, primary: Rgb, secondary: Rgb) -> MatrixFrame {
-    let color = |value: i16| match value {
+impl Loop {
+    /// The frame at `elapsed`, between the two captured frames around it
+    /// (managed's oracle `Render`). `color` gives the color at a template
+    /// index, which counts slots through the frames.
+    fn frame(
+        &self,
+        elapsed: i64,
+        color: impl Fn(usize) -> Rgb,
+        to_byte: impl Fn(f64) -> u8,
+    ) -> MatrixFrame {
+        let position = (elapsed % self.cycle) as f64 / self.interval as f64;
+        let lower = position.floor() as usize;
+        let upper = (lower + 1) % self.frames;
+        let fraction = position - lower as f64;
+        let mut slots = [Rgb::default(); SLOT_COUNT];
+        for (slot, value) in slots.iter_mut().enumerate() {
+            *value = interpolate(
+                color(lower * SLOT_COUNT + slot),
+                color(upper * SLOT_COUNT + slot),
+                fraction,
+                &to_byte,
+            );
+        }
+        MatrixFrame::new(slots, false)
+    }
+}
+
+/// The color of a Tidal template value: the primary scaled by a positive one,
+/// the secondary by a negative one.
+fn tidal_color(value: i16, primary: Rgb, secondary: Rgb) -> Rgb {
+    match value {
         1.. => scale(primary, value as u8),
         ..0 => scale(secondary, (-value) as u8),
         0 => Rgb::default(),
-    };
-    let position = (elapsed % TIDAL_CYCLE) as f64 / TIDAL_INTERVAL as f64;
-    let lower = position.floor() as usize;
-    let upper = (lower + 1) % TIDAL_FRAMES;
-    let fraction = position - lower as f64;
-    let mut slots = [Rgb::default(); SLOT_COUNT];
-    for (slot, value) in slots.iter_mut().enumerate() {
-        *value = interpolate(
-            color(template[lower * SLOT_COUNT + slot]),
-            color(template[upper * SLOT_COUNT + slot]),
-            fraction,
-        );
     }
-    MatrixFrame::new(slots, false)
 }
 
 /// Managed `Pid02E0RandomPaletteColorPairSource.ColorsForCycle`: two
 /// distinct palette colors from SHA-256 of the seed and the cycle index.
-fn tidal_pair(seed: &[u8; 32], cycle: i64) -> (Rgb, Rgb) {
+fn palette_pair(palette: &[Rgb; 24], seed: &[u8; 32], cycle: i64) -> (Rgb, Rgb) {
     let mut hasher = Sha256::new();
     hasher.update(seed);
     hasher.update(cycle.to_le_bytes());
@@ -837,13 +848,13 @@ fn tidal_pair(seed: &[u8; 32], cycle: i64) -> (Rgb, Rgb) {
             digest[offset + 3],
         ])
     };
-    let count = PALETTE.len() as u32;
+    let count = palette.len() as u32;
     let first = word(0) % count;
     let mut second = word(4) % (count - 1);
     if second >= first {
         second += 1;
     }
-    (PALETTE[first as usize], PALETTE[second as usize])
+    (palette[first as usize], palette[second as usize])
 }
 
 /// Managed `SoftwareFirePattern.Render`, whose own `ToByte` rounds half to
@@ -873,15 +884,10 @@ fn mix(value: u32) -> u32 {
     value ^ (value >> 16)
 }
 
-/// Managed `StarlightPattern.RenderSlot`.
-fn starlight(
-    slot: usize,
-    elapsed: i64,
-    mode: ColorMode,
-    primary: Option<Rgb>,
-    secondary: Option<Rgb>,
-    duration: i64,
-) -> Rgb {
+/// The timing of managed `StarlightPattern.RenderSlot`: the intensity from 0
+/// to 1 of the twinkle `slot` shows and the hash that selects its color.
+/// `None` between twinkles.
+fn twinkle(slot: usize, elapsed: i64, duration: i64) -> Option<(f64, u32)> {
     let seconds = |ticks: i64| ticks as f64 / TICKS_PER_SECOND as f64;
     let normalized = seconds(elapsed) / seconds(duration);
     let slot_hash = mix(slot as u32 + 1);
@@ -890,12 +896,12 @@ fn starlight(
     let first_start = fraction * period as f64;
     let since_first = normalized - first_start;
     if since_first < 0.0 {
-        return Rgb::default();
+        return None;
     }
     let event = (since_first / period as f64).floor() as i64;
     let age = since_first - (event * period) as f64;
     if age >= 1.0 {
-        return Rgb::default();
+        return None;
     }
     let intensity = if age <= 0.5 {
         age * 2.0
@@ -903,13 +909,23 @@ fn starlight(
         (1.0 - age) * 2.0
     };
     let event_hash = mix(slot_hash ^ (event as u32).wrapping_mul(0x85EB_CA6B));
-    let color = match mode {
+    Some((intensity, event_hash))
+}
+
+/// The color of the twinkle whose hash is `event`.
+fn event_color(
+    event: u32,
+    mode: ColorMode,
+    primary: Option<Rgb>,
+    secondary: Option<Rgb>,
+    palette: &[Rgb; 24],
+) -> Rgb {
+    match mode {
         ColorMode::Single => primary.unwrap_or_default(),
-        ColorMode::Dual if event_hash & 1 == 0 => primary.unwrap_or_default(),
+        ColorMode::Dual if event & 1 == 0 => primary.unwrap_or_default(),
         ColorMode::Dual => secondary.unwrap_or_default(),
-        ColorMode::Random => PALETTE[(event_hash % PALETTE.len() as u32) as usize],
-    };
-    scale(color, to_byte(intensity * 255.0))
+        ColorMode::Random => palette[(event % palette.len() as u32) as usize],
+    }
 }
 
 /// The four decoded Wave and Wheel templates.
@@ -926,27 +942,76 @@ struct Tidal {
     rightward: Vec<i16>,
 }
 
+/// What managed's reader of one oracle fixture requires of it.
+struct Oracle {
+    /// The fixture's approved uppercase SHA-256.
+    sha256: &'static str,
+    role: &'static str,
+    /// The member that names the reviewed source, and its value.
+    source: (&'static str, &'static str),
+    /// The model number, vendor ID, product ID and BIOS version.
+    target: [&'static str; 4],
+    /// Members each template has beside the common ones.
+    template_members: &'static [&'static str],
+    loops: Loop,
+    is_hole: fn(usize) -> bool,
+}
+
+const TARGET: [&str; 4] = ["RZ09-0581", "1532", "02E0", "3.01"];
+
 const WAVE_WHEEL_FIXTURE: &[u8] = include_bytes!(
     "../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_WaveWheelOracle.json"
 );
-/// Managed `Pid02E0WaveWheelOracle.ApprovedFixtureSha256`.
-const WAVE_WHEEL_SHA256: &str = "CFC9B9365CF7C55069AD2782AE510F0838865EAB0681E7A45BAD1D9B932B432E";
+/// Managed `Pid02E0WaveWheelOracle`.
+const WAVE_WHEEL: Oracle = Oracle {
+    sha256: "CFC9B9365CF7C55069AD2782AE510F0838865EAB0681E7A45BAD1D9B932B432E",
+    role: "SanitizedWaveWheelMatrixOracle",
+    source: (
+        "sourceCaptureSha256",
+        "F9E458CE3B37BCC882F6D85B97F56D22D55292F71313FFA23AF0E0A46287FBE0",
+    ),
+    target: TARGET,
+    template_members: &[],
+    loops: Loop {
+        frames: 25,
+        cycle: TICKS_PER_SECOND,
+        interval: 40 * 10_000,
+    },
+    is_hole: is_canvas_hole,
+};
 const TIDAL_FIXTURE: &[u8] = include_bytes!(
     "../../../../../../src/OpenBlade.Protocol/Fixtures/Rz09_0581_02e0_3_01_TidalOracle.json"
 );
-/// Managed `Pid02E0TidalOracle.ApprovedFixtureSha256`.
-const TIDAL_SHA256: &str = "35D69EB780ED6727951E630565D2873FAECE7B47450CB4B30AFAE38AC3271C4F";
+/// Managed `Pid02E0TidalOracle`.
+const TIDAL: Oracle = Oracle {
+    sha256: "35D69EB780ED6727951E630565D2873FAECE7B47450CB4B30AFAE38AC3271C4F",
+    role: "SanitizedTidalMatrixOracle",
+    source: (
+        "sourceCaptureSha256",
+        "6BDB15583C203BA8543A3A87D578144E84C502249E0C14B3CC9F50430C51B3C2",
+    ),
+    target: TARGET,
+    template_members: &[],
+    loops: Loop {
+        frames: 100,
+        cycle: TIDAL_CYCLE,
+        interval: 50 * 10_000,
+    },
+    is_hole: is_canvas_hole,
+};
 
 fn wave_wheel() -> Option<&'static WaveWheel> {
     static ORACLE: OnceLock<Option<WaveWheel>> = OnceLock::new();
     ORACLE
-        .get_or_init(|| load_wave_wheel(WAVE_WHEEL_FIXTURE))
+        .get_or_init(|| load_wave_wheel(WAVE_WHEEL_FIXTURE, &WAVE_WHEEL))
         .as_ref()
 }
 
 fn tidal() -> Option<&'static Tidal> {
     static ORACLE: OnceLock<Option<Tidal>> = OnceLock::new();
-    ORACLE.get_or_init(|| load_tidal(TIDAL_FIXTURE)).as_ref()
+    ORACLE
+        .get_or_init(|| load_tidal(TIDAL_FIXTURE, &TIDAL))
+        .as_ref()
 }
 
 fn pinned(bytes: &[u8], sha256: &str) -> Option<Value> {
@@ -960,23 +1025,84 @@ fn pinned(bytes: &[u8], sha256: &str) -> Option<Value> {
 }
 
 /// Managed's record deserialization with unmapped members disallowed: the
-/// object has exactly `keys`.
-fn exact<'a>(value: &'a Value, keys: &[&str]) -> Option<&'a serde_json::Map<String, Value>> {
+/// object has exactly `keys` and `more`.
+fn exact(value: &Value, keys: &[&str], more: &[&str]) -> Option<()> {
     let object = value.as_object()?;
-    (object.len() == keys.len() && keys.iter().all(|key| object.contains_key(*key)))
-        .then_some(object)
+    (object.len() == keys.len() + more.len()
+        && keys.iter().chain(more).all(|key| object.contains_key(*key)))
+    .then_some(())
 }
 
-fn target_matches(value: &Value) -> bool {
+/// The document of a pinned oracle fixture with the reviewed identity and
+/// timing and exactly the common members and `members`.
+fn oracle(bytes: &[u8], oracle: &Oracle, members: &[&str]) -> Option<Value> {
+    const TARGET_MEMBERS: [&str; 4] = ["modelNumber", "vendorIdHex", "productIdHex", "bios"];
+    let document = pinned(bytes, oracle.sha256)?;
+    let (source, reviewed) = oracle.source;
     exact(
-        value,
-        &["modelNumber", "vendorIdHex", "productIdHex", "bios"],
-    )
-    .is_some()
-        && value["modelNumber"] == "RZ09-0581"
-        && value["vendorIdHex"] == "1532"
-        && value["productIdHex"] == "02E0"
-        && value["bios"] == "3.01"
+        &document,
+        &[
+            "schemaVersion",
+            "evidenceRole",
+            source,
+            "target",
+            "cycleMilliseconds",
+            "frameIntervalMilliseconds",
+            "frameCount",
+            "slotCount",
+        ],
+        members,
+    )?;
+    let target = &document["target"];
+    exact(target, &TARGET_MEMBERS, &[])?;
+    let Loop {
+        frames,
+        cycle,
+        interval,
+    } = oracle.loops;
+    (document["schemaVersion"] == 1
+        && document["evidenceRole"] == oracle.role
+        && document[source] == reviewed
+        && TARGET_MEMBERS
+            .iter()
+            .zip(oracle.target)
+            .all(|(member, value)| target[*member] == value)
+        && document["cycleMilliseconds"] == cycle / 10_000
+        && document["frameIntervalMilliseconds"] == interval / 10_000
+        && document["frameCount"] == frames as u64
+        && document["slotCount"] == SLOT_COUNT as u64)
+        .then_some(document)
+}
+
+/// The templates of an oracle document: `count` of them, each with exactly
+/// the common members, `members` and the oracle's own.
+fn templates<'a>(
+    document: &'a Value,
+    oracle: &Oracle,
+    count: usize,
+    members: &[&str],
+) -> Option<&'a [Value]> {
+    let templates = document["templates"].as_array()?;
+    let more = [members, oracle.template_members].concat();
+    let reviewed = templates.len() == count
+        && templates.iter().all(|template| {
+            template["startSeconds"].is_number()
+                && exact(
+                    template,
+                    &[
+                        "direction",
+                        "startSeconds",
+                        "firstSourceFrame",
+                        "lastSourceFrame",
+                        "encoding",
+                        "uncompressedBytes",
+                        "data",
+                    ],
+                    &more,
+                )
+                .is_some()
+        });
+    reviewed.then_some(templates)
 }
 
 /// The decoded payload of one template with this encoding and length.
@@ -985,59 +1111,38 @@ fn payload(template: &Value, encoding: &str, length: usize) -> Option<Vec<u8>> {
     {
         return None;
     }
-    template["startSeconds"].as_f64()?;
     template["firstSourceFrame"].as_i64()?;
     template["lastSourceFrame"].as_i64()?;
     let compressed = inflate::base64(template["data"].as_str()?)?;
     inflate::inflate(&compressed, length)
 }
 
-/// Managed `Pid02E0WaveWheelOracle.ReadTemplates`.
-fn load_wave_wheel(bytes: &[u8]) -> Option<WaveWheel> {
-    let document = pinned(bytes, WAVE_WHEEL_SHA256)?;
-    exact(
-        &document,
-        &[
-            "schemaVersion",
-            "evidenceRole",
-            "target",
-            "sourceCaptureSha256",
-            "cycleMilliseconds",
-            "frameIntervalMilliseconds",
-            "frameCount",
-            "slotCount",
-            "templates",
-        ],
+/// The colors of every frame of a pinned RGB template: black exactly on the
+/// canvas holes.
+fn rgb_frames(template: &Value, oracle: &Oracle) -> Option<Vec<Rgb>> {
+    let raw = payload(
+        template,
+        "deflate-base64-rgb24",
+        oracle.loops.frames * SLOT_COUNT * 3,
     )?;
-    let templates = document["templates"].as_array()?;
-    if document["schemaVersion"] != 1
-        || document["evidenceRole"] != "SanitizedWaveWheelMatrixOracle"
-        || document["sourceCaptureSha256"]
-            != "F9E458CE3B37BCC882F6D85B97F56D22D55292F71313FFA23AF0E0A46287FBE0"
-        || !target_matches(&document["target"])
-        || document["cycleMilliseconds"] != 1000
-        || document["frameIntervalMilliseconds"] != 40
-        || document["frameCount"] != WAVE_WHEEL_FRAMES as u64
-        || document["slotCount"] != SLOT_COUNT as u64
-        || templates.len() != 4
-    {
-        return None;
-    }
+    let values: Vec<Rgb> = raw
+        .as_chunks::<3>()
+        .0
+        .iter()
+        .map(|&[red, green, blue]| Rgb { red, green, blue })
+        .collect();
+    values
+        .iter()
+        .enumerate()
+        .all(|(index, value)| (oracle.is_hole)(index % SLOT_COUNT) == (*value == Rgb::default()))
+        .then_some(values)
+}
+
+/// Managed `Pid02E0WaveWheelOracle.ReadTemplates`.
+fn load_wave_wheel(bytes: &[u8], reviewed: &Oracle) -> Option<WaveWheel> {
+    let document = oracle(bytes, reviewed, &["templates"])?;
     let mut decoded: [Option<Vec<Rgb>>; 4] = Default::default();
-    for template in templates {
-        exact(
-            template,
-            &[
-                "effect",
-                "direction",
-                "startSeconds",
-                "firstSourceFrame",
-                "lastSourceFrame",
-                "encoding",
-                "uncompressedBytes",
-                "data",
-            ],
-        )?;
+    for template in templates(&document, reviewed, 4, &["effect"])? {
         let index = match (
             template["effect"].as_str()?,
             template["direction"].as_str()?,
@@ -1048,22 +1153,8 @@ fn load_wave_wheel(bytes: &[u8]) -> Option<WaveWheel> {
             ("Wheel", "Counterclockwise") => 3,
             _ => return None,
         };
-        let raw = payload(
-            template,
-            "deflate-base64-rgb24",
-            WAVE_WHEEL_FRAMES * SLOT_COUNT * 3,
-        )?;
-        let values: Vec<Rgb> = raw
-            .as_chunks::<3>()
-            .0
-            .iter()
-            .map(|&[red, green, blue]| Rgb { red, green, blue })
-            .collect();
-        let masked = values
-            .iter()
-            .enumerate()
-            .all(|(index, value)| is_canvas_hole(index % SLOT_COUNT) == (*value == Rgb::default()));
-        if !masked || decoded[index].replace(values).is_some() {
+        let values = rgb_frames(template, reviewed)?;
+        if decoded[index].replace(values).is_some() {
             return None;
         }
     }
@@ -1082,55 +1173,19 @@ fn load_wave_wheel(bytes: &[u8]) -> Option<WaveWheel> {
 }
 
 /// Managed `Pid02E0TidalOracle.ReadTemplates`.
-fn load_tidal(bytes: &[u8]) -> Option<Tidal> {
-    let document = pinned(bytes, TIDAL_SHA256)?;
-    exact(
-        &document,
-        &[
-            "schemaVersion",
-            "evidenceRole",
-            "target",
-            "sourceCaptureSha256",
-            "cycleMilliseconds",
-            "frameIntervalMilliseconds",
-            "frameCount",
-            "slotCount",
-            "capturedColor1RgbHex",
-            "capturedColor2RgbHex",
-            "templates",
-        ],
+fn load_tidal(bytes: &[u8], reviewed: &Oracle) -> Option<Tidal> {
+    let document = oracle(
+        bytes,
+        reviewed,
+        &["capturedColor1RgbHex", "capturedColor2RgbHex", "templates"],
     )?;
-    let templates = document["templates"].as_array()?;
-    if document["schemaVersion"] != 1
-        || document["evidenceRole"] != "SanitizedTidalMatrixOracle"
-        || document["sourceCaptureSha256"]
-            != "6BDB15583C203BA8543A3A87D578144E84C502249E0C14B3CC9F50430C51B3C2"
-        || !target_matches(&document["target"])
-        || document["cycleMilliseconds"] != 5000
-        || document["frameIntervalMilliseconds"] != 50
-        || document["frameCount"] != TIDAL_FRAMES as u64
-        || document["slotCount"] != SLOT_COUNT as u64
-        || document["capturedColor1RgbHex"] != "00FF00"
-        || document["capturedColor2RgbHex"] != "0000FF"
-        || templates.len() != 2
+    if document["capturedColor1RgbHex"] != "00FF00" || document["capturedColor2RgbHex"] != "0000FF"
     {
         return None;
     }
     // Managed `Single` for each direction: exactly one of each.
     let mut decoded: [Option<Vec<i16>>; 2] = Default::default();
-    for template in templates {
-        exact(
-            template,
-            &[
-                "direction",
-                "startSeconds",
-                "firstSourceFrame",
-                "lastSourceFrame",
-                "encoding",
-                "uncompressedBytes",
-                "data",
-            ],
-        )?;
+    for template in templates(&document, reviewed, 2, &[])? {
         let index = match template["direction"].as_str()? {
             "Leftward" => 0,
             "Rightward" => 1,
@@ -1139,7 +1194,7 @@ fn load_tidal(bytes: &[u8]) -> Option<Tidal> {
         let raw = payload(
             template,
             "deflate-base64-signed-int16-color1-positive-color2-negative",
-            TIDAL_FRAMES * SLOT_COUNT * 2,
+            reviewed.loops.frames * SLOT_COUNT * 2,
         )?;
         let values: Vec<i16> = raw
             .as_chunks::<2>()
@@ -1148,7 +1203,7 @@ fn load_tidal(bytes: &[u8]) -> Option<Tidal> {
             .map(|&pair| i16::from_le_bytes(pair))
             .collect();
         let valid = values.iter().enumerate().all(|(index, &value)| {
-            (-255..=255).contains(&value) && (!is_canvas_hole(index % SLOT_COUNT) || value == 0)
+            (-255..=255).contains(&value) && (!(reviewed.is_hole)(index % SLOT_COUNT) || value == 0)
         });
         if !valid || decoded[index].replace(values).is_some() {
             return None;
