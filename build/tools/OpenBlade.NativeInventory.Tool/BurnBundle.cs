@@ -1,12 +1,9 @@
 using System.Buffers.Binary;
-using System.Globalization;
 using System.Reflection.PortableExecutable;
 using System.Xml.Linq;
 using OpenBlade.Deployment;
 
 namespace OpenBlade.NativeInventoryTool;
-
-internal sealed record DeclaredFile(int Length, string Sha512);
 
 // Finds the parts of an installer that the tool measures or compares.
 // The production extractor validates the whole layout.
@@ -33,18 +30,15 @@ internal readonly record struct BurnBundle(long UxOffset, long UxLength, long At
         return new(stub, ux, attached, U32(burn, 52));
     }
 
-    // The size and hash that Burn checks for each file of the packages, by its path in the installer.
-    internal Dictionary<string, DeclaredFile> ReadDeclaredFiles(Stream installer)
+    // The SHA-512 hash that Burn checks for each file of the packages, by its path in the installer.
+    internal Dictionary<string, string> ReadDeclaredHashes(Stream installer)
     {
         var ux = BurnFixtureCabinet.Open(installer, checked((int)UxOffset), checked((int)UxLength), ux: true,
             int.MaxValue, int.MaxValue, CancellationToken.None, authored: true);
         using var manifest = new MemoryStream(ux.Extract("0", CancellationToken.None), writable: false);
         return XDocument.Load(manifest).Root!.Elements(Burn + "Payload").ToDictionary(
             payload => (string)payload.Attribute("FilePath")!,
-            payload => new DeclaredFile(
-                int.Parse((string)payload.Attribute("FileSize")!, NumberStyles.None, CultureInfo.InvariantCulture),
-                ((string)payload.Attribute("Hash")!).ToLowerInvariant()),
-            StringComparer.Ordinal);
+            payload => ((string)payload.Attribute("Hash")!).ToLowerInvariant());
     }
 
     private static uint U32(ReadOnlySpan<byte> bytes, int offset) => BinaryPrimitives.ReadUInt32LittleEndian(bytes[offset..]);

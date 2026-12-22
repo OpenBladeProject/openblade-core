@@ -116,8 +116,8 @@ below.
   inventory are added.
 - `build/tools/OpenBlade.NativeInventory.Tool` opens the finished installer with
   the production extractor. The native images equal the inventory. Every staged file
-  has the size and SHA-512 hash that the installer's manifest declares for it, which
-  Burn checks before it installs the file. Apart from the prerequisites, the manifest
+  has the SHA-512 hash that the installer's manifest declares for it, which Burn
+  checks before it installs the file. Apart from the prerequisites, the manifest
   names no other file.
 - The installer is signed with the given certificate, or not at all without one.
 - The installer is within each limit of that extractor. When it is not, the error

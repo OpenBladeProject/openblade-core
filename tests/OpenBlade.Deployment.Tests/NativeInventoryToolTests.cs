@@ -139,6 +139,17 @@ public sealed class NativeInventoryToolTests : IDisposable
     }
 
     [Fact]
+    public void VerifyRefusesABundleThatTheManagedReaderRefuses()
+    {
+        var managed = new Dictionary<string, byte[]>(Managed);
+        managed.Remove("OpenBlade.Service.deps.json");
+        File.Delete(Path.Combine(Bundle, @"payload\OpenBlade.Service.deps.json"));
+        _ = Accept("write", Images);
+        BuildInstaller(managed: managed);
+        Assert.Contains("no complete Service load closure", Refuse("verify", Installer), StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void VerifyRefusesAnImageThatTheBundledInventoryDoesNotName()
     {
         _ = Accept("write", Images);

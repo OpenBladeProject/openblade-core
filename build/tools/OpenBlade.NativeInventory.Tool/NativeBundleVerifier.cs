@@ -30,7 +30,7 @@ internal static class NativeBundleVerifier
             Role(inventory, WindowsNativeRole.Service, extracted.Service),
             Role(inventory, WindowsNativeRole.SessionAgent, extracted.SessionAgent),
         ];
-        int files = RequireStagedFiles(bundle, layout.ReadDeclaredFiles(snapshot));
+        int files = RequireStagedFiles(bundle, layout.ReadDeclaredHashes(snapshot));
         return new(snapshot.Length, sha256, roles, files, limits);
     }
 
@@ -45,16 +45,16 @@ internal static class NativeBundleVerifier
         return new(image.PayloadPath, image.Length, image.Sha256);
     }
 
-    // Burn installs a file only when it has the declared size and hash.
-    private static int RequireStagedFiles(string bundle, Dictionary<string, DeclaredFile> declared)
+    // Burn installs a file only when it has the declared hash.
+    private static int RequireStagedFiles(string bundle, Dictionary<string, string> declared)
     {
         int files = 0;
         foreach (string path in Directory.EnumerateFiles(bundle, "*", SearchOption.AllDirectories))
         {
             string relative = Path.GetRelativePath(bundle, path);
             using FileStream staged = File.OpenRead(path);
-            if (!declared.Remove(relative, out DeclaredFile? file) || staged.Length != file.Length
-                || Convert.ToHexStringLower(SHA512.HashData(staged)) != file.Sha512)
+            if (!declared.Remove(relative, out string? sha512)
+                || Convert.ToHexStringLower(SHA512.HashData(staged)) != sha512)
             {
                 throw new InvalidDataException($"The bundle does not hold the staged {relative}.");
             }

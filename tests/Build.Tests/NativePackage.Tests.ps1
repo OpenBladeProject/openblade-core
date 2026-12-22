@@ -38,6 +38,7 @@ try {
         $env:USERPROFILE = Join-Path $testRoot 'user'
         Write-Fixture (Join-Path $repo '.gitignore') ([IO.File]::ReadAllText((Join-Path $repository '.gitignore')))
         Write-Fixture (Join-Path $repo 'src\OpenBlade.Tray\OpenBlade.Tray.csproj') ''
+        Write-Fixture (Join-Path $repo 'build\installer\OpenBlade.Installer.wixproj') ''
         Write-Fixture (Join-Path $repo 'Directory.Build.props') ('<Project><PropertyGroup><OpenBladeVersion>1.2.3</OpenBladeVersion>' +
             '<OpenBladeMinimumDotNetRuntimeVersion>10.0.12</OpenBladeMinimumDotNetRuntimeVersion></PropertyGroup></Project>')
         $commit = {
@@ -413,18 +414,26 @@ try {
         Assert-Throws { & (Join-Path $repository 'build/Publish-NativePackage.ps1') -Output (Join-Path $parent 'other') -ManifestSigner Release } '*ManifestSigner*'
 
         # Git hides a file that a build could read, but the usual leftovers of a development checkout are no inputs.
-        foreach ($file in @('OpenBlade.slnx.user', 'src\OpenBlade.Tray\Assets\Brand\Tray\x.ico', 'src\OpenBlade.Tray\Assets\bin\x.cs', 'src\OpenBlade.Tray\TestResults\x.cs',
+        foreach ($file in @('OpenBlade.slnx.user', 'work.user', 'src\OpenBlade.Tray\Assets\Brand\Tray\x.ico', 'src\OpenBlade.Tray\Assets\bin\x.cs', 'src\OpenBlade.Tray\TestResults\x.cs',
                 'rust\crates\a\src\bin\x.rs', 'rust\crates\a\obj\x.rs', 'rust\crates\target.user', 'src\artifacts\x.cs')) {
             Write-Fixture (Join-Path $repo $file) ''
             Assert-Throws { Get-OpenBladePackageRevision -Repository $repo } '*Git ignores files that a build could read*'
             Remove-Item -LiteralPath (Join-Path $repo $file)
         }
-        $leftovers = @('bin\x', 'obj\x', 'artifacts\x', 'src\OpenBlade.Tray\bin\Debug\x.dll', 'src\OpenBlade.Tray\obj\project.assets.json', 'src\OpenBlade.Tray\bin-developer-harness\x',
+        $leftovers = @('bin\x', 'obj\x', 'build\installer\obj\x', 'artifacts\x', 'src\OpenBlade.Tray\bin\Debug\x.dll', 'src\OpenBlade.Tray\obj\project.assets.json', 'src\OpenBlade.Tray\bin-developer-harness\x',
             'src\OpenBlade.Tray\bin-localization-preview\Debug\x', 'tests\OpenBlade.Tray.Tests\TestResults\x.trx', 'rust\target\x', 'raw\x', 'work\x', '.worktrees\x\y.csproj.user',
             '.claude\x', '.trail\cache\x', '.query-control-battery\x', '.capture-control-fans\x', '.superpowers\x', 'graft\.cache\x', "artifacts\x$([char]0xE9)")
         foreach ($file in $leftovers) { Write-Fixture (Join-Path $repo $file) '' }
         Assert-True ((Get-OpenBladePackageRevision -Repository $repo) -ceq $fixture.Revision) 'A development checkout must be accepted.'
         foreach ($file in $leftovers) { Remove-Item -LiteralPath (Join-Path $repo $file) }
+
+        # Neither list may be taken from a Git command that failed.
+        foreach ($list in @('ignored', 'project')) {
+            & {
+                function git { $global:LASTEXITCODE = if (($args -ccontains '--ignored') -eq ($list -ceq 'ignored')) { 128 } else { 0 } }
+                Assert-Throws { Assert-OpenBladeNoIgnoredInput -Repository $repo } "The $list files could not be read."
+            }
+        }
 
         # Each later inconsistency stops the script at the named step and leaves nothing behind.
         $add = { param([string]$Program, [string]$File, [string]$Text = 'x') { param($name, $localDev, $output) if ($name -ceq "OpenBlade.$Program" -and $localDev) { Write-Fixture (Join-Path $output $File) $Text } }.GetNewClosure() }
