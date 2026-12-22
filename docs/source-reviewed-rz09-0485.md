@@ -2,7 +2,9 @@
 
 This review covers the exact Synapse product 670 files. Physical validation is
 pending. The [admission manifest](../evidence/source-reviewed-blades/2026-12-22-rz09-0485.json)
-records the file hashes, offsets and short excerpts.
+records the file hashes, offsets and short excerpts, and the
+[effect review](../evidence/source-reviewed-blades/2026-12-22-rz09-0485-keyboard-effects.json)
+records the keyboard effects.
 
 | Model | Exact system product | USB | Synapse | Custom levels |
 | --- | --- | --- | --- | --- |
@@ -42,10 +44,11 @@ The charge limit is Off or 50–80 percent in steps of 5, through `07/92` and
 
 ## Lighting and keys
 
-Keyboard brightness uses `03/83` and `03/03`. Logo control is not established:
-the Synapse page lists Static, Breathing and Off for the standard edition, but the
-product's middleware list is empty. Keyboard effects through `03/0A` are observed
-only, because no keyboard firmware for this model was available to check them.
+Keyboard brightness uses `03/83` and `03/03`. Off, Static, Breathing, Spectrum
+and Wave use the `03/0A` setter. No effect getter exists, so the effect stays
+OpenBlade intent. Logo control is not established: the Synapse page lists Static,
+Breathing and Off for the standard edition, but the product's middleware list is
+empty.
 
 The default Fn layer is F1–F12, the four arrows, Fn+Delete for Insert, and Fn+P,
 Fn+R and Fn+T for performance, refresh rate and the touchpad. Gaming Mode is
@@ -67,5 +70,7 @@ No BIOS, EC or keyboard firmware image for this model was available. The
 updaters. The fan range
 comes from Synapse and has not been compared with an EC table. Fan Stop is not
 established. Driver-catalog applicability is `NotEstablished` for every artifact.
-Preset changes, fan handback, the charge limit, brightness, the Fn
-layer, Gaming Mode and sleep behavior still need a test on this laptop.
+On the 2022 Blade 15, the keyboard firmware can show a stored palette instead of
+the Static color; whether this laptop does so is unknown. Preset changes, fan
+handback, the charge limit, lighting, the Fn layer, Gaming Mode and sleep behavior
+still need a test on this laptop.

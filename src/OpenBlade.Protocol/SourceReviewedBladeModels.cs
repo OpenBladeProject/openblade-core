@@ -435,7 +435,7 @@ internal static class SourceReviewedBladeModels
         Row("RZ09-0485", "Blade 15 - RZ09-0485", 0x029E,
             presets: [Fans(Balanced, 3400, 5200), Fans(Silent, 3400, 5200), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
             batteryProtection: true, maximumFans: false, cpuBoost: true, ordinaryExternalPower: true,
-            lighting: KeyboardBrightness, keyboardEffects: null,
+            lighting: KeyboardBrightness, keyboardEffects: new("evidence/source-reviewed-blades/2026-12-22-rz09-0485-keyboard-effects.json", UpstreamCorroborated: false, Wave: true),
             gpuWattageSelector: false, hostGamingMode: true, observed: [],
             pins: [
                 "mw/main.c149a5fa238f9c261366.js;SHA256=20BA9D89D7162DA93D94CE5E045D3EB47FA9CD19D9B3D23BB06F234C687A99C0",

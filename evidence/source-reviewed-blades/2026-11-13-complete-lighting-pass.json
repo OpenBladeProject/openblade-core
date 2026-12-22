@@ -145,6 +145,10 @@
       "sha256": "35a322658d3a8c36495aa90fa7de7da5ea4a96fba3c20d4ac1f59a3a65ea3d05"
     },
     {
+      "path": "2026-12-22-rz09-0485-keyboard-effects.json",
+      "sha256": "634591d8dfa4950d3488bff233ee86004c9d600b8c60e06d4f292d2c6551c226"
+    },
+    {
       "path": "2026-12-22-rz09-0582-keyboard-effects.json",
       "sha256": "bfa91241dd16d0a593b382a44fda6a87125e3131d71f500cd0bf8ce1b7ae4876"
     }
@@ -1510,18 +1514,26 @@
       "pid": "029E",
       "primaryEvidence": "Exact-model Synapse product 670 brightness fields, effect list and 03/0A encoder. See 2026-12-22-rz09-0485.json.",
       "mcuAvailabilityRecord": "Vendor firmware for this model is reviewed in 2026-12-22-rz09-0485-bios-firmware.json. No keyboard MCU image was reviewed, so the 0F lighting path is not admitted.",
+      "effectReview": "2026-12-22-rz09-0485-keyboard-effects.json",
       "brightness": true,
       "logo": [],
-      "writableEffects": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
       "independentFieldControls": true,
-      "frameTransport": "Not admitted: no keyboard firmware was available to check how the declared effects behave.",
+      "frameTransport": "Built-in 03/0A effects from Synapse 670; no host-drawn frames.",
       "geometry": "Not admitted for host frames.",
       "keyMap": "No exact physical input-to-light map admitted.",
-      "readback": "Brightness read back on their own.",
-      "restoration": "Field-specific baseline and readback.",
+      "readback": "Brightness reads back on its own; the keyboard effect has no getter and stays OpenBlade intent.",
+      "restoration": "Field-specific baseline and readback; effect writes are not reverted and stop on an uncertain submission.",
       "gaps": [
         "No exact-model keyboard MCU image reviewed.",
-        "Keyboard effects are observed only."
+        "No firmware effect getter, so effect state cannot be confirmed or restored.",
+        "Whether a stored palette can replace the Static color, as on the 2022 Blade 15, is unknown."
       ],
       "physicalValidation": "Pending."
     },

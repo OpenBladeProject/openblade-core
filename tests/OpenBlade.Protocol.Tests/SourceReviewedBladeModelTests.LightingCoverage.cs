@@ -38,7 +38,8 @@ public sealed partial class SourceReviewedBladeModelTests
     // Built-in effects that Synapse sends without any effect getter.
     private static bool UsesEffectsWithoutReadback(int product) => product
         is 0x024B or 0x0270 or 0x0276 or 0x0279 or 0x0233 or 0x0239 or 0x023A or 0x023B or 0x0240
-        or 0x024A or 0x024D or 0x0252 or 0x0256 or 0x0259 or 0x026D or 0x026E or 0x027A or 0x02E1;
+        or 0x024A or 0x024D or 0x0252 or 0x0256 or 0x0259 or 0x026D or 0x026E or 0x027A or 0x029E
+        or 0x02E1;
 
     [Theory]
     [MemberData(nameof(IndependentLightingProducts))]

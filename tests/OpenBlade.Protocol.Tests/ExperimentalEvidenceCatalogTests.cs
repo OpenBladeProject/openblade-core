@@ -224,6 +224,7 @@ public sealed class ExperimentalEvidenceCatalogTests
                         0x026D => (false, "2026-12-22-rz09-0367"),
                         0x026E => (false, "2026-12-22-rz09-0368"),
                         0x027A => (false, "2026-12-22-rz09-0410"),
+                        0x029E => (false, "2026-12-22-rz09-0485"),
                         0x02E1 => (true, "2026-12-22-rz09-0582"),
                         _ => throw new Xunit.Sdk.XunitException($"Unexpected intent-only effect model {model.ModelNumber}."),
                     };

@@ -25,9 +25,9 @@ installed; PawnIO supplies CPU temperatures only.
 | --- | --- |
 | RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
 | RZ09-0238 (black), RZ09-0288, RZ09-0313, RZ09-0329, RZ09-0367, RZ09-0368, RZ09-0370, RZ09-0406, RZ09-0409, RZ09-0582 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; logo Off, Static and Breathing. The keyboard does not report its current effect, so a profile with an effect re-applies it on power, profile and resume changes. |
-| RZ09-0238 (Mercury White), RZ09-03135 | The same keyboard effects and brightness, without logo controls |
+| RZ09-0238 (Mercury White), RZ09-03135, RZ09-0485 | The same keyboard effects and brightness, without logo controls |
 | RZ09-0270, RZ09-0281, RZ09-0310, RZ09-03102, RZ09-0327, RZ09-0410 | Brightness; keyboard Off, Static, Breathing and Spectrum. Synapse has no Wave on these laptops. |
-| RZ09-0300, RZ09-0351, RZ09-0369, RZ09-0485 | Keyboard brightness |
+| RZ09-0300, RZ09-0351, RZ09-0369 | Keyboard brightness |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter |
 | RZ09-0423, RZ09-0427 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |

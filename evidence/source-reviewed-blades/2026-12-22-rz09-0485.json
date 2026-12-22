@@ -106,10 +106,17 @@
       "keyboardBrightness": true,
       "logo": [],
       "logoNote": "NotEstablished. The product 670 UI lists Static, Breathing and Off and draws the control for edition 0; its middleware list is empty. The two files disagree, and no 029E keyboard firmware or upstream logo review settles it.",
-      "writableEffects": [],
+      "writableEffects": [
+        "Off",
+        "Static",
+        "Breathing",
+        "Spectrum",
+        "Wave"
+      ],
+      "effectReview": "2026-12-22-rz09-0485-keyboard-effects.json",
       "selectedClass": "rzDevice25LedMatrixBlade",
       "matrix": "6 rows by 16 columns in the exact lighting-engine manifest",
-      "observedEffects": "Product 670 lists Static, Breathing, Spectrum and Wave and has the 03/0A encoder. Reviewed keyboard firmware of the 2022 predecessor showed that Static can use a hidden palette there. No 029E keyboard firmware was available, so whether these effects behave as sent is not established."
+      "effectNote": "No keyboard firmware image for 1532:029E was available. In the reviewed keyboard firmware of the 2022 Blade 15 (1532:028A), a stored palette can replace the Static color; whether this laptop does the same is unknown."
     },
     "chargeProtection": {
       "available": true,
@@ -133,7 +140,6 @@
     "fanStop": "NotEstablished: no exact EC image was available for review.",
     "observedOnly": [
       "GPU mode: runtime data sets hasGPUmode and the encoder has 0D/89 and 0D/8A.",
-      "Keyboard effects through 03/0A: Off, Static, Breathing, Spectrum and Wave.",
       "HyperBoost: a shared cooling-pad path and the extendFWForAlliet2 firmware entry exist, but product 670 lists no HyperBoost preset."
     ],
     "notAdmitted": [
