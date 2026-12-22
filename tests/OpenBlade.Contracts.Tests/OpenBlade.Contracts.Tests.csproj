@@ -24,6 +24,7 @@
     <None Include="..\..\tools\openblade-windows-host\tests\fixtures\get-status-v93.frames" Link="get-status-v93.frames" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\fixtures\observe-state-v93.frames" Link="observe-state-v93.frames" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\fixtures\subscribe-status-v93.frames" Link="subscribe-status-v93.frames" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\fixtures\fan-stop-mode-frames.json" Link="fan-stop-mode-frames.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>
