@@ -102,7 +102,8 @@ public sealed partial class ServiceControlRuntimeTests
             // An unlocked comparison lets shutdown finish here; otherwise it waits for this publication.
             shutdown!.Wait(TimeSpan.FromMilliseconds(500));
         };
-        shutdown = Task.Run(() => context.Runtime.PrepareForShutdownAsync(default));
+        // Started here, not on the pool, so the pad is revoked before the apply continues.
+        shutdown = context.Runtime.PrepareForShutdownAsync(default);
         await Task.Delay(100);
         finish.TrySetResult();
         await apply.WaitAsync(TimeSpan.FromSeconds(10));
