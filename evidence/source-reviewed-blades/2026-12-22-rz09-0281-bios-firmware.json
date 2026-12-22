@@ -625,7 +625,7 @@
           {
             "command": "0D/83",
             "branch": "0xF100",
-            "fact": "returns the constants 5000 and 6000. They do not come from the fan records."
+            "fact": "writes only payload bytes 0-3 (0xF100-0xF11C, buffer gp+0x1410): 13 88 17 70, the big-endian words 5000 and 6000. Bytes 4-11 keep the request. This is not the layout Synapse decodes (minimum, default and maximum in bytes 6, 8 and 10), so this handler does not look like the source of the keyboard product's 0D/83 reply."
           },
           {
             "command": "0D/84",
@@ -641,6 +641,44 @@
           }
         ]
       }
+    },
+    "smbusRegisters": {
+      "interruptHandler": "0x203C",
+      "slaveAddress": "0x58",
+      "bank0": "0x23514",
+      "registers": [
+        {
+          "register": "0x1A",
+          "content": "mode selector",
+          "access": "writable"
+        },
+        {
+          "register": "0x1B, 0x1C",
+          "content": "fan 1 and 2 targets, RPM/100",
+          "access": "writable"
+        },
+        {
+          "register": "0x36",
+          "content": "manual flag",
+          "access": "writable"
+        },
+        {
+          "register": "0xDC",
+          "content": "current record minimum, RPM/100",
+          "access": "read-only"
+        },
+        {
+          "register": "0xDE",
+          "content": "current record default, RPM/100",
+          "access": "read-only"
+        },
+        {
+          "register": "0xDF",
+          "content": "current record maximum, RPM/100",
+          "access": "read-only"
+        }
+      ],
+      "finding": "These registers use Synapse's units and follow the selected mode. The maximum is 5000 to 5400, depending on mode and record group. A keyboard controller could build its 0D/83 reply from them, but no keyboard firmware image is available to confirm that."
     },
     "modeSelector": {
       "consumer": "0x1323E",
