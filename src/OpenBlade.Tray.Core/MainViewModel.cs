@@ -2136,7 +2136,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             string? modelNumber = latestStatus?.Firmware?.ModelNumber;
             if (HasConcreteFirmwareValue(modelNumber))
             {
-                RazerBladeModelInfo? model = RazerBladeModelCatalog.Find(modelNumber);
+                RazerBladeModelInfo? model = RazerBladeModelCatalog.Describe(modelNumber);
                 return model is null
                     ? FirmwareValue(modelNumber)
                     : TrayText.Format("{0}, {1}", model.DisplayName, model.ModelNumber);
@@ -2156,9 +2156,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     {
         get
         {
-            RazerBladeModelInfo? model = RazerBladeModelCatalog.Find(
+            // Status carries no USB product, so laptops that share a number have none here.
+            RazerBladeModelInfo? model = RazerBladeModelCatalog.Describe(
                 latestStatus?.Firmware?.ModelNumber);
-            return model is null
+            return model is null || model.UsbProductId.Length == 0
                 ? UnavailableLabel
                 : TrayText.Format(
                     "VID {0} · PID {1}",

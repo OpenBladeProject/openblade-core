@@ -3673,6 +3673,20 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.Equal(0, context.Device.TotalCalls);
     }
 
+    [Theory]
+    [InlineData("RZ09-0238|1532:0233", "0233")]
+    [InlineData("RZ09-0238|1532:0240", "0240")]
+    [InlineData(null, null)]
+    public void SelectedUsbProductId_ComesFromTheSelectedModelWithoutHardwareAccess(string? identity, string? expected)
+    {
+        TestContext context = CreateContext(providerAvailable: true);
+        context.Provider.LaptopControlRecoveryIdentity = identity;
+
+        Assert.Equal(expected, context.Runtime.SelectedUsbProductId);
+        Assert.Equal(0, context.Provider.TryGetCount);
+        Assert.Equal(0, context.Device.TotalCalls);
+    }
+
     [Fact]
     public void Initialize_PublishesReadOnlyBatteryHealthWithoutBladeHardwareAccess()
     {

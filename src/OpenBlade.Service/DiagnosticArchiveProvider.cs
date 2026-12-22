@@ -385,13 +385,17 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
             versions = versions with { McuVersion = firmware.McuVersion };
         }
 
+        // Two laptops can share a model number, so the selected USB product names the
+        // row. Without one, the model describes only what those laptops have in common.
+        RazerBladeModelInfo? model = RazerBladeModelCatalog.Describe(
+            status.Firmware?.ModelNumber, runtime.SelectedUsbProductId);
         DiagnosticBundle bundle = new(
             versions,
-            CreateDeviceIdentity(status),
+            CreateDeviceIdentity(status, model),
             CreateCapabilities(
                 status.Capabilities,
-                RazerBladeModelCatalog.Find(status.Firmware?.ModelNumber)?.ModelNumber),
-            CreateConfiguration(status, capabilityDiagnostics, liveReadingsEnabled),
+                model?.ModelNumber),
+            CreateConfiguration(status, model, capabilityDiagnostics, liveReadingsEnabled),
             historySnapshot.CommandResults,
             historySnapshot.LogLines,
             metadata.SensitiveTokens,
@@ -408,9 +412,7 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
         {
             FirmwareQueries = queryDiagnostics.Snapshot(),
             ServiceHistory = historySnapshot,
-            HidDescriptors = CaptureHidDescriptors(
-                RazerBladeModelCatalog.Find(status.Firmware?.ModelNumber),
-                cancellationToken),
+            HidDescriptors = CaptureHidDescriptors(model, cancellationToken),
         };
 
         await using var destination = new MemoryStream();
@@ -463,10 +465,10 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
     }
 
     private static DiagnosticDeviceIdentity CreateDeviceIdentity(
-        ServiceStatusSnapshot status)
+        ServiceStatusSnapshot status,
+        RazerBladeModelInfo? model)
     {
         string? reportedModel = status.Firmware?.ModelNumber;
-        RazerBladeModelInfo? model = RazerBladeModelCatalog.Find(reportedModel);
         return model is null
             ? new DiagnosticDeviceIdentity(
                 string.IsNullOrWhiteSpace(reportedModel) ? "Unavailable" : reportedModel.Trim(),
@@ -476,7 +478,7 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
             : new DiagnosticDeviceIdentity(
                 model.ModelNumber,
                 model.UsbVendorId,
-                model.UsbProductId,
+                model.UsbProductId.Length > 0 ? model.UsbProductId : "Unavailable",
                 SerialNumber: null);
     }
 
@@ -630,12 +632,12 @@ public sealed class DiagnosticArchiveProvider : IDiagnosticArchiveProvider
 
     private static IReadOnlyDictionary<string, string> CreateConfiguration(
         ServiceStatusSnapshot status,
+        RazerBladeModelInfo? model,
         Rz090581CapabilityDiagnostics? capabilityDiagnostics,
         bool liveReadingsEnabled)
     {
         DeviceCapabilities capabilities = status.Capabilities ?? DeviceCapabilities.Unavailable();
         ConfirmedDeviceState? confirmed = status.ConfirmedState;
-        RazerBladeModelInfo? model = RazerBladeModelCatalog.Find(status.Firmware?.ModelNumber);
         var configuration = new SortedDictionary<string, string>(StringComparer.Ordinal)
         {
             ["status.revision"] = status.Revision.ToString(System.Globalization.CultureInfo.InvariantCulture),

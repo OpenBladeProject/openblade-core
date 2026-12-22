@@ -28,12 +28,17 @@ internal sealed partial class ExperimentalBladePort
     //   with LED-matrix modules normalized-identical to product 630.
     // RZ09-0313: Synapse 587 (WAVE_DIRECTION LeftRight) and pinned OpenRazer's
     //   standard-matrix branch; OpenRGB's native controller has no 024B entry.
+    // The rows added on 2026-12-22 each name their own review file.
     // Like Synapse, OpenBlade applies its own selection without firmware readback.
     internal static bool UsesIntentOnlyMatrixEffects(ExperimentalBladeModel model) =>
         IntentOnlyMatrixEffectEvidence(model) is not null;
 
     internal static string? IntentOnlyMatrixEffectEvidence(ExperimentalBladeModel model) =>
         model.ThermalPolicy?.KeyboardEffects?.Review;
+
+    // One-zone keyboards use the same setter, but their products offer no Wave.
+    private static bool SupportsIntentOnlyWave(ExperimentalBladeModel model) =>
+        model.ThermalPolicy is { KeyboardEffects.Wave: true };
 
     private static bool UsesLegacyReviewedMcuEffectSetter(ExperimentalBladeModel model) =>
         model.ProductId is 0x0245 or 0x028A or 0x028B or 0x028C;

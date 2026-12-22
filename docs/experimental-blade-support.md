@@ -6,7 +6,7 @@ English | [简体中文](zh-CN/experimental-blade-support.md) | [Русский]
 
 [User guide](README.md) · [Find your model](../README.md#supported-laptops) · [Available controls](#available-controls) · [If controls pause](#if-controls-pause)
 
-These twenty-three laptop families are officially supported using reviewed exact-model
+These 38 laptops are officially supported using reviewed exact-model
 Synapse and upstream sources. OpenBlade recognizes them automatically in both
 stable and pre-release builds. Physical validation is tracked separately for each
 model and feature; source-reviewed support does not claim complete hardware
@@ -24,7 +24,9 @@ installed; PawnIO supplies CPU temperatures only.
 | Models | Lighting controls |
 | --- | --- |
 | RZ09-0287, RZ09-0314, RZ09-0330, RZ09-0508 | Keyboard brightness; logo Off, Static and Breathing |
-| RZ09-0313, RZ09-0370, RZ09-0406, RZ09-0409 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; logo Off, Static and Breathing. The keyboard does not report its current effect, so a profile with an effect re-applies it on power, profile and resume changes. |
+| RZ09-0238 (black), RZ09-0288, RZ09-0313, RZ09-0329, RZ09-0367, RZ09-0368, RZ09-0370, RZ09-0406, RZ09-0409, RZ09-0582 | Brightness; keyboard Off, Static, Breathing, Spectrum and Wave; logo Off, Static and Breathing. The keyboard does not report its current effect, so a profile with an effect re-applies it on power, profile and resume changes. |
+| RZ09-0238 (Mercury White), RZ09-03135, RZ09-0485 | The same keyboard effects and brightness, without logo controls |
+| RZ09-0270, RZ09-0281, RZ09-0310, RZ09-03102, RZ09-0327, RZ09-0410 | Brightness; keyboard Off, Static, Breathing and Spectrum. Synapse has no Wave on these laptops. |
 | RZ09-0300, RZ09-0351, RZ09-0369 | Keyboard brightness |
 | RZ09-0301 | Brightness; keyboard Off, Static, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter; logo controls |
 | RZ09-0421 | Brightness; keyboard Off, Breathing, Spectrum, Wave, Fire, Wheel, Starlight, Tidal, Ambient Awareness and Audio Meter |
@@ -46,7 +48,7 @@ map and remain unavailable. Host-drawn effects on RZ09-0509 and RZ09-0510 are
 not established. The added controls
 use exact-model source evidence; physical validation remains pending. Existing
 lighting backends retain their own admission. See the
-[lighting review](source-reviewed-lighting.md) for all 25 profiles, MCU-first
+[lighting review](source-reviewed-lighting.md) for all profiles, MCU-first
 and upstream evidence, frame/input mapping and remaining gaps.
 
 ## Available controls
@@ -90,10 +92,10 @@ See the [exact-model admission guide](source-reviewed-blade-models.md) for the o
 
 ### GPU clock offsets
 
-RZ09-0529 and RZ09-0530 offer the GPU core and memory clock offsets on confirmed
+RZ09-0529, RZ09-0530 and RZ09-0582 offer the GPU core and memory clock offsets on confirmed
 external power, including limited adapters; the control is hidden and new offsets
 are refused on battery. Synapse enables its NVIDIA overclock panel for products
-711 and 709 with core -1000 to 400 MHz and memory -1000 to 3000 MHz in 1 MHz
+711, 709 and 737 with core -1000 to 400 MHz and memory -1000 to 3000 MHz in 1 MHz
 steps; the pinned Synapse files are listed in each model's diagnostics evidence.
 OpenBlade writes through the NVIDIA driver, never through the laptop firmware,
 and applies the intersection of that envelope and the range the driver reports.
@@ -117,7 +119,7 @@ applies to every GPU variant of RZ09-0581 and RZ09-0528. If the driver reports
 that offsets are not supported, they are unavailable, and performance changes
 and HyperBoost restores apply without them. Physical validation on RZ09-0581
 and RZ09-0528 covers only their RTX 5090 Laptop GPU. The other GPUs, and
-RZ09-0529 and RZ09-0530, are source-reviewed; physical validation is pending.
+RZ09-0529, RZ09-0530 and RZ09-0582, are source-reviewed; physical validation is pending.
 
 ### Additional 2021/2022 models
 
@@ -200,6 +202,45 @@ range. Charge limits, Maximum Fans, HyperBoost and
 driver/THX integrations are unavailable. Physical validation is pending. See the
 [RZ09-0406 source review](source-reviewed-blades-issue-1048.md).
 
+<a id="december-2026-models"></a>
+
+### Models added in 0.91.0
+
+Physical validation is pending on all of these laptops.
+
+| Laptop | Model number | Performance modes and manual fan ranges |
+| --- | --- | --- |
+| [Blade 18 (2026)](source-reviewed-rz09-0582.md) | `RZ09-0582` | Balanced 3400–5200, Silent 3400–3800, Turbo and Maximum Power 3300–5400 RPM; Custom CPU/GPU Low/Medium/High at 4000–5300 RPM; Balanced (3400–5200 RPM) and Battery Saver on battery; GPU core and memory clock offsets; charge limits 50–80% in 5% steps or protection off; experimental temporary full charge |
+| [Blade 15 (2023)](source-reviewed-rz09-0485.md) | `RZ09-0485` | Balanced and Silent 3400–5200 RPM; Custom CPU Low/Medium/High/Boost and GPU Low/Medium/High; charge limits 50–80% in 5% steps or protection off |
+| [Blade 15 Base (Mid 2021)](source-reviewed-rz09-0410.md) | `RZ09-0410` | Balanced 4200–5400, Gaming and Creator 4800–5400 RPM |
+| [Blade 15 Advanced (Early 2021)](source-reviewed-rz09-0367.md) | `RZ09-0367` | Balanced 3700–5300 RPM; Custom CPU Low/Medium/High/Boost and GPU Low/Medium/High |
+| [Blade Pro 17 (Early 2021)](source-reviewed-rz09-0368.md) | `RZ09-0368` | Balanced 2300–4300 RPM; Custom CPU Low/Medium/High/Boost and GPU Low/Medium/High |
+| [Blade Pro 17 (Early 2020)](source-reviewed-rz09-0329.md) | `RZ09-0329` | Balanced 2300–4300 RPM; Custom CPU/GPU Low/Medium/High |
+| [Blade Stealth 13 (Early 2020)](source-reviewed-rz09-0310-0252.md) | `RZ09-03102` | Balanced and Gaming 2500–5500 RPM |
+| [Blade Stealth 13 (Late 2020)](source-reviewed-rz09-0327.md) | `RZ09-0327` | Balanced and Gaming 2500–5500 RPM |
+| [Blade 15 Advanced (Early 2019)](source-reviewed-rz09-0288.md) | `RZ09-0288` | Balanced 3700–5300, Gaming and Creator 4000–5300 RPM |
+| [Blade 15 Studio Edition (Late 2019)](source-reviewed-rz09-0313-024d.md) | `RZ09-03135` | Balanced 3700–5300 RPM; Custom CPU/GPU Low/Medium/High |
+| [Blade Stealth 13 (Early 2019)](source-reviewed-rz09-0281.md) | `RZ09-0281` | Balanced and Gaming 2200–5300 RPM. Synapse calls Gaming "Creator". |
+| [Blade Stealth 13 (Late 2019)](source-reviewed-rz09-0310-024a.md) | `RZ09-0310` | Balanced and Gaming 2500–5500 RPM |
+| Blade 15 Advanced (2018): [black](source-reviewed-rz09-0238-0233.md), [Mercury White](source-reviewed-rz09-0238-0240.md) | `RZ09-0238` | Balanced 4000–5000, Gaming 4500–5000 RPM |
+| [Blade 15 Base (2018)](source-reviewed-rz09-0270.md) | `RZ09-0270` | Balanced 3700–5300, Gaming 4000–5300 RPM |
+
+All of them have Automatic fans, and fixed fans and curves in the modes with a
+range above. Custom keeps Automatic fans, except on Blade 18 (2026). Performance and fan
+changes need the charger, and the laptop runs Balanced on battery. Blade 18 (2026)
+also offers Balanced with a fixed fan speed, and Battery Saver, on battery.
+Return the fans to Automatic before you change the performance mode.
+
+Gaming Mode can block the Windows key and Alt+Tab on every laptop in the table
+except Blade 18 (2026). Razer's default Fn shortcuts are available on all of them except
+RZ09-0238: its two versions share a model number, and OpenBlade cannot tell them
+apart for this yet.
+
+Gaming selects the laptop's built-in mode. Synapse also raises the GPU clocks on some of
+these laptops; OpenBlade does not. Battery Saver is not available on the Blade
+Stealth 13. Blade 15 (2023) has no Maximum Fans. OpenBlade doesn't show the GPU
+mode or panel mode on these laptops.
+
 The following detailed control notes apply to the earlier five models.
 
 Close Synapse before using these controls, or use
@@ -275,7 +316,7 @@ Battery Saver and Battery Balanced on battery power.
   OpenBlade is running. Blocking applies to all keyboards, as it does with
   Gaming Mode on Blade 15 Advanced (Late 2019). See the
   [source recovery notes](blade18-source-feature-recovery.md) for remaining gaps.
-- Every laptop on this page offers its own [default Synapse Fn shortcuts](synapse-default-fn-layer.md#per-product-shortcuts):
+- Every laptop on this page except RZ09-0238 offers its own [default Synapse Fn shortcuts](synapse-default-fn-layer.md#per-product-shortcuts):
   F1–F12 and the arrows on all of them, Fn+Delete on many, and Fn+P
   (performance), Fn+R (refresh rate) and Fn+T (touchpad) on 2022 and later
   models. These are source-backed; behavior on each laptop still needs testing.
@@ -293,7 +334,7 @@ Battery Saver and Battery Balanced on battery power.
 - Charge limits use 1% steps; 100% turns protection off. The Blade 15 does not
   support charge limits. Blade 18, Blade 14 (2024 and 2025) and Blade 16 (2024) also offer
   experimental temporary full charge after valid state readback. Enabling it requires an active charge limit; other
-  Power Mode Control options must be off. On Blade 18 (2025) and Blade 14 (2025), Synapse can
+  Power Mode Control options must be off. On Blade 18 (2025 and 2026) and Blade 14 (2025), Synapse can
   turn on local dimming, one of those options, to follow Windows HDR. If Synapse is running,
   turn off Windows HDR, close Synapse, then retry. On Blade 16 (2024) and Blade 18 (2024) with
   a mini-LED display, [turn off local dimming](#local-dimming-on-blade-16-2024-and-blade-18-2024)
@@ -338,12 +379,12 @@ Synapse for these settings.
 | Feature | Laptops | What Synapse offers |
 | --- | --- | --- |
 | CPU power limit | `RZ09-0508`, `RZ09-0530` | 45–95 W in Custom |
-| CPU power limits (PL1, PL2, time window) | `RZ09-0483`, `RZ09-0484`, `RZ09-0510`, `RZ09-0509`, `RZ09-0529` | PL1 1–190 W, PL2 1–200 W with an on/off switch, 0.125 W steps; time window 1–128 s; default PL2 160 W, PL1 120 W, 56 s |
-| Gaming-mode GPU overclock | `RZ09-0300`, `RZ09-0351`, `RZ09-0369`, `RZ09-0328` | Gaming adds the laptop's stored GPU and memory overclock |
-| Local dimming | `RZ09-0530`, `RZ09-0528`, `RZ09-0581` | Follows the Windows HDR setting |
+| CPU power limits (PL1, PL2, time window) | `RZ09-0483`, `RZ09-0484`, `RZ09-0510`, `RZ09-0509`, `RZ09-0529`, `RZ09-0582` | PL1 1–190 W, PL2 1–200 W with an on/off switch, 0.125 W steps; time window 1–128 s; default PL2 160 W, PL1 120 W, 56 s |
+| Gaming-mode GPU overclock | `RZ09-0300`, `RZ09-0351`, `RZ09-0369`, `RZ09-0328`, `RZ09-0238`, `RZ09-0270`, `RZ09-0281`, `RZ09-0288`, `RZ09-0310`, `RZ09-03102`, `RZ09-0327`, `RZ09-0410` | Gaming adds the laptop's stored GPU and memory overclock |
+| Local dimming | `RZ09-0530`, `RZ09-0528`, `RZ09-0581`, `RZ09-0582` | Follows the Windows HDR setting |
 
-The ranges listed for the Intel models come from the RZ09-0510, RZ09-0509 and
-RZ09-0529 settings pages. RZ09-0483 and RZ09-0484 share the defaults, but their
+The ranges listed for the Intel models come from the RZ09-0510, RZ09-0509,
+RZ09-0529 and RZ09-0582 settings pages. RZ09-0483 and RZ09-0484 share the defaults, but their
 own ranges weren't reviewed, so diagnostics report them as unknown rather than
 assume them from other models. On RZ09-0482, Synapse's power-limit control
 adjusts the CPU curve optimizer instead, so no power limit is listed.
@@ -411,7 +452,7 @@ charge readings. Only a temporary full charge change that may have been sent nee
 a fresh reading of that setting. Pending battery operations still require their own
 confirmed readback.
 
-On RZ09-0529 and RZ09-0530, GPU clock offsets that were already applied stay in
+On RZ09-0529, RZ09-0530 and RZ09-0582, GPU clock offsets that were already applied stay in
 place while controls are paused, and new offsets, including a reset to 0, wait
 until controls resume. If the resume check cannot confirm the offsets of an
 interrupted change, OpenBlade sends them again with your next GPU or performance

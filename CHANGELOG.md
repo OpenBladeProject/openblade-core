@@ -7,11 +7,14 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ### Added
 
+- OpenBlade now supports 15 more laptops: Blade 18 (2026), Blade 15 (2023), Blade 15 Base (2018 and Mid 2021), Blade 15 Advanced (2018 in black and Mercury White, Early 2019 and Early 2021), Blade 15 Studio Edition (Late 2019), Blade Pro 17 (Early 2020 and Early 2021), and Blade Stealth 13 (Early 2019, Late 2019, Early 2020 and Late 2020). They get performance modes, fixed fan speeds and curves, and keyboard lighting; see [controls by model](docs/experimental-blade-support.md#december-2026-models). These laptops still need testing by owners. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
 - The Display page now shows the GPU mode your laptop reports on Blade 14 (2022 and 2024), Blade 15 (2022), Blade 15 Advanced (Early 2020, RZ09-0330), Blade 16 (2024), Blade 17 (2022) and Blade 18 (2023, 2024 and 2025). Blade 18 (2025), and Blade 16 (2024) and Blade 18 (2023) with a mini-LED display, also show the panel resolution and refresh rate mode. OpenBlade can't change these settings. ([#1100](https://github.com/OpenBladeProject/openblade-core/pull/1100))
 - Blade 14 (2024, RZ09-0508), Blade 16 (2024, RZ09-0510) and Blade 18 (2024, RZ09-0509) now offer experimental temporary full charge, which charges past your charge limit once. Turn on a charge limit, connect the charger and turn off Maximum Fans first; on a mini-LED Blade 16 or Blade 18, also turn off local dimming on the Display page. ([#1098](https://github.com/OpenBladeProject/openblade-core/pull/1098))
 
 ### Fixed
 
+- Performance and fan controls no longer stop working on most supported laptops after you quit Synapse on battery. OpenBlade can now read the battery mode Synapse leaves behind and change it once the charger is connected. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
+- A saved Custom mode is now applied when you connect the charger after using a battery mode. Most laptops with Custom refused it until you chose another mode first. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
 - Older Blade laptops that OpenBlade does not support yet are no longer shown as a Blade 15 Advanced (Mid 2019, RZ09-0301) when Windows calls them only "Blade". ([#1097](https://github.com/OpenBladeProject/openblade-core/pull/1097))
 - A malformed message from another program on your laptop can no longer stop OpenBlade's background service, or the background app that runs display automation, special keys and interactive lighting. OpenBlade now refuses the message and keeps working. This affects every supported laptop. ([#1101](https://github.com/OpenBladeProject/openblade-core/pull/1101))
 

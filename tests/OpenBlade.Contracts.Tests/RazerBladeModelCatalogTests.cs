@@ -7,8 +7,8 @@ public sealed class RazerBladeModelCatalogTests
     [Fact]
     public void Catalog_SeparatesOfficialSupportFromPhysicalValidation()
     {
-        Assert.Equal(25, RazerBladeModelCatalog.All.Count);
-        Assert.Equal(23, RazerBladeModelCatalog.All.Count(model => model.SupportBasis == BladeSupportBasis.SourceReviewed));
+        Assert.Equal(40, RazerBladeModelCatalog.All.Count);
+        Assert.Equal(38, RazerBladeModelCatalog.All.Count(model => model.SupportBasis == BladeSupportBasis.SourceReviewed));
         Assert.All(RazerBladeModelCatalog.All, model => Assert.True(model.IsOfficiallySupported));
         Assert.Equal(new[] { "RZ09-0528", "RZ09-0581" }, RazerBladeModelCatalog.All
             .Where(model => model.HasPhysicalValidation)
@@ -103,6 +103,19 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData("RZ09-0427", "Razer Blade 14", 2022, "028C")]
     [InlineData("RZ09-0421", "Razer Blade 15", 2022, "028A")]
     [InlineData("RZ09-0423", "Razer Blade 17", 2022, "028B")]
+    [InlineData("RZ09-0281", "Razer Blade Stealth 13", 2019, "0239")]
+    [InlineData("RZ09-0288", "Razer Blade 15 Advanced", 2019, "023A")]
+    [InlineData("RZ09-0270", "Razer Blade 15 Base", 2018, "023B")]
+    [InlineData("RZ09-0310", "Razer Blade Stealth 13", 2019, "024A")]
+    [InlineData("RZ09-03135", "Razer Blade 15 Studio Edition", 2019, "024D")]
+    [InlineData("RZ09-03102", "Razer Blade Stealth 13", 2020, "0252")]
+    [InlineData("RZ09-0329", "Razer Blade Pro 17", 2020, "0256")]
+    [InlineData("RZ09-0327", "Razer Blade Stealth 13", 2020, "0259")]
+    [InlineData("RZ09-0367", "Razer Blade 15 Advanced", 2021, "026D")]
+    [InlineData("RZ09-0368", "Razer Blade Pro 17", 2021, "026E")]
+    [InlineData("RZ09-0410", "Razer Blade 15 Base", 2021, "027A")]
+    [InlineData("RZ09-0485", "Razer Blade 15", 2023, "029E")]
+    [InlineData("RZ09-0582", "Razer Blade 18", 2026, "02E1")]
     public void Find_RecognizesAdditionalSourceReviewedIdentities(
         string modelNumber, string productName, int year, string productId)
     {
@@ -124,24 +137,77 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData("")]
     [InlineData("RZ09-9999")]
     [InlineData("RZ09-0312")]
-    [InlineData("RZ09-0329")]
+    [InlineData("RZ09-0357")]
     public void Find_RejectsMissingOrUnsupportedModels(string? modelNumber)
     {
         Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
     }
 
-    // The Blade 15 Studio Edition (Late 2019) SKU shares the RZ09-0313 prefix
-    // and BIOS but is a different product; the Advanced SKUs keep the match.
+    // Two laptops whose SKU begins with another laptop's number have the longer
+    // number as their own.
     [Theory]
-    [InlineData("RZ09-03135")]
-    [InlineData(" rz09-03135 ")]
-    public void Find_KeepsStudioEditionSkuOffRz090313(string modelNumber)
+    [InlineData(" rz09-03135 ", "024D")]
+    [InlineData("RZ09-03135EN2", "024D")]
+    [InlineData("RZ09-03137EN2", "024B")]
+    [InlineData("RZ09-03102EN2", "0252")]
+    [InlineData("RZ09-03101EN2", "024A")]
+    public void Find_PrefersTheLongerModelNumber(string sku, string productId)
     {
-        Assert.Null(RazerBladeModelCatalog.Find(modelNumber));
+        Assert.Equal(productId, RazerBladeModelCatalog.Find(sku)?.UsbProductId);
     }
 
-    // RZ09-0310 is two laptops (1532:024A and 1532:0252), and so is RZ09-0313
-    // (1532:024B and 1532:024D). These rows exist only in this test.
+    // 1532:0233 and 1532:0240 are both RZ09-0238, so the number alone names neither.
+    [Fact]
+    public void Find_NamesNeitherLaptopWithTheNumberRz090238()
+    {
+        Assert.Equal(["0233", "0240"], RazerBladeModelCatalog.All
+            .Where(model => model.ModelNumber == "RZ09-0238").Select(model => model.UsbProductId));
+        Assert.Null(RazerBladeModelCatalog.Find("RZ09-0238"));
+        Assert.Null(RazerBladeModelCatalog.Find("RZ09-02386EN2"));
+        Assert.Equal(BladeSupportBasis.SourceReviewed, RazerBladeModelCatalog.FindSupportBasis("RZ09-02386EN2"));
+    }
+
+    [Theory]
+    [InlineData("RZ09-0238", null, "")]
+    [InlineData("RZ09-02386EN2", null, "")]
+    [InlineData("RZ09-02386EN2", "0233", "0233")]
+    [InlineData("RZ09-02386EN2", "0240", "0240")]
+    [InlineData("RZ09-02386EN2", "0245", "")]
+    [InlineData("RZ09-0581", "0240", "02E0")]
+    public void Describe_KeepsTheUsbProductUnknownUntilItIsGiven(
+        string modelNumber, string? usbProductId, string expectedProductId)
+    {
+        RazerBladeModelInfo model = Assert.IsType<RazerBladeModelInfo>(
+            RazerBladeModelCatalog.Describe(modelNumber, usbProductId));
+
+        Assert.Equal(modelNumber[..9], model.ModelNumber);
+        Assert.Equal(expectedProductId, model.UsbProductId);
+        Assert.Equal("1532", model.UsbVendorId);
+        Assert.True(model.IsOfficiallySupported);
+        if (modelNumber.StartsWith("RZ09-0238", StringComparison.Ordinal))
+        {
+            Assert.Equal("Razer Blade 15 Advanced (2018)", model.DisplayName);
+            Assert.False(model.HasPhysicalValidation);
+        }
+    }
+
+    [Fact]
+    public void Describe_IsNullWhenLaptopsWithOneNumberDiffer()
+    {
+        RazerBladeModelInfo row = RazerBladeModelCatalog.Find("RZ09-0313")!;
+        RazerBladeModelInfo sibling = row with { UsbProductId = "024D" };
+
+        Assert.Equal(row with { UsbProductId = string.Empty }, RazerBladeModelCatalog.Describe([row, sibling]));
+        Assert.Null(RazerBladeModelCatalog.Describe([row, sibling with { ProductName = "Other" }]));
+        Assert.Null(RazerBladeModelCatalog.Describe([row, sibling with { ModelYear = 2000 }]));
+        Assert.Null(RazerBladeModelCatalog.Describe(
+            [row, sibling with { SupportBasis = BladeSupportBasis.PhysicallyValidated }]));
+        Assert.Null(RazerBladeModelCatalog.Describe("RZ09-9999", "0233"));
+        Assert.Null(RazerBladeModelCatalog.Describe(null, null));
+    }
+
+    // Rows for this test only: what happens when two laptops share a number, and
+    // when one of them has a longer number.
     [Theory]
     [InlineData("RZ09-0310", "RZ09-03102", "RZ09-03102EN2", "0252")]
     [InlineData("RZ09-0310", "RZ09-03102", " rz09-03101 ", "024A")]
@@ -149,7 +215,6 @@ public sealed class RazerBladeModelCatalogTests
     [InlineData("RZ09-0313", "RZ09-03135", "RZ09-03135EN2", "024D")]
     [InlineData("RZ09-0313", "RZ09-03135", "RZ09-03137EN2", "024B")]
     [InlineData("RZ09-0313", "RZ09-0313", "RZ09-03137EN2", null)]
-    [InlineData("RZ09-0313", "RZ09-0313", "RZ09-03135EN2", null)]
     public void Find_NeverChoosesBetweenLaptopsWithOneNumber(
         string firstNumber, string secondNumber, string sku, string? expectedProductId)
     {
@@ -172,7 +237,7 @@ public sealed class RazerBladeModelCatalogTests
         Assert.Equal(BladeSupportBasis.SourceReviewed, RazerBladeModelCatalog.FindSupportBasis([row, sibling]));
         Assert.Equal(BladeSupportBasis.NotEstablished, RazerBladeModelCatalog.FindSupportBasis(
             [row, sibling with { SupportBasis = BladeSupportBasis.PhysicallyValidated }]));
-        Assert.Equal(BladeSupportBasis.NotEstablished, RazerBladeModelCatalog.FindSupportBasis("RZ09-03135"));
+        Assert.Equal(BladeSupportBasis.NotEstablished, RazerBladeModelCatalog.FindSupportBasis("RZ09-9999"));
     }
 
     [Theory]

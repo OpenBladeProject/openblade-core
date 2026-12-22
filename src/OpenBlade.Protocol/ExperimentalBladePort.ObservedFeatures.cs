@@ -19,7 +19,7 @@ internal sealed partial class ExperimentalBladePort
         model.ProductId == 0x02C5 || Observes(model, SourceReviewedBladeModels.AmdCpuPowerLimit);
 
     // hasIntelCPUOverclocking in product 671 (RZ09-0483), 672 (RZ09-0484), 695
-    // (RZ09-0510), 696 (RZ09-0509) and 711 (RZ09-0529) mw main, each with the
+    // (RZ09-0510), 696 (RZ09-0509), 711 (RZ09-0529) and 737 (RZ09-0582) mw main, each with the
     // default profile PL2 160 W enabled, PL1 120 W and tau 56 s (RzIntelOverClock
     // control IDs 47 PL2, 48 PL1, 49 PL2 enable, 66 tau).
     internal static bool SupportsObservedIntelCpuPowerLimit(ExperimentalBladeModel model) =>
@@ -32,7 +32,8 @@ internal sealed partial class ExperimentalBladePort
     // fan-table fields. The 582 and 623 Wattage modules are pinned, and 623's
     // matches 582's apart from build identifiers. The 597 (5473a2df...) and 616
     // (f57ee707...) Wattage modules were not downloaded, so those two rest on
-    // their pinned main, 6737 and rzDevice25 files.
+    // their pinned main, 6737 and rzDevice25 files. The 2018-2021 rows added on
+    // 2026-12-22 each pin the module that carries their own setOverClockingMode.
     internal static bool SupportsObservedFirmwareGamingGpuOverclock(ExperimentalBladeModel model) =>
         model.ProductId == 0x0255 || Observes(model, SourceReviewedBladeModels.FirmwareGamingGpuOverclock);
 
@@ -40,7 +41,8 @@ internal sealed partial class ExperimentalBladePort
         model.ThermalPolicy?.ObservedFeatures.Any(item => item.Feature == feature) == true;
 
     // UI ranges from 695 main.65ed4ee5.js (byte 6904126), 696 main.cb24c0fc.js
-    // (byte 7174591) and 711 chunk 892.12b29c32.js (byte 113285): PL2 1-200 W
+    // (byte 7174591), 711 chunk 892.12b29c32.js (byte 113285) and 737 chunk
+    // 7934.25938d65.chunk.js: PL2 1-200 W
     // with an enable box, PL1 1-190 W, both in 0.125 W steps, and the tau list.
     internal static readonly IntelCpuPowerLimitCapabilities SynapseIntelCpuPowerLimit = new(
         LongTermPowerMilliwatts: new DeviceNumericRange(1_000, 190_000, 125),
@@ -88,6 +90,11 @@ internal sealed partial class ExperimentalBladePort
             {
                 features.Add(new("LocalDimmingClearOnMiniLedPanels", "SynapseSourceBackedWithoutPhysicalValidation",
                     [thermal.Pin("mw/rzDevice25"), thermal.Pin("mw/6737"), thermal.Pin("ui/static/js/main"), ObservedFeaturesReview]));
+            }
+            if (model.ProductId == 0x02E1)
+            {
+                features.Add(new("LocalDimmingFollowsWindowsHdr", "SynapseSourceObservedOnly",
+                    [thermal.Pin("mw/main"), thermal.Pin("mw/6737"), ObservedFeaturesReview]));
             }
             return features;
         }
