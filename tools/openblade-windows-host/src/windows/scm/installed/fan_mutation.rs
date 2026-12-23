@@ -2205,9 +2205,8 @@ impl Runtime {
                 )
             });
         }
-        // Without a native plan (Automatic fans under Silent or Custom) a no-op
-        // can leave a carried destination unapplied: claim it only when
-        // confirmed.
+        // Without a native plan (Automatic fans under Custom) a no-op can leave a
+        // carried destination unapplied: claim it only when confirmed.
         let matched = performance.filter(|p| {
             observed.is_some_and(|o| openblade_domain::thermal_mutation::confirms(o, *p))
         });
@@ -2682,6 +2681,7 @@ fn selector_words(selector: u8) -> Option<&'static str> {
         0 => 1,
         2 => 2,
         3 => 3,
+        5 => 0,
         6 => 4,
         _ => return None,
     })

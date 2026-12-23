@@ -405,7 +405,13 @@ mod tests {
             .keys()
             .collect();
         let expected: &[&str] = if c.fans {
-            &["Balanced", "BatteryBalanced", "BatterySaver", "Performance"]
+            &[
+                "Balanced",
+                "BatteryBalanced",
+                "BatterySaver",
+                "Performance",
+                "Silent",
+            ]
         } else {
             &[]
         };

@@ -1,7 +1,7 @@
 //! Versioned exact0581 fan evidence. Owned mode proof is deliberately unsettled
 //! until independent Automatic release; callback retirement alone cannot hand back.
 use crate::{
-    fan_recipe::FanIntent,
+    fan_recipe::{FanIntent, is_ac_preset},
     thermal_history::{deny, digest},
 };
 use serde::{Deserialize, Serialize};
@@ -66,7 +66,7 @@ impl FanRecord {
             || self.ids.len()
                 != self.setters()
                     + 1
-                    + usize::from(self.entry && self.selector == 2)
+                    + usize::from(self.entry && is_ac_preset(self.selector))
                     + usize::from(self.custom.is_some())
             || self.cleanup.len() != if self.intent.manual() { 5 } else { 0 }
         {
@@ -114,14 +114,14 @@ impl FanRecord {
     }
     /// The selector a record's recipe may write or keep on its power source
     /// (`fan_recipe::Plan`). Readers before one of these rows refuse it.
-    /// - External power, unclassified (3) included: manual fans keep Balanced
-    ///   (0) or Performance (2), and a return to Automatic may also write
-    ///   Silent (5) or Custom (4) with admitted levels
+    /// - External power, unclassified (3) included: Balanced (0), Performance
+    ///   (2) and Silent (5) in either direction, and a return to Automatic may
+    ///   also write Custom (4) with admitted levels
     ///   (`thermal_mutation::Destination`). The battery selectors (3 and 6)
     ///   are admitted in either direction, never on unclassified power.
     /// - Battery (1): Balanced and the battery selectors in either direction,
-    ///   and new targets over fans already manual under Performance. No curve
-    ///   record exists there.
+    ///   and new targets over fans already manual under Performance or Silent.
+    ///   No curve record exists there.
     fn admitted_selector(&self) -> bool {
         use crate::automation::{BATTERY, UNCLASSIFIED_EXTERNAL};
         let automatic = !self.intent.manual();
@@ -130,16 +130,14 @@ impl FanRecord {
                 && self.contract != CURVE_CONTRACT
                 && match self.selector {
                     0 | 3 | 6 => true,
-                    2 => !automatic && !self.entry,
-                    _ => false,
+                    selector => is_ac_preset(selector) && !automatic && !self.entry,
                 };
         }
         if !matches!(self.source, 0 | 2 | UNCLASSIFIED_EXTERNAL) {
             return false;
         }
         match (self.selector, self.custom) {
-            (0 | 2, None) => true,
-            (5, None) => automatic,
+            (0 | 2 | 5, None) => true,
             (3 | 6, None) => self.source != UNCLASSIFIED_EXTERNAL,
             (crate::thermal_mutation::CUSTOM_SELECTOR, Some([cpu, gpu])) => {
                 automatic

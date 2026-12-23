@@ -40,7 +40,7 @@ public sealed partial class ServiceControlRuntimeTests
         + "SupportsFanStop is false while its guardian is unavailable). With lighting the record is "
         + "merged with ProductionLightingPort.CreateCapabilities(true) as ReadCapabilitiesAsync merges "
         + "it. Native restrictions: fan modes are intersected with Automatic, Fixed and Maximum, and "
-        + "ManualCurve with fanCurve, the native curve loop (managed's admittedFanModes), manual fans are ranged only from Balanced, Performance, "
+        + "ManualCurve with fanCurve, the native curve loop (managed's admittedFanModes), manual fans are ranged only from Silent, Balanced, Performance, "
         + "Battery Saver and Battery Balanced (native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
         + "Spectrum, Breathing, Tidal, "
         + "Starlight, Wave, Wheel and Fire (and with lightingEffects also Reactive, Ripple, Ambient "
@@ -193,11 +193,12 @@ public sealed partial class ServiceControlRuntimeTests
             HasFanStopSourceEvidence = source,
             SupportsFanStop = false,
             // Native's fan recipes (openblade-domain fan_recipe::Plan::select) enter
-            // no manual fans from Silent or Custom, so the reviewed range is
-            // published for the other presets alone.
+            // no manual fans from Custom, so the reviewed range is published for the
+            // other presets alone.
             FanSpeedRangesByPerformancePreset = port.FanSpeedRange is { } range
                 ? new Dictionary<PerformancePreset, FanSpeedRange>
                 {
+                    [PerformancePreset.Silent] = range,
                     [PerformancePreset.Balanced] = range,
                     [PerformancePreset.Performance] = range,
                     [PerformancePreset.BatterySaver] = range,

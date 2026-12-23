@@ -582,8 +582,8 @@ public sealed class NativeThermalHistoryTests : IDisposable
         }
     }
 
-    // Fan records on battery and under the battery selectors: an owned row at 30 is a
-    // firmware obligation with its mode, and the settled chain retires.
+    // Fan records on battery, under the battery selectors and under Silent: an owned row at
+    // 30 is a firmware obligation with its mode, and the settled chain retires.
     [Fact]
     public void BatteryFanRecordsReadClassifyAndRelease()
     {
@@ -606,6 +606,37 @@ public sealed class NativeThermalHistoryTests : IDisposable
             Assert.True(WindowsNativeThermalHistory.Read(files, [original], original).Handback!.IsEmpty);
             _ = WindowsNativeThermalHistory.Read(files, [original]);
             using var retired = NativeOwnerCustody.AcquireRetiredOwner(files);
+        }
+    }
+
+    // A reader without a row refuses it as this one refuses the rejected rows, and what it
+    // cannot read stays: the journal keeps its bytes and the owner is not retired.
+    [Fact]
+    public void RefusedFanRecordsKeepTheirJournalAndFenceTheOwner()
+    {
+        using var vector = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fan-history-v3-battery-source.json")));
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        var record = new NativeEpochRecord(NativeEpochPhase.Retired, new string('2', 32), new string('0', 64), 1, new string('1', 32), new string('a', 64), new string('b', 32), new string('3', 64) + "-service", new string('c', 64) + "-agent", new string('0', 64), new string('d', 64));
+        byte[] active = Owner(files, record, new string('7', 64));
+        var original = new NativeOwnerCustody.OwnerReference(record.Installation, record.Epoch, record.ServiceId, "17:1", new string('7', 64), NativeCanonical.Digest(active));
+        byte[] Prepared(JsonElement c)
+        {
+            string fan = c.GetProperty("fan").GetRawText();
+            byte[] row = Bytes(NativeFanCurveHistoryTests.Row(fan, NativeCanonical.Digest(Bytes(fan)), 0));
+            Thermal(files, row);
+            return row;
+        }
+        foreach (var c in vector.RootElement.GetProperty("cases").EnumerateArray())
+        {
+            _ = Prepared(c);
+            _ = WindowsNativeThermalHistory.Read(files, [original], original);
+        }
+        foreach (var c in vector.RootElement.GetProperty("rejected").EnumerateArray())
+        {
+            byte[] row = Prepared(c);
+            Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [original], original));
+            Assert.ThrowsAny<IOException>(() => NativeOwnerCustody.AcquireRetiredOwner(files));
+            Assert.Equal(row, File.ReadAllBytes(Path.Combine(files.Root, "owner", "thermal-mutation.journal")));
         }
     }
 

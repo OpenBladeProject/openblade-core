@@ -1816,11 +1816,11 @@ destination from `FanMode.Maximum` (`ProductionBatteryPort.cs:810-822` and
 `:988-991`). The destination's own pairs are the fixture's Automatic pairs
 under each selector (`Rz09_0581_02e0_3_01_BatteryProduction.json`, the
 `performance-*-channel-1/2` entries). Without a destination
-(`Plan::select_toward`) native has a plan for the battery selectors on battery
-and classified external power, and for Silent and Custom only on battery, where
-managed returns them through Balanced. On external power it writes nothing for
-those two: its fan state pair admits selectors 0, 2, 3 and 6 only
-(`FanPair::state`). Managed does hand them back there. Its direct transition
+(`Plan::select_toward`) native has a plan for Silent, for the battery selectors
+on battery and classified external power, and for Custom only on battery, where
+managed returns Silent and Custom through Balanced. On external power it writes
+nothing for Custom: its fan state pair admits selectors 0, 2, 3, 5 and 6 only
+(`FanPair::state`). Managed does hand it back there. Its direct transition
 (`ProductionBatteryPort.cs:1278-1323`) rewrites the fan state pair under the
 observed selector with fan value 0, which is the same bytes as that selector's
 performance pair in the fixture. That handback is deferred, not ported. With a
@@ -1838,8 +1838,8 @@ value is not supported by the verified capability table.` (`Fan override was
 cleared.` for a clear).
 
 The fan journal row records the destination selector. Manual fans keep
-selector 0, 2, 3 or 6. An Automatic row may also carry Silent (5) or
-Custom (4). The battery selectors (3 and 6) are never on unclassified power
+selector 0, 2, 3, 5 or 6. An Automatic row may also carry Custom (4).
+The battery selectors (3 and 6) are never on unclassified power
 (source 3), and a battery row (source 1) admits only the selectors in
 [Fans on battery](windows-rust-native-fans.md#fans-on-battery).
 Custom (4) has its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
@@ -3467,7 +3467,7 @@ subsystems (managed `ConfirmedCoupledWrites`,
 destination, such as a GPU clock effect, writes no preset and owns the one
 it leaves in place, so a later intent compares with it. Saved intent that
 native cannot apply is not OpenBlade's own. A fan intent with no native recipe
-(manual fans under Silent or Custom, under Performance on battery or a battery
+(manual fans under Custom, under Performance or Silent on battery or a battery
 preset on unclassified power, a curve on battery, and every
 ManualCurve without `service-fan-curve-v1`; `Plan::enters`) is projected onto the fans firmware reports, as managed
 `ResolveExperimentalFanHardwareDesired` does
@@ -3487,7 +3487,7 @@ change stays as it is. Either subsystem changed, or an observed HyperBoost,
 excludes both from that reconciliation. The excluded steps write nothing
 and reply with managed's paused or deferred message, and the debt settles.
 Under manual firmware fans with a fan intent that has no native recipe, such
-as Silent with Fixed fans on both sources, an unplug and a replug therefore
+as Custom with Fixed fans on both sources, an unplug and a replug therefore
 both write nothing and report `externalChanges` [1] until the fans read
 Automatic. An unplug to a battery preset with Fixed or Maximum fans has a
 recipe and reports nothing.
@@ -6041,8 +6041,8 @@ fans. The fan request that later returns the fans to Automatic applies it.
 Automatic-active plus saved fixed fan intent remains direct there: managed's
 reconciliation instead leaves the preset for the return to Automatic, whatever
 the fans are. Native keeps the external-power order because it has no reviewed
-manual state pair for Silent or Custom, so fans saved manual could not be
-entered from either without the preset first. On battery native follows
+manual state pair for Custom, so fans saved manual could not be entered from
+it without the preset first. On battery native follows
 managed. No blanket
 Balanced/Automatic reset is an entry prerequisite.
 The same native port worker and finite process transaction allocator are used;

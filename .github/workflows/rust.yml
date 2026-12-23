@@ -1536,7 +1536,11 @@ jobs:
               ($complete + 'readiness::tests::export'),
               ($complete + 'capability_tests'),
               ($complete + 'writes_blocked'),
-              ($complete + 'unserved'))) {
+              ($complete + 'unserved'),
+              # Every fan request, drift and settle test, those under Silent included.
+              ($fanCurve + 'mutation::fan_'),
+              ($fanCurve + 'a_fan_request'),
+              ($fanCurve + 'thermal_drift'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
