@@ -693,6 +693,76 @@ async fn fatal_admission_evidence_ends_a_pass() {
     }
 }
 
+/// Every temporary choice ends with the Windows power generation it was made
+/// in, though no step or status read the battery stretch in between and the
+/// charger is the same again: the console was locked, or both changes fell
+/// between two ticks. Lock and sleep notices alone end none.
+#[cfg(feature = "service-lighting-v1")]
+#[tokio::test]
+async fn an_unread_battery_stretch_ends_the_temporary_choices() {
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Away {
+        LockedStretch,
+        BetweenTicks,
+        LockedResume,
+        SleepOnAc,
+    }
+    use Away::{BetweenTicks, LockedResume, LockedStretch, SleepOnAc};
+    for away in [LockedStretch, BetweenTicks, LockedResume, SleepOnAc] {
+        // The class the choices are made at, and the charger's reply after.
+        for (retained, after) in [(false, Some(FULL)), (true, Some(FULL)), (true, None)] {
+            let case = format!("{away:?} retained={retained} after={after:?}");
+            let rig = observed().await;
+            if retained {
+                adapter(&rig, None);
+                round(&rig).await;
+                assert_eq!(status(&rig)["observationReason"], 3, "{case}");
+            }
+            choose(&rig).await;
+            let locked = matches!(away, LockedStretch | LockedResume);
+            if matches!(away, LockedResume | SleepOnAc) {
+                suspend(&rig);
+                tick(&rig).await;
+            }
+            rig.custody.fresh_refuse.store(locked, Ordering::Release);
+            if away == LockedResume {
+                // Unplugged asleep: the resume notice is the first to see it.
+                rig.port.state.lock().unwrap().actual = 0;
+                rig.metadata.store(1, Ordering::Release);
+                Fresh::power_generation(rig.custody.as_ref());
+            }
+            match away {
+                LockedStretch | BetweenTicks => unplug(&rig),
+                LockedResume | SleepOnAc => resume(&rig),
+            }
+            if away != BetweenTicks {
+                tick(&rig).await;
+            }
+            if away != SleepOnAc {
+                replug(&rig, FULL);
+            }
+            adapter(&rig, after);
+            if locked {
+                tick(&rig).await;
+                rig.custody.fresh_refuse.store(false, Ordering::Release);
+                unlock(&rig);
+            }
+            round(&rig).await;
+
+            let status = refreshed(&rig).await;
+            for member in ["performanceOverride", "fanOverride", "lightingOverride"] {
+                assert_eq!(
+                    status[member].is_null(),
+                    away != SleepOnAc,
+                    "{case} {status}"
+                );
+            }
+            rig.origin.stop();
+            let _ = rig.source.lock().await.drain().await;
+        }
+    }
+}
+
 /// The class a lifecycle reconciliation applied is not applied again by the
 /// round that classifies it: only the round's own samples read the adapter,
 /// which each step of a reconciliation would.

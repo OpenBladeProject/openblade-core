@@ -1199,13 +1199,19 @@ exists, that override as the desired destination.
 A temporary override saved while a class is held for the current Windows power
 generation belongs to that class, not to the reading that classified nothing,
 as managed's automation source stays there (`State::automation_class`, with
-`service-power-observation-v1`). It is kept when that class is read again and
-expires at the other external class, on battery, and so in every later
-generation (`status-observation-vectors.json`, `overrides`).
-
-One saved while no class is held records the Windows power generation. A classified reading in the same generation keeps it and makes that
+`service-power-observation-v1`). It is kept when that class is read again in
+the same generation and expires at the other external class
+(`status-observation-vectors.json`, `overrides`). For one saved while no class
+is held, a classified reading in the same generation keeps it and makes that
 class its source, as managed `PreserveOverridesForExternalClassification` does;
-a later different class expires it. The generation advances only when a fresh
+a later different class expires it.
+
+Every temporary override records the Windows power generation it was saved in
+and expires at the first reading or agreeing status of a later one, whichever
+class that finds (`automation::temporary_after`). Managed expires it as it
+handles the power change. Native may take no reading then, because the console
+is locked or a competing controller runs, so the generation carries the
+boundary to the next reading. The generation advances only when a fresh
 sample changes the Windows ACLineStatus kind (managed `windowsPowerGeneration`).
 Native samples the kind at every SCM power notice and whenever a request
 resolves or checks its destination, so an unplug and replug between requests
@@ -1220,9 +1226,9 @@ lifecycle epoch at the origin tick (see
 so it may be older than a read served before that tick. Status reads saved intent at that class only
 where fresh Windows power agrees with it, and otherwise at an unknown class
 (managed `CaptureControlPowerSource`: a failed read is not a power boundary).
-An agreeing status ends the temporaries of the other Windows kind, which no
-step may see before the kind changes back. It never ends one for the external
-class it shows, since status reads no adapter.
+An agreeing status ends the temporaries of the other Windows kind and of an
+earlier generation. It never ends one for the external class it shows, since
+status reads no adapter.
 
 Fan rows can journal source 3. The Rust `FanRecord` and the managed
 `WindowsNativeFanHistory` reader both admit it and both consume
@@ -1271,8 +1277,11 @@ Native differs from managed here in these ways:
 - Managed samples the Windows power kind at every control capture; native
   samples it at SCM power notices and when a request resolves or checks its
   destination, so it sees a kind change only while one of those samples still
-  shows it. Native does not track managed's separate last classified class per
-  generation.
+  shows it. Without `service-power-observation-v1` native does not track
+  managed's separate last classified class per generation.
+- An unplug and replug that native samples during low power expires a temporary
+  override. Managed handles no power change then and keeps the override when it
+  resumes on the class it left.
 - `capabilities` is the
   [capability record](windows-rust-development-service.md#capability-record) of the compiled groups. With no
   override its desired provenance stays the profile default; managed reports

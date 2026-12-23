@@ -1115,27 +1115,33 @@ impl Storage {
         }
         Ok(())
     }
-    /// A fresh Windows power kind without an adapter reading, as a status
-    /// projection has it: battery or AC. It ends the temporaries of the other
-    /// kind, as managed's power boundary expires them
-    /// (`ExpireTransientOverridesForPowerBoundary`), whether or not a step
-    /// reads the adapter before the kind changes back. AC names no class, so
-    /// it ends none saved on another external class.
-    pub(super) fn observe_windows_power(&self, on_battery: bool) -> io::Result<()> {
+    /// A fresh Windows power kind at Windows power `generation` without an
+    /// adapter reading, as a status projection has it: battery or AC. It ends
+    /// the temporaries of the other kind and of an earlier generation
+    /// (`automation::temporary_after`), as managed's power boundary expires
+    /// them, whether or not a step read the adapter in between. AC names no
+    /// class, so it ends none saved on another external class of this
+    /// generation.
+    pub(super) fn observe_windows_power(
+        &self,
+        on_battery: bool,
+        generation: u64,
+    ) -> io::Result<()> {
         const BATTERY: i32 = 1;
         let kind = if on_battery {
             BATTERY
         } else {
             UNCLASSIFIED_EXTERNAL
         };
-        let mut s = self.state.lock().map_err(|_| denied())?;
+        let ended = |saved, at| temporary_after(saved, at, kind, generation).is_none();
+        let s = &mut *self.state.lock().map_err(|_| denied())?;
         s.temporary
-            .take_if(|(_, saved)| temporary_expired(*saved, kind));
+            .take_if(|(_, saved)| ended(*saved, s.temporary_generation));
         s.temporary_fan
-            .take_if(|(_, saved)| temporary_expired(*saved, kind));
+            .take_if(|(_, saved)| ended(*saved, s.temporary_fan_generation));
         #[cfg(feature = "service-lighting-v1")]
         s.temporary_lighting
-            .take_if(|(_, saved)| temporary_expired(*saved, kind));
+            .take_if(|(_, saved)| ended(*saved, s.temporary_lighting_generation));
         Ok(())
     }
     /// The class whose saved intent a write at the reading `power` applied

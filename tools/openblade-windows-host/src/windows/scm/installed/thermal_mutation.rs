@@ -1032,15 +1032,21 @@ pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
         _ => UNKNOWN_POWER,
     }
 }
-/// Ends the temporaries of the other Windows power kind at a projection whose
-/// base fresh Windows power agreed with (`status_query_power`): the kind is a
-/// power boundary, which only the projection may have seen. The class it shows
-/// intent at is none and ends nothing (`Storage::observe_windows_power`).
-pub(super) fn observe_query_power(storage: &Storage, query: i32) -> io::Result<()> {
-    if query == UNKNOWN_POWER {
-        return Ok(());
+/// Ends the temporaries a power boundary ended, at a projection whose base
+/// fresh Windows power agreed with (`status_query_power`): no step may have
+/// read the adapter since. The external class it shows intent at is no
+/// boundary and ends nothing (`Storage::observe_windows_power`).
+pub(super) fn observe_query_power(
+    storage: &Storage,
+    query: i32,
+    fresh: &dyn Fresh,
+) -> io::Result<()> {
+    match fresh.power_generation() {
+        Some(generation) if query != UNKNOWN_POWER => {
+            storage.observe_windows_power(query == 1, generation)
+        }
+        _ => Ok(()),
     }
-    storage.observe_windows_power(query == 1)
 }
 /// The class `thermalConvergence` is derived at from a status projection's
 /// `query` (`status_query_power`). Status reports any external power as the
@@ -1777,7 +1783,7 @@ impl Runtime {
             // power agrees with the base, saved intent is read at an unknown
             // class (-1), which retires no temporary.
             let query = status_query_power(power, fresh.as_ref());
-            observe_query_power(&store, query)?;
+            observe_query_power(&store, query, fresh.as_ref())?;
             let value = store.current_override(query)?;
             let layer = store.profile_layer(&runtime.foreground(&policy_sid, session))?;
             let profile = layer.at(query)?;

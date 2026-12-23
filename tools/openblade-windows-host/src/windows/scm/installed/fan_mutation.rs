@@ -1894,7 +1894,7 @@ impl Runtime {
             // Saved intent is read at an unknown class without fresh AC
             // presence (see `status_query_power`).
             let query = status_query_power(power, policy_fresh.as_ref());
-            observe_query_power(&store, query)?;
+            observe_query_power(&store, query, policy_fresh.as_ref())?;
             // The override document is checked before the profiles are read.
             let value = store.current_override(query)?;
             let layer =

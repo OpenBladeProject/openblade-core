@@ -619,6 +619,14 @@ async fn status_reads_saved_intent_only_where_fresh_windows_power_agrees() {
     rig.port.state.lock().unwrap().windows_on_battery = None;
     rig.metadata.store(0, Ordering::Release);
     assert!(rig.get().await["status"]["performanceOverride"].is_null());
+    // Nor does one that only the power notices sampled.
+    assert_eq!(rig.set(2, value(2, 0)).await["result"]["status"], 1);
+    assert_eq!(lifetime(&rig.get().await), 0);
+    for on_battery in [Some(Some(true)), None] {
+        rig.port.state.lock().unwrap().windows_on_battery = on_battery;
+        Fresh::power_generation(rig.custody.as_ref());
+    }
+    assert!(rig.get().await["status"]["performanceOverride"].is_null());
     rig.stop().await;
     // A battery temporary under a stale AC base and under unknown Windows
     // power, then an agreeing AC base.
@@ -1497,6 +1505,7 @@ fn only_a_power_reading_or_a_windows_kind_ends_a_temporary() {
         }
         preset
     };
+    storage.observe_power(0, 7).unwrap();
     choose(0);
     for other in [1, 2] {
         assert!(!kept(other));
@@ -1507,13 +1516,24 @@ fn only_a_power_reading_or_a_windows_kind_ends_a_temporary() {
         );
         assert!(kept(0), "read at {other}");
     }
-    storage.observe_windows_power(false).unwrap();
+    storage.observe_windows_power(false, 7).unwrap();
     assert!(kept(0));
-    storage.observe_windows_power(true).unwrap();
+    storage.observe_windows_power(true, 7).unwrap();
     assert!(!kept(0));
     choose(1);
-    storage.observe_windows_power(true).unwrap();
+    storage.observe_windows_power(true, 7).unwrap();
     assert!(kept(1));
-    storage.observe_windows_power(false).unwrap();
+    storage.observe_windows_power(false, 7).unwrap();
     assert!(!kept(1));
+    // The same kind or class in a later Windows power generation follows two
+    // boundaries that nothing read.
+    for class in [0, 1, 2] {
+        choose(class);
+        storage.observe_windows_power(class == 1, 9).unwrap();
+        assert!(!kept(class), "kind at {class}");
+        choose(class);
+        storage.observe_power(class, 9).unwrap();
+        assert!(!kept(class), "reading at {class}");
+        storage.observe_power(class, 7).unwrap();
+    }
 }
