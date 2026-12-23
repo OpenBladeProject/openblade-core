@@ -1434,7 +1434,7 @@ internal sealed partial class ProductionBatteryPort :
                 PowerSource? ordinarySource = !batterySaverStop && !current.HyperBoostActive
                     ? await AdmitOrdinaryThermalCommandAsync(command, submitted, allowBattery: true,
                         cancellationToken, allowPreservedBatteryAuto: ownedStopRelease || unclassifiedBatteryHandback).ConfigureAwait(false) : null;
-                if (ownedStopRelease)
+                if (ownedStopRelease || unclassifiedBatteryHandback)
                 {
                     // Preserve the current selector even if another controller changes
                     // it between channels. The first accepted Auto bit is staged proof,
@@ -1599,7 +1599,7 @@ internal sealed partial class ProductionBatteryPort :
             if (state.Span[2] != selector || state.Span[3] != expectedManual)
             {
                 throw ThermalWritePowerFailure(submitted,
-                    "The current preset or staged manual flags changed during owned fan-stop release.");
+                    "The current preset or staged manual flags changed during the Automatic fan handback.");
             }
         }
     }

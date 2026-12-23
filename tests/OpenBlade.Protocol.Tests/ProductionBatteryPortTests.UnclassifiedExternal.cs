@@ -243,6 +243,33 @@ public sealed partial class ProductionBatteryPortTests
         Assert.Equal((mode, (byte)0), (session.Mode, session.Manual));
     }
 
+    [Fact]
+    public async Task PhysicalUnknownAc_BatteryPresetHandbackDoesNotRestoreAModeThatChanged()
+    {
+        var session = new OrdinaryAcSession { Mode = 3, Manual = 1 };
+        session.BeforeSubmission = command => { if (command.CommandId == 0x8C) { session.Mode = 0; } };
+        await using var port = OrdinaryAcPort(session, () => PowerSource.ExternalUnknown);
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        Assert.Empty(session.Writes);
+    }
+
+    [Fact]
+    public async Task PhysicalUnknownAc_BatteryPresetHandbackRequiresTheFinalReadback()
+    {
+        var session = new OrdinaryAcSession { Mode = 3, Manual = 1 };
+        session.BeforeSubmission = command =>
+        {
+            if (command.CommandId == 0x82 && session.Writes.Count() == 2) { session.Manual = 1; }
+        };
+        await using var port = OrdinaryAcPort(session, () => PowerSource.ExternalUnknown);
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.Equal(2, session.Writes.Count());
+    }
+
     [Theory]
     [InlineData(0)]
     [InlineData(1)]

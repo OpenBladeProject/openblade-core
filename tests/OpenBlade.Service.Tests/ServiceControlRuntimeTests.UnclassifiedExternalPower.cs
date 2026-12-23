@@ -1,4 +1,5 @@
 using OpenBlade.Contracts;
+using OpenBlade.Protocol;
 using OpenBlade.Service;
 
 namespace OpenBlade.Service.Tests;
@@ -333,6 +334,91 @@ public sealed partial class ServiceControlRuntimeTests
         Assert.Equal(FanMode.Automatic, context.Device.ConfirmedState.Fans);
         Assert.Equal(leftover, context.Device.ConfirmedState.Performance);
         Assert.Empty(context.Device.PerformanceWrites);
+    }
+
+    // RZ09-0528 and RZ09-0581 return to Automatic through a preset write, which this
+    // power refuses for a battery mode. There the fans must be handed back alone, also
+    // when the service started on this charger or an explicit choice was made on it.
+    [Theory]
+    [InlineData(PerformancePreset.BatterySaver, false)]
+    [InlineData(PerformancePreset.BatterySaver, true)]
+    [InlineData(PerformancePreset.BatteryBalanced, false)]
+    [InlineData(PerformancePreset.BatteryBalanced, true)]
+    public async Task UnclassifiedExternal_DirectTransitionsHandBackOnlyFansInABatteryMode(
+        PerformancePreset leftover, bool afterExplicitChoice)
+    {
+        TestContext context = await CreateUnclassifiedExternalContextAsync();
+        UsePhysicalThermalShape(context, leftover);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        if (afterExplicitChoice)
+        {
+            _ = await context.Runtime.SetPerformanceOverrideAsync(null, CancellationToken.None);
+            Assert.Equal(FanMode.Maximum, context.Device.ConfirmedState.Fans);
+        }
+        context.Device.PerformanceWrites.Clear();
+        context.Device.PerformanceFailure = new BladeWriteException(
+            WriteSubmissionState.KnownNotApplied, "Battery presets are not selectable here.");
+
+        ControlOperationResult result = await context.Runtime.SetFanControlOverrideAsync(
+            new(FanMode.Automatic, OverrideLifetime.UntilPowerSourceChange),
+            FanControlSettings.FromLegacy(FanMode.Automatic), CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, result.Status);
+        Assert.Equal((leftover, FanMode.Automatic),
+            (context.Device.ConfirmedState.Performance, context.Device.ConfirmedState.Fans));
+        Assert.Empty(context.Device.PerformanceWrites);
+        Assert.Equal(1, context.Device.FanSetCalls);
+    }
+
+    [Fact]
+    public async Task UnclassifiedExternal_DirectTransitionsStillRestoreAnOrdinaryPreset()
+    {
+        TestContext context = await CreateUnclassifiedExternalContextAsync();
+        UsePhysicalThermalShape(context, PerformancePreset.Silent);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        context.Device.PerformanceWrites.Clear();
+        // A preset write carries the Automatic flag on these laptops.
+        context.Device.AfterSetter = subsystem =>
+        {
+            if (subsystem == DeviceSubsystem.Performance)
+            {
+                context.Device.ConfirmedState = context.Device.ConfirmedState with { Fans = FanMode.Automatic };
+            }
+        };
+
+        ControlOperationResult result = await context.Runtime.SetFanControlOverrideAsync(
+            new(FanMode.Automatic, OverrideLifetime.UntilPowerSourceChange),
+            FanControlSettings.FromLegacy(FanMode.Automatic), CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, result.Status);
+        Assert.Equal([PerformancePreset.Silent], context.Device.PerformanceWrites);
+    }
+
+    [Fact]
+    public async Task UnclassifiedExternal_UnofferedPresetIsRefusedWithAutomaticFans()
+    {
+        TestContext context = await CreateUnclassifiedExternalContextAsync();
+        ControlOperationResult result = await context.Runtime.SetPerformanceOverrideAsync(
+            new(PerformancePreset.Gaming, OverrideLifetime.Persistent), CancellationToken.None);
+        Assert.Equal(ControlOperationStatus.Failed, result.Status);
+        Assert.Null(context.Runtime.GetStatus().PerformanceOverride);
+        Assert.Equal(0, context.Device.PerformanceSetCalls);
+    }
+
+    private static void UsePhysicalThermalShape(TestContext context, PerformancePreset current)
+    {
+        context.Device.Capabilities = context.Device.Capabilities with
+        {
+            PerformancePresets = new HashSet<PerformancePreset>
+            {
+                PerformancePreset.Balanced, PerformancePreset.Silent, PerformancePreset.Custom,
+                PerformancePreset.BatterySaver, PerformancePreset.BatteryBalanced,
+            },
+            FanModes = new HashSet<FanMode> { FanMode.Automatic, FanMode.Fixed, FanMode.Maximum, FanMode.ManualCurve },
+            SupportsDirectManualFanTransitions = true,
+            ReportsPerformanceWithManualFans = false,
+        };
+        context.Device.ConfirmedState = context.Device.ConfirmedState with { Performance = current, Fans = FanMode.Maximum };
     }
 
     [Theory]

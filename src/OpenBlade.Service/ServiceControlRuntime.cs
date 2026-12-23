@@ -2719,7 +2719,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     performanceIntent,
                     customPerformanceIntent,
                     cancellationToken,
-                    deferredPerformance: driftTracker);
+                    deferredPerformance: driftTracker,
+                    unclassifiedExternalPower: IsUnclassifiedExternalContext);
             },
             token,
             value is null

@@ -86,6 +86,30 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((byte)0, session.Mode);
     }
 
+    [Theory]
+    [MemberData(nameof(UnclassifiedAcBatteryModes))]
+    public async Task UnclassifiedAc_BatteryModeHandbackDoesNotRestoreAModeThatChanged(
+        int product, byte mode, PerformancePreset reported)
+    {
+        var session = new Session
+        {
+            Mode = mode,
+            Manual = 1,
+            EchoThermalAck = product == 0x029D,
+            AdapterResult = CompletedAdapterRejection(),
+        };
+        int reads = 0;
+        session.BeforeSubmission = command =>
+        {
+            // The first two selector reads form the baseline.
+            if (command.ClassId == 0x0D && command.CommandId == 0x82 && ++reads == 3) { session.Mode = 0; }
+        };
+        await using var port = Create(product, session, power: () => PowerSource.ExternalUnknown);
+        await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.True(reads >= 3, $"{reported} was not read again before the write.");
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
     [Fact]
     public async Task UnclassifiedAc_BatteryModeHandbackStopsWhenTheChargerIsRemoved()
     {
