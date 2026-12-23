@@ -1,5 +1,7 @@
 using OpenBlade.NativeCustody;
 
+using OpenBlade.Testing;
+
 namespace OpenBlade.Deployment.Tests;
 
 // A Setup run that failed before any native start closes its own epoch, and
@@ -7,10 +9,16 @@ namespace OpenBlade.Deployment.Tests;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class NativeUnstartedEpochTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     // These cases count the files a publication leaves, not its oplock wait.
     public NativeUnstartedEpochTests() =>
         WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
-    public void Dispose() => WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
+    public void Dispose()
+    {
+        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
+        fixtures.Dispose();
+    }
 
     private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;
     private static readonly string[] Entries =

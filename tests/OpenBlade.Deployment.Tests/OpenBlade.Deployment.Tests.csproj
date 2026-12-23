@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
+    <Compile Include="../OpenBlade.Testing/NativeFixtureRoots.cs" Link="NativeFixtureRoots.cs" />
     <Compile Include="../../build/tools/OpenBlade.NativeInventory.Tool/*.cs" Exclude="../../build/tools/OpenBlade.NativeInventory.Tool/Program.cs" LinkBase="NativeInventoryTool" />
   </ItemGroup>
   <ItemGroup>

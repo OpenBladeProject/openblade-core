@@ -2,6 +2,8 @@ using System.ComponentModel;
 using OpenBlade.NativeCustody;
 using Failure = OpenBlade.NativeCustody.NativeCustodyAdmission.Failure;
 
+using OpenBlade.Testing;
+
 namespace OpenBlade.Deployment.Tests;
 
 // Another process holding a custody lock is contention: admission retries it,
@@ -597,8 +599,11 @@ public sealed class NativeCustodyProbeHandleTestsCollection;
 
 [Collection(nameof(NativeCustodyProbeHandleTests))]
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeCustodyProbeHandleTests
+public sealed class NativeCustodyProbeHandleTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public void TrustedHeldProbeReleasesItsHandle()
     {

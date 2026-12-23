@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -11,6 +12,8 @@ namespace OpenBlade.Deployment.Tests;
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
 public sealed class NativeThermalHistoryTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     private readonly string? ownedRoot;
     public NativeThermalHistoryTests()
     {
@@ -31,6 +34,7 @@ public sealed class NativeThermalHistoryTests : IDisposable
     public void Dispose()
     {
         WindowsNativeEpochFiles.FixtureFactoryForTests.Value = null;
+        fixtures.Dispose();
         if (ownedRoot is null) { return; }
         // Fixture views a test did not dispose still pin directories until finalized.
         GC.Collect();

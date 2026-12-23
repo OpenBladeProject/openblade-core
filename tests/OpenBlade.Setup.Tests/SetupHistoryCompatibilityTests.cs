@@ -5,11 +5,15 @@ using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.Setup;
 using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed class SetupHistoryCompatibilityTests
+public sealed class SetupHistoryCompatibilityTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public async Task ManagedFailureRestoresHealthyPinnedReaderAfterNewHistoryAdmissionAndPayloadRollback()
     {

@@ -1,12 +1,17 @@
 using OpenBlade.NativeCustody;
 
+using OpenBlade.Testing;
+
 namespace OpenBlade.Deployment.Tests;
 
 // Setup's first step on a store whose earlier native install stopped before it
 // selected anything. Private filesystem only.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class WindowsNativeAbandonedPreparationTests
+public sealed class WindowsNativeAbandonedPreparationTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;
 
     // The managed Service's own admission without a mailbox transfer.

@@ -1,6 +1,7 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment.Tests;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
@@ -8,8 +9,11 @@ namespace OpenBlade.Setup.Tests;
 // After every step exactly one backend may take control, or none may and the
 // test names the recovery. RehearsedComputer explains what is real. Tests that
 // stop the native Service first cover a computer where it was not running.
-public sealed class NativeLifecycleRehearsalTests
+public sealed class NativeLifecycleRehearsalTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public async Task AFirstNativeInstallTakesOverFromTheManagedVersion()
     {
