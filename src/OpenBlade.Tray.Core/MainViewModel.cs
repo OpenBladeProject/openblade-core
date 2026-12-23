@@ -5875,8 +5875,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                         ? status.Profiles.UsbC.CustomPerformance
                         : status.Profiles.PluggedIn.CustomPerformance)
                     ?? CustomPerformanceSettings.Default;
-        AreCustomLevelsUnknown = pendingPerformance is null
-            && confirmed is { Performance: PerformancePreset.Custom, CustomPerformance: null };
+        AreCustomLevelsUnknown = pendingPerformance is null && HasUnknownCustomLevels(confirmed);
         SelectedCustomCpuLevel = customPerformance.Cpu;
         SelectedCustomGpuLevel = customPerformance.Gpu;
         SelectedCustomMaximumFans = customPerformance.MaximumFans;
@@ -6923,6 +6922,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 {
                     GpuClockTuning = previousGpuClockTuning,
                 });
+                // The saved levels go back into the editor, but the laptop may
+                // still be at levels OpenBlade does not offer.
+                AreCustomLevelsUnknown = HasUnknownCustomLevels(latestStatus?.ConfirmedState);
             }
             else
             {
@@ -6963,6 +6965,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         pendingPerformance = null;
         return true;
     }
+
+    private static bool HasUnknownCustomLevels(ConfirmedDeviceState? confirmed) =>
+        confirmed is { Performance: PerformancePreset.Custom, CustomPerformance: null };
 
     private void PresentPerformance(PerformanceOverride value)
     {
@@ -8170,8 +8175,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     && latestStatus is { PerformanceOverride: null } observed
                     && observed.Revision > revisionBeforeClear
                     && observed.ActivePowerSource == sourceBeforeClear
-                    && observed.ConfirmedState is { Performance: { } performance } confirmed
-                    && (performance != PerformancePreset.Custom || confirmed.CustomPerformance is not null))
+                    && observed.ConfirmedState?.Performance is not null)
                 {
                     // The final observation may precede the clear response.
                     // Re-present that actual readback, bypassing the metadata
