@@ -33,7 +33,7 @@ use crate::{
     session_native::service_client::{StatusUpdate, tests::fixture_initial},
 };
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
 
 async fn settle() {
     for _ in 0..64 {
@@ -41,7 +41,7 @@ async fn settle() {
     }
 }
 
-/// The managed v93 fixture status with the verified model, the special-key
+/// The managed v94 fixture status with the verified model, the special-key
 /// capabilities and Gaming mode replaced.
 pub(super) fn snapshot(model: Option<&str>, access: Value, slots: Value) -> Snapshot {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;

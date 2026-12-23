@@ -43,10 +43,12 @@ pub enum ControlCollection {
 
 #[derive(Debug, Eq, PartialEq)]
 pub struct ModelContract {
+    /// The model number. Two laptops can share one, as RZ09-0238 does.
     pub model: &'static str,
-    /// The Razer USB product ID.
+    /// The Razer USB product ID, which no two rows share.
     pub product_id: u16,
     /// The exact Windows registry product name that host admission requires.
+    /// Laptops can share one, and then the USB product tells them apart.
     pub product_name: &'static str,
     pub basis: Basis,
     pub control: ControlCollection,
@@ -59,10 +61,11 @@ pub struct ModelContract {
 }
 
 impl ModelContract {
-    /// The model's default Fn layer, from the shared catalog.
+    /// The model's default Fn layer, from the shared catalog, by USB product: a
+    /// model number can stand for two laptops.
     #[must_use]
     pub fn default_fn_layer(&self) -> Option<&'static catalog::Profile> {
-        catalog::find(Some(self.model))
+        catalog::find_by_usb_product(self.product_id)
     }
 
     /// The model's reviewed Fan Stop contracts, one per firmware identity.
@@ -110,7 +113,7 @@ macro_rules! row {
 }
 
 #[rustfmt::skip]
-pub static ALL: [ModelContract; 25] = [
+pub static ALL: [ModelContract; 40] = [
     row!(RZ09_0581, "RZ09-0581", 0x02E0, "Blade 16 - RZ09-0581", VALIDATED),
     row!(RZ09_0528, "RZ09-0528", 0x02C6, "Blade 16 - RZ09-0528", VALIDATED),
     row!(RZ09_0483, "RZ09-0483", 0x029F, "Blade 16 - RZ09-0483", REVIEWED),
@@ -136,4 +139,19 @@ pub static ALL: [ModelContract; 25] = [
     row!(RZ09_0369, "RZ09-0369", 0x026F, "Blade 15 Base Model (Early 2021) - RZ09-0369", REVIEWED),
     row!(RZ09_0301, "RZ09-0301", 0x0245, "Blade", REVIEWED),
     row!(RZ09_0300, "RZ09-0300", 0x0246, "Blade 15 Mid 2019-Base", REVIEWED),
+    row!(RZ09_03135, "RZ09-03135", 0x024D, "Blade 15 Studio Edition - Late 2019", REVIEWED),
+    row!(RZ09_0329, "RZ09-0329", 0x0256, "Blade Pro 17 (Early 2020) - RZ09-0329", REVIEWED),
+    row!(RZ09_0368, "RZ09-0368", 0x026E, "Blade Pro 17 (Early 2021) - RZ09-0368", REVIEWED),
+    row!(RZ09_0367, "RZ09-0367", 0x026D, "Blade 15 Advanced Model (Early 2021) - RZ09-036", REVIEWED),
+    row!(RZ09_0410, "RZ09-0410", 0x027A, "Blade 15 Base Model (Mid 2021) - RZ09-0410", REVIEWED),
+    row!(RZ09_0485, "RZ09-0485", 0x029E, "Blade 15 - RZ09-0485", REVIEWED),
+    row!(RZ09_0288, "RZ09-0288", 0x023A, "Blade", REVIEWED),
+    row!(RZ09_0270, "RZ09-0270", 0x023B, "Blade", REVIEWED),
+    row!(RZ09_0238_0233, "RZ09-0238", 0x0233, "Blade", REVIEWED),
+    row!(RZ09_0238_0240, "RZ09-0238", 0x0240, "Blade", REVIEWED),
+    row!(RZ09_0281, "RZ09-0281", 0x0239, "Blade Stealth", REVIEWED),
+    row!(RZ09_0310, "RZ09-0310", 0x024A, "Razer Blade Stealth 13 Late 2019", REVIEWED),
+    row!(RZ09_03102, "RZ09-03102", 0x0252, "Blade Stealth 13 (Early 2020) - RZ09-0310", REVIEWED),
+    row!(RZ09_0327, "RZ09-0327", 0x0259, "Blade Stealth 13 (Late 2020) - RZ09-0327", REVIEWED),
+    row!(RZ09_0582, "RZ09-0582", 0x02E1, "Blade 18 - RZ09-0582", REVIEWED),
 ];

@@ -1023,6 +1023,13 @@ public sealed class ProfileSetValidatorTests
         Assert.Contains("not supported by this device", exception.Message);
     }
 
+    [Theory]
+    [InlineData(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost)]
+    [InlineData(CustomPerformanceLevel.Boost, CustomPerformanceLevel.Low)]
+    public void Validate_StorageOnlyPolicyNeverAdmitsBoost(CustomPerformanceLevel cpu, CustomPerformanceLevel gpu) =>
+        Assert.Throws<InvalidDataException>(() =>
+            CreateValidator(customPerformance: null).Validate(WithPluggedInCustomPerformance(cpu, gpu)));
+
     [Fact]
     public void Validate_AcceptsCustomPerformanceCombinationInDevicePolicy()
     {

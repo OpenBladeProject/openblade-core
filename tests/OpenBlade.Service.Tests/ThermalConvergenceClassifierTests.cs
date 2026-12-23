@@ -104,6 +104,27 @@ public sealed class ThermalConvergenceClassifierTests
         Assert.Equal(ThermalConvergenceObservationKind.AwaitingObservation, result.Kind);
     }
 
+    [Theory]
+    [InlineData(true, ThermalConvergenceObservationKind.Candidate, ThermalConvergenceContradiction.Performance)]
+    [InlineData(false, ThermalConvergenceObservationKind.AwaitingObservation, ThermalConvergenceContradiction.None)]
+    public void UnofferedCustomLevelsContradictSavedOnesButUnreadLevelsDoNot(
+        bool levelsRead, object kind, object contradiction)
+    {
+        ThermalConvergenceAssessment result = ThermalConvergenceClassifier.Classify(
+            Desired(PerformancePreset.Custom, FanMode.Automatic) with
+            {
+                CustomPerformance = CustomPerformanceSettings.Default,
+            },
+            Confirmed(PerformancePreset.Custom, FanMode.Automatic) with
+            {
+                UnofferedCustomPerformance = levelsRead
+                    ? new(CustomPerformanceLevel.High, CustomPerformanceLevel.High) : null,
+            });
+
+        Assert.Equal(kind, result.Kind);
+        Assert.Equal(contradiction, result.Contradiction);
+    }
+
     [Fact]
     public void ActiveHyperBoostIsExternalAndNeverACandidate()
     {

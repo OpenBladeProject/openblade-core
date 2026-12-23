@@ -242,7 +242,7 @@ async fn native_discovery_replays_the_managed_traces_of_every_probed_model() {
         .filter_map(|entry| Some((entry.trace?, &entry.lines)))
         .collect::<BTreeMap<_, _>>();
     let every_model = probed().map(|row| row.product_id).collect::<BTreeSet<_>>();
-    assert_eq!(every_model.len(), 23);
+    assert_eq!(every_model.len(), 38);
 
     let mut disagreements = Vec::new();
     for (name, case) in CASES {

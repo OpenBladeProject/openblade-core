@@ -177,6 +177,14 @@ pub(crate) trait Permit: Send + Sync {
     fn restores_only(&self) -> bool {
         false
     }
+    /// Set once the owned HyperBoost exit is in flight: its first setter's
+    /// intent is being journaled, and the boundary that overtakes it waits
+    /// for it, so its caller's cancellation no longer ends it. The flag is
+    /// what ends it instead (`carried`); its deadline and every authorization
+    /// stay. `None`, for every other job, keeps the job's own cancellation.
+    fn in_flight(&self) -> Option<&AtomicBool> {
+        None
+    }
     /// Whether a thermal submission this recipe does not own is still
     /// unresolved, after at most one read-only resolution attempt within
     /// `budget` (managed `PendingWriteConfirmationTracker.Blocks`): every
@@ -701,6 +709,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 )
                 .await?;
         }
+        let limit = carried(permit, limit);
         // Custom settles only with its levels read back (managed
         // `verifyFinalState`); a mismatch or an unreadable level confirms
         // nothing and nothing is replayed.
@@ -723,6 +732,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
         permit.record(Progress::Confirmed).ok()?;
         attempt.completed = true;
         Some(observed)
+    }
+}
+/// `limit` for the rest of a recipe: once the permit is in flight, its own
+/// end replaces the job's cancellation (`Permit::in_flight`).
+fn carried<'a>(permit: &'a dyn Permit, limit: Limit<'a>) -> Limit<'a> {
+    Limit {
+        cancelled: permit.in_flight().unwrap_or(limit.cancelled),
+        ..limit
     }
 }
 /// What every setter of one performance recipe shares.
@@ -759,7 +776,8 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         paced: bool,
         acknowledge: impl FnOnce(&[u8]) -> Option<()>,
     ) -> Option<()> {
-        let (admission, limit, permit) = (context.admission, context.limit, context.permit);
+        let (admission, permit) = (context.admission, context.permit);
+        let limit = carried(permit, context.limit);
         // This setter is admitted by its own reading, not by the source an
         // earlier reading carried (`PowerFence::release`).
         context.fence.release();
@@ -798,6 +816,7 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         }
         self.checkpoint(authorize, admission, limit).ok()?;
         permit.record(intent).ok()?;
+        let limit = carried(permit, limit);
         self.checkpoint(authorize, admission, limit).ok()?;
         let mut frame = [0; FRAME_LENGTH];
         frame[1..].copy_from_slice(&command.encode());

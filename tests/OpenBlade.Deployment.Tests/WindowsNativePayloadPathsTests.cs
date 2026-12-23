@@ -81,6 +81,14 @@ public sealed class WindowsNativePayloadPathsTests
         Assert.Equal(service, package.ServiceImage.AsSpan().ToArray());
         Assert.Equal(agent, package.AgentImage.AsSpan().ToArray());
         Assert.Equal(inventory, package.Inventory);
+
+        // Setup leaves this folder out, which the offline candidate receipt has to know.
+        string proofPath = Path.Combine(files.Root, OpenBladeReleaseManifestCodec.InstallerFileName);
+        File.WriteAllBytes(proofPath, bundle);
+        var proof = await WindowsNativePackageRoleProof.ReadFixtureAsync(proofPath, signed.ManifestBytes,
+            signed.SignatureBytes, signed.Policy,
+            new(release.Manifest.InstallerSha256, build), WindowsNativeBurnProfile.AuthoredOpenBlade);
+        Assert.True(proof.KeepsRolesInNativeFolder);
     }
 
     [Fact]

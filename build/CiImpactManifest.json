@@ -55,6 +55,11 @@
       "reason": "Deployment tests check that the managed package reader admits every native role in the release list."
     },
     {
+      "patterns": ["build/Test-NativeSetupLifecycle.ps1"],
+      "testProjects": ["tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj"],
+      "reason": "The script runs the Setup tests that compile only with the native package fixtures."
+    },
+    {
       "patterns": ["rust/crates/openblade-status-cli/fixtures/request.json", "rust/crates/openblade-status-cli/fixtures/response.json"],
       "testProjects": ["tests/OpenBlade.Contracts.Tests/OpenBlade.Contracts.Tests.csproj"],
       "reason": "Contracts tests compare the independent Rust CLI request and response fixtures with the real read-only IPC contract."
@@ -78,6 +83,16 @@
       "patterns": ["build/tools/OpenBlade.LocalDevDeployment.Tool/*"],
       "testProjects": ["tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj"],
       "reason": "The developer-only staging tool must preserve TPM and fixed-inbox contracts."
+    },
+    {
+      "patterns": ["build/tools/OpenBlade.NativeInventory.Tool/*"],
+      "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj"],
+      "reason": "Deployment.Tests compiles the native inventory tool and reads its bundles with the production extractor."
+    },
+    {
+      "patterns": ["build/development-deployment/*.cs"],
+      "testProjects": ["tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj", "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj", "tests/OpenBlade.LocalDevDeployment.Tool.Tests/OpenBlade.LocalDevDeployment.Tool.Tests.csproj"],
+      "reason": "OpenBlade.Deployment compiles the native package reader from this folder."
     },
     {
       "patterns": ["src/OpenBlade.Deployment/*"],
@@ -199,8 +214,12 @@
       "patterns": ["build/NativeRoles.ps1", "build/Build-NativeRoles.ps1", "build/NativeRoleFeatures.json", "build/NativePayload.ps1", "rust/*"]
     },
     {
+      "test": "tests/Build.Tests/NativePackage.Tests.ps1",
+      "patterns": ["build/NativePackage.ps1", "build/Publish-NativePackage.ps1", "build/Publish.ps1", "build/NativeRoles.ps1", "build/NativePayload.ps1", "build/PublishPayloadValidation.ps1", "build/PawnIoPrerequisite.ps1", "build/BuildIdentity.ps1"]
+    },
+    {
       "test": "tests/Build.Tests/AffectedCiRunner.Tests.ps1",
-      "patterns": ["build/Run-AffectedCi.ps1"]
+      "patterns": ["build/Run-AffectedCi.ps1", "build/Test-NativeSetupLifecycle.ps1"]
     },
     {
       "test": "tests/Build.Tests/BuildIdentity.Tests.ps1",
@@ -217,10 +236,6 @@
     {
       "test": "tests/Build.Tests/So6120CompletedAttemptArchive.Tests.ps1",
       "patterns": ["build/So6120CompletedAttemptArchive.ps1", "build/Archive-So6120CompletedDeveloperAttempt.ps1"]
-    },
-    {
-      "test": "tests/Build.Tests/LowFanValidationInstalledState.Tests.ps1",
-      "patterns": ["build/LowFanValidationInstalledState.ps1", "build/Invoke-BatterySaverLowFanValidation.ps1", "build/Invoke-SilentLowFanValidation.ps1", "src/OpenBlade.Contracts/Overrides.cs", "src/OpenBlade.Contracts/ServiceMessages.cs", "src/OpenBlade.Contracts/Profiles.cs", "src/OpenBlade.Contracts/DeviceState.cs", "src/OpenBlade.Service/ServiceControlRuntime.cs", "src/OpenBlade.Tray.Core/ServiceClient.cs"]
     },
     {
       "test": "tests/Build.Tests/PadlessHyperBoostLifecycleValidationBuild.Tests.ps1",
@@ -252,7 +267,7 @@
     },
     {
       "test": "tests/Build.Tests/CiBuildScope.Tests.ps1",
-      "patterns": ["build/CiBuildScope.ps1", "build/CiImpactManifest.json", ".github/workflows/ci.yml", ".github/workflows/build.yml", "tests/Build.Tests/LocalizationTranslatorWorkflow.Tests.ps1", "build/Test-NativeWindowsFixtures.ps1", "build/NativeWindowsFixtures.ps1", "build/native_windows_fixtures.py", "build/NativeWindowsFixtureManifest.json", "tests/Build.Tests/NativeWindowsFixtures.Tests.ps1", "build/test_native_windows_fixtures.py", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/mutation.rs", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/temporary_charge_release.rs", "tools/openblade-windows-host/src/windows/scm/installed/battery_mutation.rs", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge-fixtures.json", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge/*"]
+      "patterns": ["build/CiBuildScope.ps1", "build/CiImpactManifest.json", "build/Test-NativeSetupLifecycle.ps1", ".github/workflows/ci.yml", ".github/workflows/build.yml", "tests/Build.Tests/LocalizationTranslatorWorkflow.Tests.ps1", "build/Test-NativeWindowsFixtures.ps1", "build/NativeWindowsFixtures.ps1", "build/native_windows_fixtures.py", "build/NativeWindowsFixtureManifest.json", "tests/Build.Tests/NativeWindowsFixtures.Tests.ps1", "build/test_native_windows_fixtures.py", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/mutation.rs", "tools/openblade-windows-host/src/windows/scm/installed/readiness_tests/temporary_charge_release.rs", "tools/openblade-windows-host/src/windows/scm/installed/battery_mutation.rs", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge-fixtures.json", "tools/openblade-windows-host/tests/fixtures/native-thermal-edge/*"]
     },
     {
       "test": "tests/Build.Tests/CiLaneResults.Tests.ps1",

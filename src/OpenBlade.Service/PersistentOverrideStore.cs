@@ -49,9 +49,10 @@ public sealed class PersistentOverrideStore
 {
     private static readonly ConcurrentDictionary<string, Lazy<SemaphoreSlim>> PathGates =
         new(StringComparer.OrdinalIgnoreCase);
-    // CPU Boost and the Custom maximum-fan flag require a new schema so older
+    // CPU Boost, GPU Boost and the Custom maximum-fan flag require a new schema so older
     // builds preserve this document rather than accepting an incomplete intent.
-    private const int CurrentSchemaVersion = 10;
+    private const int CurrentSchemaVersion = 11;
+    private const int SchemaTenVersion = 10;
     private const int SchemaNineVersion = 9;
     private const int SchemaEightVersion = 8;
     private const int SchemaSevenVersion = 7;
@@ -377,6 +378,7 @@ public sealed class PersistentOverrideStore
 
         PersistentOverrideState overrides;
         if (schemaVersion is CurrentSchemaVersion
+            or SchemaTenVersion
             or SchemaNineVersion
             or SchemaEightVersion
             or SchemaSevenVersion
@@ -428,7 +430,11 @@ public sealed class PersistentOverrideStore
         {
             throw new InvalidDataException("Independent lighting controls require override schema 8.");
         }
-        if (schemaVersion < 10 && LightingSettingsValidation.ContainsZoneControlIntent(parsed.RootElement))
+        if (schemaVersion < CurrentSchemaVersion && CustomPerformanceSettings.ContainsGpuBoost(parsed.RootElement))
+        {
+            throw new InvalidDataException("Custom GPU Boost requires override schema 11.");
+        }
+        if (schemaVersion < SchemaTenVersion && LightingSettingsValidation.ContainsZoneControlIntent(parsed.RootElement))
         {
             throw new InvalidDataException("Lighting zone controls require override schema 10.");
         }

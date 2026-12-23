@@ -70,6 +70,40 @@ public sealed class ProfileStoreTests : IDisposable
     }
 
     [Fact]
+    public async Task CustomGpuBoostRoundTripsAndArrivesWithItsOwnSchema()
+    {
+        var store = new ProfileStore(Path.Combine(storeDirectory, "profiles.json"));
+        var boost = new CustomPerformanceSettings(CustomPerformanceLevel.High, CustomPerformanceLevel.Boost);
+        ProfileSet defaults = ProfileDefaults.CreateSafeDefaults();
+        var game = new ApplicationProfileDefinition(Guid.NewGuid(), "Game", @"C:\Games\game.exe",
+            ApplicationActivationMode.Foreground,
+            new ApplicationProfileOverrideSet { PluggedIn = new() { CustomPerformance = boost } });
+        ProfileSet power = defaults with
+        {
+            PluggedIn = defaults.PluggedIn with { Performance = PerformancePreset.Custom, CustomPerformance = boost },
+        };
+        ProfileSet application = defaults with { ApplicationProfiles = [game] };
+        await store.SaveAsync(power with { ApplicationProfiles = [game] }, default);
+        ProfileSet loaded = (await store.LoadAsync(default)).Profiles;
+        Assert.Equal(boost, loaded.PluggedIn.CustomPerformance);
+        Assert.Equal(boost, Assert.Single(loaded.ApplicationProfiles).Overrides.PluggedIn!.CustomPerformance);
+
+        // Schema 28 builds refuse GPU Boost, so an entry there was not written by OpenBlade.
+        foreach (ProfileSet profiles in new[] { power, application })
+        {
+            Assert.Throws<InvalidDataException>(() => store.ReadDocument(JsonSerializer.SerializeToUtf8Bytes(
+                new ProfileDocument(28, profiles), ProfileStore.SerializerOptions), out _));
+        }
+
+        // CPU Boost keeps loading from the schemas that already had it.
+        var cpuBoost = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High);
+        Assert.Equal(cpuBoost, store.ReadDocument(JsonSerializer.SerializeToUtf8Bytes(
+            new ProfileDocument(28, defaults with { PluggedIn = power.PluggedIn with { CustomPerformance = cpuBoost } }),
+            ProfileStore.SerializerOptions), out bool migrated).PluggedIn.CustomPerformance);
+        Assert.True(migrated);
+    }
+
+    [Fact]
     public async Task CoolingPadSettingsRoundTripAndArriveWithTheirOwnSchema()
     {
         var store = new ProfileStore(Path.Combine(storeDirectory, "profiles.json"));

@@ -246,17 +246,40 @@ target, for its descriptor only:
 | --- | --- | --- | --- | --- |
 | Absent | explicitly not found | no native history | creates the store | managed Agent |
 | Foreign | readable owner other than SYSTEM, Administrators or TrustedInstaller | no native history | refuses and names the entry | managed Agent, unless the Service runs from it |
-| Present | everything else, including an unreadable descriptor | every store check applies | every store check applies | every store check applies |
+| Unreadable | exists, but its owner cannot be read | every store check applies, so they refuse | every store check applies, so it refuses | managed Agent, unless the Service runs from it |
+| Present | everything else | every store check applies | every store check applies | every store check applies |
 
 Setup creates the store owned by Administrators in one call, and a standard user
 cannot assign a trusted owner, so a foreign entry holds no history. It is never
 adopted, repaired or removed. A trusted-owned store with a wrong DACL is Present
 and keeps its fence, because its hardware-write history is real.
 
-The owner of an entry can still make it Present by denying SYSTEM the right to
-read its descriptor, which fences the managed Service until an administrator
-removes the entry. The same holds for a trusted-owned folder that its DACL lets
-a user rename into place. An administrator who takes ownership of the real store
+The Tray can accept an unreadable entry because Setup lets Users read the store
+it creates, and only administrators can point the Service into it. An entry that
+its owner hides from other users therefore does not stop the managed Agent. A
+Setup without native support does not open the store and uses the Tray's rule: it
+refuses only when the installed Service runs from it (see
+[an ordinary Setup over a native version](windows-native-package-epochs.md#an-ordinary-setup-over-a-native-version)).
+
+The owner of an entry can deny everyone, SYSTEM included, the right to read its
+descriptor. For that case only, the managed Service's admission reads the owner
+again (`NativeStoreDeniedOwner`): as LocalSystem, after an access-denied result,
+on a duplicate of its token that has `SeBackupPrivilege` enabled. A trusted
+owner makes the entry Present and an untrusted one Foreign. One thread
+impersonates that token for the one open and is reverted in every path; the
+process token never changes. The open asks for `READ_CONTROL` and attributes,
+so it cannot read store content. If the privilege is not held or the read
+fails, the entry stays Unreadable. Setup and enrollment maintenance do not use
+it, so they refuse such an entry until an administrator removes it. No test runs as LocalSystem, so the
+read with the real privilege is unproven.
+
+An entry that was deleted while its creator keeps it open is also Unreadable, to
+the privileged read too, until that handle closes; then it is Absent. Until then
+the managed Service, enrollment maintenance and Setup refuse, and the Tray uses
+the managed Agent unless the Service runs from the store.
+
+A trusted-owned folder that its DACL lets a user rename into place is still
+Present and fences the managed Service. An administrator who takes ownership of the real store
 with a user account makes it Foreign, which drops its fence.
 
 ### Admission opens and who can hold them
@@ -480,14 +503,14 @@ stopped:
   preparation's origin intent can bind a managed transfer request, so passing
   it needs the managed recovery path, not Begin.
 - At or after its frontier write: unchanged, every later Begin requires
-  explicit recovery.
+  explicit recovery. Setup's next run does that when nothing was started.
 
 A kept folder still counts for the managed custody (`ManagedMailboxNativeCustody`),
 which fences on any unretired preparation, as it already did for a folder an
-upgrade left behind. The same fence stops the managed Service after any
-managed-to-native install that fails before native startup, even when Setup
-restores that Service, because the epoch stays Provisional or Unresolved.
-Whether Setup should retire such an epoch is an open decision.
+upgrade left behind. A managed-to-native install that fails before native
+startup closes its own epoch before Setup restores the managed Service, so that
+Service is admitted. A crash instead of a failure keeps the fence. See
+[Failure before native startup](windows-native-package-epochs.md#failure-before-native-startup).
 
 A file kept in the staging directory has the staging directory's private
 DACL, or its record's if it was held after the DACL write. It is never read

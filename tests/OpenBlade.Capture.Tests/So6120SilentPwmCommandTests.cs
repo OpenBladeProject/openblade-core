@@ -108,7 +108,7 @@ public sealed class So6120SilentPwmCommandTests
         try
         {
             Assert.False(await So6120SilentPwmCommand.ConfirmAsync(reader, new StringWriter(), "YES",
-                CancellationToken.None, TimeSpan.FromMilliseconds(100)).WaitAsync(TimeSpan.FromSeconds(5)));
+                CancellationToken.None, TimeSpan.FromMilliseconds(100)).WaitAsync(BlockingCall.Limit));
         }
         finally { release.Set(); }
     }

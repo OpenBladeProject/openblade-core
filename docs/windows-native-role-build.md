@@ -1,8 +1,9 @@
 # Building the native role images
 
 `build/Build-NativeRoles.ps1` builds the release images of the native Service
-and Session Agent. It signs, publishes, installs and starts nothing, and no
-installer uses its output yet. The
+and Session Agent. It signs, publishes, installs and starts nothing.
+`Publish-NativePackage.ps1` puts its output in an installer; see
+[building a native package](windows-native-package-build.md). The
 [native package format](windows-native-package-epochs.md) describes the build
 identity inside each image and the readers that check it.
 

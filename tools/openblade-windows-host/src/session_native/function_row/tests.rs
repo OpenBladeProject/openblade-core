@@ -44,9 +44,9 @@ mod refresh;
 mod status;
 mod vectors;
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
 
-/// The managed v93 fixture status with the given members replaced (`None`
+/// The managed v94 fixture status with the given members replaced (`None`
 /// removes one).
 pub(super) fn status(members: &[(&str, Option<Value>)]) -> Value {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
@@ -1169,14 +1169,24 @@ fn the_recorded_layer_catalog_reaches_the_hook_through_the_status() {
         );
     }
     let profiles = root["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 25);
+    assert_eq!(profiles.len(), 40);
+    let model = |row: &Value| row["expect"]["model"].clone();
+    let mut shared = 0;
     for row in profiles {
-        let layer = published(&row["model"]);
+        let layer = published(&model(row));
         let owned = row["expect"]["driverModeOwnsFunctionRow"]
             .as_bool()
             .unwrap();
-        assert_eq!(layer.admitted, !owned, "{row}");
+        // A number two USB products share names neither, so it gets no layer.
+        let unique = profiles
+            .iter()
+            .filter(|other| model(other) == model(row))
+            .count()
+            == 1;
+        shared += usize::from(!unique);
+        assert_eq!(layer.admitted, unique && !owned, "{row}");
     }
+    assert_eq!(shared, 2);
 }
 
 #[test]

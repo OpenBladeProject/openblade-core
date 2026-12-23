@@ -1,0 +1,185 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-22",
+  "model": {
+    "modelNumber": "RZ09-0582",
+    "productName": "Blade 18 - RZ09-0582",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "02E1"
+    },
+    "vendorProductId": 737
+  },
+  "sourceHandling": "Static vendor sources, manifests and public reports were read as inert data. No vendor code, driver or installer was executed, and no laptop was read or written. Only hashes and short excerpts are recorded.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C",
+      "finding": "Product 737 lists twelve quick effects, including Breathing, Spectrum, Static and Wave, and three logo effects.",
+      "excerpts": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "QUICK_EFFECTS",
+          "utf16Start": 33555,
+          "utf16EndExclusive": 33594,
+          "utf8Start": 34465,
+          "utf8EndExclusive": 34504,
+          "text": "A=[{name:o.Rb7,id:i.AoV.Ambient_Effect}"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "LOGO_EFFECTS",
+          "utf16Start": 39372,
+          "utf16EndExclusive": 39468,
+          "utf8Start": 40282,
+          "utf8EndExclusive": 40378,
+          "text": "g=[{name:o.DU0,id:i.AoV.Static_Effect},{name:o.xkP,id:i.AoV.Breathing_Effect},{name:o.KFn,id:0}]"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "claim": "Wave direction and interface",
+          "utf16Start": 25509,
+          "utf16EndExclusive": 25570,
+          "utf8Start": 25509,
+          "utf8EndExclusive": 25570,
+          "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "sha256": "C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99",
+      "finding": "Effect numbers and the 03/0A sender.",
+      "excerpts": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+          "claim": "Effect command 03/0A",
+          "utf16Start": 44025,
+          "utf16EndExclusive": 44052,
+          "utf8Start": 44025,
+          "utf8EndExclusive": 44052,
+          "text": "x=new Uint8Array([80,3,10])"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+          "claim": "Effect numbers",
+          "utf16Start": 49979,
+          "utf16EndExclusive": 50065,
+          "utf8Start": 49979,
+          "utf8EndExclusive": 50065,
+          "text": "const r={Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrix.65b985f3be480a3502d4.js",
+      "sha256": "D8575B29AD2E443791C5610618D59B15684A0E4DAD0EB409CC886871E0C69C4C",
+      "finding": "Argument layout and length for each effect.",
+      "excerpts": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrix.65b985f3be480a3502d4.js",
+          "claim": "Breathing arguments",
+          "utf16Start": 2639,
+          "utf16EndExclusive": 2686,
+          "utf8Start": 2639,
+          "utf8EndExclusive": 2686,
+          "text": "case o.UE.Breathing:switch(h[1]=r,r){case 1:u=5"
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrix.65b985f3be480a3502d4.js",
+          "claim": "Static arguments",
+          "utf16Start": 2883,
+          "utf16EndExclusive": 2948,
+          "utf8Start": 2883,
+          "utf8EndExclusive": 2948,
+          "text": "case o.UE.Static:u=4,s.length>=3&&(h[1]=s[0],h[2]=s[1],h[3]=s[2])"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBlade2.b4c051296e29f34f1193.js",
+      "sha256": "C4E4D528CF40F898F6C58526A2C1424283AC3391945C321AD02A620D09E6EDE6",
+      "finding": "Selected device class. It has brightness setters and no effect getter.",
+      "excerpts": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25LedMatrixBlade2.b4c051296e29f34f1193.js",
+          "claim": "Class name",
+          "utf16Start": 4390,
+          "utf16EndExclusive": 4427,
+          "utf8Start": 4390,
+          "utf8EndExclusive": 4427,
+          "text": "this.name=\"rzDevice25LedMatrixBlade2\""
+        }
+      ]
+    }
+  ],
+  "payloads": {
+    "command": "03/0A",
+    "Off": "[0]",
+    "Wave": "[1,direction]",
+    "BreathingRandom": "[3,3]",
+    "BreathingSingle": "[3,1,R,G,B]",
+    "BreathingDual": "[3,2,R1,G1,B1,R2,G2,B2]",
+    "Spectrum": "[4]",
+    "Static": "[6,R,G,B]"
+  },
+  "upstreamSources": [
+    {
+      "project": "OpenRazer",
+      "commit": "4a4f5db0e6b8e678b8fe4b7317752202327d05f9",
+      "pullRequest": "https://github.com/openrazer/openrazer/pull/2860",
+      "files": [
+        {
+          "path": "driver/razerkbd_driver.c",
+          "sha256": "13BDE0764C64F9007D9A740E6D3ACF0A32489B0395B05EB4DA53B2C3C442FD1B",
+          "finding": "02E1 takes the standard-matrix branch for none, wave, spectrum, reactive, static, starlight, breathing and custom frames."
+        },
+        {
+          "path": "driver/razerchromacommon.c",
+          "sha256": "3AEAF974D3ECD5B6B3FD405DC22A4383DC1951E1F3C64824F1BDCF4CAF852829",
+          "finding": "The standard-matrix builders use the same argument layouts. Breathing always declares 8 bytes, while Synapse declares 2, 5 or 8. OpenRazer sets brightness through 0E/04, not 03/03."
+        },
+        {
+          "path": "daemon/openrazer_daemon/hardware/keyboards.py",
+          "sha256": "408C480A17286DBE2EAEEBE271554896FAA5B67CE9F5F26B4B8235B1DE6F7869",
+          "finding": "RazerBlade182026 uses a 6 x 19 matrix."
+        }
+      ],
+      "ownerReport": "The author reports Spectrum, Wave, custom frames across the matrix, brightness and the logo light working on the laptop. Static and Breathing are not listed as tested."
+    }
+  ],
+  "admitted": {
+    "effects": [
+      "Off",
+      "Static",
+      "Breathing",
+      "Spectrum",
+      "Wave"
+    ],
+    "breathingColorModes": [
+      "Random",
+      "Single",
+      "Dual"
+    ],
+    "waveDirections": [
+      "Leftward (1)",
+      "Rightward (2)"
+    ],
+    "state": "The effect is OpenBlade intent and is never reported as a confirmed readback. Brightness and logo keep their own readback.",
+    "uncertainSubmission": "Stops further writes and reports the write as indeterminate. It is never replayed."
+  },
+  "notAdmitted": [
+    {
+      "feature": "Host-drawn effects, per-key lighting and custom frames",
+      "reason": "No keyboard MCU image or effect getter is reviewed, so the previous effect cannot be read and restored."
+    },
+    {
+      "feature": "Reactive, Ripple and Starlight",
+      "reason": "Not part of the shared built-in effect set."
+    }
+  ],
+  "gaps": [
+    "The lighting-engine manifest for product 737 was not reviewed."
+  ]
+}

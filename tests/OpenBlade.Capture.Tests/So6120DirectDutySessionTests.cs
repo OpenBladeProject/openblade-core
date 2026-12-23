@@ -336,14 +336,14 @@ public sealed class So6120DirectDutySessionTests
         {
             if (f.Source.Calls != 1) { return; }
             paused.Set();
-            Assert.True(release.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(release.Wait(BlockingCall.Limit));
         };
-        var entry = Task.Run(() => session.Enter());
-        Assert.True(paused.Wait(TimeSpan.FromSeconds(10)));
-        var dispose = Task.Run(() => { disposeAttempted.Set(); session.Dispose(); });
+        var entry = BlockingCall.Start(() => session.Enter());
+        Assert.True(paused.Wait(BlockingCall.Limit));
+        var dispose = BlockingCall.Start(() => { disposeAttempted.Set(); session.Dispose(); });
         try
         {
-            Assert.True(disposeAttempted.Wait(TimeSpan.FromSeconds(10)));
+            Assert.True(disposeAttempted.Wait(BlockingCall.Limit));
             Assert.False(f.Port.Disposed);
             Assert.Empty(f.Port.Publications);
         }

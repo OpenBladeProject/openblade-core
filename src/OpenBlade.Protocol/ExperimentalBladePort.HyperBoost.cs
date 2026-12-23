@@ -92,6 +92,12 @@ internal sealed partial class ExperimentalBladePort
                 throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
                     "The confirmed HyperBoost transition baseline changed.");
             }
+            // Exit restores the base, so its Custom levels must be known.
+            if (enabled && baseline.Performance == PerformancePreset.Custom && baseline.CustomPerformance is null)
+            {
+                throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
+                    "Choose the Custom CPU and GPU levels before turning on HyperBoost.");
+            }
             string requested = enabled ? "HyperBoost" : batteryHandoff ? $"{baseMode}/BatteryHandoff=Balanced" : baseMode.ToString();
             policy.Record(operation, "Baseline", "Confirmed", requested: requested,
                 confirmed: $"{baseline.Performance}/{baseline.Fans};HyperBoost={baseline.HyperBoostActive}");

@@ -194,7 +194,8 @@ The Blade 16 (2023), both Blade 14 profiles, and Blade 18 (2023) admit every
 whole charge limit from 50% through 100%. Limits from 50% through 99% enable
 protection; 100% writes the firmware's protection-off value. The Blade 15 is
 excluded because upstream reports that its firmware echoes the battery command
-without applying it. Blade 18 (2023), Blade 14 (2025, `02C5`) and Blade 18
+without applying it. Blade 18 (2023), Blade 14 (2024, `02B6`), Blade 16 (2024,
+`02B7`), Blade 18 (2024, `02B8`), Blade 14 (2025, `02C5`) and Blade 18
 (2025, `02C7`) also admit experimental temporary full charge after valid flag
 readback; the other source-reviewed models do not.
 
@@ -225,10 +226,18 @@ submitted operation pauses writes; recovery rereads both fields. See the
 Products 709 (`02C5`) and 711 (`02C7`) each pin the same helpers, decoder and
 read-modify-write middleware in their own sources; see the
 [0530 and 0529 review](../evidence/source-reviewed-blades/2026-11-19-temporary-full-charge-rz09-0529-0530.json).
-Both write 07/0F through each backend's existing status-only SET
-acknowledgment contract. Both products can set local dimming (bit 08); a set bit
-blocks the write like any other Power Mode Control option.
-On these three models a failed or undecodable 07/8F leaves only the override
+Products 694 (`02B6`), 695 (`02B7`) and 696 (`02B8`) pin them the same way; see the
+[0508, 0510 and 0509 review](../evidence/source-reviewed-blades/2026-12-22-temporary-full-charge-rz09-0508-0509-0510.json).
+Physical validation of all three is pending.
+All five write 07/0F through each backend's existing status-only SET
+acknowledgment contract. Every product except 694 can set local dimming (bit 08); a
+set bit blocks the write like any other Power Mode Control option. On `02B6`, `02B7`
+and `02B8`, Maximum Fans (bit 02) and temporary full charge also refuse to replace
+each other. If Synapse has set both, turn one off in Synapse.
+Synapse itself clears bit 04 when the battery reports full. OpenBlade cancels the
+override on request or when it confirms battery power, and sends nothing at 100%.
+Whether firmware clears the bit by itself is not established.
+On these six models a failed or undecodable 07/8F leaves only the override
 unknown: limiter writes keep their limiter-only path, except while the last
 decoded 07/8F or confirmed 07/0F reported the override on. Protection off with
 bit 04 set is read as an unknown override rather than a failed battery read.

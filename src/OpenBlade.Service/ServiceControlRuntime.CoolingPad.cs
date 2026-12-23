@@ -243,7 +243,12 @@ public sealed partial class ServiceControlRuntime
 
     private void PublishCoolingPadStatus()
     {
-        if (GetStatus().CoolingPad == coolingPadControl.Status) { return; }
+        // Compare under the publication lock. An older pad status can be on its way there, and
+        // a newer one that matches what was published before it must still replace it.
+        lock (statusPublishGate)
+        {
+            if (GetStatus().CoolingPad == coolingPadControl.Status) { return; }
+        }
         // Resolve both snapshots inside the same publication lock. A pad-only update must
         // never roll back an unrelated concurrent profile, message, or confirmed-state update.
         PublishStatusUpdate(current =>

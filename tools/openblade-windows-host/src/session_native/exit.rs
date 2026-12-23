@@ -3,8 +3,8 @@
 //! roles drain changes that: a drain error is reported but the exit stays
 //! ordinary. A launch that is not admitted (origin, token, working directory), an
 //! origin retired under the Agent and a drain after a deliberate stop are
-//! ordinary failure exits. A pipe or stop endpoint that another Agent already
-//! owns is a quiet exit 0, as in managed. A role fault after the Agent served
+//! ordinary failure exits. A sign-in lease that another Agent already holds is a
+//! quiet exit 0, as in managed. A role fault after the Agent served
 //! finishes draining, releases Origin and custody in the normal order, reports
 //! its diagnostic and only then fails fast, so Windows Error Reporting sees a
 //! crash and, as expected pending attended validation, restarts it. A panic is
@@ -17,23 +17,25 @@ use std::{
     process::ExitCode,
 };
 
-/// What another Agent owns, with the OS error that said so.
+use openblade_platform_windows::agent_diagnostics::SessionPipe;
+
+/// The part of the sign-in lease that is held, with the OS error that said so.
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub(crate) enum Owned {
-    Pipe(Option<i32>),
-    StopEndpoint(Option<i32>),
+    Pipe(SessionPipe, i32),
+    StopEndpoint(i32),
 }
 
 /// Why `entry_installed` did not end in a deliberate stop.
 #[derive(Debug)]
 pub(crate) enum Failure {
-    /// The launch was not admitted, the singleton was lost or the origin was
+    /// The launch was not admitted, the sign-in lease failed or the origin was
     /// retired. Nothing was served that Windows should restart.
     Denied(io::Error),
     /// A selected role, the status watch or a supplier failed after admission.
     Fault(io::Error),
-    /// Another Agent already owns the stop event or a pipe. Managed returns 0
-    /// and writes one trace line, kept here as a non-terminal note.
+    /// Another Agent already holds the sign-in lease. Managed returns 0 and
+    /// writes one trace line, kept here as a non-terminal note.
     Quiet(Owned),
 }
 
@@ -44,7 +46,8 @@ pub(crate) enum Outcome {
 }
 
 /// Run the entry. Everything it owns, Origin included, is released before this
-/// returns, and a panic is caught after the unwind has released it.
+/// returns, and a panic is caught after the unwind has released it. Only the
+/// sign-in lease stays, until the process ends.
 pub(crate) fn guarded(entry: impl FnOnce() -> Result<(), Failure>) -> Outcome {
     match catch_unwind(AssertUnwindSafe(entry)) {
         Ok(Ok(())) => Outcome::Stopped,
@@ -83,37 +86,20 @@ pub(crate) fn conclude(
     }
 }
 
-/// The Agent's stop event is first-instance: another Agent already owns it.
-/// `existing` is the OS error that said the event already existed.
-pub(crate) fn singleton(existing: Option<i32>) -> Result<(), Failure> {
-    match existing {
-        Some(code) => Err(Failure::Quiet(Owned::StopEndpoint(Some(code)))),
-        None => Ok(()),
-    }
-}
-
 type Check = fn(&io::Error) -> bool;
-type Conflict = fn(&io::Error) -> Option<i32>;
 
 /// Classify the result of the running roles. After a deliberate stop any
 /// failure is a drain error: it is reported, but the exit stays ordinary and is
-/// never raised as a crash. Otherwise another Agent owning a pipe is quiet, an
-/// origin retired under the Agent (an update, for one) is an ordinary exit, and
-/// anything else after admission is a fault.
+/// never raised as a crash. Otherwise an origin retired under the Agent (an
+/// update, for one) is an ordinary exit, and anything else after admission is a
+/// fault.
 pub(crate) fn classify_run(result: io::Result<()>, deliberate: bool) -> Result<(), Failure> {
     #[cfg(openblade_agent_endpoint)]
-    let (is_origin, is_conflict): (Check, Conflict) = (
-        super::diagnostics::is_origin,
-        super::diagnostics::claim_conflict,
-    );
+    let is_origin: Check = super::diagnostics::is_origin;
     #[cfg(not(openblade_agent_endpoint))]
-    let (is_origin, is_conflict): (Check, Conflict) = (|_| false, |_| None);
+    let is_origin: Check = |_| false;
     result.map_err(|error| {
-        if deliberate {
-            Failure::Denied(error)
-        } else if let Some(code) = is_conflict(&error) {
-            Failure::Quiet(Owned::Pipe(Some(code)))
-        } else if is_origin(&error) {
+        if deliberate || is_origin(&error) {
             Failure::Denied(error)
         } else {
             Failure::Fault(error)
@@ -218,17 +204,15 @@ mod tests {
     }
 
     #[test]
-    fn another_agent_owning_the_stop_event_is_a_quiet_exit_and_the_first_is_not() {
-        assert!(singleton(None).is_ok());
-        let failure = singleton(Some(183)).unwrap_err();
-        assert!(matches!(
-            failure,
-            Failure::Quiet(Owned::StopEndpoint(Some(183)))
-        ));
-        // One non-terminal note, no failure report and no crash.
-        let (code, log) = run(Outcome::Failed(failure));
-        assert_eq!(code, ExitCode::SUCCESS);
-        assert_eq!(log, ["note"]);
+    fn a_held_lease_is_one_note_and_a_quiet_exit() {
+        for owned in [
+            Owned::Pipe(SessionPipe::Display, 5),
+            Owned::StopEndpoint(183),
+        ] {
+            let (code, log) = run(Outcome::Failed(Failure::Quiet(owned)));
+            assert_eq!(code, ExitCode::SUCCESS);
+            assert_eq!(log, ["note"]);
+        }
     }
 
     #[test]
@@ -289,20 +273,15 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_pipe_claim_conflict_flowing_out_of_the_roles_is_quiet() {
-            for code in [5, 231] {
-                let result = failing(diagnostics::claim(io::Error::from_raw_os_error(code))).await;
+        async fn a_listener_failure_flowing_out_of_the_roles_is_a_fault() {
+            // The lease holds every name, so no role meets another Agent's.
+            for code in [2, 5, 231] {
+                let error = diagnostics::listener(io::Error::from_raw_os_error(code));
                 assert!(matches!(
-                    classify_run(result, false),
-                    Err(Failure::Quiet(Owned::Pipe(Some(c)))) if c == code
+                    classify_run(failing(error).await, false),
+                    Err(Failure::Fault(_))
                 ));
             }
-            // Another claim failure is a listener fault, not a conflict.
-            let result = failing(diagnostics::claim(io::Error::from_raw_os_error(2))).await;
-            assert!(matches!(
-                classify_run(result, false),
-                Err(Failure::Fault(_))
-            ));
         }
 
         #[tokio::test]

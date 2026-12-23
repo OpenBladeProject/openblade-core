@@ -173,8 +173,8 @@ public sealed class CpuPmOwnedDriverLifecycleTests
     {
         var f = new Fixture(); using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
         f.Driver.OnStart = () => { entered.Set(); release.Wait(); };
-        Task<bool> pending = Task.Run(() => f.Lifecycle.PrepareAndStart(CancellationToken.None));
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        Task<bool> pending = BlockingCall.Start(() => f.Lifecycle.PrepareAndStart(CancellationToken.None));
+        Assert.True(entered.Wait(BlockingCall.Limit));
         try
         {
             f.Lifecycle.MarkUncertain();
@@ -183,7 +183,7 @@ public sealed class CpuPmOwnedDriverLifecycleTests
             Assert.Equal(0, f.Driver.Stops); Assert.Equal(0, f.Driver.Deletes); Assert.Equal(0, f.Driver.Closes); Assert.Equal(0, f.Safety.Releases);
         }
         finally { release.Set(); }
-        Assert.False(await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.False(await pending.WaitAsync(BlockingCall.Limit));
         Assert.False(f.Platform.MutexHeld); Assert.False(f.Lifecycle.MutationInFlight); Assert.Equal(1, f.Driver.Starts);
         Assert.Equal(CpuPmDriverCleanup.Refused, f.Lifecycle.Cleanup(CancellationToken.None));
     }
@@ -194,15 +194,15 @@ public sealed class CpuPmOwnedDriverLifecycleTests
         var f = new Fixture(); f.Active(); f.Child.State = CpuPmChildState.Terminal;
         using var entered = new ManualResetEventSlim(); using var release = new ManualResetEventSlim();
         f.Driver.OnStop = () => { entered.Set(); release.Wait(); };
-        Task<CpuPmDriverCleanup> pending = Task.Run(() => f.Lifecycle.Cleanup(CancellationToken.None));
-        Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+        Task<CpuPmDriverCleanup> pending = BlockingCall.Start(() => f.Lifecycle.Cleanup(CancellationToken.None));
+        Assert.True(entered.Wait(BlockingCall.Limit));
         try
         {
             f.Lifecycle.MarkUncertain(); Assert.True(f.Lifecycle.MutationInFlight); Assert.False(pending.IsCompleted);
             Assert.True(f.Platform.MutexHeld); Assert.Equal(0, f.Driver.Deletes); Assert.Equal(0, f.Driver.Closes); Assert.Equal(0, f.Safety.Releases);
         }
         finally { release.Set(); }
-        Assert.Equal(CpuPmDriverCleanup.Refused, await pending.WaitAsync(TimeSpan.FromSeconds(5)));
+        Assert.Equal(CpuPmDriverCleanup.Refused, await pending.WaitAsync(BlockingCall.Limit));
         Assert.Equal(1, f.Driver.Stops); Assert.Equal(0, f.Driver.Deletes); Assert.False(f.Platform.MutexHeld); Assert.True(f.Safety.Retained);
     }
 

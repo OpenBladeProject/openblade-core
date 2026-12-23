@@ -264,25 +264,36 @@ fn models_are_found_by_prefix_ignoring_case() {
     assert_eq!(
         sections::find_model(Some("  rz09-0581xyz "))
             .unwrap()
+            .model
             .model_number,
         "RZ09-0581"
     );
     assert!(sections::find_model(Some("RZ09-05")).is_none());
     assert!(sections::find_model(Some("   ")).is_none());
     assert!(sections::find_model(None).is_none());
-    // The Studio Edition SKU shares RZ09-0313's number but not its product.
-    assert!(sections::find_model(Some(" rz09-03135 ")).is_none());
-    assert_eq!(
-        sections::find_model(Some("RZ09-03138"))
-            .unwrap()
-            .usb_product_id,
-        "024B"
-    );
+    // The Studio Edition is its own model; the other SKUs of its stem are not.
+    for (reported, product) in [
+        (" rz09-03135 ", "024D"),
+        ("RZ09-03138", "024B"),
+        // Two USB products share this number, so none is named.
+        ("RZ09-02386", ""),
+    ] {
+        let found = sections::find_model(Some(reported)).unwrap();
+        assert_eq!(found.usb_vendor_id(), "1532", "{reported}");
+        assert_eq!(found.usb_product_id(), product, "{reported}");
+    }
     // Every contract model is the one the discovery inventory names.
+    let mut shared = 0;
     for model in sections::models() {
         let found = sections::find_model(Some(&model.model_number)).unwrap();
-        assert!(std::ptr::eq(found, model), "{}", model.model_number);
+        assert_eq!(found.model.model_number, model.model_number);
+        if found.usb_product_id().is_empty() {
+            shared += 1;
+        } else {
+            assert!(std::ptr::eq(found.model, model), "{}", model.model_number);
+        }
     }
+    assert_eq!(shared, 2);
 }
 
 #[test]
@@ -695,7 +706,7 @@ fn the_typed_records_of_the_full_composition_are_summarized() {
     // A malformed table or range is not well formed, as managed reads it.
     let mut malformed = status.clone();
     malformed["capabilities"]["customPerformance"]["allowedCombinations"] =
-        json!([{"cpu": 0, "gpu": 3}]);
+        json!([{"cpu": 0, "gpu": 4}]);
     malformed["capabilities"]["gpuOverclock"]["coreOffsetMegahertz"]["step"] = json!(3);
     let capabilities = sections::capabilities(&malformed).unwrap();
     assert!(!capabilities["performance.customCombinations"]);

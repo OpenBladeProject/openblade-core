@@ -86,7 +86,6 @@ public sealed class CpuVoltageClosureLease : IDisposable
             protectFile(path);
         }
     }
-    public FileStream GetFile(string name) { var stream = files[name]; stream.Position = 0; return stream; }
     private FileStream PinFile(string path, string name)
     {
         var stream = new FileStream(OpenHandle(path, false), FileAccess.Read);

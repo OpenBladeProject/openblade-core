@@ -1,0 +1,112 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-22",
+  "model": {
+    "modelNumber": "RZ09-0270",
+    "productName": "Blade",
+    "usbIdentity": {
+      "vid": "1532",
+      "pid": "023B"
+    },
+    "vendorProductId": 571
+  },
+  "sourceHandling": "Static vendor sources were read as inert data. No vendor code, driver or installer was executed. Hashes are of the original served bytes.",
+  "physicalValidationPerformed": false,
+  "vendorSources": [
+    {
+      "url": "https://apps.razer.com/synapse/products/571/mw/main.aa680b33252e97be9ed0.js",
+      "sha256": "8b2669edda4d9c3c84f6885071d8353094c12c59f4ba2c269a53c7a12e67a567",
+      "finding": "Product 571's own effect list: Audio Meter, Breathing, Spectrum, Static, Tidal. The device config declares WAVE_DIRECTION \"LeftRight\" and claimInterface 2.",
+      "excerpts": [
+        {
+          "utf8Offset": 26813,
+          "text": ",A=[{name:n.ncy,id:r.AoV.Audio_Meter_Effect},{name:n.xkP,id:r.AoV.Breathing_Effect},{name:n.k9y,id:r.AoV.Spectrum_Effect},{name:n.DU0,id:r.AoV.Static_Effect},{name:n.jag,id:r.AoV.Tidal_Effect}]"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/571/mw/6737.976e8ced3d5267b5a8ac.js",
+      "sha256": "2627e2fe51a66b0a019165d5c106df2215cc35c62e9f754b45e95a51805d6e6c",
+      "finding": "The product's own quick-effect middleware."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/571/mw/rzDevice25.cd55ef3975c900b12c6e.js",
+      "sha256": "62f29b303305af62f98751bb761b3496c1dc9cc3c8e710fadd85f81928f45a43",
+      "finding": "The 03/0A encoder: Off [0]; Wave [1,dir]; Breathing random [3,3], single [3,1,R,G,B], dual [3,2,R1,G1,B1,R2,G2,B2]; Spectrum [4]; Static [6,R,G,B]. It also has Afterglow/Reactive [2,...] and CustomFrame [5,0].",
+      "excerpts": [
+        {
+          "utf8Offset": 49969,
+          "text": "const r={Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6"
+        },
+        {
+          "utf8Offset": 33245,
+          "text": "case r.UE.Breathing:switch(m[1]=e,e){case 1:s=5"
+        }
+      ]
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/571/mw/rzDevice25LedMatrix.6d16112708760e6ea090.js",
+      "sha256": "265dd85ec16fd1dc97a8e388fb21e60ae406b32269de38e9ed6295cb8a942255",
+      "finding": "Effect selection, argument mapping and payload lengths."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/571/mw/rzDevice25LedMatrixBlade.1e612bea0045bfa56615.js",
+      "sha256": "72b524a14f8cffaea0813fa5ab8e6209c8f07e7cc222f011e932657f52f88095",
+      "finding": "Brightness and logo setters, and no effect getter, so Synapse keeps the effect as its own saved state."
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_571_0.json",
+      "sha256": "31301b46911c38c2d9309896679a0a975d23deafef3f27a27d794891a7a94a2d",
+      "finding": "rzDeviceConfig: claimInterface 2, rzDevice25LedMatrix. Matrix 1x16, one zone."
+    }
+  ],
+  "equivalence": "The rzDevice25 and rzDevice25LedMatrix modules match the pinned product 582 modules after normalization (see the main record). The payloads above were read in this product's own encoder.",
+  "firmwareSources": "No keyboard MCU image was reviewed. The effects rest on the exact Synapse files; the 0F MCU lighting path stays unadmitted.",
+  "upstreamSources": [
+    {
+      "project": "OpenRazer",
+      "commit": "d2ef6275b0a4b8accc30df10993dd0c2ed7f26dd",
+      "files": [
+        {
+          "path": "driver/razerkbd_driver.c",
+          "sha256": "8ae2752a99d5fa20aa6c6f5df6bf01c7b6c91cdb606383304a34ebf1f862d78b",
+          "finding": "USB_DEVICE_ID_RAZER_BLADE_2018_BASE creates none, static, spectrum, breath and reactive controls, and no wave or custom-frame control; no logo attribute is created. Static and breathing use the standard matrix builders with transaction 0xFF."
+        }
+      ],
+      "note": "Read as public pages at the pinned commit. The hash is the one recorded for the same commit and path in 2026-12-17-rz09-0313-keyboard-effects.json; the file was not downloaded or hashed again here. The pages were read through a summarizing reader, so recheck the exact lines before relying on them as a pin."
+    }
+  ],
+  "admitted": {
+    "effects": [
+      "Off",
+      "Static",
+      "Breathing",
+      "Spectrum"
+    ],
+    "breathingColorModes": [
+      "Random",
+      "Single",
+      "Dual (Synapse encoder; single-zone behavior not established)"
+    ],
+    "waveDirections": [],
+    "command": "03/0A on interface 2; variable reply, no echo required.",
+    "state": "The effect is OpenBlade intent and is never reported as a confirmed readback. Brightness (03/83 readback, 03/03 set) keeps its own readback.",
+    "order": "A visible effect applies its brightness first. Off, or a lit effect leaving zero brightness, is sent while the keyboard is dark.",
+    "uncertainSubmission": "Stops further writes and reports the write as indeterminate. It is never replayed."
+  },
+  "admission": "Admitted: Off, Static, Breathing and Spectrum, without Wave. The row sets Wave: false, so OpenBlade neither offers nor sends it.",
+  "notAdmitted": [
+    {
+      "feature": "Host-drawn effects and custom frames (03/0B)",
+      "reason": "There is no effect getter, so there is no baseline to restore after host frames end."
+    },
+    {
+      "feature": "Reactive, Ripple and Starlight",
+      "reason": "They need an exact key map or are drawn by the host. They are not part of the built-in set."
+    },
+    {
+      "feature": "Wave",
+      "reason": "Absent from the product effect list and from the OpenRazer controls for this PID."
+    }
+  ]
+}

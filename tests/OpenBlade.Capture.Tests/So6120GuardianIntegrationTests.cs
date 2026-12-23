@@ -241,9 +241,9 @@ public sealed class So6120GuardianIntegrationTests
         try
         {
             var confirmation = So6120SilentPwmCommand.ConfirmLiveApprovalAsync(reader, new StringWriter(), approval, signals.StopToken);
-            await started.Task.WaitAsync(TimeSpan.FromSeconds(5));
+            await started.Task.WaitAsync(BlockingCall.Limit);
             signals.CallerDisconnected();
-            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => confirmation.WaitAsync(TimeSpan.FromSeconds(5)));
+            await Assert.ThrowsAnyAsync<OperationCanceledException>(() => confirmation.WaitAsync(BlockingCall.Limit));
             Assert.Equal(So6120GuardianStopReason.CallerDisconnected, signals.StopReason);
         }
         finally { release.Set(); }

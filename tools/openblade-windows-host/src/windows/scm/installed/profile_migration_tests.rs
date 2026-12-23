@@ -292,7 +292,7 @@ fn only_another_users_successful_open_forgets_a_hold() {
 
     for aggregate in [
         "schema 23 committed aggregate",
-        "schema 28 current aggregate is left alone",
+        "schema 29 current aggregate is left alone",
     ] {
         let mut files = case(aggregate).files.clone();
         files.insert(OVERRIDES.into(), b"{".to_vec());
@@ -310,7 +310,7 @@ fn only_another_users_successful_open_forgets_a_hold() {
         assert_eq!(held.writes.load(Ordering::Acquire), writes, "{aggregate}");
     }
 
-    let current = model(&case("schema 28 current aggregate is left alone").files);
+    let current = model(&case("schema 29 current aggregate is left alone").files);
     Storage::open(Box::new(current.clone()), OTHER).unwrap();
     assert_eq!(current.writes.load(Ordering::Acquire), 0);
     open(&held).unwrap();
@@ -407,7 +407,7 @@ fn an_aggregate_no_migration_writes_is_refused_before_the_override_or_journal() 
 #[test]
 fn a_future_or_corrupt_aggregate_is_refused_untouched() {
     for name in [
-        "schema 29 is a future schema",
+        "schema 30 is a future schema",
         "a future preference schema beside schema 24",
         "legacy with a future schema version",
         "schema 24 profile that is not JSON",

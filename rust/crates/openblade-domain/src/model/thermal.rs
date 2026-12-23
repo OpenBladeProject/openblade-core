@@ -21,8 +21,7 @@ use Preset::{
     Silent, Turbo,
 };
 
-/// Managed `CustomPerformanceLevel`, with its 0D/07 values. Boost is a CPU
-/// level only.
+/// Managed `CustomPerformanceLevel`, with its 0D/07 values.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum Level {
@@ -58,6 +57,26 @@ pub struct CustomLevels {
     pub maximum_fans: bool,
 }
 
+/// The highest CPU level 0D/87 can hold. Synapse stores 4 while its CPU
+/// overclocking option is on. No model offers it.
+const HIGHEST_STORED_CPU_LEVEL: u8 = 4;
+
+impl CustomLevels {
+    /// Whether 0D/87 holds a pair that firmware can store and the model does not
+    /// offer. Synapse can leave one behind. It reads as Custom with unreported
+    /// levels, and grants no write of the pair. The GPU level never exceeds the
+    /// model's own highest one.
+    #[must_use]
+    pub fn reads_unoffered(&self, cpu: u8, gpu: u8) -> bool {
+        cpu <= HIGHEST_STORED_CPU_LEVEL
+            && self.readable.iter().any(|(_, level)| gpu <= *level as u8)
+            && !self
+                .readable
+                .iter()
+                .any(|(own_cpu, own_gpu)| (*own_cpu as u8, *own_gpu as u8) == (cpu, gpu))
+    }
+}
+
 /// What the mode and manual bytes of 0D/82 mean beyond the preset selectors.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum Readback {
@@ -77,6 +96,9 @@ pub enum Readback {
 /// The selector that means Balanced on battery under `IndependentBatteryBalanced`.
 const BALANCED_ON_BATTERY: u8 = 6;
 const HYPERBOOST: u8 = 7;
+/// The battery selectors, which firmware can hold on every model: Windows and
+/// Synapse select them where OpenBlade offers no such preset.
+const BATTERY_SELECTORS: [(Preset, u8); 2] = [(BatterySaver, 3), (BatteryBalanced, 6)];
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct Thermal {
@@ -123,13 +145,13 @@ impl Thermal {
     }
 
     /// The selector a fan write repeats beside its manual byte while `preset` is
-    /// in effect, or none when the model lacks the preset or the source refuses
-    /// it. `ModelContract::admits_manual_fans` decides whether the preset takes
-    /// manual fans at all.
+    /// in effect, or none when the model cannot be in that preset. A battery
+    /// preset that the model does not offer still takes Automatic fans, on every
+    /// source. `ModelContract::admits_manual_fans` decides whether the preset
+    /// takes manual fans at all.
     #[must_use]
     pub fn fan_selector(&self, preset: Preset, source: PowerSource) -> Option<u8> {
         let held = match (source, self.readback) {
-            (PowerSource::UnclassifiedExternal, _) if preset.is_battery() => return None,
             (PowerSource::Battery, Readback::IndependentBatteryBalanced) if preset == Balanced => {
                 return self.byte(preset).map(|_| BALANCED_ON_BATTERY);
             }
@@ -139,7 +161,17 @@ impl Thermal {
             (PowerSource::Battery, Readback::Linked) if !preset.is_battery() => Balanced,
             _ => preset,
         };
-        self.byte(preset).and(self.byte(held))
+        self.reported_byte(preset).and(self.reported_byte(held))
+    }
+
+    /// The selector of a preset the model can report, offered or not.
+    fn reported_byte(&self, preset: Preset) -> Option<u8> {
+        self.byte(preset).or_else(|| {
+            BATTERY_SELECTORS
+                .iter()
+                .find(|(candidate, _)| *candidate == preset)
+                .map(|(_, selector)| *selector)
+        })
     }
 
     fn byte(&self, preset: Preset) -> Option<u8> {
@@ -171,7 +203,11 @@ impl Thermal {
                 })
             }
             _ => {
-                let (preset, _) = self.presets.iter().find(|(_, byte)| *byte == selector)?;
+                let (preset, _) = self
+                    .presets
+                    .iter()
+                    .chain(&BATTERY_SELECTORS)
+                    .find(|(_, byte)| *byte == selector)?;
                 if self.readback == Readback::Linked && manual_fans && *preset == Balanced {
                     Mode::Unreported
                 } else {
@@ -220,6 +256,25 @@ const WITH_CPU_BOOST: Pairs = &[
     (Boost, High),
 ];
 
+const WITH_EVERY_BOOST: Pairs = &[
+    (Low, Low),
+    (Low, Medium),
+    (Low, High),
+    (Low, Boost),
+    (Medium, Low),
+    (Medium, Medium),
+    (Medium, High),
+    (Medium, Boost),
+    (High, Low),
+    (High, Medium),
+    (High, High),
+    (High, Boost),
+    (Boost, Low),
+    (Boost, Medium),
+    (Boost, High),
+    (Boost, Boost),
+];
+
 const fn levels(pairs: Pairs, maximum_fans: bool) -> Option<CustomLevels> {
     Some(CustomLevels {
         writable: pairs,
@@ -240,6 +295,11 @@ const VALIDATED_PRESETS: &[(Preset, u8)] = &[
     (Custom, 4),
 ];
 const BALANCED_AND_CUSTOM: &[(Preset, u8)] = &[(Balanced, 0), (Custom, 4)];
+const BALANCED_AND_GAMING: Thermal = Thermal {
+    presets: &[(Balanced, 0), (Gaming, 1)],
+    custom: None,
+    readback: PLAIN,
+};
 const THREE_PRESETS: Thermal = Thermal {
     presets: &[(Balanced, 0), (Gaming, 1), (Creator, 2)],
     custom: None,
@@ -272,6 +332,21 @@ const TURBO_PRESETS: &[(Preset, u8)] = &[
     (Custom, 4),
     (Turbo, 1),
 ];
+
+/// Every preset, and Boost on both processors.
+const EVERY_BOOST: Thermal = Thermal {
+    presets: &[
+        (Silent, 5),
+        (Balanced, 0),
+        (BatterySaver, 3),
+        (BatteryBalanced, 6),
+        (Custom, 4),
+        (Turbo, 1),
+        (MaximumPower, 2),
+    ],
+    custom: levels(WITH_EVERY_BOOST, false),
+    readback: PLAIN,
+};
 
 pub(super) const RZ09_0581: Thermal = Thermal {
     presets: VALIDATED_PRESETS,
@@ -347,22 +422,10 @@ pub(super) const RZ09_0510: Thermal = Thermal {
 };
 pub(super) const RZ09_0509: Thermal = Thermal {
     presets: TURBO_PRESETS,
-    custom: levels(TO_HIGH, true),
+    custom: levels(WITH_CPU_BOOST, true),
     readback: PLAIN,
 };
-pub(super) const RZ09_0529: Thermal = Thermal {
-    presets: &[
-        (Silent, 5),
-        (Balanced, 0),
-        (BatterySaver, 3),
-        (BatteryBalanced, 6),
-        (Custom, 4),
-        (Turbo, 1),
-        (MaximumPower, 2),
-    ],
-    custom: levels(TO_HIGH, false),
-    readback: PLAIN,
-};
+pub(super) const RZ09_0529: Thermal = EVERY_BOOST;
 pub(super) const RZ09_0370: Thermal = BALANCED_CUSTOM_TO_BOOST;
 pub(super) const RZ09_0427: Thermal = SILENT_AND_BATTERY;
 pub(super) const RZ09_0421: Thermal = SILENT_AND_BATTERY;
@@ -377,3 +440,18 @@ pub(super) const RZ09_0351: Thermal = THREE_PRESETS;
 pub(super) const RZ09_0369: Thermal = THREE_PRESETS;
 pub(super) const RZ09_0301: Thermal = BALANCED_CUSTOM_TO_HIGH;
 pub(super) const RZ09_0300: Thermal = THREE_PRESETS;
+pub(super) const RZ09_03135: Thermal = BALANCED_CUSTOM_TO_HIGH;
+pub(super) const RZ09_0329: Thermal = BALANCED_CUSTOM_TO_HIGH;
+pub(super) const RZ09_0368: Thermal = BALANCED_CUSTOM_TO_BOOST;
+pub(super) const RZ09_0367: Thermal = BALANCED_CUSTOM_TO_BOOST;
+pub(super) const RZ09_0410: Thermal = THREE_PRESETS;
+pub(super) const RZ09_0485: Thermal = SILENT_AND_BATTERY;
+pub(super) const RZ09_0288: Thermal = THREE_PRESETS;
+pub(super) const RZ09_0270: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_0238_0233: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_0238_0240: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_0281: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_0310: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_03102: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_0327: Thermal = BALANCED_AND_GAMING;
+pub(super) const RZ09_0582: Thermal = EVERY_BOOST;

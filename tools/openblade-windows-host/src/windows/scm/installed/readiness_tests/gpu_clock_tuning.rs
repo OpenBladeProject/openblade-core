@@ -395,7 +395,7 @@ pub(super) fn leave_uncertain(rig: &Rig, lane: &Lane, fake: &Fake) {
 }
 
 async fn report(rig: &Rig, sequence: i64, path: Option<&str>) -> Value {
-    rig.request(json!({"operation":"reportApplicationContext","version":93,"requestId":format!("bbbbbbbb-bbbb-cccc-dddd-{sequence:012}"),"instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":sequence,"executablePath":path})).await
+    rig.request(json!({"operation":"reportApplicationContext","version":94,"requestId":format!("bbbbbbbb-bbbb-cccc-dddd-{sequence:012}"),"instanceId":"cccccccc-bbbb-cccc-dddd-000000000003","sequence":sequence,"executablePath":path})).await
 }
 
 /// Review F-A: the GPU half is bounded by the request. A submission that
@@ -721,7 +721,7 @@ async fn a_profile_save_refused_by_a_pending_gpu_confirmation_stays_owed() {
     let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
     profiles["applicationProfiles"][0]["overrides"]["pluggedIn"]["performance"] = json!(0);
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 0, "{saved}");
     assert_eq!(
@@ -830,7 +830,7 @@ async fn a_profile_save_with_gpu_clock_tuning_applies_it_with_the_preset() {
     game["gpuClockTuning"] =
         json!({"enabled":true,"offsets":{"coreMegahertz":125,"memoryMegahertz":500}});
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 1, "{saved}");
     assert!(writes(&rig) > firmware, "{saved}");
@@ -977,7 +977,7 @@ async fn the_gpu_overclock_record_follows_the_composed_lane() {
 pub(super) async fn observed(rig: &Rig) -> Value {
     // The metadata probe production runs before it serves observations.
     assert_eq!(rig.get().await["success"], true);
-    let observed = rig.request(json!({"operation":"observeState","version":93,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
+    let observed = rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-1111-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await;
     assert_eq!(observed["success"], true, "{observed}");
     observed
 }

@@ -16,6 +16,11 @@ public sealed partial class SourceReviewedBladeModelTests
         { 0x0279, 0, 2300, 4300 },
         { 0x02C5, 4, 2300, 5500 },
         { 0x02C7, 0, 2000, 5200 },
+        { 0x0233, 1, 4500, 5000 },
+        { 0x0239, 1, 2200, 5300 },
+        { 0x0256, 0, 2300, 4300 },
+        { 0x029E, 5, 3400, 5200 },
+        { 0x02E1, 4, 4000, 5300 },
     };
 
     private static Session RawFanSession(byte mode, int minimum, int maximum) => new()

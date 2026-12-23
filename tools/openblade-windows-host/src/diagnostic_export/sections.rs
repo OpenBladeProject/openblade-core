@@ -4,7 +4,7 @@
 //! HyperBoost evidence gates come from the contract file the managed tests
 //! record, so a managed rename or a new model fails those tests rather than
 //! drifting here. A reported model is looked up as discovery's
-//! `catalog_model` looks it up, over the same managed catalog.
+//! `catalog_number` looks it up, over the same managed catalog.
 //!
 //! A member absent from the native status reads as the managed
 //! `ServiceStatusSnapshot` default the managed codec gives it. A capability
@@ -33,8 +33,8 @@ struct Contract {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Model {
     pub(crate) model_number: String,
-    pub(crate) usb_vendor_id: String,
-    pub(crate) usb_product_id: String,
+    usb_vendor_id: String,
+    usb_product_id: String,
     support_basis: String,
     hyper_boost_without_cooling_pad_gates: Option<Gates>,
 }
@@ -94,16 +94,46 @@ fn defined(name: &str) -> impl Iterator<Item = &'static (String, i64)> {
     values(name).iter()
 }
 
-/// Managed `RazerBladeModelCatalog.Find`: the contract model that
-/// discovery's `catalog_model` names for the report. Both files record the
+/// What the catalog says about a reported model number.
+#[derive(Clone, Copy)]
+pub(crate) struct Described {
+    pub(crate) model: &'static Model,
+    /// Several USB products have the number. Everything else the archive
+    /// prints is common to them.
+    shares_number: bool,
+}
+
+impl Described {
+    pub(crate) fn usb_vendor_id(self) -> &'static str {
+        &self.model.usb_vendor_id
+    }
+
+    /// Empty when the number names several USB products, as managed's row is.
+    pub(crate) fn usb_product_id(self) -> &'static str {
+        if self.shares_number {
+            ""
+        } else {
+            &self.model.usb_product_id
+        }
+    }
+}
+
+/// Managed `RazerBladeModelCatalog.Describe`: the contract model that
+/// discovery's `catalog_number` names for the report. Both files record the
 /// same managed catalog; the inventory is compiled in, so a lookup error
-/// cannot occur in an image and would leave the model unrecognized.
-pub(crate) fn find_model(reported: Option<&str>) -> Option<&'static Model> {
-    let number = crate::discovery::catalog_model(reported?).ok().flatten()?;
-    contract()
+/// cannot occur in an image and would leave the model unrecognized. Managed
+/// also passes the USB product its provider selected, which the native status
+/// does not carry; a shared number then keeps no USB product.
+pub(crate) fn find_model(reported: Option<&str>) -> Option<Described> {
+    let number = crate::discovery::catalog_number(reported?).ok().flatten()?;
+    let mut rows = contract()
         .models
         .iter()
-        .find(|model| model.model_number == number)
+        .filter(|model| model.model_number == number);
+    Some(Described {
+        model: rows.next()?,
+        shares_number: rows.next().is_some(),
+    })
 }
 
 /// The recorded catalog, in managed order.
@@ -239,16 +269,14 @@ fn typed_summaries(caps: &Value) -> [(&'static str, bool); 7] {
     let combinations = custom
         .and_then(|custom| member(custom, "allowedCombinations"))
         .and_then(Value::as_array);
-    // Managed `CustomPerformanceCombination.IsWellFormed`: a defined CPU
-    // level, and a GPU level of Low, Medium or High.
+    // Managed `CustomPerformanceCombination.IsWellFormed`: two defined levels.
     let custom_well_formed = combinations.is_some_and(|items| {
         !items.is_empty()
             && items.iter().all(|item| {
                 item.is_object()
-                    && is_defined("CustomPerformanceLevel", item.get("cpu"))
-                    && item["gpu"]
-                        .as_i64()
-                        .is_some_and(|gpu| (0..=2).contains(&gpu))
+                    && ["cpu", "gpu"]
+                        .iter()
+                        .all(|level| is_defined("CustomPerformanceLevel", item.get(level)))
             })
     });
     let dimming = member(caps, "localDimming");
@@ -354,8 +382,8 @@ fn model_number(status: &Value) -> Option<&str> {
     member(status, "firmware").and_then(|firmware| firmware.get("modelNumber")?.as_str())
 }
 
-/// Managed `RazerBladeModelCatalog.Find` of the status firmware's model.
-pub(crate) fn recognized_model(status: &Value) -> Option<&'static Model> {
+/// Managed `RazerBladeModelCatalog.Describe` of the status firmware's model.
+pub(crate) fn recognized_model(status: &Value) -> Option<Described> {
     find_model(model_number(status))
 }
 
@@ -410,10 +438,13 @@ pub(crate) fn versions(status: &Value, windows_version: &str) -> Json {
 pub(crate) fn device(status: &Value) -> Json {
     let reported = model_number(status);
     let (model, vendor, product) = match find_model(reported) {
-        Some(model) => (
-            model.model_number.clone(),
-            model.usb_vendor_id.clone(),
-            model.usb_product_id.clone(),
+        Some(found) => (
+            found.model.model_number.clone(),
+            found.usb_vendor_id().into(),
+            match found.usb_product_id() {
+                "" => UNAVAILABLE.into(),
+                product => product.into(),
+            },
         ),
         None => (
             reported
@@ -548,13 +579,25 @@ pub(crate) fn capabilities(status: &Value) -> Result<BTreeMap<String, bool>, Fai
             false,
         ),
     );
-    let read_write = values("DeviceFeatureAccess")
-        .iter()
-        .find(|(label, _)| label == "ReadWrite")
-        .map(|(_, value)| *value);
+    let defined_access = |label: &str| {
+        defined("DeviceFeatureAccess")
+            .find(|(defined, _)| defined == label)
+            .map(|(_, value)| *value)
+    };
+    let read_write = defined_access("ReadWrite");
     let access = |name: &str| -> Result<Option<i64>, Failure> {
         member(caps, name).map(integer).transpose()
     };
+    for (key, name) in [
+        ("display.gpuMode.read", "gpuModeAccess"),
+        ("display.nativePanelMode.read", "nativePanelModeAccess"),
+    ] {
+        let access = access(name)?;
+        put(
+            key.into(),
+            access.is_some() && access == defined_access("ReadOnly"),
+        );
+    }
     for (prefix, name) in [
         ("performance.hyperBoost", "hyperBoostAccess"),
         (
@@ -576,7 +619,7 @@ pub(crate) fn capabilities(status: &Value) -> Result<BTreeMap<String, bool>, Fai
         );
     }
     let gates = find_model(model_number(status))
-        .and_then(|model| model.hyper_boost_without_cooling_pad_gates)
+        .and_then(|found| found.model.hyper_boost_without_cooling_pad_gates)
         .unwrap_or_default();
     for (name, value) in [
         ("immediateNoLoad", gates.immediate_no_load),
@@ -628,7 +671,7 @@ pub(crate) fn configuration(
     let caps = &record;
     unexported(caps)?;
     let confirmed = member(status, "confirmedState");
-    let model = find_model(model_number(status));
+    let model = find_model(model_number(status)).map(|found| found.model);
     let profiles = status.get("profiles").unwrap_or(&Value::Null);
     let desired = status.get("desiredState").unwrap_or(&Value::Null);
     let joined = |items: Vec<String>| items.join(", ");
@@ -695,6 +738,30 @@ pub(crate) fn configuration(
     put(
         "laptop.keyboardDriverModeActive",
         bool_or_unavailable(status.get("keyboardDriverModeActive")),
+    );
+    // Firmware-reported and possibly stored rather than running.
+    put(
+        "laptop.gpuMode",
+        match member(status, "gpuMode") {
+            Some(readout) => format!(
+                "{} (NvidiaControlPanelGuidance={})",
+                enum_or(readout, "mode", "FirmwareGpuMode", 0)?,
+                bool_text(flag(readout, "changesInNvidiaControlPanel", false)),
+            ),
+            None => UNAVAILABLE.into(),
+        },
+    );
+    put(
+        "laptop.nativePanelMode",
+        match member(status, "nativePanelMode") {
+            Some(panel) => format!(
+                "{}x{}@{}",
+                integer(&panel["widthPixels"])?,
+                integer(&panel["heightPixels"])?,
+                integer(&panel["refreshRateHertz"])?,
+            ),
+            None => UNAVAILABLE.into(),
+        },
     );
     put(
         "power.source",

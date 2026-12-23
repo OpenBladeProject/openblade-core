@@ -84,17 +84,6 @@ internal static class WindowsHidEnumerator
         return new WindowsCoolingPadDiscoverySource(new WindowsHidNative()).Observe();
     }
 
-    internal static ICoolingPadPhysicalPresenceSource
-        CreateCoolingPadPhysicalPresenceSource()
-    {
-        if (!OperatingSystem.IsWindows())
-        {
-            return new UnavailableCoolingPadPhysicalPresenceSource();
-        }
-
-        return new WindowsCoolingPadPhysicalPresenceSource(new WindowsHidNative());
-    }
-
     internal static ICoolingPadDiscoverySource CreateHyperBoostEligibilitySource()
     {
         if (!OperatingSystem.IsWindows())

@@ -41,7 +41,7 @@ impl Rig {
     async fn gpu_clock_set(&self, n: u8, core: i32, memory: i32) -> Value {
         let response = self
             .request(json!({
-                "operation":"setGpuClockTuning","version":93,
+                "operation":"setGpuClockTuning","version":94,
                 "requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),
                 "value":{"enabled":true,"offsets":{"coreMegahertz":core,"memoryMegahertz":memory}},
                 "lifetime":1

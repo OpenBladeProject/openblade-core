@@ -4,9 +4,11 @@
 //! follows at least 60 seconds of running, and after an update or reboot, to
 //! which the 60 second rule does not apply. Whether crash restarts need user
 //! consent, and whether Windows restarts after `RaiseFailFastException`, is
-//! expected behaviour pending attended validation. A deliberate stop
-//! unregisters first so it is not restarted. Registration is best effort: a
-//! failure is not fatal and leaves the Agent unregistered.
+//! expected behaviour pending attended validation, and so is whether the
+//! restarted Agent can start before the old process has released the sign-in
+//! lease, which would refuse it. A deliberate stop unregisters first so it is
+//! not restarted. Registration is best effort: a failure is not fatal and leaves
+//! the Agent unregistered.
 //!
 //! Managed registers `--application-restart`. Native Origin admission accepts
 //! no arguments at all, so the native Agent registers no command line: the
