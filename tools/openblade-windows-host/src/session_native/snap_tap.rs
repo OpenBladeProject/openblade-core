@@ -47,13 +47,14 @@ use std::{
 use tokio::sync::{oneshot, watch};
 
 use super::feature_lifetime::stopped;
+use super::keyboard_status::StatusFile;
 use super::time;
 use super::ui_preferences::PolledPreference;
 use coordinator::{Coordinator, Exit, Running, STOP_TIMEOUT, Workers};
 use marker::MarkerFile;
 use preference::Selection;
 use publisher::{FINISH, Publisher};
-use status::{Status, StatusFile};
+use status::Status;
 use worker::{HookLoop, Machine, PANICKED, Stop};
 
 mod coordinator;
@@ -92,11 +93,11 @@ pub(super) async fn run(
         feature = "agent-snap-tap-driver-v1",
         openblade_function_row_brightness
     ))]
-    brightness: Arc<super::display_query::BrightnessPort>,
+    brightness: Arc<super::display_query::DisplayPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     let directory = super::user_environment::local_app_data()?.join(DIRECTORY);
-    let status = Arc::new(StatusFile::new(&directory, origin.session));
+    let status = Arc::new(status::snap_tap_file(&directory, origin.session));
     let publish_status = Arc::clone(&status);
     let workers = HookWorkers {
         directory: directory.clone(),

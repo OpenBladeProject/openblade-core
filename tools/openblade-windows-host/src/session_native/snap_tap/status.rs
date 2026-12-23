@@ -1,7 +1,7 @@
 //! The SnapTap status files the Tray reads (managed `SnapTapStatusStore` and
-//! `KeyboardDriverStatusStore`): an envelope `{"version":1,"status":{...}}`
-//! written as managed `JsonSerializerDefaults.Web` writes
-//! `SnapTapRuntimeStatus`, replaced atomically.
+//! `KeyboardDriverStatusStore`), in the shared format of `keyboard_status`:
+//! which files each owner writes, the policy's states and failures in their
+//! managed names, and reading back a status this binary wrote.
 //!
 //! - The Windows hook writes `snap-tap-status-{session}.json` with no driver
 //!   model, never experimental and the backend `WindowsHook` (`StatusFile`).
@@ -10,44 +10,23 @@
 //!   `function-row-status-{session}.json` files for the features it holds,
 //!   the latter projected for the row (`DriverStatusFiles`).
 //!
-//! A failure's exception, message and related members are always null;
-//! only the Razer-driver worker sets a context, of counts and condition
-//! names. The managed vectors' `status` rows pin the exact bytes.
-use std::{
-    borrow::Cow,
-    fmt::Write as _,
-    fs, io,
-    path::{Path, PathBuf},
-};
+//! Only the Razer-driver worker sets a failure's context, of counts and
+//! condition names.
+use std::{borrow::Cow, io, path::Path};
 
 use openblade_platform_windows::snap_tap::{
     Failure as PolicyFailure, Reason, Status as Policy, profile::PROFILES,
 };
 use serde_json::Value;
 
-use super::time::{self, Ticks};
-use crate::session_native::driver_journal::Features;
-
-/// Managed `SnapTapRuntimeState`, numbered as it serializes.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::session_native) enum State {
-    Off = 0,
-    Starting = 1,
-    WaitingForRelease = 2,
-    Active = 3,
-    Paused = 4,
-    Failed = 5,
-    Armed = 6,
-    Unavailable = 7,
-    RecoveryRequired = 8,
-    // Published only by the Razer-driver owner, which no role runs yet.
-    #[cfg_attr(not(test), allow(dead_code))]
-    DriverMissing = 9,
-    UnsupportedModel = 10,
-    #[cfg_attr(not(test), allow(dead_code))]
-    ManualDriverSetupRequired = 11,
-    WaitingForFunctionKey = 12,
-}
+use super::time;
+pub(in crate::session_native) use crate::session_native::keyboard_status::{
+    Driver, Failure, State, Status, string,
+};
+use crate::session_native::{
+    driver_journal::Features,
+    keyboard_status::{FUNCTION_ROW, StatusFile},
+};
 
 impl State {
     /// Managed `SnapTapStatusStore.IsTerminalState`.
@@ -79,43 +58,7 @@ impl State {
 pub(in crate::session_native) const WORKER: &str = "SnapTapWorker";
 pub(super) const COORDINATOR: &str = "SnapTapCoordinator";
 
-/// A `DiagnosticFailure`. Every name is one of this binary's fixed names; a
-/// failure read back from a status file (`decode`) owns its copies.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::session_native) struct Failure {
-    pub(in crate::session_native) component: Cow<'static, str>,
-    pub(in crate::session_native) operation: Cow<'static, str>,
-    pub(in crate::session_native) stage: Cow<'static, str>,
-    pub(in crate::session_native) reason: Cow<'static, str>,
-    pub(in crate::session_native) may_have_submitted: bool,
-    pub(in crate::session_native) native_error_code: Option<u32>,
-    pub(in crate::session_native) cause: Option<Box<Failure>>,
-    pub(in crate::session_native) process_exit_code: Option<i32>,
-    /// Managed `Context`: counts and condition names only, never a key.
-    pub(in crate::session_native) context: Option<String>,
-}
-
 impl Failure {
-    pub(in crate::session_native) fn new(
-        component: &'static str,
-        operation: &'static str,
-        stage: &'static str,
-        reason: &'static str,
-        may_have_submitted: bool,
-    ) -> Self {
-        Self {
-            component: Cow::Borrowed(component),
-            operation: Cow::Borrowed(operation),
-            stage: Cow::Borrowed(stage),
-            reason: Cow::Borrowed(reason),
-            may_have_submitted,
-            native_error_code: None,
-            cause: None,
-            process_exit_code: None,
-            context: None,
-        }
-    }
-
     /// The hook worker's failure, as managed `SnapTapWindowsHookLoop.Failure`.
     pub(super) fn worker(stage: &'static str, reason: &'static str, submitted: bool) -> Self {
         Self::new(WORKER, "WindowsHook", stage, reason, submitted)
@@ -183,62 +126,7 @@ pub(super) fn reason(reason: Reason) -> &'static str {
     }
 }
 
-/// A `SnapTapRuntimeStatus`.
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub(in crate::session_native) struct Status {
-    pub(in crate::session_native) state: State,
-    pub(in crate::session_native) updated_at: Ticks,
-    pub(in crate::session_native) process_id: u32,
-    pub(in crate::session_native) failure: Option<Failure>,
-    /// The `RazerDriver` backend's members; none is the `WindowsHook` backend.
-    pub(in crate::session_native) driver: Option<Driver>,
-}
-
-/// A Razer-driver status's own members.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(in crate::session_native) struct Driver {
-    /// The admitted profile's product name, once admission named one.
-    pub(in crate::session_native) model: Option<&'static str>,
-    /// The model's driver backend is not physically validated.
-    pub(in crate::session_native) experimental: bool,
-}
-
 impl Status {
-    /// Equal but for the update time (managed `status with { UpdatedAt }`).
-    pub(in crate::session_native) fn same(&self, other: &Self) -> bool {
-        self.state == other.state
-            && self.process_id == other.process_id
-            && self.failure == other.failure
-            && self.driver == other.driver
-    }
-
-    /// The envelope managed `SnapTapStatusStore.Write` serializes.
-    pub(in crate::session_native) fn encode(&self) -> String {
-        let mut text = String::with_capacity(256);
-        let (model, experimental) = self
-            .driver
-            .map_or((None, false), |driver| (driver.model, driver.experimental));
-        let _ = write!(
-            text,
-            r#"{{"version":1,"status":{{"state":{},"updatedAt":"{}","processId":{},"driverModel":{},"experimentalDriver":{experimental},"failure":"#,
-            self.state as i32,
-            self.updated_at.offset_text(),
-            self.process_id,
-            model.map_or_else(|| "null".to_owned(), string),
-        );
-        encode_failure(&mut text, self.failure.as_ref());
-        let _ = write!(
-            text,
-            r#","backend":"{}"}}}}"#,
-            if self.driver.is_some() {
-                "RazerDriver"
-            } else {
-                "WindowsHook"
-            }
-        );
-        text
-    }
-
     /// Managed `KeyboardDriverStatusStore.ProjectFunctionRow`: the row is
     /// experimental, and waits for the Fn key until its state is known.
     pub(super) fn function_row(&self, function_key_known: bool) -> Self {
@@ -255,39 +143,6 @@ impl Status {
             ..self.clone()
         }
     }
-}
-
-fn encode_failure(text: &mut String, failure: Option<&Failure>) {
-    let Some(failure) = failure else {
-        text.push_str("null");
-        return;
-    };
-    let number = |value: Option<String>| value.unwrap_or_else(|| "null".into());
-    let _ = write!(
-        text,
-        r#"{{"component":{},"operation":{},"stage":{},"reason":{},"mayHaveSubmitted":{},"exceptionType":null,"hResult":null,"nativeErrorCode":{},"cause":"#,
-        string(&failure.component),
-        string(&failure.operation),
-        string(&failure.stage),
-        string(&failure.reason),
-        failure.may_have_submitted,
-        // Managed `int?`: a Win32 error code above `int.MaxValue` wraps.
-        number(
-            failure
-                .native_error_code
-                .map(|code| (code as i32).to_string())
-        ),
-    );
-    encode_failure(text, failure.cause.as_deref());
-    let _ = write!(
-        text,
-        r#","processExitCode":{},"message":null,"stackTrace":null,"context":{},"related":null,"detailsTruncated":false}}"#,
-        number(failure.process_exit_code.map(|code| code.to_string())),
-        failure
-            .context
-            .as_deref()
-            .map_or_else(|| "null".to_owned(), string),
-    );
 }
 
 impl State {
@@ -414,65 +269,9 @@ fn decode_failure(value: &Value, depth: usize) -> Option<Option<Failure>> {
     }))
 }
 
-/// A JSON string as STJ writes this binary's text: fixed ASCII names and the
-/// round-trip boot identity, none of which holds a character STJ's default
-/// encoder escapes beyond these. The escape only keeps a future text from
-/// breaking the document.
-pub(in crate::session_native) fn string(value: &str) -> String {
-    let mut text = String::with_capacity(value.len() + 2);
-    text.push('"');
-    for character in value.chars() {
-        match character {
-            '"' => text.push_str("\\\""),
-            '\\' => text.push_str("\\\\"),
-            character if character < ' ' || !character.is_ascii() => {
-                let mut units = [0; 2];
-                for unit in character.encode_utf16(&mut units) {
-                    let _ = write!(text, "\\u{unit:04X}");
-                }
-            }
-            character => text.push(character),
-        }
-    }
-    text.push('"');
-    text
-}
-
-/// The status file. Each write goes to a new file beside it, flushed through
-/// to disk and then swapped in, as managed `SnapTapStatusStore.Write` does.
-pub(super) struct StatusFile {
-    path: PathBuf,
-}
-
-impl StatusFile {
-    pub(super) fn new(directory: &Path, session: u32) -> Self {
-        Self::named(directory, "snap-tap-status", session)
-    }
-
-    fn named(directory: &Path, name: &str, session: u32) -> Self {
-        Self {
-            path: directory.join(format!("{name}-{session}.json")),
-        }
-    }
-
-    #[cfg(test)]
-    pub(super) fn path(&self) -> &Path {
-        &self.path
-    }
-
-    pub(super) fn write(&self, status: &Status) -> io::Result<()> {
-        let directory = self
-            .path
-            .parent()
-            .ok_or_else(|| io::Error::from(io::ErrorKind::InvalidInput))?;
-        fs::create_dir_all(directory)?;
-        let temporary = directory.join(format!(".snap-tap-{}.tmp", unique()));
-        let result = write_new(&temporary, status.encode().as_bytes())
-            .and_then(|()| super::system::replace(&temporary, &self.path));
-        // Nothing to remove after a successful swap.
-        let _ = fs::remove_file(&temporary);
-        result
-    }
+/// The SnapTap status file (managed `SnapTapStatusStore.GetDefaultPath`).
+pub(super) fn snap_tap_file(directory: &Path, session: u32) -> StatusFile {
+    StatusFile::new(directory, "snap-tap-status", session)
 }
 
 /// The Razer-driver owner's status files (managed
@@ -490,9 +289,9 @@ pub(in crate::session_native) struct DriverStatusFiles {
 impl DriverStatusFiles {
     pub(in crate::session_native) fn new(directory: &Path, session: u32) -> Self {
         Self {
-            joint: StatusFile::named(directory, JOINT, session),
-            snap_tap: StatusFile::new(directory, session),
-            function_row: StatusFile::named(directory, "function-row-status", session),
+            joint: StatusFile::new(directory, JOINT, session),
+            snap_tap: snap_tap_file(directory, session),
+            function_row: StatusFile::new(directory, FUNCTION_ROW, session),
         }
     }
 
@@ -538,7 +337,7 @@ impl DriverStatusFiles {
 
     /// The joint file (managed `KeyboardDriverStatusStore.GetDefaultPath`).
     pub(in crate::session_native) fn joint_path(&self) -> &Path {
-        &self.joint.path
+        self.joint.path()
     }
 }
 
@@ -549,26 +348,3 @@ pub(in crate::session_native) fn joint_name(session: u32) -> String {
 }
 
 const JOINT: &str = "keyboard-driver-status";
-
-/// `FileMode.CreateNew`, `FileShare.None` and write-through, flushed to disk.
-fn write_new(path: &Path, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write as _;
-    let mut file = super::system::create_new(path, false)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// A name no other write uses: the process id, the time and a per-process
-/// counter (managed uses a new GUID).
-fn unique() -> String {
-    use std::sync::atomic::{AtomicU64, Ordering::Relaxed};
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    let time = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |time| time.as_nanos());
-    format!(
-        "{:x}-{time:x}-{:x}",
-        std::process::id(),
-        NEXT.fetch_add(1, Relaxed)
-    )
-}

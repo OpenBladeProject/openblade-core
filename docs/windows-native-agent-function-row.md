@@ -39,12 +39,16 @@ through.
 | `session_native/function_row/preference.rs` | The per-user backend preference. |
 | `session_native/function_row/ownership.rs` | The Razer-driver journal guard. |
 | `session_native/function_row/host.rs` | The hook and worker threads, their retirement and the proof required before installing again. |
+| `session_native/function_row/status.rs` | What the Tray's function-row status says, and when it is written. |
+| `session_native/keyboard_status.rs` | The status file format and its atomic write, shared with SnapTap. |
 | `session_native/function_row/effects.rs` | The action effects, and which actions can be performed now. |
 | `session_native/function_row/media.rs` | The media, Project and Print Screen key sequences, and the layer's navigation keys and touchpad toggle. |
 | `openblade-platform-windows::key_input` | One `SendInput` call per sequence, with managed's flags, and how a short count is read. |
 | `session_native/function_row/service.rs` | The two Service requests, their exchange and what each reply means. |
 | `session_native/function_row/display_brightness.rs` | The display brightness keys and the Tray brightness OSD. |
-| `session_native/display_query/brightness_port.rs` | The Display endpoint's route to its brightness write. |
+| `session_native/function_row/refresh.rs` | Fn+R's queue, its worker and what cancels it. |
+| `session_native/display_query/refresh_cycle.rs` | One refresh-rate cycle: the read, the choice and the write. |
+| `session_native/display_query/display_port.rs` | The Display endpoint's route to its brightness and refresh-rate writes. |
 | `openblade-platform-windows::tray_message` | One registered Tray window message and its broadcast post. |
 | `openblade_windows_host::session_events` | The managed Tray message names and the performance notification encoding. |
 | `session_native/function_row.rs` | The role lifetime and the admission renewal. |
@@ -280,7 +284,9 @@ catalogued models:
   (`WindowsBladeTouchpadController`). Fn+P queues the performance shortcut
   (`FunctionP`) when the Agent is also built with
   `agent-performance-shortcut-v1`; otherwise it passes through. A reset
-  cancels a pending Fn+P (`CancelPendingPerformanceShortcut`).
+  cancels a pending Fn+P (`CancelPendingPerformanceShortcut`). Fn+R cycles
+  the refresh rate when the Agent is also built with
+  `agent-display-refresh-write-v1` (see [Refresh rate](#refresh-rate)).
 
 `tools/openblade-windows-host/tests/data/default-fn-layer-vectors.json` is
 recorded by `DefaultFnLayerNativeVectorTests`. Its catalog rows are keyed by
@@ -292,9 +298,6 @@ catalog through a verified status.
 
 Native differs from managed here:
 
-- **Fn+R passes through.** Managed cycles the refresh rate
-  (`Blade18FnActionExecutor`). The native refresh write lives inside the
-  Display endpoint's manual operation, with no caller this role can use.
 - **Local session.** The session is read when the run is admitted and again
   after a session or device change, off the hook thread
   (`active_console`); managed queries WTS in the hook.
@@ -324,6 +327,109 @@ Native differs from managed here:
   recorded; the row's `ActionNotApplied` names row actions only.
 - **Fn+P cancel.** Every reset cancels a pending Fn+P, as managed's does when
   a layer profile exists. Without the function-row role nothing queues one.
+
+## Refresh rate
+
+Fn+R moves the internal display to its next fixed refresh rate, as managed
+`Blade18FnActionExecutor.CycleRefreshRateAsync` does. It works with either
+function-row backend, because the default Fn layer's own keys do, on every
+model whose layer has the shortcut.
+
+- One read of the internal display gives the fixed options in their offered
+  order. The option after the current one is requested, and the last wraps to
+  the first. Dynamic options are skipped, and a dynamic or unclassified current
+  rate starts at the first fixed one. With fewer than two fixed options nothing
+  happens.
+- There is no on-screen display and no retry, as in managed. A failure is only
+  recorded, once per run of the same one, with the reason of a refused press.
+- A press queues on its own worker (`refresh.rs`): sixteen at most, run in
+  order, and a press that finds the queue full is dropped and recorded
+  (`BoundedEnumActionPump`). Neither the hook nor the row's action worker
+  waits for a display change.
+- A queued press runs only while the latest status still admits the layer and
+  its shortcut. Managed's `ResetFunctionPInput` (a status that withdraws the
+  input, a reconnect, a failed read, a suspend or a resume) and a stop drop
+  the queued presses and cancel the running one. A cancel counts until the submission; a submitted
+  change always runs to its readback.
+- A remote session passes the key through in the hook, as for the layer's
+  other keys. With another keyboard connected the key passes through too and
+  the press still acts once, from the laptop keyboard's own Raw Input packet
+  (`TryCreatePassThroughFnShortcut`), as Fn+P and Fn+T do.
+
+The change goes through the Display endpoint's own refresh-rate write
+(`DisplayPort::cycle_refresh`), so the Agent keeps one owner for display
+writes: the same option classification, `SDC_VALIDATE`, write fence (topology,
+Origin, session and power generation) immediately before the one `SDC_APPLY`,
+and confirming readback as `setRefreshRate`. While the endpoint publishes no
+route the hook passes Fn+R through. The role's end does not wait for a
+submitted change; the endpoint's withdrawal of its route does, for up to eight
+seconds before the drain.
+
+Like a display brightness step, and as managed, which writes through the
+`DisplayProfileApplier` and not the `DisplayAutomationCoordinator`, a cycle is
+not a manual operation. It sets no manual hold, keeps automation's baseline,
+ownership and pause, cancels no transition and waits for a running one at the
+display operation gate. The next transition applies its own target over it.
+
+Native differs from managed here:
+
+- **One turn at the gate.** The read and the write hold the display operation
+  gate together. Managed takes it for each, so another operation may run
+  between them.
+- **Admission.** The press is admitted by the latest verified status and the
+  Agent's trusted power context, both of which follow the open subscription.
+  Managed asks the Service for its status once more.
+- **Recorded step.** The checkpoint carries the step while it may submit, so
+  a crash during it leaves an unconfirmed change after the restart. A press
+  whose step cannot be recorded is refused and pauses nothing. With no power
+  source on record and none confirmed, the key is refused, as a brightness
+  step is.
+- **Unconfirmed change.** A change that may have been submitted without
+  confirmation leaves the refresh rate in doubt, and nothing else: automation
+  stays scheduled, held or paused exactly as without the press, as in managed.
+  Whatever writes the refresh rate next (a press, a transition, or the Tray's
+  own change) first reads the display once, under the same turn at the display
+  operation gate, and then goes on as a new request from the state it read
+  (`write::read_step_doubt`). A read that does not observe the refresh rate
+  resolves nothing, and nothing is submitted: a press and a Tray change are
+  refused, and a transition ends as over an unavailable display, after its one
+  retry, with no setting of its profile written and automation not paused.
+  A profile dropped this way is not applied when the display reads again; the
+  next power or application change applies the one then due. Managed writes
+  again without that read, so with brightness in doubt and unreadable it would
+  still apply the profile's refresh rate and HDR.
+- **What that read resolves.** Only the doubt a function-row step left in a
+  field about to be written. The doubt of a manual write or a transition, and
+  any pause or hold, stays for an explicit read, as opening the Tray's Display
+  page makes.
+- **Restart.** The checkpoint names a step's doubt in members managed ignores
+  (`FunctionRowStepRefreshRate`, `FunctionRowStepBrightness`,
+  `FunctionRowStepPause`), so all of this holds after a restart too. For
+  managed the record also shows a pause and the uncertain field, so managed
+  waits for its explicit read. A record without the members (from managed, or
+  from an earlier native build), a doubt already on record when the step began,
+  the fields of a transition the restart cut short and an unreadable checkpoint
+  wait for an explicit read. When the step's result could not be saved, the
+  record still shows the step, which costs the restarted Agent one read.
+- **Moved power source.** A confirmed change stays confirmed when the power
+  source changes before it ends. Managed traces that change as stale; it
+  records nothing either way.
+- **Suspend.** The reset runs in the session power relay's own suspend and
+  resume notification, as managed's does, and waits for nothing. Managed also
+  withdraws the layer's input until the next status, where native keeps the
+  latest status's admission. Managed drops the queued row keys too
+  (`functionRowInputPump.Reset`); a native F1-F12 press queued behind a
+  running action acts after the resume. A build without
+  `agent-session-power-relay-v1` resets at the status or reconnect that
+  follows.
+
+`tools/openblade-windows-host/tests/data/refresh-cycle-vectors.json` is
+recorded by `Blade18FnActionExecutorTests.NativeRefreshCycleVectors`, which
+also verifies it: fifteen display states and power sources with the option the
+managed executor writes. The Agent test
+`refresh_cycle::the_managed_executor_s_recorded_cycles_match` replays them. To
+regenerate, set `OPENBLADE_REGENERATE_NATIVE_REFRESH_CYCLE_VECTORS` to the data
+directory and run the managed test.
 
 ## Preference
 
@@ -381,6 +487,50 @@ the native Display endpoint serves the managed Display pipe
 (`OpenBlade.Session.Display.v1.<suffix>`), which the lease holds. A managed
 Agent must own that same pipe before it starts, so it never posts beside the
 native one.
+
+## Function-row status
+
+While the preference selects the Windows hook, the role writes
+`%LOCALAPPDATA%\OpenBlade\function-row-status-{session}.json`, the file the
+managed Tray reads, as managed `PublishWindowsFunctionRowStatus` and
+`FunctionRowWindowsTransferStatus` do. It has managed's envelope, member order
+and encoding, the backend `WindowsHook` and the Agent's process id:
+
+| State | When |
+| --- | --- |
+| `WaitingForRelease` | The Razer-driver worker holds the row. |
+| `RecoveryRequired` | The worker's uncertain exit left the row in recovery (`TransferInput`), or a journal may own the row or cannot be read (`InspectStartup`). |
+| `Off` | The default Fn layer serves Fn+F1-F12: its own keys work, and the saved primary mode does not apply. |
+| `Armed` | The hook is installed for the row on RZ09-0581 or RZ09-0528, Driver mode is active and the primary mode is known. |
+| `Paused` | Anything else, and always once the run was asked to stop. |
+
+- **When.** The supervisor evaluates the status after every Service status,
+  when a hook run installs its hook or ends, and when the driver coordinator's ownership
+  or the preference changes, and writes it only when it differs from the last
+  one. An ownership or preference change forgets the last one, because the
+  driver owner may have written the file since. A reconnect alone changes
+  nothing. Its thread is neither the hook's nor the status watcher's, so a
+  slow disk delays no key; the file follows within one supervisor step (100
+  milliseconds).
+- **Retirement.** The stopping Agent writes `Paused`. After a crash the Tray
+  reads the dead process id as `Paused`. With the Razer driver selected the
+  role writes nothing: that backend's coordinator owns the file
+  ([SnapTap](windows-native-agent-snap-tap.md)), and the Tray ignores a status
+  of a backend that is not selected.
+- **Failure.** A failed write is recorded once as `StatusNotWritten` and tried
+  again every second. Managed waits for its next evaluation. The file is
+  written beside the target and replaced, so a reader never sees half of it.
+
+The states tell what the native hook does, which differs from managed in
+three places. No hook is installed while the session is not the active console,
+without an admitted status or after an uncertain retirement, so the status is
+`Paused` there. A status without a primary mode reads `Paused` on the row's own
+models, where managed keeps the last mode. And between a layer-only run and the
+run that takes the row over after a driver owner released it, the file may read
+`Paused` for the one-second backoff. Nothing is written before the preference
+was read once; managed starts from its default. An unreadable journal's
+exception text is not in the file, only its reason. When the worker's recovery
+and a journal both hold the row, the failure names the worker's.
 
 ## Effects
 
@@ -501,9 +651,8 @@ does not offer to it, and every repeat of that press take the WMI route:
   automation's baseline, ownership, last source and pause, cancels no
   transition and waits for a running one at the gate. The next transition
   applies its own target over the step, as managed does. While the step may
-  submit, the checkpoint also records `AutomaticWritesPaused` and
-  `UncertainBrightness`, so a restart after a crash mid-step loads paused
-  with brightness unresolved, as after a manual write.
+  submit, the checkpoint records it, so a crash mid-step leaves an unconfirmed
+  step after the restart.
 - A confirmed step stays confirmed when the power context moves after its
   admission, as managed's step checks none. A source the step recorded but
   no longer matches is dropped where a record without a source is admitted.
@@ -512,7 +661,7 @@ does not offer to it, and every repeat of that press take the WMI route:
   external power with no source on record, a record without a hold is not
   admitted, so the key is refused and nothing changes.
 - The Display endpoint publishes its writer to the role through
-  `BrightnessPort` while the Agent holds the Display pipe, and withdraws it before
+  `DisplayPort` while the Agent holds the Display pipe, and withdraws it before
   draining the worker (`display_query::lifetime`). Without a published route
   the hook passes the key through, and a press admitted just before the
   withdrawal reports `Unsupported`. The endpoint sets its stop on every serving
@@ -523,22 +672,22 @@ does not offer to it, and every repeat of that press take the WMI route:
 Two choices are stricter than managed, which checks neither:
 
 - A key needs a trusted manual power context, as `setBrightness` does.
-- A step that may have been submitted without confirmation pauses automatic
-  writes and every brightness write, the keys included, until an explicit
-  read, as an unconfirmed `setBrightness` does, but without a manual hold.
-  The read that resolves it restores what the step found: a manual hold stays
-  and nothing is scheduled, and without one automation resumes. (After a
-  restart the record no longer shows which pause was the step's, so that read
-  resumes as after a manual write.) The action reports `Unsupported` and
-  ends that press's repeats; the hook run goes on, because the pause, not the
-  hook, holds the doubt. A poisoned recovery or gate lock or a lost worker
-  fails the step the same way, and every later write with it.
+- A step that may have been submitted without confirmation leaves the
+  brightness in doubt, as an unconfirmed Fn+R does the refresh rate
+  ([Refresh rate](#refresh-rate)): automation goes on as without the key, and
+  the next key, transition or Tray change of the brightness reads the display
+  first. The next key steps from the level it read. An explicit read resolves
+  the doubt as well. The action reports `Unsupported` and ends that press's
+  repeats; the hook run goes on, because the checkpoint, not the hook, holds
+  the doubt. A poisoned recovery or gate lock or a lost worker fails the step
+  the same way, and every later write with it.
 
 The rest follow managed:
 
 - A failed step ends that press's repeats, as managed drops its route when the
   controller throws. The next press steps again. A step refused before any
-  submission (paused, no trusted power, an unsaved record, a stale fence)
+  submission (a field in doubt, no trusted power, an unsaved record, a stale
+  fence)
   reports `Unsupported`, so the hook run goes on as managed's pump does after
   the error. A step refused before its record reads no reply and writes no
   checkpoint.
@@ -570,7 +719,7 @@ place that says which:
   `stepKeyboardBrightness` does;
 - the display brightness keys while the status reports the usage Available,
   or, with the brightness write, while the Display endpoint publishes its
-  route (`BrightnessPort::watch` tells the admission of each publication and
+  route (`DisplayPort::watch` tells the admission of each publication and
   withdrawal).
 
 A press admitted just before its action stops being performable still reaches
@@ -638,6 +787,16 @@ differences. To regenerate, set
 `OPENBLADE_REGENERATE_NATIVE_FUNCTION_KEY_VECTORS` to the data directory and
 run the managed test.
 
+`tools/openblade-windows-host/tests/data/function-row-status-vectors.json` is
+recorded by `ServiceReactiveLightingLoopTests.NativeFunctionRowStatusVectors`,
+which also verifies it: sixteen step sequences of statuses, reconnects, an ended
+source, backend changes, a real driver coordinator's hold and recovery, real
+journals and a stop, with the bytes `SnapTapStatusStore` wrote after each step.
+The Agent test `function_row::tests::status` drives the supervisor through
+them. To regenerate, set
+`OPENBLADE_REGENERATE_NATIVE_FUNCTION_ROW_STATUS_VECTORS` to the data directory
+and run the managed test.
+
 The domain test `function_row_vectors` replays the cases, and the Agent test
 `function_row::tests::vectors` projects the status rows and parses the
 preference rows. Native differs in two
@@ -674,11 +833,9 @@ data directory and run the managed test.
 - A press is not sent to a Service whose status does not report the display
   usage Available, so it takes the WMI route at once; managed asks and falls
   back on Blocked.
-- Fn+R on the default Fn layer (see [Default Fn layer](#default-fn-layer)).
 - The managed fallback from an absent `functionKeyPrimary` to the active
   profile's laptop behavior, which only the RZ09-0484's relayed driver row has.
   The recorded default profile does not exercise it.
-- The function-row status the managed loop publishes to the Tray.
 - Live Windows validation of the installed hook.
 
 ## Known limits

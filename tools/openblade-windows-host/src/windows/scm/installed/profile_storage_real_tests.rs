@@ -282,6 +282,11 @@ fn the_store_leaves_a_failed_stage_and_only_its_owner_discards_it() {
 struct NoCustody;
 
 impl crate::installed::readiness::mailbox_read::ReadCustody for NoCustody {
+    fn unclean_end(
+        &self,
+    ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+        None
+    }
     fn authorize(&self) -> Option<crate::discovery::performance::ReadAdmission> {
         None
     }

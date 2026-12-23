@@ -402,6 +402,8 @@ public sealed partial class SetupBackendCutoverTests
             }
         }
 
+        public void EnsureNoForeignReservation(int? serviceProcessId) => guardian.EnsureNoForeignReservation(serviceProcessId);
+
         public void Acquire(Backend incoming, string buildSha256)
         {
             Assert.True(retirementStarted);

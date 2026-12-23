@@ -14,7 +14,7 @@ use super::{
     marker::{FILE, Helper, Marker, MarkerFile, Unbound, can_discard},
     preference::{self, Selection},
     publisher::{Finished, Publisher},
-    status::{Driver, DriverStatusFiles, Failure, State, Status, StatusFile},
+    status::{Driver, DriverStatusFiles, Failure, State, Status, snap_tap_file},
     time::{self, Ticks},
     worker::Stop,
 };
@@ -491,7 +491,7 @@ fn previous() -> Marker {
 #[test]
 fn the_status_file_is_replaced_whole() {
     let directory = scratch("status");
-    let file = StatusFile::new(&directory, 7);
+    let file = snap_tap_file(&directory, 7);
     assert!(file.path().ends_with("snap-tap-status-7.json"));
     let status = |state| Status {
         state,

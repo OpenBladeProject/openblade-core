@@ -7,7 +7,7 @@ use super::*;
 
 /// A guard whose ownership and announced changes the test sets.
 #[derive(Clone, Copy, Debug)]
-struct Announced {
+pub(super) struct Announced {
     ownership: Ownership,
     change: Option<bool>,
 }
@@ -22,10 +22,13 @@ impl Guard for Scripted<Announced> {
     }
 }
 
-type AnnouncedSupervisor =
+pub(super) type AnnouncedSupervisor =
     Supervisor<FakeHooks, Scripted<Option<Backend>>, Scripted<Announced>, fn() -> bool>;
 
-fn announced(rig: &Rig, ownership: Ownership) -> (Scripted<Announced>, AnnouncedSupervisor) {
+pub(super) fn announced(
+    rig: &Rig,
+    ownership: Ownership,
+) -> (Scripted<Announced>, AnnouncedSupervisor) {
     let guard = Scripted(Arc::new(Mutex::new(Announced {
         ownership,
         change: None,
@@ -42,7 +45,7 @@ fn announced(rig: &Rig, ownership: Ownership) -> (Scripted<Announced>, Announced
     (guard, supervisor)
 }
 
-fn set(guard: &Scripted<Announced>, ownership: Ownership, change: Option<bool>) {
+pub(super) fn set(guard: &Scripted<Announced>, ownership: Ownership, change: Option<bool>) {
     *guard.0.lock().unwrap() = Announced { ownership, change };
 }
 

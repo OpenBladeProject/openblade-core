@@ -842,7 +842,7 @@ async fn in_memory_guarded_no_reader_serves_status_subscription_and_own_transpor
                 initial["status"]["message"]
                     .as_str()
                     .unwrap()
-                    .contains("before native I/O")
+                    .contains("could not start reading this laptop")
             );
             assert!(initial["status"]["confirmedState"].is_null());
             get_status(&tx).await;

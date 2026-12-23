@@ -47,11 +47,16 @@ record. Only the process that activated that Store can publish its retirement.
 The older hardware-compile prototype authority remains unavailable and is not
 on this installed route.
 
-A restarted, already consumed epoch can obtain process-bound read-only recovery
-custody after acquiring the original exclusion and owner writer handles. Its
-separate recovery acquisition/retirement records do not certify the original
-process's retirement and cannot activate a writer. Valid unresolved owner history
-remains readable and prevents a new mutation reservation.
+A later process of a generation writes again only after a clean end: the
+owner history is empty or ends Retired and the thermal journal is settled
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+It then publishes its own Reserved and Active records, after that Retired
+record when there is one. After any other end it obtains process-bound
+read-only recovery custody once it holds the original exclusion and owner
+writer handles. Its
+separate read-run records do not certify an earlier process's retirement and
+cannot activate a writer. Valid unresolved owner history remains readable and
+prevents a new mutation reservation.
 
 ### Low-power gate
 
@@ -796,8 +801,8 @@ Native differs from managed here in these ways:
   Service was down from the one it entered. Where the earlier process had
   seen HyperBoost off and could not settle the journal before it stopped, a
   HyperBoost active at the restart's first reading reads as owned and is
-  exited at the next boundary, by a Service that may write: one of a later
-  generation (below). The journal stays unsettled only where no
+  exited at a later boundary, by a Service that may write: one that follows a
+  clean end (below). The journal stays unsettled only where no
   write was admitted: an unsettled row, an owned fan change the Stop's
   handback could not close, no cleanup admission (a competing controller,
   unknown Windows power, a lease that never activated), a journal segment
@@ -980,8 +985,8 @@ Native differs from managed here in these ways:
     owned for the next display-off, battery boundary, suspend or Stop. A
     possible submission fences the store without replay.
   - Only HyperBoost this process entered is exited: the entry row's `owner`
-    must be this generation's. An earlier generation that could hand its
-    ownership on ended in a completed drain, so HyperBoost still on under its
+    must be this process's own run. An earlier process that could hand its
+    ownership on had retired its run, so HyperBoost still on under its
     entry was left by a refused Stop exit or entered outside OpenBlade while
     the Service was down, and nothing durable tells those apart. Managed's
     `ownsHyperBoost` is false after an ordinary start too. The battery, suspend
@@ -1007,11 +1012,11 @@ Native differs from managed here in these ways:
   inherited fan ownership. A native session left active, by a refused Stop
   exit or a crash, is HyperBoost active without a managed ownership journal, which
   managed treats as an external change; a native restart after a refused Stop
-  reads its ownership again from the journal, but cannot act on it (below).
+  reads its ownership again from the journal and may end it later (below).
 - Native has no unexpected-exit recovery for HyperBoost. Managed's next start
   exits a session it still owns (`ReconcileUnexpectedExitAsync`), after a
   crash and also after a Stop whose cleanup was refused, since both keep its
-  run marker. Native stays fail-closed at both:
+  run marker. A native start exits nothing after either:
   - After a crash the owner chain's last record is not Retired
     (`native_owner_record`), so no later native generation may activate its
     mutation lane (`durable_owner::activate_bound`), and any later process of
@@ -1021,15 +1026,19 @@ Native differs from managed here in these ways:
     is a wider change of custody than this exit. HyperBoost therefore stays on
     after a crash, an unplug included, until Setup hands the generation back to
     managed or the user turns it off elsewhere.
-  - After a refused Stop, a restart of the same installation keeps the epoch
-    it already consumed and reads through a recovery-only lease too. It writes
-    nothing at a battery boundary, suspend, display-off or Stop, and refuses
-    an explicit exit. HyperBoost stays on, as after a crash.
-  - Only a later generation that Setup activates over the retired one has a
-    writer. Its journal reads the same as when HyperBoost was turned off and
-    entered outside OpenBlade while the Service was down. Ending it at the
-    first reading could end that one, so the start exits nothing. The next
-    battery boundary, suspend, Stop or explicit exit does.
+  - A Stop that refused the exit still retires its owner run. Over a settled
+    journal that is a clean end, so the next process, of the same generation
+    or a later one, may write
+    ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+    Its journal reads the same as when HyperBoost was turned off and entered
+    outside OpenBlade while the Service was down. Ending it at the first
+    reading could end that one, so the start exits nothing. The next battery
+    boundary or explicit exit does, and so does a suspend or Stop once this
+    process has activated its write lease. A display-off does not.
+  - A Stop whose exit left an unsettled row is not a clean end. The next
+    process reads through a recovery-only lease, as after a crash: it writes
+    nothing at any boundary and refuses an explicit exit, and HyperBoost
+    stays on.
 - Without the lifecycle triggers, the native composition has no HyperBoost
   probes, so every request replies `HyperBoost control is unavailable right
   now.` before any read or write, and nothing natively enters HyperBoost
@@ -1427,6 +1436,7 @@ The flag is true when any of these holds:
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
 | Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3 without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
 | Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3, with or without presence |
+| None: managed keeps no owner history | the process is recovery-only (`with_recovery_only`, [restart continuity](windows-native-package-epochs.md#restart-continuity)); it stays true for the life of the process |
 
 Still forced true: the initial and unavailable statuses, a retained read, a
 status stripped of its read witness, a status redacted for another caller
@@ -1450,8 +1460,11 @@ once at composition beside the transaction seed and kept, since nothing in the
 process writes the journal before a capture. A last row that is unsettled, an
 owned HyperBoost entry, an unreadable journal, or a replace stage left behind
 (`thermal-mutation.journal.pending`, which makes every store open refuse)
-blocks. A failed read is not kept and is read again at the next status. An
-interrupted rollover therefore over-blocks until the first capture recovers it.
+blocks. A failed read is not kept and is read again at the next status. All of
+these but the owned HyperBoost entry are also unclean ends, which block for
+the life of the process
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+An interrupted rollover is one too, so no capture recovers it.
 The per-user markers (`manual-overrides.json.pending`,
 `battery-configuration.commit.json.recovery-required`) cannot be read before a
 user is known, so they are not part of the pre-capture answer.
@@ -4959,8 +4972,9 @@ guardian's admission readers (`WindowsAdmissionReaders`), opening no device.
 The Service inspects the guardian store once at start
 (`fan_stop_startup::load_windows` over the shared `ReservationStore`); the
 status, every writer and the client share that disposition, as managed's
-client reads it once at construction. When the client's installation
-checks fail it reports the guardian unavailable and starts nothing.
+client reads it once at construction. When the epoch has no guardian, or the
+client's installation checks fail, it reports the guardian unavailable and
+starts nothing ([The guardian image](#the-guardian-image)).
 
 Entry reading. A Stop request reads the device afresh under the operation
 gate, as managed's `ReadFanStopServiceAdmissionAsync` does before
@@ -5337,10 +5351,60 @@ owner, and it never retries a launch.
   `guardian_installation`, which the guardian also uses. The client keeps
   its exception names in its own `failure` module.
 
+#### The guardian image
+
+The client starts only the guardian that the Service's own package epoch
+holds. `Origin::guardian_image` gives it that image as one value,
+`GuardianImage`: the path in the epoch's app folder, the SHA-256 the package
+records, and the custody's open handle. Managed instead names
+`OpenBlade.FanStop.Guardian.exe` beside the Service.
+
+- An epoch whose package has no guardian gives none. Fan Stop then reports
+  `GuardianUnavailable` with the message "Fan Stop is unavailable: the
+  installed version does not include its safety guardian.", where managed
+  reports no message. Nothing is checked, written, reserved or started, and no
+  other file is looked for, the Program Files copy included.
+- The custody opens the image for reading and shares reading only. Windows
+  then refuses every open for writing or deleting, so the file cannot be
+  changed, deleted, renamed or replaced, and it refuses to move a folder above
+  it. The loader opens an image for execution and shares reading and deleting,
+  which that handle allows, and so do the checks of the client and of the
+  guardian. The client shares the custody's handle until its last run has
+  ended.
+- Share modes do not cover byte-range locks, and a user who may read the image
+  could lock it exclusively and so fail the owner's check. The handle
+  therefore also holds a shared lock, which lets everyone read and refuses
+  every exclusive one. An image that is already locked is refused.
+- Before a start reserves anything, the client pins the path from the drive
+  down, applies managed's protection rule to the file and its folder, and
+  requires the path to name the held file and its bytes to have the recorded
+  digest. Any difference is `NotSubmitted`. The pin lasts until the proxy
+  exists, so nothing can change between the check and `CreateProcessW`.
+  Managed checks path and protection once, when the Service starts.
+- The owner that connects must run from that path. The image is pinned and
+  checked again first, so the path still names the held file. The guardian of
+  another epoch, or the managed app's, is another image even with equal bytes:
+  the run ends as `RecoveryRequired`, its reservation stays, and the client
+  only releases its handle.
+- A reservation that a failed start leaves stays until it is resolved, and
+  nothing in the product resolves it yet; this must be solved before Fan Stop
+  is admitted.
+- A guardian that an earlier epoch or the managed app left running keeps its
+  reservation in the shared store. The Service then starts unresolved, or a
+  reservation made later is refused, and no second owner starts. The owner's
+  exclusion refuses one as well.
+- The guardian checks its own image and `OpenBlade.Service.exe` beside it, as
+  before; an epoch's app folder has both. Its proxy now holds its image until
+  the owner exists. Managed's proxy does not.
+
+Both package readers still refuse a package with a guardian and a Service with
+this client, so every production epoch today gives none.
+
 The module's documentation lists every deviation from managed, and the
 cases it keeps as managed has them. The tests drive the client through its
 seams with an in-memory store, a scripted pipe, proxy and owner, and a
-thread seam. No test opens a pipe, starts a process or opens the store.
+thread seam. The image tests use real files in a private temporary folder. No
+test opens a pipe, starts a process or opens the store.
 
 Attended validation on the installed Service covers what the seams stand
 in for:
@@ -5349,7 +5413,8 @@ in for:
    DACL. The LocalSystem owner connects at the identification level; a
    process of another account, an administrator's included, cannot. A
    second pipe of the same name refuses the run.
-2. The proxy starts without a window in the Service's directory, with no
+2. The proxy starts from the held image while the Service keeps it open,
+   without a window, in the epoch's app folder, with no
    standard input or error and its standard output on the `.Output` pipe.
    The Service keeps no write end, so the proxy's exit ends that stream.
 3. The identity arrives on that pipe within the shared 15 s budget. A

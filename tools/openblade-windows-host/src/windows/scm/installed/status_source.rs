@@ -570,8 +570,9 @@ pub(super) fn native_status_source(
         }
         // The guardian controller over managed's Windows client
         // (`WindowsFanStopGuardianClient`), with the startup disposition read
-        // above. The client reports the guardian unavailable, and starts
-        // nothing, when its installation checks fail; its availability reads
+        // above. The guardian is the image this Service's own epoch holds. The
+        // client reports it unavailable, and starts nothing, when the epoch
+        // has none or its installation checks fail; its availability reads
         // the reviewed contract and running EC firmware from the host's
         // registry and SMBIOS, opening no device.
         // The pump's input is the continuity the maintenance pass publishes.
@@ -587,6 +588,7 @@ pub(super) fn native_status_source(
             }));
             let pump = continuity.clone();
             let client = fan_stop_client::windows::installed(
+                origin.guardian_image()?,
                 inner.fan_stop_startup.disposition(),
                 || {
                     super::thermal_mutation::fan_stop_availability(
