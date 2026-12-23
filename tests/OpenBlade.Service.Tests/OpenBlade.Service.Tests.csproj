@@ -22,11 +22,12 @@
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v2.json" Link="managed-mailbox-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v1.json" Link="managed-mailbox-handoff-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="WindowsReplay\v1\*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../tools/openblade-windows-host/tests/data/profile-set-vectors-v28.json" Link="profile-set-vectors-v28.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/profile-set-vectors-v29.json" Link="profile-set-vectors-v29.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0581.json" Link="profile-capabilities-rz09-0581.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0528.json" Link="profile-capabilities-rz09-0528.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-aggregate-vectors.json" Link="profile-aggregate-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-migration-vectors.json" Link="profile-migration-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/profile-frame-limit-vectors.json" Link="profile-frame-limit-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-ordinal-ignore-case.json" Link="profile-ordinal-ignore-case.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-resolution-vectors.json" Link="profile-resolution-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/low-power-gate-vectors.json" Link="low-power-gate-vectors.json" CopyToOutputDirectory="PreserveNewest" />

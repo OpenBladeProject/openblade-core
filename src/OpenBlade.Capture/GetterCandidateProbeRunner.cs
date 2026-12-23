@@ -16,39 +16,6 @@ internal static class GetterCandidateProbeFactory
     private static readonly TimeSpan CleanupTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan FeatureReportSettleDelay = TimeSpan.FromMilliseconds(20);
 
-    internal static IGetterCandidateProbeRunner CreateFunctionKeyPrimaryWindows() =>
-        new FunctionKeyPrimaryGetterCandidateProbeRunner(
-            static () => new ValidationRunContext(),
-            CreateStrictActorFactory(),
-            TimeProvider.System,
-            ExchangeTimeout,
-            CleanupTimeout);
-
-    internal static IGetterCandidateProbeRunner CreateGamingModeWindows() =>
-        new GamingModeGetterCandidateProbeRunner(
-            static () => new ValidationRunContext(),
-            CreateStrictActorFactory(),
-            TimeProvider.System,
-            ExchangeTimeout,
-            CleanupTimeout);
-
-    internal static IGetterCandidateProbeRunner
-        CreateFunctionKeyPrimaryRz090528Windows() =>
-        new FunctionKeyPrimaryGetterCandidateProbeRunner(
-            static () => new ValidationRunContext(),
-            CreateRz090528AdvisoryActorFactory(),
-            TimeProvider.System,
-            ExchangeTimeout,
-            CleanupTimeout);
-
-    internal static IGetterCandidateProbeRunner CreateGamingModeRz090528Windows() =>
-        new GamingModeGetterCandidateProbeRunner(
-            static () => new ValidationRunContext(),
-            CreateRz090528AdvisoryActorFactory(),
-            TimeProvider.System,
-            ExchangeTimeout,
-            CleanupTimeout);
-
     internal static IGetterCandidateProbeRunner CreateDeviceModeRz090528Windows() =>
         new DeviceModeQueryRunner(
             static () => new ValidationRunContext(),
@@ -61,23 +28,6 @@ internal static class GetterCandidateProbeFactory
         new DeviceModeQueryRunner(
             static () => new ValidationRunContext(),
             CreateStrictActorFactory(),
-            TimeProvider.System,
-            ExchangeTimeout,
-            CleanupTimeout);
-
-    internal static IDeviceModeValidationRunner CreateDeviceModeValidationWindows() =>
-        new DeviceModeValidationRunner(
-            static () => new ValidationRunContext(),
-            CreateStrictActorFactory(),
-            TimeProvider.System,
-            ExchangeTimeout,
-            CleanupTimeout);
-
-    internal static IDeviceModeValidationRunner
-        CreateDeviceModeValidationRz090528Windows() =>
-        new DeviceModeValidationRunner(
-            static () => new ValidationRunContext(),
-            CreateRz090528ActorFactory(ControllerExclusivityPolicy.Strict),
             TimeProvider.System,
             ExchangeTimeout,
             CleanupTimeout);
@@ -107,10 +57,6 @@ internal static class GetterCandidateProbeFactory
     }
 
     private static IValidationActorFactory CreateRz090528AdvisoryActorFactory()
-        => CreateRz090528ActorFactory(ControllerExclusivityPolicy.Advisory);
-
-    private static IValidationActorFactory CreateRz090528ActorFactory(
-        ControllerExclusivityPolicy policy)
     {
         var native = new WindowsHidNative();
         var registry = new WindowsRegistryValueSource();
@@ -124,7 +70,7 @@ internal static class GetterCandidateProbeFactory
                 WindowsHostIdentitySource.Rz090528Identity),
             guard,
             native,
-            policy,
+            ControllerExclusivityPolicy.Advisory,
             new HidHandleIdentity(
                 VendorId: 0x1532,
                 ProductId: 0x02C6,
@@ -137,12 +83,12 @@ internal static class GetterCandidateProbeFactory
             guard,
             TimeProvider.System,
             ExchangeTimeout,
-            policy,
+            ControllerExclusivityPolicy.Advisory,
             TimeSpan.FromMilliseconds(30));
     }
 }
 
-internal abstract class GetterCandidateProbeRunner : IGetterCandidateProbeRunner
+internal sealed class DeviceModeQueryRunner : IGetterCandidateProbeRunner
 {
     private readonly Func<ValidationRunContext> createContext;
     private readonly IValidationActorFactory actorFactory;
@@ -152,7 +98,7 @@ internal abstract class GetterCandidateProbeRunner : IGetterCandidateProbeRunner
     private readonly PendingDisposalRegistry pendingDisposals;
     private int started;
 
-    protected GetterCandidateProbeRunner(
+    internal DeviceModeQueryRunner(
         Func<ValidationRunContext> createContext,
         IValidationActorFactory actorFactory,
         TimeProvider timeProvider,
@@ -170,7 +116,13 @@ internal abstract class GetterCandidateProbeRunner : IGetterCandidateProbeRunner
         this.pendingDisposals = pendingDisposals ?? PendingDisposalRegistry.Shared;
     }
 
-    protected abstract RazerCommandSpec CreateFixedCommand();
+    private static RazerCommandSpec CreateCommand() =>
+        new(
+            DeviceModeProtocol.OperationClass,
+            DeviceModeProtocol.QueryOperationId,
+            DeviceModeProtocol.QueryArguments.ToArray(),
+            expectedPayloadLength: 2,
+            payload => DeviceModeProtocol.TryDecodeQuery(payload.Span, out _));
 
     public async Task<HidSessionResult<GetterCandidateProbeSnapshot>> RunAsync(
         CancellationToken cancellationToken)
@@ -216,7 +168,7 @@ internal abstract class GetterCandidateProbeRunner : IGetterCandidateProbeRunner
             cancellationToken.ThrowIfCancellationRequested();
             HidSessionResult<ReadOnlyMemory<byte>> response =
                 await actor.Session.ExecuteAsync(
-                    CreateFixedCommand(),
+                    CreateCommand(),
                     () => TransactionIdAssignment.Valid(transactionId),
                     exchangeTimeout,
                     cancellationToken).ConfigureAwait(false);
@@ -255,79 +207,4 @@ internal abstract class GetterCandidateProbeRunner : IGetterCandidateProbeRunner
         HidSessionFailureKind failure,
         HidSessionFailureDiagnostic? diagnostic = null) =>
         new(null, failure) { Diagnostic = diagnostic };
-}
-
-internal sealed class FunctionKeyPrimaryGetterCandidateProbeRunner
-    : GetterCandidateProbeRunner
-{
-    internal FunctionKeyPrimaryGetterCandidateProbeRunner(
-        Func<ValidationRunContext> createContext,
-        IValidationActorFactory actorFactory,
-        TimeProvider timeProvider,
-        TimeSpan exchangeTimeout,
-        TimeSpan cleanupTimeout,
-        PendingDisposalRegistry? pendingDisposals = null)
-        : base(
-            createContext,
-            actorFactory,
-            timeProvider,
-            exchangeTimeout,
-            cleanupTimeout,
-            pendingDisposals)
-    {
-    }
-
-    protected override RazerCommandSpec CreateFixedCommand() =>
-        new(0x02, 0x86, [0x01, 0x00], expectedPayloadLength: 2);
-}
-
-internal sealed class GamingModeGetterCandidateProbeRunner : GetterCandidateProbeRunner
-{
-    internal GamingModeGetterCandidateProbeRunner(
-        Func<ValidationRunContext> createContext,
-        IValidationActorFactory actorFactory,
-        TimeProvider timeProvider,
-        TimeSpan exchangeTimeout,
-        TimeSpan cleanupTimeout,
-        PendingDisposalRegistry? pendingDisposals = null)
-        : base(
-            createContext,
-            actorFactory,
-            timeProvider,
-            exchangeTimeout,
-            cleanupTimeout,
-            pendingDisposals)
-    {
-    }
-
-    protected override RazerCommandSpec CreateFixedCommand() =>
-        new(0x00, 0x88, [0x00, 0x00, 0x00, 0x00], expectedPayloadLength: 4);
-}
-
-internal sealed class DeviceModeQueryRunner : GetterCandidateProbeRunner
-{
-    internal DeviceModeQueryRunner(
-        Func<ValidationRunContext> createContext,
-        IValidationActorFactory actorFactory,
-        TimeProvider timeProvider,
-        TimeSpan exchangeTimeout,
-        TimeSpan cleanupTimeout,
-        PendingDisposalRegistry? pendingDisposals = null)
-        : base(
-            createContext,
-            actorFactory,
-            timeProvider,
-            exchangeTimeout,
-            cleanupTimeout,
-            pendingDisposals)
-    {
-    }
-
-    protected override RazerCommandSpec CreateFixedCommand() =>
-        new(
-            DeviceModeProtocol.OperationClass,
-            DeviceModeProtocol.QueryOperationId,
-            DeviceModeProtocol.QueryArguments.ToArray(),
-            expectedPayloadLength: 2,
-            payload => DeviceModeProtocol.TryDecodeQuery(payload.Span, out _));
 }

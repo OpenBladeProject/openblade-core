@@ -52,6 +52,10 @@ internal sealed class NativePackageRecipe
         Images = [ServiceImage, AgentImage, GuardianImage],
     };
 
+    // The images of every version, also of one this build does not admit: for a
+    // reader that only tells an epoch's own files from foreign ones.
+    internal static ImmutableArray<NativePackageImage> KnownImages { get; } = [.. ServiceAndAgent.Images.Union(WithGuardian.Images)];
+
     internal required string Name { get; init; }
     internal required string PackageHeader { get; init; }
     internal required int PackageLines { get; init; }
@@ -81,6 +85,9 @@ internal sealed class NativePackageRecipe
     }
 
     internal static NativePackageRecipe OfEpochRecord(byte[] record) => For(HasHeader(record, EpochV2));
+
+    // Whether this build reads the epoch records of this version at all.
+    internal static bool AdmitsEpochRecord(byte[] record) => AdmitsGuardian || !HasHeader(record, EpochV2);
 
     internal static (NativePackageRecipe Recipe, string[] Fields) ReadPackageRecord(byte[] record)
     {

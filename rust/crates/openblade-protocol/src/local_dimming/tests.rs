@@ -22,7 +22,7 @@ fn rows(name: &str) -> Vec<Value> {
 #[test]
 fn only_the_managed_models_admit_a_clear() {
     let models = rows("models");
-    assert_eq!(models.len(), 25);
+    assert_eq!(models.len(), 40);
     let managed: Vec<u16> = models
         .iter()
         .filter(|row| row["supportsClear"].as_bool().unwrap())

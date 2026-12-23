@@ -60,7 +60,7 @@ async fn step(rig: &Rig, n: u8) -> (i64, String) {
     let response = rig
         .request(json!({
             "operation": "stepKeyboardBrightness",
-            "version": 93,
+            "version": 94,
             "requestId": format!("dddddddd-bbbb-cccc-dddd-{n:012}"),
             "direction": 1,
             "lifetime": 0,

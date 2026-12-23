@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "reviewDate": "2026-11-14",
-  "physicalValidation": "This unclassified-external admission is source-reviewed and physically untested on all 22 models, including 0528/0581. Existing physical evidence applies only to its original scope.",
+  "physicalValidation": "This unclassified-external admission is source-reviewed and physically untested on all models, including 0528/0581. Existing physical evidence applies only to its original scope.",
   "sourceHandling": "Official pinned sources read as inert bytes; every complete-file size/hash and UTF-8 segment verified. No vendor execution or hardware.",
   "contract": {
     "classification": "Unknown remains Unknown; Windows AC proves external presence, not charger connector or adequate wattage.",
@@ -9,6 +9,7 @@
     "unrecognizedValue": "A successful correlated exact two-byte reply with unknown wattage levels remains Unknown.",
     "blocked": "New/Busy/Timeout, outer USB/native errors (including numeric3/5), cancellation, retirement uncertainty, bad framing/checksum/correlation, Windows/firmware contradiction, unknown Windows source, and ambiguous SET always stop.",
     "purpose": "Explicit ordinary operation whitelist, including Custom levels and existing Maximum Fans. HyperBoost including indirect exit, voltage, native OC, CPU power limits and clock offsets retain separate gates.",
+    "batteryModeHandback": "Reviewed 2026-12-22 for all 40 models from the pinned policy files or the excerpts recorded here. After a failed adapter read, the helper returns not low power, so the ordinary setter writes the mode value and fan flag it was given instead of redirecting to raw 0. OpenBlade therefore admits 0D/02 with raw 3 or 6 and flag 0 when confirmed manual fans return to Automatic in that same mode. Selecting raw 3 or 6, or entering manual fans in them, stays blocked. Synapse is not shown handling a leftover mode specifically; that use is inferred from the shared write. This covers a rejected or failed adapter read. When the read succeeds with wattage levels OpenBlade does not recognize, the helper still compares them and may report low power, which sends the setter to raw 0; OpenBlade keeps the reported mode there too, because it only clears the fan flag.",
     "freshWrite": "Every ordinary SET retains fresh identity/controller/session/Windows source, per-SET adapter observation, current preset/manual flags and0D83metadata where applicable, native queue source lock, independent readback and stop-on-ambiguity."
   },
   "sources": [
@@ -311,6 +312,186 @@
       "url": "https://apps.razer.com/synapse/products/587/mw/rzDevice25.3f6122e4198db2aa2c78.js",
       "bytes": 279034,
       "sha256": "E9D7EEE99E20994ED8216887AE6BE2C72CA738EA1BB915B6FACEBA79648638B3"
+    },
+    {
+      "id": "563-policy",
+      "url": "https://apps.razer.com/synapse/products/563/mw/6737.599bb87353ac625d1ca4.js",
+      "bytes": 2353901,
+      "sha256": "057FF3CC34122348499A6EBE3CC50F161883A56B8734C0A1BC4E2F0CACB060F8"
+    },
+    {
+      "id": "563-device",
+      "url": "https://apps.razer.com/synapse/products/563/mw/rzDevice25.dd8879a691271495297b.js",
+      "bytes": 279026,
+      "sha256": "955B52197821FA6276021422D17707A1C348E8183225BDD75C4E9870A115397A"
+    },
+    {
+      "id": "569-policy",
+      "url": "https://apps.razer.com/synapse/products/569/mw/6737.f9665d55072e9fe17dc4.js",
+      "bytes": 2344056,
+      "sha256": "7411D5E4A7CB9FA5C622D1FA5817719489C03F18B5E2CFC50BC8E5930DED743E"
+    },
+    {
+      "id": "569-device",
+      "url": "https://apps.razer.com/synapse/products/569/mw/rzDevice25.6599aa953a3cca939ca6.js",
+      "bytes": 277034,
+      "sha256": "AD1B37D5A85DCDF3A07F364BE426B5AE5127D6C0079ABE9989C4079BB1460D17"
+    },
+    {
+      "id": "570-policy",
+      "url": "https://apps.razer.com/synapse/products/570/mw/6737.d5ebfc426308f239bca4.js",
+      "bytes": 2353649,
+      "sha256": "97EB9226997983AA257FC60903E969F63B244B3456BEFA9E169D4C2324176BBB"
+    },
+    {
+      "id": "570-device",
+      "url": "https://apps.razer.com/synapse/products/570/mw/rzDevice25.e7f66a40f46ba7c309a0.js",
+      "bytes": 279028,
+      "sha256": "19820C6B8B69AF7CF1150F3797976E8AC3E1636FEF980E30753764A595966469"
+    },
+    {
+      "id": "571-policy",
+      "url": "https://apps.razer.com/synapse/products/571/mw/6737.976e8ced3d5267b5a8ac.js",
+      "bytes": 2345725,
+      "sha256": "2627E2FE51A66B0A019165D5C106DF2215CC35C62E9F754B45E95A51805D6E6C"
+    },
+    {
+      "id": "571-device",
+      "url": "https://apps.razer.com/synapse/products/571/mw/rzDevice25.cd55ef3975c900b12c6e.js",
+      "bytes": 277058,
+      "sha256": "62F29B303305AF62F98751BB761B3496C1DC9CC3C8E710FADD85F81928F45A43"
+    },
+    {
+      "id": "576-policy",
+      "url": "https://apps.razer.com/synapse/products/576/mw/6737.87935c1318ecfc0bd94f.js",
+      "bytes": 2353901,
+      "sha256": "B62AC4E4B4F6D8FC4E232204124E81080DE9BE0861DAF8897D8CBD4201C4E061"
+    },
+    {
+      "id": "576-device",
+      "url": "https://apps.razer.com/synapse/products/576/mw/rzDevice25.78545fb8a52c311c0bcb.js",
+      "bytes": 279026,
+      "sha256": "AF09E1337DD87545B759F670872DF5906E498AE71C340A35BFCB99E35D57FDB7"
+    },
+    {
+      "id": "586-policy",
+      "url": "https://apps.razer.com/synapse/products/586/mw/2592.605cc8eafaedc88c8ae1.js",
+      "bytes": 2397628,
+      "sha256": "40D16BB7006F88CB897B4743EC353DCE5CF1A90EECEE4C3D8F3EBF335DCAD331"
+    },
+    {
+      "id": "586-device",
+      "url": "https://apps.razer.com/synapse/products/586/mw/rzDevice25.91d957d6befe0588b356.js",
+      "bytes": 275170,
+      "sha256": "40D2C1D61B09334AD66FC80C5F59D2BC4B5449FB455B338AA683211C47B0D84F"
+    },
+    {
+      "id": "589-policy",
+      "url": "https://apps.razer.com/synapse/products/589/mw/6737.ac322f4982296e47aa97.js",
+      "bytes": 2353909,
+      "sha256": "CF8D8DA0684F32C9208E9AEBD9A5B610AA51DA95FC5E18721DDFE2778AE6C534"
+    },
+    {
+      "id": "589-device",
+      "url": "https://apps.razer.com/synapse/products/589/mw/rzDevice25.2f4c2229099165213748.js",
+      "bytes": 279034,
+      "sha256": "BFB282580D94B4CFF50B2EF443866BC3D3DDF0DC3C87DFE24BDB876532B129D8"
+    },
+    {
+      "id": "594-policy",
+      "url": "https://apps.razer.com/synapse/products/594/mw/6737.f320dffd35bf6cfdf490.js",
+      "bytes": 2353647,
+      "sha256": "D0ECB95C809AE9546107BDD7D907F1C2E728099A05B2BA45E3540C565A7BC6DD"
+    },
+    {
+      "id": "594-device",
+      "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js",
+      "bytes": 279026,
+      "sha256": "F20ADA167808CA4192D27AFE2E5C786D537F92BDE98059AE81730FF5F34E79E3"
+    },
+    {
+      "id": "598-policy",
+      "url": "https://apps.razer.com/synapse/products/598/mw/6737.6a021b45692ed1a3759c.js",
+      "bytes": 2353899,
+      "sha256": "7C52E9C79AFFE30193C8FFDFBEAB46086AA0264ECC4741D8DB35E27298B8F339"
+    },
+    {
+      "id": "598-device",
+      "url": "https://apps.razer.com/synapse/products/598/mw/rzDevice25.2eca3f873a9ba3ab187e.js",
+      "bytes": 279024,
+      "sha256": "2716D33DC086D32C9BC2B51311823A04FD362A60D4CDF8EE2E99721EAECE36B4"
+    },
+    {
+      "id": "601-policy",
+      "url": "https://apps.razer.com/synapse/products/601/mw/6737.a1be95b8adda7b640abe.js",
+      "bytes": 2353855,
+      "sha256": "D5B3402CD9115BEDB2309A224BE4FFD45E9A0ED6D1E5632BC0F7C38E7F6BE0AC"
+    },
+    {
+      "id": "601-device",
+      "url": "https://apps.razer.com/synapse/products/601/mw/rzDevice25.76a9619b03622d936dd5.js",
+      "bytes": 279024,
+      "sha256": "596B3E967B5023AAB7A1BCC46A5034C488863C43E01997BB3E76E981F8751269"
+    },
+    {
+      "id": "621-policy",
+      "url": "https://apps.razer.com/synapse/products/621/mw/6737.6eaec2982e011c8275b0.js",
+      "bytes": 2353903,
+      "sha256": "E9BB15C7CC106B00A29E2B6B2C7C7C5B14AA3AC34C249DF880EF3D78E2E3FE81"
+    },
+    {
+      "id": "621-device",
+      "url": "https://apps.razer.com/synapse/products/621/mw/rzDevice25.606c8b814078cbc58a0d.js",
+      "bytes": 279028,
+      "sha256": "46BB274D92DFE87BA4289FE8B709B150D17B793E9E5EB1F4A5143952DFA435AE"
+    },
+    {
+      "id": "622-policy",
+      "url": "https://apps.razer.com/synapse/products/622/mw/6737.5651831bf82aeb7fe96e.js",
+      "bytes": 2353645,
+      "sha256": "245D4043C100EEF64150F4C2893AF497F5DED5D502FC4908B3581DB18ACE3BD7"
+    },
+    {
+      "id": "622-device",
+      "url": "https://apps.razer.com/synapse/products/622/mw/rzDevice25.4a0cc0f4101d96c4ddad.js",
+      "bytes": 279024,
+      "sha256": "232CB416E7C9FD40E496B3AECD83E8B87C81E95E3BEF56FE501C8ABB8EB51C53"
+    },
+    {
+      "id": "634-policy",
+      "url": "https://apps.razer.com/synapse/products/634/mw/6737.60d2c8e0bc5876eb646d.js",
+      "bytes": 2356078,
+      "sha256": "89878F7580358A3B14314BC982922C37F06E094E782DF3AACAFA90B759D0F74F"
+    },
+    {
+      "id": "634-device",
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "bytes": 279024,
+      "sha256": "63B7C54954312AEAFA84E6DBAA891A8D0A3763868D7723076A5B91D1F44112C2"
+    },
+    {
+      "id": "670-policy",
+      "url": "https://apps.razer.com/synapse/products/670/mw/6737.f2a06cfc2e5de8e0406d.js",
+      "bytes": 2353696,
+      "sha256": "B3FC03270628BDD8ECF1CABD26750B5BBEEE93756675BFFCF9EC8F57D26C95E9"
+    },
+    {
+      "id": "670-device",
+      "url": "https://apps.razer.com/synapse/products/670/mw/rzDevice25.8ace62110aa66f6cfb67.js",
+      "bytes": 279028,
+      "sha256": "62204D2B04FE2B3E58B074DF9E5197729EA8F071ACC718F6CEB1046A4D9490AB"
+    },
+    {
+      "id": "737-policy",
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "bytes": 2448469,
+      "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68"
+    },
+    {
+      "id": "737-device",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "bytes": 277459,
+      "sha256": "C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99"
     }
   ],
   "proofs": [
@@ -838,6 +1019,366 @@
       "offsetUtf8": 115296,
       "lengthUtf8": 1530,
       "text": "switch(e.packetSizeReturned=c[5],c[0]){case 0:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_NEW_COMMAND,d=!1,e.resendOutCommand=!0;break;case 1:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_BUSY,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_BUSY, retry get:${d}, i:${s}`);break;case 2:e.status=i.STATUS_SUCCESS,e.error=\"\",d=!1,e.resendOutCommand=!1;break;case 3:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_FAILED,d=!1,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_FAILED, retry get:${d}, i:${s}`);break;case 4:t===La.A&&this.ignoreSetDeviceModeTimeoutError?(d=!1,console.log(`${this.name} workaround for setDeviceMode(DriverMode)`),e.status=i.STATUS_SUCCESS,e.error=\"\",e.resendOutCommand=!1):(d=!1,e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_TIMEOUT,e.resendOutCommand=!0,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_TIMEOUT, retry get:${d}, i:${s}`));break;case 5:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMMAND_NOT_SUPPORTED, retry get:${d}, i:${s}`);break;default:e.status=i.STATUS_FAIL,e.error=i.ERROR_USB_TRANSFER_IN_COMMAND_UNKNOWN,d=!1,e.resendOutCommand=!1,console.log(`${this.name}.${r}: commandSend:${t}, commandDesc:${o}, ERROR_USB_TRANSFER_IN_COMM"
+    },
+    {
+      "source": "563-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287209,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "563-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821048,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "563-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115288,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "569-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2275882,
+      "lengthUtf8": 1100,
+      "segmentSha256": "00C9C5976853B0AC07CD26B9F0E8B7DA7FCF8D450F7B19691CF0A89E15994F99",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "569-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1812248,
+      "lengthUtf8": 2700,
+      "segmentSha256": "0E42482BFEFD6C63D676C525658C41929D2EC6F7085F6311A451734C95100DCA",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "569-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 114852,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "570-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287005,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "570-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1820844,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "570-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115290,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "571-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 859818,
+      "lengthUtf8": 1100,
+      "segmentSha256": "9A9582AEAF04F36C4709A3780992D4F9284EF34716C50B0A97BA54E73480145F",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "571-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 723712,
+      "lengthUtf8": 2700,
+      "segmentSha256": "608D70CC11AB8CC36D8E1D714DEBEDA2E554ACA333A33C892F2C4FAC6720D320",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "571-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 114740,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "576-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287209,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "576-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821048,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "576-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115288,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "586-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2330085,
+      "lengthUtf8": 1100,
+      "segmentSha256": "E65781109F2E9023B5DB9A20F20FB9AA3D4AF2D1B7B9585CA6086373727E686A",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "586-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1853191,
+      "lengthUtf8": 2700,
+      "segmentSha256": "EEF002837D38887CBCA3334669FA7C30C7CE54C0389FFBCC143452D21C852FC7",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=i;let{performanceMode:n}=i;"
+    },
+    {
+      "source": "586-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 117204,
+      "lengthUtf8": 1530,
+      "segmentSha256": "E3601892D3C94B51C4B2DF42F78AC343B19EE6A359807D61583F336E4CB2768D",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "589-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287217,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "589-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821056,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "589-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115296,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "594-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287003,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "594-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1820842,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "594-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115288,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "598-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287207,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "598-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821046,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "598-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115286,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "601-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287202,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "601-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821037,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "601-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115286,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "621-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287211,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "621-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1821050,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "621-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115290,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "622-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287001,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "622-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1820840,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "622-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115286,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "634-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2289434,
+      "lengthUtf8": 1100,
+      "segmentSha256": "7FA449DCFF6B70DA26120FEF81FF575636B8F042B26485B3303CA9AEB6FD4DD1",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "634-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1823263,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "634-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115286,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "670-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 2287043,
+      "lengthUtf8": 1100,
+      "segmentSha256": "5A8A6B976AB4EFB75606D13899BF38E4AACF659434D5D3A8C5D478484A3B2538",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "670-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1820878,
+      "lengthUtf8": 2700,
+      "segmentSha256": "3495A925CC740F7FB45FE9F1040ABB8148D4211A10B8160EAFFA5DBAAED4232E",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "670-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115290,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
+    },
+    {
+      "source": "737-policy",
+      "purpose": "Adapter helper catches unavailable classification; false is a policy result, not wattage proof",
+      "offsetUtf8": 711629,
+      "lengthUtf8": 1100,
+      "segmentSha256": "B8B3E31BE06845D3B6642580144781260750B11C3A2D1F9793C978AEB2927BAA",
+      "anchor": "const a=\"getAdapterWattageLevel\";try{"
+    },
+    {
+      "source": "737-policy",
+      "purpose": "Windows battery check, ordinary preset/manual target/Custom levels/feature-gated Maximum Fans setter reachability",
+      "offsetUtf8": 1389239,
+      "lengthUtf8": 2700,
+      "segmentSha256": "BF5668AC3846FA58FC50896FA2DBB670158917A9625A61BD188012F53BEB764C",
+      "anchor": "try{const{performanceSettings:{active:e,manualFanSpeed:t}}=n;let{performanceMode:i}=n;"
+    },
+    {
+      "source": "737-device",
+      "purpose": "Raw correlated report c[0] status 3 FAILED / 5 COMMAND_NOT_SUPPORTED, distinct outer USB status",
+      "offsetUtf8": 115141,
+      "lengthUtf8": 1530,
+      "segmentSha256": "2B56AB92A2D75D1714561306920E7AAA06F51427B2379E0FE2EA0A113187258C",
+      "anchor": "switch(e.packetSizeReturned=c[5],c[0]){case 0:"
     }
   ],
   "models": [
@@ -1265,6 +1806,277 @@
       ],
       "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
       "knownLimitedManualPolicy": "Vendor low-power redirect also affects manual selector; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0238",
+      "usbProduct": "0233",
+      "vendorProductId": 563,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "563-policy",
+        "563-device"
+      ],
+      "proofIndices": [
+        75,
+        76,
+        77
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0281",
+      "usbProduct": "0239",
+      "vendorProductId": 569,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "569-policy",
+        "569-device"
+      ],
+      "proofIndices": [
+        78,
+        79,
+        80
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0288",
+      "usbProduct": "023A",
+      "vendorProductId": 570,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "570-policy",
+        "570-device"
+      ],
+      "proofIndices": [
+        81,
+        82,
+        83
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0270",
+      "usbProduct": "023B",
+      "vendorProductId": 571,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "571-policy",
+        "571-device"
+      ],
+      "proofIndices": [
+        84,
+        85,
+        86
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0238",
+      "usbProduct": "0240",
+      "vendorProductId": 576,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "576-policy",
+        "576-device"
+      ],
+      "proofIndices": [
+        87,
+        88,
+        89
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0310",
+      "usbProduct": "024A",
+      "vendorProductId": 586,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "586-policy",
+        "586-device"
+      ],
+      "proofIndices": [
+        90,
+        91,
+        92
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-03135",
+      "usbProduct": "024D",
+      "vendorProductId": 589,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "589-policy",
+        "589-device"
+      ],
+      "proofIndices": [
+        93,
+        94,
+        95
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-03102",
+      "usbProduct": "0252",
+      "vendorProductId": 594,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "594-policy",
+        "594-device"
+      ],
+      "proofIndices": [
+        96,
+        97,
+        98
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0329",
+      "usbProduct": "0256",
+      "vendorProductId": 598,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "598-policy",
+        "598-device"
+      ],
+      "proofIndices": [
+        99,
+        100,
+        101
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0327",
+      "usbProduct": "0259",
+      "vendorProductId": 601,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "601-policy",
+        "601-device"
+      ],
+      "proofIndices": [
+        102,
+        103,
+        104
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0367",
+      "usbProduct": "026D",
+      "vendorProductId": 621,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "621-policy",
+        "621-device"
+      ],
+      "proofIndices": [
+        105,
+        106,
+        107
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0368",
+      "usbProduct": "026E",
+      "vendorProductId": 622,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "622-policy",
+        "622-device"
+      ],
+      "proofIndices": [
+        108,
+        109,
+        110
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0410",
+      "usbProduct": "027A",
+      "vendorProductId": 634,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "634-policy",
+        "634-device"
+      ],
+      "proofIndices": [
+        111,
+        112,
+        113
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0485",
+      "usbProduct": "029E",
+      "vendorProductId": 670,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "670-policy",
+        "670-device"
+      ],
+      "proofIndices": [
+        114,
+        115,
+        116
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
+    },
+    {
+      "model": "RZ09-0582",
+      "usbProduct": "02E1",
+      "vendorProductId": 737,
+      "physicalValidationOfThisAdmission": false,
+      "existingPhysicalBackend": false,
+      "ordinaryControlSources": [
+        "737-policy",
+        "737-device"
+      ],
+      "proofIndices": [
+        117,
+        118,
+        119
+      ],
+      "scope": "Only existing exact-model capabilities: ordinary AC performance, manual target/host-curve commands, Custom CPU/GPU levels and Maximum Fans where already admitted. No new firmware commands.",
+      "knownLimitedManualPolicy": "Manual exempt from vendor low-power redirect; existing OpenBlade known-limited restrictions preserved"
     }
-  ]
+  ],
+  "proofFormat": "Proofs added on 2026-12-22 record the offset, length and SHA-256 of the segment and a short anchor instead of the full text."
 }

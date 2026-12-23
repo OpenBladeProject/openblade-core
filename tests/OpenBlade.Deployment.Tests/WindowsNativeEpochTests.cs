@@ -95,14 +95,20 @@ public sealed class WindowsNativeEpochTests
     internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null)
     {
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40));
+        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        return await OpenSigned(files, bytes, signed.ManifestBytes, signed.SignatureBytes,
+            NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy));
+    }
+
+    // Holds the installer as a file of its own, as Setup does, and opens it with the given release.
+    internal static Task<WindowsNativePackage> OpenSigned(WindowsNativeEpochFiles files, byte[] bytes, byte[] manifest,
+        byte[] signature, NativeLocalDevEnrollment enrollment)
+    {
         SeedRoot(files);
         var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(source.Root, "package.exe");
         File.WriteAllBytes(path, bytes);
-        var held = source.OpenFile(path);
-        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
-        return await WindowsNativePackage.OpenLocalDevAsync(held, source, signed.ManifestBytes,
-            signed.SignatureBytes, NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy), CancellationToken.None);
+        return WindowsNativePackage.OpenLocalDevAsync(source.OpenFile(path), source, manifest, signature, enrollment, CancellationToken.None);
     }
 
     [Fact]

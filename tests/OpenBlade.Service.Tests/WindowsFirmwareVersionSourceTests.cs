@@ -219,6 +219,16 @@ public sealed class WindowsFirmwareVersionSourceTests
     }
 
     [Fact]
+    public void Capture_ReportsTheNumberThatTwoLaptopsShare()
+    {
+        var source = new WindowsFirmwareVersionSource(
+            (_, name) => name == "SystemSKU" ? "RZ09-02386EN2" : null,
+            () => []);
+
+        Assert.Equal("RZ09-0238", source.Capture().ModelNumber);
+    }
+
+    [Fact]
     public void Capture_PreservesAnUnknownModelForCompatibilityReporting()
     {
         var source = new WindowsFirmwareVersionSource(

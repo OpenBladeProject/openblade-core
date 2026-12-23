@@ -14,6 +14,8 @@ internal sealed partial class ExperimentalBladePort
     // wired effect getter, so this never queries 0F/82 or 03/8A: brightness and
     // logo keep their own readback, and the effect stays OpenBlade intent, as in
     // Synapse. UsesIntentOnlyMatrixEffects admits each exact product separately.
+    // Later rows were reviewed against the same encoder in their own files; a row
+    // without Wave is refused before this point.
     internal static byte[] CreateIntentOnlyMatrixEffectArguments(LightingSettings settings) =>
         settings.Effect switch
         {

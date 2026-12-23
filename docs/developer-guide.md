@@ -112,59 +112,25 @@ default and use current-user audio IPC rather than the laptop HID transport.
 RZ09-0581 has physical read/write/readback and restoration evidence; the THX
 guides distinguish that evidence from other models and unvalidated fresh setup.
 
-## Direct fan-entry validation
+## Direct transition validation
 
-The developer-only RZ09-0581 validator tests Performance/Automatic to fixed
-5400 RPM using the reviewed manual-state and target commands, without a
-Balanced preparation write. First save the installed service state and confirm
-Performance/Automatic on full-power AC. Stop the installed tray, Session Agent,
-and service before running the validator so it is the only control-HID owner.
+The RZ09-0581 direct fan-entry, thermal-transition and battery-off round trips
+passed on 2026-10-14. See the [recorded physical result](direct-fan-transition-validation.md).
+Their developer commands (`validate-direct-fan-entry`,
+`validate-direct-thermal-transition` and `validate-direct-battery-off`) have
+been removed. Commit `91ce3a12` is the last one that contains them.
 
-```text
-OpenBlade.Capture validate-direct-fan-entry --confirm-target RZ09-0581:1532:02E0:<current-bios>
-```
-
-Use the observed BIOS value in the confirmation; it is recorded as provenance.
-The validator checks identity, controller and owner absence, and full-power AC,
-confirms paired manual state and settled RPM, then restores and confirms the
-exact saved Performance/Automatic pair. AC and owner admission are renewed
-before every apply and restoration command. A failed or ambiguous submission
-or paired read stops further writes and reports unresolved restoration.
-
-Restart the installed components after confirmed restoration and verify the
-original profile and overrides. If startup already restored them, confirm that
-state read-only; otherwise restore the saved override through typed service IPC.
-This test confirms direct entry and exit; generic manual readback does not
-establish that the Performance preset remains effective while manual fans are
-active. See the [recorded physical result](direct-fan-transition-validation.md).
-
-The separately authorized [Battery Saver 1,500 RPM experiment](battery-saver-low-fan-validation.md)
-uses a named developer-only probe with independent stored-target and actual-RPM
-readback. Its recorded result preserves the installed fan ranges.
-
-### Other direct-transition checks
-
-The same stopped-service ownership rules apply to these named developer checks:
+One read-only command remains for checking the saved thermal state while the
+installed service, tray and Session Agent are stopped:
 
 ```text
-OpenBlade.Capture validate-direct-thermal-transition <manual-targets|manual-custom|manual-hyperboost> --confirm-target RZ09-0581:1532:02E0:<current-bios>
-OpenBlade.Capture validate-direct-battery-off protection-off-drift --confirm-target RZ09-0581:1532:02E0:<current-bios>
 OpenBlade.Capture query-direct-thermal-state
 ```
 
-Each thermal check saves a confirmed Balanced/Automatic baseline and prepares
-manual 5400 RPM. `manual-targets` changes only the speed targets to 4000 RPM and
-back to 5400 RPM. The other checks enter Custom/Automatic with the saved CPU/GPU
-levels or HyperBoost directly from manual state. They restore the saved thermal
-pair; Custom also verifies unchanged saved levels. HyperBoost requires confirmed
-pad absence and full-power AC before every setter, and tests only the immediate
-transition, without sustained load.
+The [Battery Saver](battery-saver-low-fan-validation.md) and
+[Silent](silent-low-fan-validation.md) low-fan experiments are also complete,
+and their commands were removed at the same time.
 
-The battery check requires confirmed protection at 80% with temporary full
-charge disabled, changes the limit to 70%, turns protection Off directly, then
-restores the saved 80% state. Every setter receives fresh admission; submission
-or readback ambiguity stops further writes. These checks validate protocol
-transitions, not production profile reconciliation or hidden power limits.
 ## Diagnostics exports
 
 Failure details must survive every result, exception, process and status
@@ -433,7 +399,7 @@ Current admissions:
   `Mini_LED_Supported`. OpenBlade reads `0D/8F` once per device to decide whether
   to offer Clear and keeps a successful reading; a failed read is remembered and
   leaves the control unoffered, and a later failure never withdraws an earlier
-  confirmed reading. Every Clear reads `0D/8F` again. A reply with a bit outside
+  confirmed reading. On RZ09-0510 the display mode read below may ask again. Every Clear reads `0D/8F` again. A reply with a bit outside
   the reviewed `0x07` mask is rejected. The Clear then reads `07/8F` through the
   shared decoder, writes `current & 0x04` once and requires an exact readback.
   A possible submission without that readback pauses experimental writes with a
@@ -441,70 +407,63 @@ Current admissions:
   a failed read keeps the pause. The write is never replayed. Clear sends only
   `00` or `04` after the guard refused `0x01` and `0x02`, so it skips the thermal
   external-power gate. The optional `07/8F` state read is isolated: a failure
-  leaves only local dimming unknown and later state reads skip it until a Clear
-  or recovery reads `07/8F` again. The shared rules are in `LocalDimmingProtocol`.
+  leaves only the bits of that byte unknown (local dimming and, where admitted,
+  temporary full charge). Later state reads do not repeat it for local dimming until
+  a Clear, recovery or temporary full charge query reads `07/8F` again. The shared rules are in `LocalDimmingProtocol`.
 - Bit `0x01` is a firmware flag OpenBlade never writes; it is not the Custom CPU
   Boost level. With `0x0A` (Maximum Fans and local dimming), Clear refuses
   because of Maximum Fans, and the Maximum Fans and Balanced writes refuse
   because of local dimming. Turn off Maximum Fans or local dimming in Synapse.
-- RZ09-0530 (`02C5`), RZ09-0528 (`02C6`) and RZ09-0581 (`02E0`) report local
-  dimming as `ObservedOnly`: Synapse sets `0x08` to follow Windows HDR on these
-  models.
+- RZ09-0530 (`02C5`), RZ09-0528 (`02C6`), RZ09-0581 (`02E0`) and RZ09-0582
+  (`02E1`) report local dimming as `ObservedOnly`: Synapse sets `0x08` to follow
+  Windows HDR on these models.
 - Turning local dimming on is not admitted on any model.
 
 Source pins are in
 [the observed-feature review](../evidence/source-reviewed-blades/2026-11-20-observed-features-and-local-dimming.json).
 
-### RZ09-0581 lighting cadence validator
+### GPU mode and native panel mode
 
-The RZ09-0581 cadence validator measures whether the admitted `1532:02E0`
-matrix transport can sustain progressive 30, 45, and 60 Hz writes. Stop the
-OpenBlade service first, substitute the laptop's admitted BIOS version, and
-choose a directory for the sanitized timestamped JSON and Markdown results:
+`DisplayModeProtocol` holds the exact-model table for these read-only queries,
+and the port refuses any query the table doesn't list for the model:
 
-```powershell
-dotnet run --project src\OpenBlade.Capture -- `
-  validate-rz09-0581-lighting-cadence `
-  --confirm-target RZ09-0581:1532:02E0:4.00:000C:0001:375 `
-  --rates 30,45,60 --pattern tidal --brightness 100 --seconds 15 `
-  --output .\lighting-cadence-results
-```
+| Query | Models | Purpose |
+| --- | --- | --- |
+| `0D/89` | All nine | GPU mode |
+| `0D/8A` | RZ09-0330, RZ09-0421, RZ09-0423, RZ09-0427, RZ09-0529 | Whether to name NVIDIA Control Panel. Synapse uses fixed values on the other four. |
+| `0D/8F` | RZ09-0484, RZ09-0510 | Bit `0x02` (mini-LED) admits the panel mode. A confirmed reading is kept, and RZ09-0510 shares it with local dimming. |
+| `0D/8E` | RZ09-0484 and RZ09-0510 with that bit, RZ09-0529 | Native panel mode |
 
-`--rates 30,45,60` is an exact, ordered confirmation of the fixed validation
-plan; subsets, reordering, and other rates are rejected before hardware opens.
+The service reads them at the end of an observation, once per verified device and
+once after resume. An unexpected reply makes that value unknown. After a failed
+or incomplete read, values it didn't read stay as they were while the service
+tries again, up to three attempts in separate observations. If the
+last attempt is still incomplete, every value it didn't read becomes unknown.
+None of this pauses writes.
 
-Choose `marker` for a Spectrum base with a 12-bit per-frame counter suitable
-for high-speed video, or `tidal` for the fixed five-second green/blue Tidal
-motion used for direct operator comparison across the three rates.
+Each attempt is canceled after two seconds, including its device lock, session
+open and current exchange. A change waiting for the device is therefore held up
+by at most two seconds plus the time Windows takes to finish the canceled
+request. No new query starts once low power or shutdown begins, and that
+interrupted read doesn't count as an attempt.
 
-The run replaces the current keyboard effect. That unknown pre-test effect
-cannot be read or restored; a healthy run finishes at the explicitly confirmed
-Static green baseline.
+The setters `0D/09` and `0D/0E` are known but have no code path. Before adding one,
+answer the open questions in
+[the source review](../evidence/source-reviewed-blades/2026-12-22-gpu-and-panel-mode-readouts.json),
+above all how to recover when the display stays dark.
 
-This validates host-to-keyboard transport completion and records operator
-confirmation of visible stability. It does not measure the LEDs' exact optical
-refresh rate. Each stage also records the validator process's CPU time across
-the measured window. Developer-only phase timing splits each successful
-end-to-end write into queue wait, the strict competing-controller check, native
-submit-to-completion, managed completion handling, and residual host work. The
-frame-budget p99 gate excludes only the strict validator guard when every
-completed frame has exactly one aligned, nonnegative phase attribution.
-Completion ratio and maximum gap are independent end-to-end gates; achieved
-rate and skipped-frame count remain end-to-end diagnostics reflected in
-completion. Any missing, extra, or over-attributed phase timing disables guard
-subtraction and falls back to complete end-to-end write timing.
-The validator retains strict per-write controller checks throughout each stage;
-it does not switch to the production Advisory policy during measurement.
+### RZ09-0581 lighting cadence result
 
-`singleLogicalProcessorPercent` treats one fully occupied
-logical processor as 100%; `wholeMachineCapacityPercent` divides that value by
-the recorded logical-processor count, matching Task Manager's process-wide
-normalization. Near each deadline, the developer tool uses a process-local
-precision wait instead of changing the Windows timer period, so its CPU result
-measures the validator's intentional spin-wait cost rather than the installed
-service's `Task.Delay` scheduler. If a write outcome is indeterminate, the
-validator stops without retrying or restoring lighting and reports that manual
-recovery is required.
+The RZ09-0581 (`1532:02E0`) matrix transport passed progressive 30, 45 and
+60 Hz validation at source commit `2dc90550`
+([PR #183](https://github.com/OpenBladeProject/openblade-core/pull/183)), and
+[PR #206](https://github.com/OpenBladeProject/openblade-core/pull/206) admitted
+60 Hz. The result covers host-to-keyboard transport completion and an
+operator's confirmation of visible stability. It does not measure the LEDs'
+exact optical refresh rate.
+
+The `validate-rz09-0581-lighting-cadence` developer command has been removed.
+Commit `91ce3a12` is the last one that contains it.
 
 ### Firmware-update smoke workflow
 

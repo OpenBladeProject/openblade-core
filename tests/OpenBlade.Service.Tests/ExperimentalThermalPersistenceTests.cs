@@ -122,7 +122,7 @@ public sealed class ExperimentalThermalPersistenceTests : IDisposable
         await store.SaveAsync(new(PerformancePreset.Custom, null, null, custom), CancellationToken.None);
         Assert.Equal(custom, (await store.LoadAsync(CancellationToken.None)).Overrides.CustomPerformance);
         JsonNode document = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
-        Assert.Equal(10, document["schemaVersion"]!.GetValue<int>());
+        Assert.Equal(11, document["schemaVersion"]!.GetValue<int>());
         document["schemaVersion"] = 6;
         document["overrides"]!["customPerformance"]!["cpu"] = 1;
         document["overrides"]!["customPerformance"]!.AsObject().Remove("maximumFans");
@@ -130,7 +130,33 @@ public sealed class ExperimentalThermalPersistenceTests : IDisposable
         PersistentOverrideLoadResult loaded = await new PersistentOverrideStore(path).LoadAsync(CancellationToken.None);
         Assert.False(loaded.Recovered);
         Assert.False(loaded.Overrides.CustomPerformance!.MaximumFans);
-        Assert.Contains("\"schemaVersion\": 10", await File.ReadAllTextAsync(path));
+        Assert.Contains("\"schemaVersion\": 11", await File.ReadAllTextAsync(path));
+    }
+
+    [Fact]
+    public async Task Overrides_GpuBoostRoundTripsAndIsRefusedInOlderSchemas()
+    {
+        var custom = new CustomPerformanceSettings(CustomPerformanceLevel.High, CustomPerformanceLevel.Boost);
+        string path = Path.Combine(directory, "overrides.json");
+        var store = new PersistentOverrideStore(path);
+        await store.SaveAsync(new(PerformancePreset.Custom, null, null, custom), CancellationToken.None);
+        PersistentOverrideLoadResult current = await store.LoadAsync(CancellationToken.None);
+        Assert.False(current.Recovered);
+        Assert.Equal(custom, current.Overrides.CustomPerformance);
+
+        JsonNode document = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        document["schemaVersion"] = 10;
+        await File.WriteAllTextAsync(path, document.ToJsonString());
+        PersistentOverrideLoadResult older = await new PersistentOverrideStore(path).LoadAsync(CancellationToken.None);
+        Assert.True(older.Recovered);
+        Assert.Null(older.Overrides.CustomPerformance);
+    }
+
+    [Fact]
+    public void GpuBoostScan_ReportsUndecodableTextAsMalformedJson()
+    {
+        using JsonDocument document = JsonDocument.Parse("""{"customPerformance":{"gpu":"\ud800"}}""");
+        Assert.Throws<JsonException>(() => CustomPerformanceSettings.ContainsGpuBoost(document.RootElement));
     }
 
     public void Dispose()

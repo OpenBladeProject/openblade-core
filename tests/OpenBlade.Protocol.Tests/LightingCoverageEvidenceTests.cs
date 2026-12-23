@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Security.Cryptography;
 using System.Text.Json;
 using OpenBlade.Contracts;
@@ -19,12 +20,13 @@ public sealed class LightingCoverageEvidenceTests
         using JsonDocument document = JsonDocument.Parse(File.ReadAllText(Path.Combine(directory.FullName, relativePath)));
         JsonElement root = document.RootElement;
         JsonElement[] models = root.GetProperty("models").EnumerateArray().ToArray();
-        Assert.Equal(RazerBladeModelCatalog.All.Select(model => model.ModelNumber).Order(StringComparer.Ordinal),
-            models.Select(model => model.GetProperty("model").GetString()!).Order(StringComparer.Ordinal));
+        // Two laptops share the number RZ09-0238, so entries are keyed by number and USB product.
+        Assert.Equal(CatalogKeys(),
+            models.Select(model => Key(model)).Order(StringComparer.Ordinal));
         Assert.All(models, model => Assert.False(string.IsNullOrWhiteSpace(model.GetProperty("primaryEvidence").GetString())));
         foreach (ExperimentalBladeModel profile in ExperimentalBladeModels.All)
         {
-            JsonElement model = Assert.Single(models, model => model.GetProperty("model").GetString() == profile.ModelNumber);
+            JsonElement model = Assert.Single(models, model => Key(model) == $"{profile.ModelNumber}|{profile.ProductId:X4}");
             Assert.Equal(ExperimentalBladePort.CreateCapabilities(profile, true).LightingEffects.Select(effect => effect.ToString()).Order(StringComparer.Ordinal),
                 model.GetProperty("writableEffects").EnumerateArray().Select(effect => effect.GetString()!).Order(StringComparer.Ordinal));
             Assert.Equal(model.TryGetProperty("independentFieldControls", out JsonElement fields) && fields.GetBoolean(),
@@ -61,10 +63,9 @@ public sealed class LightingCoverageEvidenceTests
         JsonElement root = document.RootElement;
         string[] models = new[] { "sourceReviewedModels", "remainingSourceReviewedModels", "existingProfiles" }
             .SelectMany(section => root.GetProperty(section).EnumerateArray()
-                .Select(model => model.GetProperty("model").GetString()!)).ToArray();
+                .Select(model => Key(model))).ToArray();
         Assert.Equal(models.Length, models.Distinct(StringComparer.Ordinal).Count());
-        Assert.Equal(RazerBladeModelCatalog.All.Select(model => model.ModelNumber).Order(StringComparer.Ordinal),
-            models.Order(StringComparer.Ordinal));
+        Assert.Equal(CatalogKeys(), models.Order(StringComparer.Ordinal));
         foreach (JsonElement model in root.GetProperty("sourceReviewedModels").EnumerateArray())
         {
             Assert.True(model.GetProperty("keyboardBrightnessQuery").GetBoolean());
@@ -76,5 +77,18 @@ public sealed class LightingCoverageEvidenceTests
                 Assert.Matches("^[0-9A-F]{64}$", source.GetProperty("sha256").GetString()!);
             }
         }
+    }
+
+    private static IEnumerable<string> CatalogKeys() => RazerBladeModelCatalog.All
+        .Select(model => $"{model.ModelNumber}|{model.UsbProductId}").Order(StringComparer.Ordinal);
+
+    // The ledgers name the USB product in four ways; Synapse product numbers equal it.
+    private static string Key(JsonElement model)
+    {
+        string product = model.TryGetProperty("pid", out JsonElement value) || model.TryGetProperty("usbPid", out value)
+            || model.TryGetProperty("usbIdentity", out value)
+            ? value.GetString()![^4..]
+            : model.GetProperty("product").GetInt32().ToString("X4", CultureInfo.InvariantCulture);
+        return $"{model.GetProperty("model").GetString()}|{product}";
     }
 }

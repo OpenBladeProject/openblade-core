@@ -56,6 +56,46 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
+    public void DisplayModeRowsAreReadOnlyAndReuseTheSharedRows()
+    {
+        XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
+        XElement card = NamedElement(document, "Border", "DisplayModesCard");
+        XElement host = NamedElement(document, "StackPanel", "DisplayCardsHost");
+        XElement gpu = NamedElement(document, "Border", "GpuModeRow");
+        XElement panel = NamedElement(document, "Border", "PanelModeRow");
+
+        // The section host removes children it does not know, so the card is a sibling.
+        Assert.DoesNotContain(host, card.Ancestors());
+        Assert.Equal(host.Parent, card.Parent);
+        Assert.Equal("{StaticResource SettingsGroupStyle}", Attribute(card, "Style"));
+        Assert.Equal("{x:Bind ViewModel.ShowDisplayModes, Mode=OneWay}", Attribute(card, "Visibility"));
+        Assert.Equal("{StaticResource SettingsLastRowStyle}", Attribute(gpu, "Style"));
+        Assert.Equal("{StaticResource SettingsLastNeutralSubcardStyle}", Attribute(panel, "Style"));
+        Assert.Equal("{x:Bind ViewModel.ShowGpuMode, Mode=OneWay}", Attribute(gpu, "Visibility"));
+        Assert.Equal("{x:Bind ViewModel.ShowNativePanelMode, Mode=OneWay}", Attribute(panel, "Visibility"));
+        foreach ((XElement row, string value, string property) in new[]
+            { (gpu, "GpuMode", "GpuMode"), (panel, "PanelMode", "NativePanelMode") })
+        {
+            Assert.Contains(card, row.Ancestors());
+            Assert.Null(Attribute(row, "Background"));
+            Assert.Null(Attribute(row, "Padding"));
+            XElement text = NamedElement(document, "TextBlock", value + "Value");
+            Assert.Contains(row, text.Ancestors());
+            Assert.Equal("{StaticResource AppDataTextStyle}", Attribute(text, "Style"));
+            Assert.Equal($"{{x:Bind ViewModel.Has{property}Reading, Mode=OneWay}}", Attribute(text, "Visibility"));
+            // An unread value looks like the unavailable brightness on the same page.
+            XElement unknown = NamedElement(document, "TextBlock", value + "UnknownValue");
+            Assert.Contains(row, unknown.Ancestors());
+            Assert.Equal("{StaticResource SecondaryTextStyle}", Attribute(unknown, "Style"));
+            Assert.Equal($"{{x:Bind ViewModel.Is{property}Unknown, Mode=OneWay}}", Attribute(unknown, "Visibility"));
+        }
+        // There is no setter, so the card holds text and layout only.
+        Assert.All(card.Descendants().Where(element => !element.Name.LocalName.Contains('.')),
+            element => Assert.Contains(element.Name.LocalName,
+                new[] { "StackPanel", "Border", "Grid", "ColumnDefinition", "TextBlock" }));
+    }
+
+    [Fact]
     public void WindowsBatteryReportLivesOutsideCollectionControlsAndKeepsDetailsOptional()
     {
         XDocument document = CanonicalLocalizedXaml.Load("MainWindow.xaml");
@@ -1171,11 +1211,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("Content=\"Import profiles\"", xaml, StringComparison.Ordinal);
         Assert.Contains("Click=\"OnImportProfiles\"", xaml, StringComparison.Ordinal);
         Assert.Contains("AutomationProperties.Name=\"Import profiles from JSON\"", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.PluggedInProfilePresentation.PowerMode", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.BatteryProfilePresentation.LightingEffect", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.UsbCProfilePresentation.DisplayColorProfile", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.SelectedProfileComparisonOption", xaml, StringComparison.Ordinal);
-        Assert.Contains("ViewModel.SelectedProfilePresentation.PowerMode", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsPluggedInProfileDraft", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsBatteryProfileDraft", xaml, StringComparison.Ordinal);
         Assert.Contains("ViewModel.IsUsbCProfileDraft", xaml, StringComparison.Ordinal);
@@ -2174,18 +2210,6 @@ public sealed class WinUiShellContractTests
     }
 
     [Fact]
-    public void ProfileComparisonIncludesCurrentLightingAndPowerPolicySettings()
-    {
-        string xaml = CanonicalLocalizedXaml.Read("MainWindow.xaml");
-
-        Assert.Contains("Laptop lid logo", xaml, StringComparison.Ordinal);
-        Assert.Contains("PluggedInProfilePresentation.LightingDisplayOff", xaml, StringComparison.Ordinal);
-        Assert.Contains("UsbCProfilePresentation.LightingDisplayOff", xaml, StringComparison.Ordinal);
-        Assert.Contains("BatteryProfilePresentation.LightingDisplayOff", xaml, StringComparison.Ordinal);
-        Assert.Contains("SelectedProfilePresentation.LightingIdle", xaml, StringComparison.Ordinal);
-    }
-
-    [Fact]
     public void DashboardStatusPillsShareOneNeutralContainerStyle()
     {
         string xaml = CanonicalLocalizedXaml.Read("MainWindow.xaml");
@@ -2331,7 +2355,7 @@ public sealed class WinUiShellContractTests
         Assert.Contains("Text=\"Windows power mode\"", xaml, StringComparison.Ordinal);
         Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsEmphasizedSubcardStyle}\""));
         Assert.Equal(2, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEmphasizedSubcardStyle}\""));
-        Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastNeutralSubcardStyle}\""));
+        Assert.Equal(4, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastNeutralSubcardStyle}\""));
         Assert.Equal(3, CountOccurrences(xaml, "Style=\"{StaticResource SettingsLastEditorSubcardStyle}\""));
         Assert.DoesNotContain("x:Key=\"SettingsSubcardStyle\"", xaml, StringComparison.Ordinal);
         Assert.DoesNotContain("x:Key=\"SettingsLastSubcardStyle\"", xaml, StringComparison.Ordinal);

@@ -5,10 +5,10 @@ use super::*;
 use std::os::windows::fs::OpenOptionsExt;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
-pub(super) struct OwnerRoot(PathBuf);
+pub(in crate::installed) struct OwnerRoot(PathBuf);
 
 impl OwnerRoot {
-    pub(super) fn new(tag: &str) -> Self {
+    pub(in crate::installed) fn new(tag: &str) -> Self {
         let name = format!("openblade-owner-store-{tag}-{}", std::process::id());
         let root = Self(std::env::temp_dir().join(name));
         let _ = std::fs::remove_dir_all(&root.0);
@@ -22,7 +22,7 @@ impl OwnerRoot {
     }
 
     /// The Store over this directory, as a process that has not activated.
-    pub(super) fn store(&self) -> io::Result<Store> {
+    pub(in crate::installed) fn store(&self) -> io::Result<Store> {
         self.store_verified(Arc::new(|_| Ok(())))
     }
 
@@ -38,7 +38,7 @@ impl OwnerRoot {
     }
 
     /// The Store of a process that activated as owner `nonce`.
-    pub(super) fn active(&self, nonce: char) -> Store {
+    pub(in crate::installed) fn active(&self, nonce: char) -> Store {
         let mut store = self.store().unwrap();
         store.activate_injected(reservation(nonce)).unwrap();
         store

@@ -9,7 +9,8 @@ internal sealed class SetupEndedException(string write) : Exception("Setup ended
 // Ends one Setup run at the write with this number: that write and every later
 // one fails, as when Windows ends the process there. Without a number it only
 // lists the writes. Every record, move, deletion and registration is one, and
-// so are the folder and the images that a new epoch starts with.
+// so are the folder and the images that a new epoch starts with. The lines that
+// Setup adds to its own journal later are in SetupPayloadLeftoversTests.
 internal sealed class SetupInterruption(int? endsAt = null)
 {
     private const string Unnamed = "a record";
@@ -57,7 +58,8 @@ internal sealed class SetupInterruption(int? endsAt = null)
 
         protected override object? Invoke(MethodInfo? method, object?[]? arguments)
         {
-            if (method!.Name is nameof(ISetupPayloadFileSystem.MoveDirectory) or nameof(ISetupPayloadFileSystem.DeleteDirectory))
+            if (method!.Name is nameof(ISetupPayloadFileSystem.MoveDirectory) or nameof(ISetupPayloadFileSystem.DeleteDirectory)
+                or nameof(ISetupPayloadFileSystem.OpenJournal) or nameof(ISetupPayloadFileSystem.DeleteFile))
             { interruption.Write(method.Name); }
             return method.Invoke(files, BindingFlags.DoNotWrapExceptions, null, arguments, null);
         }

@@ -39,10 +39,28 @@ and the writer's own per-write admission still apply. The existing RZ09-0581
 writers keep their own admission and do not read the list. A stage that serves
 another model adds that model and area in the same change as its reviewed writer.
 
+## Which model a laptop is
+
+`RazerBladeModelCatalog` holds 40 profiles since main 863952f3, and neither
+the model number nor the Windows product name names one of them any more.
+RZ09-0238 is sold as two USB products (`0233` and `0240`), "Blade" is the
+Windows name of five profiles and "Blade Stealth" of one. The Rust tables are
+therefore keyed by the USB product:
+
+- `default_fn_layer::find` takes the longest catalog number a product number
+  contains, as managed `RazerBladeModelCatalog.Find` does, and yields nothing
+  for a number two profiles share. `find_by_usb_product_id` names either one.
+- `discovery::resolve` accepts a product name when exactly one of the profiles
+  that carry it has its USB product present. It decides from the HID scan of
+  the same admission. An incomplete scan or two present products refuse the
+  host, where managed looks only at the products it found.
+- The [evidence inventory](windows-backend-replay.md) (schema 4) keys its rows
+  by USB product and lists the shared names in `sharedRegistryProductNames`.
+
 ## Finding the control collection
 
 RZ09-0581 and RZ09-0528 name one reviewed usage pair (page 1, usage 2). The
-other 23 rows are `ControlCollection::FunctionalProbe`: managed
+other 38 rows are `ControlCollection::FunctionalProbe`: managed
 `ExperimentalBladeFactory` asks each collection of the exact device a read-only
 question and takes the only one that answers. The native port is
 `discovery/hid_lease/performance/functional.rs` in the Windows host, compiled
@@ -155,7 +173,7 @@ Nothing calls `discover` yet. The stage that does follows these rules:
 
 Scripted sources test every case, and `functional_tests/managed_replay.rs`
 replays the managed discovery
-[command traces](windows-backend-replay.md#model-command-traces) for all 23
+[command traces](windows-backend-replay.md#model-command-traces) for all 38
 models. No device was opened for this work, and it
 claims no physical validation on any model.
 
@@ -224,7 +242,7 @@ their values. `rz09_0528.rs` holds those of RZ09-0528.
 `Capabilities::rz09_0528()` gives profile validation what managed admits for
 exact RZ09-0528, as `Capabilities::rz09_0581()` does for RZ09-0581.
 `model::rz09_0528::capability_record()` is managed's complete
-`DeviceCapabilities` record for it, as the v93 status codec writes it. Both start
+`DeviceCapabilities` record for it, as the v94 status codec writes it. Both start
 from the contract row, and the record takes the members they share from
 `Capabilities::rz09_0528()`.
 
@@ -268,7 +286,7 @@ applies both rules to the RZ09-0581 record:
 records the capabilities and the record from the production factories and
 `WindowsVerifiedBladeDeviceProvider.ReadCapabilitiesAsync`.
 It holds the profile members, the record, this model's own cases, and each case of
-`profile-set-vectors-v28.json` that RZ09-0528 answers differently. To record a
+`profile-set-vectors-v29.json` that RZ09-0528 answers differently. To record a
 managed change, set `OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS` to that
 directory and run the `NativeRz090528ProfileVectors` test. This is recorded
 behavior. It claims no physical result for the native backend.

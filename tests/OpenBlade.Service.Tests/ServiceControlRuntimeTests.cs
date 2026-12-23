@@ -3673,6 +3673,20 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         Assert.Equal(0, context.Device.TotalCalls);
     }
 
+    [Theory]
+    [InlineData("RZ09-0238|1532:0233", "0233")]
+    [InlineData("RZ09-0238|1532:0240", "0240")]
+    [InlineData(null, null)]
+    public void SelectedUsbProductId_ComesFromTheSelectedModelWithoutHardwareAccess(string? identity, string? expected)
+    {
+        TestContext context = CreateContext(providerAvailable: true);
+        context.Provider.LaptopControlRecoveryIdentity = identity;
+
+        Assert.Equal(expected, context.Runtime.SelectedUsbProductId);
+        Assert.Equal(0, context.Provider.TryGetCount);
+        Assert.Equal(0, context.Device.TotalCalls);
+    }
+
     [Fact]
     public void Initialize_PublishesReadOnlyBatteryHealthWithoutBladeHardwareAccess()
     {
@@ -32454,7 +32468,18 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
         public bool AvailableWhenExperimentalAllowed { get; set; }
 
         public bool ExperimentalIdentityBlocked { get; set; }
-        public bool IsExperimentalWritesPaused { get; set; }
+        // Runs inside the read, so a test can hold a status publication part-way.
+        internal Action? DuringWritesPausedRead;
+
+        public bool IsExperimentalWritesPaused
+        {
+            get
+            {
+                DuringWritesPausedRead?.Invoke();
+                return field;
+            }
+            set;
+        }
         public bool ResumeReadFails { get; set; }
         public Exception? ResumeException { get; set; }
         public DeviceCapabilities? ExperimentalCapabilities => (Device as CountingBladeDevice)?.Capabilities;
@@ -33027,6 +33052,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             {
                 HyperBoostActive = ConfirmedState.HyperBoostActive,
                 CustomPerformance = ConfirmedState.CustomPerformance,
+                UnofferedCustomPerformance = ConfirmedState.UnofferedCustomPerformance,
                 GpuClockOffsets = ConfirmedState.GpuClockOffsets,
             });
         }
@@ -33199,7 +33225,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
             if (SuppressConfirmationFor != DeviceSubsystem.Performance)
             {
-                ConfirmedState = ConfirmedState with { Performance = value };
+                ConfirmedState = ConfirmedState with { Performance = value, UnofferedCustomPerformance = null };
             }
 
             AfterSetter?.Invoke(DeviceSubsystem.Performance);
@@ -33337,6 +33363,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                     CustomPerformance = value == PerformancePreset.Custom
                         ? customPerformance
                         : null,
+                    UnofferedCustomPerformance = null,
                 };
             }
 
@@ -33649,6 +33676,32 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
             AfterSetter?.Invoke(DeviceSubsystem.Battery);
             return Task.CompletedTask;
+        }
+
+        public int DisplayModeReadCalls { get; private set; }
+
+        public DisplayModeReadout DisplayModes { get; set; }
+
+        public Exception? DisplayModeFailure { get; set; }
+
+        public Action? DuringDisplayModeRead { get; set; }
+
+        public bool SilentDisplayModeRead { get; set; }
+
+        public Func<bool>? DisplayModeReadMayContinue { get; private set; }
+
+        public async Task<DisplayModeReadout> ReadDisplayModesAsync(
+            Func<bool> mayContinue, CancellationToken cancellationToken)
+        {
+            DisplayModeReadCalls++;
+            DisplayModeReadMayContinue = mayContinue;
+            DuringDisplayModeRead?.Invoke();
+            if (SilentDisplayModeRead)
+            {
+                await Task.Delay(Timeout.Infinite, cancellationToken);
+            }
+            cancellationToken.ThrowIfCancellationRequested();
+            return DisplayModeFailure is null ? DisplayModes : throw DisplayModeFailure;
         }
 
         public int LocalDimmingClearCalls { get; private set; }

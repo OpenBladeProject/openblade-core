@@ -118,6 +118,12 @@ foreach ($role in $record.roles) {
 Each role prints `True` when the image matches. A signed image differs by its
 signature.
 
+## In CI
+
+`.github/workflows/native-roles.yml` runs this build, both builds and the reader's
+inspection included, on every push to `main` and on pull requests that change
+what builds the images. The Rust workflow builds debug candidates only.
+
 ## Add the fan guardian
 
 The Fan Stop guardian is not in the list, because both package readers still

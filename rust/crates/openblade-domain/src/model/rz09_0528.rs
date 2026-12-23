@@ -159,7 +159,7 @@ impl Capabilities {
     }
 }
 
-/// Managed's complete `DeviceCapabilities` record, as its v93 status codec
+/// Managed's complete `DeviceCapabilities` record, as its v94 status codec
 /// writes it. A reader takes the sets in any order. The recorded vector has
 /// them in numeric order and is compared as written, so they keep that order.
 #[must_use]

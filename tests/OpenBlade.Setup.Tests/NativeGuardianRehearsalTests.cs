@@ -67,7 +67,7 @@ public sealed class NativeGuardianRehearsalTests
             Assert.Equal(0, await computer.InstallNativeAsync('c', guardian: to));
         }
         // Both epochs' records, both moves and what Setup registers in Windows.
-        foreach (string write in (string[])["Retired.bin", "Reserved", "PackageWritten", "origin.bin", "Provisional.bin", "current.bin", "MoveDirectory", "service-start", "Committed.bin"])
+        foreach (string write in (string[])["Retired.bin", "Reserved", "PackageWritten", "origin.bin", "Provisional.bin", "current.bin", "OpenJournal", "MoveDirectory", "service-start", "Committed.bin", "DeleteDirectory", "DeleteFile"])
         { Assert.Contains(write, complete.Writes); }
 
         // Each write has a computer of its own.
@@ -85,18 +85,19 @@ public sealed class NativeGuardianRehearsalTests
             using var computer = new RehearsedComputer();
             Assert.Equal(0, await computer.InstallNativeAsync('b', guardian: from));
             var interruption = computer.Interruption = new SetupInterruption(write);
-            var end = await Assert.ThrowsAnyAsync<Exception>(() => computer.InstallNativeAsync('c', guardian: to));
+            // Setup reports no failure to clean up after it has committed.
+            var end = await Record.ExceptionAsync(() => computer.InstallNativeAsync('c', guardian: to));
             Assert.True(interruption.Ended, "Setup failed by itself: " + end);
             Assert.Equal(complete.Writes.Take(write), interruption.Writes);
             computer.Interruption = null;
             Assert.NotEqual(LaptopOwner.Managed, computer.Owner());
             computer.Windows.Stop();
 
-            await ClearLeftoversAsync(computer);
             Assert.Equal(0, await computer.InstallNativeAsync('c', guardian: to));
 
             computer.RequireOwner(LaptopOwner.Native);
             Assert.Equal(to, computer.Selected!.GuardianId is not null);
+            Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
             computer.RequireSavedDataUntouched();
         }
     }
@@ -250,6 +251,7 @@ public sealed class NativeGuardianRehearsalTests
         string epoch = computer.Selected!.Epoch;
         computer.Windows.Guardians.Add(new(() => command == "install" ? Path.Combine(computer.InstallDirectory, Guardian) : EpochGuardian(computer, epoch)));
         var (files, store) = (computer.InstalledFiles(), Store());
+        string[] leftovers = [];
 
         await RequireRefusedAsync(Pending);
         File.Delete(reservation);
@@ -268,13 +270,14 @@ public sealed class NativeGuardianRehearsalTests
             Assert.Equal(0, computer.Windows.GuardiansHeld);
             Assert.Equal(files, computer.InstalledFiles());
             Assert.Equal(store, Store());
-            // The guardian also keeps the copy that Setup had prepared.
-            Assert.Equal(command.StartsWith("uninstall", StringComparison.Ordinal) ? [] : ["installing"], computer.PayloadLeftovers());
-            computer.RemovePayloadLeftovers();
+            // The guardian also keeps every copy that Setup had prepared. The
+            // run that follows it removes them.
+            if (!command.StartsWith("uninstall", StringComparison.Ordinal)) { leftovers = [.. leftovers, "installing"]; }
+            Assert.Equal(leftovers, computer.PayloadLeftovers());
             // A first native install starts the managed version again. After a
             // native version nothing is restored: it stays selected, stopped
             // and without its sign-in tasks until Setup runs again.
-            if (command == "install") { computer.RequireOwner(LaptopOwner.Managed); }
+            if (command == "install") { computer.RequireOwner(LaptopOwner.Managed, leftovers: leftovers.Length); }
             else
             {
                 Assert.Equal((LaptopOwner.Native, null, null), (computer.Owner(), computer.Windows.RunningImage, computer.Windows.SignInAgent));
@@ -342,7 +345,6 @@ public sealed class NativeGuardianRehearsalTests
         if (kept == "files") { Assert.Equal(files, computer.InstalledFiles()); } else { Assert.Equal(service, computer.Windows.ServicePath); }
         computer.Windows.Reaching = null;
         computer.Windows.Guardians.Clear();
-        await ClearLeftoversAsync(computer);
         Assert.Equal(0, await RunAsync(computer, command));
         RequireDone(computer, command);
     }
@@ -426,15 +428,6 @@ public sealed class NativeGuardianRehearsalTests
             await Assert.ThrowsAnyAsync<Exception>(command);
             Assert.Equal(before, computer.State());
         }
-    }
-
-    // Every install refuses the folders of an interrupted one. Until Setup
-    // removes them itself, a user uninstalls and deletes them first.
-    private static async Task ClearLeftoversAsync(RehearsedComputer computer)
-    {
-        if (computer.PayloadLeftovers().Length == 0) { return; }
-        Assert.Equal(0, await computer.UninstallAsync());
-        computer.RemovePayloadLeftovers();
     }
 
     // The two readers of an installed epoch. Custody opens the selection as
@@ -535,6 +528,7 @@ public sealed class NativeGuardianRehearsalTests
         LaptopOwner owner = command.StartsWith("uninstall", StringComparison.Ordinal) ? LaptopOwner.None
             : command == "return to managed" ? LaptopOwner.Managed : LaptopOwner.Native;
         computer.RequireOwner(owner, running: owner != LaptopOwner.None);
+        Assert.Equal(owner == LaptopOwner.None ? [] : ["OpenBlade"], computer.ProgramFilesEntries());
     }
 }
 #endif

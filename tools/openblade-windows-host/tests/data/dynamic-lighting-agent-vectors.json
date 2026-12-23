@@ -28,8 +28,8 @@
 {"exact":2,"setting":"Disabled","expect":1}
 ],
 "requests":[
-{"request":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","model":"RZ09-0528","advisory":2,"expect":"{\"operation\":\"reportWindowsDynamicLightingAdvisory\",\"modelNumber\":\"RZ09-0528\",\"advisory\":2,\"version\":93,\"requestId\":\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\"}"},
-{"request":"0f8fad5b-d9cb-469f-a165-70867728950e","model":"RZ09-0530","advisory":1,"expect":"{\"operation\":\"reportWindowsDynamicLightingAdvisory\",\"modelNumber\":\"RZ09-0530\",\"advisory\":1,\"version\":93,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}"}
+{"request":"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee","model":"RZ09-0528","advisory":2,"expect":"{\"operation\":\"reportWindowsDynamicLightingAdvisory\",\"modelNumber\":\"RZ09-0528\",\"advisory\":2,\"version\":94,\"requestId\":\"aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee\"}"},
+{"request":"0f8fad5b-d9cb-469f-a165-70867728950e","model":"RZ09-0530","advisory":1,"expect":"{\"operation\":\"reportWindowsDynamicLightingAdvisory\",\"modelNumber\":\"RZ09-0530\",\"advisory\":1,\"version\":94,\"requestId\":\"0f8fad5b-d9cb-469f-a165-70867728950e\"}"}
 ],
 "loops":[
 {"name":"first-report","steps":[{"exact":1,"setting":"Enabled","reply":0,"status":{"model":"RZ09-0529"}}],"expect":[{"observed":[711],"sent":[{"model":"RZ09-0529","advisory":2}],"intervals":[30]}]},

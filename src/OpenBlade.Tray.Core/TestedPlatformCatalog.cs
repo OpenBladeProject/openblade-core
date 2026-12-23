@@ -39,8 +39,6 @@ public static class TestedPlatformCatalog
     public static IReadOnlyList<TestedPlatformVersionSet> Entries { get; } =
         Array.AsReadOnly(VersionSets);
 
-    public static TestedPlatformVersionSet OpenBladeTarget => VersionSets[0];
-
     public static TestedPlatformAssessment Assess(
         string? modelNumber,
         FirmwareVersions? firmware)

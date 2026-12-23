@@ -10,7 +10,7 @@ namespace OpenBlade.Service.Tests;
 // same fanStopStatus. These rows pin what managed replies and publishes for the
 // same inputs. Each sequence row saves its settings and Battery profile flag, runs
 // its requests in order through one runtime and records each result with the
-// fanStopStatus member the v93 status codec then writes, and the stored settings,
+// fanStopStatus member the v94 status codec then writes, and the stored settings,
 // flag and whether any configuration document changed. A row's startup
 // disposition stands for what the guardian reservation store inspected; one
 // that is not Clear makes managed publish RecoveryRequired. The capability rows record
@@ -237,7 +237,7 @@ public sealed partial class ServiceControlRuntimeTests
                 members.ToJsonString(),
                 new System.Text.Json.JsonSerializerOptions(System.Text.Json.JsonSerializerDefaults.Web))!;
 
-    // One member of the status as the v93 codec writes it. The test device's
+    // One member of the status as the v94 codec writes it. The test device's
     // confirmed state carries no capability record, which the codec requires
     // beside an active HyperBoost, so the frame drops the confirmed state.
     private static async Task<JsonNode?> EncodedStatusMemberAsync(ServiceStatusSnapshot status, string member) =>

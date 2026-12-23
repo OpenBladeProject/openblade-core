@@ -21,9 +21,19 @@
 //! - `system`: the seam's operating-system side: the reservation store, the
 //!   pipe, the proxy launch with its captured standard output, and the
 //!   retained owner process. Left to attended validation.
+//! - `image`: the guardian image the Service's package custody holds, and the
+//!   check of it.
 //!
 //! # Deviations from managed
 //!
+//! - The guardian image is the one the selected package epoch's custody holds
+//!   ([`GuardianImage`]), by its path and recorded digest. Managed names the
+//!   file beside the Service and checks its path and protection. An epoch
+//!   without a guardian reports it unavailable with a message of its own,
+//!   where managed reports none; no other file is looked for.
+//! - A start checks the image again, before it reserves anything, and keeps
+//!   it pinned until the proxy exists. Managed checks it once, at
+//!   construction.
 //! - The pipe is named for the operation (`OpenBlade.FanStop.{pid}.{N}`)
 //!   rather than a fresh GUID; it is still created as the first and only
 //!   instance, so a name in use refuses the run.
@@ -74,31 +84,41 @@ use openblade_domain::fan_stop::reservation;
 
 mod client;
 mod failure;
+mod image;
 mod run;
 mod system;
 #[cfg(test)]
 mod tests;
 
 pub use client::Firmware;
+pub use image::GuardianImage;
 
 /// Managed's constructor (`WindowsFanStopGuardianClient.cs` 24-43): the
 /// startup disposition the Service read from the store once
 /// (`ReservationStore` through `reservation::inspect_startup`, shared with
 /// its status and every writer), then the guardian checks
 /// (LocalSystem in a 64-bit process, the protected guardian image and its
-/// directory beside the Service). When a check fails, the client reports
-/// the guardian unavailable and can start nothing, as managed's does.
+/// directory). When a check fails, the client reports the guardian
+/// unavailable and can start nothing, as managed's does.
+///
+/// `image` is the guardian the Service's package custody holds. Without one
+/// the client is unavailable for that reason, and nothing is checked, read or
+/// looked for.
 ///
 /// `firmware` is managed's `FanStopFirmwareAvailability` reader; the client
 /// caches its answer for 5 s and reads it afresh before every start.
 /// `continuation` is the pump's Service input.
 pub fn installed(
+    image: Option<GuardianImage>,
     startup: reservation::StartupDisposition,
     firmware: impl Firmware,
     continuation: impl Continuation,
 ) -> Box<dyn GuardianClient> {
+    let Some(image) = image else {
+        return Box::new(Unavailable::without_guardian(startup));
+    };
     let store = crate::fan_stop_store::ReservationStore;
-    match system::installation() {
+    match system::installation(image) {
         Ok(installation) => Box::new(client::Client::new(
             system::Os::new(store),
             installation,

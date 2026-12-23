@@ -10,6 +10,9 @@ internal sealed class NativeEpochReservation
     // Null until Begin is about to reserve its folder.
     internal string? Epoch { get; private set; }
     internal byte[]? Previous { get; private set; }
+    // Set when retiring the epoch passed every check that nothing started from
+    // it, also when a record could then not be written.
+    internal bool ProvedNeverStarted { get; set; }
     internal void Bind(string epoch, byte[]? previous)
     {
         if (Epoch is not null) { throw new InvalidOperationException("A native reservation names one epoch only."); }

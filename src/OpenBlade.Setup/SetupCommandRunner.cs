@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using OpenBlade.NativeCustody;
 
@@ -40,6 +41,9 @@ public sealed record SetupServiceInstallState(bool Existed, bool WasRunning)
 {
     public SetupServicePredecessorKind Kind { get; init; } = Existed ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent;
     public string? ExecutablePath { get; init; }
+    // Why a managed Service could not start beside the native store, which this
+    // Setup did not open. Null when nothing is known to stop it.
+    public string? ManagedStartRefusal { get; init; }
 }
 
 public enum SetupStartupRegistration
@@ -106,6 +110,8 @@ public interface ISetupPlatform
     Task RemoveServiceAsync(CancellationToken cancellationToken);
     Task StopTrayAsync(CancellationToken cancellationToken);
     Task StopSessionAgentAsync(CancellationToken cancellationToken);
+    // Whether an interrupted Setup run still holds the version it replaced.
+    bool HoldsReplacedVersion();
     Task RemoveBinariesAsync(CancellationToken cancellationToken);
     Task RemoveDataAsync(CancellationToken cancellationToken);
 }
@@ -118,9 +124,9 @@ public sealed class SetupPreviousVersionRestoredException(Exception failure, boo
 
 // This run closed the native epoch an earlier one left open. Nothing runs yet:
 // a mailbox package takes over only from a running managed Service.
-public sealed class SetupNativeRecordsClosedException()
-    : InvalidOperationException("OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
-        + "Run the previous version's installer, then run this installer again.");
+public sealed class SetupNativeRecordsClosedException(string? nextStep = null, Exception? cause = null)
+    : InvalidOperationException(nextStep ?? "OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
+        + "Run the previous version's installer, then run this installer again.", cause);
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
@@ -162,14 +168,14 @@ public sealed class SetupCommandRunner(
                 if (priorLifecycle.Service.Kind == SetupServicePredecessorKind.UnopenedNative)
                 {
                     throw new InvalidOperationException(
-                        "This installer cannot replace the installed version of OpenBlade. Nothing was changed. "
+                        "This installer cannot replace the installed version of OpenBlade, and did not change it. "
                         + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.");
                 }
+                if (priorLifecycle.Service.ManagedStartRefusal is { } refusal) { throw new InvalidOperationException(refusal); }
                 if (priorLifecycle.Service.Existed && !transaction.HadExistingInstall)
                 {
                     throw new InvalidOperationException(
-                        "An OpenBlade service registration exists without its installed binary tree. "
-                        + "Setup stopped before making changes; perform a manual repair or uninstall first.");
+                        "The OpenBlade service is registered, but its files are missing. Uninstall OpenBlade, then run Setup again.");
                 }
 
                 progress.Report(SetupProgressCode.EnsureCpuTemperaturePrerequisite);
@@ -229,7 +235,21 @@ public sealed class SetupCommandRunner(
             // reported as it is. There is no working version to restore.
             catch (Exception failure) when (failure is not SetupNativeRecordsClosedException)
             {
+                List<Exception> recoveryFailures = [];
+                using CancellationTokenSource recoveryTimeout = new(TimeSpan.FromSeconds(60));
+                CancellationToken recoveryToken = recoveryTimeout.Token;
                 if (mutationStarted && transaction is SetupNativePackageTransaction observedNative) { observedNative.ObservePredecessorTransition(platform.ServiceTransition); }
+                // First, and also when the files cannot be brought back: Burn
+                // rolls a failed bundle back with that bundle's uninstall, which
+                // removes everything while the marker names this bundle.
+                if (mutationStarted && invocation.BundleManaged)
+                {
+                    await RecoverAsync(
+                        () => priorLifecycle?.BundleOwnership is { } prior
+                            ? platform.RestoreBundleOwnershipAsync(prior, recoveryToken)
+                            : platform.RemoveBundleOwnershipAsync(recoveryToken),
+                        recoveryFailures);
+                }
                 if (transaction is SetupNativePackageTransaction { RequiresExplicitNativeRecovery: true }
                     || mutationStarted && (priorLifecycle?.Service.Kind == SetupServicePredecessorKind.Native
                         || platform.ServiceTransition is SetupServiceTransition.NativeRetirementPossible or SetupServiceTransition.NativeRetired))
@@ -237,13 +257,10 @@ public sealed class SetupCommandRunner(
                     try { (transaction as SetupNativePackageTransaction)?.RecordUnresolvedFailure(); }
                     catch (Exception publicationFailure) { throw new AggregateException(failure, publicationFailure); }
                     throw new NativeRecoveryException(NativeRecoveryReason.PreStartTransitionInterrupted,
-                        "Native transition requires explicit selection/attempt recovery; retired paths and incoming startup were not replayed.", failure);
+                        "Native transition requires explicit selection/attempt recovery; retired paths and incoming startup were not replayed.",
+                        recoveryFailures.Count == 0 ? failure : new AggregateException([failure, .. recoveryFailures]));
                 }
                 progress.Report(SetupProgressCode.RestorePreviousState);
-                List<Exception> recoveryFailures = [];
-                using CancellationTokenSource recoveryTimeout = new(TimeSpan.FromSeconds(60));
-                CancellationToken recoveryToken = recoveryTimeout.Token;
-
                 if (mutationStarted)
                 {
                     await RecoverAsync(
@@ -282,7 +299,7 @@ public sealed class SetupCommandRunner(
                         // be renamed. Keep both payloads for explicit recovery and
                         // do not restart or restore registrations against either tree.
                         recoveryFailures.Add(CreateRepairRequiredFailure(transaction,
-                            "Setup could not confirm process shutdown during rollback"));
+                            "Setup could not confirm that OpenBlade has stopped"));
                         throw new AggregateException([failure, .. recoveryFailures]);
                     }
                 }
@@ -294,10 +311,10 @@ public sealed class SetupCommandRunner(
                     // or no active tree at all. Old lifecycle metadata is not valid
                     // until the transaction confirms that its old tree is restored.
                     recoveryFailures.Add(CreateRepairRequiredFailure(transaction,
-                        "Setup could not restore the previous payload during rollback"));
+                        "Setup could not put the previous version of OpenBlade back"));
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
-                if (transaction is SetupNativePackageTransaction { FencesManagedService: true } && priorLifecycle?.Service.Existed == true)
+                if (transaction is SetupNativePackageTransaction { FencesManagedService: true } fenced && priorLifecycle?.Service is { Existed: true } stopped)
                 {
                     // The managed Service refuses to start while this run's
                     // native epoch is open, so nothing that starts it is
@@ -308,6 +325,15 @@ public sealed class SetupCommandRunner(
                     recoveryFailures.Insert(0, new InvalidOperationException(
                         "Repair is needed. The previous OpenBlade files are back, but OpenBlade is stopped and its startup entries and shortcuts were not restored. "
                         + "Installing the previous version again does not fix this by itself. Run this installer again first."));
+                    // Windows may already name the native image, which an
+                    // ordinary Setup refuses. The managed Service gets its
+                    // path back, without a start, when nothing used the image.
+                    if (fenced.ProvedNeverStarted)
+                    {
+                        await RecoverAsync(
+                            () => platform.RestoreServiceInstallStateAsync(stopped with { WasRunning = false }, recoveryToken),
+                            recoveryFailures);
+                    }
                     throw new AggregateException([failure, .. recoveryFailures]);
                 }
 
@@ -365,24 +391,6 @@ public sealed class SetupCommandRunner(
                             () => platform.InstallUninstallRegistrationAsync(recoveryToken),
                             recoveryFailures);
                     }
-
-                    if (invocation.BundleManaged)
-                    {
-                        if (priorLifecycle?.BundleOwnershipExisted == true)
-                        {
-                            await RecoverAsync(
-                                () => platform.RestoreBundleOwnershipAsync(
-                                    priorLifecycle.BundleOwnership!,
-                                    recoveryToken),
-                                recoveryFailures);
-                        }
-                        else
-                        {
-                            await RecoverAsync(
-                                () => platform.RemoveBundleOwnershipAsync(recoveryToken),
-                                recoveryFailures);
-                        }
-                    }
                 }
 
                 if (recoveryFailures.Count > 0)
@@ -410,9 +418,23 @@ public sealed class SetupCommandRunner(
             && uninstallLifecycle.BundleOwnershipExisted
             && !uninstallLifecycle.BundleOwnershipMatchesCurrentBuild)
         {
-            Console.WriteLine(
-                "A different OpenBlade payload owns this installation; "
-                + "the superseded bundle uninstall was ignored.");
+            ReportNothingRemoved("Another version of OpenBlade is installed, so this installer removed nothing.");
+            return 0;
+        }
+        // Without a marker the bundle never finished an install, and Burn is
+        // rolling it back. Only the command-line Setup writes the uninstall
+        // entry, and a bundle removes it before it replaces any file, so with
+        // that entry the installed version is not the bundle's. The folder an
+        // interrupted run kept may be the only copy of the previous version;
+        // then the next Setup run decides. In both cases nothing is removed. A
+        // request to remove the saved data comes from a user.
+        if (command == SetupCommand.Uninstall
+            && invocation.BundleManaged
+            && !uninstallLifecycle.BundleOwnershipExisted
+            && (uninstallLifecycle.Startup.UninstallRegistrationExisted || platform.HoldsReplacedVersion()))
+        {
+            ReportNothingRemoved("This installation did not finish, and the OpenBlade files on this computer were kept. "
+                + "If OpenBlade does not start, run an OpenBlade installer again.");
             return 0;
         }
         if (uninstallLifecycle.BundleOwnershipExisted
@@ -511,8 +533,8 @@ public sealed class SetupCommandRunner(
     private static InvalidOperationException CreateRepairRequiredFailure(
         ISetupPayloadTransaction transaction,
         string reason) =>
-        new($"{reason}; available payloads were retained for recovery. "
-            + "Service startup and lifecycle registrations were not restored; explicit repair is required. "
+        new($"{reason}. Its files were kept, but its service and startup entries were not restored. "
+            + "Restart the computer, then run this installer again. "
             + $"Recovery details: {transaction.RecoveryDetails?.ToString() ?? "unavailable"}.");
 
     private static async Task RecoverAsync(Func<Task> recovery, List<Exception> failures)
@@ -537,6 +559,13 @@ public sealed class SetupCommandRunner(
             throw new InvalidOperationException(
                 "The graphical-installer ownership marker could not be captured safely.");
         }
+    }
+
+    // Burn discards the console output of a package and keeps its log.
+    private static void ReportNothingRemoved(string message)
+    {
+        Trace.TraceInformation(message);
+        Console.WriteLine(message);
     }
 
     private static void WriteCommitWarningNoThrow(string? warning)

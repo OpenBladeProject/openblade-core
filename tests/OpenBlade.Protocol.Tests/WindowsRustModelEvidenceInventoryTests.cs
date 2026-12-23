@@ -57,28 +57,22 @@ public sealed class WindowsRustModelEvidenceInventoryTests
 
     private static InventorySnapshot ProjectInventory()
     {
+        // Two laptops can share a model number, so the USB product keys each row.
         Dictionary<string, ExperimentalBladeModel> experimental = ExperimentalBladeModels.All
-            .ToDictionary(model => model.ModelNumber, StringComparer.Ordinal);
+            .ToDictionary(model => model.ProductId.ToString("X4", CultureInfo.InvariantCulture), StringComparer.Ordinal);
 
-        string[] sourceReviewed = RazerBladeModelCatalog.All
-            .Where(model => model.SupportBasis == BladeSupportBasis.SourceReviewed)
-            .Select(model => model.ModelNumber).Order(StringComparer.Ordinal).ToArray();
-        Assert.Equal(sourceReviewed, experimental.Keys.Order(StringComparer.Ordinal));
-        // Each distinct product prefix extends a catalog model number, and the
-        // managed lookup the native mirrors follow rejects it.
-        Assert.All(RazerBladeModelCatalog.DistinctProductSkuPrefixes, prefix =>
-        {
-            Assert.Contains(RazerBladeModelCatalog.All, model => prefix.Length > model.ModelNumber.Length
-                && prefix.StartsWith(model.ModelNumber, StringComparison.OrdinalIgnoreCase));
-            Assert.Null(RazerBladeModelCatalog.Find(prefix));
-        });
+        Assert.Equal(
+            RazerBladeModelCatalog.All
+                .Where(model => model.SupportBasis == BladeSupportBasis.SourceReviewed)
+                .Select(model => (model.ModelNumber, model.UsbProductId)).Order(),
+            experimental.Select(entry => (entry.Value.ModelNumber, UsbProductId: entry.Key)).Order());
         return new InventorySnapshot(
-            SchemaVersion: 3,
+            SchemaVersion: 4,
             SourceApis:
             [
                 "OpenBlade.Contracts.RazerBladeModelCatalog.All",
-                "OpenBlade.Contracts.RazerBladeModelCatalog.DistinctProductSkuPrefixes",
                 "OpenBlade.Protocol.ExperimentalBladeModels.All",
+                "OpenBlade.Protocol.ExperimentalBladeModels.NamesSharedByOtherLaptops",
                 "OpenBlade.Protocol.ExperimentalBladeModels.FeatureEvidenceFor",
                 "OpenBlade.Protocol.WindowsHostIdentitySource",
                 "OpenBlade.Protocol.BatteryValidationFactory.AdmittedServiceModels",
@@ -91,12 +85,12 @@ public sealed class WindowsRustModelEvidenceInventoryTests
                 "An evidence pointer records provenance only; it does not extend a backend, feature, firmware rule, or physical validation result.",
                 "This portable inventory includes catalog IDs and expected Windows registry product names. It omits SKU, BIOS, serial numbers, captures, and observed host data.",
                 "The optional Windows control usage pair comes from the physically validated handle selectors. Source-reviewed control candidates have no fixed usage filter.",
-                "A distinct product SKU prefix begins with a catalog model number but names a different product; a SKU lookup matches no model for it.",
+                "The USB product ID alone identifies a row. Rows can share a model number or a registry product name, and a shared name also covers laptops without a row: it selects no model until exactly one of its USB products is present.",
             ],
-            DistinctProductSkuPrefixes: RazerBladeModelCatalog.DistinctProductSkuPrefixes,
+            SharedRegistryProductNames: ExperimentalBladeModels.NamesSharedByOtherLaptops.Order(StringComparer.Ordinal).ToArray(),
             Models: RazerBladeModelCatalog.All.Select(model =>
             {
-                experimental.TryGetValue(model.ModelNumber, out ExperimentalBladeModel? profile);
+                experimental.TryGetValue(model.UsbProductId, out ExperimentalBladeModel? profile);
                 string registryProductName = model.ModelNumber switch
                 {
                     RazerBladeModelCatalog.OpenBladeTargetModelNumber => WindowsHostIdentitySource.ProductionIdentity.ProductName,
@@ -225,7 +219,7 @@ public sealed class WindowsRustModelEvidenceInventoryTests
         int SchemaVersion,
         IReadOnlyList<string> SourceApis,
         IReadOnlyList<string> Boundaries,
-        IReadOnlyList<string> DistinctProductSkuPrefixes,
+        IReadOnlyList<string> SharedRegistryProductNames,
         IReadOnlyList<ModelSnapshot> Models);
 
     private sealed record ModelSnapshot(
