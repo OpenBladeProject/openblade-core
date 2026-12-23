@@ -1066,7 +1066,7 @@ Console.WriteLine("  OpenBlade.Capture probe-battery");
 Console.WriteLine("  OpenBlade.Capture query-battery");
 Console.WriteLine("  OpenBlade.Capture query-rz09-0528-02c6-battery");
 Console.WriteLine("  OpenBlade.Capture query-rz09-0528-02c6-battery-raw");
-Console.WriteLine("  OpenBlade.Capture validate-rz09-0528-02c6-battery <50|55|60|65|70|75|80>");
+Console.WriteLine("  OpenBlade.Capture validate-rz09-0528-02c6-battery <off|50|55|60|65|70|75|80>");
 Console.WriteLine("  OpenBlade.Capture probe-rz09-0528-02c6-production-battery");
 Console.WriteLine(
     "  OpenBlade.Capture validate-rz09-0528-02c6-performance-silent " +

@@ -175,7 +175,7 @@ public sealed class BatteryValidationFactoryTests
     }
 
     [Fact]
-    public async Task CreateWindows_ConfiguresTwentyMillisecondFeatureReportSettleForSetter()
+    public async Task CreateWindows_IsReadOnly()
     {
         var time = new ManualTimeProvider();
         var io = new SuccessfulQueryIo();
@@ -192,28 +192,17 @@ public sealed class BatteryValidationFactoryTests
         await using IBatteryValidationPort port = Assert.IsAssignableFrom<IBatteryValidationPort>(
             opened.Value);
 
-        Task<HidSessionResult<BatteryValidationSetting>> baseline = port.QueryAsync(default);
-        await io.WaitForCallsAsync(1);
-        await time.WaitForTimerCountAsync(2);
-        time.Advance(TimeSpan.FromMilliseconds(20));
-        Assert.Equal(BatteryValidationSetting.ProtectionOff, (await baseline).Value);
+        HidSessionResult<HidUnit> setter = await port.ApplyAsync(BatteryValidationSetting.Limit80, default);
 
-        Task<HidSessionResult<HidUnit>> setter = port.ApplyAsync(
-            BatteryValidationSetting.Limit80,
-            default);
-        await io.WaitForCallsAsync(3);
-        await time.WaitForTimerCountAsync(4);
-        time.Advance(TimeSpan.FromMilliseconds(19));
-        await Task.Yield();
-        Assert.Equal(3, io.CallCount);
-        Assert.False(setter.IsCompleted);
-
-        time.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.Null((await setter).Failure);
-        Assert.Equal(4, io.CallCount);
-        Assert.Contains(io.SetReports, report =>
-            report[1] == 2 && report[6] == 0x07 && report[7] == 0x12 && report[8] == 0xD0);
+        Assert.Equal(HidSessionFailureKind.ProtocolFailure, setter.Failure);
+        Assert.Equal(0, io.CallCount);
     }
+
+    [Fact]
+    public void TemporaryFullChargeValidation_KeepsThirtyMillisecondFeatureReportSettle() =>
+        Assert.Equal(
+            TimeSpan.FromMilliseconds(30),
+            BatteryValidationFactory.TemporaryFullChargeValidationFeatureReportSettleDelay);
 
     [Fact]
     public void ProbeWindows_ContainsHostEvidenceFailureBeforeGuardOrHid()
@@ -738,23 +727,10 @@ public sealed class BatteryValidationFactoryTests
     {
         private readonly TaskCompletionSource<bool> called = new(
             TaskCreationOptions.RunContinuationsAsynchronously);
-        private readonly bool busyCandidateSet;
-        private readonly bool protectionOffValidation;
-        private readonly bool temporaryFullChargeValidation;
         private readonly object sync = new();
         private byte[]? request;
 
         private int callCount;
-
-        public SuccessfulQueryIo(
-            bool busyCandidateSet = false,
-            bool protectionOffValidation = false,
-            bool temporaryFullChargeValidation = false)
-        {
-            this.busyCandidateSet = busyCandidateSet;
-            this.protectionOffValidation = protectionOffValidation;
-            this.temporaryFullChargeValidation = temporaryFullChargeValidation;
-        }
 
         public int CallCount => Volatile.Read(ref callCount);
 
@@ -790,19 +766,13 @@ public sealed class BatteryValidationFactoryTests
                         source[7],
                         source[7] switch
                         {
-                            0x92 when temporaryFullChargeValidation => [0xD0],
-                            0x92 when protectionOffValidation =>
-                                source[1] is 1 or 7 ? [0xD0] : [0x50],
                             0x92 => [0x50],
-                            0x8F when temporaryFullChargeValidation && source[1] == 5 => [0x04],
                             0x8F => [0x00],
                             _ => [source[8]],
                         }).Encode();
                 }
 
-                report[0] = busyCandidateSet && report[1] == 2
-                    ? (byte)0x01
-                    : (byte)RazerCommandStatus.Successful;
+                report[0] = (byte)RazerCommandStatus.Successful;
                 byte checksum = 0;
                 for (int index = 2; index <= 87; index++)
                 {
@@ -831,39 +801,6 @@ public sealed class BatteryValidationFactoryTests
             }
         }
 
-    }
-
-    private static async Task<HidSessionResult<T>> CompleteSettledExchangeAsync<T>(
-        int exchangeNumber,
-        Func<Task<HidSessionResult<T>>> start,
-        SuccessfulQueryIo io,
-        ManualTimeProvider time,
-        int settleMilliseconds = 20,
-        int exchangeCount = 1)
-    {
-        Task<HidSessionResult<T>> exchange = start();
-        int lastExchange = exchangeNumber + exchangeCount - 1;
-        for (int current = exchangeNumber; current <= lastExchange; current++)
-        {
-            int setCallCount = (current * 2) - 1;
-            await io.WaitForCallsAsync(setCallCount);
-            await time.WaitForTimerCountAsync(current * 2);
-
-            time.Advance(TimeSpan.FromMilliseconds(settleMilliseconds - 1));
-            await Task.Yield();
-            Assert.Equal(setCallCount, io.CallCount);
-            Assert.False(exchange.IsCompleted);
-
-            time.Advance(TimeSpan.FromMilliseconds(1));
-            if (current < lastExchange)
-            {
-                await io.WaitForCallsAsync(current * 2);
-            }
-        }
-
-        HidSessionResult<T> result = await exchange;
-        Assert.Equal(lastExchange * 2, io.CallCount);
-        return result;
     }
 
     private sealed class ManualTimeProvider : TimeProvider

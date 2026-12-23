@@ -12,7 +12,7 @@ public static class BatteryValidationFactory
     private static readonly TimeSpan DefaultCleanupDrainTimeout = TimeSpan.FromSeconds(5);
     private static readonly TimeSpan BatteryFeatureReportSettleDelay =
         TimeSpan.FromMilliseconds(20);
-    private static readonly TimeSpan TemporaryFullChargeValidationFeatureReportSettleDelay =
+    internal static readonly TimeSpan TemporaryFullChargeValidationFeatureReportSettleDelay =
         TimeSpan.FromMilliseconds(30);
     private static readonly TimeSpan Rz090528BrightnessFeatureReportSettleDelay =
         TimeSpan.FromMilliseconds(30);
@@ -1340,7 +1340,8 @@ public static class BatteryValidationFactory
 
         return new BatteryValidationRunFactory(
             static () => new ValidationRunContext(),
-            actorFactory);
+            actorFactory,
+            readOnly: true);
     }
 
     internal static IBatteryQuerySequenceRunFactory CreateWindowsQuerySequence(
@@ -1563,8 +1564,7 @@ public static class BatteryValidationFactory
         TimeProvider timeProvider,
         TimeSpan exchangeTimeout,
         ControllerExclusivityPolicy exclusivityPolicy,
-        FirmwareCompatibilityPolicy? compatibilityPolicy = null,
-        TimeSpan? featureReportSettleDelay = null)
+        FirmwareCompatibilityPolicy? compatibilityPolicy = null)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(platform);
@@ -1594,7 +1594,7 @@ public static class BatteryValidationFactory
             timeProvider,
             exchangeTimeout,
             exclusivityPolicy,
-            featureReportSettleDelay ?? BatteryFeatureReportSettleDelay);
+            BatteryFeatureReportSettleDelay);
     }
 
     private static ValidationActorFactory

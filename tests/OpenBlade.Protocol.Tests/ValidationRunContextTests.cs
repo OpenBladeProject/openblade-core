@@ -83,13 +83,4 @@ public sealed class ValidationRunContextTests
         Assert.True(context.TryAcquireActor(out ValidationRunContext.ActorLease replacement));
         replacement.Dispose();
     }
-
-    private static void Consume(ValidationRunContext context, int count)
-    {
-        for (int expected = 1; expected <= count; expected++)
-        {
-            Assert.True(context.TryAllocateTransaction(out byte actual));
-            Assert.Equal(expected, actual);
-        }
-    }
 }

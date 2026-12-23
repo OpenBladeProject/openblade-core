@@ -11,13 +11,16 @@ internal sealed class BatteryValidationRunFactory : IBatteryValidationRunFactory
 
     private readonly Func<ValidationRunContext> createContext;
     private readonly IValidationActorFactory actorFactory;
+    private readonly bool readOnly;
 
     internal BatteryValidationRunFactory(
         Func<ValidationRunContext> createContext,
-        IValidationActorFactory actorFactory)
+        IValidationActorFactory actorFactory,
+        bool readOnly = false)
     {
         this.createContext = createContext;
         this.actorFactory = actorFactory;
+        this.readOnly = readOnly;
     }
 
     public async Task<HidSessionResult<IBatteryValidationPort>> OpenAsync(
@@ -67,7 +70,7 @@ internal sealed class BatteryValidationRunFactory : IBatteryValidationRunFactory
             return new(null, HidSessionFailureKind.Canceled);
         }
 
-        return new(new BatteryValidationPort(actor), null);
+        return new(new BatteryValidationPort(actor, readOnly), null);
     }
 
     internal async Task<HidSessionResult<byte>> RunRawAsync(
@@ -134,7 +137,7 @@ internal sealed class BatteryValidationRunFactory : IBatteryValidationRunFactory
     }
 }
 
-internal sealed class BatteryValidationPort(ValidationActor actor)
+internal sealed class BatteryValidationPort(ValidationActor actor, bool readOnly)
     : IBatteryValidationPort
 {
     private int nextTransaction = 1;
@@ -163,6 +166,14 @@ internal sealed class BatteryValidationPort(ValidationActor actor)
                 new HidSessionResult<HidUnit>(
                     default,
                     HidSessionFailureKind.Disposed));
+        }
+
+        if (readOnly)
+        {
+            return Task.FromResult(
+                new HidSessionResult<HidUnit>(
+                    default,
+                    HidSessionFailureKind.ProtocolFailure));
         }
 
         return actor.BatteryCommands.SetAsync(
