@@ -20,14 +20,21 @@ use super::*;
 use crate::service_frame::read_payload;
 
 mod subscription;
+// Only the roles that read status use it.
+#[allow(unused_imports)]
 pub(in crate::session_native) use subscription::fixture_initial;
 #[cfg(any(
     feature = "agent-function-row-v1",
     feature = "agent-performance-shortcut-v1"
 ))]
 pub(in crate::session_native) use subscription::fn_input_reset_updates;
+#[cfg(all(
+    feature = "agent-function-row-v1",
+    feature = "agent-snap-tap-driver-v1"
+))]
+pub(in crate::session_native) use subscription::recorded_update;
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
 const REQUEST_ID: &str = "11111111-2222-4333-8444-555555555555";
 pub(in crate::session_native) const PID: u32 = 42;
 

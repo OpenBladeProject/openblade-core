@@ -106,8 +106,12 @@ public sealed class IpcWireShapeManifestTests
             90 => "5272DE3A5FC984CA2D9E78FB756E1667E07D26C7A11B1AAE61794E63E5B87BCE",
             // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
             91 => "DE09D4A668CFE07994C19270C9668E9711E35E190029194BA5076526B783D52A",
-            // Protocol 92 admits confirmed Custom with unreported levels; JSON fields and types equal 91.
-            92 => "DE09D4A668CFE07994C19270C9668E9711E35E190029194BA5076526B783D52A",
+            // Protocol 92 adds cooling-pad settings to power and application profiles.
+            92 => "16018C344FB571E7C1AD4CB1DA5D46749F48CE730D606C422AE1D54A2D7D2198",
+            // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
+            93 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
+            // Protocol 94 admits GPU Boost in Custom levels; JSON fields and types are unchanged.
+            94 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
             _ => null,
         };
 

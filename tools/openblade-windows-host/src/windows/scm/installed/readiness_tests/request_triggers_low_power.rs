@@ -1571,6 +1571,43 @@ async fn an_explicit_request_the_gate_overtakes_before_submission_is_a_deferral(
     }
 }
 
+/// The same for a preset over manual fans OpenBlade owns, whose own fan
+/// return the gate stops before its reading or before its first setter. The
+/// preset waits once the gate clears, as a reconciliation leaves it.
+#[tokio::test]
+async fn a_preset_over_owned_fans_the_gate_overtakes_is_a_deferral() {
+    for (read, journaled) in [(2, &[][..]), (3, &[0, 6][..])] {
+        let rig = battery_rig(gated).await;
+        let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
+        suspend_at_power_read(&rig, read);
+        let (rows, written) = (fan_rows(&rig).len(), writes(&rig));
+        let reply = rig.set(3, value(4, 1)).await;
+        rig.port.state.lock().unwrap().on_power = None;
+        rig.custody.scoped_fresh.store(false, Ordering::Release);
+        assert_eq!(reply["result"], stored_performance(), "{read}");
+        assert_eq!(overrides(&rig)["performance"], 4, "{read}");
+        assert_eq!(owed(&rig), Some(0), "{read}");
+        assert_eq!(writes(&rig), written, "{read}");
+        assert!(!rig.storage.pending(), "{read}");
+        assert!(rig.storage.outstanding_fan(), "{read}");
+        let progress: Vec<_> = fan_rows(&rig)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, journaled, "{read}");
+        resume(&rig);
+        report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
+        assert_eq!(owed(&rig), None, "{read}");
+        {
+            let state = rig.port.state.lock().unwrap();
+            assert_eq!((state.selectors, state.fans), ([3; 2], [1; 2]), "{read}");
+        }
+        rig.stop().await;
+    }
+}
+
 /// The same for a fan request, which journals its own rows, whether the gate
 /// is still set when it replies or set and cleared again while it ran.
 #[tokio::test]
@@ -1665,6 +1702,36 @@ async fn a_settled_submission_the_gate_overtakes_before_its_final_authorization_
         reply["result"],
         json!({"status":2,"message":"Thermal result lost caller or owner admission; submission evidence is retained."})
     );
+    assert_eq!(owed(&rig), None, "{reply}");
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
+}
+
+/// The same for a preset whose return of owned fans was submitted and
+/// settled: it keeps its own result.
+#[tokio::test]
+async fn a_settled_return_of_owned_fans_the_gate_overtakes_keeps_its_result() {
+    let rig = battery_rig(gated).await;
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    let custody = rig.custody.clone();
+    // The performance step's worker retires first, then the return's.
+    let retired = std::sync::atomic::AtomicUsize::new(0);
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        if retired.fetch_add(1, Ordering::AcqRel) == 1 {
+            custody.lifecycle.ingress(POWER, SUSPEND);
+        }
+    }));
+    let reply = rig.set(3, value(4, 1)).await;
+    rig.port.state.lock().unwrap().on_mutation_retired = None;
+    assert_eq!(
+        reply["result"],
+        json!({"status":2,"message":"Thermal result lost caller or owner admission; submission evidence is retained."})
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [6; 2]);
+    assert_eq!(fan_rows(&rig).last().unwrap()["progress"], 50);
+    assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
     assert_eq!(owed(&rig), None, "{reply}");
     rig.origin.stop();
     let _ = rig.source.lock().await.drain().await;

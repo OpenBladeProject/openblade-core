@@ -139,7 +139,7 @@ pub fn is_function_held(report: &[u8]) -> bool {
 }
 
 /// Every catalogued profile, in managed order.
-pub const PROFILES: [Profile; 25] = [
+pub const PROFILES: [Profile; 40] = [
     Profile::new("RZ09-0287", "0234", 564, Shortcuts::LEGACY),
     Profile::new("RZ09-0301", "0245", 581, Shortcuts::LEGACY),
     Profile::new("RZ09-0300", "0246", 582, Shortcuts::LEGACY),
@@ -171,37 +171,50 @@ pub const PROFILES: [Profile; 25] = [
         Shortcuts::MODERN.without(Shortcuts::INSERT),
     ),
     Profile::new("RZ09-0581", "02E0", 736, Shortcuts::DRIVER_MODE).driver_mode(),
+    Profile::new("RZ09-0238", "0233", 563, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0238", "0240", 576, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0281", "0239", 569, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0288", "023A", 570, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0270", "023B", 571, Shortcuts::LEGACY),
+    Profile::new("RZ09-0310", "024A", 586, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-03135", "024D", 589, Shortcuts::LEGACY),
+    Profile::new("RZ09-03102", "0252", 594, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0329", "0256", 598, Shortcuts::LEGACY),
+    Profile::new("RZ09-0327", "0259", 601, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0367", "026D", 621, Shortcuts::LEGACY_WITH_INSERT),
+    Profile::new("RZ09-0368", "026E", 622, Shortcuts::LEGACY),
+    Profile::new("RZ09-0410", "027A", 634, Shortcuts::LEGACY),
+    Profile::new("RZ09-0485", "029E", 670, Shortcuts::MODERN),
+    Profile::new(
+        "RZ09-0582",
+        "02E1",
+        737,
+        Shortcuts::MODERN.without(Shortcuts::INSERT),
+    ),
 ];
 
-/// Managed `RazerBladeModelCatalog.DistinctProductSkuPrefixes`: full SKUs that
-/// begin with a catalogued model number but name a different product. The
-/// Blade 15 Studio Edition (RZ09-03135) shares RZ09-0313's number and BIOS.
-/// The host pins this copy against the frozen model inventory that its
-/// `catalog_model` reads, and the managed recorder pins `find` over it.
-pub const DISTINCT_PRODUCT_SKU_PREFIXES: [&str; 1] = ["RZ09-03135"];
-
-/// Managed `SynapseDefaultFnLayerCatalog.Find`: the model number trimmed and
-/// matched by prefix, ignoring ASCII case, as `RazerBladeModelCatalog.Find`
-/// normalizes it, unless it starts with a distinct product SKU prefix, then
-/// bound to that exact profile. Every admitted model has a profile and every
+/// Managed `SynapseDefaultFnLayerCatalog.Find`: the longest catalogued model
+/// number that begins the trimmed SKU, ignoring ASCII case, as
+/// `RazerBladeModelCatalog.Find` matches it, then that exact profile. The
+/// longest one keeps the Blade 15 Studio Edition (RZ09-03135) apart from
+/// RZ09-0313. Two laptops share RZ09-0238, so that number alone names none; use
+/// [`find_by_usb_product_id`]. Every admitted model has a profile and every
 /// profile is an admitted model, which the managed recorder pins.
 #[must_use]
 pub fn find(model_number: Option<&str>) -> Option<&'static Profile> {
     let candidate = model_number?.trim().as_bytes();
-    let starts_with = |prefix: &str| {
+    let length = |profile: &Profile| profile.model_number.len();
+    let begins = |profile: &&'static Profile| {
         candidate
-            .get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix.as_bytes()))
+            .get(..length(profile))
+            .is_some_and(|head| head.eq_ignore_ascii_case(profile.model_number.as_bytes()))
     };
-    if DISTINCT_PRODUCT_SKU_PREFIXES
+    let longest = PROFILES.iter().filter(begins).map(length).max()?;
+    let mut matches = PROFILES
         .iter()
-        .any(|prefix| starts_with(prefix))
-    {
-        return None;
-    }
-    PROFILES
-        .iter()
-        .find(|profile| starts_with(profile.model_number))
+        .filter(begins)
+        .filter(|profile| length(profile) == longest);
+    matches.next().filter(|_| matches.next().is_none())
 }
 
 /// Managed `FindByUsbProductId`: the profile whose laptop keyboard is this USB
@@ -212,6 +225,14 @@ pub fn find_by_usb_product_id(product_id: &str) -> Option<&'static Profile> {
     PROFILES
         .iter()
         .find(|profile| profile.usb_product_id.eq_ignore_ascii_case(product_id))
+}
+
+/// As [`find_by_usb_product_id`], for the number the device reports.
+#[must_use]
+pub fn find_by_usb_product(product_id: u16) -> Option<&'static Profile> {
+    PROFILES
+        .iter()
+        .find(|profile| u16::from_str_radix(profile.usb_product_id, 16) == Ok(product_id))
 }
 
 /// The upper-case four hex digits of a Razer USB product ID.

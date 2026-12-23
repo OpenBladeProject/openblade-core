@@ -3,8 +3,6 @@ use super::*;
 use crate::discovery::performance::mutation::RecordPins;
 use crate::service_status::FanOverride;
 use crate::thermal_history::Entry;
-#[cfg(feature = "service-profile-triggers-v1")]
-use openblade_domain::automation::BATTERY;
 use openblade_domain::{
     fan_history::{CONTRACT, FanRecord},
     fan_recipe::{FanIntent, automatic_handback},
@@ -29,6 +27,38 @@ pub(in super::super) struct FanRequest {
     // an explicit request.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(in super::super) transition: Option<Arc<thermal_drift::Transition>>,
+}
+/// What one fan step applies under the held gate (`Runtime::apply_fan_locked`).
+#[derive(Clone, Copy)]
+pub(super) enum FanStep {
+    /// An explicit request, which stores its intent.
+    Request,
+    /// Saved intent at these classes; it stores nothing.
+    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
+    Reconcile(Classes),
+    /// The second half of an explicit battery preset over a fan change
+    /// OpenBlade still owns (`Cause::FanReturn`): the owner's return to
+    /// Automatic in that preset's own pair, whatever fans are saved. The
+    /// performance step stored the preset; this one stores nothing and
+    /// replies to that step alone.
+    Return(Destination),
+}
+impl FanStep {
+    /// The classes a step that stores nothing applies at.
+    fn classes(self) -> Option<Classes> {
+        match self {
+            Self::Request => None,
+            Self::Reconcile(classes) => Some(classes),
+            Self::Return(_) => Some(Classes(1 << BATTERY)),
+        }
+    }
+    /// The preset a `Return` writes.
+    fn returned(self) -> Option<Destination> {
+        match self {
+            Self::Return(destination) => Some(destination),
+            _ => None,
+        }
+    }
 }
 /// A fan request refused by `Refusal::Deadline` after its intent was saved.
 const FAN_DEADLINE_STORED: &str = "Fan override intent was stored. Hardware result: The remaining request time cannot cover this recipe at the measured device pace; no fan setter was submitted.";
@@ -58,6 +88,8 @@ pub(super) struct FanPermit {
     // A reconciliation of saved intent (`Runtime::apply_fan_locked`): the
     // classes it applies at (`Classes`). It stores nothing.
     reconcile: Option<Classes>,
+    // The preset a hand-over returns the owned fans with (`FanStep::Return`).
+    returned: Option<Destination>,
     // The curve loop's step (`FanRequest::curve`), and the targets it
     // computed from the saved curve it resolved (`resolve_fan`).
     #[cfg(feature = "service-fan-curve-v1")]
@@ -83,6 +115,11 @@ pub(super) struct FanPermit {
     application: Foreground,
     proof: ReadAdmission,
     selected: Mutex<Option<(i32, Value)>>,
+    // The class whose saved intent this request's reading applies
+    // (`Storage::automation_class`): what owns the fans it writes
+    // (`Runtime::owns_exact_fans`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    owned_class: Mutex<Option<i32>>,
     // The saved destination this return to Automatic applies (see `saved_preset`).
     performance: Mutex<Option<Destination>>,
     // A saved destination was left unapplied because its GPU clock effect is unsupported.
@@ -217,6 +254,26 @@ impl FanPermit {
             return Ok(None);
         }
         Ok(desired.map(|(p, _)| p))
+    }
+    /// `resolve_fan` for a hand-over (`FanStep::Return`): Automatic fans with
+    /// `destination`. The saved fans stay as they are, and every admission from
+    /// here on needs both still saved, as a request's do (`authorize`,
+    /// `destination_holds`). Nothing is stored, so the override document is
+    /// checked as a save would check it.
+    fn resolve_return(
+        &self,
+        power: i32,
+        profile: Option<&Resolution<'_>>,
+        destination: Destination,
+    ) -> io::Result<Option<(FanIntent, Option<Destination>)>> {
+        self.storage.verify_overrides()?;
+        self.accepted.store(true, Ordering::Release);
+        let settings = self.storage.desired_fan(power, profile)?;
+        self.returning.store(true, Ordering::Release);
+        *self.performance.lock().map_err(|_| io::ErrorKind::Other)? = Some(destination);
+        *self.selected.lock().map_err(|_| io::ErrorKind::Other)? =
+            Some((power, settings.unwrap_or(Value::Null)));
+        Ok(FanIntent::checked(0, 3700).map(|intent| (intent, Some(destination))))
     }
     /// Whether the Service composes the GPU clock lane
     /// (`Runtime::gpu_lane_composed`): the reconciliation's drift decision
@@ -486,6 +543,9 @@ fn deferred_fan(cleared: bool, returning: Option<&str>) -> Outcome {
 /// A fan request that stored nothing: admission or persistence failed.
 const FAN_NOT_ACCEPTED: &str =
     "Fan intent was not accepted; fresh admission or persistence did not complete.";
+/// An explicit preset's return of the owned fans (`FanStep::Return`) that
+/// ended before it was admitted: the request carried no fan intent.
+const FAN_RETURN_NOT_STARTED: &str = "The fans were not returned to Automatic, because fresh admission did not complete; no fan setter was submitted.";
 /// A fan request in low power while an owned fan change still owes its
 /// handback to firmware Automatic (`Runtime::store_fan_deferred`).
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -653,6 +713,9 @@ impl Permit for FanPermit {
     fn cleanup(&self) -> bool {
         self.release.load(Ordering::Acquire)
     }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.storage.append_pace()
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         verify_retained_failure(&self.fatal).ok()?;
         self.fresh
@@ -757,6 +820,11 @@ impl Permit for FanPermit {
             return Ok(None);
         }
         *self.class.lock().map_err(|_| io::ErrorKind::Other)? = Some(power);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        {
+            *self.owned_class.lock().map_err(|_| io::ErrorKind::Other)? =
+                Some(self.storage.automation_class(power)?);
+        }
         // A reconciliation validates no override, as managed
         // `ApplyFullTransitionAsync` does not.
         if self.reconcile.is_none()
@@ -771,6 +839,9 @@ impl Permit for FanPermit {
         let layer = self.storage.profile_layer(&self.application)?;
         let profile = layer.at(power)?;
         let profile = profile.as_ref();
+        if let Some(destination) = self.returned {
+            return self.resolve_return(power, profile, destination);
+        }
         // Managed applies the saved preset only when fans leave saved manual
         // intent (`previousManual` in ApplyFanControlTransitionCoreOutcomeAsync).
         // A reconciliation's trigger has already changed that intent, so it
@@ -988,11 +1059,13 @@ impl Permit for FanPermit {
                 .as_ref()
                 .map(|record| record.intent.manual());
             let carried = *self.performance.lock().map_err(|_| io::ErrorKind::Other)?;
-            if let Some(manual) = manual {
-                self.drift
-                    .lock()
-                    .map_err(|_| io::ErrorKind::Other)?
-                    .submitted_fans(manual, carried);
+            let mut drift = self.drift.lock().map_err(|_| io::ErrorKind::Other)?;
+            match (self.returned, manual) {
+                // Managed confirms such a preset as Performance alone, so the
+                // fans it returned count as changed outside OpenBlade.
+                (Some(destination), _) => drift.submitted(destination),
+                (None, Some(manual)) => drift.submitted_fans(manual, carried),
+                (None, None) => {}
             }
         }
         if progress == 0 {
@@ -1273,6 +1346,9 @@ impl Permit for FanHandbackPermit {
     fn cleanup(&self) -> bool {
         true
     }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.owner.storage.append_pace()
+    }
     // An owned handback is fenced as every thermal writer is (managed
     // blocks prior-authority cleanup while a thermal confirmation is
     // pending), by the fence built at Stop.
@@ -1465,10 +1541,14 @@ impl Runtime {
             permit.sid == sid
                 && permit.session == session
                 && permit.storage.outstanding_fan()
+                && permit
+                    .owned_class
+                    .lock()
+                    .is_ok_and(|class| *class == Some(power))
                 && permit.selected.lock().is_ok_and(|selected| {
                     selected
                         .as_ref()
-                        .is_some_and(|(written, settings)| *written == power && settings == desired)
+                        .is_some_and(|(_, settings)| settings == desired)
                 })
         }) && self
             .drift
@@ -1653,21 +1733,52 @@ impl Runtime {
         fan: FanRequest,
     ) -> io::Result<(Outcome, Option<Snapshot>)> {
         let _serial = self.gate.lock().await;
-        self.apply_fan_locked(mailbox, fan, None)
+        self.apply_fan_locked(mailbox, fan, FanStep::Request)
             .await
             .map(Stepped::reply)
     }
-    /// One fan step under the held gate: an explicit request, or, with
-    /// `reconcile` holding the classes it applies at, a reconciliation of
-    /// saved intent that stores nothing and keeps every per-write admission,
-    /// re-check, readback and stop-on-ambiguity path of the request
-    /// (`Runtime::reconcile_locked`).
+    /// The fan half of an explicit battery preset over a fan change OpenBlade
+    /// still owns (`Cause::FanReturn`), after `permit`'s performance step
+    /// stored the preset and submitted nothing. Managed writes the preset's
+    /// pair, which returns the fans, and keeps the saved fans. Native's
+    /// journal admits no performance row over the owner's open fan record, so
+    /// the owner's own return writes that pair: a fan row under the same
+    /// request, with every admission, readback and stop-on-ambiguity of a fan
+    /// request. Returns the readback that confirmed it; otherwise `permit`
+    /// keeps the fan step's reason.
+    pub(super) async fn return_owned_fans(
+        &self,
+        reader: super::super::mailbox_read::ReadSource,
+        permit: &RequestPermit,
+        destination: Destination,
+        fan: FanRequest,
+    ) -> io::Result<Option<ObservedPerformance>> {
+        let step = self
+            .apply_fan_locked(
+                MailboxSource::Reader(reader),
+                fan,
+                FanStep::Return(destination),
+            )
+            .await?;
+        if step.readback.is_none() {
+            permit.set_cause(if step.unchanged {
+                Cause::PowerChanged
+            } else {
+                Cause::FanReturnRefused(step.outcome.message)
+            });
+        }
+        Ok(step.readback)
+    }
+    /// One fan step under the held gate: an explicit request, or a step that
+    /// stores nothing (`FanStep`) and keeps every per-write admission,
+    /// re-check, readback and stop-on-ambiguity path of the request.
     pub(super) async fn apply_fan_locked(
         &self,
         mailbox: MailboxSource,
         fan: FanRequest,
-        reconcile: Option<Classes>,
+        step: FanStep,
     ) -> io::Result<Stepped> {
+        let reconcile = step.classes();
         let FanRequest {
             caller,
             sid,
@@ -1803,7 +1914,7 @@ impl Runtime {
         let mark = reconcile.is_none().then(|| self.gate_mark());
         let application = self.foreground(&sid, caller.session);
         #[cfg(feature = "service-profile-triggers-v1")]
-        if let Some(classes) = reconcile
+        if let FanStep::Reconcile(classes) = step
             && let Some(refused) =
                 refused_by_saved_intent(&storage, &application, classes, fresh.as_ref())?
         {
@@ -1827,6 +1938,7 @@ impl Runtime {
             value,
             settings,
             reconcile,
+            returned: step.returned(),
             #[cfg(feature = "service-fan-curve-v1")]
             curve,
             #[cfg(feature = "service-fan-curve-v1")]
@@ -1842,6 +1954,8 @@ impl Runtime {
             application,
             proof,
             selected: Mutex::new(None),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            owned_class: Mutex::new(None),
             performance: Mutex::new(None),
             performance_gpu: AtomicBool::new(false),
             released: Mutex::new(None),
@@ -1880,10 +1994,13 @@ impl Runtime {
             if policy_fresh.authorize().is_none() {
                 return Ok(base.without_private_policy());
             }
+            #[cfg(feature = "service-power-observation-v1")]
+            let base = policy_runtime.classified(base, policy_fresh.as_ref(), &store)?;
             let power = base.thermal_power_source();
             // Saved intent is read at an unknown class without fresh AC
             // presence (see `status_query_power`).
             let query = status_query_power(power, policy_fresh.as_ref());
+            observe_query_power(&store, query, policy_fresh.as_ref())?;
             // The override document is checked before the profiles are read.
             let value = store.current_override(query)?;
             let layer =
@@ -1893,17 +2010,16 @@ impl Runtime {
             let fan_value = store.current_fan_override(query)?;
             let base = base.without_private_policy();
             #[cfg(feature = "service-profile-triggers-v1")]
-            let convergence = {
-                let class = convergence_power(query, policy_fresh.as_ref(), &store)?;
-                policy_runtime.thermal_convergence(
-                    &base,
-                    &store,
-                    &policy_sid,
-                    caller.session,
-                    class,
-                    layer.at(class)?.as_ref(),
-                )?
-            };
+            let class = convergence_power(query, policy_fresh.as_ref(), &store)?;
+            #[cfg(feature = "service-profile-triggers-v1")]
+            let convergence = policy_runtime.thermal_convergence(
+                &base,
+                &store,
+                &policy_sid,
+                caller.session,
+                class,
+                layer.at(class)?.as_ref(),
+            )?;
             let projected = base
                 .thermal_profiles(store.profiles()?)?
                 .thermal_intent(
@@ -1922,9 +2038,16 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let projected = projected.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                &layer,
+                class,
+                &policy_runtime,
+            )?);
             policy_runtime.project_saved_members(
                 projected,
                 &store,
+                &layer,
                 policy_fresh.as_ref(),
                 &policy_sid,
                 caller.session,
@@ -1935,6 +2058,10 @@ impl Runtime {
         *self.fan_pending.borrow_mut() = Some(permit.clone());
         let awaiting = FanAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         drop(awaiting);
         verify_retained_failure(&self.fatal)?;
         permit.fresh.verify_health()?;
@@ -1943,19 +2070,21 @@ impl Runtime {
         } else if !permit.storage.outstanding_fan() && !permit.storage.pending() {
             self.fan_owner.borrow_mut().take();
         }
-        let applied = result.as_ref().is_ok_and(Option::is_some)
-            && permit.authorize() == Some(proof)
+        // Whatever this step journaled reached its confirmed end.
+        let settled = !permit.storage.pending()
             && (permit.owned.load(Ordering::Acquire)
                 || !permit.prepared.load(Ordering::Acquire)
                 || permit.storage.progress() == Some(50));
+        let applied = result.as_ref().is_ok_and(Option::is_some)
+            && permit.authorize() == Some(proof)
+            && settled;
         // Saved but unapplied fan intent is Blocked, as managed reports it: managed
         // has no fan deferral that returns Stored.
-        let status =
-            if !permit.storage.pending() && permit.accepted.load(Ordering::Acquire) && applied {
-                1
-            } else {
-                2
-            };
+        let status = if permit.accepted.load(Ordering::Acquire) && applied {
+            1
+        } else {
+            2
+        };
         let refused;
         let message = if status == 1 {
             "Fan setters completed and independent mode was confirmed. Target RPM and rotation are not readable on this backend."
@@ -2008,6 +2137,8 @@ impl Runtime {
             } else {
                 "Fan override intent was stored. Hardware result: This source or observed mode needs a native recipe that is not yet implemented, or admission/transaction capacity did not complete. No applied target is claimed."
             }
+        } else if permit.returned.is_some() {
+            FAN_RETURN_NOT_STARTED
         } else {
             FAN_NOT_ACCEPTED
         };
@@ -2058,6 +2189,22 @@ impl Runtime {
             .lock()
             .map_err(|_| io::ErrorKind::Other)?;
         let observed = result.as_ref().ok().copied().flatten();
+        // A hand-over replies through its performance step, which projects the
+        // status and owns a settled return's readback as its own, whatever
+        // admission is left: an unsettled one confirms nothing.
+        if permit.returned.is_some() {
+            return Ok(Stepped {
+                readback: observed.filter(|_| settled),
+                class,
+                ..Stepped::new(
+                    Outcome {
+                        status,
+                        message: message.into(),
+                    },
+                    None,
+                )
+            });
+        }
         // Without a native plan (Automatic fans under Custom) a no-op can leave a
         // carried destination unapplied: claim it only when confirmed.
         let matched = performance.filter(|p| {
@@ -2223,7 +2370,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 base = base.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 );
             }
             let perf_override = permit.storage.current_override(power)?;
@@ -2243,6 +2392,12 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             {
                 base = base.with_thermal_convergence(convergence);
+            }
+            #[cfg(feature = "service-cooling-pad-v1")]
+            {
+                base = base.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                    &layer, power, self,
+                )?);
             }
             base = base
                 .thermal_profiles(permit.storage.profiles()?)?
@@ -2276,6 +2431,7 @@ impl Runtime {
             Ok(Some(self.project_saved_members(
                 projected,
                 &permit.storage,
+                &layer,
                 permit.fresh.as_ref(),
                 &sid,
                 caller.session,
@@ -2496,14 +2652,10 @@ fn refused_by_saved_intent(
         storage.verify_overrides()?;
         let layer = storage.profile_layer(application)?;
         for class in classes.iter() {
-            // Each class is read in its own scope: a read at one class
-            // expires a temporary kept for another (`Storage::unexpired`).
-            let intent = storage.unexpired(|| {
-                let profile = layer.at(class)?;
-                Ok(storage
-                    .desired_fan(class, profile.as_ref())?
-                    .and_then(|s| saved_intent(&s)))
-            })?;
+            let profile = layer.at(class)?;
+            let intent = storage
+                .desired_fan(class, profile.as_ref())?
+                .and_then(|s| saved_intent(&s));
             if intent.is_some_and(|intent| !intent.curve() || class != BATTERY) {
                 return Ok(false);
             }

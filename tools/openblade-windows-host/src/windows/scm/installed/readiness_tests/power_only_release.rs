@@ -25,14 +25,14 @@
 //!   `writesBlocked` true where managed reports false.
 //! - The refused step publishes nothing, so the source shown during the
 //!   conflict is the Windows one (3, any external power) where managed
-//!   retains PluggedIn (0). Native reports only 1 for battery and 3 for any
-//!   external power.
-//! - Native has no transient-read label: both managed release cases replay
-//!   the same native case.
+//!   retains PluggedIn (0), unless `service-power-observation-v1` publishes
+//!   the class an earlier step read.
+//! - Managed's two release cases differ only in a transient reason their
+//!   probe leaves, so both replay the same native case.
 //! - The block another owner holds is a store fenced by an earlier submission
 //!   that may have reached the device, not an experimental write pause.
-//! - `unconfirmedWrites` is not published; the unresolved submission is
-//!   pinned by the fenced store and by what is never replayed.
+//! - The unresolved submission is pinned by the fenced store and by what is
+//!   never replayed; `unconfirmed_writes` covers the member that names it.
 //! - Each managed preset setter is the native pair's two 0D/02 setters.
 //! - Recovery is a read-only observation and a notice at the same source,
 //!   which replays nothing; the store stays fenced, where managed reopens
@@ -129,7 +129,10 @@ async fn blocked(fence: bool) -> Rig {
     let status = published(&rig).await;
     assert_eq!(status["revision"], before.1, "{status}");
     assert_eq!(status["writesBlocked"], true);
-    assert_eq!(status["activePowerSource"], 3);
+    // The class the fenced request's step read is the current one until the
+    // conflict is a completed classification of its own.
+    let classified = fence && cfg!(feature = "service-power-observation-v1");
+    assert_eq!(status["activePowerSource"], if classified { 0 } else { 3 });
     rig.port.state.lock().unwrap().windows_on_battery = None;
     rig
 }
@@ -219,7 +222,7 @@ async fn an_unresolved_destination_submission_is_never_replayed() {
     // The deviation is on the observation: a read carries the fence the saved row
     // holds, where the retained publication above is blocked for want of a read.
     let reply = rig
-        .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(reply["status"]["writesBlocked"], true, "{reply}");
     abandon(&rig).await;

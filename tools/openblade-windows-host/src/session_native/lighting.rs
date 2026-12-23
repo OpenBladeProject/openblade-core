@@ -7,6 +7,8 @@ use std::io;
 use crate::service_status::Snapshot;
 use crate::session_native::service_client::StatusUpdate;
 
+#[cfg(feature = "agent-dynamic-lighting-v1")]
+pub(super) mod dynamic_lighting;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(super) mod input;
 #[cfg(feature = "agent-microphone-mute-v1")]
@@ -47,6 +49,7 @@ pub(super) fn verified(
 /// throws `InvalidDataException` for it, so it ends the evaluation like any
 /// other failed request.
 #[cfg(any(
+    feature = "agent-dynamic-lighting-v1",
     feature = "agent-lighting-policy-v1",
     feature = "agent-lighting-input-v1",
     feature = "agent-microphone-mute-v1"
@@ -61,6 +64,7 @@ pub(super) fn decode_reply(reply: &[u8], request_id: &str) -> io::Result<u8> {
 /// error. The performance shortcuts read the message too
 /// (`Response::control_result`).
 #[cfg(any(
+    feature = "agent-dynamic-lighting-v1",
     feature = "agent-lighting-policy-v1",
     feature = "agent-lighting-input-v1",
     feature = "agent-lighting-reactive-v1",

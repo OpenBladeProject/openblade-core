@@ -4,7 +4,7 @@
   "producerMethod": "OpenBlade.Service.Tests.NativeThermalEdgeFixtureTests.WriteCurrentManagedWireAndPolicyFixtures",
   "producerSource": "tests/OpenBlade.Service.Tests/NativeThermalEdgeFixtureTests.cs",
   "producerSourceSha256": "611e37303756099f048cf65d2d6889cade48d2739eae8433874d1e59c2b95254",
-  "classification": "Actual managed IPC92 codec output and current PersistentOverrideStore schema 10 and ProfileStore schema 27 documents from fresh supplied private roots. The frozen persisted inputs are the earlier schema 8 and schema 25 managed documents, kept as migration cases. No installed runtime, firmware or hardware observation.",
+  "classification": "Actual managed IPC94 codec output and current PersistentOverrideStore schema 11 and ProfileStore schema 29 documents from fresh supplied private roots. The frozen persisted inputs are the earlier schema 8 and schema 25 managed documents, kept as migration cases. No installed runtime, firmware or hardware observation.",
   "originalLegacyInputs": [
     {
       "name": "get-status-v79.frames",
@@ -24,51 +24,51 @@
   ],
   "generated": [
     {
-      "name": "get-status-v92.frames",
+      "name": "get-status-v94.frames",
       "length": 7309,
-      "sha256": "94a6c729b25f1420422134c54ceec3fa27562f62814f64f9887f7702c76be052",
+      "sha256": "59240c8c89710639c11dc8bb0ffa177f08e4dc7c4ce352e2c497108bc45f6130",
       "producer": "IpcMessageCodec"
     },
     {
-      "name": "observe-state-v92.frames",
+      "name": "observe-state-v94.frames",
       "length": 7268,
-      "sha256": "dd569ddeb07a87fb35977a1228076df12f6373ea7a9916da10266d0dba5063f3",
+      "sha256": "a3d51d8db215ea93927bcfe1ae0b306d994e4e6d29a794ce814d634e0bac6f4f",
       "producer": "IpcMessageCodec"
     },
     {
-      "name": "subscribe-status-v92.frames",
+      "name": "subscribe-status-v94.frames",
       "length": 14409,
-      "sha256": "b4c82c8108be465ed38aa4b1ccc106c69bee665499e9e0099e01aa4963994130",
+      "sha256": "61a3e0352ecdef7a236d49023d838b1a51871da2e4875916f574c4562b031132",
       "producer": "IpcMessageCodec"
     },
     {
       "name": "custom-basic.json",
       "length": 299,
-      "sha256": "2193786e82f18b09219f6d984d62245a16aefb55bcb4b06982304a62cc96e39c",
+      "sha256": "5bb4fd1cd4ea5b8290320c375b5fb1901d3c4db60bd4b91f56433f4900400a29",
       "producer": "PersistentOverrideStore.SaveAsync/LoadAsync"
     },
     {
       "name": "custom-gpu-maximum.json",
       "length": 520,
-      "sha256": "5b265f7ebe341874ad8bf6ddb9d8c5266ecd175ad3e446290a7183f51f650388",
+      "sha256": "445de0cd2f62e959183cefd75157b3ae343a2a1d2beed178437338a7293c9021",
       "producer": "PersistentOverrideStore.SaveAsync/LoadAsync"
     },
     {
       "name": "app-fans-0-1.json",
       "length": 7191,
-      "sha256": "f93d0d9436351df5245f101daaa947b9971c4d9471302be245c65a3c18553f3f",
+      "sha256": "4e04c01806d9db649c1d1b3286685f1270b89384f06630107150af54fd37b04c",
       "producer": "ProfileStore.SaveAsync/LoadAsync"
     },
     {
       "name": "app-fans-0-2.json",
       "length": 7191,
-      "sha256": "a2d28cd4caa019cc85119235836c514be8ec2ee4389970e81a7dbce51c008dfc",
+      "sha256": "4093aa552cc3cfced0633b519913e08f6e194efc73ba6e687a78780cf2691486",
       "producer": "ProfileStore.SaveAsync/LoadAsync"
     },
     {
       "name": "app-fans-1-0.json",
       "length": 7191,
-      "sha256": "283bb46dff1e88bba33cd71e4da86b81383fad31bf8ce44740ab9a3530ee3809",
+      "sha256": "b5a496f6584f061a875b0c84a98ab6154e4196b93b562580b8171ab93a6cfd58",
       "producer": "ProfileStore.SaveAsync/LoadAsync"
     }
   ],

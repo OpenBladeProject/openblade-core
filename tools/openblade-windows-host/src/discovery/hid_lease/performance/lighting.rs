@@ -255,6 +255,10 @@ pub(crate) struct LightingJob {
     /// An animated render job's effect, which draws its first frame and,
     /// once the job owns the matrix, the stream's (`take_animation`).
     animation: Mutex<Option<Animation>>,
+    /// The last report the keyboard took whole, which the cooling pad's
+    /// mirror shows once the job owns the matrix (`take_written`).
+    #[cfg(feature = "service-cooling-pad-v1")]
+    written: Mutex<Option<MatrixReport>>,
     state: Mutex<State>,
 }
 
@@ -291,6 +295,8 @@ impl LightingJob {
             force: false,
             overlay: Overlay::default(),
             animation: Mutex::new(None),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            written: Mutex::new(None),
             state: Mutex::new(State {
                 outcome: LightingOutcome::Pending,
                 baseline: None,
@@ -378,6 +384,19 @@ impl LightingJob {
     /// the stream that continues it; `None` for any other job.
     pub(crate) fn take_animation(&self) -> Option<Animation> {
         self.animation.lock().ok().and_then(|mut slot| slot.take())
+    }
+
+    #[cfg(feature = "service-cooling-pad-v1")]
+    fn wrote(&self, report: &MatrixReport) {
+        if let Ok(mut written) = self.written.lock() {
+            *written = Some(*report);
+        }
+    }
+
+    /// The last frame this job wrote whole.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(crate) fn take_written(&self) -> Option<MatrixReport> {
+        self.written.lock().ok().and_then(|mut slot| slot.take())
     }
 
     /// One keepalive frame of the owned `renderer` (`render`).
@@ -1156,6 +1175,10 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         let mode = enabled
             .zip(effect)
             .and_then(|(enabled, effect)| LogoMode::decode(enabled, effect));
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        if mode.is_none() {
+            self.reader.queries.reject_logo();
+        }
         run.job.confirm_logo(mode);
         Some(mode)
     }

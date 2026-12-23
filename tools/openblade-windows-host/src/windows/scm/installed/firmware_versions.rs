@@ -31,7 +31,7 @@
 //! the call returns.
 use crate::{
     discovery::{
-        catalog_model,
+        catalog_number,
         performance::{McuQuerySends, McuVersionRead},
     },
     service_status::FirmwareVersions,
@@ -414,7 +414,7 @@ pub(super) fn capture(capture: &dyn Capture, mut report: impl FnMut(Part) -> boo
     let catalog = if sku == UNAVAILABLE {
         None
     } else {
-        catalog_model(&sku).ok().flatten()
+        catalog_number(&sku).ok().flatten()
     };
     let model = catalog.map_or(sku, str::to_owned);
     let target = catalog == Some(TARGET_MODEL);
@@ -537,6 +537,15 @@ impl Host {
     #[cfg(test)]
     pub(super) fn mcu_sends_for_tests(&self) -> u64 {
         self.mcu.sends_for_tests().count()
+    }
+
+    /// Finishes the capture with `model` as the only version it read.
+    #[cfg(all(test, feature = "service-dynamic-lighting-v1"))]
+    pub(super) fn identify_for_tests(&self, model: &str) {
+        *self.state.borrow_mut() = State::Done(FirmwareVersions {
+            model_number: model.into(),
+            ..unavailable()
+        });
     }
 
     /// Stops listening. A capture not yet started never starts, and a worker

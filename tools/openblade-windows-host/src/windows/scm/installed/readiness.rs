@@ -1,4 +1,4 @@
-//! Installed v92 status. Ports must own their resources and acknowledge retirement.
+//! Installed v94 status. Ports must own their resources and acknowledge retirement.
 
 use std::{future::Future, io, pin::Pin, rc::Rc, sync::Arc, time::Duration};
 
@@ -16,7 +16,7 @@ use tokio::{
 use super::{Readiness, denied};
 use crate::{
     scm_host::startup_stopped,
-    service_frame::{FRAME_TIMEOUT, encode, read_payload, write_payload},
+    service_frame::{FRAME_TIMEOUT, read_payload, write_payload},
     service_status::{
         PIPE_NAME, PROTOCOL_VERSION, Snapshot, StatusRequest, StatusResponse, UnservedRequest,
         exchange, production_path, request_id as probe_id,
@@ -131,7 +131,20 @@ mod drain_plan {
     pub(super) const DISPLAY_BRIGHTNESS_RELEASE: Duration = Duration::from_millis(300);
     pub(super) const KEYBOARD_RELEASE: Duration = Duration::from_millis(900);
     pub(super) const FAN_HANDBACK_MINIMUM: Duration = Duration::from_millis(1400);
-    /// The suspend window, from the notice.
+    /// What Stop gives an owned HyperBoost exit already in flight, before the
+    /// keyboard's release: the fans' own share. An exit runs only with no
+    /// owned fan change outstanding and none starts beside it, so that Stop
+    /// has no fan handback to make and the keyboard keeps its whole share.
+    #[cfg_attr(
+        not(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        )),
+        allow(dead_code)
+    )]
+    pub(super) const EXIT_IN_FLIGHT: Duration = FAN_HANDBACK_MINIMUM;
+    /// The suspend window, from the notice. An owned HyperBoost exit in
+    /// flight at the notice has it too (`CleanupScope::InFlight`).
     #[cfg_attr(
         not(all(
             feature = "service-lighting-restore-v1",
@@ -197,6 +210,9 @@ const _: () = assert!(drain_plan::fits(
 ));
 const MAX_SUBSCRIPTIONS: usize = 8;
 
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "cooling_pad.rs"]
+mod cooling_pad;
 #[cfg(feature = "service-lighting-input-v1")]
 #[path = "readiness_lighting_input.rs"]
 mod lighting_input_stream;
@@ -369,6 +385,13 @@ trait StatusSource {
     // (`maintain_fan_curve_loop`).
     #[cfg(feature = "service-fan-curve-v1")]
     fn maintain_fan_curve(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // The cooling pad beside the publisher: its loop
+    // (`cooling_pad::Port::run`), taken once when connections are served, and
+    // its requests (`cooling_pad::serve`), neither under the source lock.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    fn cooling_pad(&mut self) -> Option<cooling_pad::Port> {
         None
     }
     // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
@@ -828,6 +851,17 @@ impl Ports {
             std::future::pending::<io::Result<()>>().await
         };
         tokio::pin!(lighting_stream);
+        // The cooling pad's loop holds no lock: its thread owns the pad.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let pad = self.source.lock().await.cooling_pad();
+        let cooling_pad = async move {
+            #[cfg(feature = "service-cooling-pad-v1")]
+            if let Some(pad) = pad {
+                return pad.run().await;
+            }
+            std::future::pending::<io::Result<()>>().await
+        };
+        tokio::pin!(cooling_pad);
         // Keep lock acquisition in a polled future. Awaiting it inside the
         // selected tick branch would stop polling a refresh that owns the lock.
         let origin_check = async {
@@ -976,6 +1010,7 @@ impl Ports {
                 result = &mut fan_stop => break (result, false),
                 result = &mut fan_curve => break (result, false),
                 result = &mut lighting_stream => break (result, false),
+                result = &mut cooling_pad => break (result, false),
                 signal = &mut *shutdown => break (signal.map_err(|_| lost_shutdown()), true),
                 result = &mut refresh, if publications.is_some() => break (result, false),
                 joined = connections.join_next(), if !connections.is_empty() => match joined {
@@ -1047,6 +1082,15 @@ fn verify_peer(stream: &dyn Stream, pid: u32) -> io::Result<()> {
 enum ExchangeError {
     Client(io::Error),
     Runtime(io::Error),
+}
+
+/// The bytes of a frame for one connection. A frame over the limit reaches no
+/// client and ends only that connection, as managed `WriteServerFrameAsync`
+/// does; a frame that cannot be serialized is the Service's failure.
+fn encode_frame(frame: &impl serde::Serialize) -> Result<Vec<u8>, ExchangeError> {
+    let payload = serde_json::to_vec(frame).map_err(|e| ExchangeError::Runtime(e.into()))?;
+    crate::service_frame::frame_length(&payload).map_err(ExchangeError::Client)?;
+    Ok(payload)
 }
 
 impl From<ExchangeError> for io::Error {
@@ -1137,6 +1181,10 @@ async fn serve_connection(
         #[cfg(feature = "service-session-power-relay-v1")]
         session_lifecycle::serve_report(&mut *stream, &request, caller, &source, requested).await?;
         guard().map_err(ExchangeError::Runtime)
+    } else if is_cooling_pad(&request) {
+        #[cfg(feature = "service-cooling-pad-v1")]
+        cooling_pad::serve(&mut *stream, &request, caller, &source).await?;
+        guard().map_err(ExchangeError::Runtime)
     } else if cfg!(feature = "service-thermal-mutation-v1")
         && matches!(
             request,
@@ -1203,6 +1251,18 @@ async fn serve_connection(
             .await
             .map_err(ExchangeError::Client)?;
         guard().map_err(ExchangeError::Runtime)
+    }
+}
+
+/// Whether `request` is one of the pad's, which decode only where the
+/// composition serves them (`validate`).
+fn is_cooling_pad(request: &StatusRequest) -> bool {
+    #[cfg(feature = "service-cooling-pad-v1")]
+    return request.is_cooling_pad();
+    #[cfg(not(feature = "service-cooling-pad-v1"))]
+    {
+        let _ = request;
+        false
     }
 }
 
@@ -1328,7 +1388,7 @@ async fn serve_observation(
             )
         }
     };
-    write_payload(stream, &encode(&response).map_err(Runtime)?)
+    write_payload(stream, &encode_frame(&response)?)
         .await
         .map_err(Client)
 }
@@ -1373,7 +1433,7 @@ async fn serve_unserved(
 ) -> Result<(), ExchangeError> {
     use ExchangeError::{Client, Runtime};
     caller.access().map_err(Client)?;
-    let payload = encode(&StatusResponse::unsupported(request)).map_err(Runtime)?;
+    let payload = encode_frame(&StatusResponse::unsupported(request))?;
     guard().map_err(Runtime)?;
     write_payload(stream, &payload).await.map_err(Client)?;
     guard().map_err(Runtime)
@@ -1462,9 +1522,7 @@ async fn status_payload(
     #[cfg(not(feature = "service-thermal-mutation-v1"))]
     let _ = stream;
     let response = StatusResponse::success(request, status);
-    // Encoding errors (including oversized source data) are runtime failures,
-    // while an individual client disconnect or write timeout is isolated.
-    crate::service_frame::encode(&response).map_err(Runtime)
+    encode_frame(&response)
 }
 
 #[cfg(test)]
@@ -1722,7 +1780,7 @@ async fn serve_mutation(
         request,
         serde_json::to_value(outcome).map_err(|e| Runtime(e.into()))?,
     );
-    write_payload(stream, &encode(&response).map_err(Runtime)?)
+    write_payload(stream, &encode_frame(&response)?)
         .await
         .map_err(Client)?;
     source.lock().await.verify_origin().map_err(Runtime)

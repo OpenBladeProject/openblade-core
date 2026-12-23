@@ -2,6 +2,8 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 #[path = "src/native_package/identity_bound.rs"]
 mod identity_bound;
+#[path = "src/product_version.rs"]
+mod product_version;
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_metadata_acquisition_probe)");
@@ -11,6 +13,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_lighting)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_report_channel)");
     println!("cargo::rustc-check-cfg=cfg(openblade_function_row_brightness)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_refresh)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_display)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_function_key)");
     for name in ["OPENBLADE_NATIVE_BUILD_NONCE", "OPENBLADE_NATIVE_SOURCE"] {
         println!("cargo:rerun-if-env-changed={name}");
@@ -27,6 +31,7 @@ fn main() {
     {
         panic!("native binding requires a fresh 32-byte lowercase nonce and exact source revision");
     }
+    product_version::embed(&source);
     if !nonce.is_empty()
         && env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc")
         && !env::var("CARGO_CFG_TARGET_FEATURE")
@@ -117,6 +122,7 @@ fn main() {
         ("agent-lighting-input-v1", "session-lighting-input-v1"),
         ("agent-lighting-reactive-v1", "session-lighting-reactive-v1"),
         ("agent-microphone-mute-v1", "session-microphone-mute-v1"),
+        ("agent-dynamic-lighting-v1", "session-dynamic-lighting-v1"),
         ("agent-special-keys-v1", "session-special-keys-v1"),
         ("agent-snap-tap-windows-v1", "session-snap-tap-windows-v1"),
         ("agent-snap-tap-driver-v1", "session-snap-tap-driver-v1"),
@@ -142,6 +148,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-dynamic-lighting-v1")
         || has("agent-special-keys-v1")
         || has("agent-snap-tap-windows-v1")
     {
@@ -155,6 +162,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-dynamic-lighting-v1")
         || has("agent-special-keys-v1")
     {
         println!("cargo::rustc-cfg=openblade_agent_lighting");
@@ -167,6 +175,7 @@ fn main() {
         || has("agent-lighting-input-v1")
         || has("agent-lighting-reactive-v1")
         || has("agent-microphone-mute-v1")
+        || has("agent-dynamic-lighting-v1")
         || has("agent-special-keys-v1")
         || has("agent-function-row-v1")
     {
@@ -191,6 +200,16 @@ fn main() {
     if has("agent-function-row-v1") && has("agent-display-brightness-write-v1") {
         println!("cargo::rustc-cfg=openblade_function_row_brightness");
     }
+    // Fn+R cycles the refresh rate through the manual refresh-rate write.
+    if has("agent-function-row-v1") && has("agent-display-refresh-write-v1") {
+        println!("cargo::rustc-cfg=openblade_function_row_refresh");
+    }
+    // The Display endpoint's route to the function row, for either write.
+    if has("agent-function-row-v1")
+        && (has("agent-display-brightness-write-v1") || has("agent-display-refresh-write-v1"))
+    {
+        println!("cargo::rustc-cfg=openblade_function_row_display");
+    }
     // The manual-operation frame shared by the HDR, refresh-rate and color-profile
     // writes.
     if has("agent-display-hdr-write-v1")
@@ -202,9 +221,10 @@ fn main() {
     for (role, name) in [
         ("service", "service_identity.rs"),
         ("agent", "agent_identity.rs"),
+        ("guardian", "guardian_identity.rs"),
     ] {
         // A fresh publisher-supplied nonce is mandatory for each rebuilt output.
-        // Role separates the two artifacts emitted by one build invocation.
+        // Role separates the artifacts emitted by one build invocation.
         let id = if nonce.is_empty() {
             "unbound".into()
         } else {
@@ -241,6 +261,10 @@ fn main() {
             }
         } else if role == "agent" && !agent.is_empty() {
             &agent
+        } else if role == "guardian" && has("service-fan-stop-guardian-host-v1") {
+            // The guardian composition, the only one the package readers take
+            // for its role. Production admits no package that carries it yet.
+            "service-fan-stop-guardian-host-v1"
         } else {
             "none"
         };
@@ -282,6 +306,12 @@ fn main() {
         } else {
             capabilities
         };
+        // Nor the periodic adapter classification, which starts reconciliations.
+        let capabilities = if role == "service" && has("service-power-observation-v1") {
+            format!("{capabilities},service-power-observation-v1")
+        } else {
+            capabilities
+        };
         // Nor GPU clock tuning, which writes NVIDIA driver state through NVML.
         let capabilities = if role == "service" && has("service-gpu-clock-tuning-v1") {
             format!("{capabilities},service-gpu-clock-tuning-v1")
@@ -309,6 +339,12 @@ fn main() {
         // Nor the manual fan curve loop, under the same rule.
         let capabilities = if role == "service" && has("service-fan-curve-v1") {
             format!("{capabilities},service-fan-curve-v1")
+        } else {
+            capabilities
+        };
+        // Nor the cooling pad, under the same rule.
+        let capabilities = if role == "service" && has("service-cooling-pad-v1") {
+            format!("{capabilities},service-cooling-pad-v1")
         } else {
             capabilities
         };
@@ -345,6 +381,12 @@ fn main() {
         // Nor the lighting ownership and restore (slice L4e), under the same rule.
         let capabilities = if role == "service" && has("service-lighting-restore-v1") {
             format!("{capabilities},service-lighting-restore-v1")
+        } else {
+            capabilities
+        };
+        // Nor the Windows Dynamic Lighting advisory, under the same rule.
+        let capabilities = if role == "service" && has("service-dynamic-lighting-v1") {
+            format!("{capabilities},service-dynamic-lighting-v1")
         } else {
             capabilities
         };

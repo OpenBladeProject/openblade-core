@@ -21,6 +21,7 @@ const HYPERBOOST_PENDING: i64 = 15;
 const PENDING_RECONCILIATION: i64 = 17;
 const BUDGET_EXHAUSTED: i64 = 18;
 const TOMBSTONED: i64 = 19;
+const INTERNAL_STATE_UNAVAILABLE: i64 = 21;
 /// The selector another controller leaves (Silent); the Game rule saves 2.
 const EXTERNAL: u8 = 5;
 /// `WTS_SESSION_LOCK`.
@@ -53,7 +54,7 @@ fn glitching(rig: &Rig) -> (Journal, Arc<AtomicBool>) {
 /// Selects thermal policy `policy`; the fixture saves Maintain.
 async fn select(rig: &Rig, policy: u8) {
     let reply = rig
-        .request(json!({"operation":"setThermalControlPolicy","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-0000000000c{policy}"),"policy":policy}))
+        .request(json!({"operation":"setThermalControlPolicy","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-0000000000c{policy}"),"policy":policy}))
         .await;
     assert_eq!(reply["success"], true, "{reply}");
 }
@@ -466,6 +467,112 @@ async fn fixed_fans_under(rule: Value) -> (Rig, Journal) {
     select(&rig, 0).await;
     (rig, journal)
 }
+/// A rig on battery whose battery profile (Battery Saver) saves Fixed fans,
+/// at `selector` with Automatic fans, after its first reconciliation.
+async fn battery_fixed(selector: u8) -> Rig {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["fans"] = json!(1);
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, selector);
+    rig.port.state.lock().unwrap().actual = 0;
+    rig.metadata.store(1, Ordering::Release);
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    wired(&rig).await;
+    rig
+}
+/// The loop on battery with a battery profile that saves Fixed fans: fans
+/// another controller returned to Automatic are entered again under the
+/// selector they are found with, and the preset, which the Automatic reading
+/// contradicts too, waits for their return. The attempt is confirmed, so its
+/// budget is spent once and nothing repeats.
+#[tokio::test]
+async fn battery_fans_converge_with_their_preset_left_waiting() {
+    let rig = battery_fixed(0).await;
+    assert_eq!(device_state(&rig), ([0; 2], [1; 2]));
+    let _journal = run_loop(&rig);
+    select(&rig, 0).await;
+    observe(&rig, 1).await;
+    moved(&rig, 0, 0);
+    let status = observe(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    assert_eq!(convergence(&status)["state"], CONVERGING, "{status}");
+    let written = writes(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    assert_eq!(device_state(&rig), ([0; 2], [1; 2]));
+    let state = ledger(&rig);
+    assert!(state["inFlight"].is_null(), "{state}");
+    assert_eq!(state["tombstones"][0]["terminalDisposition"], 0, "{state}");
+    assert_eq!(state["budgets"][0]["consumedClaims"], 1, "{state}");
+    let status = rig.get().await;
+    assert_eq!(convergence(&status)["state"], MATCHED, "{status}");
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    rig.stop().await;
+}
+
+/// The loop enters the saved manual fans again after an explicit battery
+/// preset returned them, under that preset, as managed's Maintain policy does.
+#[tokio::test]
+async fn battery_fans_an_explicit_preset_returned_converge_under_it() {
+    let rig = battery_fixed(0).await;
+    let _journal = run_loop(&rig);
+    select(&rig, 0).await;
+    observe(&rig, 1).await;
+    let reply = rig.set(91, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    let status = observe(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    assert_eq!(convergence(&status)["state"], CONVERGING, "{status}");
+    let written = writes(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    assert_eq!(device_state(&rig), ([6; 2], [1; 2]));
+    let status = rig.get().await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    assert_eq!(convergence(&status)["state"], MATCHED, "{status}");
+    rig.stop().await;
+}
+
+/// D9 still refuses a preset over an owned fan change that is not handed back
+/// where the attempt would write it: on external power, and on battery once
+/// the saved fans are Automatic. No claim is spent and nothing is written.
+#[tokio::test]
+async fn a_preset_the_attempt_would_write_is_refused_over_an_open_fan_record() {
+    for battery in [false, true] {
+        let (rig, _journal) = if battery {
+            let rig = battery_fixed(0).await;
+            // Stored and not applied, so the owner stays.
+            rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(800));
+            let reply = rig.request(fan_request(90, Some(0), 3700)).await;
+            rig.port.state.lock().unwrap().latency = None;
+            assert_eq!(reply["result"]["status"], 2, "{reply}");
+            let journal = run_loop(&rig);
+            select(&rig, 0).await;
+            (rig, journal)
+        } else {
+            fixed_fans().await
+        };
+        assert!(rig.storage.outstanding_fan(), "{battery}");
+        moved(&rig, EXTERNAL, 0);
+        let status = observe(&rig, 1).await;
+        assert_eq!(convergence(&status)["state"], PAUSED, "{battery}: {status}");
+        assert_eq!(
+            convergence(&status)["reason"],
+            INTERNAL_STATE_UNAVAILABLE,
+            "{battery}: {status}"
+        );
+        let written = writes(&rig);
+        tick(&rig).await;
+        assert_eq!(writes(&rig), written, "{battery}");
+        abandon(rig).await;
+    }
+}
+
 /// `converging` with the journal flag of `glitching`.
 async fn converging_glitching() -> (Rig, Journal, Arc<AtomicBool>) {
     let rig = applied_game().await;

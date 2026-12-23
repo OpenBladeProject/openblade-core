@@ -95,24 +95,6 @@ pub(super) fn entry() -> io::Result<()> {
                 prepare_protected(std::path::Path::new(root), advance, shutdown)
             })
         }
-        [mode, id, case] if mode == "foreground-fan-stop" => {
-            let id = foreground_id(id)?;
-            let case = crate::fan_stop_fixture::Case::parse(
-                case.to_str()
-                    .ok_or_else(|| io::Error::other("Invalid Fan Stop fixture case."))?,
-            )?;
-            foreground(id, Session::Active, true, |advance, shutdown| {
-                let advance =
-                    advance.ok_or_else(|| io::Error::other("Missing Fan Stop fixture steps."))?;
-                let (status, drive) = Status::fixture()?.with_fan_stop(advance, case);
-                Ok((
-                    status,
-                    Some(async move {
-                        tokio::select! { _ = shutdown => Ok(()), result = drive => result }
-                    }),
-                ))
-            })
-        }
         [mode, id] if mode == "foreground-application-context" => {
             let id = foreground_id(id)?;
             foreground(id, Session::Active, true, |advance, shutdown| {
@@ -906,7 +888,7 @@ mod tests {
 
     pub(super) async fn read_status(path: &str) {
         let mut pipe = open_pipe(path).await;
-        let request = br#"{"operation":"getStatus","version":92,"requestId":"11111111-2222-4333-8444-555555555555"}"#;
+        let request = br#"{"operation":"getStatus","version":94,"requestId":"11111111-2222-4333-8444-555555555555"}"#;
         pipe.write_all(&(request.len() as i32).to_le_bytes())
             .await
             .unwrap();
@@ -940,7 +922,7 @@ mod tests {
                 wait_ready.await.unwrap();
                 let mut pipe = ClientOptions::new().security_qos_flags(0) // SecurityAnonymous
                     .open(&path).unwrap();
-                let request = br#"{"operation":"getStatus","version":92,"requestId":"11111111-2222-4333-8444-555555555555"}"#;
+                let request = br#"{"operation":"getStatus","version":94,"requestId":"11111111-2222-4333-8444-555555555555"}"#;
                 pipe.write_all(&(request.len() as i32).to_le_bytes()).await.unwrap();
                 pipe.write_all(request).await.unwrap();
                 let mut byte = [0];

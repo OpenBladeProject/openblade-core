@@ -37,13 +37,12 @@ fn hex(text: &str) -> Vec<u8> {
         .collect()
 }
 
-fn profile(model: &Value) -> Option<&'static catalog::Profile> {
-    model.as_str().map(|model| {
-        PROFILES
-            .iter()
-            .find(|profile| profile.model_number == model)
-            .expect("profiled model")
-    })
+/// The profile of a row, which names it by USB product: two products share the
+/// number RZ09-0238.
+fn profile(row: &Value) -> Option<&'static catalog::Profile> {
+    row["usbProductId"]
+        .as_str()
+        .map(|product| catalog::find_by_usb_product_id(product).expect("profiled USB product"))
 }
 
 #[test]
@@ -52,11 +51,11 @@ fn the_catalog_is_managed_s() {
     let profiles = rows(&root, "profiles");
     assert_eq!(profiles.len(), PROFILES.len());
     for (row, profile) in profiles.iter().zip(&PROFILES) {
-        assert_eq!(row["model"], profile.model_number);
+        assert_eq!(row["usbProductId"], profile.usb_product_id);
         assert_eq!(
             row["expect"],
             json!({
-                "usbProductId": profile.usb_product_id,
+                "model": profile.model_number,
                 "synapseProductId": profile.synapse_product_id,
                 "shortcuts": profile.shortcuts.bits(),
                 "reportLength": profile.report_length,
@@ -92,12 +91,12 @@ fn every_profile_assigns_what_managed_assigns() {
         })
         .collect();
     for row in rows(&root, "assigns") {
-        let profile = profile(&row["model"]);
+        let profile = profile(row);
         let assigns: Vec<bool> = keys
             .iter()
             .map(|&key| profile_assigns(profile, key))
             .collect();
-        assert_eq!(json!(assigns), row["expect"], "{}", row["model"]);
+        assert_eq!(json!(assigns), row["expect"], "{}", row["usbProductId"]);
     }
     for row in rows(&root, "allowsFunctionRow") {
         let scan = row["scan"].as_u64().expect("scan") as u16;
@@ -114,7 +113,7 @@ fn every_profile_assigns_what_managed_assigns() {
         .map(|key| key.action().expect("mapped key"))
         .collect();
     for row in rows(&root, "passThrough") {
-        let profile = profile(&row["model"]);
+        let profile = profile(row);
         let shortcuts: Vec<Option<String>> = actions
             .iter()
             .flat_map(|&action| {
@@ -124,7 +123,7 @@ fn every_profile_assigns_what_managed_assigns() {
                 })
             })
             .collect();
-        assert_eq!(json!(shortcuts), row["expect"], "{}", row["model"]);
+        assert_eq!(json!(shortcuts), row["expect"], "{}", row["usbProductId"]);
     }
     for row in rows(&root, "functionHeld") {
         let report = hex(row["report"].as_str().expect("report"));
@@ -246,7 +245,7 @@ fn observed(observed: Observed) -> &'static str {
 fn the_fn_source_binds_and_invalidates_as_managed() {
     let root = root();
     for row in rows(&root, "fnSource") {
-        let verified = profile(&row["model"]);
+        let verified = profile(row);
         let mut source = FnSource::default();
         let mut states = Vec::new();
         for step in row["steps"].as_array().expect("steps") {
@@ -369,4 +368,56 @@ fn the_hook_latch_matches_managed() {
         }
         assert_eq!(json!(results), row["expect"], "{}", row["name"]);
     }
+}
+
+/// The guide's product count and its per-product table name exactly the
+/// catalog's profiles.
+#[test]
+fn the_guide_lists_the_catalog() {
+    let guide = include_str!("../../../../docs/synapse-default-fn-layer.md");
+    let count = format!("Each of the {} admitted products:", PROFILES.len());
+    assert!(guide.contains(&count), "{count}");
+    let mut listed = 0;
+    for row in guide.lines().filter(|line| line.contains("| RZ09-")) {
+        let mut cells = row.split('|').skip(1);
+        let products: Vec<(u16, u16)> = cells
+            .next()
+            .expect("products")
+            .split(',')
+            .map(|range| {
+                let (first, last) = range.split_once('\u{2013}').unwrap_or((range, range));
+                (first.trim().parse().unwrap(), last.trim().parse().unwrap())
+            })
+            .collect();
+        // A number two products share is listed once, as "(both)".
+        let mut models: Vec<&str> = cells
+            .next()
+            .expect("models")
+            .split(',')
+            .flat_map(|model| {
+                let model = model
+                    .trim()
+                    .trim_start_matches("RZ09")
+                    .trim_start_matches('-');
+                match model.strip_suffix(" (both)") {
+                    Some(shared) => vec![shared; 2],
+                    None => vec![model],
+                }
+            })
+            .collect();
+        let mut expected: Vec<&str> = PROFILES
+            .iter()
+            .filter(|profile| {
+                products
+                    .iter()
+                    .any(|(first, last)| (first..=last).contains(&&profile.synapse_product_id))
+            })
+            .map(|profile| &profile.model_number["RZ09-".len()..])
+            .collect();
+        models.sort_unstable();
+        expected.sort_unstable();
+        assert_eq!(models, expected, "{row}");
+        listed += models.len();
+    }
+    assert_eq!(listed, PROFILES.len());
 }

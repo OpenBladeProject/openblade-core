@@ -14,10 +14,11 @@ mod cleanup;
 const SELECTOR_HYPERBOOST: u8 = 7;
 const SELECTOR_BALANCED: u8 = 0;
 const SELECTOR_PERFORMANCE: u8 = 2;
+const SELECTOR_CUSTOM: u8 = 4;
 
 /// One owned HyperBoost request, as the tray sends it.
 async fn hyperboost(rig: &Rig, n: u8, enabled: bool) -> Value {
-    rig.request(json!({"operation":"setHyperBoost","version":92,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
+    rig.request(json!({"operation":"setHyperBoost","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),"enabled":enabled}))
         .await
 }
 /// A rig on a full adapter whose Game rule applied Performance as its
@@ -112,6 +113,39 @@ async fn an_unplug_exits_owned_hyperboost_to_the_saved_battery_intent() {
     assert!(!pending(&rig));
     let after = writes(&rig);
     unlock(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), after);
+    rig.stop().await;
+}
+
+/// The boundary exit writes its battery preset whatever fans the battery
+/// profile saves: it leaves HyperBoost, and only the transition after it
+/// leaves a preset for the fans' return. The Fixed fans then enter under the
+/// restored selector.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn an_unplug_exits_owned_hyperboost_before_the_battery_fans_enter() {
+    let rig = owned().await;
+    *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+    let mut profiles = rig.files.document("profiles.json")["profiles"].clone();
+    profiles["battery"]["fans"] = json!(1);
+    let saved = rig.request(update(4, &profiles)).await;
+    assert_eq!(saved["success"], true, "{saved}");
+    assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2]);
+    unplug(&rig);
+    tick(&rig).await;
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([3; 2], [1; 2]));
+        let targets: Vec<_> = state
+            .sent
+            .iter()
+            .filter(|s| (s.0, s.1) == (13, 1))
+            .collect();
+        assert_eq!(targets.len(), 2);
+    }
+    assert!(!owns(&rig) && !pending(&rig));
+    let after = writes(&rig);
     tick(&rig).await;
     assert_eq!(writes(&rig), after);
     rig.stop().await;
@@ -574,4 +608,58 @@ async fn an_exit_dropped_at_its_bound_fences_the_store_without_replay() {
     rig.origin.stop();
     assert!(rig.source.lock().await.drain().await.is_err());
     assert_eq!(writes(&rig), after);
+}
+
+/// The firmware left owned HyperBoost for Custom at `levels` ([CPU, GPU]).
+fn leave_hyperboost_for_custom(rig: &Rig, levels: [u8; 2]) {
+    let mut state = rig.port.state.lock().unwrap();
+    state.selectors = [SELECTOR_CUSTOM; 2];
+    state.custom_levels = levels;
+}
+
+/// A Custom pair RZ09-0581 does not offer (High/High, CPU Boost) is not one
+/// OpenBlade could have written, so the reading does not become its own:
+/// ownership settles read-only, nothing is written over the pair, and the
+/// performance change is reported as external.
+#[tokio::test]
+async fn firmware_out_of_hyperboost_on_an_unoffered_pair_is_left_as_external() {
+    for levels in [[2, 2], [3, 1]] {
+        let rig = owned().await;
+        leave_hyperboost_for_custom(&rig, levels);
+        let rows = journal(&rig).len();
+        let before = writes(&rig);
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{levels:?}");
+        assert_eq!(writes(&rig), before, "{levels:?}");
+        assert_eq!(selectors(&rig), [SELECTOR_CUSTOM; 2], "{levels:?}");
+        assert_eq!(rig.port.state.lock().unwrap().custom_levels, levels);
+        let status = rig.get().await;
+        assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+        assert!(!owns(&rig));
+        assert!(!pending(&rig));
+        rig.stop().await;
+    }
+}
+
+/// An offered pair is a destination OpenBlade could have written, so it
+/// becomes its own and the transition applies the saved battery preset.
+#[tokio::test]
+async fn firmware_out_of_hyperboost_on_an_offered_pair_gets_the_battery_preset() {
+    let rig = owned().await;
+    leave_hyperboost_for_custom(&rig, [1, 0]);
+    let rows = journal(&rig).len();
+    let before = writes(&rig);
+    unplug(&rig);
+    tick(&rig).await;
+    let exit = rows_after(&rig, rows);
+    assert_eq!(exit[..2], [(100, 0), (100, 6)], "{exit:?}");
+    assert_eq!(exit.last().map(|r| r.1), Some(5), "{exit:?}");
+    assert!(writes(&rig) > before);
+    let status = rig.get().await;
+    assert_eq!(performance(&status), &saved_battery_performance(&rig));
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    assert!(!owns(&rig));
+    assert!(!pending(&rig));
+    rig.stop().await;
 }

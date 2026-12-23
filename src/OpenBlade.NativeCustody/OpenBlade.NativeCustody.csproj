@@ -14,8 +14,12 @@
   <ItemGroup>
     <InternalsVisibleTo Include="OpenBlade.Deployment" />
     <InternalsVisibleTo Include="OpenBlade.DeploymentBroker" />
+    <InternalsVisibleTo Include="OpenBlade.DeploymentClient" />
     <InternalsVisibleTo Include="OpenBlade.Setup" />
     <InternalsVisibleTo Include="OpenBlade.Service" />
+    <InternalsVisibleTo Include="OpenBlade.Tray" />
+    <InternalsVisibleTo Include="OpenBlade.LocalizationPreview" />
+    <InternalsVisibleTo Include="OpenBlade.Tray.Tests" />
     <InternalsVisibleTo Include="OpenBlade.Service.Tests" />
     <InternalsVisibleTo Include="OpenBlade.Setup.Tests" />
     <InternalsVisibleTo Include="OpenBlade.Deployment.Tests" />

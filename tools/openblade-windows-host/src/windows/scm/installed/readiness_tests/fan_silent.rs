@@ -384,14 +384,20 @@ async fn an_ambiguous_silent_hand_back_is_not_replayed() {
         let r = entered(FULL).await;
         r.port.state.lock().unwrap().corrupt_ack = Some(cut);
         r.origin.stop();
-        assert!(r.source.lock().await.drain().await.is_err());
+        // Frozen: a loaded host cannot spend the drain's deadline before the
+        // hand-back reaches its lost reply.
+        let drained = frozen(&r.port, async { r.source.lock().await.drain().await }).await;
+        assert!(drained.is_err());
         assert_eq!(writes(&r), cut);
         let last = fan_rows(&r).last().unwrap()["progress"].as_u64().unwrap();
         assert_eq!(last as usize, 40 + 2 * (cut - 5));
         let restarted = Rig::restarted(r.files.clone());
         assert!(restarted.storage.pending(), "{cut}");
         restarted.origin.stop();
-        let _ = restarted.source.lock().await.drain().await;
+        let _ = frozen(&restarted.port, async {
+            restarted.source.lock().await.drain().await
+        })
+        .await;
         assert_eq!(writes(&restarted), 0, "{cut}");
     }
 }

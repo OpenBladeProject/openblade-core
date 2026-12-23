@@ -25,6 +25,7 @@
 //! The same transaction migrates an older aggregate when the store opens, as
 //! managed's load does: see [`plan_migration`].
 use super::*;
+use crate::service_status::Snapshot;
 #[cfg(feature = "service-fan-stop-v1")]
 use openblade_domain::profile_set::preferences::FanStopSettings;
 use openblade_domain::profile_set::{
@@ -41,6 +42,8 @@ pub(in super::super) const QUARANTINE_BLOCKED: &str = "OpenBlade preserved an un
 const RESTORED: &str = "The requested intent was rejected: The configuration aggregate could not be replaced. The saved configuration is unchanged.";
 /// A transaction whose restore could not be confirmed.
 const RECOVERY_REQUIRED: &str = "The requested intent was rejected: Configuration transaction recovery is required. The recovery-required record and the original transaction backups are preserved.";
+/// Managed `EnsureProfilesFitStatusFrameAsync`'s refusal.
+const TOO_LARGE: &str = "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again.";
 /// A leftover stage is in the way and could not be removed.
 const STAGE_BLOCKED: &str = "The requested intent was rejected: A staging file left by an earlier configuration save could not be removed. The saved configuration is unchanged.";
 /// The set is valid, but this service's own reader would refuse it once stored.
@@ -565,9 +568,13 @@ enum Failure {
 impl Storage {
     /// Managed `UpdateProfilesAsync` up to and including the store: normalise
     /// and validate `requested` against the saved set, then commit it.
+    /// `status` is the caller's current one: a set whose status would no
+    /// longer fit one frame is refused before anything is written
+    /// (`Snapshot::admits_profiles`).
     pub(in super::super) fn save_profiles(
         &self,
         requested: &ProfileSet,
+        status: &Snapshot,
     ) -> io::Result<ProfileSave> {
         let mut state = self.state.lock().map_err(|_| denied())?;
         if state.quarantined {
@@ -587,6 +594,9 @@ impl Storage {
             Ok(admitted) => admitted,
             Err(reason) => return Ok(ProfileSave::Rejected(update::rejection_message(&reason))),
         };
+        if !status.admits_profiles(&admitted, &saved.profiles)? {
+            return Ok(ProfileSave::Rejected(TOO_LARGE.into()));
+        }
         Ok(
             match self.commit(&mut state, &saved, &admitted, None, &validator, UNREADABLE) {
                 Ok(()) => ProfileSave::Stored,

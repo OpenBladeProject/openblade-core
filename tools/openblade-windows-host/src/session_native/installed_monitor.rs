@@ -1,51 +1,19 @@
 //! Installed status/stop supervision with explicitly selected feature endpoints.
-#![allow(unsafe_code)]
 use super::{
-    exit::{Failure, Failure::Denied, classify_run, singleton},
+    exit::{Failure, Failure::Denied, classify_run},
     scm_peer::WindowsInstalledServiceAuthority,
     service_client,
+    sign_in_lease::SignInLease,
 };
 use crate::loaded_origin::Origin;
-use sha2::{Digest, Sha256};
-use std::{
-    io,
-    os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
-    sync::Arc,
-    time::Duration,
-};
-use windows_sys::Win32::{
-    Foundation::{ERROR_ALREADY_EXISTS, GetLastError, WAIT_OBJECT_0, WAIT_TIMEOUT},
-    System::Threading::{CreateEventW, WaitForSingleObject},
-};
-
-/// Managed `SessionAgentShutdownEndpoint.ForExecutablePath`: the session
-/// event the Agent of this image owns, which its helpers also stop on.
-pub(super) fn shutdown_event_name(image: &std::path::Path) -> String {
-    let digest = Sha256::digest(image.to_string_lossy().to_uppercase().as_bytes());
-    let hash: String = digest[..16].iter().map(|b| format!("{b:02X}")).collect();
-    format!("Local\\OpenBlade.SessionAgent.Shutdown.{hash}")
-}
+use std::{io, sync::Arc, time::Duration};
 
 pub(super) fn run(
     origin: Arc<Origin>,
+    lease: &'static SignInLease,
     mut restart: super::restart::Registration<super::restart::Windows>,
 ) -> Result<(), Failure> {
     super::verify_origin(&origin).map_err(Denied)?;
-    let name: Vec<u16> = shutdown_event_name(&origin.image)
-        .encode_utf16()
-        .chain([0])
-        .collect();
-    // Use the managed path-derived session event. Never adopt a preexisting
-    // object as ownership. The handle is held until the status watcher drains.
-    let raw = unsafe { CreateEventW(std::ptr::null(), 1, 0, name.as_ptr()) };
-    if raw.is_null() {
-        return Err(Denied(io::Error::last_os_error()));
-    }
-    let existing =
-        (unsafe { GetLastError() } == ERROR_ALREADY_EXISTS).then_some(ERROR_ALREADY_EXISTS as i32);
-    let stop = unsafe { OwnedHandle::from_raw_handle(raw) };
-    // Managed exits 0 quietly when another Agent owns its stop event.
-    singleton(existing)?;
     let authority = WindowsInstalledServiceAuthority::from_agent(origin.clone()).map_err(Denied)?;
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -93,11 +61,11 @@ pub(super) fn run(
             let owner = None;
             owner
         };
-        // The function row's display brightness keys step the panel through
-        // the Display endpoint's manual write, which publishes it here only
-        // while it holds the Display pipe.
-        #[cfg(openblade_function_row_brightness)]
-        let brightness = Arc::new(super::display_query::BrightnessPort::default());
+        // The function row's display brightness keys and Fn+R change the panel
+        // through the Display endpoint's manual writes, which it publishes
+        // here only while it holds the Display pipe.
+        #[cfg(openblade_function_row_display)]
+        let display_port = Arc::new(super::display_query::DisplayPort::default());
         // Display automation observes the same verified statuses, in order
         // (managed ServiceDisplayAutomationLoop). It resolves each status's
         // display members first and only then lets power admission take it,
@@ -139,6 +107,10 @@ pub(super) fn run(
         // indicator.
         #[cfg(feature = "agent-microphone-mute-v1")]
         let microphone_mute = Arc::new(super::lighting::microphone::Feed::default());
+        // The Dynamic Lighting observation reads the same statuses: which listed
+        // model to observe, and the advisory the Service already publishes.
+        #[cfg(feature = "agent-dynamic-lighting-v1")]
+        let dynamic_lighting = Arc::new(super::lighting::dynamic_lighting::Feed::default());
         // The special-keys role reads the same statuses: it admits a key only
         // while the status lets the Agent bind it, and forgets its queued
         // presses on a reconnect.
@@ -174,14 +146,10 @@ pub(super) fn run(
         let canceled = async {
             let result = async {
                 loop {
-                    match unsafe { WaitForSingleObject(stop.as_raw_handle(), 0) } {
-                        WAIT_OBJECT_0 => {
-                            // A deliberate stop must not be restarted.
-                            restart.deliberate_stop(&deliberate);
-                            return Ok::<(), io::Error>(());
-                        }
-                        WAIT_TIMEOUT => (),
-                        _ => return Err(io::Error::last_os_error()),
+                    if lease.stop_requested()? {
+                        // A deliberate stop must not be restarted.
+                        restart.deliberate_stop(&deliberate);
+                        return Ok::<(), io::Error>(());
                     }
                     super::verify_origin(&origin)?;
                     tokio::time::sleep(Duration::from_millis(250)).await;
@@ -245,6 +213,12 @@ pub(super) fn run(
                 super::lighting::microphone::publish_status(&microphone_mute, &update, || {
                     super::verify_origin(&origin)
                 })?;
+                #[cfg(feature = "agent-dynamic-lighting-v1")]
+                super::lighting::dynamic_lighting::publish_status(
+                    &dynamic_lighting,
+                    &update,
+                    || super::verify_origin(&origin),
+                )?;
                 #[cfg(openblade_display_write)]
                 let result = (|| {
                     super::verify_origin(&origin)?;
@@ -312,15 +286,18 @@ pub(super) fn run(
             result
         };
         #[cfg(all(feature = "agent-display-query-v1", not(openblade_display_write)))]
-        let display = |feature_stop| super::display_query::run(origin.clone(), feature_stop);
+        let display = |feature_stop| {
+            super::display_query::run(origin.clone(), feature_stop, &lease.endpoints.display)
+        };
         #[cfg(all(openblade_display_write, not(feature = "agent-display-automation-v1")))]
         let display = |feature_stop| {
             super::display_query::run(
                 origin.clone(),
                 feature_stop,
+                &lease.endpoints.display,
                 power.clone(),
-                #[cfg(openblade_function_row_brightness)]
-                brightness.clone(),
+                #[cfg(openblade_function_row_display)]
+                display_port.clone(),
             )
         };
         #[cfg(feature = "agent-display-automation-v1")]
@@ -328,10 +305,11 @@ pub(super) fn run(
             super::display_query::run(
                 origin.clone(),
                 feature_stop,
+                &lease.endpoints.display,
                 power.clone(),
                 automation.clone(),
-                #[cfg(openblade_function_row_brightness)]
-                brightness.clone(),
+                #[cfg(openblade_function_row_display)]
+                display_port.clone(),
             )
         };
         #[cfg(not(openblade_agent_endpoint))]
@@ -342,11 +320,12 @@ pub(super) fn run(
         {
             use super::feature_lifetime::{feature, run_all};
             // Every selected endpoint shares one stop signal and is drained
-            // before the stop event, Origin and status custody are released.
+            // before Origin and status custody are released. The lease outlives
+            // them all.
             let mut features = Vec::new();
             #[cfg(feature = "agent-battery-report-v1")]
             features.push(feature(|feature_stop| {
-                super::battery::run(origin.clone(), feature_stop)
+                super::battery::run(origin.clone(), feature_stop, &lease.endpoints.battery)
             }));
             #[cfg(feature = "agent-application-reporter-v1")]
             features.push(feature(|feature_stop| {
@@ -356,11 +335,16 @@ pub(super) fn run(
             features.push(feature(display));
             #[cfg(feature = "agent-gpu-v1")]
             features.push(feature(|feature_stop| {
-                super::gpu::run(origin.clone(), feature_stop)
+                super::gpu::run(origin.clone(), feature_stop, &lease.endpoints.gpu)
             }));
             #[cfg(feature = "agent-thx-audio-v1")]
             features.push(feature(|feature_stop| {
-                super::thx_audio::run(origin.clone(), feature_stop, thx_audio.clone())
+                super::thx_audio::run(
+                    origin.clone(),
+                    feature_stop,
+                    &lease.endpoints.audio,
+                    thx_audio.clone(),
+                )
             }));
             #[cfg(feature = "agent-function-row-v1")]
             features.push(feature(|feature_stop| {
@@ -370,8 +354,8 @@ pub(super) fn run(
                     function_row.clone(),
                     function_row_performance.clone(),
                     driver_owner.clone(),
-                    #[cfg(openblade_function_row_brightness)]
-                    brightness.clone(),
+                    #[cfg(openblade_function_row_display)]
+                    display_port.clone(),
                 )
             }));
             #[cfg(feature = "agent-power-mode-automation-v1")]
@@ -380,7 +364,22 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-session-power-relay-v1")]
             features.push(feature(|feature_stop| {
-                super::power_relay::run(origin.clone(), feature_stop)
+                // Managed's power notification resets the same Fn input, and
+                // with it cancels a pending Fn+P.
+                #[cfg(feature = "agent-function-row-v1")]
+                let reset_input: Option<super::power_relay::InputReset> = {
+                    let function_row = function_row.clone();
+                    #[cfg(feature = "agent-performance-shortcut-v1")]
+                    let shortcuts = performance_shortcuts.clone();
+                    Some(Box::new(move || {
+                        function_row.reset_input();
+                        #[cfg(feature = "agent-performance-shortcut-v1")]
+                        shortcuts.cancel_function_p();
+                    }))
+                };
+                #[cfg(not(feature = "agent-function-row-v1"))]
+                let reset_input = None;
+                super::power_relay::run(origin.clone(), feature_stop, reset_input)
             }));
             #[cfg(feature = "agent-lighting-policy-v1")]
             features.push(feature(|feature_stop| {
@@ -418,6 +417,14 @@ pub(super) fn run(
                     microphone_mute.clone(),
                 )
             }));
+            #[cfg(feature = "agent-dynamic-lighting-v1")]
+            features.push(feature(|feature_stop| {
+                super::lighting::dynamic_lighting::run(
+                    origin.clone(),
+                    feature_stop,
+                    dynamic_lighting.clone(),
+                )
+            }));
             #[cfg(feature = "agent-snap-tap-windows-v1")]
             features.push(feature(|feature_stop| {
                 super::snap_tap::run(
@@ -433,7 +440,7 @@ pub(super) fn run(
                         feature = "agent-snap-tap-driver-v1",
                         openblade_function_row_brightness
                     ))]
-                    brightness.clone(),
+                    display_port.clone(),
                 )
             }));
             #[cfg(feature = "agent-special-keys-v1")]

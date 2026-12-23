@@ -95,7 +95,7 @@ public sealed partial class SetupBackendCutoverTests
                 "Outgoing writer process exit was not confirmed.",
             RetirementFault.ObserverLost => "Scratch retirement evidence requires the original observer.",
             RetirementFault.StaleBoot => "Scratch retirement boot identity changed.",
-            RetirementFault.GuardianPending => "Fan-stop guardian ownership is pending.",
+            RetirementFault.GuardianPending => "Fan Stop has not finished.",
             RetirementFault.OwnershipRecord => "Scratch writer ownership still needs reconciliation.",
             RetirementFault.RecoveryFence or RetirementFault.PartialConfiguration =>
                 "Scratch battery configuration still needs reconciliation.",
@@ -401,6 +401,9 @@ public sealed partial class SetupBackendCutoverTests
                 guardian.EnsureClear();
             }
         }
+
+        public void EnsureNoForeignReservation(int? serviceProcessId) => guardian.EnsureNoForeignReservation(serviceProcessId);
+        public void EnsureNoFanOwner() => guardian.EnsureNoFanOwner();
 
         public void Acquire(Backend incoming, string buildSha256)
         {

@@ -125,7 +125,7 @@ public sealed class ProfileValidationPolicy
         // from a temporarily unavailable model. It never supplies write authority.
         new CustomPerformanceCapabilities(
             (from cpu in Enum.GetValues<CustomPerformanceLevel>()
-             from gpu in new[] { CustomPerformanceLevel.Low, CustomPerformanceLevel.Medium, CustomPerformanceLevel.High }
+             from gpu in Enum.GetValues<CustomPerformanceLevel>()
              select new CustomPerformanceCombination(cpu, gpu)).ToHashSet())
         {
             SupportsMaximumFans = true,
@@ -180,6 +180,7 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         new HashSet<LightingEffect> { LightingEffect.Off }));
     private readonly ProfileValidationPolicy validationPolicy =
         policy ?? throw new ArgumentNullException(nameof(policy));
+    private Func<IReadOnlyList<DeviceCapabilities>>? possibleCapabilities;
 
     public static ProfileSetValidator CreateUnverifiedSafeDefaults() =>
         new(ProfileValidationPolicy.CreateUnverifiedSafeDefaults());
@@ -199,6 +200,35 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
             batteryCapabilities,
             lightingCapabilities));
 
+    // For a laptop whose exact model is not known yet. Settings that any of its
+    // possible models accepts are valid, so a USB device that arrives late cannot
+    // discard a saved profile. Device writes keep their own exact-model admission.
+    internal static ProfileSetValidator CreateForAnyDeviceCapabilities(
+        Func<IReadOnlyList<DeviceCapabilities>> possibleCapabilities) =>
+        new(ProfileValidationPolicy.CreateUnverifiedSafeDefaults()) { possibleCapabilities = possibleCapabilities };
+
+    private bool IsValidForAPossibleModel(Action<ProfileSetValidator> validate)
+    {
+        if (possibleCapabilities is null)
+        {
+            return false;
+        }
+        InvalidDataException? failure = null;
+        foreach (DeviceCapabilities capabilities in possibleCapabilities())
+        {
+            try
+            {
+                validate(CreateForDeviceCapabilities(capabilities));
+                return true;
+            }
+            catch (InvalidDataException exception)
+            {
+                failure ??= exception;
+            }
+        }
+        throw failure ?? Invalid("No possible laptop model is known.");
+    }
+
     public void Validate(ProfileSet profiles)
         => ValidateCore(profiles, validateCustomCapabilities: true);
 
@@ -210,6 +240,10 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
 
     internal void ValidateChangedThermalIntent(ProfileSet requested, ProfileSet saved)
     {
+        if (IsValidForAPossibleModel(validator => validator.ValidateChangedThermalIntent(requested, saved)))
+        {
+            return;
+        }
         foreach (PowerSource source in new[] { PowerSource.PluggedIn, PowerSource.Battery, PowerSource.UsbC })
         {
             PowerProfile next = ProfileForSource(requested, source);
@@ -274,6 +308,10 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
     private void ValidateCore(ProfileSet profiles, bool validateCustomCapabilities)
     {
         ArgumentNullException.ThrowIfNull(profiles);
+        if (IsValidForAPossibleModel(validator => validator.ValidateCore(profiles, validateCustomCapabilities)))
+        {
+            return;
+        }
         ValidateProfile(profiles.PluggedIn, "plugged-in", PowerSource.PluggedIn, validateCustomCapabilities);
         ValidateProfile(profiles.Battery, "battery", PowerSource.Battery, validateCustomCapabilities);
         ValidateProfile(profiles.UsbC, "low-power", PowerSource.UsbC, validateCustomCapabilities);
@@ -289,6 +327,10 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
     public void ValidatePreferences(BatteryAutomationPreferences preferences)
     {
         ArgumentNullException.ThrowIfNull(preferences);
+        if (IsValidForAPossibleModel(validator => validator.ValidatePreferences(preferences)))
+        {
+            return;
+        }
         if (!FanStopSettings.IsWellFormed(preferences.FanStopSettings))
         {
             throw Invalid("Fan Stop settings are invalid.");
@@ -323,6 +365,10 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         PerformancePreset performance,
         FanMode fans)
     {
+        if (IsValidForAPossibleModel(validator => validator.ValidatePerformanceFanCombination(performance, fans)))
+        {
+            return;
+        }
         if (!Enum.IsDefined(performance))
         {
             throw Invalid("The performance preset is undefined.");
@@ -360,6 +406,11 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         FanMode fans,
         PowerSource source)
     {
+        if (IsValidForAPossibleModel(validator =>
+                validator.ValidatePerformanceFanCombination(performance, fans, source)))
+        {
+            return;
+        }
         ValidatePerformanceSource(performance, source);
         if (fans == FanMode.ManualCurve && validationPolicy.ManualFanCurveRequiresFullPower
             && source != PowerSource.PluggedIn)
@@ -402,6 +453,7 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         ValidateDisplay(profile.Display, name);
         ValidateLaptopBehavior(profile.LaptopBehavior, name);
         ValidateThxAudio(profile.ThxAudio, name);
+        ValidateCoolingPad(profile.CoolingPad, name);
         if (!profile.BatteryProtectionEnabled.HasValue)
         {
             throw Invalid($"The {name} profile battery protection setting is missing.");
@@ -464,6 +516,7 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
                 // settings. They never admit any new combination or fan flag;
                 // hardware setters separately require explicit device support.
                 : profile.CustomPerformance.Cpu == CustomPerformanceLevel.Boost
+                    || profile.CustomPerformance.Gpu == CustomPerformanceLevel.Boost
                     || profile.CustomPerformance is { Cpu: CustomPerformanceLevel.High, Gpu: CustomPerformanceLevel.High }
                     || profile.CustomPerformance.MaximumFans))
         {
@@ -786,6 +839,14 @@ public sealed class ProfileSetValidator(ProfileValidationPolicy policy)
         if (!ThxAudioProfileSettings.IsWellFormed(settings))
         {
             throw Invalid($"The {name} THX audio settings are invalid.");
+        }
+    }
+
+    private static void ValidateCoolingPad(CoolingPadSettings? settings, string name)
+    {
+        if (!CoolingPadSettings.IsProfileEntry(settings))
+        {
+            throw Invalid($"The {name} cooling pad settings are invalid.");
         }
     }
 

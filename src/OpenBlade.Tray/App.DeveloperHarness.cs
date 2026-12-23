@@ -84,7 +84,6 @@ public partial class App
 {
     private const string XamlStartupSmokeArgument = "--xaml-startup-smoke";
     private const string CaptionThemeSmokeArgument = "--caption-theme-smoke";
-    private const string CpuTuningLayoutSmokeArgument = "--cpu-tuning-layout-smoke";
     private const string ResponsivePageHeaderSmokeArgument =
         "--responsive-page-header-smoke";
     private const string ResponsiveChoiceSelectorSmokeArgument =
@@ -133,11 +132,6 @@ public partial class App
             return true;
         }
 
-        if (commandLineArguments is [_, CpuTuningLayoutSmokeArgument])
-        {
-            _ = RunCpuTuningLayoutSmokeAsync();
-            return true;
-        }
         bool pseudoLocalizationRequested = string.Equals(
             Environment.GetEnvironmentVariable("OPENBLADE_PSEUDO_LOCALIZATION"),
             "1",
@@ -152,12 +146,6 @@ public partial class App
                 localizationSnapshotDirectory,
                 pseudoLocalizationRequested,
                 localizationLanguage);
-            return true;
-        }
-        if (commandLineArguments is
-            [_, "--live-reorder-gesture", string gestureReportPath])
-        {
-            ShowLiveReorderGestureWindow(gestureReportPath);
             return true;
         }
         if (commandLineArguments is
@@ -1799,13 +1787,14 @@ public partial class App
                 unclassified: state == "source-reviewed-unclassified");
             return;
         }
-        if (state is "experimental-custom" or "experimental-custom-usbc"
+        if (state is "experimental-custom" or "experimental-custom-usbc" or "custom-unknown-levels"
             or "hyperboost-usbc" or "hyperboost-usbc-blocked")
         {
             ApplyExperimentalCustomSnapshotState(window,
-                usbC: state != "experimental-custom",
+                usbC: state is not ("experimental-custom" or "custom-unknown-levels"),
                 hyperBoostActive: state == "hyperboost-usbc",
-                controllerBlocked: state == "hyperboost-usbc-blocked");
+                controllerBlocked: state == "hyperboost-usbc-blocked",
+                unknownLevels: state == "custom-unknown-levels");
             return;
         }
         if (state == "blade18-paused")
@@ -1843,7 +1832,8 @@ public partial class App
         }
         if (state is not ("read-failure" or "controller-blocked" or "battery" or "unsupported"
             or "direct-manual" or "battery-drift" or "keyboard" or "labs-lighting"
-            or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"))
+            or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"
+            or "display-modes" or "display-modes-gpu-only" or "display-modes-unknown"))
         {
             throw new InvalidOperationException("Unknown control availability snapshot state.");
         }
@@ -1857,6 +1847,8 @@ public partial class App
         bool directManual = state == "direct-manual";
         bool driftedBattery = state == "battery-drift";
         bool fullPower = directManual || driftedBattery || keyboard;
+        bool displayModes = state.StartsWith("display-modes", StringComparison.Ordinal);
+        bool displayModesKnown = displayModes && state != "display-modes-unknown";
         bool unsupported = state == "unsupported";
         bool controllerBlocked = state == "controller-blocked";
         bool blocked = state == "read-failure" || controllerBlocked || unsupported;
@@ -1903,6 +1895,9 @@ public partial class App
                         ? new HashSet<int> { 70, 80 }
                         : directManual ? new HashSet<int> { 80 } : new HashSet<int>(),
                     SupportsBatteryProtectionOff = driftedBattery,
+                    GpuModeAccess = displayModes ? DeviceFeatureAccess.ReadOnly : null,
+                    NativePanelModeAccess = displayModes && state != "display-modes-gpu-only"
+                        ? DeviceFeatureAccess.ReadOnly : null,
                 },
             blocked ? null : new ConfirmedDeviceState(
                 fullPower ? PerformancePreset.Balanced : PerformancePreset.BatterySaver,
@@ -1930,6 +1925,12 @@ public partial class App
                 ? FunctionKeyPrimaryMode.FunctionKeys : null,
             GamingModeEnabled = keyboard && (!oneShot || oneShotConfirmed) ? false : null,
             KeyboardDriverModeActive = keyboard && !hostFunctionRow ? true : null,
+            GpuMode = !displayModesKnown ? null
+                : state == "display-modes-gpu-only"
+                    ? new GpuModeReadout(FirmwareGpuMode.DedicatedGpuOnly, ChangesInNvidiaControlPanel: false)
+                    : new GpuModeReadout(FirmwareGpuMode.AdvancedOptimus, ChangesInNvidiaControlPanel: true),
+            NativePanelMode = displayModesKnown && state != "display-modes-gpu-only"
+                ? new NativePanelModeReadout(3840, 2400, 120) : null,
         };
         System.Reflection.MethodInfo applyStatus = typeof(MainViewModel).GetMethod(
             "ApplyStatus",
@@ -2098,7 +2099,8 @@ public partial class App
         MainWindow window,
         bool usbC = false,
         bool hyperBoostActive = false,
-        bool controllerBlocked = false)
+        bool controllerBlocked = false,
+        bool unknownLevels = false)
     {
         // Disconnected preview only: no service connection or hardware operations.
         var custom = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High)
@@ -2137,7 +2139,7 @@ public partial class App
             1, true, false, controllerBlocked ? (string[])["RazerAppEngine"] : [], null, [],
             "Experimental Custom preview", capabilities,
             new ConfirmedDeviceState(PerformancePreset.Custom, FanMode.Automatic, null, null)
-            { CustomPerformance = custom, HyperBoostActive = hyperBoostActive }, profiles,
+            { CustomPerformance = unknownLevels ? null : custom, HyperBoostActive = hyperBoostActive }, profiles,
             new DesiredDeviceState(
                 new ResolvedSetting<PerformancePreset>(PerformancePreset.Custom, SettingValueSource.PowerProfile),
                 new ResolvedSetting<FanMode>(FanMode.Automatic, SettingValueSource.PowerProfile),

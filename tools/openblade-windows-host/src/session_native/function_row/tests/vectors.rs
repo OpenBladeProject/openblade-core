@@ -4,7 +4,7 @@
 //! `ServiceReactiveLightingLoop` with each status and records the device,
 //! Driver-mode knowledge and primary mode its hook reads, beside the status
 //! members as the IPC codec writes them (`wire`). Here those members replace
-//! the v92 fixture's and the Agent's projection must agree. This role admits
+//! the v94 fixture's and the Agent's projection must agree. This role admits
 //! RZ09-0581 and RZ09-0528, the models managed `FunctionRowKeyboardHookProcessor`
 //! serves; every other recorded device projects to none (RZ09-0484's Windows-hook
 //! function row is a separate managed input that is not ported). Each
@@ -133,7 +133,7 @@ fn vectors() -> Value {
     root
 }
 
-/// The recorded wire members over the v92 fixture; an unwritten member is
+/// The recorded wire members over the v94 fixture; an unwritten member is
 /// removed, as an older or newer Service may omit it.
 fn snapshot(wire: &Map<String, Value>) -> Snapshot {
     let members: Vec<(&str, Option<Value>)> = WIRE
@@ -179,6 +179,11 @@ fn the_agent_projects_each_managed_status_as_the_managed_hook_reads_it() {
                         .then(|| row["wire"]["firmware"]["modelNumber"].as_str())
                         .flatten()
                 ),
+                // The recorded RZ09-0484 statuses leave the host no control.
+                #[cfg(feature = "agent-snap-tap-driver-v1")]
+                host_row: (row["wire"]["deviceVerified"] == true
+                    && row["wire"]["firmware"]["modelNumber"] == "RZ09-0484")
+                    .then_some(None),
                 // The recorded statuses offer neither Service request.
                 service: Default::default(),
             },

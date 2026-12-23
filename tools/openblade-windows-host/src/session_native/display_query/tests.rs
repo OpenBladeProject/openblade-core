@@ -675,7 +675,8 @@ fn private_pipe_endpoint() -> (openblade_windows_host::pipe::Endpoint, String) {
         id.data1, id.data2, id.data3, id.data4[0], id.data4[1]
     );
     let name = format!(r"\\.\pipe\OpenBlade.Test.{guid}");
-    (Endpoint::new(name.clone(), 2).unwrap(), name)
+    let instances = openblade_windows_host::pipe::SESSION_INSTANCES;
+    (Endpoint::new(name.clone(), instances).unwrap(), name)
 }
 
 // A separate owned thread closes an unread peer within 8s even if native
@@ -939,6 +940,145 @@ mod brightness_writes {
             json!({"case":name,"expectedStatus":status as u8,"expectedError":error,
             "expectedState":state,"frame":frame}),
         );
+    }
+
+    /// A canceled write that has not returned, as a WMI call within its
+    /// window: it ends only once released.
+    #[derive(Default)]
+    struct Draining {
+        started: tokio::sync::Notify,
+        canceled: tokio::sync::Notify,
+        released: tokio::sync::Notify,
+        writes: Cell<usize>,
+        queries: Cell<usize>,
+        draining: Cell<bool>,
+    }
+    impl Supplier for &Draining {
+        async fn acquire(&mut self, _canceled: Arc<AtomicBool>) -> io::Result<Snapshot> {
+            assert!(!self.draining.get(), "a read overlapped the write");
+            self.queries.set(self.queries.get() + 1);
+            Ok(observation::fixture_query("brightness-hundred"))
+        }
+        async fn set_brightness(
+            &mut self,
+            _: SetBrightness,
+            canceled: Arc<AtomicBool>,
+        ) -> io::Result<WriteOutcome> {
+            assert!(!self.draining.replace(true), "two writes overlapped");
+            self.writes.set(self.writes.get() + 1);
+            self.started.notify_one();
+            while !canceled.load(Ordering::Acquire) {
+                sleep(Duration::from_millis(1)).await;
+            }
+            self.canceled.notify_one();
+            self.released.notified().await;
+            self.draining.set(false);
+            Err(io::ErrorKind::Interrupted.into())
+        }
+        unscripted_writes!(set_hdr, set_refresh_rate, set_color_profile, apply_profile);
+    }
+
+    /// Managed `SessionAgentPipeServer.RunAsync` opens the next listener
+    /// before it serves a connection, so the Tray's next request connects
+    /// within its 2 s `ConnectionTimeout` while an abandoned write drains,
+    /// and is answered once that write has returned. One client waits; a
+    /// client that gave up while waiting leaves nothing to run.
+    #[tokio::test]
+    async fn the_next_client_waits_for_an_abandoned_write_instead_of_a_busy_pipe() {
+        use std::{io::Write as _, os::windows::fs::OpenOptionsExt as _};
+        use tokio::net::windows::named_pipe::{ClientOptions, NamedPipeClient};
+        use windows_sys::Win32::{
+            Foundation::ERROR_PIPE_BUSY, Storage::FileSystem::SECURITY_IDENTIFICATION,
+        };
+        for abandoned in [false, true] {
+            let (endpoint, name) = private_pipe_endpoint();
+            let _claim = endpoint.claim().unwrap();
+            let listener = endpoint.listener();
+            let open = || {
+                ClientOptions::new()
+                    .security_qos_flags(SECURITY_IDENTIFICATION)
+                    .open(&name)
+            };
+            // Only for a listener that is about to open.
+            let connected = async || -> NamedPipeClient {
+                timeout(Duration::from_secs(5), async {
+                    loop {
+                        if let Ok(client) = open() {
+                            return client;
+                        }
+                        sleep(Duration::from_millis(1)).await;
+                    }
+                })
+                .await
+                .unwrap()
+            };
+            let writes = Draining::default();
+            let mut supplier = &writes;
+            let (signal, mut stop) = watch::channel(false);
+            let served = run_connections(
+                &mut stop,
+                &mut supplier,
+                || listener.accept(),
+                |pipe| endpoint.identity.authorize(pipe),
+                || Ok(()),
+            );
+            let clients = async {
+                let mut first = connected().await;
+                first.write_all(&set(0.into(), 40.into())).await.unwrap();
+                writes.started.notified().await;
+                drop(first);
+                writes.canceled.notified().await;
+
+                // The write is still running: a new client connects at once.
+                let busy = || {
+                    assert_eq!(
+                        open().unwrap_err().raw_os_error(),
+                        Some(ERROR_PIPE_BUSY as i32)
+                    );
+                };
+                let mut next = if abandoned {
+                    // A plain handle, which closes as it drops.
+                    let mut gone = std::fs::OpenOptions::new()
+                        .read(true)
+                        .write(true)
+                        .security_qos_flags(SECURITY_IDENTIFICATION)
+                        .open(&name)
+                        .unwrap();
+                    busy();
+                    gone.write_all(&set(0.into(), 60.into())).unwrap();
+                    drop(gone);
+                    writes.released.notify_one();
+                    connected().await
+                } else {
+                    let next = open().unwrap();
+                    busy();
+                    next
+                };
+                next.write_all(&query()).await.unwrap();
+                if !abandoned {
+                    // Its request waits for the write to return.
+                    for _ in 0..20 {
+                        sleep(Duration::from_millis(1)).await;
+                    }
+                    assert_eq!(writes.queries.get(), 0);
+                    writes.released.notify_one();
+                }
+                let body = read_frame(&mut next).await.unwrap();
+                let body: Value = serde_json::from_slice(&body).unwrap();
+                assert_eq!(
+                    (&body["requestId"], &body["status"]),
+                    (&json!(ID), &json!(0))
+                );
+                signal.send(true).unwrap();
+            };
+            let (served, ()) = timeout(Duration::from_secs(20), async {
+                tokio::join!(served, clients)
+            })
+            .await
+            .unwrap();
+            served.unwrap();
+            assert_eq!((writes.writes.get(), writes.queries.get()), (1, 1));
+        }
     }
 
     #[tokio::test]
@@ -2804,12 +2944,12 @@ mod profile_applies {
     }
 }
 
-/// `lifetime` over a fake claim and supplier: the function row's brightness
-/// route is published only under the claim and only while serving, and is
-/// withdrawn before the owner drains, on every exit.
-#[cfg(openblade_function_row_brightness)]
+/// `lifetime` over a fake supplier: the function row's display route is
+/// published only while serving and is withdrawn before the owner drains, on
+/// every exit.
+#[cfg(openblade_function_row_display)]
 mod publication_order {
-    use super::{brightness_port::BrightnessPort, *};
+    use super::{display_port::DisplayPort, *};
 
     type Events = Arc<Mutex<Vec<&'static str>>>;
 
@@ -2817,16 +2957,9 @@ mod publication_order {
         events.lock().unwrap().push(event);
     }
 
-    struct Claim(Events);
-    impl Drop for Claim {
-        fn drop(&mut self) {
-            push(&self.0, "release");
-        }
-    }
-
     struct Ordered {
         events: Events,
-        port: Arc<BrightnessPort<u8>>,
+        port: Arc<DisplayPort<u8>>,
     }
     impl Supplier for Ordered {
         async fn acquire(&mut self, _: Arc<AtomicBool>) -> io::Result<Snapshot> {
@@ -2851,18 +2984,12 @@ mod publication_order {
     }
 
     async fn run(
-        claim: io::Result<()>,
         build: io::Result<()>,
         served: io::Result<()>,
     ) -> (io::Result<()>, Vec<&'static str>) {
         let events = Events::default();
-        let port = Arc::new(BrightnessPort::<u8>::default());
+        let port = Arc::new(DisplayPort::<u8>::default());
         let result = lifetime(
-            || {
-                claim?;
-                push(&events, "claim");
-                Ok(Claim(events.clone()))
-            },
             async || {
                 build?;
                 push(&events, "build");
@@ -2892,31 +3019,21 @@ mod publication_order {
     }
 
     #[tokio::test]
-    async fn the_route_is_published_under_the_claim_and_withdrawn_before_the_drain() {
-        let (result, events) = run(Ok(()), Ok(()), Ok(())).await;
+    async fn the_route_is_withdrawn_before_the_drain() {
+        let (result, events) = run(Ok(()), Ok(())).await;
         result.unwrap();
-        assert_eq!(
-            events,
-            ["claim", "build", "publish", "serve", "drain", "release"]
-        );
+        assert_eq!(events, ["build", "publish", "serve", "drain"]);
         // A serving failure still withdraws, drains and keeps its error.
-        let (result, events) = run(Ok(()), Ok(()), Err(io::Error::other("served"))).await;
+        let (result, events) = run(Ok(()), Err(io::Error::other("served"))).await;
         assert_eq!(result.unwrap_err().to_string(), "served");
-        assert_eq!(
-            events,
-            ["claim", "build", "publish", "serve", "drain", "release"]
-        );
+        assert_eq!(events, ["build", "publish", "serve", "drain"]);
     }
 
     #[tokio::test]
-    async fn nothing_is_published_without_the_claim_or_a_supplier() {
-        // A managed Agent holds the Display pipe.
-        let (result, events) = run(Err(io::Error::other("claimed")), Ok(()), Ok(())).await;
-        assert_eq!(result.unwrap_err().to_string(), "claimed");
-        assert!(events.is_empty());
-        let (result, events) = run(Ok(()), Err(io::Error::other("load")), Ok(())).await;
+    async fn nothing_is_published_without_a_supplier() {
+        let (result, events) = run(Err(io::Error::other("load")), Ok(())).await;
         assert_eq!(result.unwrap_err().to_string(), "load");
-        assert_eq!(events, ["claim", "release"]);
+        assert!(events.is_empty());
     }
 }
 

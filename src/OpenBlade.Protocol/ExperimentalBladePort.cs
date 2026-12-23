@@ -98,6 +98,7 @@ internal sealed partial class ExperimentalBladePort(
             {
                 HyperBoostActive = performance.HyperBoostActive,
                 CustomPerformance = performance.CustomPerformance,
+                UnofferedCustomPerformance = performance.UnofferedCustomPerformance,
                 LogoLighting = logo,
                 LocalDimmingActive = recoveredLocalDimming,
                 IndependentLighting = independentLighting,
@@ -159,10 +160,11 @@ internal sealed partial class ExperimentalBladePort(
     internal void SetAdditionalWriteAdmission(Func<bool> admission) => additionalWriteAdmission = admission;
 
     public DeviceCapabilities Capabilities => WithKeyboardLayoutMetadata(
-        WithLocalDimmingAdmission(WithConfirmedExperimentalFanRange(
+        WithNativePanelModeAdmission(WithLocalDimmingAdmission(WithConfirmedExperimentalFanRange(
             WithStartupReadAdmission(CreateCapabilities(model, policy.WritesAllowed, HyperBoostSkuAdmission),
                 startupAnimationState),
             model, policy.ConfirmedFanRanges), model, policy.WritesAllowed, policy.MiniLedPanel),
+            model, policy.MiniLedPanel),
         blade18KeyboardLayoutId, blade14KeyboardEdition);
 
     internal static DeviceCapabilities WithKeyboardLayoutMetadata(
@@ -251,21 +253,11 @@ internal sealed partial class ExperimentalBladePort(
             HyperBoostEntryRestriction = hyperBoostWritable ? hyperBoostEntryRestriction : null,
             OneShotLaptopControls = enabled && model.ProductId == 0x02A0
                 ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.StartupAnimation } : [],
-            // Product 587 (RZ09-0313) declares gamingMode profile defaults
-            // (Windows/Alt+Tab/Alt+F4 disable flags), its Synapse CUSTOMIZE
-            // tab offers Gaming Mode, and its middleware builds host mappings
-            // through getKeyMappingForGameMode. Every firmware Gaming Mode
-            // write is gated off for 587 (no functionLighting, deviceUI
-            // gameMode or OBMSpecs). Host policy only, as on RZ09-0484;
-            // Function Key Primary stays driver-gated and is not admitted for
-            // 024B. Other source-reviewed profiles are not excluded for a
-            // device difference: some, such as RZ09-0301 (0245), carry the
-            // same declarations, but this feature has not been reviewed
-            // against their own pinned sources.
+            // Host policy only; a source-reviewed row admits Gaming Mode after its own review.
             HostManagedLaptopControls = !enabled ? []
                 : model.ProductId == 0x02A0
                     ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode, OneShotLaptopControl.FunctionKeyPrimary }
-                    : model.ProductId == 0x024B
+                    : model.ThermalPolicy is { SupportsHostGamingMode: true }
                         ? new HashSet<OneShotLaptopControl> { OneShotLaptopControl.GamingMode }
                         : [],
             KeyboardLightingLayoutId = !enabled ? null : model.ProductId switch
@@ -287,8 +279,10 @@ internal sealed partial class ExperimentalBladePort(
             // SetGPUValue on Gaming mode; no reviewed OpenBlade path writes them.
             FirmwareGamingGpuOverclockAccess = SupportsObservedFirmwareGamingGpuOverclock(model)
                 ? DeviceFeatureAccess.ObservedOnly : null,
-            // Series 11 Synapse couples the 0x08 bit to Windows HDR, so it stays observed only.
-            LocalDimming = model.ProductId == 0x02C5
+            GpuModeAccess = DisplayModeProtocol.Find(model.ProductId) is not null
+                ? DeviceFeatureAccess.ReadOnly : null,
+            // Synapse couples the 0x08 bit to Windows HDR on these two, so it stays observed only.
+            LocalDimming = model.ProductId is 0x02C5 or 0x02E1
                 ? new LocalDimmingCapabilities(DeviceFeatureAccess.ObservedOnly, SupportsClear: false)
                 : null,
             CpuVoltageOptimizer = model.ProductId is 0x02B6 or 0x029D or 0x02C5
@@ -306,13 +300,13 @@ internal sealed partial class ExperimentalBladePort(
                 : null,
         };
 
-    // Synapse sets isNvidiaOverclockUISupported for products 709 (RZ09-0530) and 711
-    // (RZ09-0529). Their pinned UI chunks (709 2915, 711 892) bound core -1000..400
+    // Synapse sets isNvidiaOverclockUISupported for products 709 (RZ09-0530), 711
+    // (RZ09-0529) and 737 (RZ09-0582). Their pinned UI chunks (709 2915, 711 892, 737 7934) bound core -1000..400
     // and memory -1000..3000 in 1 MHz steps, the same policy envelope as the
     // validated backends. The write goes through the NVIDIA API, never HID, so the
     // driver-reported range remains an independent per-write gate.
     internal static bool SupportsExperimentalGpuClockOffsets(ExperimentalBladeModel model) =>
-        model.ProductId is 0x02C7 or 0x02C5;
+        model.ProductId is 0x02C7 or 0x02C5 or 0x02E1;
 
     internal static GpuOverclockCapabilities CreateGpuOverclockCapabilities() =>
         new(new DeviceNumericRange(-1000, 400, 1),
@@ -322,7 +316,7 @@ internal sealed partial class ExperimentalBladePort(
             SupportsEnableDisable = true,
         };
 
-    private static bool SupportsExperimentalCustom(ExperimentalBladeModel model) =>
+    internal static bool SupportsExperimentalCustom(ExperimentalBladeModel model) =>
         model.ThermalPolicy?.SupportsCustom ?? (model.ProductId is 0x029F or 0x029D or 0x02C5 or 0x0255 or 0x02A0);
 
     // Products 671 and 672 inherit these SET helpers from their exact pinned rzDevice25 sources:
@@ -338,7 +332,8 @@ internal sealed partial class ExperimentalBladePort(
     // (SHA-256 02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9) has the same
     // 07/0F helper/public method at chars 48088/141805, and product 709 rzDevice25.d532642d8de7a9cfcf5d.js
     // (SHA-256 9109826D790FEB8597BBFC115231066CA66E2C480ED9769BB85F3F91188AAD0A) at chars 52965/142479;
-    // temporary full charge relies on them.
+    // temporary full charge relies on them. Products 694, 695 and 696 have the same helpers in their
+    // own rzDevice25; the temporary full charge review pins their hashes and offsets.
     // These paths accept status ACKs and parse optional payload; every relaxed caller keeps an independent GET.
     internal static bool UsesSourceBackedSetAckContract(ExperimentalBladeModel model) =>
         model.ThermalPolicy is not null || model.ProductId is 0x029F or 0x02A0 or 0x0255 or 0x02C5;
@@ -466,6 +461,18 @@ internal sealed partial class ExperimentalBladePort(
     private async Task<ProductionPerformanceFanState> ReadPerformanceAsync(
         CancellationToken cancellationToken,
         bool allowTransitionalFanTargets = false,
+        bool readManualTargets = true) =>
+        (await ReadPerformanceWithLevelsAsync(cancellationToken, allowTransitionalFanTargets, readManualTargets)
+            .ConfigureAwait(false)).State;
+
+    /// <summary>
+    /// <c>Levels</c> is set only while Custom is active. A stored pair that this model does
+    /// not offer is reported there and leaves <c>State.CustomPerformance</c> null, so Custom is
+    /// confirmed with unknown levels.
+    /// </summary>
+    private async Task<(ProductionPerformanceFanState State, StoredCustomLevels? Levels)> ReadPerformanceWithLevelsAsync(
+        CancellationToken cancellationToken,
+        bool allowTransitionalFanTargets = false,
         bool readManualTargets = true)
     {
         (ReadOnlyMemory<byte> first, ReadOnlyMemory<byte> second) =
@@ -492,10 +499,10 @@ internal sealed partial class ExperimentalBladePort(
             5 when model.ThermalPolicy?.SupportsSilent != false => PerformancePreset.Silent,
             1 when model.ThermalPolicy?.SupportsTurbo == true => PerformancePreset.Turbo,
             2 when model.ThermalPolicy?.SupportsMaximumPower == true || model.ProductId == 0x02C5 => PerformancePreset.MaximumPower,
-            3 when model.ThermalPolicy?.SupportsBatterySaver == true => PerformancePreset.BatterySaver,
-            6 when model.ThermalPolicy?.SupportsBalancedDc == true => PerformancePreset.BatteryBalanced,
-            3 when model.ProductId == 0x02C5 => PerformancePreset.BatterySaver,
-            6 when model.ProductId == 0x02C5 => PerformancePreset.BatteryBalanced,
+            // Synapse uses raw 3 for low power on every product, and its cleanUpDevice
+            // leaves raw 6 behind when it exits on battery (not on 02E1), even where the product lists
+            // neither. Read them without offering them, so an AC preset can leave them.
+            3 => PerformancePreset.BatterySaver,
             // Products 671/669 map battery Balanced to raw 6 (AC Balanced is 0).
             // Synapse writes raw 6 on battery and sets the plugged-in mode on AC
             // attach without reading it first (671 policy bytes 1,398,128 and
@@ -506,14 +513,16 @@ internal sealed partial class ExperimentalBladePort(
             6 when UsesRaw6AsBatteryBalanced(model) => capturePowerSource() == PowerSource.Battery
                 ? PerformancePreset.Balanced
                 : PerformancePreset.BatteryBalanced,
+            6 => PerformancePreset.BatteryBalanced,
             1 when model.ProductId == 0x0255 => PerformancePreset.Performance,
             2 when model.ProductId is 0x02A0 or 0x029F => PerformancePreset.Performance,
             7 when hyperBoost => null,
             _ => UnsupportedPerformanceMode(first.Span),
         };
         FanMode fans = first.Span[3] == 0 ? FanMode.Automatic : FanMode.Fixed;
-        CustomPerformanceSettings? custom = mode == 4 && SupportsExperimentalCustom(model)
-            ? await ReadCustomPerformanceAsync(cancellationToken).ConfigureAwait(false) : null;
+        StoredCustomLevels? custom = mode == 4 && SupportsExperimentalCustom(model)
+            ? await ReadStoredCustomLevelsAsync(cancellationToken).ConfigureAwait(false)
+            : null;
         // Synapse runs mode-7 HyperBoost with manual fans at 3400-5200 RPM (main bytes
         // 28,478 for 671, 145,346 for 669 and 145,857 for 695). No admitted range covers
         // mode 7 on any of them, so report HyperBoost with manual fans and skip the
@@ -556,7 +565,12 @@ internal sealed partial class ExperimentalBladePort(
         {
             RecordQuery("Performance", "Confirmed", confirmed: $"{(hyperBoost ? "HyperBoost" : performance?.ToString())}/{fans}");
         }
-        return new(performance, fans) { HyperBoostActive = hyperBoost, CustomPerformance = custom };
+        return (new(performance, fans)
+        {
+            HyperBoostActive = hyperBoost,
+            CustomPerformance = custom?.Settings,
+            UnofferedCustomPerformance = custom?.Unoffered,
+        }, custom);
     }
 
     private PerformancePreset? UnsupportedPerformanceMode(ReadOnlySpan<byte> payload)
@@ -589,7 +603,8 @@ internal sealed partial class ExperimentalBladePort(
         try
         {
             RequirePerformanceWriteAdmission(value);
-            ProductionPerformanceFanState baseline = await ReadPerformanceAsync(cancellationToken).ConfigureAwait(false);
+            (ProductionPerformanceFanState baseline, StoredCustomLevels? baselineLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
             policy.Record("Performance", "Baseline", "Confirmed", requested: value.ToString(),
                 confirmed: $"{(baseline.HyperBoostActive ? "HyperBoost" : baseline.Performance?.ToString())}/{baseline.Fans}");
             if (baseline.Performance == value)
@@ -608,7 +623,7 @@ internal sealed partial class ExperimentalBladePort(
                         : "Experimental performance changes require confirmed Automatic fans.");
             }
             if (baseline.Fans == FanMode.Fixed
-                && (baseline.HyperBoostActive || baseline.CustomPerformance?.MaximumFans == true))
+                && (baseline.HyperBoostActive || baselineLevels?.MaximumFans == true))
             {
                 throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
                     "The fixed-fan baseline conflicts with a firmware fan override.");

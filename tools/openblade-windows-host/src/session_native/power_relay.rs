@@ -16,9 +16,9 @@
 //! thread instead of starting the pipe attempt itself, and each exchange first
 //! proves the installed Service generation and pipe peer, as every native
 //! Agent request does. The generation is established when the role starts, so
-//! the first report does not spend its budget re-reading the package. The
-//! managed callback also resets the special keys' function input; special
-//! keys are not part of this role.
+//! the first report does not spend its budget re-reading the package. As
+//! managed's callback does, it first resets the function input of the role
+//! that reads it (`InputReset`), for every counted notification.
 use super::feature_lifetime::stopped;
 use std::{
     io,
@@ -120,11 +120,16 @@ enum Next {
     Send(Transition),
 }
 
+/// Resets the function input at a suspend or resume. It runs in the Windows
+/// callback, so it must not wait.
+pub(super) type InputReset = Box<dyn Fn() + Send + Sync>;
+
 /// The relay state shared by the Windows callback and the transport.
 pub(super) struct Relay {
     started: i64,
     frequency: i64,
     clock: Box<dyn Fn() -> i64 + Send + Sync>,
+    reset_input: Option<InputReset>,
     state: Mutex<State>,
     completed: Condvar,
     changed: Notify,
@@ -148,10 +153,17 @@ impl Relay {
             started,
             frequency,
             clock,
+            reset_input: None,
             state: Mutex::default(),
             completed: Condvar::new(),
             changed: Notify::new(),
         })
+    }
+
+    /// Run `reset` for each suspend and resume, before its report.
+    fn resetting(mut self, reset: Option<InputReset>) -> Self {
+        self.reset_input = reset;
+        self
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {
@@ -168,6 +180,12 @@ impl Relay {
     /// for its report for the rest of its budget, then expires it. Returns
     /// the transition that expired while still pending, never sent.
     pub(super) fn on_notification(&self, kind: u32) -> Option<Transition> {
+        if let Some(reset) = &self.reset_input
+            && matches!(kind, SUSPEND | RESUME_SUSPEND | RESUME_AUTOMATIC)
+            && !self.lock().disposed
+        {
+            reset();
+        }
         let transition = self.notify(kind)?;
         (transition.suspending
             && !self.wait(transition, self.remaining(transition))
@@ -405,10 +423,11 @@ async fn exchange_report<S: AsyncRead + AsyncWrite + Unpin>(
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
+    reset_input: Option<InputReset>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
     super::transport_thread::host("OpenBlade session power relay", move || {
-        transport(origin, stop)
+        transport(origin, stop, reset_input)
     })
     .await
 }
@@ -416,16 +435,20 @@ pub(super) async fn run(
 async fn transport(
     origin: Arc<crate::loaded_origin::Origin>,
     mut stop: watch::Receiver<bool>,
+    reset_input: Option<InputReset>,
 ) -> io::Result<()> {
     let authority = WindowsInstalledServiceAuthority::from_agent(Arc::clone(&origin))
         .map_err(super::origin_error)?;
     let mut channel = ReportChannel::new(Some(&authority));
     let id = random_guid()?;
-    let relay = Arc::new(Relay::new(
-        windows::counter()?,
-        windows::frequency()?,
-        Box::new(windows::now),
-    )?);
+    let relay = Arc::new(
+        Relay::new(
+            windows::counter()?,
+            windows::frequency()?,
+            Box::new(windows::now),
+        )?
+        .resetting(reset_input),
+    );
     // Managed traces a failed registration and runs without the relay.
     let registration = match windows::Registration::register(Arc::clone(&relay)) {
         Ok(registration) => registration,

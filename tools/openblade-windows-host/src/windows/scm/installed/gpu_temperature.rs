@@ -64,7 +64,7 @@ pub(super) const RESERVE: Duration = Duration::from_millis(500);
 /// How long an observation whose reading has arrived still waits for its
 /// sample, so a slow sample holds neither the reply nor the read source.
 const AFTER_READING: Duration = Duration::from_millis(250);
-/// The GPU temperatures the managed v92 codec writes.
+/// The GPU temperatures the managed v94 codec writes.
 const PUBLISHED: std::ops::RangeInclusive<i32> = 0..=115;
 
 struct Request {
@@ -229,7 +229,8 @@ impl<T> Pending<T> {
     /// nothing by then. Dropping the reply cancels the sample.
     #[cfg(any(
         feature = "service-fan-stop-guardian-client-v1",
-        feature = "service-fan-curve-v1"
+        feature = "service-fan-curve-v1",
+        feature = "service-cooling-pad-v1"
     ))]
     pub(super) async fn answer(self) -> Option<T> {
         tokio::time::timeout_at(self.until, self.reply)

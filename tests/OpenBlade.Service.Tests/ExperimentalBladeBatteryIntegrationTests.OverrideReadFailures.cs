@@ -14,6 +14,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     // Production reports Windows AC presence as ExternalUnknown; it admits the enable.
     [Theory]
     [InlineData(0x02A0)]
+    [InlineData(0x02B6)]
+    [InlineData(0x02B7)]
+    [InlineData(0x02B8)]
     [InlineData(0x02C5)]
     [InlineData(0x02C7)]
     public async Task TemporaryFullCharge_WindowsExternalPresenceReachesWrite(int product)
@@ -38,8 +41,17 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     [InlineData(0x02A0, 0)]
     [InlineData(0x02A0, 3)]
     [InlineData(0x02A0, UndecodableMask)]
+    [InlineData(0x02B6, 0)]
+    [InlineData(0x02B7, 0)]
+    [InlineData(0x02B8, 0)]
     [InlineData(0x02C5, 0)]
+    [InlineData(0x02B6, 3)]
+    [InlineData(0x02B7, 3)]
+    [InlineData(0x02B8, 3)]
     [InlineData(0x02C5, 3)]
+    [InlineData(0x02B6, UndecodableMask)]
+    [InlineData(0x02B7, UndecodableMask)]
+    [InlineData(0x02B8, UndecodableMask)]
     [InlineData(0x02C5, UndecodableMask)]
     [InlineData(0x02C7, 0)]
     [InlineData(0x02C7, 3)]
@@ -81,6 +93,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     // The override read after the limiter write is optional confirmation only.
     [Theory]
     [InlineData(0x02A0)]
+    [InlineData(0x02B6)]
+    [InlineData(0x02B7)]
+    [InlineData(0x02B8)]
     [InlineData(0x02C5)]
     [InlineData(0x02C7)]
     public async Task OverrideReadFailureAfterLimiterWrite_StillConfirmsPolicy(int product)
@@ -105,6 +120,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     // then reports an active override and refuses before the limiter write.
     [Theory]
     [InlineData(0x02A0)]
+    [InlineData(0x02B6)]
+    [InlineData(0x02B7)]
+    [InlineData(0x02B8)]
     [InlineData(0x02C5)]
     [InlineData(0x02C7)]
     public async Task PortOverrideRead_RefusesLimiterWriteAfterStaleOffState(int product)

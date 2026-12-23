@@ -41,14 +41,4 @@ public static class TargetBladeDevice
         && identity.UsagePage == MatrixUsagePage
         && identity.Usage == MatrixUsage
         && identity.FeatureReportByteLength == MatrixFeatureReportByteLength;
-
-    internal static bool IsExactInteractiveValidationTarget(
-        string? model,
-        HidInterfaceInfo? interfaceInfo) =>
-        string.Equals(model, Model, StringComparison.Ordinal)
-        && interfaceInfo is not null
-        && Matches(interfaceInfo.VendorId, interfaceInfo.ProductId)
-        && interfaceInfo.UsagePage == UsagePage
-        && interfaceInfo.Usage == Usage
-        && CanCarryProtocolReport(interfaceInfo.FeatureReportByteLength);
 }

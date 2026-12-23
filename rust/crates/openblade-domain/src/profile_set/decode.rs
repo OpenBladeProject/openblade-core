@@ -10,6 +10,8 @@
 use super::json::{Json, Malformed};
 use super::model::*;
 use super::text;
+use crate::cooling_pad;
+use std::boxed::Box;
 use std::string::String;
 use std::vec::Vec;
 
@@ -172,10 +174,7 @@ pub fn custom_performance(json: &Json) -> Decoded<CustomPerformance> {
         maximum_fans: object.or("maximumFans", false, boolean)?,
         gpu_clock_offsets: object.optional("gpuClockOffsets", gpu_clock_offsets)?,
     };
-    if settings.cpu.is_defined()
-        && settings.gpu.is_defined()
-        && settings.gpu != CustomPerformanceLevel::BOOST
-    {
+    if settings.cpu.is_defined() && settings.gpu.is_defined() {
         Ok(settings)
     } else {
         Err(Malformed)
@@ -532,7 +531,7 @@ pub fn thx_audio(json: &Json) -> Decoded<ThxAudio> {
         rules.and_then(|rules| rules.into_iter().collect());
     Ok(match (speakers, headphones, rules) {
         (Some(speakers), Some(headphones), Some(application_rules)) => {
-            ThxAudio::Typed(std::boxed::Box::new(ThxAudioProfile {
+            ThxAudio::Typed(Box::new(ThxAudioProfile {
                 application_routing_enabled,
                 speakers,
                 headphones,
@@ -541,6 +540,95 @@ pub fn thx_audio(json: &Json) -> Decoded<ThxAudio> {
         }
         _ => ThxAudio::NullMember,
     })
+}
+
+fn cooling_pad_color(json: &Json) -> Decoded<[u8; 3]> {
+    let object = Object::of(json, &["r", "g", "b"])?;
+    Ok([
+        byte(object.required("r")?)?,
+        byte(object.required("g")?)?,
+        byte(object.required("b")?)?,
+    ])
+}
+
+/// `None` when managed would hold a `null` curve or point.
+fn cooling_pad_curve(json: &Json) -> Decoded<Option<Vec<cooling_pad::CurvePoint>>> {
+    let points = nullable(Some(json), |points| {
+        list(points, |point| {
+            nullable(Some(point), |point| {
+                let object = Object::of(point, &["temperatureCelsius", "rpm"])?;
+                Ok(cooling_pad::CurvePoint {
+                    temperature_celsius: int(object.required("temperatureCelsius")?)?,
+                    rpm: int(object.required("rpm")?)?,
+                })
+            })
+        })
+    })?;
+    Ok(points.and_then(|points| points.into_iter().collect()))
+}
+
+/// A managed `CoolingPadSettings`: an absent member takes its default.
+/// Callers check `CoolingPad::is_profile_entry`.
+pub fn cooling_pad(json: &Json) -> Decoded<CoolingPad> {
+    use cooling_pad::{
+        AutoProfile, FanMode, LightingMode, Settings, TemperatureSource, WaveDirection,
+    };
+    let object = Object::of(
+        json,
+        &[
+            "fanMode",
+            "fixedRpm",
+            "allowDemandApi",
+            "temperatureSource",
+            "autoProfile",
+            "cpuCurve",
+            "gpuCurve",
+            "lightingMode",
+            "brightnessPercent",
+            "color",
+            "secondaryColor",
+            "waveDirection",
+            "managesPad",
+        ],
+    )?;
+    let defaults = Settings::default();
+    let fan_mode = object.or("fanMode", defaults.fan_mode.wire(), wire)?;
+    let fixed_rpm = object.or("fixedRpm", defaults.fixed_rpm, int)?;
+    let allow_demand_api = object.or("allowDemandApi", defaults.allow_demand_api, boolean)?;
+    let temperature_source = object.or(
+        "temperatureSource",
+        defaults.temperature_source.wire(),
+        wire,
+    )?;
+    let auto_profile = object.or("autoProfile", defaults.auto_profile.wire(), wire)?;
+    let cpu_curve = object.or("cpuCurve", Some(defaults.cpu_curve), cooling_pad_curve)?;
+    let gpu_curve = object.or("gpuCurve", Some(defaults.gpu_curve), cooling_pad_curve)?;
+    let lighting_mode = object.or("lightingMode", defaults.lighting_mode.wire(), wire)?;
+    let brightness_percent = object.or("brightnessPercent", defaults.brightness_percent, int)?;
+    let color = object.or("color", Some(defaults.color), |color| {
+        nullable(Some(color), cooling_pad_color)
+    })?;
+    let secondary_color = object.optional("secondaryColor", cooling_pad_color)?;
+    let wave_direction = object.or("waveDirection", defaults.wave_direction.wire(), wire)?;
+    let settings = || {
+        Some(Settings {
+            fan_mode: FanMode::from_wire(fan_mode)?,
+            fixed_rpm,
+            allow_demand_api,
+            temperature_source: TemperatureSource::from_wire(temperature_source)?,
+            auto_profile: AutoProfile::from_wire(auto_profile)?,
+            cpu_curve: cpu_curve?,
+            gpu_curve: gpu_curve?,
+            lighting_mode: LightingMode::from_wire(lighting_mode)?,
+            brightness_percent,
+            color: color?,
+            secondary_color,
+            wave_direction: WaveDirection::from_wire(wave_direction)?,
+        })
+    };
+    Ok(settings().map_or(CoolingPad::NotWellFormed, |settings| {
+        CoolingPad::Typed(Box::new(settings))
+    }))
 }
 
 fn power_profile(json: &Json) -> Decoded<PowerProfile> {
@@ -559,6 +647,7 @@ fn power_profile(json: &Json) -> Decoded<PowerProfile> {
             "laptopBehavior",
             "batteryProtectionEnabled",
             "thxAudio",
+            "coolingPad",
             "windowsPowerMode",
             "effectiveLightingPowerPolicy",
             "effectiveLaptopBehavior",
@@ -578,6 +667,7 @@ fn power_profile(json: &Json) -> Decoded<PowerProfile> {
         laptop_behavior: object.optional("laptopBehavior", laptop_behavior)?,
         battery_protection_enabled: object.optional("batteryProtectionEnabled", boolean)?,
         thx_audio: object.optional("thxAudio", thx_audio)?,
+        cooling_pad: object.optional("coolingPad", cooling_pad)?,
         windows_power_mode: object
             .optional("windowsPowerMode", wire)?
             .map(WindowsPowerMode),
@@ -613,6 +703,7 @@ fn application_override(json: &Json) -> Decoded<ApplicationOverride> {
             "display",
             "gamingModeEnabled",
             "gamingModeKeyPolicy",
+            "coolingPad",
             "isConfigured",
         ],
     )?;
@@ -626,6 +717,7 @@ fn application_override(json: &Json) -> Decoded<ApplicationOverride> {
         display: object.optional("display", display)?,
         gaming_mode_enabled: object.optional("gamingModeEnabled", boolean)?,
         gaming_mode_key_policy: object.optional("gamingModeKeyPolicy", gaming_mode_key_policy)?,
+        cooling_pad: object.optional("coolingPad", cooling_pad)?,
     })
 }
 

@@ -71,7 +71,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 .await?[1..],
         )
         .ok()?;
-        permit.observe_battery_temporary(flags & 4 != 0);
+        permit.observe_battery_temporary(flags & codec::TEMPORARY_FULL_CHARGE != 0);
         // Policy is an enable predicate only. An unavailable policy cannot
         // prevent a fresh flags-only direct cancellation.
         let policy = if enabled {
@@ -114,10 +114,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 .await?[1..],
         )
         .ok()?;
-        permit.observe_battery_temporary(flags & 4 != 0);
+        permit.observe_battery_temporary(flags & codec::TEMPORARY_FULL_CHARGE != 0);
         // SET replaces the complete byte. Never clear boost/fan/dimming or
         // merge guessed bits. A changed baseline ends this operation read-only.
-        if flags != record.baseline || !codec::temporary_write_admitted(flags) {
+        if let Some(refusal) = codec::temporary_write_refusal(flags) {
+            permit.temporary_charge_refused(refusal);
+            return None;
+        }
+        if flags != record.baseline {
             return None;
         }
         a.checkpoint(&mut authorize, admission, limit).ok()?;
@@ -135,7 +139,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
                 .await?[1..],
         )
         .ok()?;
-        permit.observe_battery_temporary(observed & 4 != 0);
+        permit.observe_battery_temporary(observed & codec::TEMPORARY_FULL_CHARGE != 0);
         if observed != record.target {
             return None;
         }

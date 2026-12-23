@@ -66,6 +66,22 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Empty(session.Writes);
     }
 
+    // Leaving HyperBoost restores the Custom levels, and a stored Synapse level 4 is not one
+    // OpenBlade can restore. Maximum Fans must stay on too.
+    [Theory]
+    [InlineData(0x029D)]
+    [InlineData(0x029F)]
+    public async Task HyperBoostFromCustom_IsRefusedWithoutWritesWhileTheLevelsAreUnknown(int product)
+    {
+        var session = new Session { Mode = 4, Cpu = 4, Gpu = 2, PowerModeControlFlags = 2, HyperBoostFirmware = [9, 9, 9, 9] };
+        await using var port = HyperBoostPort(session, new Pad(), pid: (ushort)product);
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetHyperBoostAsync(true, PerformancePreset.Custom, true, CancellationToken.None));
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        Assert.Contains("Choose the Custom CPU and GPU levels", failure.Message);
+        Assert.Empty(session.Writes);
+    }
+
     [Fact]
     public async Task Blade14HyperBoost_ClearsMaximumFansBeforeModeSevenLikeProduct669()
     {
@@ -173,9 +189,11 @@ public sealed partial class ExperimentalThermalExpansionTests
         // reached only through a synthetic exact-product policy without it.
         ExperimentalBladeModel synthetic = Model(0x029D) with
         {
-            ThermalPolicy = new SourceReviewedThermalPolicy("synthetic", SupportsMaximumFans: false,
-                SupportsCpuBoost: false, SupportsBatterySaver: false, SupportsMaximumPower: false,
-                EvidenceSources: []),
+            ThermalPolicy = new SourceReviewedThermalPolicy("synthetic", EvidenceSources: [],
+                Presets: [new(PerformancePreset.Balanced, null), new(PerformancePreset.Custom, null)],
+                SupportsMaximumFans: false, SupportsCpuBoost: false, SupportsGpuBoost: false, SupportsOrdinaryExternalPower: false,
+                Lighting: SourceReviewedLighting.None, KeyboardEffects: null, SupportsGpuWattageSelector: false,
+                SupportsHostGamingMode: false, ObservedFeatures: []),
         };
         var session = new Session { Mode = 4, Cpu = 1, Gpu = 2, PowerModeControlFlags = 2, HyperBoostFirmware = [1, 1, 1, 3] };
         var policy = new ExperimentalFeaturesPolicy(synthetic);

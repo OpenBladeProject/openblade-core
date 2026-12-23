@@ -1,6 +1,3 @@
-using System.Buffers.Binary;
-using System.Text.Json;
-using System.Text.Json.Serialization;
 using OpenBlade.Contracts;
 using OpenBlade.Display;
 
@@ -11,12 +8,9 @@ public static class SessionDisplayIpcCodec
     private const int MaximumKeyLength = 1024;
     private const int MaximumTextLength = 4096;
 
-    private static readonly JsonSerializerOptions SerializerOptions = new(
-        JsonSerializerDefaults.Web)
-    {
-        RespectRequiredConstructorParameters = true,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    };
+    private static readonly SessionIpcFraming Framing = new(
+        "display",
+        SessionDisplayIpc.MaximumMessageBytes);
 
     public static Task WriteRequestAsync(
         Stream stream,
@@ -24,14 +18,14 @@ public static class SessionDisplayIpcCodec
         CancellationToken cancellationToken = default)
     {
         ValidateRequest(request);
-        return WriteFrameAsync(stream, request, cancellationToken);
+        return Framing.WriteAsync(stream, request, cancellationToken);
     }
 
     public static async Task<SessionDisplayRequest> ReadRequestAsync(
         Stream stream,
         CancellationToken cancellationToken = default)
     {
-        SessionDisplayRequest request = await ReadFrameAsync<SessionDisplayRequest>(
+        SessionDisplayRequest request = await Framing.ReadAsync<SessionDisplayRequest>(
             stream,
             cancellationToken).ConfigureAwait(false);
         ValidateRequest(request);
@@ -44,77 +38,18 @@ public static class SessionDisplayIpcCodec
         CancellationToken cancellationToken = default)
     {
         ValidateResponse(response);
-        return WriteFrameAsync(stream, response, cancellationToken);
+        return Framing.WriteAsync(stream, response, cancellationToken);
     }
 
     public static async Task<SessionDisplayResponse> ReadResponseAsync(
         Stream stream,
         CancellationToken cancellationToken = default)
     {
-        SessionDisplayResponse response = await ReadFrameAsync<SessionDisplayResponse>(
+        SessionDisplayResponse response = await Framing.ReadAsync<SessionDisplayResponse>(
             stream,
             cancellationToken).ConfigureAwait(false);
         ValidateResponse(response);
         return response;
-    }
-
-    private static async Task WriteFrameAsync<T>(
-        Stream stream,
-        T value,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        byte[] payload;
-        try
-        {
-            payload = JsonSerializer.SerializeToUtf8Bytes(value, SerializerOptions);
-        }
-        catch (Exception exception) when (exception is JsonException or NotSupportedException)
-        {
-            throw new InvalidDataException("Session display IPC body is invalid.", exception);
-        }
-
-        if (payload.Length is <= 0 or > SessionDisplayIpc.MaximumMessageBytes)
-        {
-            throw new InvalidDataException("Session display IPC message exceeds the 64 KiB limit.");
-        }
-
-        byte[] prefix = new byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(prefix, payload.Length);
-        await stream.WriteAsync(prefix, cancellationToken).ConfigureAwait(false);
-        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<T> ReadFrameAsync<T>(
-        Stream stream,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        byte[] prefix = new byte[sizeof(int)];
-        await stream.ReadExactlyAsync(prefix, cancellationToken).ConfigureAwait(false);
-        int length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
-        if (length is <= 0 or > SessionDisplayIpc.MaximumMessageBytes)
-        {
-            throw new InvalidDataException("Session display IPC message length is invalid.");
-        }
-
-        byte[] payload = new byte[length];
-        await stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            return JsonSerializer.Deserialize<T>(payload, SerializerOptions)
-                ?? throw new InvalidDataException("Session display IPC body is missing.");
-        }
-        catch (InvalidDataException)
-        {
-            throw;
-        }
-        catch (Exception exception) when (
-            exception is JsonException or NotSupportedException or ArgumentException)
-        {
-            throw new InvalidDataException("Session display IPC body is invalid.", exception);
-        }
     }
 
     private static void ValidateRequest(SessionDisplayRequest? request)

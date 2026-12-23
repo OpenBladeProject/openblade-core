@@ -123,6 +123,20 @@
         4
       ]
     ],
+    "FirmwareGpuMode": [
+      [
+        "NvidiaOptimus",
+        0
+      ],
+      [
+        "DedicatedGpuOnly",
+        1
+      ],
+      [
+        "AdvancedOptimus",
+        2
+      ]
+    ],
     "FunctionKeyPrimaryMode": [
       [
         "FunctionKeys",
@@ -610,6 +624,111 @@
       "modelNumber": "RZ09-0313",
       "usbVendorId": "1532",
       "usbProductId": "024B",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0582",
+      "usbVendorId": "1532",
+      "usbProductId": "02E1",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0485",
+      "usbVendorId": "1532",
+      "usbProductId": "029E",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0410",
+      "usbVendorId": "1532",
+      "usbProductId": "027A",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0368",
+      "usbVendorId": "1532",
+      "usbProductId": "026E",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0367",
+      "usbVendorId": "1532",
+      "usbProductId": "026D",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0329",
+      "usbVendorId": "1532",
+      "usbProductId": "0256",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-03102",
+      "usbVendorId": "1532",
+      "usbProductId": "0252",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0327",
+      "usbVendorId": "1532",
+      "usbProductId": "0259",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0310",
+      "usbVendorId": "1532",
+      "usbProductId": "024A",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-03135",
+      "usbVendorId": "1532",
+      "usbProductId": "024D",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0288",
+      "usbVendorId": "1532",
+      "usbProductId": "023A",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0281",
+      "usbVendorId": "1532",
+      "usbProductId": "0239",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0270",
+      "usbVendorId": "1532",
+      "usbProductId": "023B",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0238",
+      "usbVendorId": "1532",
+      "usbProductId": "0233",
+      "supportBasis": "SourceReviewed",
+      "hyperBoostWithoutCoolingPadGates": null
+    },
+    {
+      "modelNumber": "RZ09-0238",
+      "usbVendorId": "1532",
+      "usbProductId": "0240",
       "supportBasis": "SourceReviewed",
       "hyperBoostWithoutCoolingPadGates": null
     }

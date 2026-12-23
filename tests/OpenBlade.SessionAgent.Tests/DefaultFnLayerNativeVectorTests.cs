@@ -23,7 +23,7 @@ public sealed class DefaultFnLayerNativeVectorTests
     private const string Comment =
         "Recorded by DefaultFnLayerNativeVectorTests; regenerate with "
         + "OPENBLADE_REGENERATE_NATIVE_DEFAULT_FN_LAYER_VECTORS set to this directory. "
-        + "profiles: SynapseDefaultFnLayerCatalog.All. find/findByProductId: Find and FindByUsbProductId. "
+        + "profiles: SynapseDefaultFnLayerCatalog.All, each row keyed by its USB product because two products share a model number. find/findByProductId: Find and FindByUsbProductId. "
         + "assigns: Blade18DefaultFnInputState.ProfileAssigns for each profile (null: none) over keys. "
         + "allowsFunctionRow: AllowsBlade18DefaultFunctionRow. passThrough: TryCreatePassThroughFnShortcut "
         + "for each action, as [admitted and held, admitted only, held only]. functionHeld: SynapseRazerKeyReport.IsFunctionHeld. "
@@ -51,13 +51,16 @@ public sealed class DefaultFnLayerNativeVectorTests
     [
         "RZ09-0581", "rz09-0581", " RZ09-0528 ", "RZ09-0484X", "RZ09-0484-01", "RZ09-048", "RZ09-0999",
         "", " ", null, "\tRZ09-0287\n", "XRZ09-0287", "RZ09-0529", "RZ09-0530",
-        // The Blade 15 Studio Edition SKU is a different product; the Advanced SKUs keep RZ09-0313.
-        "RZ09-03135", " rz09-03135 ", "RZ09-03135X", "RZ09-03138", "rz09-0313",
+        // RZ09-03135 and RZ09-03102 are models of their own; other SKUs that start with
+        // RZ09-0313 or RZ09-0310 keep the shorter number.
+        "RZ09-03135", " rz09-03135 ", "RZ09-03135X", "RZ09-03138", "rz09-0313", "RZ09-03102E", "RZ09-03105",
+        // Two USB products share this number, so it names neither.
+        "RZ09-0238", "RZ09-02386",
     ];
 
     private static readonly string?[] ProductIdInputs =
     [
-        "02E0", "02e0", "02A0", "0234", "0000", "02E", "02E00", "", null,
+        "02E0", "02e0", "02A0", "0234", "0233", "0240", "0000", "02E", "02E00", "", null,
     ];
 
     private static readonly string[] Paths =
@@ -90,7 +93,7 @@ public sealed class DefaultFnLayerNativeVectorTests
         "",
     ];
 
-    private static readonly string[] ProfilePathModels = ["RZ09-0581", "RZ09-0484", "RZ09-0287"];
+    private static readonly string[] ProfilePathProducts = ["02E0", "02A0", "0234"];
 
     private static readonly string[][] Ancestries =
     [
@@ -172,7 +175,7 @@ public sealed class DefaultFnLayerNativeVectorTests
         ("reset after ambiguity", ["o own 1 040000 1", "o own 2 040000 1", "reset", "o own 2 040000 1"]),
     ];
 
-    private static readonly string[] FnSourceModels = ["RZ09-0484", "RZ09-0421", "RZ09-0581", ""];
+    private static readonly string[] FnSourceProducts = ["02A0", "028A", "02E0", ""];
 
     // Hook: "h <scan> <ext> <down> <wasDown> <fn> <admitted> <exclusive>".
     // Fresh: "f <scan> <ext>". Reconcile: "r <scan> <ext> <down> <backend>".
@@ -269,7 +272,7 @@ public sealed class DefaultFnLayerNativeVectorTests
         }
         foreach (JsonObject row in Rows(root, "assigns"))
         {
-            SynapseDefaultFnLayerProfile? profile = Profile((string?)row["model"]);
+            SynapseDefaultFnLayerProfile? profile = Profile((string?)row["usbProductId"]);
             var assigns = new JsonArray();
             foreach (JsonNode? key in root["keys"]!.AsArray())
             {
@@ -285,7 +288,7 @@ public sealed class DefaultFnLayerNativeVectorTests
         }
         foreach (JsonObject row in Rows(root, "passThrough"))
         {
-            var device = new SynapseFnLayerDevice(Profile((string?)row["model"]), true, false);
+            var device = new SynapseFnLayerDevice(Profile((string?)row["usbProductId"]), true, false);
             var shortcuts = new JsonArray();
             foreach (Blade18DefaultFnAction action in Enum.GetValues<Blade18DefaultFnAction>())
             {
@@ -309,9 +312,9 @@ public sealed class DefaultFnLayerNativeVectorTests
             Check(row, "productId",
                 SynapseDefaultFnLayerCatalog.TryReadRazerProductId(input, out string id) ? id : null);
             var profiles = new JsonArray();
-            foreach (string model in ProfilePathModels)
+            foreach (string product in ProfilePathProducts)
             {
-                profiles.Add(SynapseDefaultFnLayerCatalog.IsProfileDevicePath(input, Profile(model)));
+                profiles.Add(SynapseDefaultFnLayerCatalog.IsProfileDevicePath(input, Profile(product)));
             }
             Check(row, "profilePaths", profiles);
             Check(row, "instanceId", PlatformKeyboardDevice.TryGetInstanceId(input));
@@ -371,10 +374,10 @@ public sealed class DefaultFnLayerNativeVectorTests
     private static IEnumerable<JsonObject> Rows(JsonObject root, string member) =>
         root[member]!.AsArray().Select(row => row!.AsObject());
 
-    private static SynapseDefaultFnLayerProfile? Profile(string? model) =>
-        string.IsNullOrEmpty(model)
+    private static SynapseDefaultFnLayerProfile? Profile(string? usbProductId) =>
+        string.IsNullOrEmpty(usbProductId)
             ? null
-            : SynapseDefaultFnLayerCatalog.All.Single(profile => profile.ModelNumber == model);
+            : SynapseDefaultFnLayerCatalog.All.Single(profile => profile.UsbProductId == usbProductId);
 
     private static void RecordProfiles(JsonObject root, Action<JsonObject, string, JsonNode?> check)
     {
@@ -386,13 +389,13 @@ public sealed class DefaultFnLayerNativeVectorTests
             SynapseDefaultFnLayerProfile profile = SynapseDefaultFnLayerCatalog.All[index];
             check(row, "expect", new JsonObject
             {
-                ["usbProductId"] = profile.UsbProductId,
+                ["model"] = profile.ModelNumber,
                 ["synapseProductId"] = profile.SynapseProductId,
                 ["shortcuts"] = (int)profile.Shortcuts,
                 ["reportLength"] = profile.ReportLength,
                 ["driverModeOwnsFunctionRow"] = profile.DriverModeOwnsFunctionRow,
             });
-            Assert.Equal(profile.ModelNumber, (string)row["model"]!);
+            Assert.Equal(profile.UsbProductId, (string)row["usbProductId"]!);
         }
     }
 
@@ -448,7 +451,7 @@ public sealed class DefaultFnLayerNativeVectorTests
 
     private static JsonArray RecordFnSource(JsonObject row)
     {
-        SynapseDefaultFnLayerProfile? verified = Profile((string?)row["model"]);
+        SynapseDefaultFnLayerProfile? verified = Profile((string?)row["usbProductId"]);
         var state = new SynapseFnLayerInputState();
         var states = new JsonArray();
         foreach (JsonNode? node in row["steps"]!.AsArray())
@@ -561,7 +564,7 @@ public sealed class DefaultFnLayerNativeVectorTests
     {
         var root = new JsonObject { ["comment"] = Comment };
         root["profiles"] = new JsonArray(SynapseDefaultFnLayerCatalog.All
-            .Select(profile => (JsonNode)new JsonObject { ["model"] = profile.ModelNumber }).ToArray());
+            .Select(profile => (JsonNode)new JsonObject { ["usbProductId"] = profile.UsbProductId }).ToArray());
         root["find"] = new JsonArray(FindInputs
             .Select(input => (JsonNode)new JsonObject { ["input"] = input }).ToArray());
         root["findByProductId"] = new JsonArray(ProductIdInputs
@@ -569,8 +572,8 @@ public sealed class DefaultFnLayerNativeVectorTests
         root["keys"] = new JsonArray(Keys
             .Select(key => (JsonNode)new JsonArray(key.Scan, key.Extended)).ToArray());
         root["assigns"] = new JsonArray(SynapseDefaultFnLayerCatalog.All
-            .Select(profile => profile.ModelNumber).Append(null)
-            .Select(model => (JsonNode)new JsonObject { ["model"] = model }).ToArray());
+            .Select(profile => profile.UsbProductId).Append(null)
+            .Select(product => (JsonNode)new JsonObject { ["usbProductId"] = product }).ToArray());
         root["allowsFunctionRow"] = new JsonArray(
             new uint[] { 0x3A, 0x3B, 0x44, 0x45, 0x56, 0x57, 0x58, 0x59, 0x19, 0x48 }
                 .SelectMany(scan => Enum.GetNames<KeyboardInputBackend>().Select(backend =>
@@ -578,8 +581,8 @@ public sealed class DefaultFnLayerNativeVectorTests
                 .Append(new JsonObject { ["scan"] = 0x3Bu, ["backend"] = "7" })
                 .ToArray());
         root["passThrough"] = new JsonArray(SynapseDefaultFnLayerCatalog.All
-            .Select(profile => profile.ModelNumber).Append(null)
-            .Select(model => (JsonNode)new JsonObject { ["model"] = model }).ToArray());
+            .Select(profile => profile.UsbProductId).Append(null)
+            .Select(product => (JsonNode)new JsonObject { ["usbProductId"] = product }).ToArray());
         root["functionHeld"] = new JsonArray(FunctionHeldReports
             .Select(report => (JsonNode)new JsonObject { ["report"] = report }).ToArray());
         root["paths"] = new JsonArray(Paths
@@ -600,13 +603,13 @@ public sealed class DefaultFnLayerNativeVectorTests
                 ["entries"] = new JsonArray(item.Entries
                     .Select(entry => (JsonNode)new JsonArray(entry.Type, entry.Handle, entry.Role)).ToArray()),
             }).ToArray());
-        root["fnSource"] = new JsonArray(FnSourceModels
-            .SelectMany(model => FnSourceSequences.Select(sequence => (JsonNode)new JsonObject
+        root["fnSource"] = new JsonArray(FnSourceProducts
+            .SelectMany(product => FnSourceSequences.Select(sequence => (JsonNode)new JsonObject
             {
-                ["name"] = $"{(model.Length == 0 ? "unverified" : model)}/{sequence.Name}",
-                ["model"] = model.Length == 0 ? null : model,
+                ["name"] = $"{(product.Length == 0 ? "unverified" : product)}/{sequence.Name}",
+                ["usbProductId"] = product.Length == 0 ? null : product,
                 ["steps"] = new JsonArray(sequence.Steps
-                    .Select(step => (JsonNode)ExactLength(model, sequence.Name, step)).ToArray()),
+                    .Select(step => (JsonNode)ExactLength(product, sequence.Name, step)).ToArray()),
             })).ToArray());
         root["keyboard"] = new JsonArray(KeyboardSequences
             .Select(sequence => (JsonNode)new JsonObject
@@ -619,11 +622,11 @@ public sealed class DefaultFnLayerNativeVectorTests
 
     // A profile with an exact report length reads the ordinary sequences with
     // its reports padded to that length; "lengths" keeps them as written.
-    private static string ExactLength(string model, string sequence, string step)
+    private static string ExactLength(string usbProductId, string sequence, string step)
     {
         string[] parts = step.Split(' ');
         if (parts[0] != "o" || parts[3] == "-" || sequence == "lengths"
-            || Profile(model)?.ReportLength is not { } length)
+            || Profile(usbProductId)?.ReportLength is not { } length)
         {
             return step;
         }

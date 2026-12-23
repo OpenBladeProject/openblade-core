@@ -47,7 +47,9 @@ The legacy raw journal is imported unchanged as segment 1 at the first rollover.
 Each immutable segment and active raw tail is bounded to 1 MiB. A segment ends
 settled and a new operation starts with Prepared. Request chronology is checked
 across segment boundaries; segmentation cannot restart the same request.
-Original row bytes and all owner records remain intact indefinitely. No original
+Original row bytes remain intact indefinitely. So does every owner record: old
+closed runs move into sealed files that give back their exact records
+(windows-native-package-epochs.md, Sealed runs). No original
 row is relabeled to the checkpoint publisher. Segmentation resets no owner or
 attempt budget and frees no native transaction ID.
 
@@ -67,8 +69,9 @@ The roll file has header OpenBlade.ThermalRoll.v1, old physical active SHA-256,
 new empty active SHA-256, checkpoint SHA-256, and the same producer/schema contract.
 Both records are at most 2,048 bytes. Counter spellings are canonical decimal;
 hashes are lowercase hexadecimal. Checkpoints form a checked contiguous chain.
-Each read streams one bounded segment at a time and checks the complete namespace;
-missing, extra, unknown, out-of-order or corrupt files remain fenced.
+A full authentication streams one bounded segment at a time and checks the
+complete namespace; missing, extra, unknown, out-of-order or corrupt files
+remain fenced. A process does it once (`The head a process keeps` below).
 
 After rollover, thermal-mutation.journal contains header OpenBlade.ThermalActive.v1,
 sequence, checkpoint SHA-256, contract, a blank line, then the bounded raw tail.
@@ -157,13 +160,15 @@ such a next request. Three such peaks would not fit beside any limit that
 holds the live set. The journal format is unchanged.
 
 The seed reads the journal as release does (`journal_read_release`). That
-authenticates the active tail and every archived segment, opening the
-historical package files that prove each battery and temporary-charge row's
-producer, but never recovers. So an interrupted roll makes the seed find
-nothing instead of completing the roll when the source is composed; the first
-mutation's own read completes it, as before. The seed searches only the active
-tail, so a request in an archived segment adds nothing. A failed read is
-retried once. A read that fails fatal admission is not retried; the source
+authenticates the active tail and, unless this process already did, every
+archived segment, opening the historical package files that prove each battery
+and temporary-charge row's producer, but never recovers. So an interrupted roll
+makes the seed find nothing instead of completing the roll when the source is
+composed. No later mutation completes it either: a process that starts over an
+interrupted roll does not follow a clean end and never writes
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+The seed searches only the active tail, so a request in an archived segment adds
+nothing. A failed read is retried once. A read that fails fatal admission is not retried; the source
 keeps that failure, as its own reads keep it. So an owner store inconsistent
 with the journal, which `join_row`'s original owner binding rejects, stops
 the Service at start, including the provisional start of a new package: the
@@ -190,6 +195,117 @@ After active rename, the same immutable chain authenticates the published state.
 thermal-mutation.journal.pending always preserves possible firmware-submission
 ambiguity; rollover never consumes, deletes or reclassifies it. No firmware work,
 Retired record, replay or alternate command sequence is performed by recovery.
+
+## The head a process keeps
+
+The native owner store authenticates every sealed segment, checkpoint and roll
+once in a process: at its first journal read, which is the owner continuity
+check (`clean_end`) before the first row, under the owner writer lock it
+already holds. It keeps what the next row needs of them (`Sealed`): the last
+sequence, the last checkpoint's SHA-256 and the last sealed row. It also keeps
+every sealed file open with no sharing (`Kept`). Rows, formats, the order of
+durable writes and what Setup reads are unchanged.
+
+A row (`journal_replace`) then does this, whatever the number of segments:
+
+| Step | What it proves |
+| --- | --- |
+| Read the active journal | It names the kept sequence and head, and its rows are the ones the caller extends |
+| Look for the rollover stage and list `thermal-history` | No roll is unfinished, and there are exactly three files for each segment, so none was added |
+| Check the new rows, once, after the last sealed row | The grammar, the request order across the boundary, and each row's original owner and producer |
+| Read back the stage through its own handle | The bytes that will be renamed are the new journal |
+| Read the active journal before the rename | It is still the one the rows extend |
+| Read it again after the rename and flush, through a new open | The name now holds the new journal |
+
+Each read first proves the owner custody. The new rows must start with the rows
+on disk, so the ones on disk are checked as part of the new ones: a replacement
+that is no append is refused, and so is one that would complete a torn last row.
+A read (`journal_read`) is the first two steps and a check of the tail. A
+reservation adds nothing unless it rolls.
+
+What finds a sealed file that changed while the process runs:
+
+- Changed, replaced, renamed or removed: Windows refuses it. The files are held
+  without sharing, which also stops an administrator's ordinary tools. The files
+  a roll seals are held from their own readback.
+- Added: the list of names finds it at the next read or row. A row lists them
+  before it stages, so a name added between that and its rename lets this one
+  row through, with the setter it announces, and refuses the row after it.
+- Another head, sequence or tail in the active journal: every read and row
+  compares it.
+- A changed access list, a new hard link or a reparse point: sharing does not
+  cover those, so the next process start finds them, where the next row did
+  before. None gives anyone the bytes to change while the files are held.
+- Anything below the file system, such as a raw disk write or a failing disk:
+  only the full authentication of the next process start finds it. Before, the
+  next row did. The rows that follow carry only the head this process
+  authenticated, so the next start refuses the history instead of accepting the
+  change.
+
+Each operation takes the kept head and its files out of the store before it
+reads the journal, and puts them back only when all of it succeeded. A roll puts
+back the head of the exact bytes it sealed and read back. A failed read, a
+failed or uncertain write at any point of a row or a roll, or a panic drops
+them: the next operation authenticates everything again, finishing a completely
+recorded roll of its own process, or refuses. A capacity refusal is decided
+before anything is written and keeps them. An orderly end closes the files
+before it releases the writer lock. After a kill Windows closes them in any
+order, for some milliseconds, which Setup and the next start do not meet because
+they wait for the end of the process.
+
+A start seals old owner runs after it read the journal and before it opens its
+own run, so it does that with a kept head, never between two rows of a recipe.
+The owner history is then loaded again. It must end in the same record, whose
+predecessor digests name every record before it, so the owners that the sealed
+rows were joined to are the same and the head stays, also when the seal itself
+failed. A history that no longer reads, or that ends in another record, drops
+the head.
+
+### What a row costs
+
+Measured with the real store over real files, each segment at its full 1 MiB of
+preset rows, in an optimized build on a busy development laptop
+(`the_cost_of_a_row_by_sealed_segments`, run by hand with
+`--release --features service-fan-mutation-v2 -- --ignored --nocapture`). Only
+the security verdict is injected. Milliseconds of CPU time and, after the slash,
+of elapsed time:
+
+| Sealed segments | Start, before | Start, now | One row, before | One row, now | Preset request, before | now | Fixed fan, before | now | Stop handback, before | now |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 / 1 | 1 / 1 | 6 / 12 | 7 / 19 | 65 / 86 | 34 / 110 | 167 / 204 | 89 / 208 | 125 / 130 | 31 / 130 |
+| 1 | 6 / 6 | 5 / 5 | 54 / 62 | 3 / 13 | 344 / 438 | 31 / 106 | 641 / 690 | 94 / 221 | 380 / 387 | 73 / 138 |
+| 2 | 9 / 10 | 9 / 9 | 98 / 107 | 5 / 15 | 625 / 663 | 29 / 109 | 979 / 1,099 | 99 / 199 | 573 / 623 | 52 / 137 |
+| 4 | 37 / 37 | 31 / 32 | 380 / 380 | 4 / 20 | 2,271 / 2,615 | 28 / 85 | 3,781 / 4,325 | 109 / 181 | 2,068 / 2,815 | 52 / 105 |
+| 16 | 309 / 306 | 219 / 214 | 3,083 / 3,210 | 2 / 15 | 17,651 / 49,875 | 28 / 83 | 29,089 / 123,070 | 78 / 184 | 16,328 / 87,789 | 47 / 124 |
+
+A preset request is 6 rows, a fixed fan request 10, and a Stop handback 6 rows.
+The start is one full authentication. The cost of a row still grows with the
+active tail it checks and rewrites, at most one segment: 18 / 29 with a full
+one.
+
+The measurement now runs over an owner history whose first 64 runs are sealed.
+That changes no row: with 0 and 16 segments a start costs 2 / 2 and 188 / 194, a
+row 3 / 14 and 5 / 13, and a preset request 18 / 86 and 21 / 79.
+
+### Whether segments ever need folding
+
+Not for the features that ship today. A segment holds about 550 preset changes
+or 50 to 100 fixed fan sessions, and each sealed one adds about 14 ms of CPU
+time to a process start, 1 MiB of disk and three open files. Fifty preset
+changes a day seal about 33 segments a year, half a second at each start. Fifty
+fixed fan sessions a day seal 180 to 365, which is 2.6 to 5 seconds after a
+year.
+
+Only the start grows, so its cost decides when folding is worth it. About 70
+segments cost one second, which is where to look at it again. Folding would
+need a record that both readers accept in place of the original rows, and none
+exists: no segment is folded or deleted.
+
+A writer that journals on a timer would get there much sooner. Fan curves
+(`service-fan-curve-v1`, not packaged) journal a whole fan recipe for each
+applied step, at least six rows and 4 to 7 KB. One step a minute around the
+clock would seal 5 to 10 segments a day. Bound those rows, or fold, before it is
+packaged.
 
 ## Positive managed admission and proof compatibility
 

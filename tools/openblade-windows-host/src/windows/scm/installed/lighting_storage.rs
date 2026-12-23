@@ -7,12 +7,9 @@
 //! managed's member order, `kind` first in `parameters` included.
 use super::{OVERRIDE_SCHEMA, State, Storage, denied};
 use crate::service_status::{LIGHTING_PERSISTENT, LightingOverride};
-use openblade_domain::{
-    automation::temporary_expired,
-    profile_set::{
-        Json, LightingSettings, decode, encode, json,
-        lighting::{is_well_formed, normalize_legacy_visibility},
-    },
+use openblade_domain::profile_set::{
+    Json, LightingSettings, decode, encode, json,
+    lighting::{is_well_formed, normalize_legacy_visibility},
 };
 use serde_json::{Value, json};
 use std::io;
@@ -93,7 +90,8 @@ impl Storage {
     /// saved, and anything else clears the saved one; the bytes hold it
     /// normalized (`document_bytes`) and the store keeps it as requested, as
     /// managed's in-memory state does; a temporary value is
-    /// held for the power class `power` it was requested at, stamped with the
+    /// held for the power class `power` it was requested at
+    /// (`State::automation_class`), stamped with the
     /// Windows power generation the caller observed it at
     /// (`Storage::observe_power`). The document is replaced only when its
     /// bytes change (`PersistOverridesIfChangedAsync`), and a failed
@@ -136,9 +134,10 @@ impl Storage {
             s.document = next;
         }
         s.lighting = persisted;
+        let class = s.automation_class(power);
         s.temporary_lighting = value
             .filter(|v| v.lifetime != LIGHTING_PERSISTENT)
-            .map(|v| (v.settings.clone(), power));
+            .map(|v| (v.settings.clone(), class));
         s.temporary_lighting_generation = s.generation;
         Ok(())
     }
@@ -169,14 +168,8 @@ impl Storage {
         &self,
         power: i32,
     ) -> io::Result<Option<LightingOverride>> {
-        let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.temporary_lighting
-            .as_ref()
-            .is_some_and(|(_, saved)| temporary_expired(*saved, power))
-        {
-            s.temporary_lighting = None;
-        }
-        if let Some((settings, _)) = &s.temporary_lighting {
+        let s = self.state.lock().map_err(|_| denied())?;
+        if let Some(settings) = super::live(&s.temporary_lighting, power) {
             return Ok(Some(LightingOverride {
                 settings: settings.clone(),
                 lifetime: 0,

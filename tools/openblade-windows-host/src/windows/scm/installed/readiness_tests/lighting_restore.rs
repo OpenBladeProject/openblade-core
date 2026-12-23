@@ -60,7 +60,7 @@ async fn step(rig: &Rig, n: u8) -> (i64, String) {
     let response = rig
         .request(json!({
             "operation": "stepKeyboardBrightness",
-            "version": 92,
+            "version": 94,
             "requestId": format!("dddddddd-bbbb-cccc-dddd-{n:012}"),
             "direction": 1,
             "lifetime": 0,
@@ -1084,6 +1084,126 @@ async fn managed_yield_rows_replay_with_the_documented_deviations() {
             }
         }
         rig.stop().await;
+    }
+}
+
+/// What the rig received and publishes, compared whole between two runs.
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[derive(Debug, PartialEq)]
+struct Shown {
+    step: &'static str,
+    sent: Vec<(u8, bool)>,
+    frames: Vec<MatrixFrame>,
+    lighting: [u8; 3],
+    pending: bool,
+    published: [Value; 3],
+}
+
+/// The origin tick's lighting maintenance and the animated stream on a listed
+/// laptop, step by step, with `advisory` recorded first. Every step that
+/// ought to write is checked to have written, so equal runs are not idle ones.
+#[cfg(feature = "service-dynamic-lighting-v1")]
+async fn maintained(always_override: bool, advisory: Option<i64>) -> Vec<Shown> {
+    use super::super::lighting_advisory::{ADVISORY, report, verified_with};
+    use openblade_domain::power_setting::{PBT_POWERSETTINGCHANGE, PowerSetting};
+    const SERVICE_CONTROL_POWEREVENT: u32 = 13;
+    let display = |rig: &Rig, level| {
+        rig.custody.lifecycle.notice(
+            SERVICE_CONTROL_POWEREVENT,
+            PBT_POWERSETTINGCHANGE,
+            Some(PowerSetting::ConsoleDisplay(level)),
+        );
+    };
+    let (rig, _console) = verified_with(files(always_override), "RZ09-0528").await;
+    let custody = rig.custody.clone();
+    rig.runtime
+        .read_console_display(move || custody.lifecycle.console_display());
+    if let Some(advisory) = advisory {
+        let recorded = rig.request(report(2, "RZ09-0528", advisory)).await;
+        assert_eq!(reply(&recorded).0, 0, "{recorded}");
+    }
+    let mut shown = Vec::new();
+    let mut before = written(&rig);
+    let mut show = async |step, writes: bool| {
+        let status = rig.get().await["status"].clone();
+        assert_eq!(status[ADVISORY], advisory.unwrap_or(0), "{step}");
+        let now = written(&rig);
+        assert_eq!(now != before, writes, "{step} {before:?} {now:?}");
+        before = now;
+        shown.push(Shown {
+            step,
+            sent: sent(&rig),
+            frames: frames(&rig),
+            lighting: rig.port.state.lock().unwrap().lighting,
+            pending: rig.runtime.restore_pending_for_tests(),
+            published: [
+                "lightingRendererOwnership",
+                "lightingSuppressions",
+                "externalChanges",
+            ]
+            .map(|member| status[member].clone()),
+        });
+    };
+
+    origin(&rig, keepalive(&rig)).await;
+    show("keepalive", true).await;
+
+    // The first display reading is the baseline.
+    display(&rig, 1);
+    origin(&rig, Instant::now()).await;
+    display(&rig, 0);
+    origin(&rig, Instant::now()).await;
+    show("suppressed", true).await;
+    rig.runtime
+        .arm_restore_for_tests(SID, USER.session, green());
+    period(&rig).await;
+    show("restore held by the suppression", false).await;
+    display(&rig, 1);
+    origin(&rig, Instant::now()).await;
+    show("relit", true).await;
+
+    if always_override {
+        rig.runtime.latch_lighting_drift_for_tests();
+        rig.port.state.lock().unwrap().lighting[0] = 0x10;
+        period(&rig).await;
+        show("external change corrected", true).await;
+    } else {
+        competitor(&rig, true, false);
+        origin(&rig, keepalive(&rig)).await;
+        assert!(rig.runtime.keepalive_due_for_tests().is_none(), "retired");
+        show("yielded", false).await;
+        competitor(&rig, false, false);
+        rig.runtime
+            .arm_restore_for_tests(SID, USER.session, green());
+        period(&rig).await;
+        show("restored", true).await;
+    }
+
+    assert_eq!(set(&rig, 3, SPECTRUM).await.0, 1);
+    for _ in 0..3 {
+        let (next, _, _) = due(&rig);
+        rig.runtime.stream_frame(next).await.unwrap();
+    }
+    show("animated", true).await;
+    rig.stop().await;
+    shown
+}
+
+/// The Windows Dynamic Lighting advisory is advice for the user: with none,
+/// Off or May control recorded, the same maintenance sends the same setters
+/// and frames, under the same suppressions and ownership.
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[tokio::test]
+async fn the_dynamic_lighting_advisory_changes_no_lighting_maintenance() {
+    for always_override in [false, true] {
+        let unknown = maintained(always_override, None).await;
+        for advisory in [1, 2] {
+            assert_eq!(
+                maintained(always_override, Some(advisory)).await,
+                unknown,
+                "{always_override} {advisory}"
+            );
+        }
     }
 }
 

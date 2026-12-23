@@ -47,11 +47,10 @@ impl Custom {
         maximum_fans: false,
     };
 
-    /// Managed `IsWellFormed(cpu, gpu)`: a defined CPU level (Low to Boost)
-    /// and a GPU level of Low, Medium or High.
+    /// Managed `IsWellFormed(cpu, gpu)`: two defined levels, Low to Boost.
     #[must_use]
     pub const fn well_formed(self) -> bool {
-        self.cpu <= 3 && self.gpu <= 2
+        self.cpu <= 3 && self.gpu <= 3
     }
 }
 

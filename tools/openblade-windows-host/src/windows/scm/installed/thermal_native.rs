@@ -4,11 +4,15 @@
 use super::mailbox_read::CleanupScope;
 use super::{mailbox_read::ReadCustody, thermal_storage::Files};
 use crate::discovery::performance::ReadAdmission;
+#[cfg(feature = "service-fan-mutation-v2")]
+use crate::loaded_origin::TrustedOrigin;
 use crate::{
     loaded_origin::Origin,
     windows_protected_path::{self as paths, Policy},
 };
 use openblade_domain::low_power_gate::WriteScope;
+#[cfg(feature = "service-fan-mutation-v2")]
+use openblade_platform_windows::controller_presence::admission::{Presence, ReadOnlyAdmission};
 use std::{
     ffi::OsStr,
     fs::File,
@@ -217,23 +221,53 @@ pub(super) fn windows_on_battery() -> Option<bool> {
         _ => None,
     }
 }
+/// What the cleanup admission reads from Windows, fresh on every call.
+#[cfg(feature = "service-fan-mutation-v2")]
+pub(super) trait CleanupSuppliers: Send + Sync {
+    /// The Windows power kind, as `windows_on_battery` maps it.
+    fn on_battery(&self) -> Option<bool>;
+    /// One controller inventory, or `None` when none could be taken.
+    fn controllers(&self) -> Option<Presence>;
+    /// Fails only on a fatal fault of the suppliers themselves.
+    fn verify_health(&self) -> io::Result<()>;
+}
+#[cfg(feature = "service-fan-mutation-v2")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own suppliers; only the native factory builds these.
+struct WindowsSuppliers {
+    controllers: Mutex<ReadOnlyAdmission>,
+}
+#[cfg(feature = "service-fan-mutation-v2")]
+#[cfg_attr(test, allow(dead_code))] // Test composition injects its own suppliers; only the native factory builds these.
+impl WindowsSuppliers {
+    fn native() -> Self {
+        Self {
+            controllers: Mutex::new(ReadOnlyAdmission::native()),
+        }
+    }
+}
+#[cfg(feature = "service-fan-mutation-v2")]
+impl CleanupSuppliers for WindowsSuppliers {
+    fn on_battery(&self) -> Option<bool> {
+        windows_on_battery()
+    }
+    fn controllers(&self) -> Option<Presence> {
+        Some(self.controllers.lock().ok()?.fresh_presence())
+    }
+    fn verify_health(&self) -> io::Result<()> {
+        self.controllers.lock().map(drop).map_err(|_| {
+            super::thermal_mutation::fatal_admission("controller admission lock poisoned")
+        })
+    }
+}
 /// The power and controller checks the cleanup admission ends with
 /// (`admit_cleanup`), as every capture's do (`Identity::admits`): a known
 /// AC line status, then fresh competing-controller absence. Detection that
 /// failed or ran too long confirms no absence and is refused the same way,
 /// as managed treats a detection warning as a controller.
 #[cfg(feature = "service-fan-mutation-v2")]
-#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
-fn power_and_controllers(
-    controllers: &Mutex<
-        openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission,
-    >,
-) -> Result<(), Denial> {
-    power_known()?;
-    let presence = controllers
-        .lock()
-        .map_err(|_| Denial::Admission)?
-        .fresh_presence();
+fn power_and_controllers(suppliers: &dyn CleanupSuppliers) -> Result<(), Denial> {
+    suppliers.on_battery().ok_or(Denial::Admission)?;
+    let presence = suppliers.controllers().ok_or(Denial::Admission)?;
     Gates::STRICT.controllers(presence).map(drop)
 }
 /// What a capture admits beyond the checks every capture runs
@@ -554,57 +588,69 @@ impl SettleGuard {
 /// The Service's owned-cleanup admission (`thermal_mutation::Cleanup`): the
 /// keyboard Normal release, the owned fan Automatic handback and the owned
 /// HyperBoost exit at Stop, at shutdown and at a confirmed low-power
-/// boundary (the fans at Stop and shutdown only). It names no console user,
-/// SID or logon, because the cleanup is the Service's own and must run with
+/// boundary (the fans at Stop and shutdown only), and the HyperBoost exit
+/// alone at a console display-off or once its cooling pad left. It names no
+/// console user, SID or logon, because the cleanup is the Service's own and must run with
 /// nobody signed in or the session locked (managed
 /// `ReleaseDriverModeCoreAsync` and `FreshLightingCleanupAdmission`). Every
 /// other check of the console admission stays and runs fresh on each
 /// `authorize`: origin and package trust for the scope (owned-stop trust for
-/// Stop and shutdown, ordinary trust for low power), the lifecycle epoch the
+/// Stop and shutdown, ordinary trust for the others), the lifecycle fence the
 /// scope pinned, a known AC line status, fresh competing-controller absence,
 /// and the exact original mailbox custody and generation through
-/// `ReadCustody::authorize_cleanup`, which names the admitted device.
+/// `ReadCustody::authorize_cleanup`, which names the admitted device. Tests
+/// capture this same guard over their own origin evidence and suppliers.
 #[cfg(feature = "service-fan-mutation-v2")]
-#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Cleanup; only the native factory builds the guard.
 pub(super) struct CleanupGuard {
-    origin: Arc<Origin>,
+    origin: Arc<dyn TrustedOrigin>,
     custody: Arc<dyn ReadCustody>,
     scope: CleanupScope,
     lifecycle: u64,
-    controllers:
-        Mutex<openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission>,
+    suppliers: Box<dyn CleanupSuppliers>,
 }
 #[cfg(feature = "service-fan-mutation-v2")]
-#[cfg_attr(test, allow(dead_code))] // Test composition injects its own Cleanup; only the native factory builds the guard.
 impl CleanupGuard {
-    /// Pins the lifecycle fence `scope` is admitted at (`Lifecycle::fence_for`):
-    /// the ordinary epoch for Stop and shutdown, and the exact suspend
-    /// generation for low power. The gate admits neither while the other
-    /// holds, so a Stop capture refuses while suspending and a low-power
-    /// capture refuses once resumed.
+    /// Pins the lifecycle fence `scope` is admitted at (`CleanupScope::fence`):
+    /// the ordinary epoch for Stop and shutdown, the exact suspend
+    /// generation for low power, and the exact clear one for a display-off or a
+    /// pad that left.
+    /// The gate admits a low-power capture only while suspending and the
+    /// others only while clear. Like each `authorize`, the capture checks the
+    /// origin in the scope's own trust form (`CleanupScope::trust`): Stop has
+    /// revoked live trust before its cleanup is captured.
+    #[cfg_attr(test, allow(dead_code))] // Test composition injects its own suppliers; only the native factory calls this.
     pub(super) fn capture(
         origin: Arc<Origin>,
         custody: Arc<dyn ReadCustody>,
         scope: CleanupScope,
     ) -> io::Result<Arc<Self>> {
-        origin.lifecycle.verify_health().map_err(|_| {
+        Self::capture_over(origin, custody, scope, Box::new(WindowsSuppliers::native()))
+    }
+    /// `capture` over the origin's evidence and the Windows suppliers. An
+    /// exit goes in flight under the guard it already holds
+    /// (`authorize_in_flight`), so nothing is captured in that scope.
+    pub(super) fn capture_over(
+        origin: Arc<dyn TrustedOrigin>,
+        custody: Arc<dyn ReadCustody>,
+        scope: CleanupScope,
+        suppliers: Box<dyn CleanupSuppliers>,
+    ) -> io::Result<Arc<Self>> {
+        if scope.is_in_flight() {
+            return Err(deny());
+        }
+        origin.lifecycle().verify_health().map_err(|_| {
             super::thermal_mutation::fatal_admission("lifecycle state lock poisoned")
         })?;
-        origin.mutation_artifact()?;
-        let lifecycle = origin
-            .lifecycle
-            .fence_for(scope.write_scope())
-            .ok_or_else(deny)?;
+        origin.mutation_artifact_as(scope.trust())?;
+        let lifecycle = scope.fence(origin.lifecycle()).ok_or_else(deny)?;
         let guard = Arc::new(Self {
             origin,
             custody,
             scope,
             lifecycle,
-            controllers: Mutex::new(
-                openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
-            ),
+            suppliers,
         });
-        let proof = guard.admit();
+        let proof = guard.admit(scope);
         guard.verify_health()?;
         proof.map_err(Denial::error)?;
         Ok(guard)
@@ -613,41 +659,37 @@ impl CleanupGuard {
         self.scope
     }
     pub(super) fn on_battery(&self) -> Option<bool> {
-        windows_on_battery()
+        self.suppliers.on_battery()
     }
     pub(super) fn verify_health(&self) -> io::Result<()> {
         self.custody.verify_integrity()?;
-        self.origin.lifecycle.verify_health().map_err(|_| {
+        self.origin.lifecycle().verify_health().map_err(|_| {
             super::thermal_mutation::fatal_admission("lifecycle state lock poisoned")
         })?;
-        self.controllers.lock().map(|_| ()).map_err(|_| {
-            super::thermal_mutation::fatal_admission("controller admission lock poisoned")
-        })
+        self.suppliers.verify_health()
     }
     pub(super) fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit().ok()
+        self.admit(self.scope).ok()
     }
-    /// `authorize` with the reason for a refusal.
-    fn admit(&self) -> Result<ReadAdmission, Denial> {
-        let stop = self.scope == CleanupScope::OwnedStop;
+    /// `authorize` for an exit in flight (`CleanupScope::in_flight`): every
+    /// check runs, against the same pinned fence.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.admit(self.scope.in_flight()).ok()
+    }
+    /// The admission of `scope`, this guard's own or its in-flight form, with
+    /// the reason for a refusal.
+    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
+        let trust = scope.trust();
         admit_cleanup(
-            || {
-                if stop {
-                    self.origin.verify_owned_stop().is_ok()
-                } else {
-                    self.origin.verify().is_ok()
-                }
-            },
-            || {
-                if stop {
-                    self.origin.owned_stop_committed().ok()
-                } else {
-                    self.origin.committed().ok()
-                }
-            },
-            || self.origin.lifecycle.fence_for(self.scope.write_scope()) == Some(self.lifecycle),
-            || power_and_controllers(&self.controllers),
-            || self.custody.authorize_cleanup(self.scope),
+            || self.origin.verify_as(trust).is_ok(),
+            || self.origin.committed_as(trust).ok(),
+            || scope.fence(self.origin.lifecycle()) == Some(self.lifecycle),
+            || power_and_controllers(self.suppliers.as_ref()),
+            || self.custody.authorize_cleanup(scope),
         )
     }
 }
@@ -657,8 +699,7 @@ impl CleanupGuard {
 /// fresh competing-controller absence, origin trust and the fence again, and
 /// last the exact original custody's admission of the scope, which names the
 /// admitted device. Each refusal stops the checks after it. Only a competing
-/// controller is a typed refusal. The test model (`CleanupFresh`) runs the
-/// same function over its own suppliers.
+/// controller is a typed refusal.
 #[cfg(feature = "service-fan-mutation-v2")]
 pub(super) fn admit_cleanup(
     verify: impl Fn() -> bool,

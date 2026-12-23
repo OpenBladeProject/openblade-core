@@ -45,7 +45,7 @@ async fn set_static_for(rig: &Rig, n: u8, lifetime: u8) -> (i64, String) {
     // `Value` would sort away.
     const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{STATIC},"lifetime":{lifetime}}}}}"#
+        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{STATIC},"lifetime":{lifetime}}}}}"#
     );
     let response = rig
         .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
@@ -195,7 +195,7 @@ async fn a_candidate_stored_in_low_power_is_kept_at_the_boundary() {
     suspend(&rig);
     rig.custody.current_session.store(3, Ordering::Release);
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
+        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
     );
     let response = rig
         .request_payload("setLightingOverride", payload.into_bytes(), OTHER, SID)
@@ -346,9 +346,8 @@ mod standby_off {
     /// `rig` with the Service cleanup admission over its custody.
     fn with_cleanup(rig: Rig) -> Rig {
         let custody = rig.custody.clone();
-        rig.runtime.read_cleanup(move |passed, scope| {
-            CleanupFresh::capture(custody.clone(), passed, scope)
-        });
+        rig.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
         rig
     }
 
@@ -357,9 +356,11 @@ mod standby_off {
     }
 
     /// The low-power preparation of the current generation and the
-    /// lighting Off's reply.
+    /// lighting Off's reply. Frozen: the Off's 600 ms share is spent by the
+    /// Service's own waits only, not by what a loaded host keeps the test
+    /// thread waiting. A case that means a share to expire cannot use it.
     async fn prepare(rig: &Rig) -> Option<Reply> {
-        rig.held(HeldClock::CatchUp, async {
+        frozen(&rig.port, async {
             rig.runtime
                 .prepare_for_low_power(&mailbox(rig))
                 .await
@@ -571,7 +572,7 @@ mod standby_off {
     }
 
     /// The Off of the current suspend generation within `millis`, on the
-    /// real clock.
+    /// caller's clock.
     async fn off_within(rig: &Rig, millis: u64) -> Reply {
         let generation = rig.custody.lifecycle.low_power().unwrap().generation;
         rig.runtime
@@ -639,9 +640,26 @@ mod standby_off {
         let from = lighting_count(&rig);
         let setter = setters_since(&rig, 0) + 1;
         let release = Arc::new(AtomicBool::new(false));
-        rig.port.state.lock().unwrap().lighting_held = Some((setter, release.clone()));
+        let holding = {
+            let mut state = rig.port.state.lock().unwrap();
+            state.lighting_held = Some((setter, release.clone()));
+            state.holding.clone()
+        };
         suspend(&rig);
-        let reply = off_within(&rig, 300).await;
+        // The share is spent only once the port holds the setter, so that a
+        // loaded host cannot end it first: the clock is frozen until then. A
+        // held job runs on the real clock with what the share leaves it, so
+        // the share is generous; advancing past it is what ends the Off.
+        let reply = frozen(&rig.port, async {
+            let mut off = std::pin::pin!(off_within(&rig, 5_000));
+            tokio::select! {
+                reply = &mut off => panic!("ended before its setter: {}", reply.message),
+                () = holding.notified() => {}
+            }
+            tokio::time::advance(std::time::Duration::from_secs(6)).await;
+            off.await
+        })
+        .await;
         release.store(true, Ordering::Release);
         rig.reader.drain_active().await.unwrap();
         rig.port.state.lock().unwrap().lighting_held = None;
@@ -716,7 +734,13 @@ mod standby_off {
             tokio::time::sleep(std::time::Duration::from_millis(700)).await;
             drop(held);
         };
-        let ((), reply) = tokio::join!(free, prepare(&rig));
+        // The share is meant to expire, so on the held clock, not `prepare`'s.
+        let mailbox = mailbox(&rig);
+        let prepared = rig.held(HeldClock::CatchUp, async {
+            rig.runtime.prepare_for_low_power(&mailbox).await.unwrap();
+        });
+        tokio::join!(free, prepared);
+        let reply = rig.runtime.low_power_lighting_for_tests();
         assert_eq!(reply, Some(standby::EXHAUSTED));
         assert!(lighting_sent(&rig, from).is_empty());
         assert!(!rig.runtime.lighting_latched_for_tests());

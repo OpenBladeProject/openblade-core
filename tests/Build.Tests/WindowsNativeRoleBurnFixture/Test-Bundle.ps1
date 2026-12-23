@@ -98,7 +98,7 @@ if ($burn.GetAttribute('EngineVersion') -cne '7.0.0.0' -or $burn.GetAttribute('W
 $inventory = 'OpenBlade.WindowsNativeRoleInventory.bin'
 $hashes = [ordered]@{}
 foreach ($name in $inventory,"$service.exe","$agent.exe") {
-    $relativePath = "payload\$name"
+    $relativePath = "payload\native\$name"
     $declarations = $burn.SelectNodes("b:Payload[@FilePath='$relativePath']", $ns)
     if ($declarations.Count -ne 1 -or $declarations[0].GetAttribute('Packaging') -cne 'embedded' -or
         $declarations[0].GetAttribute('Container') -cne $container) {
@@ -113,10 +113,10 @@ foreach ($name in $inventory,"$service.exe","$agent.exe") {
     $hashes[$name] = (Get-FileHash -LiteralPath $expanded -Algorithm SHA256).Hash.ToLowerInvariant()
 }
 if ([Convert]::ToHexString([IO.File]::ReadAllBytes("$staging/$inventory")) -cne
-    [Convert]::ToHexString([IO.File]::ReadAllBytes("$extracted/$container/payload/$inventory"))) {
+    [Convert]::ToHexString([IO.File]::ReadAllBytes("$extracted/$container/payload/native/$inventory"))) {
     throw 'Extracted inventory bytes differ from the authored record.'
 }
-& dotnet "$encode/InventoryWriter.dll" verify $SourceRevision $version "$extracted/$container/payload"
+& dotnet "$encode/InventoryWriter.dll" verify $SourceRevision $version "$extracted/$container/payload/native"
 
 [ordered]@{
     sourceRevision = $SourceRevision

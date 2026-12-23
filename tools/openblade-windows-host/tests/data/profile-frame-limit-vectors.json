@@ -1,0 +1,137 @@
+{
+  "limit": 47,
+  "margin": 6,
+  "application": {
+    "id": "00000001-0000-0000-0000-000000000000",
+    "name": "Game 000",
+    "executablePath": "C:\\Games\\game-000.exe",
+    "activationMode": 0,
+    "overrides": {
+      "pluggedIn": {
+        "performance": null,
+        "customPerformance": null,
+        "gpuClockTuning": null,
+        "fans": null,
+        "fanControl": null,
+        "lighting": {
+          "effect": 0,
+          "color": {
+            "red": 0,
+            "green": 0,
+            "blue": 0
+          },
+          "brightness": 0,
+          "parameters": {
+            "kind": "off"
+          },
+          "logoMode": null
+        },
+        "display": null,
+        "gamingModeEnabled": null,
+        "gamingModeKeyPolicy": null,
+        "isConfigured": true
+      },
+      "battery": {
+        "performance": null,
+        "customPerformance": null,
+        "gpuClockTuning": null,
+        "fans": null,
+        "fanControl": null,
+        "lighting": {
+          "effect": 0,
+          "color": {
+            "red": 0,
+            "green": 0,
+            "blue": 0
+          },
+          "brightness": 0,
+          "parameters": {
+            "kind": "off"
+          },
+          "logoMode": null
+        },
+        "display": null,
+        "gamingModeEnabled": null,
+        "gamingModeKeyPolicy": null,
+        "isConfigured": true
+      },
+      "usbC": {
+        "performance": null,
+        "customPerformance": null,
+        "gpuClockTuning": null,
+        "fans": null,
+        "fanControl": null,
+        "lighting": {
+          "effect": 0,
+          "color": {
+            "red": 0,
+            "green": 0,
+            "blue": 0
+          },
+          "brightness": 0,
+          "parameters": {
+            "kind": "off"
+          },
+          "logoMode": null
+        },
+        "display": null,
+        "gamingModeEnabled": null,
+        "gamingModeKeyPolicy": null,
+        "isConfigured": true
+      },
+      "isConfigured": true
+    },
+    "enabled": true
+  },
+  "rows": [
+    {
+      "name": "growth that fits is stored",
+      "saved": 0,
+      "requested": 41,
+      "status": 0,
+      "message": null
+    },
+    {
+      "name": "growth past the limit is refused",
+      "saved": 0,
+      "requested": 53,
+      "status": 3,
+      "message": "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again."
+    },
+    {
+      "name": "growth of a set that fits past the limit is refused",
+      "saved": 41,
+      "requested": 53,
+      "status": 3,
+      "message": "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again."
+    },
+    {
+      "name": "a set over the limit is saved again unchanged",
+      "saved": 55,
+      "requested": 55,
+      "status": 0,
+      "message": null
+    },
+    {
+      "name": "a set over the limit is made smaller while still over",
+      "saved": 55,
+      "requested": 53,
+      "status": 0,
+      "message": null
+    },
+    {
+      "name": "a set over the limit is made to fit",
+      "saved": 55,
+      "requested": 41,
+      "status": 0,
+      "message": null
+    },
+    {
+      "name": "a set over the limit is not grown",
+      "saved": 55,
+      "requested": 56,
+      "status": 3,
+      "message": "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again."
+    }
+  ]
+}

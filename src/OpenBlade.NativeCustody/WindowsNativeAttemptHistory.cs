@@ -6,7 +6,8 @@ namespace OpenBlade.NativeCustody;
 internal static class WindowsNativeAttemptHistory
 {
     internal const int MaximumAttempts = 4096;
-    internal const int MaximumEntries = 1 + 2 * MaximumAttempts;
+    // The custody lock, both records of each launch, and the sealed files with their stage.
+    internal const int MaximumEntries = 1 + 2 * MaximumAttempts + NativeSealedLaunches.MaximumFiles + 1;
 
     internal static byte[] RequireDrained(WindowsNativeEpochFiles files, NativeEpochRecord record, string directory,
         NativeArtifact service, NativeOwnerCustody.OwnerLease owner, uint? expectedPid = null, long? expectedCreated = null, byte[]? preparationOrigin = null)
@@ -29,10 +30,12 @@ internal static class WindowsNativeAttemptHistory
         var launches = new Dictionary<string, byte[]>();
         var drains = new Dictionary<string, byte[]>();
         var exits = new Dictionary<string, byte[]>();
+        var sealedFiles = new SortedDictionary<int, string>();
         foreach (string path in entries)
         {
             string name = Path.GetFileName(path);
-            if (name == "custody.lock") { continue; }
+            if (name is "custody.lock" or NativeSealedLaunches.StageName) { continue; }
+            if (NativeSealedLaunches.Number(name) is { } number) { sealedFiles.Add(number, path); continue; }
             if (name.StartsWith("launch-", StringComparison.Ordinal) && name.EndsWith(".bin", StringComparison.Ordinal)) { launches.Add(name[7..], Read(path)); }
             else if (name.StartsWith("drain-", StringComparison.Ordinal) && name.EndsWith(".bin", StringComparison.Ordinal)) { drains.Add(name[6..], Read(path)); }
             else if (name.StartsWith("exited-", StringComparison.Ordinal) && name.EndsWith(".bin", StringComparison.Ordinal)) { exits.Add(name[7..], Read(path)); }
@@ -43,8 +46,37 @@ internal static class WindowsNativeAttemptHistory
         if (owner.PendingExit is { } pending && pending.Epoch == record.Epoch
             && !exits.TryAdd(Path.GetFileName(pending.Path)[7..], pending.Bytes))
         { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "A pending native exit record is already present."); }
-        if (launches.Count > MaximumAttempts || drains.Count > MaximumAttempts)
+        if (launches.Count > MaximumAttempts || drains.Count > MaximumAttempts || sealedFiles.Count > NativeSealedLaunches.MaximumFiles)
         { throw new NativeRecoveryException(NativeRecoveryReason.AttemptHistoryOverLimit, "Native launch/drain history exceeds the shared attempt budget."); }
+        string drainHeader = service.RequiresMailboxHandoff ? "OpenBlade.NativeTransportDrain.v1" : "OpenBlade.NativeStatusDrain.v2";
+        string originDigest = NativeCanonical.Digest(origin);
+        string image = NativeStartupOwner.EncodePath(Path.Combine(directory, "app", "OpenBlade.Service.exe"));
+        (byte[] Launch, byte[] Drain) Drained(uint pid, long created)
+        {
+            string process = pid.ToString(System.Globalization.CultureInfo.InvariantCulture), time = created.ToString(System.Globalization.CultureInfo.InvariantCulture);
+            byte[] launch = NativeCanonical.Lines("OpenBlade.NativeServiceLaunch.v1", record.Epoch, originDigest, record.Request,
+                record.Package, record.ServiceId, process, time, "0", "LocalSystem-primary-session0", image);
+            return (launch, NativeCanonical.Lines(drainHeader, record.Epoch, NativeCanonical.Digest(launch), process, time));
+        }
+        // Every launch by the end of its record names: the digest of its launch
+        // record and how it ended, or null for one still in record files. A
+        // record file that a sealed file covers is what an interrupted deletion
+        // left: it must equal the derived record and counts once.
+        var all = new SortedDictionary<string, (string Launch, string Drain)?>(StringComparer.Ordinal);
+        int sealedCount = 0;
+        foreach (var (number, path) in sealedFiles)
+        {
+            if (number != ++sealedCount) { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "A sealed native launch file is missing."); }
+            foreach (var (name, launch, drain) in NativeSealedLaunches.Read(Read(path), number, record.Epoch, Drained))
+            {
+                if (!all.TryAdd(name, (launch, drain))
+                    || launches.Remove(name, out byte[]? leftLaunch) && NativeCanonical.Digest(leftLaunch) != launch
+                    || drains.Remove(name, out byte[]? leftDrain) && NativeCanonical.Digest(leftDrain) != drain)
+                { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "A native launch record differs from its sealed file."); }
+            }
+        }
+        foreach (string name in launches.Keys)
+        { if (!all.TryAdd(name, null)) { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "A native launch is recorded twice."); } }
         string submission = Path.Combine(directory, "submission.bin");
         bool submitted;
         try { _ = File.GetAttributes(submission); submitted = true; }
@@ -70,24 +102,33 @@ internal static class WindowsNativeAttemptHistory
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "Preserved committed native history differs from the exact attempt."); }
             committedHistory = true;
         }
-        if (committedHistory && (!submitted || launches.Count == 0))
+        if (committedHistory && (!submitted || all.Count == 0))
         { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "Committed native readiness contradicts missing startup/launch history; evidence was preserved."); }
         if (drains.Keys.Any(name => !launches.ContainsKey(name)) || exits.Keys.Any(name => !launches.ContainsKey(name) || drains.ContainsKey(name))
-            || !submitted && launches.Count != 0)
+            || !submitted && all.Count != 0)
         { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "Native launch/submission/drain history is incomplete; no startup was replayed."); }
         var commitments = new List<string>();
         bool matchedOriginal = expectedPid is null;
         bool abandoned = false;
-        foreach (var (name, bytes) in launches.OrderBy(pair => pair.Key, StringComparer.Ordinal))
+        foreach (var (name, sealedLaunch) in all)
         {
+            if (sealedLaunch is { } proven)
+            {
+                matchedOriginal |= name == $"{expectedPid}-{expectedCreated}.bin";
+                commitments.Add(proven.Launch);
+                commitments.Add(proven.Drain);
+                commitments.Add("drained");
+                continue;
+            }
+            byte[] bytes = launches[name];
             string[] f = NativeCanonical.ParseLines(bytes, "OpenBlade.NativeServiceLaunch.v1", 11);
             var identity = NativeStartupOwner.Parse(NativeCanonical.Lines("OpenBlade.NativeStartupOwner.v2", f[0], f[2], f[5], f[6], f[7], f[9]));
-            if (f[0] != record.Epoch || f[1] != NativeCanonical.Digest(origin) || f[2] != record.Request || f[3] != record.Package
+            if (f[0] != record.Epoch || f[1] != originDigest || f[2] != record.Request || f[3] != record.Package
                 || f[4] != record.ServiceId || f[7] != "0" || f[8] != "LocalSystem-primary-session0"
                 || identity.Path != Path.Combine(directory, "app", "OpenBlade.Service.exe") || name != $"{identity.ProcessId}-{identity.Created}.bin")
             { throw new NativeRecoveryException(NativeRecoveryReason.UnknownAttemptHistory, "Native launch identity differs from the original package/process attempt."); }
             bool drained = drains.TryGetValue(name, out byte[]? drain);
-            if (drained && !drain!.AsSpan().SequenceEqual(NativeCanonical.Lines(service.RequiresMailboxHandoff ? "OpenBlade.NativeTransportDrain.v1" : "OpenBlade.NativeStatusDrain.v2",
+            if (drained && !drain!.AsSpan().SequenceEqual(NativeCanonical.Lines(drainHeader,
                 record.Epoch, NativeCanonical.Digest(bytes), f[5], f[6])))
             { throw new NativeRecoveryException(NativeRecoveryReason.MissingAttemptDrain, "The exact native process drain is malformed or mismatched."); }
             // An exit marker is published only under this epoch's reacquired
@@ -107,10 +148,10 @@ internal static class WindowsNativeAttemptHistory
         // No launch is accepted only because this signed entry recipe MUST hold
         // custody and durably record its attempt before dispatcher/factory. A
         // pending submission cannot cross admission after retirement under lock.
-        string thermal = owner.Thermal.Generation(record, service, owner.References, launches);
+        string thermal = owner.Thermal.Generation(record, service, owner.References, all);
         string[] fields = [record.Epoch, NativeCanonical.Digest(record.Encode()),
-            NativeCanonical.Digest(origin), submitted ? "submission-retained" : "never-submitted",
-            launches.Count == 0 ? "no-admitted-metadata-attempt" : abandoned ? "metadata-attempts-classified" : "all-metadata-attempts-drained",
+            originDigest, submitted ? "submission-retained" : "never-submitted",
+            all.Count == 0 ? "no-admitted-metadata-attempt" : abandoned ? "metadata-attempts-classified" : "all-metadata-attempts-drained",
             NativeCanonical.Digest(System.Text.Encoding.ASCII.GetBytes("OpenBlade.NativeAttemptSet.v2\n" + string.Join('\n', commitments) + "\n")), owner.Commitment];
         // v4 exists only when this generation hands unsettled obligations to
         // managed. Settled history keeps its exact v3 bytes.

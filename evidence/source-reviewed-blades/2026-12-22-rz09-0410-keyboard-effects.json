@@ -1,0 +1,138 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-22",
+  "model": "RZ09-0410",
+  "usbIdentity": "1532:027A",
+  "synapseProduct": 634,
+  "interface": 2,
+  "physicalValidationPerformed": false,
+  "sources": [
+    {
+      "role": "Exact product effect catalog",
+      "url": "https://apps.razer.com/synapse/products/634/mw/main.2bedd828341858a41b68.js",
+      "bytes": 160345,
+      "sha256": "7B67A14C811A37183815677F62F91BCCC8799696BAD217567D6A5F297788CFF2"
+    },
+    {
+      "role": "Effect values, 03/0A command and argument layouts",
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "bytes": 279024,
+      "sha256": "63B7C54954312AEAFA84E6DBAA891A8D0A3763868D7723076A5B91D1F44112C2"
+    },
+    {
+      "role": "Matrix class: effect mapping and setter",
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25LedMatrix.8ce408f832ae47af6458.js",
+      "bytes": 6457,
+      "sha256": "05A9D6D6721BEB4728BAE4DA318563CDC33244FD1F247D1834102A23BC6BA2E7"
+    },
+    {
+      "role": "Lighting-engine interface selection and matrix bounds",
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_634_0.json",
+      "bytes": 737773,
+      "sha256": "FE03C144B83261B6098FCDFD6F66119E920AEFC4862F341428AC5D9154668070"
+    }
+  ],
+  "effectSetter": "03/0A",
+  "writableEffects": [
+    "Off",
+    "Static",
+    "Breathing",
+    "Spectrum"
+  ],
+  "payloads": {
+    "Off": "00",
+    "Static": "06 R G B",
+    "BreathingRandom": "03 03",
+    "BreathingSingle": "03 01 R G B",
+    "BreathingDual": "03 02 R1 G1 B1 R2 G2 B2",
+    "Spectrum": "04"
+  },
+  "confirmation": "A matched response acknowledges the submitted command. The matrix class has no effect getter, so the active keyboard effect stays OpenBlade intent, as in Synapse.",
+  "brightness": "03/83 baseline, one guarded 03/03 write only when the target differs, and 03/83 readback.",
+  "upstream": "No upstream effect branch was reviewed for this USB product, so upstream corroboration is not claimed.",
+  "notAdmitted": [
+    {
+      "feature": "Wave",
+      "reason": "Absent from this product's effect list. The keyboard is one row of 16 columns in the exact lighting-engine manifest."
+    },
+    {
+      "feature": "Audio Meter and Tidal",
+      "reason": "Drawn by the host. There is no effect getter, so there is no baseline to restore after host frames end."
+    }
+  ],
+  "firmware": "No keyboard firmware image for 1532:027A was available.",
+  "excerpts": [
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/main.2bedd828341858a41b68.js",
+      "claim": "The whole effect list: Audio Meter, Breathing, Spectrum, Static and Tidal, with no Wave",
+      "utf16Start": 141059,
+      "utf16EndExclusive": 141251,
+      "utf8Start": 141059,
+      "utf8EndExclusive": 141251,
+      "text": "f=[{name:n.ncy,id:i.AoV.Audio_Meter_Effect},{name:n.xkP,id:i.AoV.Breathing_Effect},{name:n.k9y,id:i.AoV.Spectrum_Effect},{name:n.DU0,id:i.AoV.Static_Effect},{name:n.jag,id:i.AoV.Tidal_Effect}]"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "claim": "Effect values: Off 0, Breathing 3, Spectrum 4, Static 6",
+      "utf16Start": 39293,
+      "utf16EndExclusive": 39371,
+      "utf8Start": 39293,
+      "utf8EndExclusive": 39371,
+      "text": "{Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "claim": "Set LED matrix effect, 03/0A",
+      "utf16Start": 37059,
+      "utf16EndExclusive": 37084,
+      "utf8Start": 37059,
+      "utf8EndExclusive": 37084,
+      "text": "new Uint8Array([80,3,10])"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "claim": "Off sends one byte",
+      "utf16Start": 26090,
+      "utf16EndExclusive": 26114,
+      "utf8Start": 26090,
+      "utf8EndExclusive": 26114,
+      "text": "case r.UE.Off:s=1;break;"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "claim": "Breathing: 1 single color, 2 dual color, 3 random",
+      "utf16Start": 26250,
+      "utf16EndExclusive": 26458,
+      "utf8Start": 26250,
+      "utf8EndExclusive": 26458,
+      "text": "case r.UE.Breathing:switch(m[1]=e,e){case 1:s=5,u.length>=3&&(m[2]=u[0],m[3]=u[1],m[4]=u[2]);break;case 2:s=8,u.length>=6&&(m[2]=u[0],m[3]=u[1],m[4]=u[2],m[5]=u[3],m[6]=u[4],m[7]=u[5]);break;case 3:s=2}break;"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js",
+      "claim": "Spectrum sends one byte; Static sends R, G and B",
+      "utf16Start": 26458,
+      "utf16EndExclusive": 26566,
+      "utf8Start": 26458,
+      "utf8EndExclusive": 26566,
+      "text": "case r.UE.SpectrumCycling:s=1;break;case r.UE.Static:s=4,u.length>=3&&(m[1]=u[0],m[2]=u[1],m[3]=u[2]);break;"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25LedMatrix.8ce408f832ae47af6458.js",
+      "claim": "The device class maps the three effects to the same values",
+      "utf16Start": 4123,
+      "utf16EndExclusive": 4251,
+      "utf8Start": 4123,
+      "utf8EndExclusive": 4251,
+      "text": "case c.Kw.Static:e=o.UE.Static;break;case c.Kw.Breathing:e=o.UE.Breathing;break;case c.Kw.Spectrum:e=o.UE.SpectrumCycling;break;"
+    },
+    {
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_634_0.json",
+      "claim": "Lighting interface 2",
+      "utf16Start": 701,
+      "utf16EndExclusive": 927,
+      "utf8Start": 711,
+      "utf8EndExclusive": 937,
+      "text": "\"rzDeviceConfig\": {\n    \"claimInterface\": 2,\n    \"maxRetryIn\": 30,\n    \"maxRetryOut\": 20,\n    \"rzDeviceName\": \"rzDevice25LedMatrix\",\n    \"sleepTimeBetweenIn\": 5,\n    \"sleepTimeBetweenOut\": 5,\n    \"sleepTimeBetweenOutIn\": 5\n  }"
+    }
+  ]
+}

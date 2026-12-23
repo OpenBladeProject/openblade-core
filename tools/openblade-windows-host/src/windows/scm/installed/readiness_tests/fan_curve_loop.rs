@@ -48,7 +48,7 @@ fn curve() -> Value {
 }
 fn fan_override(n: u32, mode: Option<u8>, settings: Value) -> Value {
     let value = mode.map(|mode| json!({"value":mode,"lifetime":1}));
-    json!({"operation":"setFanOverride","version":92,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
+    json!({"operation":"setFanOverride","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
 }
 fn fixed(rpm: u16) -> Value {
     let mut settings = curve();
@@ -340,6 +340,43 @@ async fn a_waiting_curve_carries_no_preset_into_a_return_on_battery() {
     assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(device(&rig), ([6; 2], [0; 2]));
     rig.stop().await;
+}
+
+/// Windows can turn to AC and back while a battery request resolves: managed's
+/// source check then sees external power and admits a curve, and the battery
+/// reading still decides. The curve is saved, waits as any saved curve does,
+/// and the battery profile's Automatic fans apply. A curve kept until the
+/// power source changes waits the same way.
+#[tokio::test]
+async fn a_curve_admitted_in_a_windows_ac_blip_waits_on_battery() {
+    for lifetime in [1, 0] {
+        let (rig, _script) = entered().await;
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!(device(&rig), ([3; 2], [0; 2]));
+        let written = writes(&rig);
+        let mut request = fan_override(104, Some(2), curve());
+        request["value"]["lifetime"] = json!(lifetime);
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            let read = state.power_reads + 1;
+            // The admission, the contradiction check and the generation
+            // sample battery; the override's own source check does not.
+            state.windows_samples.insert((read, 4), Some(false));
+        }
+        let reply = rig.request(request).await;
+        assert_eq!(reply["result"]["status"], 1, "{lifetime}: {reply}");
+        assert!(rig.port.state.lock().unwrap().windows_samples.is_empty());
+        assert_eq!(saved_fan(&rig.storage, 1).unwrap().unwrap()["mode"], 0);
+        assert_eq!(
+            rig.storage.waiting_curve(1).unwrap(),
+            Some(curve()),
+            "{lifetime}"
+        );
+        assert_eq!(writes(&rig), written, "{lifetime}");
+        assert_eq!(device(&rig), ([3; 2], [0; 2]));
+        rig.stop().await;
+    }
 }
 
 /// A curve kept until the power source changes is over at the unplug: the

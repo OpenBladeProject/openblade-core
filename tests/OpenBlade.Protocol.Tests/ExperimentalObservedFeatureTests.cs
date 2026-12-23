@@ -6,8 +6,11 @@ namespace OpenBlade.Protocol.Tests;
 public sealed class ExperimentalObservedFeatureTests
 {
     private static readonly int[] AmdPowerLimitModels = [0x02B6, 0x02C5];
-    private static readonly int[] IntelPowerLimitModels = [0x029F, 0x02A0, 0x02B7, 0x02B8, 0x02C7];
-    private static readonly int[] FirmwareGamingGpuModels = [0x0246, 0x0268, 0x026F, 0x0255];
+    private static readonly int[] IntelPowerLimitModels = [0x029F, 0x02A0, 0x02B7, 0x02B8, 0x02C7, 0x02E1];
+    private static readonly int[] FirmwareGamingGpuModels =
+    [
+        0x0246, 0x0268, 0x026F, 0x0255, 0x0233, 0x0239, 0x023A, 0x023B, 0x0240, 0x024A, 0x0252, 0x0259, 0x027A,
+    ];
 
     [Fact]
     public void AmdCpuPowerLimit_IsObservedOnlyAt45To95WattsOnTheReviewedModels()
@@ -91,17 +94,27 @@ public sealed class ExperimentalObservedFeatureTests
     [InlineData(0x0268, "SynapseSourceObservedOnlyNativeVendorWriteWattageModuleUnpinned")]
     [InlineData(0x026F, "SynapseSourceObservedOnlyNativeVendorWrite")]
     [InlineData(0x0255, "SynapseSourceObservedOnlyNativeVendorWriteWattageModuleUnpinned")]
+    [InlineData(0x0233, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x0239, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x023A, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x023B, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x0240, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x024A, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x0252, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x0259, "SynapseSourceObservedOnlyNativeVendorWrite")]
+    [InlineData(0x027A, "SynapseSourceObservedOnlyNativeVendorWrite")]
     public void FirmwareGamingGpuOverclock_MarksTheUnpinnedWattageModules(int productId, string basis)
     {
         ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == productId);
         ExperimentalFeatureEvidence evidence = Assert.Single(
             ExperimentalBladeModels.FeatureEvidenceFor(model), item => item.Feature == "FirmwareGamingGpuOverclock");
         Assert.Equal(basis, evidence.Basis);
-        Assert.Equal(productId is 0x0246 or 0x026F, evidence.Sources.Any(source => source.Contains("Wattage", StringComparison.Ordinal)));
+        // 0239, 023A, 0252, 0259 and 027A carry the write in rzDevice25LedMatrixBlade instead.
+        Assert.Equal(productId is 0x0246 or 0x026F or 0x0233 or 0x023B or 0x0240 or 0x024A, evidence.Sources.Any(source => source.Contains("Wattage", StringComparison.Ordinal)));
     }
 
     [Fact]
-    public void FirmwareGamingGpuOverclock_IsObservedOnlyOnTheWattageModels()
+    public void FirmwareGamingGpuOverclock_IsObservedOnlyOnItsReviewedModels()
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
@@ -112,13 +125,13 @@ public sealed class ExperimentalObservedFeatureTests
     }
 
     [Fact]
-    public void LocalDimming_IsObservedOnlyOnTheHdrCoupledRz090530AndNotOfferedElsewhereBeforeAPanelRead()
+    public void LocalDimming_IsObservedOnlyOnTheHdrCoupledModelsAndNotOfferedElsewhereBeforeAPanelRead()
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
             LocalDimmingCapabilities? dimming = ExperimentalBladePort.CreateCapabilities(model, true).LocalDimming;
             Assert.Equal(
-                model.ProductId == 0x02C5
+                model.ProductId is 0x02C5 or 0x02E1
                     ? new LocalDimmingCapabilities(DeviceFeatureAccess.ObservedOnly, SupportsClear: false)
                     : null,
                 dimming);
@@ -141,6 +154,17 @@ public sealed class ExperimentalObservedFeatureTests
     [InlineData(0x02B7, "LocalDimmingClearOnMiniLedPanels")]
     [InlineData(0x02B8, "LocalDimmingClearOnMiniLedPanels")]
     [InlineData(0x02C5, "LocalDimmingFollowsWindowsHdr")]
+    [InlineData(0x02E1, "LocalDimmingFollowsWindowsHdr")]
+    [InlineData(0x02E1, "IntelCpuPowerLimits")]
+    [InlineData(0x0233, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x0239, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x023A, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x023B, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x0240, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x024A, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x0252, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x0259, "FirmwareGamingGpuOverclock")]
+    [InlineData(0x027A, "FirmwareGamingGpuOverclock")]
     public void FeatureEvidence_RecordsPinnedSynapseSourcesForEachObservedFeature(int productId, string feature)
     {
         ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == productId);

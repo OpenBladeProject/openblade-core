@@ -2,7 +2,6 @@ using System.ComponentModel;
 using System.Runtime.InteropServices;
 using OpenBlade.Contracts;
 using OpenBlade.Session;
-using OpenBlade.Tray;
 
 namespace OpenBlade.SessionAgent;
 
@@ -18,15 +17,6 @@ public interface IPerformanceShortcutNotificationSink : IDisposable
 public static class PerformanceShortcutNotificationText
 {
     private const string SelectedMarker = " selected ";
-
-    public static string FormatAppliedBody(string serviceMessage)
-    {
-        ArgumentException.ThrowIfNullOrWhiteSpace(serviceMessage);
-
-        return TryGetSelectedPreset(serviceMessage, out PerformancePreset preset)
-            ? $"Current mode: {PerformancePresetPresentation.Label(preset)}"
-            : serviceMessage;
-    }
 
     public static bool TryGetSelectedPreset(
         string serviceMessage,

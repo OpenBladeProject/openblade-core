@@ -209,7 +209,9 @@ are opens that meet no holder's oplock or do not wait for one:
 `File.Exists` and `Directory.Exists` existence probes, which request
 attributes only; directory enumerations, which follow a successful
 share-accounted pin of the same directory; and Publish's rename and cleanup
-delete by handle, which are bounded separately (see below). With the flag:
+delete by handle, which are bounded separately (see below), as the native
+Service's renames and deletes of its sealed files are (`held_file`). With the
+flag:
 
 - an open that conflicts with the holder's share mode fails at once as a
   sharing violation (32);
@@ -234,6 +236,58 @@ Service. A byte-range lock fails the read with 33, never the open. Each of
 these is covered on private fixtures with real oplocks, both acknowledged
 promptly and never acknowledged.
 
+### Store presence
+
+ProgramData lets any user create a folder, file or junction named
+`OpenBlade.NativeEpochs`. One check, `WindowsNativeEpochFiles.ObserveStore`,
+decides what that entry is for the managed Service's admission, enrollment
+maintenance, Setup and the Tray. It opens the entry itself, never a junction's
+target, for its descriptor only:
+
+| Result | Entry | Managed Service, enrollment and Setup's selection | Native install | Tray |
+| --- | --- | --- | --- | --- |
+| Absent | explicitly not found | no native history | creates the store | managed Agent |
+| Foreign | readable owner other than SYSTEM, Administrators or TrustedInstaller | no native history | refuses and names the entry | managed Agent, unless the Service runs from it |
+| DeletePending | was deleted, and a program still holds it open | the Service fails its start and Windows starts it again; the others refuse and name the entry | refuses and names the entry | managed Agent, unless the Service runs from it |
+| Unreadable | exists, but its owner cannot be read | every store check applies, so they refuse | every store check applies, so it refuses | managed Agent, unless the Service runs from it |
+| Present | everything else | every store check applies | every store check applies | every store check applies |
+
+Setup creates the store owned by Administrators in one call, and a standard user
+cannot assign a trusted owner, so a foreign entry holds no history. It is never
+adopted, repaired or removed. A trusted-owned store with a wrong DACL is Present
+and keeps its fence, because its hardware-write history is real.
+
+The Tray can accept an unreadable entry because Setup lets Users read the store
+it creates, and only administrators can point the Service into it. An entry that
+its owner hides from other users therefore does not stop the managed Agent. A
+Setup without native support uses the Tray's rule and refuses when the installed
+Service runs from the store. It also refuses an install when the store is
+DeletePending or its `current.bin` keeps the managed Service from starting (see
+[an ordinary Setup over a native version](windows-native-package-epochs.md#an-ordinary-setup-over-a-native-version)).
+
+The owner of an entry can deny everyone, SYSTEM included, the right to read its
+descriptor. For that case only, the managed Service's admission reads the owner
+again (`NativeStoreDeniedOwner`): as LocalSystem, after an access-denied result,
+on a duplicate of its token that has `SeBackupPrivilege` enabled. A trusted
+owner makes the entry Present and an untrusted one Foreign. One thread
+impersonates that token for the one open and is reverted in every path; the
+process token never changes. The open asks for `READ_CONTROL` and attributes,
+so it cannot read store content. If the privilege is not held or the read
+fails, the entry stays Unreadable. Setup and enrollment maintenance do not use
+it, so they refuse such an entry until an administrator removes it. No test runs as LocalSystem, so the
+read with the real privilege is unproven.
+
+An entry that was deleted while a program keeps it open is DeletePending until
+that handle closes; then it is Absent. Only the NT status tells it apart from an
+access refusal, because Win32 reports both as error 5. The managed Service
+treats it as contention: it waits about six seconds and then fails its start, so
+the recovery actions start it again. It is not admitted before the entry is
+gone, because the entry can be a store with history.
+
+A trusted-owned folder that its DACL lets a user rename into place is still
+Present and fences the managed Service. An administrator who takes ownership of the real store
+with a user account makes it Foreign, which drops its fence.
+
 ### Admission opens and who can hold them
 
 R = read data (`GENERIC_READ` or `FILE_GENERIC_READ`), L = list and
@@ -249,6 +303,7 @@ means neither, because the entry's folder is private too.
 | Entry | Opened by | Access, share | Users |
 | --- | --- | --- | --- |
 | `C:\`, `%ProgramData%` (and fixture ancestors) | all | A, all | yes; no effect |
+| `OpenBlade.NativeEpochs` presence check | MS, SE, Tray | A, all | yes; no effect |
 | `OpenBlade.NativeEpochs` root | MS, SE, NS, NA | L, read+write (Rust R) | yes |
 | `root.bin`, the `selection-*` frontier | MS, SE, NS, NA | R, read | yes |
 | `current.bin` | MS, SE, NS, NA | R, read+delete | yes |
@@ -259,7 +314,7 @@ means neither, because the entry's folder is private too.
 | `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
-| `<epoch>\attempts` and its launch/drain records | MS, SE, NS | L, read+write (directory) / R, read (records) | yes |
+| `<epoch>\attempts`, its launch/drain records and sealed launches | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames and deletes them, waiting one second at most for a holder and three seconds in all at a start | yes |
 | `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | oplock (private DACL, listable folder) |
 | `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
@@ -429,8 +484,10 @@ A user can still make Begin fail before its frontier write:
 Only the first of these, and a held `package.bin` publication, leave a
 preparation that stopped before `package.bin`.
 
-What a later Begin does with an abandoned preparation depends on where it
-stopped:
+Setup moves an abandoned preparation out of a store that never selected anything
+before it begins (see
+[an abandoned preparation](windows-native-package-epochs.md#an-abandoned-preparation)).
+What Begin itself does with one that is still there depends on where it stopped:
 
 - Before its frontier write, on a first install with a package that needs no
   mailbox handoff: if the folder holds only what Begin writes, in Begin's
@@ -454,11 +511,14 @@ stopped:
   preparation's origin intent can bind a managed transfer request, so passing
   it needs the managed recovery path, not Begin.
 - At or after its frontier write: unchanged, every later Begin requires
-  explicit recovery.
+  explicit recovery. Setup's next run does that when nothing was started.
 
 A kept folder still counts for the managed custody (`ManagedMailboxNativeCustody`),
 which fences on any unretired preparation, as it already did for a folder an
-upgrade left behind.
+upgrade left behind. A managed-to-native install that fails before native
+startup closes its own epoch before Setup restores the managed Service, so that
+Service is admitted. A crash instead of a failure keeps the fence. See
+[Failure before native startup](windows-native-package-epochs.md#failure-before-native-startup).
 
 A file kept in the staging directory has the staging directory's private
 DACL, or its record's if it was held after the DACL write. It is never read

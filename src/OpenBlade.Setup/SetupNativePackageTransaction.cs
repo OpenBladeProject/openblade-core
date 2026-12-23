@@ -1,3 +1,4 @@
+using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using OpenBlade.NativeCustody;
 
@@ -12,7 +13,9 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
     private readonly WindowsNativeEpochFiles files;
     private readonly IAuthenticatedNativePackage package;
     private readonly Guid request;
+    private readonly NativeEpochReservation reservation = new();
     private WindowsNativeEpochTransaction? epoch;
+    private bool closed;
     private SetupCandidateLaunch? launch;
     private ISetupRetainedCandidateLaunch? retained;
     private SetupCandidateServiceVerification? verified;
@@ -39,7 +42,14 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
 
     public string StagedPayloadDirectory => payload.StagedPayloadDirectory;
     public bool HadExistingInstall => payload.HadExistingInstall;
+    // True from the start of the payload activation until its rollback is
+    // confirmed, so also while its outcome is unknown.
     public bool IsActivated => possiblePayloadActivation || payload.IsActivated;
+    public bool IsRolledBack => payload.IsRolledBack && !FencesManagedService;
+    public SetupPayloadRecoveryDetails? RecoveryDetails => payload.RecoveryDetails;
+    // Whether this run left native history the managed Service refuses.
+    internal bool FencesManagedService => reservation.Epoch is not null && !closed;
+    internal bool ProvedNeverStarted => reservation.ProvedNeverStarted;
     internal bool RequiresExplicitNativeRecovery => possibleNativeActivation || priorRetirementPossible;
     internal void ObservePredecessorTransition(SetupServiceTransition transition)
     {
@@ -52,6 +62,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
     internal string SelectedServicePath() { (epoch ?? throw new InvalidOperationException()).RequireProvisional(); return ServicePath; }
     internal string SelectedAgentPath() { (epoch ?? throw new InvalidOperationException()).RequireProvisional(); return AgentPath; }
 
+    internal bool HasManagedHandoff => managedTransfer is not null;
     internal void BindManagedHandoff(WindowsManagedMailboxTransfer transfer)
     {
         if (managedTransfer is not null || preparationAttempted || disposed || !package.Service.RequiresMailboxHandoff)
@@ -67,7 +78,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
         // The actual held package producer, immutable images and provisional
         // selection precede StartService/health in SetupCommandRunner.
         epoch = WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: preparationBoundary,
-            managedTransfer: managedTransfer, storage: mailboxStorage);
+            managedTransfer: managedTransfer, storage: mailboxStorage, reservation: reservation);
         cancellationToken.ThrowIfCancellationRequested();
         // From entry into payload activation onward its outcome may be ambiguous.
         possiblePayloadActivation = true;
@@ -135,11 +146,26 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
 
     public async Task RollbackAsync(CancellationToken cancellationToken)
     {
-        if (!possibleNativeActivation) { epoch?.MarkUnresolved(); await payload.RollbackAsync(cancellationToken); return; }
+        epoch?.MarkUnresolved();
         // Startup may have submitted work. Package state cannot certify native
         // drain; preserve unresolved state and require explicit typed recovery.
-        epoch?.MarkUnresolved();
-        throw new IOException("Native activation requires explicit origin/retirement recovery; automatic fallback is denied.");
+        if (possibleNativeActivation)
+        { throw new IOException("Native activation requires explicit origin/retirement recovery; automatic fallback is denied."); }
+        ExceptionDispatchInfo? cleanup = null;
+        try { await payload.RollbackAsync(cancellationToken); }
+        catch (Exception failure) { cleanup = ExceptionDispatchInfo.Capture(failure); }
+        // Only the payload can say that the previous files are back. That also
+        // holds when it then failed to delete a leftover folder.
+        if (payload.IsRolledBack) { possiblePayloadActivation = false; }
+        if (IsActivated) { cleanup?.Throw(); return; }
+        // The managed files are in place and no native start was submitted, so
+        // the epoch can be closed. Its writer is released first: closing reads
+        // everything again from disk, and the managed Service that Setup
+        // restores next takes the same lock.
+        epoch?.Dispose(); epoch = null;
+        try { await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, managedTransfer, cancellationToken); closed = true; }
+        catch (Exception failure) when (cleanup is not null) { throw new AggregateException(cleanup.SourceException, failure); }
+        cleanup?.Throw();
     }
 
     public async ValueTask DisposeAsync()
@@ -149,9 +175,8 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
         List<Exception> failures = [];
         try
         {
-            // Managed cleanup is safe until activation could have submitted work.
-            if (!possibleNativeActivation || epoch?.Record.Phase == NativeEpochPhase.Committed)
-            { await payload.DisposeAsync(); }
+            // Files that were activated and not rolled back stay as they are.
+            await payload.DisposeAsync();
         }
         catch (Exception failure) { failures.Add(failure); }
         foreach (var resource in new IDisposable?[] { retained as IDisposable, epoch, package, managedTransfer, files })
@@ -174,4 +199,11 @@ internal sealed record SetupNativeReadinessAdapters(
         WindowsSetupCandidateService.ReadAsync,
         (service, path, digest) => { var original = WindowsSetupRetainedNativeLaunch.Capture(service, path, digest); return (original.Launch, original); },
         (candidate, token) => SetupServiceHealthProbe.CreateCandidate().VerifyAsync(token, timing: null, candidate));
+
+    // For a Service of an epoch that is already committed.
+    internal async Task VerifyRunningAsync(string image, string digest, CancellationToken token)
+    {
+        var (launch, retained) = CaptureOriginal(await ReadService(token), image, digest);
+        using (retained as IDisposable) { await Verify(new(launch, retained, ReadService), token); }
+    }
 }

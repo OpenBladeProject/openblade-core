@@ -8,7 +8,7 @@ use openblade_domain::profile_set::{
 };
 
 const STORED: &str = "Profiles stored without automatic hardware application.";
-const VECTORS: &str = include_str!("../../../../../tests/data/profile-set-vectors-v27.json");
+const VECTORS: &str = include_str!("../../../../../tests/data/profile-set-vectors-v29.json");
 const NAMES: [&str; 3] = [
     "profiles.json",
     "battery-preferences.json",
@@ -22,7 +22,7 @@ fn saved(files: &MemoryFiles) -> Value {
 
 fn update_request(n: u8, profiles: &Value) -> Value {
     json!({
-        "operation": "updateProfiles", "version": 92,
+        "operation": "updateProfiles", "version": 94,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "profiles": profiles,
     })
@@ -30,7 +30,7 @@ fn update_request(n: u8, profiles: &Value) -> Value {
 
 fn result(status: u8, message: &str, n: u8) -> Value {
     json!({
-        "frame": "response", "version": 92,
+        "frame": "response", "version": 94,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "success": true, "error": null, "status": null,
         "result": {"status": status, "message": message},
@@ -146,7 +146,7 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     assert_eq!(response, result(0, STORED, 1));
     let [profile, stored_preferences, marker] = documents(&files);
     assert_eq!(profile, expected_profile_document(&profiles, &prior_set));
-    assert!(profile.starts_with(b"{\r\n  \"schemaVersion\": 27,\r\n  \"profiles\": {\r\n"));
+    assert!(profile.starts_with(b"{\r\n  \"schemaVersion\": 29,\r\n  \"profiles\": {\r\n"));
     assert!(
         String::from_utf8(profile.clone())
             .unwrap()
@@ -157,7 +157,7 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     assert_eq!(
         marker,
         preferences::commit_marker(
-            27,
+            29,
             &crate::configuration::digest_hex(&profile),
             &crate::configuration::digest_hex(&stored_preferences),
         )
@@ -210,6 +210,49 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
         "240 Hz \u{e9}<&>"
     );
     rig.stop().await;
+}
+
+/// Every native build, also one that controls no cooling pad, reads, keeps,
+/// publishes and writes back the pad settings a profile holds.
+#[tokio::test]
+async fn installed_update_profiles_keeps_cooling_pad_settings_through_edits_and_a_reopen() {
+    let entry = json!({"fanMode":3,"fixedRpm":1500,"allowDemandApi":false,"temperatureSource":2,"autoProfile":1,"cpuCurve":[{"temperatureCelsius":40,"rpm":700},{"temperatureCelsius":90,"rpm":3200}],"gpuCurve":[{"temperatureCelsius":40,"rpm":500},{"temperatureCelsius":90,"rpm":3200}],"lightingMode":5,"brightnessPercent":55,"color":{"r":12,"g":200,"b":255},"secondaryColor":null,"waveDirection":2});
+    let held = |profiles: &Value| {
+        [
+            profiles["battery"]["coolingPad"].clone(),
+            profiles["applicationProfiles"][0]["overrides"]["usbC"]["coolingPad"].clone(),
+        ]
+    };
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    let mut profiles = saved(&files);
+    profiles["battery"]["coolingPad"] = entry.clone();
+    profiles["applicationProfiles"][0]["overrides"]["usbC"] = json!({"coolingPad": entry});
+    let expected = [entry.clone(), entry];
+    assert_eq!(
+        rig.request(update_request(1, &profiles)).await,
+        result(0, STORED, 1)
+    );
+    let published = rig.get().await["status"]["profiles"].clone();
+    assert_eq!(held(&published), expected);
+
+    // The Tray edits the published set and sends it back.
+    let mut edited = published;
+    edited["batteryPolicy"]["chargeLimitPercent"] = json!(75);
+    assert_eq!(
+        rig.request(update_request(2, &edited)).await,
+        result(0, STORED, 2)
+    );
+    assert_eq!(held(&saved(&files)), expected);
+    no_hardware(&rig);
+    rig.stop().await;
+
+    let reopened = Storage::open(Box::new(files), SID).unwrap();
+    let profiles = reopened.profiles().unwrap().unwrap();
+    assert_eq!(held(&profiles), expected);
+    assert_eq!(profiles["batteryPolicy"]["chargeLimitPercent"], 75);
 }
 
 #[tokio::test]
@@ -276,6 +319,160 @@ async fn installed_update_profiles_rejects_intent_with_the_managed_message_and_s
     assert_eq!(active["battery"]["stopFansInBatterySaver"], false);
     assert_eq!(active["usbC"]["lighting"], set["usbC"]["lighting"]);
     rig.stop().await;
+}
+
+#[tokio::test]
+async fn installed_update_profiles_refuses_a_set_no_status_could_carry() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    let prior = documents(&files);
+    let mut profiles = saved(&files);
+    // Managed's recorded application profile, repeated past the limit and
+    // still within one request frame.
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/data/profile-frame-limit-vectors.json"
+    ))
+    .unwrap();
+    profiles["applicationProfiles"] = (1..=53)
+        .map(|index| {
+            let mut application = vectors["application"].clone();
+            application["id"] = json!(format!("00000000-0000-0000-0000-{index:012}"));
+            application["name"] = json!(format!("Game {index:03}"));
+            application["executablePath"] = json!(format!("C:\\Games\\game-{index:03}.exe"));
+            application
+        })
+        .collect();
+    assert_eq!(
+        rig.request(update_request(1, &profiles)).await,
+        result(
+            3,
+            "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again.",
+            1
+        )
+    );
+    assert_eq!(documents(&files), prior);
+    // The next status still reaches the client.
+    rig.get().await;
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
+/// The fixture aggregate holding `count` of managed's recorded application
+/// profile, as a set stored without the frame check.
+fn with_applications(files: &MemoryFiles, count: usize) {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/data/profile-frame-limit-vectors.json"
+    ))
+    .unwrap();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["applicationProfiles"] = (1..=count)
+        .map(|index| {
+            let mut application = vectors["application"].clone();
+            application["id"] = json!(format!("00000000-0000-0000-0000-{index:012}"));
+            application["name"] = json!(format!("Game {index:03}"));
+            application["executablePath"] = json!(format!("C:\\Games\\game-{index:03}.exe"));
+            application
+        })
+        .collect();
+    files.put("profiles.json", document);
+    files.commit_configuration();
+}
+
+/// One request on a connection of the running accept loop; the reply is
+/// empty when the Service closes without answering.
+async fn connection(
+    ingress: &tokio::sync::mpsc::UnboundedSender<Box<dyn Stream>>,
+    sid: &str,
+    request: &Value,
+) -> Vec<u8> {
+    let (mut client, server) = duplex(65536);
+    ingress
+        .send(Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: sid.to_owned(),
+        }))
+        .unwrap();
+    crate::service_frame::write_payload(&mut client, &serde_json::to_vec(request).unwrap())
+        .await
+        .unwrap();
+    let mut reply = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut client, &mut reply)
+        .await
+        .unwrap();
+    reply
+}
+
+/// A saved set no status frame holds answers its owner no status read or
+/// subscription and stops nothing: a smaller save through the same
+/// loop repairs it.
+#[tokio::test]
+async fn an_oversized_saved_set_ends_only_its_connections_until_a_smaller_save() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    with_applications(&files, 70);
+    let rig = Rig::new(files.clone());
+    let events = Events::default();
+    let (mut ports, ingress) = ports(Fault::None, &events);
+    ports.source = rig.source.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (failed, mut failure) = tokio::sync::oneshot::channel();
+    let (_, running) = prepare(PID, stopped, failed, Ok(ports)).await.unwrap();
+
+    let client = async {
+        let get = json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"});
+        let subscribe = json!({"operation":"subscribeStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"});
+        // The status carries the stored set once a thermal request has
+        // retained it. That request's own reply has no status and arrives.
+        let observe = json!({"operation":"observeState","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        assert_ne!(connection(&ingress, SID, &observe).await, b"");
+        let set = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000005","value":value(1, 1)});
+        let applied = connection(&ingress, SID, &set).await;
+        let applied: Value = serde_json::from_slice(&applied[4..]).unwrap();
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        // One at a time: a read beside another may carry the view without the
+        // owner's profiles, which fits.
+        for _ in 0..3 {
+            assert_eq!(connection(&ingress, SID, &get).await, b"");
+        }
+        assert_eq!(connection(&ingress, SID, &subscribe).await, b"");
+        // Only the owner's view carries the set.
+        let other = connection(&ingress, "S-1-5-21-111-222-333-1002", &get).await;
+        assert_ne!(other, b"");
+        // Nor does it keep the repair waiting. A client that
+        // reconnects at once keeps reading.
+        let mut profiles = saved(&files);
+        profiles["applicationProfiles"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let update = update_request(1, &profiles);
+        let reconnecting = async {
+            for _ in 0..20 {
+                connection(&ingress, SID, &get).await;
+            }
+        };
+        let ((), updated) = tokio::join!(reconnecting, connection(&ingress, SID, &update));
+        let updated: Value = serde_json::from_slice(&updated[4..]).unwrap();
+        assert_eq!(updated["result"]["message"], STORED, "{updated}");
+        let status = connection(&ingress, SID, &get).await;
+        let status: Value = serde_json::from_slice(&status[4..]).unwrap();
+        assert_eq!(
+            status["status"]["profiles"]["applicationProfiles"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        stop.send(()).unwrap();
+    };
+    // A loop that ends early reports it and waits for the stop, so fail here
+    // rather than leave a request waiting.
+    tokio::select! {
+        (running, ()) = async { tokio::join!(running, client) } => running.unwrap(),
+        Ok(failed) = &mut failure => panic!("the accept loop ended: {failed:?}"),
+    }
 }
 
 #[tokio::test]
@@ -434,7 +631,7 @@ async fn installed_update_profiles_serialises_concurrent_requests() {
     assert_eq!(
         marker,
         preferences::commit_marker(
-            27,
+            29,
             &crate::configuration::digest_hex(&profile),
             &crate::configuration::digest_hex(&stored_preferences),
         )
@@ -583,7 +780,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
     let text = |value: Option<&Json>| value.and_then(Json::text).map(str::to_owned);
     let seed = profile_set::json::write(
         &Json::Object(vec![
-            ("schemaVersion".into(), Json::int(27)),
+            ("schemaVersion".into(), Json::int(29)),
             ("profiles".into(), base.clone()),
         ]),
         true,
@@ -600,7 +797,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let files = MemoryFiles::default();
         files.profiles(1);
         let marker = json!({
-            "schemaVersion": 27,
+            "schemaVersion": 29,
             "profileSha256": crate::configuration::digest_hex(&seed),
             "preferencesSha256": crate::configuration::digest_hex(&files.bytes.lock().unwrap()[NAMES[1]]),
         });
@@ -616,7 +813,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let payload = profile_set::json::write(
             &Json::Object(vec![
                 ("operation".into(), Json::string("updateProfiles")),
-                ("version".into(), Json::int(92)),
+                ("version".into(), Json::int(94)),
                 (
                     "requestId".into(),
                     Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),
@@ -712,6 +909,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // And its guardian client.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
     let expected = format!("{expected},service-fan-stop-guardian-client-v1");
+    // The periodic adapter classification that sends the client's query.
+    #[cfg(feature = "service-power-observation-v1")]
+    let expected = format!("{expected},service-power-observation-v1");
     // GPU clock tuning, before the shortcut (build.rs).
     #[cfg(feature = "service-gpu-clock-tuning-v1")]
     let expected = format!("{expected},service-gpu-clock-tuning-v1");
@@ -727,6 +927,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // The manual fan curve loop after it.
     #[cfg(feature = "service-fan-curve-v1")]
     let expected = format!("{expected},service-fan-curve-v1");
+    // The cooling pad after it.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    let expected = format!("{expected},service-cooling-pad-v1");
     // Display-brightness input after it.
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     let expected = format!("{expected},service-brightness-hid-usage-v1");
@@ -745,6 +948,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // The lighting ownership and restore after it.
     #[cfg(feature = "service-lighting-restore-v1")]
     let expected = format!("{expected},service-lighting-restore-v1");
+    // The Windows Dynamic Lighting advisory after it.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    let expected = format!("{expected},service-dynamic-lighting-v1");
     // The special-key binding capability after it.
     #[cfg(feature = "service-special-key-bindings-v1")]
     let expected = format!("{expected},service-special-key-bindings-v1");

@@ -594,6 +594,89 @@ pub(crate) fn device_path(device: Device) -> Result<Option<String>, Code> {
     Ok(Some(String::from_utf16_lossy(&name[..end])))
 }
 
+/// The longest device name [`device_named`] reads. A Raw Input name is an
+/// interface path well under it.
+#[cfg(feature = "default-fn-layer")]
+const NAMED_CHARACTERS: usize = 512;
+
+/// Whether the device with this Raw Input `handle` is still there and its
+/// name passes `test`, for a caller that may not allocate: one query into a
+/// buffer on the stack. A handle of no device, a failed query, an empty name
+/// and one longer than the buffer do not pass.
+#[cfg(feature = "default-fn-layer")]
+#[must_use]
+pub fn device_named(handle: u64, test: impl FnOnce(&str) -> bool) -> bool {
+    let Ok(device) = Device::try_from(handle) else {
+        return false;
+    };
+    if device == 0 {
+        return false;
+    }
+    let mut name = [0_u16; NAMED_CHARACTERS];
+    let mut characters = NAMED_CHARACTERS as u32;
+    // SAFETY: the buffer holds `characters` UTF-16 units; a longer name fails.
+    let copied = unsafe {
+        GetRawInputDeviceInfoW(
+            device as HANDLE,
+            RIDI_DEVICENAME,
+            name.as_mut_ptr().cast(),
+            &mut characters,
+        )
+    };
+    copied != u32::MAX && copied as usize <= NAMED_CHARACTERS && test_name(&name, test)
+}
+
+/// `test` on the name up to its terminator. A unit outside ASCII, which no
+/// hardware ID holds, reads as `?`.
+#[cfg(feature = "default-fn-layer")]
+fn test_name(name: &[u16; NAMED_CHARACTERS], test: impl FnOnce(&str) -> bool) -> bool {
+    let mut text = [0_u8; NAMED_CHARACTERS];
+    let mut length = 0;
+    for (slot, unit) in text
+        .iter_mut()
+        .zip(name.iter().take_while(|unit| **unit != 0))
+    {
+        *slot = u8::try_from(*unit)
+            .ok()
+            .filter(u8::is_ascii)
+            .unwrap_or(b'?');
+        length += 1;
+    }
+    length != 0 && std::str::from_utf8(&text[..length]).is_ok_and(test)
+}
+
+#[cfg(all(test, feature = "default-fn-layer"))]
+mod named_tests {
+    use super::{NAMED_CHARACTERS, device_named, test_name};
+
+    fn name(text: &str) -> [u16; NAMED_CHARACTERS] {
+        let mut name = [0; NAMED_CHARACTERS];
+        for (slot, unit) in name.iter_mut().zip(text.encode_utf16()) {
+            *slot = unit;
+        }
+        name
+    }
+
+    #[test]
+    fn a_name_is_read_up_to_its_terminator() {
+        let path = r"\\?\HID#VID_1532&PID_02A0&MI_01&Col05#8&1#{guid}";
+        assert!(test_name(&name(path), |read| read == path));
+        assert!(!test_name(&name(path), |read| read.contains("02E0")));
+        assert!(test_name(&name("a\u{0141}b"), |read| read == "a?b"));
+        // A name that fills the buffer has no terminator left to find.
+        let full = "x".repeat(NAMED_CHARACTERS);
+        assert!(test_name(&name(&full), |read| read.len() == NAMED_CHARACTERS));
+        assert!(!test_name(&name(""), |_| true));
+    }
+
+    #[test]
+    fn a_handle_of_no_device_is_never_named() {
+        assert!(!device_named(0, |_| true));
+        // No device ever has this handle.
+        assert!(!device_named(u64::MAX, |_| true));
+    }
+}
+
 /// `QueryPerformanceCounter`, managed's `Stopwatch.GetTimestamp`.
 pub(super) fn observed_now() -> i64 {
     let mut ticks = 0_i64;

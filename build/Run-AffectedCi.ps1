@@ -140,6 +140,10 @@ switch ($Lane) {
                     'test', $project, '--configuration', $Configuration,
                     '-p:NuGetAudit=false', '--no-build', '--no-restore',
                     '-m:1', '--verbosity', 'minimal')
+                # Some Setup and Service tests compile only with the native package fixtures.
+                if ($project -cmatch '^tests/OpenBlade\.(Setup|Service)\.Tests/') {
+                    & (Join-Path $repository 'build/Test-NativeSetupLifecycle.ps1') -Suite $Matches[1] -Configuration $Configuration
+                }
             }
         }
         if ($requiresNativeFixtures) {

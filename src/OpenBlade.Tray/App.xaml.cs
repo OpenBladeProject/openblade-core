@@ -746,7 +746,7 @@ public partial class App : Microsoft.UI.Xaml.Application
     {
         try
         {
-            if (!SessionAgentLauncher.TryStartSibling())
+            if (!SessionAgentLauncher.TryStart())
             {
                 Trace.TraceWarning(
                     "OpenBlade session agent is not present beside the tray executable.");
@@ -757,6 +757,22 @@ public partial class App : Microsoft.UI.Xaml.Application
             DiagnosticTrace.TraceException(
                 "OpenBlade.Tray.App",
                 "StartSessionAgent",
+                exception);
+        }
+    }
+
+    // Runs after the service has stopped, so a failure must not keep the tray open.
+    private static void StopSessionAgent()
+    {
+        try
+        {
+            _ = SessionAgentLauncher.TryStop();
+        }
+        catch (Exception exception)
+        {
+            DiagnosticTrace.TraceException(
+                "OpenBlade.Tray.App",
+                "StopSessionAgent",
                 exception);
         }
     }
@@ -922,7 +938,7 @@ public partial class App : Microsoft.UI.Xaml.Application
                     ElevatedServiceControlAction.Shutdown,
                     token),
                 WindowsServiceStateConfirmation.WaitForStoppedAsync,
-                () => _ = SessionAgentLauncher.TryStopSibling(),
+                StopSessionAgent,
                 ExitTrayAsync);
             TrayCompleteShutdownResult result = await coordinator.ShutdownAsync(
                 CancellationToken.None);

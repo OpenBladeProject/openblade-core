@@ -135,7 +135,9 @@ impl ActionGuard {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum Outcome {
     Completed,
-    /// Ended by the context's own cancellation.
+    /// Ended by the context's own cancellation, as managed's tasks can. The
+    /// native steps have no such end; the recorded decisions do.
+    #[cfg_attr(not(test), allow(dead_code))]
     Canceled,
     /// Still running when its bound passed.
     TimedOut,

@@ -737,7 +737,10 @@ impl Runtime {
                 },
             )
             .await?;
-        self.owe(key, reconciled.after(owed, attempts));
+        let debt = reconciled.after(owed, attempts);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.applied_power(owed, debt, reconciled.unchanged, &storage)?;
+        self.owe(key, debt);
         if reconciled.unchanged {
             return stored(unapplied);
         }
@@ -788,7 +791,9 @@ impl Runtime {
         } else {
             None
         };
-        match storage.save_profiles(profiles)? {
+        // Measured against this user's status, without anything another's
+        // projection left in it.
+        match storage.save_profiles(profiles, &status.project_private(Some(&sid)))? {
             ProfileSave::Stored => self.record_stored_profiles(),
             // Managed `Failed`.
             ProfileSave::Rejected(message) => {
@@ -1119,7 +1124,7 @@ impl Runtime {
                                 curve: None,
                                 transition: Some(transition.clone()),
                             },
-                            Some(classes),
+                            super::fan::FanStep::Reconcile(classes),
                         )
                         .await
                     }
@@ -1256,6 +1261,9 @@ impl Runtime {
         let exit: Option<(Stepped, bool)> = boundary.map(|exit| (exit.stepped, exit.possible));
         #[cfg(not(feature = "service-hyperboost-v1"))]
         let exit: Option<(Stepped, bool)> = None;
+        #[cfg(test)]
+        self.step_replies
+            .replace(steps.iter().map(|(s, _)| s.outcome.clone()).collect());
         let ran = !unfinished && !deferred && steps.len() == order.len();
         // The convergence outcomes below pair order with its own steps.
         #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1482,6 +1490,8 @@ impl Runtime {
             .borrow_mut()
             .insert(sid.to_owned(), Startup::Ended);
         self.owe((sid.to_owned(), session), Debt::Settled);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.drop_power();
     }
 
     /// Whether the user `sid` is still in its startup reconciliation

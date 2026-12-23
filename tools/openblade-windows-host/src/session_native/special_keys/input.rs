@@ -9,6 +9,10 @@
 //! - the keyboard's Fn-layer HID reports, which name M3, M4, M5 and, with Fn,
 //!   M1 and M2. A report cannot be swallowed, so those keys are observe-only.
 //!
+//! The RZ09-0581's reports also name its own Game mode and microphone keys,
+//! pressed without Fn. They queue the default of M3 or M5 whatever is bound
+//! there (`Feed::press_laptop_key`).
+//!
 //! Fn itself is the shared observer's (`function_key`), which the function
 //! row reads too: this stage asks for it while its sink is wanted and reads it,
 //! but decodes no Fn of its own.
@@ -58,8 +62,8 @@ use std::{
 use openblade_domain::{
     function_row::Device,
     special_keys::{
-        SLOT_COUNT, Slot, Suppression, VK_PAGE_DOWN, VK_PAGE_UP, fn_layer_trigger,
-        raw_keyboard_trigger, should_override, supports_device,
+        SLOT_COUNT, Slot, Suppression, VK_PAGE_DOWN, VK_PAGE_UP, default_laptop_trigger,
+        fn_layer_trigger, raw_keyboard_trigger, should_override, supports_device,
     },
 };
 use openblade_platform_windows::{
@@ -138,7 +142,8 @@ const fn page_slot(virtual_key: u32) -> Option<Slot> {
 /// What the status and the bindings ask the input stage to run.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct Wanted {
-    /// The Raw Input sink: some admitted key is overridden.
+    /// The Raw Input sink: some admitted key is overridden, or the laptop's own
+    /// keys run their defaults.
     pub(super) input: bool,
     /// The low-level hook: Page Up or Page Down is.
     pub(super) hook: bool,
@@ -146,12 +151,11 @@ pub(super) struct Wanted {
 
 pub(super) fn wanted(feed: &Feed, bound: &Bound) -> Wanted {
     let device = feed.device();
-    if !supports_device(device) {
-        return Wanted::default();
-    }
-    let active = |slot: &&Slot| feed.admits(**slot) && overrides(device, **slot, bound);
+    let active = |slot: &&Slot| {
+        supports_device(device) && feed.admits(**slot) && overrides(device, **slot, bound)
+    };
     Wanted {
-        input: Slot::ALL.iter().any(|slot| active(&slot)),
+        input: feed.laptop_keys() || Slot::ALL.iter().any(|slot| active(&slot)),
         hook: [Slot::M1, Slot::M2].iter().any(|slot| active(&slot)),
     }
 }
@@ -204,6 +208,9 @@ pub(super) struct Shared {
     function_key: Arc<FunctionKey>,
     /// Managed `specialKeyPressed`, one bit per slot.
     pressed: AtomicU8,
+    /// Managed `defaultGamingModePressed` (bit 0) and
+    /// `defaultMicrophoneMutePressed` (bit 1).
+    laptop_pressed: AtomicU8,
     ring: Ring,
     /// The swallow decision of each slot's press in progress: `NO_LATCH`,
     /// `PASSED` or `SWALLOWED`. Kept here, not in a hook generation, so that a
@@ -220,6 +227,7 @@ impl Shared {
         Self {
             function_key,
             pressed: AtomicU8::new(0),
+            laptop_pressed: AtomicU8::new(0),
             ring: Ring::new(),
             latches: std::array::from_fn(|_| AtomicU64::new(0)),
             hook_active: AtomicBool::new(false),
@@ -253,14 +261,31 @@ impl Shared {
         }
     }
 
+    /// The key a report newly names as the laptop's own. Only the sink's thread
+    /// decodes reports; a clear from another thread that races one is of a sink
+    /// that has ended.
+    fn laptop_key(&self, report: &[u8]) -> Option<Slot> {
+        let held = self.laptop_pressed.load(Acquire);
+        let (mut gaming, mut microphone) = (held & 1 != 0, held & 2 != 0);
+        let trigger = default_laptop_trigger(report, &mut gaming, &mut microphone);
+        self.laptop_pressed
+            .store(u8::from(gaming) | u8::from(microphone) << 1, Release);
+        trigger
+    }
+
+    fn release_all(&self) {
+        self.pressed.store(0, Release);
+        self.laptop_pressed.store(0, Release);
+    }
+
     /// A fresh sink starts with nothing held.
     fn sink_started(&self) {
-        self.pressed.store(0, Release);
+        self.release_all();
     }
 
     /// Nothing is held while no sink reports keys, and no swallowed press goes on.
     fn sink_gone(&self) {
-        self.pressed.store(0, Release);
+        self.release_all();
         self.clear_latches();
     }
 
@@ -268,7 +293,7 @@ impl Shared {
     /// keys went up or down while another desktop or the sleeping machine had
     /// the keyboard. Fn is the observer's, which resets itself.
     fn session_changed(&self) {
-        self.pressed.store(0, Release);
+        self.release_all();
         self.clear_latches();
     }
 
@@ -409,13 +434,16 @@ impl Shared {
 }
 
 /// Publish a press that the status admits and a binding or the model
-/// overrides, for the exact model the status admitted.
-fn publish(feed: &Feed, bound: &Bound, device: Device, slot: Slot) {
-    if feed.device() == Some(device) && feed.admits(slot) && overrides(Some(device), slot, bound) {
+/// overrides, for the exact model the status admitted, and whether it was one.
+fn publish(feed: &Feed, bound: &Bound, device: Device, slot: Slot) -> bool {
+    let published =
+        feed.device() == Some(device) && feed.admits(slot) && overrides(Some(device), slot, bound);
+    if published {
         // A press that is refused is dropped: the admission changed under the
         // check, or the executor is behind and reports the overflow itself.
         let _: Result<(), Refused> = feed.press(slot);
     }
+    published
 }
 
 /// One edge in the low-level hook: `true` swallows it. It reads atomics, shows
@@ -491,11 +519,22 @@ pub(super) fn sink_event(shared: &Shared, feed: &Feed, bound: &Bound, event: Eve
                 let mut fn_now = fn_pressed;
                 fn_layer_trigger(Some(hid.device), hid.report.bytes(), &mut fn_now, pressed)
             });
-            if let Some(slot) = trigger {
-                publish(feed, bound, hid.device, slot);
+            let published = trigger.is_some_and(|slot| publish(feed, bound, hid.device, slot));
+            // Managed `ProcessHid` ends an overridden M4 packet here, and an
+            // RZ09-0528's always: only the RZ09-0581 has keys of its own.
+            if (published && trigger == Some(Slot::M4)) || hid.device != Device::Rz09_0581 {
+                return;
+            }
+            if let Some(slot) = shared.laptop_key(hid.report.bytes()) {
+                // Refused as `publish`'s are, and while the status names no
+                // RZ09-0581.
+                let _: Result<(), Refused> = feed.press_laptop_key(slot);
             }
         }
-        Event::Reset(Reset::Session) => shared.session_changed(),
+        Event::Reset(Reset::Session) => {
+            shared.session_changed();
+            feed.forget();
+        }
         // Managed keeps the held keys across a failed packet and a device change:
         // a press is not repeated on a guess, and a release that was missed is
         // the session change's concern, which forgets them.

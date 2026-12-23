@@ -663,6 +663,7 @@ public sealed partial class MainWindow
                 FanControl = basis.FanControl,
                 Lighting = basis.Lighting,
                 Display = basis.Display,
+                CoolingPad = basis.CoolingPad,
                 GamingModeEnabled = basis.EffectiveLaptopBehavior.GamingModeEnabled,
                 GamingModeKeyPolicy = basis.EffectiveLaptopBehavior.GamingModeKeyPolicy,
             });
@@ -788,8 +789,31 @@ public sealed partial class MainWindow
             SelectedIndex = current.Lighting is null ? 0 : 3,
             HorizontalAlignment = HorizontalAlignment.Stretch,
         };
+        CoolingPadSettings? currentPad = ViewModel.CoolingPad.RunningSettings?.ToProfileEntry();
+        List<ApplicationTextChoice> padChoices =
+            [new(null, LocalizedResources.Get("Feature_7a0afacfb221", "Inherit power profile"))];
+        if (currentPad is not null)
+        {
+            padChoices.Add(new("current", LocalizedResources.Get("Applications_CopyCoolingPad", "Copy the current cooling pad settings")));
+        }
+        if (current.CoolingPad is not null)
+        {
+            padChoices.Add(new("existing", LocalizedResources.Get("Applications_KeepCoolingPad", "Keep this application's saved cooling pad settings")));
+        }
+        var coolingPad = new ComboBox
+        {
+            Header = LocalizedResources.Get("Applications_CoolingPad", "Cooling pad"),
+            DisplayMemberPath = "Label",
+            ItemsSource = padChoices,
+            SelectedIndex = current.CoolingPad is null ? 0 : padChoices.Count - 1,
+            HorizontalAlignment = HorizontalAlignment.Stretch,
+        };
         Add(performance); Add(fans); Add(rpm); Add(gaming); Add(hdr); Add(refresh); Add(color);
         Add(brightnessEditor); Add(lighting);
+        if (padChoices.Count > 1)
+        {
+            Add(coolingPad);
+        }
         editorState.Save = () =>
         {
             PerformancePreset? selectedPerformance = ((ApplicationChoice<PerformancePreset>)performance.SelectedItem).Value;
@@ -809,6 +833,12 @@ public sealed partial class MainWindow
                     "saved" => basis.Lighting,
                     "off" => LightingSettingsFactory.Off() with { LogoMode = basis.Lighting.LogoMode },
                     "existing" => current.Lighting,
+                    _ => null,
+                },
+                CoolingPad = ((ApplicationTextChoice)coolingPad.SelectedItem).Value switch
+                {
+                    "current" => currentPad,
+                    "existing" => current.CoolingPad,
                     _ => null,
                 },
                 Display = new DisplayProfileSettings(((ApplicationTextChoice)refresh.SelectedItem).Value,

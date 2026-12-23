@@ -7,7 +7,7 @@ use super::*;
 
 /// A guard whose ownership and announced changes the test sets.
 #[derive(Clone, Copy, Debug)]
-struct Announced {
+pub(super) struct Announced {
     ownership: Ownership,
     change: Option<bool>,
 }
@@ -22,10 +22,13 @@ impl Guard for Scripted<Announced> {
     }
 }
 
-type AnnouncedSupervisor =
+pub(super) type AnnouncedSupervisor =
     Supervisor<FakeHooks, Scripted<Option<Backend>>, Scripted<Announced>, fn() -> bool>;
 
-fn announced(rig: &Rig, ownership: Ownership) -> (Scripted<Announced>, AnnouncedSupervisor) {
+pub(super) fn announced(
+    rig: &Rig,
+    ownership: Ownership,
+) -> (Scripted<Announced>, AnnouncedSupervisor) {
     let guard = Scripted(Arc::new(Mutex::new(Announced {
         ownership,
         change: None,
@@ -42,7 +45,7 @@ fn announced(rig: &Rig, ownership: Ownership) -> (Scripted<Announced>, Announced
     (guard, supervisor)
 }
 
-fn set(guard: &Scripted<Announced>, ownership: Ownership, change: Option<bool>) {
+pub(super) fn set(guard: &Scripted<Announced>, ownership: Ownership, change: Option<bool>) {
     *guard.0.lock().unwrap() = Announced { ownership, change };
 }
 
@@ -197,12 +200,7 @@ fn a_driver_launch_inside_the_guard_read_never_shares_the_row() {
             };
             self.driver.launching(false, true);
             self.driver.started();
-            let admitted = transfer_gate(
-                Features::FUNCTION_ROW,
-                &InputOwner::default(),
-                self.rows,
-                true,
-            );
+            let admitted = transfer_gate(Features::FUNCTION_ROW, &InputOwner::default(), self.rows);
             if !admitted {
                 self.driver.retired();
             }
@@ -234,6 +232,179 @@ fn a_driver_launch_inside_the_guard_read_never_shares_the_row() {
         Some(Backend::WindowsHook)
     );
     assert_eq!(*admitted.lock().unwrap(), Some(false));
+}
+
+/// The row's whole transfer in a build with the driver backend, through the
+/// coordinator, its gate and flags, the hook's registrations and the journal
+/// guard as they ship: neither side starts while the other may own the row,
+/// and each takes it once the other let go.
+#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[test]
+fn the_row_moves_to_the_driver_and_back_without_two_owners() {
+    use crate::session_native::{
+        driver_journal::Features,
+        input_owner::InputOwner,
+        keyboard_driver::{
+            coordinator::{Coordinator, Helpers, Running, Surroundings, transfer_gate},
+            preference::Selection,
+        },
+        snap_tap::status::{State, Status},
+        time::{self, Ticks},
+        ui_preferences::KeyboardBackend,
+    };
+
+    #[derive(Default)]
+    struct World {
+        states: Vec<State>,
+        /// The features of each started helper.
+        started: Vec<Features>,
+        /// The running helper's exit code, once it has one.
+        exit: Option<i32>,
+    }
+
+    struct Helper(Arc<Mutex<World>>);
+
+    impl Running for Helper {
+        fn id(&self) -> u32 {
+            4321
+        }
+        fn request_stop(&mut self) {}
+        fn wait(&mut self, _timeout: Duration) -> Option<i32> {
+            self.0.lock().unwrap().exit
+        }
+    }
+
+    struct Launches(Arc<Mutex<World>>);
+
+    impl Helpers for Launches {
+        type Running = Helper;
+        fn start(&mut self, features: Features, _retry: bool) -> std::io::Result<Helper> {
+            let mut world = self.0.lock().unwrap();
+            world.started.push(features);
+            world.exit = None;
+            Ok(Helper(Arc::clone(&self.0)))
+        }
+    }
+
+    struct Agent {
+        world: Arc<Mutex<World>>,
+        hook: InputOwner,
+        owner: Arc<InputOwner>,
+        rows: &'static RowHooks,
+    }
+
+    impl Surroundings for Agent {
+        fn now(&self) -> Ticks {
+            time::now()
+        }
+        fn publish(&mut self, status: &Status, _features: Features) -> bool {
+            self.world.lock().unwrap().states.push(status.state);
+            true
+        }
+        fn read_status(&mut self) -> Option<Status> {
+            None
+        }
+        fn can_start(&mut self, features: Features) -> bool {
+            transfer_gate(features, &self.hook, self.rows)
+        }
+        fn ownership_changed(&mut self, cleanup_confirmed: bool) {
+            self.owner.ownership_changed(cleanup_confirmed);
+        }
+        fn retiring(&self) -> bool {
+            false
+        }
+    }
+
+    let selection = |backend| Selection {
+        function_row_backend: Some(backend),
+        ..Selection::default()
+    };
+    let directory = scratch("driver-transfer");
+    let mut now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    let world = Arc::new(Mutex::new(World::default()));
+    let owner = Arc::new(InputOwner::default());
+    let mut coordinator = Coordinator::new(
+        Launches(Arc::clone(&world)),
+        Agent {
+            world: Arc::clone(&world),
+            hook: InputOwner::default(),
+            owner: Arc::clone(&owner),
+            rows: rig.rows,
+        },
+        std::process::id(),
+        Duration::ZERO,
+        selection(KeyboardBackend::WindowsHook),
+    )
+    .owned_by(Arc::clone(&owner));
+    let mut supervisor = Supervisor::new(
+        rig.hooks.clone(),
+        rig.preference.clone(),
+        JournalGuard::new(directory.clone(), Some(Arc::clone(&owner))),
+        local as fn() -> bool,
+        Arc::clone(&rig.admission),
+        record,
+        rig.rows,
+    );
+    let owns_row = |start: usize| {
+        rig.hooks.0.lock().unwrap().starts[start].requested_backend == Some(Backend::WindowsHook)
+    };
+    // The hook has the row; the driver starts nothing.
+    coordinator.step();
+    supervisor.step(now, false).unwrap();
+    assert!(rig.starts() == 1 && owns_row(0));
+    // The user selects the driver: it waits for the hook to retire.
+    *rig.preference.0.lock().unwrap() = Some(Backend::RazerDriver);
+    coordinator.observe(selection(KeyboardBackend::RazerDriver));
+    coordinator.step();
+    supervisor.step(now, false).unwrap();
+    coordinator.step();
+    assert!(world.lock().unwrap().started.is_empty());
+    assert_eq!(
+        world.lock().unwrap().states.last(),
+        Some(&State::WaitingForRelease)
+    );
+    assert!(owner.can_transfer_function_row_ownership());
+    rig.finish(Retirement {
+        clean: true,
+        error: None,
+    });
+    supervisor.step(now, false).unwrap();
+    coordinator.step();
+    assert_eq!(world.lock().unwrap().started, [Features::FUNCTION_ROW]);
+    assert!(!owner.can_transfer_function_row_ownership());
+    // Meanwhile the hook runs again for the layer's other keys, without the
+    // row, which the driver's gate does not wait for.
+    now += RETRY;
+    supervisor.step(now, false).unwrap();
+    assert!(rig.starts() == 2 && !owns_row(1));
+    assert!(rig.rows.none_outstanding());
+    // Back to the hook: it waits for the helper's exit.
+    *rig.preference.0.lock().unwrap() = Some(Backend::WindowsHook);
+    coordinator.observe(selection(KeyboardBackend::WindowsHook));
+    coordinator.step();
+    let stops = || rig.hooks.0.lock().unwrap().stops;
+    let before = stops();
+    supervisor.step(now, false).unwrap();
+    assert_eq!(stops(), before);
+    assert!(!owner.can_transfer_function_row_ownership());
+    // The helper's confirmed exit lets it take the row at once.
+    world.lock().unwrap().exit = Some(0);
+    coordinator.step();
+    assert!(owner.can_transfer_function_row_ownership());
+    supervisor.step(now, false).unwrap();
+    assert_eq!(stops(), before + 1);
+    rig.finish(Retirement {
+        clean: true,
+        error: None,
+    });
+    supervisor.step(now, false).unwrap();
+    now += RETRY;
+    supervisor.step(now, false).unwrap();
+    assert!(rig.starts() == 3 && owns_row(2));
+    assert_eq!(world.lock().unwrap().started, [Features::FUNCTION_ROW]);
+    let _ = std::fs::remove_dir_all(directory);
 }
 
 /// Every ownership change, confirmed or not, notes the next refusal again
