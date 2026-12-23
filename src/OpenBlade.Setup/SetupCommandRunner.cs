@@ -74,6 +74,9 @@ public interface ISetupPlatform
 {
     string CurrentUserSid { get; }
     SetupServiceTransition ServiceTransition => SetupServiceTransition.Unchanged;
+    // Runs before the first change. Refuses a Fan Stop guardian or reservation
+    // that nothing in this run can end, so the computer stays as it was.
+    Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     Task<ISetupPayloadTransaction> StagePayloadAsync(CancellationToken cancellationToken);
     Task<bool> EnsureCpuTemperaturePrerequisiteAsync(string stagedPayloadDirectory, CancellationToken cancellationToken);
     Task<SetupInstallLifecycleState> CaptureInstallLifecycleStateAsync(CancellationToken cancellationToken);
@@ -146,6 +149,7 @@ public sealed class SetupCommandRunner(
         if (command == SetupCommand.Install)
         {
             progress.Report(SetupProgressCode.InspectPayload);
+            await platform.RequireNoStrandedGuardianAsync(cancellationToken);
             await using ISetupPayloadTransaction transaction =
                 await platform.StagePayloadAsync(cancellationToken);
             SetupInstallLifecycleState? priorLifecycle = null;
@@ -449,6 +453,7 @@ public sealed class SetupCommandRunner(
                 "This installer cannot remove the installed version of OpenBlade. Nothing was changed. "
                 + "To remove OpenBlade, use the installer of the installed version.");
         }
+        await platform.RequireNoStrandedGuardianAsync(cancellationToken);
         progress.Report(SetupProgressCode.RemoveShortcuts);
         await platform.RemoveTrayStartupAsync(cancellationToken);
         await platform.RemoveSessionAgentStartupAsync(cancellationToken);

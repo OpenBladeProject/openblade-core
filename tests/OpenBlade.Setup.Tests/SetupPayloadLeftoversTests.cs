@@ -540,5 +540,9 @@ public sealed class SetupPayloadLeftoversTests
         Assert.Equal(0, mklink.ExitCode);
     }
 
-    private sealed class Guard(Action check) : ISetupGuardianQuiescenceGuard { public void EnsureClear() => check(); }
+    private sealed class Guard(Action check) : ISetupGuardianQuiescenceGuard
+    {
+        public void EnsureClear() => check();
+        public void EnsureNoForeignReservation(int? serviceProcessId) => throw new NotSupportedException();
+    }
 }

@@ -26,6 +26,9 @@
   <ItemGroup Condition="'$(OpenBladeNativePackageTests)' == 'true'">
     <ProjectReference Include="../OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj" />
   </ItemGroup>
+  <ItemGroup>
+    <None Include="../../tools/openblade-windows-host/tests/data/fan-stop-reservation-vectors.json" Link="fan-stop-reservation-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
   <PropertyGroup Condition="'$(OpenBladePackageProofFixture)' == 'true'">
     <DefineConstants>$(DefineConstants);OPENBLADE_PACKAGE_PROOF_FIXTURE</DefineConstants>
   </PropertyGroup>
