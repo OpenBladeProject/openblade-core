@@ -12,6 +12,8 @@ mod driver_mode_record_model;
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 #[path = "gpu_clock_tuning.rs"]
 mod gpu_clock_tuning;
+#[path = "late_refresh.rs"]
+mod late_refresh;
 #[cfg(any(
     feature = "service-lifecycle-shutdown-v1",
     feature = "service-session-power-relay-v1"

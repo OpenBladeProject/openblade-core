@@ -595,9 +595,9 @@ async fn no_supply_query_is_sent_where_no_stop_could_be_admitted() {
     guarded.rig.stop().await;
 }
 
-/// A status refresh that misses its budget keeps showing the host it last
-/// observed, and is no Fan Stop evidence: it admits no supply query and no
-/// Stop, as before the host was shown.
+/// A status refresh that misses its budget keeps showing clients the host and
+/// the Fan Stop status it last observed, the offer of a Stop included, and is
+/// no Fan Stop evidence itself: it admits no supply query and no Stop.
 #[tokio::test]
 async fn a_late_status_refresh_shows_the_host_and_admits_no_stop() {
     const HOST: &str = "Matched RZ09-0581 host (matching control HID metadata).";
@@ -611,9 +611,12 @@ async fn a_late_status_refresh_shows_the_host_and_admits_no_stop() {
     };
     let shown = guarded.rig.get().await;
     assert_eq!(host(&shown), (true, json!(1)));
+    bind(&guarded).await;
     assert!(guarded.observes().await);
     assert!(guarded.hold().evident());
     assert_eq!(guarded.supply_sends(), 1);
+    let shown = guarded.rig.get().await;
+    assert_eq!(shown["status"]["fanStopStatus"]["canStop"], true);
 
     guarded
         .rig
@@ -622,13 +625,32 @@ async fn a_late_status_refresh_shows_the_host_and_admits_no_stop() {
     let late = guarded.rig.get().await;
     assert_eq!(host(&late), (true, json!(1)));
     assert_eq!(late["status"]["writesBlocked"], true);
-    assert_eq!(late["status"]["fanStopStatus"]["canStop"], false);
+    assert_eq!(
+        late["status"]["fanStopStatus"],
+        shown["status"]["fanStopStatus"]
+    );
+    assert_eq!(late["status"]["fanStopStatus"]["canStop"], true);
     assert!(!guarded.hold().evident());
+    let decided = {
+        let source = guarded.rig.source.lock().await;
+        let publication = source.publications().unwrap().borrow().clone();
+        serde_json::to_value(&publication.active).unwrap()
+    };
+    assert_eq!(decided["fanStopStatus"]["canStop"], false);
+    // The offer follows everything else a Stop needs now.
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = Some(None);
+    let unpowered = guarded.rig.get().await;
+    assert_eq!(unpowered["status"]["fanStopStatus"]["canStop"], false);
+    guarded.rig.port.state.lock().unwrap().windows_on_battery = None;
     guarded.age_supply(INTERVAL);
     guarded.observes().await;
     assert_eq!(guarded.supply_sends(), 1);
     let reply = guarded.rig.request(mode(1, 1)).await;
-    assert_ne!(reply["result"]["status"], 0, "{reply}");
+    assert_eq!(
+        reply["result"]["message"], "Fan stop has no reviewed evidence for this device.",
+        "{reply}"
+    );
+    assert_eq!(guarded.starts(), 0);
     assert_eq!(guarded.rig.port.state.lock().unwrap().writes, 0);
     guarded.rig.stop().await;
 }

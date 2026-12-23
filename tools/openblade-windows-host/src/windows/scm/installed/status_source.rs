@@ -160,10 +160,12 @@ struct Evidence {
     hyperboost: HyperBoostStatus,
 }
 
-/// What the last refresh itself established, or the unknown state when it
-/// brought no evidence. Admission, convergence, the Tray and the Agents act on
-/// these, so a missed refresh clears them: none is retained, except the
-/// pending HyperBoost restore, which only blocks.
+/// What a refresh itself established, or the unknown state when it brought no
+/// evidence. The status is built from the current refresh's, and every
+/// decision inside the Service reads that one, so a missed refresh clears
+/// them; only the pending HyperBoost restore, which only blocks, stays. The
+/// last completed refresh's are shown to clients for a while
+/// (`ConfirmedHost`, `Snapshot::with_retained_observation`).
 #[derive(PartialEq, Eq)]
 struct AdmissionFields {
     on_battery: bool,
@@ -184,9 +186,15 @@ struct AdmissionFields {
     display_brightness_hid: u8,
 }
 
-/// The host presentation of the last refresh that brought evidence.
+/// The fields of a completed refresh, kept to show clients. Not an
+/// `AdmissionFields`, so that nothing decides from it.
+#[derive(Clone, PartialEq, Eq)]
+struct ShownFields(Arc<AdmissionFields>);
+
+/// What the last refresh that brought evidence showed.
 struct ConfirmedHost {
     presentation: HostPresentation,
+    fields: ShownFields,
     at: Instant,
     /// The lifecycle epoch that refresh started in.
     epoch: u64,
@@ -201,6 +209,16 @@ impl ConfirmedHost {
     fn stands(&self, epoch: Option<u64>) -> bool {
         epoch == Some(self.epoch) && self.at.elapsed() <= HOST_RETENTION
     }
+}
+
+/// The last publication, without its revision a comparison of what it says.
+struct Published {
+    revision: i64,
+    /// The current refresh's.
+    fields: Arc<AdmissionFields>,
+    /// The confirmed ones a missed refresh shows clients.
+    retained: Option<ShownFields>,
+    host: HostPresentation,
 }
 
 type ReadEvidence = dyn Fn(&AtomicBool) -> Evidence + Send + Sync;
@@ -229,9 +247,9 @@ struct ObservedStatus {
     #[cfg(any(test, feature = "service-hardware-compile-check"))]
     firmware: Option<FirmwareSource>,
     refresh: Option<Refresh>,
-    last: Option<(i64, AdmissionFields, HostPresentation)>,
-    /// The origin whose lifecycle epoch bounds a retained host presentation;
-    /// without one nothing is retained.
+    last: Option<Published>,
+    /// The origin whose lifecycle epoch bounds a retained host; without one
+    /// nothing is retained.
     origin: Option<Arc<dyn StatusOrigin>>,
     /// The epoch the last started refresh began in.
     refresh_epoch: Option<u64>,
@@ -368,33 +386,38 @@ impl ObservedStatus {
         self.publisher = None;
     }
 
-    /// Confirms the host `evidence` presents, or retains the confirmed one
-    /// while it stands. It changes what is shown only: every admission field
-    /// comes from `evidence` itself.
-    fn present_host(&mut self, evidence: Option<&Evidence>) -> HostPresentation {
-        if let Some(evidence) = evidence {
-            let presentation = host_presentation(Some(&evidence.device));
+    /// Confirms the host a completed refresh `presented` beside its `fields`,
+    /// or retains the confirmed one while it stands: the presentation to
+    /// show, and the fields to show clients in place of the unknown ones. It
+    /// changes what is shown only.
+    fn present_host(
+        &mut self,
+        presented: Option<HostPresentation>,
+        fields: &Arc<AdmissionFields>,
+    ) -> (HostPresentation, Option<ShownFields>) {
+        if let Some(presentation) = presented {
             self.host = self.refresh_epoch.map(|epoch| ConfirmedHost {
                 presentation: presentation.clone(),
+                fields: ShownFields(fields.clone()),
                 at: Instant::now(),
                 epoch,
                 retained: false,
             });
-            return presentation;
+            return (presentation, None);
         }
         let epoch = self.epoch();
         self.host = self.host.take().filter(|host| host.stands(epoch));
         match &mut self.host {
             Some(host) => {
                 host.retained = true;
-                host.presentation.clone()
+                (host.presentation.clone(), Some(host.fields.clone()))
             }
-            None => host_presentation(None),
+            None => (host_presentation(None), None),
         }
     }
 
-    /// Ends a retained host presentation that no longer stands; true when it
-    /// published the unknown one. The origin tick asks, so a lifecycle
+    /// Ends a retained host that no longer stands; true when it published the
+    /// unknown one. The origin tick asks, so a lifecycle
     /// boundary does not wait for the next refresh.
     fn end_retained_host(&mut self) -> io::Result<bool> {
         let epoch = self.epoch();
@@ -417,7 +440,9 @@ impl ObservedStatus {
         if let (Some(probe), Some(evidence)) = (&self.probe, &evidence) {
             probe.probed(evidence.present());
         }
-        let host = self.present_host(evidence.as_ref());
+        let presented = evidence
+            .as_ref()
+            .map(|current| host_presentation(Some(&current.device)));
         let unsupported_laptop = matches!(
             evidence.as_ref().map(|current| &current.device),
             Some(DeviceMetadata::Unsupported)
@@ -438,8 +463,8 @@ impl ObservedStatus {
             let prior = self
                 .last
                 .as_ref()
-                .map_or(HyperBoostStatus::UNOBSERVED, |(_, last, _)| {
-                    last.hyperboost.clone()
+                .map_or(HyperBoostStatus::UNOBSERVED, |last| {
+                    last.fields.hyperboost.clone()
                 });
             match evidence.as_ref() {
                 Some(current) => current.hyperboost.clone().resolved(&prior),
@@ -465,7 +490,7 @@ impl ObservedStatus {
                 )
             },
         );
-        let fields = AdmissionFields {
+        let fields = Arc::new(AdmissionFields {
             on_battery: power == Power::Battery,
             external_power_present: power == Power::ExternalUnknown,
             unsupported_laptop,
@@ -478,14 +503,20 @@ impl ObservedStatus {
             hyperboost,
             #[cfg(feature = "service-brightness-hid-usage-v1")]
             display_brightness_hid,
-        };
+        });
+        let (host, retained) = self.present_host(presented, &fields);
         // Keep one revision across caller projections. Evidence the status
         // does not show creates no new revision. Windows AC presence is shown
         // (`writesBlocked`, `with_external_power_presence`), so unknown
         // versus unclassified external power is a new revision.
         let revision = match &self.last {
-            Some((_, last, shown)) if *last == fields && *shown == host => return Ok(false),
-            Some((revision, ..)) => (*revision)
+            Some(last)
+                if last.fields == fields && last.retained == retained && last.host == host =>
+            {
+                return Ok(false);
+            }
+            Some(last) => last
+                .revision
                 .max(
                     self.publisher
                         .as_ref()
@@ -495,7 +526,7 @@ impl ObservedStatus {
                 .ok_or_else(|| invalid("status revision exhausted"))?,
             None => 0,
         };
-        let project = |access, message| {
+        let project = |fields: &AdmissionFields, access, message| {
             let status = Snapshot::observed_read_only(
                 revision,
                 access,
@@ -516,11 +547,23 @@ impl ObservedStatus {
             let status = status.with_display_brightness_hid(fields.display_brightness_hid);
             status
         };
+        // The current refresh's status, showing clients the retained fields
+        // projected the same way.
+        let view = |access, message: &str| {
+            let status = project(&fields, access, message.to_owned());
+            match &retained {
+                Some(ShownFields(retained)) => status.with_retained_observation(
+                    project(retained, access, message.to_owned()),
+                    retained.fan_stop_evidence,
+                ),
+                None => status,
+            }
+        };
         let publication = Arc::new(Publication {
-            active: project(0, String::new()),
-            inactive: project(
+            active: view(0, ""),
+            inactive: view(
                 1,
-                "Another Windows session currently controls OpenBlade hardware.".to_owned(),
+                "Another Windows session currently controls OpenBlade hardware.",
             ),
         });
         self.metadata = Some(publication.clone());
@@ -529,7 +572,12 @@ impl ObservedStatus {
         } else {
             self.publisher = Some(watch::Sender::new(publication));
         }
-        self.last = Some((revision, fields, host));
+        self.last = Some(Published {
+            revision,
+            fields,
+            retained,
+            host,
+        });
         Ok(true)
     }
 }

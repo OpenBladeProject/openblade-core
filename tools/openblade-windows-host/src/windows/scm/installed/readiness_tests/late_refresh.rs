@@ -1,0 +1,171 @@
+//! A late observation through the real framed dispatcher: clients keep the
+//! last completed one, as managed's do, while the status the Service decides
+//! from is the current refresh's (`service_status::client_view`). No hardware
+//! or operating-system supplier is reached.
+use super::*;
+
+/// The members whose value `late` changed.
+fn changed(shown: &Value, late: &Value) -> Vec<String> {
+    let (shown, late) = (shown.as_object().unwrap(), late.as_object().unwrap());
+    assert!(shown.keys().eq(late.keys()));
+    shown
+        .iter()
+        .filter(|(name, value)| **name != "revision" && late[*name] != **value)
+        .map(|(name, _)| name.clone())
+        .collect()
+}
+
+/// The status a client reads from a `getStatus`.
+async fn shown(rig: &Rig) -> Value {
+    let reply = rig.get().await;
+    assert_eq!(reply["success"], true, "{reply}");
+    reply["status"].clone()
+}
+
+/// The published status the Service decides from.
+fn decided(rig: &Rig) -> Value {
+    let source = rig.source.try_lock().unwrap();
+    let publication = source.publications().unwrap().borrow().clone();
+    serde_json::to_value(&publication.active).unwrap()
+}
+
+/// From now on no observation completes within its budget.
+fn stall(rig: &Rig) {
+    rig.metadata.fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+}
+
+fn windows(rig: &Rig, battery: Option<bool>) {
+    rig.port.state.lock().unwrap().windows_on_battery = Some(battery);
+}
+
+fn writes(rig: &Rig) -> usize {
+    rig.port.state.lock().unwrap().writes
+}
+
+/// A verified device whose completed observation found battery power or AC,
+/// after a request that bound its user's projection to every status.
+async fn observed(battery: bool) -> Rig {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files);
+    rig.metadata.store(u8::from(battery), Ordering::Release);
+    windows(&rig, Some(battery));
+    fresh_observe(&rig).await;
+    rig.set(250, Value::Null).await;
+    fresh_observe(&rig).await;
+    rig
+}
+
+/// Windows AC presence stays shown until the Service's own capture fails or
+/// finds battery power, each of which managed clears it for at once.
+#[tokio::test]
+async fn a_late_observation_keeps_the_external_power_its_capture_does_not_deny() {
+    let rig = observed(false).await;
+    let completed = shown(&rig).await;
+    let written = writes(&rig);
+    assert_eq!(completed["externalPowerPresent"], true, "{completed}");
+    stall(&rig);
+    let late = shown(&rig).await;
+    assert_eq!(late["externalPowerPresent"], true);
+    assert_eq!(late["activePowerSource"], completed["activePowerSource"]);
+    assert_eq!(late["writesBlocked"], true);
+    let decided = decided(&rig);
+    assert_eq!(decided["externalPowerPresent"], false);
+    for battery in [None, Some(true)] {
+        windows(&rig, battery);
+        let late = shown(&rig).await;
+        assert_eq!(late["externalPowerPresent"], false, "{battery:?}");
+        assert_eq!(late["writesBlocked"], true, "{battery:?}");
+        assert_eq!(late["activePowerSource"], 3, "{battery:?}");
+        windows(&rig, Some(false));
+        assert_eq!(shown(&rig).await["externalPowerPresent"], true);
+    }
+    // A capture that admits nothing still read the power.
+    rig.custody.fresh_refuse.store(true, Ordering::Release);
+    assert_eq!(shown(&rig).await["externalPowerPresent"], true);
+    windows(&rig, None);
+    assert_eq!(shown(&rig).await["externalPowerPresent"], false);
+    windows(&rig, Some(false));
+    rig.custody.fresh_refuse.store(false, Ordering::Release);
+    // A refused one may be a failed power read, except beside a controller.
+    rig.custody.write_denied.store(true, Ordering::Release);
+    assert_eq!(shown(&rig).await["externalPowerPresent"], false);
+    rig.custody.write_denied.store(false, Ordering::Release);
+    #[cfg(any(
+        feature = "service-profile-triggers-v1",
+        feature = "service-lighting-v1"
+    ))]
+    {
+        rig.custody.controller.store(true, Ordering::Release);
+        assert_eq!(shown(&rig).await["externalPowerPresent"], true);
+        rig.custody.controller.store(false, Ordering::Release);
+    }
+    assert_eq!(writes(&rig), written);
+    rig.stop().await;
+}
+
+/// Battery power stays shown with the user's intent on it, while the status
+/// the Service decides from has no power class and resolves none.
+#[tokio::test]
+async fn a_late_observation_keeps_the_battery_source_and_its_intent_for_clients() {
+    let rig = observed(true).await;
+    let completed = shown(&rig).await;
+    let written = writes(&rig);
+    assert_eq!(completed["activePowerSource"], 1, "{completed}");
+    stall(&rig);
+    let late = shown(&rig).await;
+    let mut changed = changed(&completed, &late);
+    // Convergence says the power class is unsettled, as its steps find it.
+    if cfg!(feature = "service-profile-triggers-v1") {
+        const POWER_UNSETTLED: i32 = 10;
+        assert_eq!(late["thermalConvergence"]["reason"], POWER_UNSETTLED);
+        changed.retain(|name| name != "thermalConvergence");
+    }
+    assert_eq!(changed, [""; 0]);
+    assert_eq!(late["writesBlocked"], true);
+    let strict = decided(&rig);
+    assert_eq!(strict["activePowerSource"], 3);
+    assert_ne!(
+        strict["desiredState"]["performance"],
+        completed["desiredState"]["performance"]
+    );
+
+    // A failed capture keeps the class, as managed's does; AC ends it.
+    windows(&rig, None);
+    let late = shown(&rig).await;
+    assert_eq!(late["activePowerSource"], 1);
+    assert_eq!(late["externalPowerPresent"], false);
+    windows(&rig, Some(false));
+    let late = shown(&rig).await;
+    assert_eq!(late["activePowerSource"], 3);
+    assert_eq!(
+        late["desiredState"]["performance"],
+        decided(&rig)["desiredState"]["performance"]
+    );
+    assert_eq!(writes(&rig), written);
+    rig.stop().await;
+}
+
+/// A feed subscriber is sent the client's form as well, and another session
+/// none of the user's intent.
+#[tokio::test]
+async fn the_published_events_carry_the_retained_battery_source() {
+    let rig = observed(true).await;
+    shown(&rig).await;
+    stall(&rig);
+    shown(&rig).await;
+    let publication = {
+        let source = rig.source.try_lock().unwrap();
+        source.publications().unwrap().borrow().clone()
+    };
+    for status in [&publication.active, &publication.inactive] {
+        let event = crate::service_status::status_event(status);
+        let event = serde_json::to_value(event).unwrap();
+        assert_eq!(event["status"]["activePowerSource"], 1);
+        assert_eq!(
+            serde_json::to_value(status).unwrap()["activePowerSource"],
+            3
+        );
+    }
+    rig.stop().await;
+}

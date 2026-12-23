@@ -817,19 +817,19 @@ data directory and run the managed test.
 
 ## Not matched yet
 
-- A native Service status feed that carries Driver mode on every status. Since
-  S12 every publication, subscription refreshes included, carries the
-  Service's `deviceVerified`, so the unverified-status gap of S11 is closed.
-  The mode itself still comes only from a Service built with the unadmitted
-  read or ownership feature, only for RZ09-0581, and only in a status built
-  from a fresh read job (`with_keyboard_driver_mode` in `mailbox_read.rs`); a
-  refresh copies it only while that read is fresh and is `null` otherwise
-  (see
+- Driver mode from every native Service. Every publication, subscription
+  refreshes included, carries the Service's `deviceVerified` and the Driver
+  mode it last confirmed (`ReadSource::project_device`), so the row keeps
+  working while the OpenBlade window is closed. The mode comes only from a
+  Service built with the unadmitted read or ownership feature, and only for
+  RZ09-0581. It is `null` once the read failed, is 15 seconds old or was made
+  before a suspend, a session change or a lost device, and every key then
+  passes through (see
   [Keyboard Driver mode](windows-rust-development-service.md#keyboard-driver-mode-read-only)
   and
   [Keyboard Driver mode ownership](windows-rust-development-service.md#keyboard-driver-mode-ownership)).
-  With a native Service every key therefore passes through between reads, and
-  always on RZ09-0528.
+  With a native Service every key therefore always passes through on
+  RZ09-0528.
 - A press is not sent to a Service whose status does not report the display
   usage Available, so it takes the WMI route at once; managed asks and falls
   back on Blocked.

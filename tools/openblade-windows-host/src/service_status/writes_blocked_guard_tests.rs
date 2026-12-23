@@ -69,25 +69,32 @@ fn sources(dir: &Path, found: &mut Vec<PathBuf>) {
     }
 }
 
-#[test]
-fn no_write_path_reads_writes_blocked() {
+/// Every non-test source file, by its path relative to `src`, in order.
+pub(super) fn source_texts() -> Vec<(String, String)> {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
     let mut files = Vec::new();
     sources(&root, &mut files);
-    let mut named = Vec::new();
-    for path in files {
-        let text = fs::read_to_string(&path).unwrap();
-        if text.contains("writes_blocked") || text.contains("writesBlocked") {
-            let relative = path.strip_prefix(&root).unwrap();
-            named.push(
-                relative
-                    .to_str()
-                    .unwrap()
-                    .replace(std::path::MAIN_SEPARATOR, "/"),
-            );
-        }
-    }
-    named.sort();
+    let mut texts: Vec<_> = files
+        .into_iter()
+        .map(|path| {
+            let relative = path.strip_prefix(&root).unwrap().to_str().unwrap();
+            (
+                relative.replace(std::path::MAIN_SEPARATOR, "/"),
+                fs::read_to_string(&path).unwrap(),
+            )
+        })
+        .collect();
+    texts.sort();
+    texts
+}
+
+#[test]
+fn no_write_path_reads_writes_blocked() {
+    let named: Vec<String> = source_texts()
+        .into_iter()
+        .filter(|(_, text)| text.contains("writes_blocked") || text.contains("writesBlocked"))
+        .map(|(path, _)| path)
+        .collect();
     let unreviewed: Vec<_> = named
         .iter()
         .filter(|name| !ALLOWED.contains(&name.as_str()))

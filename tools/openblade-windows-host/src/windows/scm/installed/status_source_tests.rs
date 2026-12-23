@@ -1403,14 +1403,9 @@ fn views(source: &ObservedStatus) -> (String, [Value; 2]) {
     (message, views)
 }
 
-/// Managed delays its publication while an observation is late. A native
-/// refresh that brings no evidence keeps the host the last one showed, and
-/// clears every other fact exactly as a source that retains nothing does, so
-/// whatever acts on the status or on the Fan Stop evidence fails closed.
-#[tokio::test(start_paused = true)]
-async fn a_missed_refresh_keeps_the_shown_host_and_clears_everything_else() {
-    type Observed = fn() -> Evidence;
-    let cases: [Observed; 4] = [
+/// Completed observations that differ in every member a client sees.
+fn completed_observations() -> [fn() -> Evidence; 5] {
+    [
         || Evidence {
             controllers: vec!["RazerAppEngine".to_owned()],
             controller_warning: None,
@@ -1429,8 +1424,66 @@ async fn a_missed_refresh_keeps_the_shown_host_and_clears_everything_else() {
         },
         || evidence(matched(HidMetadata::NoCandidate), Power::ExternalUnknown),
         || evidence(DeviceMetadata::Unsupported, Power::Battery),
-    ];
-    for observed in cases {
+        // The host presentation of a refresh that brought no evidence.
+        || evidence(DeviceMetadata::Unavailable, Power::Battery),
+    ]
+}
+
+/// Both views as clients receive them, without the revision and the
+/// inactive view's own message.
+fn client_views(source: &ObservedStatus) -> [Value; 2] {
+    let publication = source.publisher.as_ref().unwrap().borrow().clone();
+    [&publication.active, &publication.inactive].map(|view| {
+        let mut view = to_value(crate::service_status::ClientStatus::of(view.clone())).unwrap();
+        view.as_object_mut().unwrap().remove("revision").unwrap();
+        view
+    })
+}
+
+/// Managed keeps its published status while an observation is late: a missed
+/// refresh shows clients what the last completed one showed them, for the
+/// retained host's window and epoch, and then the unknown state.
+#[tokio::test(start_paused = true)]
+async fn a_missed_refresh_shows_clients_the_last_completed_observation() {
+    for observed in completed_observations() {
+        for boundary in [false, true] {
+            let origin = EpochOrigin::new();
+            let mut source = retaining(&origin);
+            refreshed(&mut source, Some(observed()));
+            let shown = client_views(&source);
+            for _ in 0..3 {
+                refreshed(&mut source, None);
+                assert_eq!(client_views(&source), shown);
+                let unknown = views(&source).1;
+                assert_eq!(unknown[0]["activePowerSource"], 3);
+                assert_eq!(unknown[0]["potentialControllers"], json!([]));
+            }
+            if boundary {
+                origin.set(EpochOrigin::FIRST + 1);
+            } else {
+                tokio::time::advance(HOST_RETENTION).await;
+                assert!(!source.end_retained_host().unwrap());
+                tokio::time::advance(Duration::from_millis(1)).await;
+            }
+            // The end is published although the current refresh's fields are
+            // the ones before it.
+            assert!(source.end_retained_host().unwrap(), "{boundary}");
+            let mut control = ObservedStatus::new(|_| panic!("no observer thread"));
+            refreshed(&mut control, Some(observed()));
+            refreshed(&mut control, None);
+            assert_eq!(client_views(&source), client_views(&control));
+            assert_ne!(client_views(&source), shown);
+        }
+    }
+}
+
+/// A refresh that brings no evidence keeps the host the last one showed. In
+/// the status the Service decides from it clears every other fact exactly as
+/// a source that retains nothing does, so whatever acts on that status or on
+/// the Fan Stop evidence fails closed.
+#[tokio::test(start_paused = true)]
+async fn a_missed_refresh_keeps_the_shown_host_and_clears_everything_else() {
+    for observed in completed_observations() {
         let mut source = retaining(&EpochOrigin::new());
         let mut control = ObservedStatus::new(|_| panic!("no observer thread"));
         refreshed(&mut source, Some(observed()));
@@ -1450,7 +1503,7 @@ async fn a_missed_refresh_keeps_the_shown_host_and_clears_everything_else() {
             assert_eq!(views(&source).0, shown);
             assert_eq!(compatibility(&source), compatible);
             assert_eq!(views(&source).1, views(&control).1);
-            assert!(source.last.as_ref().unwrap().1 == control.last.as_ref().unwrap().1);
+            assert!(source.last.as_ref().unwrap().fields == control.last.as_ref().unwrap().fields);
             #[cfg(feature = "service-fan-stop-guardian-client-v1")]
             assert!(!source.fan_stop_startup.evident());
         }
@@ -1571,6 +1624,56 @@ async fn a_lifecycle_boundary_ends_a_retained_host() {
     assert_ne!(views(&source).0, shown);
 }
 
+/// The epoch is the one a refresh starts in: a notice that arrives while the
+/// observer runs leaves that refresh's host shown, and no later one keeps it.
+#[tokio::test]
+async fn a_notice_during_a_refresh_leaves_no_host_to_retain() {
+    for moved in [false, true] {
+        let origin = EpochOrigin::new();
+        let notices = origin.clone();
+        let stalled = Arc::new(AtomicBool::new(false));
+        let stall = stalled.clone();
+        let mut source = ObservedStatus::new(move |cancel| {
+            if moved {
+                notices.set(EpochOrigin::FIRST + 1);
+            }
+            while stall.load(Ordering::Acquire) && !cancel.load(Ordering::Acquire) {
+                std::thread::park_timeout(Duration::from_millis(1));
+            }
+            evidence(matched(HidMetadata::Candidate), Power::Battery)
+        });
+        source.origin = Some(origin);
+        source.observe_since(Instant::now()).await.unwrap();
+        let shown = views(&source).0;
+        assert!(!shown.contains("Device identity is unavailable"));
+        stalled.store(true, Ordering::Release);
+        source.observe_since(Instant::now()).await.unwrap();
+        let late = views(&source).0;
+        assert_eq!(late == shown, !moved, "{late}");
+        assert_eq!(late.contains("Device identity is unavailable"), moved);
+        stalled.store(false, Ordering::Release);
+        source.drain().await.unwrap();
+    }
+}
+
+/// The window runs from the last completed observation, also of an unchanged
+/// host.
+#[tokio::test(start_paused = true)]
+async fn each_completed_observation_restarts_the_retained_window() {
+    let host = || Some(evidence(matched(HidMetadata::Candidate), Power::Battery));
+    let mut source = retaining(&EpochOrigin::new());
+    refreshed(&mut source, host());
+    let shown = client_views(&source);
+    tokio::time::advance(HOST_RETENTION - Duration::from_secs(5)).await;
+    assert!(!refreshed(&mut source, host()));
+    tokio::time::advance(HOST_RETENTION).await;
+    refreshed(&mut source, None);
+    assert_eq!(client_views(&source), shown);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(source.end_retained_host().unwrap());
+    assert_ne!(client_views(&source), shown);
+}
+
 /// The guarded source end to end: a stalled observer keeps the shown host,
 /// and the origin tick after a boundary publishes the decorated unknown one.
 #[cfg(feature = "service-mailbox-observation-v1")]
@@ -1606,11 +1709,18 @@ async fn an_origin_tick_ends_the_retained_host_of_a_stalled_observer() {
     assert_eq!(late["writesBlocked"], true);
 
     let feed = source.publications().unwrap();
+    let client_power = || {
+        let status = feed.borrow().active.clone();
+        to_value(crate::service_status::ClientStatus::of(status)).unwrap()["activePowerSource"]
+            .clone()
+    };
+    assert_eq!(client_power(), 1);
     let message = || to_value(&feed.borrow().active).unwrap()["message"].clone();
     source.process_power_source().await.unwrap();
     assert_eq!(message(), shown["message"]);
     origin.set(EpochOrigin::LOW_POWER);
     source.process_power_source().await.unwrap();
+    assert_eq!(client_power(), 3);
     let ended = message();
     let ended = ended.as_str().unwrap();
     assert!(

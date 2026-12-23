@@ -20,9 +20,9 @@ fn vectors() -> Value {
 
 /// Each managed status row, one periodic observation per step: the verified
 /// status carries the confirmed mode, and an unavailable read publishes no
-/// mode. The subscription feed is verified while the read's admission holds
-/// (`ReadSource::project_device`) and withdrawn with it, but carries no mode
-/// (a known native difference).
+/// mode. The subscription feed is verified and carries the same mode while the
+/// read's admission holds (`ReadSource::project_device`), and is withdrawn
+/// with it.
 #[tokio::test]
 async fn status_publishes_the_managed_driver_mode_true_false_and_null() {
     for row in vectors()["status"].as_array().unwrap() {
@@ -52,7 +52,12 @@ async fn status_publishes_the_managed_driver_mode_true_false_and_null() {
                     step.as_str() != Some("Unavailable"),
                     "{name}"
                 );
-                assert_eq!(published["keyboardDriverModeActive"], Value::Null, "{name}");
+                let mode = match step.as_str().unwrap() {
+                    "Driver" => Value::Bool(true),
+                    "Normal" => Value::Bool(false),
+                    _ => Value::Null,
+                };
+                assert_eq!(published["keyboardDriverModeActive"], mode, "{name}");
             }
             last = Some(observed.unwrap_or_else(|| rig.published()[0].clone()));
         }
@@ -123,12 +128,13 @@ async fn a_job_at_the_interval_edge_never_drops_a_confirmed_mode() {
 
 /// The job's start instant, not the time it records or publishes, decides the
 /// query, dates its result and selects the published value. The first job
-/// starts an interval in the past, so a later `Instant::now()` would see its
-/// result expired, or recorded after the next job's start.
+/// starts in the past, so a result dated later than its start would not be due
+/// a query interval after it. It is still held when the reply is projected.
 #[tokio::test]
 async fn the_job_start_dates_the_result_and_selects_the_published_mode() {
     let rig = Rig::new();
-    rig.clock.set(Instant::now().checked_sub(INTERVAL).unwrap());
+    let start = Instant::now() - (INTERVAL - Duration::from_secs(5));
+    rig.clock.set(start);
     rig.reply(DRIVER);
     assert_eq!(
         rig.observe().await.unwrap()["keyboardDriverModeActive"],
@@ -293,7 +299,7 @@ async fn a_new_read_admission_reads_again_and_never_inherits_the_last_mode() {
 
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[tokio::test]
-async fn a_mutation_rebase_carries_the_mode_only_with_its_fresh_verified_read() {
+async fn a_mutation_rebase_carries_the_mode_its_publication_decides_again() {
     let rig = Rig::new();
     rig.reply(DRIVER);
     let verified = rig.snapshot().await.unwrap();
@@ -301,29 +307,26 @@ async fn a_mutation_rebase_carries_the_mode_only_with_its_fresh_verified_read() 
     let rebased = serde_json::to_value(verified.rebase_thermal_mutation(&latest)).unwrap();
     assert_eq!(rebased["deviceVerified"], true);
     assert_eq!(rebased["keyboardDriverModeActive"], true);
-    // Without a fresh read of its own, a rebase keeps the latest status's
-    // verification, which the retained read decided, and carries no mode.
+    // Without a fresh read of its own, a rebase keeps what the latest status
+    // was published with, the mode included.
     let stale = serde_json::to_value(latest.rebase_thermal_mutation(&latest)).unwrap();
     assert_eq!(stale["deviceVerified"], true);
-    assert_eq!(stale["keyboardDriverModeActive"], Value::Null);
-    // Once its read is no longer fresh, the same verified status carries no
-    // mode, and its publication (`ReadSource::project_device`) is not
-    // verified.
+    assert_eq!(stale["keyboardDriverModeActive"], true);
+    // Its publication (`ReadSource::project_device`) decides both again: once
+    // the admission is lost it is neither verified nor carries a mode.
     rig.custody.live.store(false, Ordering::Release);
     let expired = verified.rebase_thermal_mutation(&latest);
-    assert_eq!(
-        serde_json::to_value(&expired).unwrap()["keyboardDriverModeActive"],
-        Value::Null
-    );
     let published = serde_json::to_value(rig.source.project_device(expired)).unwrap();
     assert_eq!(published["deviceVerified"], false);
+    assert_eq!(published["keyboardDriverModeActive"], Value::Null);
     assert_eq!(published["writesBlocked"], true);
 }
 
 /// A mutation publishes its own fresh thermal read through `with_mailbox_read`
-/// without a query, so a mode from the status it replaces is never carried.
+/// without a query. It confirms no mode itself, and its publication shows the
+/// one the source holds now.
 #[tokio::test]
-async fn a_fresh_read_without_its_own_query_publishes_no_mode() {
+async fn a_fresh_read_without_its_own_query_publishes_the_held_mode() {
     let rig = Rig::new();
     rig.reply(DRIVER);
     let verified = rig.snapshot().await.unwrap();
@@ -338,15 +341,103 @@ async fn a_fresh_read_without_its_own_query_publishes_no_mode() {
         .await
         .unwrap()
         .unwrap();
-    let reread = serde_json::to_value(verified.with_mailbox_read(
+    let reread = verified.with_mailbox_read(
         reading.performance,
         crate::service_status::ReadConfirmation::new(Instant::now(), deadline, || true),
-    ))
-    .unwrap();
-    assert_eq!(reread["deviceVerified"], true);
-    assert_eq!(reread["keyboardDriverModeActive"], Value::Null);
+    );
+    let mode = |status: Snapshot| {
+        let status = serde_json::to_value(status).unwrap();
+        assert_eq!(status["deviceVerified"], true);
+        status["keyboardDriverModeActive"].clone()
+    };
+    assert_eq!(mode(reread.clone()), Value::Null);
+    assert_eq!(mode(rig.source.project_device(reread)), true);
     assert_eq!(rig.io.queries(), 1);
     rig.assert_reads_only();
+}
+
+/// Both views of a refresh that reads nothing itself (a subscription refresh
+/// or `getStatus`).
+fn refreshed_modes(rig: &Rig) -> [Value; 2] {
+    rig.source.decorate(&rig.publisher, None).unwrap();
+    rig.published()
+        .map(|status| status["keyboardDriverModeActive"].clone())
+}
+
+async fn held(reply: (u8, [u8; 2])) -> Rig {
+    let rig = Rig::new();
+    rig.reply(reply);
+    rig.observe().await.unwrap();
+    rig
+}
+
+/// Managed keeps the last confirmed mode on every status of the verified
+/// device (`PublishStatusUpdateWithPowerBlock`). So does every native refresh,
+/// with no read of its own and past the thermal reading's retention.
+#[tokio::test]
+async fn a_refresh_without_a_read_keeps_the_confirmed_mode() {
+    for (reply, active) in [(DRIVER, true), (NORMAL, false)] {
+        let rig = held(reply).await;
+        rig.source.expire_for_tests();
+        for _ in 0..3 {
+            assert_eq!(refreshed_modes(&rig), [active, active]);
+        }
+        assert_eq!(rig.published()[0]["confirmedState"], Value::Null);
+        // Up to the interval's end.
+        rig.source
+            .driver_mode
+            .age(INTERVAL - Duration::from_secs(5));
+        assert_eq!(refreshed_modes(&rig), [active, active]);
+        assert_eq!(rig.io.queries(), 1);
+        rig.assert_reads_only();
+    }
+}
+
+/// Every cause that ends the held confirmation makes the published mode
+/// unknown at the next refresh, so the Session Agent passes keys through.
+#[tokio::test]
+async fn each_loss_of_the_confirmation_makes_the_published_mode_unknown() {
+    const UNKNOWN: [Value; 2] = [Value::Null, Value::Null];
+    let losses: [(&str, fn(&Rig)); 6] = [
+        // A session or power notice, a suspend included.
+        ("lifecycle", |rig| {
+            rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
+        }),
+        ("device proof", |rig| {
+            rig.custody.generation.store(8, Ordering::Release);
+        }),
+        // Low power, lost read custody or the Stop: no admission.
+        ("revoked", |rig| {
+            rig.custody.live.store(false, Ordering::Release);
+        }),
+        // A failed read, an owner step that could not confirm the mode, and a
+        // release in doubt all record this.
+        ("unconfirmed", |rig| {
+            let admission = rig.custody.authorize().unwrap();
+            let read = DeviceModeRead::Unconfirmed;
+            rig.source
+                .driver_mode
+                .record(admission, read, Instant::now());
+        }),
+        ("expired", |rig| rig.source.driver_mode.age(INTERVAL)),
+        ("absent device", |rig| {
+            for _ in 0..3 {
+                rig.source.probed(false);
+            }
+        }),
+    ];
+    for (cause, lose) in losses {
+        let rig = held(DRIVER).await;
+        assert_eq!(refreshed_modes(&rig), [true, true], "{cause}");
+        lose(&rig);
+        assert_eq!(refreshed_modes(&rig), UNKNOWN, "{cause}");
+    }
+    // A failed query on the wire.
+    let rig = held(DRIVER).await;
+    rig.advance(INTERVAL);
+    rig.reply(FAILED);
+    rig.observe().await.unwrap();
+    assert_eq!(refreshed_modes(&rig), UNKNOWN);
 }
 
 #[test]
@@ -415,8 +506,7 @@ fn the_compiled_identity_ends_with_the_refused_marker() {
 /// The special-key capability over the real ReadSource: it follows the
 /// Service's own confirmed Driver mode, so every publication carries it, the
 /// read reply and each subscription projection, and each withdrawal of the
-/// confirmation withdraws it from the next one. The subscription feed carries
-/// no mode (a known native difference), so the pair cannot depend on it.
+/// confirmation withdraws it from the next one, with the published mode.
 #[cfg(feature = "service-special-key-bindings-v1")]
 mod special_keys {
     use super::*;
@@ -454,10 +544,8 @@ mod special_keys {
     async fn a_driver_mode_read_publishes_the_pair_to_every_projection_and_refresh() {
         let rig = confirmed_driver_mode().await;
         for projection in rig.published() {
-            // The subscription feed is verified by the read and carries no
-            // mode.
             assert_eq!(projection["deviceVerified"], true);
-            assert_eq!(projection["keyboardDriverModeActive"], Value::Null);
+            assert_eq!(projection["keyboardDriverModeActive"], true);
             assert_eq!(pair(&projection), published());
         }
         assert_eq!(refresh(&rig), [published(), published()]);
@@ -576,6 +664,11 @@ mod special_keys {
                 let value = serde_json::to_value(&status).unwrap();
                 assert_eq!(value["deviceVerified"], verified, "{name}");
                 assert_eq!(pair(&value) == published(), admitted, "{name}");
+                assert_eq!(
+                    value["keyboardDriverModeActive"] == true,
+                    admitted,
+                    "{name}"
+                );
                 assert_eq!(value["firmware"]["modelNumber"], "RZ09-0581", "{name}");
                 frames.push(serde_json::json!({
                     "name": name,

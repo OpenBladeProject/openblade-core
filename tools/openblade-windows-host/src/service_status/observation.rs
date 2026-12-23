@@ -168,6 +168,30 @@ impl Snapshot {
         self
     }
 
+    /// Shows clients the Windows AC presence a missed refresh keeps
+    /// (`client_view`), under the conditions `with_observation` set for a
+    /// current one: the member is published, the device is verified, the
+    /// caller holds the controls and no transient reason stands.
+    #[cfg(feature = "installed-service-candidate")]
+    pub(super) fn show_external_power(&mut self) {
+        const CHECKING_CONNECTION: u64 = 1;
+        const REFRESHING_CONTROLS: u64 = 2;
+        let transient = matches!(
+            self.feature_fields
+                .get("observationReason")
+                .and_then(Value::as_u64),
+            Some(CHECKING_CONNECTION | REFRESHING_CONTROLS)
+        );
+        if self.device_verified
+            && self.control_access == 0
+            && !self.diagnostics.caller_denied
+            && !transient
+            && let Some(present) = self.feature_fields.get_mut("externalPowerPresent")
+        {
+            *present = Value::Bool(true);
+        }
+    }
+
     /// Whether the published power source is retained
     /// (`REASON_RETAINED_POWER_SOURCE`).
     #[cfg(feature = "service-mailbox-observation-v1")]

@@ -85,6 +85,12 @@ pub(super) struct Publication {
 }
 
 impl Publication {
+    /// Whether `other` publishes the same views (`Snapshot::publishes_as`).
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    pub(super) fn publishes_as(&self, other: &Self) -> io::Result<bool> {
+        Ok(self.active.publishes_as(&other.active)?
+            && self.inactive.publishes_as(&other.inactive)?)
+    }
     fn for_peer(&self, stream: &dyn Stream, original: Caller) -> Result<Snapshot, ExchangeError> {
         let access = refresh_caller(stream, original)?
             .access()

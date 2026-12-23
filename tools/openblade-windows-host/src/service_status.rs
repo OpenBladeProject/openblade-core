@@ -35,11 +35,14 @@ pub(crate) use one_shot::MICROPHONE_MUTE_INDICATOR;
 pub(crate) use one_shot::OneShotLaptopControl;
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
 pub(crate) use one_shot::OneShotStatus;
+#[path = "service_status/client_view.rs"]
+mod client_view;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "service_status/fan_stop.rs"]
 pub(crate) mod fan_stop;
 #[path = "service_status/observation.rs"]
 pub(crate) mod observation;
+pub(crate) use client_view::ClientStatus;
 #[path = "service_status/thermal_convergence.rs"]
 pub(crate) mod thermal_convergence;
 use thermal_convergence::ThermalConvergence;
@@ -1413,18 +1416,19 @@ struct ObservedFanStopMember {
 
 #[derive(Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub(crate) struct StatusResponse {
+pub(crate) struct StatusResponse<S = ClientStatus> {
     frame: Frame,
     version: i32,
     request_id: String,
     success: bool,
     error: Option<String>,
-    status: Option<Snapshot>,
+    status: Option<S>,
     result: Option<Value>,
     archive: Option<Value>,
     error_code: Option<i32>,
 }
 
+/// What the Service writes, which carries only the client's form of a status.
 impl StatusResponse {
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn mutation(request: &StatusRequest, outcome: Value) -> Self {
@@ -1450,7 +1454,7 @@ impl StatusResponse {
             request_id: request.header().1.to_ascii_lowercase(),
             success: true,
             error: None,
-            status: Some(status),
+            status: Some(ClientStatus::of(status)),
             result: None,
             archive: None,
             error_code: None,
@@ -1490,7 +1494,10 @@ impl StatusResponse {
             error_code,
         }
     }
+}
 
+/// What a client reads.
+impl StatusResponse<Snapshot> {
     #[cfg(all(test, feature = "installed-service-candidate"))]
     pub(crate) fn verify(payload: &[u8], request: &StatusRequest) -> io::Result<()> {
         Self::decode(payload, request, Some(0)).map(drop)
@@ -1560,23 +1567,23 @@ impl StatusResponse {
 #[cfg(feature = "installed-service-candidate")]
 #[derive(Serialize)]
 #[serde(tag = "frame", rename_all = "camelCase")]
-enum Event<'a> {
-    StatusEvent { version: i32, status: &'a Snapshot },
+enum Event {
+    StatusEvent { version: i32, status: ClientStatus },
 }
 
 #[cfg(feature = "installed-service-candidate")]
-impl<'a> Event<'a> {
-    fn of(status: &'a Snapshot) -> Self {
+impl Event {
+    fn of(status: &Snapshot) -> Self {
         Self::StatusEvent {
             version: PROTOCOL_VERSION,
-            status,
+            status: ClientStatus::of(status.clone()),
         }
     }
 }
 
 /// The subscription event that carries `status`.
 #[cfg(feature = "installed-service-candidate")]
-pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + '_ {
+pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + use<> {
     Event::of(status)
 }
 
@@ -1733,6 +1740,11 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_owned: bool,
+    // What clients are shown of the last completed observation while the
+    // current refresh is late (`client_view`). No decision reads it.
+    #[cfg(feature = "installed-service-candidate")]
+    #[serde(skip)]
+    retained: Option<Box<client_view::Retained>>,
     revision: i64,
     device_verified: bool,
     writes_blocked: bool,
@@ -1939,6 +1951,7 @@ impl Snapshot {
             hyperboost_journal_blocked: false,
             write_pending: false,
             hyperboost_owned: false,
+            retained: None,
             revision,
             device_verified: false,
             writes_blocked: true,
@@ -2218,7 +2231,9 @@ impl Snapshot {
     }
     /// Managed `KeyboardDriverModeActive`: the confirmed firmware mode, true for
     /// Driver and false for Normal, whoever set it. Unknown is null, and so is
-    /// any mode on an unverified status.
+    /// any mode on an unverified status. `ReadSource::project_device` applies
+    /// the mode it holds to every publication. It is published only: no
+    /// decision inside the Service reads the member.
     #[cfg(all(windows, feature = "service-keyboard-driver-mode-read-v1"))]
     pub(crate) fn with_keyboard_driver_mode(mut self, active: Option<bool>) -> Self {
         let active = active.filter(|_| self.device_verified);
@@ -3022,6 +3037,7 @@ impl Snapshot {
         #[cfg(feature = "service-lighting-policy-v1")]
         result.mask_lighting_preferences();
         result.full_charge_override = false;
+        result.drop_retained_private();
         result.diagnostics.private = None;
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
@@ -3324,6 +3340,7 @@ impl Snapshot {
         // a fresh read below may copy.
         #[cfg(feature = "service-lighting-policy-v1")]
         self.copy_lighting_preferences(&mut result);
+        result.carry_retained_private(self);
         result.diagnostics.private = self.diagnostics.private.clone();
         // Both accepted fan/performance deltas reaching this shared rebase
         // reconstructed and decoded private profiles before returning a status.
@@ -3420,6 +3437,12 @@ impl Snapshot {
 #[cfg(all(test, feature = "installed-service-candidate"))]
 #[path = "service_status/capability_tests.rs"]
 mod capability_tests;
+#[cfg(test)]
+#[path = "service_status/client_view_guard_tests.rs"]
+mod client_view_guard_tests;
+#[cfg(all(test, feature = "installed-service-candidate"))]
+#[path = "service_status/client_view_tests.rs"]
+mod client_view_tests;
 #[cfg(test)]
 mod object_tests;
 #[cfg(all(test, feature = "installed-service-candidate"))]

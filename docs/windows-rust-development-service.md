@@ -243,11 +243,15 @@ is missing, fails validation or names another mode. A status for an unverified
 device is `null`. Managed reads once at startup and then every 15 seconds. The
 native Service adds no loop: the query follows the thermal getter in the same
 serialized, freshly admitted read job, once the last result is 15 seconds old.
-Until then, each fresh read under the same admission publishes the cached
-result without reading it again. One instant per job decides the query and
-selects the published value. A result is bound to the read admission that
-produced it, so a lifecycle, custody or generation change makes it unknown
-until a new job reads it.
+Until then, every status of the verified device publishes the held result,
+whether or not it read anything itself (`ReadSource::project_device`), as
+managed's do. A result is bound to the read admission that produced it, so a
+session or power notice, a suspend, lost read custody or a new device proof
+makes it unknown at the next status until a new job reads it. So do a failed
+read, a result that is 15 seconds old and a device that is no longer verified.
+Managed has no age limit. With the ownership feature below, its step reads
+again as the result ends; with special keys as well, 5 seconds before that, so
+a steady mode is never withdrawn.
 
 The query has its own one-second budget and never takes the last 500 ms of the
 job, which leave time for retirement and the final admission check. A failed,
@@ -2211,11 +2215,11 @@ Differences from managed:
 - Lighting does not set `writesBlocked`, where managed folds it in. Native
   resolves a lighting doubt only at the next lighting request, and a blocked
   status would disable the controls that send one.
-- Managed keeps its published status while an observation is late. A native
-  status refresh that brings nothing within its second keeps only the host
-  message and `firmwareCompatibility`, for at most 30 s after the last completed
-  observation and never across a session or power notice. Every other member
-  becomes unknown at once, because the Tray, an Agent or an admission acts on it.
+- Managed keeps its published status while an observation is late, without a
+  limit. Native shows clients the last completed observation for at most 30 s
+  after it completed, and ends it at a session, suspend or resume notice (a
+  power-setting notice, such as the display turning off, does not end it). See
+  [a late status refresh](#a-late-status-refresh).
 - Managed counts a read failure at its next observation, which the tray or the
   periodic loop asks for. A verified native device whose read failed owes one
   read every 15 s until it succeeds or the third fails.
@@ -2226,6 +2230,44 @@ Differences from managed:
   local development deployment. Native shows `X.Y.Z` in each, with `+<rev>` when
   the build is bound to a source revision: the package scripts name the channel
   after the build.
+
+### A late status refresh
+
+A status refresh that brings nothing within its second leaves its own facts
+unknown. The Service then holds two views of one publication:
+
+- **The current status** (`Snapshot`) says only what this refresh established.
+  Every decision inside the Service reads it: saved intent, convergence, the fan
+  curve, automatic Fan Stop, the battery reading and each write. The pending
+  HyperBoost restore (`hyperBoostRestorePending`, `hyperBoostJournalSafetyBlock`)
+  is the one fact it carries over, because it only blocks.
+- **The client's status** (`ClientStatus`, in `service_status/client_view.rs`)
+  is the form sent to the Tray and the Agents. It adds what the last completed
+  observation showed, as managed's published status does.
+
+`ClientStatus` can only be built from a status and serialized, so a retained
+value cannot reach a decision. `client_view_guard_tests` keeps it that way.
+
+| Member | Shown while a refresh is late |
+|---|---|
+| Host message, `firmwareCompatibility` | As last observed |
+| `activePowerSource` | Battery stays battery, with the user's settings for battery, unless the Service's own Windows reading says AC |
+| `externalPowerPresent` | Stays true, and is cleared at once when the Service's own Windows reading fails or finds battery power |
+| `potentialControllers`, `controllerDetectionWarning` | As last observed. A controller named there also shows convergence paused |
+| `unsupportedLaptop`, `displayBrightnessHidAvailability`, HyperBoost eligibility and its blocking controllers | As last observed |
+| `fanStopStatus` | As last observed, with the guardian's current state. `canStop` follows everything a Stop needs now except the late evidence |
+| `writesBlocked` | Always the current status's own |
+
+Where a client can still see a difference from managed:
+
+- While a refresh is late on battery, convergence shows that power is not
+  settled where managed keeps its last state.
+- A Stop that is offered is refused until the next completed refresh.
+- `writesBlocked` can be true where managed's is false, so what waits for it
+  (automatic THX settings, the performance shortcut, the mute lights and Fn
+  input) waits for the next refresh.
+- Without a Windows reading, a completed refresh on AC shows an unknown source
+  where managed keeps the last class.
 
 ## Compile the installed service launch boundary
 

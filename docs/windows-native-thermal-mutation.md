@@ -5282,6 +5282,10 @@ Deviations from managed:
   caller; here a status for another pair, which no projection decided it
   for (another user, or the owner outside the console session, whose Stop
   the entry admission refuses), shows it false.
+- While a status refresh is late, clients keep the offer the last completed
+  observation gave, decided from everything else a Stop needs now
+  ([a late status refresh](windows-rust-development-service.md#a-late-status-refresh)).
+  The request itself is refused until a refresh completes.
 - Managed's idle maintenance fences when an admission reports an unresolved
   transaction. Here only a Stop request and an owned reconciliation do; an
   idle pass withholds `canStop`.
