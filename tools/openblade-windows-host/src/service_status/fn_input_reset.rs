@@ -92,14 +92,21 @@ pub(crate) fn fn_input_reset_vectors() -> Vec<FnInputResetRow> {
         .collect()
 }
 
-/// One section's rows, each frame the base with the section's own patch,
-/// if any, and then the step's.
 #[cfg(test)]
-fn recorded<E>(
-    section: &str,
-    patch: Option<&str>,
-    expect: impl Fn(&Value) -> E,
-) -> Vec<(String, Vec<(Step, E)>)> {
+fn recording() -> Value {
+    serde_json::from_str(include_str!("../../tests/data/fn-input-reset-vectors.json")).unwrap()
+}
+
+/// The status every recorded patch starts from.
+#[cfg(test)]
+pub(crate) fn recorded_base() -> Value {
+    let base: Value = serde_json::from_str(recording()["base"].as_str().unwrap()).unwrap();
+    base["status"].clone()
+}
+
+/// `status` with a recorded patch, JSON written with single quotes.
+#[cfg(test)]
+pub(crate) fn patched(mut status: Value, patch: &str) -> Value {
     fn merge(target: &mut Value, patch: &Value) {
         for (name, value) in patch.as_object().unwrap() {
             match (target.get_mut(name), value) {
@@ -110,16 +117,25 @@ fn recorded<E>(
             }
         }
     }
-    let parse = |patch: &str| serde_json::from_str::<Value>(&patch.replace('\'', "\"")).unwrap();
+    merge(
+        &mut status,
+        &serde_json::from_str(&patch.replace('\'', "\"")).unwrap(),
+    );
+    status
+}
 
-    let recorded: Value =
-        serde_json::from_str(include_str!("../../tests/data/fn-input-reset-vectors.json")).unwrap();
-    let mut base: Value = serde_json::from_str(recorded["base"].as_str().unwrap()).unwrap();
+/// One section's rows, each frame the base with the section's own patch,
+/// if any, and then the step's.
+#[cfg(test)]
+fn recorded<E>(
+    section: &str,
+    patch: Option<&str>,
+    expect: impl Fn(&Value) -> E,
+) -> Vec<(String, Vec<(Step, E)>)> {
+    let recorded = recording();
+    let mut base = recorded_base();
     if let Some(patch) = patch {
-        merge(
-            &mut base["status"],
-            &parse(recorded[patch].as_str().unwrap()),
-        );
+        base = patched(base, recorded[patch].as_str().unwrap());
     }
     recorded[section]
         .as_array()
@@ -136,11 +152,9 @@ fn recorded<E>(
                     let step = match step.as_str().unwrap() {
                         "reconnect" => Step::Reconnect,
                         "fail" => Step::Fail,
-                        patch => {
-                            let mut status = base["status"].clone();
-                            merge(&mut status, &parse(patch));
-                            Step::Status(Box::new(serde_json::from_value(status).unwrap()))
-                        }
+                        patch => Step::Status(Box::new(
+                            serde_json::from_value(patched(base.clone(), patch)).unwrap(),
+                        )),
                     };
                     (step, expect(expected))
                 })

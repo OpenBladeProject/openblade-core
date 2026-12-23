@@ -279,13 +279,11 @@ impl Store {
         Ok(view.physical.map(|_| view.tail))
     }
     pub(super) fn join_row(&self, entry: &Entry, _raw: &[u8]) -> io::Result<()> {
-        if !self.active_records.contains_key(&entry.owner) {
-            return Err(
-                crate::installed::readiness::thermal_mutation::fatal_admission(
-                    "Thermal journal original owner binding changed.",
-                ),
-            );
-        }
+        let original = self.runs.owner(&entry.owner).ok_or_else(|| {
+            crate::installed::readiness::thermal_mutation::fatal_admission(
+                "Thermal journal original owner binding changed.",
+            )
+        })?;
         if entry.tfc.is_some()
             || entry.battery.is_some()
             || entry
@@ -293,34 +291,33 @@ impl Store {
                 .as_ref()
                 .is_some_and(|f| openblade_domain::fan_history::coexists(&f.contract))
         {
-            let original = self.active_records.get(&entry.owner).ok_or_else(deny)?;
             #[cfg(test)]
             if self.verifier.is_some() {
                 return self.battery_producer_fixture.as_ref().ok_or_else(deny)?(
-                    original,
+                    &original,
                     entry.tfc.is_some(),
                 );
             }
             let mut cache = self.battery_producers.lock().map_err(|_| deny())?;
-            if !cache.contains_key(&original.epoch) {
+            if !cache.contains_key(original.epoch) {
                 let proof = crate::native_package::historical_battery_producer(
                     self.path.parent().ok_or_else(deny)?,
-                    &original.installation,
-                    &original.epoch,
-                    &original.artifact,
+                    original.installation,
+                    original.epoch,
+                    original.artifact,
                 )?;
-                cache.insert(original.epoch.clone(), proof);
+                cache.insert(original.epoch.to_owned(), proof);
             }
             if entry.tfc.is_some() {
                 cache
-                    .get(&original.epoch)
+                    .get(original.epoch)
                     .ok_or_else(deny)?
                     .verify_temporary()?;
             }
-            cache.get(&original.epoch).ok_or_else(deny)?.verify(
-                &original.installation,
-                &original.epoch,
-                &original.artifact,
+            cache.get(original.epoch).ok_or_else(deny)?.verify(
+                original.installation,
+                original.epoch,
+                original.artifact,
             )?;
         }
         Ok(())

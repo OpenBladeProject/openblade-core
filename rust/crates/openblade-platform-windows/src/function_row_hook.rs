@@ -244,6 +244,8 @@ struct Shared {
     recovery: AtomicUsize,
     pending: AtomicUsize,
     retired: AtomicBool,
+    /// This run's hook is in place.
+    installed: AtomicBool,
     owns_slot: AtomicBool,
     handoff_ready: AtomicBool,
     slot: OnceLock<&'static AtomicBool>,
@@ -370,6 +372,12 @@ impl HookControl {
 
     pub fn needs_recovery(&self, reason: Recovery) -> bool {
         self.0.recovery.load(SeqCst) & reason as usize != 0
+    }
+
+    /// This run's hook is installed now: every earlier key passed, and so does
+    /// every later one.
+    pub fn installed(&self) -> bool {
+        self.0.installed.load(SeqCst)
     }
 
     /// This run has no remaining native or output ownership. A refused start
@@ -671,6 +679,7 @@ impl FunctionRowHook {
             ),
         };
         let mut handle = messages.install(&shared)?;
+        shared.installed.store(true, SeqCst);
         callback.layer.installed_at = messages.message_time();
         let mut drain_deadline = None;
         let mut reinstalls = Reinstalls::default();
@@ -702,6 +711,7 @@ impl FunctionRowHook {
             shared.flag(Recovery::KeysHeld);
             shared.flag(Recovery::ReleaseLost);
         }
+        shared.installed.store(false, SeqCst);
         if let Err(code) = messages.uninstall(handle, &shared) {
             shared.flag(Recovery::UnhookUnconfirmed);
             return Err(HookError::Unhook {

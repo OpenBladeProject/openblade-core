@@ -231,6 +231,10 @@ public sealed class SetupPayloadNativeFolderTests
         public void EnsureClear()
         {
         }
+
+        public void EnsureNoForeignReservation(int? serviceProcessId)
+        {
+        }
     }
 
     // Records every path Setup looks at, to show which ones it never touched.

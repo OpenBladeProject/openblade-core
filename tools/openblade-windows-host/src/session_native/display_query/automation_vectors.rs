@@ -8,14 +8,15 @@
 //!
 //! Native differs from managed in exactly the cases `DIFFERENCES` names,
 //! each with the members it records instead and why.
-use super::{GAME, Panel, Rig, settings};
+use super::{GAME, Panel, Rig, inert, settings};
 use crate::session_native::{
     display_query::{
         automation::Applier,
         manual_write::ManualWriteOutcome,
-        observation::Snapshot,
+        observation::{SharedBrightness, Snapshot},
         profile_apply::{Applied, ApplyProfile, Settings},
         recovery::{Fields, Status, Target},
+        write::Gate,
     },
     power_admission::PowerContext,
 };
@@ -202,6 +203,10 @@ impl Replay<'_> {
 }
 
 impl Applier for Replay<'_> {
+    fn shared(&self) -> (Gate, SharedBrightness) {
+        (Gate::default(), inert())
+    }
+
     fn query(&mut self, _: &AtomicBool) -> io::Result<Snapshot> {
         self.queries += 1;
         Ok(self.panel.snapshot())

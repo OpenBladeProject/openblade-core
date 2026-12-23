@@ -41,7 +41,8 @@ public sealed record WindowsSetupPlatformOptions(
     string? BundleOwnerId = null,
     string? CurrentUserSid = null,
     ISetupGuardianQuiescenceGuard? GuardianQuiescenceGuard = null,
-    IPawnIoPrerequisite? PawnIoPrerequisite = null);
+    IPawnIoPrerequisite? PawnIoPrerequisite = null,
+    TimeSpan? GuardianExitTimeout = null);
 
 public sealed class WindowsSetupPlatform : ISetupPlatform
 {
@@ -50,6 +51,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private const int ServiceDoesNotExist = 1060;
     private static readonly TimeSpan ServiceHealthTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CandidateServiceHealthTimeout = TimeSpan.FromSeconds(10);
+    private static readonly TimeSpan GuardianExitPoll = TimeSpan.FromMilliseconds(100);
     private readonly SetupPaths paths;
     private readonly string payloadDirectory;
     private readonly ISetupPayloadFileSystem payloadFileSystem;
@@ -61,6 +63,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private readonly ISetupFileOperations fileOperations;
     private readonly ISetupProcessOperations processOperations;
     private readonly ISetupGuardianQuiescenceGuard guardianQuiescenceGuard;
+    private readonly TimeSpan guardianExitTimeout;
     private readonly IMachineDataDirectorySecurity machineDataDirectorySecurity;
     private readonly IUninstallRegistration uninstallRegistration;
     private readonly IBundleOwnershipRegistration bundleOwnershipRegistration;
@@ -148,6 +151,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         processOperations = options.ProcessOperations ?? new WindowsSetupProcessOperations();
         guardianQuiescenceGuard = options.GuardianQuiescenceGuard ??
             new SetupGuardianQuiescenceGuard(paths, processOperations, payloadFileSystem.GetAttributes);
+        guardianExitTimeout = options.GuardianExitTimeout ?? TimeSpan.FromSeconds(10);
         machineDataDirectorySecurity = options.MachineDataDirectorySecurity
             ?? new WindowsMachineDataDirectorySecurity();
         uninstallRegistration = options.UninstallRegistration ?? new WindowsUninstallRegistration();
@@ -327,6 +331,16 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         observed.ServiceType == 0x10 && observed.StartType == 2 && observed.Account == "LocalSystem"
         && observed.CommandLine == $"\"{ManagedServicePath}\"";
 
+    // A guardian ends by itself when its Service stops. While the Service runs,
+    // only the checks after its stop can tell whether one stayed, but a
+    // reservation that is not that Service's stays in any case.
+    public async Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken)
+    {
+        SetupServiceStatus? service = await serviceControl.GetStatusAsync(ServiceName, cancellationToken);
+        if (service?.State == SetupServiceState.Running) { guardianQuiescenceGuard.EnsureNoForeignReservation(service.ProcessId); }
+        else { guardianQuiescenceGuard.EnsureClear(); }
+    }
+
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)
     {
         // Set before a possibly submitted native stop/retirement, including a
@@ -343,7 +357,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         using var managedStop = needsHandoff ? await CaptureManagedMailboxStopAsync(state, cancellationToken) : null;
 
         await StopPredecessorServiceAsync(nativeStop, [ServiceNotActive], cancellationToken);
-        guardianQuiescenceGuard.EnsureClear();
+        stopStarted += await WaitForGuardianExitAsync(cancellationToken);
         if (managedStop is not null)
         {
             var transfer = managedTransfer ?? throw new IOException("Managed handoff request was not retained.");
@@ -911,10 +925,28 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             return;
         }
 
-        guardianQuiescenceGuard.EnsureClear();
+        stopStarted += await WaitForGuardianExitAsync(cancellationToken);
         await ConfirmNativeStopAsync(nativeStop, TimeSpan.FromSeconds(30) - System.Diagnostics.Stopwatch.GetElapsedTime(stopStarted), cancellationToken).ConfigureAwait(false);
         await serviceControl.RunAsync(["delete", ServiceName], [ServiceDoesNotExist], cancellationToken);
         await serviceControl.WaitForDeletionAsync(ServiceName, TimeSpan.FromSeconds(30), cancellationToken);
+    }
+
+    // The guardian of a stopped Service returns the fans to Automatic and ends
+    // by itself, which can take a moment longer than the Service. Returns the
+    // time this took, which does not count against the Service's stop budget.
+    private async Task<long> WaitForGuardianExitAsync(CancellationToken cancellationToken)
+    {
+        long started = System.Diagnostics.Stopwatch.GetTimestamp();
+        while (true)
+        {
+            try
+            {
+                guardianQuiescenceGuard.EnsureClear();
+                return System.Diagnostics.Stopwatch.GetTimestamp() - started;
+            }
+            catch (InvalidOperationException) when (System.Diagnostics.Stopwatch.GetElapsedTime(started) < guardianExitTimeout) { }
+            await Task.Delay(GuardianExitPoll, cancellationToken);
+        }
     }
 
     private Task StopServiceAndWaitForExitAsync(CancellationToken cancellationToken) =>

@@ -115,12 +115,17 @@ pub(super) struct Scripted {
     pub(super) results: VecDeque<(Status, Option<&'static str>, Fields)>,
     pub(super) applied: Vec<(Settings, PowerContext)>,
     pub(super) queries: usize,
+    gate: Gate,
     /// Every apply also reports a fatal reply failure.
     fatal: bool,
     during: Option<During>,
 }
 
 impl Applier for Scripted {
+    fn shared(&self) -> (Gate, SharedBrightness) {
+        (self.gate.clone(), inert())
+    }
+
     fn query(&mut self, canceled: &AtomicBool) -> io::Result<Snapshot> {
         self.queries += 1;
         if self.query_fails {
@@ -1373,6 +1378,10 @@ struct Blocking {
 }
 
 impl Applier for Blocking {
+    fn shared(&self) -> (Gate, SharedBrightness) {
+        (Gate::default(), inert())
+    }
+
     fn query(&mut self, _: &AtomicBool) -> io::Result<Snapshot> {
         Ok(Panel::default().snapshot())
     }
@@ -1608,6 +1617,10 @@ fn inert() -> SharedBrightness {
 struct HostApplier(PanelHost);
 
 impl Applier for HostApplier {
+    fn shared(&self) -> (Gate, SharedBrightness) {
+        (Gate::default(), inert())
+    }
+
     fn query(&mut self, canceled: &AtomicBool) -> io::Result<Snapshot> {
         self.0.query(&inert(), canceled)
     }
@@ -1628,6 +1641,9 @@ impl Applier for HostApplier {
     }
 }
 
+#[cfg(openblade_function_row_brightness)]
+#[path = "automation_step_tests.rs"]
+mod beside_steps;
 #[path = "automation_status_tests.rs"]
 mod status;
 #[path = "automation_vectors.rs"]
@@ -1742,7 +1758,7 @@ mod function_row_step {
         let rig = owned_brightness();
         let before = (rig.flags(), rig.file.record());
         assert_eq!(before.0, IDLE);
-        assert!(rig.recovery().begin_step(Some(1)));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
         rig.recovery().complete_step(Status::Succeeded, Some(1));
         assert_eq!((rig.flags(), rig.file.record()), before);
 
@@ -1854,71 +1870,125 @@ mod function_row_step {
         assert_eq!(rig.last(), (Status::Succeeded, None));
     }
 
-    /// A manual write left unresolved after an unconfirmed step makes the
-    /// pause no longer the step's alone: the read resolves it as a manual
-    /// write's, ending the hold and resuming.
+    /// An explicit read resolves a manual write's doubt as it does without the
+    /// step's: it ends the hold and resumes.
     #[test]
     fn an_unresolved_manual_write_after_a_step_resolves_as_a_manual_write() {
         let rig = Rig::new();
         rig.observe(target(1, None));
         rig.run(&mut Scripted::default());
-        assert!(rig.recovery().begin_step(Some(1)));
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
         rig.recovery().complete_step(Status::Indeterminate, Some(1));
         assert!(rig.recovery().begin(Fields::HDR, Some(1)));
         rig.recovery()
             .complete(Status::Indeterminate, &Panel::default().snapshot());
+        assert_eq!(rig.flags().0, (true, true, Fields::HDR));
         assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
         assert_eq!(rig.flags().0, (false, false, Fields::default()));
+        assert_eq!(rig.recovery().unresolved(), Fields::default());
         assert_eq!(rig.file.record()["ManualHold"], false);
     }
 
-    /// Review probe A: managed's step leaves a manual hold alone, so the read
-    /// that resolves an unconfirmed step keeps it and schedules nothing.
+    /// Beside an admitted transition the step still owns its doubt. The record
+    /// names it as a step's only once the transition, which may write the same
+    /// field, is through: until then a restart leaves that field to an explicit
+    /// read, as it does after any transition cut short.
     #[test]
-    fn an_unconfirmed_step_keeps_a_manual_hold_through_the_resolving_read() {
-        let rig = Rig::new();
-        rig.observe(target(1, None));
-        rig.run(&mut Scripted::default());
-        assert!(rig.recovery().begin(Fields::BRIGHTNESS, Some(1)));
-        rig.recovery()
-            .complete(Status::Succeeded, &Panel::default().snapshot());
-        let held = rig.flags();
-        assert_eq!(held.0, (true, false, Fields::default()));
-        assert!(rig.recovery().begin_step(Some(1)));
-        rig.recovery().complete_step(Status::Indeterminate, Some(1));
-        assert!(rig.paused());
-        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
-        assert_eq!(rig.flags(), held);
-        assert!(!rig.recovery().unresolved().brightness);
-        assert!(rig.recovery().scheduled().is_none());
-        let record = rig.file.record();
-        assert_eq!(record["ManualHold"], true);
-        assert_eq!(record["AutomaticWritesPaused"], false);
-        assert_eq!(record["UncertainBrightness"], false);
+    fn a_step_during_a_transition_owns_its_doubt() {
+        for (field, named) in [(Fields::REFRESH, true), (Fields::BRIGHTNESS, false)] {
+            let rig = Rig::new();
+            rig.observe(target(1, None));
+            rig.observe(target(0, None));
+            let transition = rig.recovery().take_transition().unwrap();
+            let base = transition.target.base.clone();
+            assert_eq!(
+                rig.recovery()
+                    .admit_transition(&transition, Fields::default(), &base),
+                Some(true)
+            );
+            let restarted = || Rig::with(Memory::with(&rig.file.record().to_string()));
+            let doubts = |rig: &Rig| rig.recovery().step_doubt(field).is_some();
+            assert!(rig.recovery().begin_step(field, Some(0)));
+            assert_eq!(doubts(&restarted()), named);
+            rig.recovery().complete_step(Status::Indeterminate, Some(0));
+            assert!(doubts(&rig));
+            assert!(!transition.cancel.canceled());
+            let restart = restarted();
+            assert_eq!(doubts(&restart), named);
+            assert!(restart.recovery().unresolved().overlaps(field));
+            assert_eq!(restart.flags().0, (false, true, Fields::BRIGHTNESS));
+
+            rig.recovery().complete_transition(
+                &transition,
+                true,
+                Status::Failed,
+                None,
+                Fields::default(),
+            );
+            for rig in [&rig, &restarted()] {
+                assert_eq!(rig.flags(), IDLE);
+                assert!(doubts(rig));
+            }
+        }
     }
 
+    /// A transition's own doubt about a field refuses the key, whose read
+    /// does not resolve it.
     #[test]
-    fn an_unconfirmed_step_pauses_automation_until_an_explicit_read() {
-        let rig = owned_brightness();
+    fn a_step_resolves_no_doubt_of_a_transition() {
+        let rig = Rig::new();
         rig.observe(target(1, None));
-        assert!(rig.recovery().scheduled().is_some());
-        assert!(rig.recovery().begin_step(Some(1)));
-        rig.recovery().complete_step(Status::Indeterminate, Some(1));
-        // Paused with brightness unresolved, without a hold; the pending
-        // transition is canceled and no trigger schedules another.
-        assert_eq!(rig.flags().0, (false, true, Fields::BRIGHTNESS));
-        assert!(rig.recovery().unresolved().brightness);
-        assert!(rig.recovery().scheduled().is_none());
-        assert_eq!(rig.observe(target(0, None)), Observation::SameSource);
-        assert!(rig.recovery().scheduled().is_none());
-        let record = rig.file.record();
-        assert_eq!(record["ManualHold"], false);
-        assert_eq!(record["AutomaticWritesPaused"], true);
-        assert_eq!(record["UncertainBrightness"], true);
+        rig.observe(target(0, None));
+        let mut applier = Scripted {
+            results: [(Status::Indeterminate, Some(UNCERTAIN), Fields::BRIGHTNESS)].into(),
+            ..Scripted::default()
+        };
+        rig.run(&mut applier).unwrap().0.unwrap();
+        for restart in [false, true] {
+            let restarted = Rig::with(rig.file.clone());
+            let rig = if restart { &restarted } else { &rig };
+            assert_eq!(rig.recovery().step_doubt(Fields::BRIGHTNESS), None);
+            let before = (rig.flags(), rig.file.record());
+            let ((outcome, _), _) = step_beside(rig, None);
+            assert_eq!(outcome.status, Status::Blocked);
+            assert_eq!((rig.flags(), rig.file.record()), before);
+        }
+    }
 
-        // A complete explicit read resumes the latest target.
-        assert!(rig.recovery().explicit_read(&Panel::default().snapshot()));
-        assert!(!rig.recovery().unresolved().brightness);
-        assert_eq!(rig.recovery().scheduled().unwrap().target.source, 0);
+    /// Where a transition ends in doubt about a field that a step beside it
+    /// also left in doubt, a step's read resolves only the step's.
+    #[test]
+    fn a_step_s_read_leaves_a_transition_s_doubt_about_the_same_field() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        let transition = rig.recovery().take_transition().unwrap();
+        rig.recovery()
+            .admit_transition(&transition, Fields::default(), &transition.target.base)
+            .unwrap();
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(0)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(0));
+        let lost = io::Error::other("the display worker was lost");
+        rig.recovery().fail_transition(&transition, true, &lost);
+        let taken = rig.recovery().step_doubt(Fields::BRIGHTNESS).unwrap();
+        let read = Panel::default().snapshot();
+        rig.recovery()
+            .resolve_step(Fields::BRIGHTNESS, &read, taken);
+        assert_eq!(rig.recovery().step_doubt(Fields::BRIGHTNESS), None);
+        assert_eq!(rig.recovery().unresolved(), Fields::BRIGHTNESS);
+        assert_eq!(rig.flags().0, (true, true, Fields::BRIGHTNESS));
+    }
+
+    /// A step refused because it could not be recorded leaves the first
+    /// status to automation, as without the key.
+    #[test]
+    fn an_unrecorded_step_records_no_source() {
+        let rig = Rig::new();
+        rig.file.allow.store(0, Ordering::SeqCst);
+        assert!(!rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
+        rig.file.allow.store(usize::MAX, Ordering::SeqCst);
+        assert_eq!(rig.flags(), IDLE);
+        let first = rig.observe(target(1, None));
+        assert_eq!(first, Observation::BaselineEstablished);
     }
 }
