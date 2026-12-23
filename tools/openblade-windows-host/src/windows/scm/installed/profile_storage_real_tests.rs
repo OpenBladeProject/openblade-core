@@ -562,3 +562,35 @@ fn shared_user_data_and_its_thermal_convergence_ledger_go_to_native_and_back() {
     assert!(!open().pending());
     assert_eq!(root.contents(), native);
 }
+
+/// A new account's empty folder gets the documents managed itself writes for
+/// it, and nothing else: `defaults` is what managed left in the vector.
+#[test]
+fn a_new_account_gets_the_defaults_managed_writes() {
+    let pinned: Value = serde_json::from_str(include_str!(
+        "../../../../tests/data/new-user-data-vector.json"
+    ))
+    .unwrap();
+    let managed: BTreeMap<String, Vec<u8>> = pinned
+        .as_object()
+        .unwrap()
+        .iter()
+        .map(|(name, text)| (name.clone(), text.as_str().unwrap().as_bytes().to_vec()))
+        .collect();
+    let root = Root::holding("new", &BTreeMap::new());
+
+    let open = |admit: fn() -> io::Result<()>| {
+        Storage::open_account(
+            Box::new(root.files()),
+            SID,
+            str::eq_ignore_ascii_case,
+            admit,
+        )
+        .unwrap()
+    };
+    drop(open(|| Ok(())));
+    assert_eq!(root.contents(), managed);
+    // A restart finds them and changes nothing, whatever it is told.
+    drop(open(|| panic!("nothing to write")));
+    assert_eq!(root.contents(), managed);
+}

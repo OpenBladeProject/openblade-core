@@ -80,6 +80,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/fan-curve-vectors.json" Link="fan-curve-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/cooling-pad-vectors.json" Link="cooling-pad-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/shared-user-data-vectors.json" Link="shared-user-data-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/new-user-data-vector.json" Link="new-user-data-vector.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

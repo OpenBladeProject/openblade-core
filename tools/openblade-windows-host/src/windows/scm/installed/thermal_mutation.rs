@@ -17,7 +17,7 @@ use super::thermal_native::PreferencesGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
 #[cfg(not(test))]
-use super::thermal_native::{CustodialFiles, ProtectedFiles};
+use super::thermal_native::{CustodialFiles, user_folder::MachineFolder};
 use super::{
     Caller, Logon,
     mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
@@ -1587,23 +1587,22 @@ impl Runtime {
                         return Err(io::ErrorKind::PermissionDenied.into());
                     }
                     stores.take();
-                    let root = crate::service_install_identity::known_folder(
-                        &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
-                    )?
-                    .join("OpenBlade")
-                    .join("users")
-                    .join(sid);
-                    *stores = Some((
-                        sid.to_owned(),
-                        Storage::open_with(
-                            Box::new(CustodialFiles {
-                                user: ProtectedFiles::open_at(&root)?,
-                                custody,
-                            }),
-                            sid,
-                            super::thermal_native::same_path,
-                        )?,
-                    ));
+                    let machine = MachineFolder(
+                        crate::service_install_identity::known_folder(
+                            &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
+                        )?
+                        .join("OpenBlade"),
+                    );
+                    let storage = Storage::open_account(
+                        Box::new(CustodialFiles {
+                            user: machine.open_user(sid)?,
+                            custody,
+                        }),
+                        sid,
+                        super::thermal_native::same_path,
+                        || machine.require_no_import(sid),
+                    )?;
+                    *stores = Some((sid.to_owned(), storage));
                 }
                 Ok((stores.as_ref().unwrap().1.clone(), guard))
             }),

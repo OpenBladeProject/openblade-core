@@ -323,11 +323,12 @@ including when the resume is missed and display-on recovers it.
 
 ## Saved intent and the bounded compatible slice
 
-An existing protected ProgramData/OpenBlade/users/SID directory is selected only
+The protected ProgramData/OpenBlade/users/SID directory is selected only
 after authenticated SID/session binding. SYSTEM or Administrators ownership and
 safe inherited ACLs are admitted; untrusted modification or child replacement is
-not. No legacy-root discovery, owner guessing, user-root bootstrap, or default
-profile materialization occurs. The native writer retains its own exclusive
+not. A missing one is created, with the safe defaults, as described under
+[an account with no saved settings](#an-account-with-no-saved-settings).
+Settings of the old single-user layout are never imported. The native writer retains its own exclusive
 configuration writer handle, protected relative paths, atomic replacement and
 independent byte readback.
 
@@ -2595,9 +2596,39 @@ Differences from managed:
   the .NET I/O exception.
 - The published status carries no `Profiles stored...` message.
 
-An older aggregate is migrated when the store opens, as described next. An
-absent aggregate is still materialised from the safe defaults by the first
-save.
+An older aggregate is migrated when the store opens, as described next.
+
+### An account with no saved settings
+
+Managed `UserConfigurationRepository.LoadAsync` creates
+`ProgramData\OpenBlade\users\<SID>` with `Directory.CreateDirectory`, and
+`BatteryConfigurationStore.LoadCoreAsync` (`:359-392`) saves the safe defaults
+when the folder holds no aggregate. The native Service does the same the first
+time it opens an account's store (`thermal_native::user_folder`,
+`Storage::open_account`):
+
+- `ProgramData\OpenBlade` must exist exactly as Setup protects it: owned by
+  Administrators, protected, full control for SYSTEM and Administrators and
+  nobody else. The Service never creates or repairs it.
+- `users` and then `<SID>` are created one at a time below the held parent,
+  without following a link, and inherit that protection as managed's do. Each
+  is checked on the handle that created or found it: owned by SYSTEM or
+  Administrators, and full control for exactly those two. A folder that
+  differs is refused and nothing is created in it. The store then opens
+  through its ordinary checks.
+- Windows creates a folder with its permissions in one step, so a crash leaves
+  no folder or a whole one. The next open continues from there.
+- The safe defaults are written with the save's recorded transaction, so
+  `profiles.json`, `battery-preferences.json` and
+  `battery-configuration.commit.json` are the bytes managed writes
+  (`new-user-data-vector.json`). A crash that leaves the record keeps the store
+  closed, as managed's does. Neither Service writes an override or convergence
+  document yet.
+- An account that managed would still move single-user settings into is
+  refused: `authorized-user.sid` in `ProgramData\OpenBlade` names it, one of
+  the old documents is there, and the account's folder has no
+  `.legacy-migration-complete`. Managed only imports into an account that has
+  nothing saved, so new defaults would hide the old settings for good.
 
 ### Migration when the store opens
 
@@ -2688,7 +2719,7 @@ a random transaction identifier, native's the change digest and `.pending`.
 Everything else is left exactly as stored for the reader to admit or refuse: an
 aggregate managed preserves (a future schema in any file, a missing file, a
 marker of other bytes, a mixed or an invalid document), a recorded
-transaction, an absent aggregate, and one this service's reader would refuse
+transaction, and one this service's reader would refuse
 once migrated.
 
 A crash at each durable step leaves:
@@ -2767,7 +2798,6 @@ injected verifier. Both readers refuse a malformed or unknown row.
 
 Differences from managed:
 
-- An absent aggregate is not materialised at open; the first save does it.
 - A migration that `thermal_storage::aggregate` would refuse once written is
   not written, so a schema 24 or older aggregate in that state keeps the store
   closed where managed migrates it. Duplicate application paths are compared
@@ -3401,16 +3431,15 @@ budget is the debt's own, as a report's is:
   owes afresh.
 - An attempt refused before any step for any other reason spends nothing.
   Causes include no console user, a refused capture (such as a locked session
-  at resume, or a per-user store the native Service cannot open), a fenced
+  at resume, or a per-user store the Service cannot open), a fenced
   store, a pending GPU clock confirmation and unknown Windows power. Such an
   attempt reads no firmware and takes at most one capture per epoch move.
   Unrelated notices, such as a battery-level power notice or another session's
   notice, therefore cannot use the cause up before an unlock. A fenced store
   keeps the cause because the fence is OpenBlade's own unsettled journal row or
   a document changed outside the Service, not another controller; a pending GPU
-  clock confirmation keeps it for the same reason. A missing per-user store
-  directory keeps it because the native Service never creates one: only a
-  Service switch, which starts a new runtime, provides it.
+  clock confirmation keeps it for the same reason. A per-user
+  store folder that cannot be created keeps it too.
 - An attempt whose steps leave the debt owed has spent the debt's budget
   through `Reconciled::after`: a deferral spends nothing, a transient
   refusal spends one of `RETRIES`, and every other outcome settles the

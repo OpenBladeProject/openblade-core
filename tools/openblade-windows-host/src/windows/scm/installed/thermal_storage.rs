@@ -854,6 +854,24 @@ impl Storage {
     pub(super) fn open(files: Box<dyn Files>, user_sid: &str) -> io::Result<Arc<Self>> {
         Self::open_with(files, user_sid, str::eq_ignore_ascii_case)
     }
+    /// The store the Service serves `user_sid` from: an account with nothing
+    /// saved gets the safe defaults, as managed gives it when it loads. No
+    /// store is served when they cannot be written, or when `admit_defaults`
+    /// refuses them.
+    #[cfg_attr(test, allow(dead_code))] // Only the native factory opens an account; tests open a store.
+    pub(super) fn open_account(
+        files: Box<dyn Files>,
+        user_sid: &str,
+        same_path: fn(&str, &str) -> bool,
+        admit_defaults: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<Arc<Self>> {
+        let storage = Self::open_with(files, user_sid, same_path)?;
+        #[cfg(feature = "service-profiles-v1")]
+        storage.materialise_defaults(admit_defaults)?;
+        #[cfg(not(feature = "service-profiles-v1"))]
+        let _ = admit_defaults;
+        Ok(storage)
+    }
     pub(super) fn open_with(
         files: Box<dyn Files>,
         user_sid: &str,

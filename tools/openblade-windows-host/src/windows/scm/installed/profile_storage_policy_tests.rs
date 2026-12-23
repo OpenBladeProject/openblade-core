@@ -535,3 +535,49 @@ fn an_aggregate_below_schema_16_migrates_to_maintain_with_the_disclosure_pending
     );
     assert_eq!(survived, 2, "the managed rows that keep a saved policy");
 }
+
+#[test]
+fn defaults_are_not_written_when_they_are_refused() {
+    let model = Model::default();
+    let error = Storage::open_account(
+        Box::new(model.clone()),
+        SID,
+        str::eq_ignore_ascii_case,
+        || Err(io::Error::other("not imported")),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error.to_string(), "not imported");
+    assert_eq!(model.writes.load(Ordering::Acquire), 0);
+}
+
+/// Stopped at any write, the store holds nothing, or all of the defaults, or
+/// a record that keeps it closed. The next open finishes the first.
+#[test]
+fn defaults_an_earlier_run_did_not_finish_are_written_or_stay_closed() {
+    let whole = Model::default();
+    whole.storage().materialise_defaults(|| Ok(())).unwrap();
+    let writes = whole.writes.load(Ordering::Acquire);
+    assert!(writes >= 5, "a record, three documents and its removal");
+
+    for stopped in 0..writes {
+        for fault in [Fault::Before, Fault::After, Fault::Stranded] {
+            forget_mismatches();
+            let model = Model::default();
+            // Every later write fails too: the process is gone.
+            model.fail(stopped, fault);
+            for later in stopped + 1..stopped + 40 {
+                model.fail(later, Fault::Before);
+            }
+            let _ = model.storage().materialise_defaults(|| Ok(()));
+            model.faults.lock().unwrap().clear();
+
+            if model.snapshot().contains_key(RECORD) {
+                assert!(Storage::open(Box::new(model.clone()), SID).is_err());
+                continue;
+            }
+            model.storage().materialise_defaults(|| Ok(())).unwrap();
+            assert_eq!(model.documents(), whole.documents(), "{stopped} {fault:?}");
+        }
+    }
+}

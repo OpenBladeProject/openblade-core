@@ -22,6 +22,7 @@ namespace OpenBlade.Service.Tests;
 public sealed partial class ServiceControlRuntimeTests
 {
     private const string NativeSharedUserData = "shared-user-data-vectors.json";
+    private const string NativeNewUserData = "new-user-data-vector.json";
     private const string RegenerateNativeSharedUserData = "OPENBLADE_REGENERATE_NATIVE_SHARED_USER_DATA";
     private const string SharedUserSid = "S-1-5-21-1-2-3-1001";
 
@@ -93,6 +94,44 @@ public sealed partial class ServiceControlRuntimeTests
             ledger["states"]![step]!["state"].Deserialize<ThermalConvergenceLedgerState>(ProfileStore.SerializerOptions)!;
         static void AssertSame<T>(T expected, T actual) =>
             Assert.Equal(JsonSerializer.Serialize(expected, ProfileStore.SerializerOptions), JsonSerializer.Serialize(actual, ProfileStore.SerializerOptions));
+    }
+
+    // A new account: the vector is the folder managed leaves on its first load.
+    // The Rust test requires that the native Service leaves the same one, so
+    // either Service finds its own defaults where the other ran first.
+    [Fact]
+    public async Task NativeNewUserData_IsWhatManagedCreatesForANewAccount()
+    {
+        _ = NativeProfileDeviceCapabilities(out ProfileSetValidator validator);
+        string userDirectory = Path.Combine(directory, "users", SharedUserSid);
+        var sid = new SecurityIdentifier(SharedUserSid);
+        await using (UserConfigurationContext first = await LoadAsync()) { AssertDefaults(first); }
+        SortedDictionary<string, string> created = ReadFiles();
+        if (Environment.GetEnvironmentVariable(RegenerateNativeSharedUserData) is { Length: > 0 } output)
+        {
+            File.WriteAllText(Path.Combine(output, NativeNewUserData), JsonSerializer.Serialize(created, new JsonSerializerOptions { WriteIndented = true })
+                .ReplaceLineEndings("\n") + "\n");
+            return;
+        }
+        SortedDictionary<string, string> native = new(JsonSerializer.Deserialize<Dictionary<string, string>>(ReadVector(NativeNewUserData))!, StringComparer.Ordinal);
+        Assert.Equal(native, created);
+
+        // Reading the folder the native Service created writes nothing.
+        await using (UserConfigurationContext second = await LoadAsync()) { AssertDefaults(second); }
+        Assert.Equal(native, ReadFiles());
+
+        Task<UserConfigurationContext> LoadAsync() =>
+            new UserConfigurationRepository(directory, validator).LoadAsync(sid, CancellationToken.None);
+        SortedDictionary<string, string> ReadFiles() =>
+            new(Directory.EnumerateFiles(userDirectory).ToDictionary(path => Path.GetFileName(path), File.ReadAllText), StringComparer.Ordinal);
+        static void AssertDefaults(UserConfigurationContext context)
+        {
+            Assert.Equal(ConfigurationLoadDisposition.Admitted, context.Disposition);
+            Assert.False(context.Configuration.Recovered);
+            Assert.Equal(JsonSerializer.Serialize(ProfileDefaults.CreateSafeDefaults(), ProfileStore.SerializerOptions),
+                JsonSerializer.Serialize(context.Configuration.Profiles, ProfileStore.SerializerOptions));
+            Assert.Equal(new BatteryAutomationPreferences(), context.Configuration.Preferences);
+        }
     }
 
     private static string ReadVector(string name) => File.ReadAllText(Path.Combine(AppContext.BaseDirectory, name), Encoding.UTF8);

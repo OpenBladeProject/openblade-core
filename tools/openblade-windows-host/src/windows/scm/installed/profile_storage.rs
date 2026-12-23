@@ -182,9 +182,9 @@ fn sha256(bytes: &[u8]) -> String {
 /// This is the read-only half: it decides whether the open writes a
 /// migration, and reads nothing but the configuration documents and the
 /// record. Everything else is left exactly as it is for the store's own
-/// reader to admit or refuse: an absent aggregate (the first save
-/// materialises it), a recorded or preserved state, an aggregate managed
-/// would quarantine, and one this service could not read back once migrated.
+/// reader to admit or refuse: an absent aggregate
+/// (`Storage::open_account` writes its defaults), a recorded or preserved
+/// state, an aggregate managed would quarantine, and one this service could not read back once migrated.
 /// `Storage::open_with` keeps its original order for those, and admits the
 /// override document and the journal before [`Planned::write`] only when
 /// there is a migration to write.
@@ -282,6 +282,41 @@ impl Planned {
                 }
             })
         })
+    }
+}
+
+impl Storage {
+    /// Managed `BatteryConfigurationStore.LoadCoreAsync` (`:359-392`): an
+    /// account with no saved configuration gets the safe defaults, in the
+    /// save's recorded transaction, when it is loaded. Managed creates no
+    /// override or convergence document then, so neither does this. `admit`
+    /// may refuse before anything is written; it is asked only when there is
+    /// nothing saved.
+    pub(super) fn materialise_defaults(
+        &self,
+        admit: impl FnOnce() -> io::Result<()>,
+    ) -> io::Result<()> {
+        let prior = read_documents(self.files.as_ref())?;
+        if inspect(&prior) != Inspection::Empty {
+            return Ok(());
+        }
+        admit()?;
+        let migration = Migration {
+            profiles: ProfileSet::safe_defaults(),
+            preferences: Preferences::default(),
+            schema: None,
+        };
+        let intended = migration.documents(sha256);
+        if held(&self.user_sid, &change_id(&prior, &intended)) {
+            return Err(io::Error::other(QUARANTINE_BLOCKED));
+        }
+        Planned {
+            prior,
+            intended,
+            migration,
+            user_sid: self.user_sid.clone(),
+        }
+        .write(self.files.as_ref())
     }
 }
 

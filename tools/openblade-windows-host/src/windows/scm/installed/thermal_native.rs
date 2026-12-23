@@ -33,6 +33,9 @@ use windows_sys::{
         },
     },
 };
+#[path = "user_folder.rs"]
+pub(super) mod user_folder;
+
 fn deny() -> io::Error {
     io::Error::new(
         io::ErrorKind::PermissionDenied,
@@ -974,6 +977,27 @@ fn session_token(session: u32) -> io::Result<OwnedHandle> {
 // machine ACL. They must not grant untrusted mutation or child replacement.
 const USER_ROOT: Policy = Policy::Directory { extra_rights: 0 };
 
+/// The folder at `path` and every folder above it, held against rename and
+/// checked: `path` against `policy`, and the rest as the ancestors of machine
+/// data, where ProgramData is `depth` levels above `path`.
+#[cfg_attr(test, allow(dead_code))] // Only the native factory acquires a protected root, which tests replace.
+fn pin(path: &Path, policy: Policy, depth: usize) -> io::Result<(File, Vec<File>)> {
+    let (root, ancestors, _) = paths::pin_root(path)?;
+    paths::require_ntfs(&root)?;
+    paths::verify_security(&root, policy)?;
+    for (i, parent) in ancestors.iter().enumerate() {
+        paths::verify_security(
+            parent,
+            if i + depth == ancestors.len() {
+                Policy::PROGRAM_DATA
+            } else {
+                Policy::ANCESTOR
+            },
+        )?;
+    }
+    Ok((root, ancestors))
+}
+
 pub(super) struct ProtectedFiles {
     root: File,
     _ancestors: Vec<File>,
@@ -985,19 +1009,7 @@ impl ProtectedFiles {
     /// No default root, environment resolution or token query occurs here.
     #[cfg_attr(test, allow(dead_code))] // Only the native factory acquires the protected root, which tests replace.
     pub(super) fn open_at(path: &Path) -> io::Result<Self> {
-        let (root, ancestors, _) = paths::pin_root(path)?;
-        paths::require_ntfs(&root)?;
-        paths::verify_security(&root, USER_ROOT)?;
-        for (i, parent) in ancestors.iter().enumerate() {
-            paths::verify_security(
-                parent,
-                if i + 3 == ancestors.len() {
-                    Policy::PROGRAM_DATA
-                } else {
-                    Policy::ANCESTOR
-                },
-            )?;
-        }
+        let (root, ancestors) = pin(path, USER_ROOT, 3)?;
         let writer = paths::open_relative(
             &root,
             OsStr::new("configuration.writer-lock"),
@@ -1262,7 +1274,7 @@ pub(super) fn same_path(left: &str, right: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    fn descriptor(sddl: &str) -> Vec<u8> {
+    pub(super) fn descriptor(sddl: &str) -> Vec<u8> {
         let input: Vec<u16> = sddl.encode_utf16().chain([0]).collect();
         let mut output = std::ptr::null_mut();
         let mut length = 0;
