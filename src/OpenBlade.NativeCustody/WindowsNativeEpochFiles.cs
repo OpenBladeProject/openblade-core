@@ -52,6 +52,14 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // completes in milliseconds when uncontended or when its holder
     // acknowledges.
     internal static readonly TimeSpan PublicationOplockWait = TimeSpan.FromSeconds(1);
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // A test of something else, on a busy host, may wait longer; the oplock
+    // tests keep the product wait above.
+    internal static AsyncLocal<TimeSpan?> PublicationOplockWaitForTests { get; } = new();
+    private static TimeSpan PublicationWait => PublicationOplockWaitForTests.Value ?? PublicationOplockWait;
+#else
+    private static TimeSpan PublicationWait => PublicationOplockWait;
+#endif
     // How often, and for how long, a call past that wait is cancelled before
     // its outcome is reported as unknown.
     private static readonly TimeSpan CancellationRetry = TimeSpan.FromMilliseconds(10), CancellationBound = TimeSpan.FromSeconds(5);
@@ -1017,7 +1025,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
         try
         {
-            if (!worker.Join(PublicationOplockWait))
+            if (!worker.Join(PublicationWait))
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 do { _ = CancelSynchronousIo(thread); }

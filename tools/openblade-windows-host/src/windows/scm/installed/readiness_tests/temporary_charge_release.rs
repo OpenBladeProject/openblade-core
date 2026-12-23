@@ -10,11 +10,11 @@ fn source_battery(r: &Rig) {
         10,
     );
 }
-/// One origin tick, as the serving loop's interval runs it, on a held test
-/// clock (`Rig::process_power_source`).
-async fn origin_tick(r: &Rig) {
-    r.process_power_source().await.unwrap();
-}
+/// One origin tick, as the serving loop's interval runs it, on a frozen test
+/// clock (`frozen`): its Windows power observation runs on a thread the held
+/// clock does not count, so a loaded host could spend the observer's 1 s
+/// budget and the tick, and each one behind the still-running observer, would
+/// observe nothing. A tick inside a `frozen` section is already on it.
 fn get_request() -> Value {
     json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000901"})
 }

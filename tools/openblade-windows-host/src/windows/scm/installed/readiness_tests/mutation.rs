@@ -3103,6 +3103,17 @@ async fn next_frame(client: &mut (impl AsyncRead + Unpin), what: &str) -> Value 
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
+/// The origin's power-source tick. It runs frozen, unless the case already
+/// paused the clock: a loaded host spends none of the tick's job deadlines.
+#[cfg(feature = "service-temporary-charge-v1")]
+async fn origin_tick(r: &Rig) {
+    let tick = Box::pin(r.process_power_source());
+    if clock_is_paused() {
+        tick.await.unwrap();
+    } else {
+        frozen(&r.port, tick).await.unwrap();
+    }
+}
 async fn fresh_observe(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true); // Same metadata readiness probe as installed prepare.
     rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
@@ -10742,7 +10753,13 @@ impl Rig {
 /// only keeps a descheduled thread from hanging the test. The arrival this sets
 /// is the budget start for a recipe that serves no request, such as a source
 /// cancellation; a request sets its own.
-#[cfg(feature = "service-temporary-charge-v1")]
+#[cfg(any(
+    feature = "service-temporary-charge-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
+))]
 async fn frozen<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     tokio::time::pause();
     let now = Some(tokio::time::Instant::now());
@@ -11051,7 +11068,13 @@ where
 /// directly, so a loaded host cannot turn a status-observer wait into
 /// hundreds of milliseconds of virtual time (each 5 ms poll of a slow thread
 /// would otherwise be auto-advanced by the idle runtime).
-#[cfg(feature = "service-battery-policy-v1")]
+#[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
+))]
 async fn hold_clock<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     const PER_EXIT: u32 = 4;
     const POLL: Duration = Duration::from_millis(5);
