@@ -34,6 +34,15 @@ public sealed class NativeFanBatteryHistoryTests
         };
     }
 
+    // What an explicit persistent Automatic request writes: it names its value, which
+    // a clear does not.
+    private static JsonObject AutomaticRequest(int selector, int source)
+    {
+        var fan = Fan(mode: 0, entry: false, selector, source);
+        fan["requested"]!["value"] = new JsonObject { ["lifetime"] = 1, ["value"] = 0 };
+        return fan;
+    }
+
     private static JsonObject Curve(bool entry, int selector, int source)
     {
         var fan = Fan(mode: 2, entry, selector, source);
@@ -58,6 +67,8 @@ public sealed class NativeFanBatteryHistoryTests
             ("return to Balanced on battery", Fan(0, entry: false, 0, 1)),
             ("return to Battery Saver on unclassified power", Fan(0, entry: false, 3, 3)),
             ("return to Battery Balanced on unclassified power", Fan(0, entry: false, 6, 3)),
+            ("Automatic request under Battery Saver on unclassified power", AutomaticRequest(3, 3)),
+            ("Automatic request under Battery Balanced on unclassified power", AutomaticRequest(6, 3)),
             ("Fixed entry under Battery Saver on full power", Fan(1, entry: true, 3, 0)),
             ("Maximum targets under Battery Balanced on limited power", Fan(3, entry: false, 6, 2)),
             ("curve entry under Battery Saver on limited power", Curve(entry: true, 3, 2)),

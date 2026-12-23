@@ -374,10 +374,18 @@ OpenBlade owns and owned Stop:
    the selector with Automatic fans.
 
 A stage that moved before the first setter sends nothing. The row closes as
-known not submitted (6), and the reply says that the performance mode changed
-and asks for Automatic again. After the first setter the row stays unsettled,
-as for every stop there; stage P53 covers settling such rows. An owned Stop that
-finds another selector writes nothing and keeps the owner's record.
+known not submitted (6), and the reply says that the performance mode or the
+fans changed and asks for Automatic again. After the first setter the row stays
+unsettled, as for every stop there; stage P53 covers settling such rows. An
+owned Stop that finds another selector writes nothing and keeps the owner's
+record.
+
+One difference is kept on purpose. When another program left the manual fans
+and an ordinary override such as Silent is saved, managed's Automatic request
+writes that override's preset, because it goes by the fan mode it observed.
+Native applies a saved preset only when the request leaves manual fans saved in
+OpenBlade. It returns these fans under the selector firmware reports, and the
+reply names the performance setting it did not apply.
 
 The reads and the setter are separate HID exchanges, so a selector that another
 program writes between them is still overwritten.

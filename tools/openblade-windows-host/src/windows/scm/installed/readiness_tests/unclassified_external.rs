@@ -1388,8 +1388,8 @@ pub(super) mod fans {
             .map(|row| row["progress"].as_u64().unwrap())
             .collect()
     }
-    const STORED: &str = "Fan override intent was stored. Hardware result: The performance mode changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
-    const GONE: &str = "Fan control could not be handed back to firmware. Fan override was cleared. Hardware result: The performance mode changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
+    const STORED: &str = "Fan override intent was stored. Hardware result: The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
+    const GONE: &str = "Fan control could not be handed back to firmware. Fan override was cleared. Hardware result: The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
 
     // Firmware left manual fans under a battery selector and the charger is
     // unread (managed #1109): Automatic repeats the selector it reports, one
@@ -1417,6 +1417,15 @@ pub(super) mod fans {
                     let expected = [&stage(1)[..], &stage(2), &[(0x82, 1), (0x82, 2)]].concat();
                     let start = all.iter().position(|(command, _)| *command == 2).unwrap() - 3;
                     assert_eq!(all[start..start + expected.len()], expected, "{case}");
+                    // Each reread has its own IDs, so a reply to the first
+                    // cannot pass as the second.
+                    let mut ids = {
+                        let s = rig.port.state.lock().unwrap();
+                        [1, 2, 5, 6].map(|at| s.sent[from + start + at].3).to_vec()
+                    };
+                    ids.sort_unstable();
+                    ids.dedup();
+                    assert_eq!(ids.len(), 4, "{case}");
                     rig.origin.stop();
                     rig.stop().await;
                 }
@@ -1465,6 +1474,24 @@ pub(super) mod fans {
             assert_eq!(mode_setters(&rig, from), state_pair(selector));
             assert_eq!(chain(&rig, 2), [0, 10, 11, 12, 13, 50]);
             assert!(!rig.storage.outstanding_fan());
+            rig.origin.stop();
+            rig.stop().await;
+        }
+    }
+
+    // Manual fans OpenBlade did not enter: a clear leaves them as they are.
+    #[tokio::test]
+    async fn a_clear_leaves_foreign_fans_under_a_battery_selector() {
+        for selector in [3, 6] {
+            let rig = unclassified_fan_rig(selector, 1, Form::Rejected(3));
+            let out = rig.request(fan_request(1, None, 0)).await;
+            assert_eq!(
+                out["result"],
+                json!({"status":0,"message":CLEARED}),
+                "{selector}"
+            );
+            assert_eq!(hardware(&rig), (0, [selector; 2], [1; 2]));
+            assert!(fan_rows(&rig).is_empty());
             rig.origin.stop();
             rig.stop().await;
         }

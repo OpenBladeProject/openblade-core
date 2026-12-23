@@ -73,7 +73,7 @@ const FAN_PENDING_STORED: &str = "Fan override intent was stored. Hardware resul
 const FAN_PENDING_CLEARED: &str = "Fan override was cleared. Hardware result: A thermal write requires read-only reconciliation before another command can be submitted.";
 /// A return to Automatic whose performance mode or manual flag changed before
 /// its first setter (`Refusal::SelectorChanged`).
-const FAN_SELECTOR_CHANGED: &str = "The performance mode changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
+const FAN_SELECTOR_CHANGED: &str = "The performance mode or the fans changed while the fans were returning to Automatic. Nothing was sent. Choose Automatic again.";
 pub(super) struct FanPermit {
     storage: Arc<Storage>,
     fresh: Arc<dyn Fresh>,

@@ -1642,11 +1642,14 @@ resolved destination through
 `ApplyPerformancePreservingGpuClockManagementOutcomeAsync`: a preset's own
 0D/02 pair, which carries the Automatic fan mode, or for Custom
 `SetCustomPerformanceAsync`'s selector-4 pair and its 0D/07 CPU and GPU
-setters. It does this when the saved fan intent before the request was manual
-(`previousManual`), and replies `Fans returned to Automatic with <preset>
-performance.`
+setters. It does this when the fan mode before the request was manual
+(`previous.Mode`), and replies `Fans returned to Automatic with <preset>
+performance.` That mode is the saved fan intent or, where no override or profile
+sets one, as on unclassified power, the mode it last observed.
 
-Native does the same in the fan request. When a `setFanOverride` clear or
+Native does the same in the fan request, but only for saved manual fan intent
+([the difference on an unread charger](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)).
+When a `setFanOverride` clear or
 Automatic request leaves saved manual fan intent, the fan worker resolves the
 destination as a performance request would (manual override, application
 report, then the profile for the freshly read power class) and returns the fans
