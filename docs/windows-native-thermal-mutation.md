@@ -349,10 +349,11 @@ are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
 control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
-so a larger saved target is refused when selected. A fan request above 5400
-RPM fails closed at decode: the native Service closes the connection without a
-reply or error text. Managed decodes up to 5500 and refuses it at model
-admission with a reply. Unsupported saved lighting overrides are preserved and
+so a larger saved target is refused when selected. A fan request with a target
+of 5500 RPM, which managed's decoder admits, gets managed's refusal, "Fans value
+is not supported by the verified capability table.", and stores and writes
+nothing. Managed stores the request before it refuses it. A target above 5500
+RPM fails closed at decode. Unsupported saved lighting overrides are preserved and
 refused rather than erased or labeled as corrupt. Future, malformed,
 duplicate-member and interrupted documents remain unchanged. A compatible
 committed profile/preferences/commit envelope at schema 25, 26 or the current 27 is required when an aggregate exists. The same

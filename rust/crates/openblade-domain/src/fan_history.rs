@@ -201,7 +201,15 @@ pub fn validate_numbers(v: &Value) -> io::Result<()> {
     }
     Ok(())
 }
+/// The largest target a model takes, which the write path keeps.
+const WRITE_MAXIMUM_RPM: u64 = 5400;
+/// Managed `FanControlSettings.MaximumSupportedSpeedRpm`, the largest target
+/// managed's decoder admits.
+const REPRESENTABLE_MAXIMUM_RPM: u64 = 5500;
 pub fn validate_settings(v: &Value) -> io::Result<()> {
+    settings_within(v, WRITE_MAXIMUM_RPM)
+}
+fn settings_within(v: &Value, maximum: u64) -> io::Result<()> {
     fn members(v: &Value, keys: &[&str]) -> io::Result<()> {
         if v.as_object()
             .is_none_or(|o| o.len() != keys.len() || o.keys().any(|k| !keys.contains(&k.as_str())))
@@ -211,9 +219,7 @@ pub fn validate_settings(v: &Value) -> io::Result<()> {
             Ok(())
         }
     }
-    fn speed(v: &Value) -> bool {
-        matches!(v.as_u64(),Some(n)if(2000..=5400).contains(&n)&&n%100==0)
-    }
+    let speed = |v: &Value| matches!(v.as_u64(),Some(n)if(2000..=maximum).contains(&n)&&n%100==0);
     members(v, &["mode", "fixedSpeedRpm", "manualCurve"])?;
     if !matches!(v["mode"].as_u64(), Some(0..=3)) || !speed(&v["fixedSpeedRpm"]) {
         return Err(deny());
@@ -245,6 +251,15 @@ pub fn validate_settings(v: &Value) -> io::Result<()> {
     Ok(())
 }
 pub fn validate_requested(v: &Value) -> io::Result<()> {
+    requested_within(v, WRITE_MAXIMUM_RPM)
+}
+/// A request as managed decodes it: a target above the model's maximum is
+/// read, so it can be refused with a reply. `validate_requested` still admits
+/// every write.
+pub fn validate_wire_requested(v: &Value) -> io::Result<()> {
+    requested_within(v, REPRESENTABLE_MAXIMUM_RPM)
+}
+fn requested_within(v: &Value, maximum: u64) -> io::Result<()> {
     let o = v.as_object().ok_or_else(deny)?;
     if o.len() != 2 || !o.contains_key("value") || !o.contains_key("settings") {
         return Err(deny());
@@ -263,7 +278,7 @@ pub fn validate_requested(v: &Value) -> io::Result<()> {
         return Err(deny());
     }
     if !v["settings"].is_null() {
-        validate_settings(&v["settings"])?;
+        settings_within(&v["settings"], maximum)?;
         if v["value"]["value"] != v["settings"]["mode"] {
             return Err(deny());
         }

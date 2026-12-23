@@ -540,6 +540,10 @@ fn deferred_fan(cleared: bool, returning: Option<&str>) -> Outcome {
         super::triggers::LOW_POWER_STEP
     ))
 }
+/// Managed `ControlCoordinator.Unsupported("Fans")`: a manual target above the
+/// model's maximum. Managed stores the intent before this refusal; native's
+/// stored intent and journal hold no such target, so it stores nothing.
+const FAN_VALUE_UNSUPPORTED: &str = "Fans value is not supported by the verified capability table.";
 /// A fan request that stored nothing: admission or persistence failed.
 const FAN_NOT_ACCEPTED: &str =
     "Fan intent was not accepted; fresh admission or persistence did not complete.";
@@ -1732,6 +1736,10 @@ impl Runtime {
         mailbox: MailboxSource,
         fan: FanRequest,
     ) -> io::Result<(Outcome, Option<Snapshot>)> {
+        let requested = json!({"value":fan.value,"settings":fan.settings});
+        if openblade_domain::fan_history::validate_requested(&requested).is_err() {
+            return Ok((Outcome::blocked(FAN_VALUE_UNSUPPORTED), None));
+        }
         let _serial = self.gate.lock().await;
         self.apply_fan_locked(mailbox, fan, FanStep::Request)
             .await

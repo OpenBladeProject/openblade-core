@@ -143,6 +143,17 @@ async fn the_first_admitted_report_reconciles_once_and_unknown_power_does_not_co
         rig.get().await["status"]["confirmedState"]["performance"],
         2
     );
+    // Managed records each subsystem of a full transition.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    {
+        let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
+        let performance: Vec<_> = results
+            .iter()
+            .filter(|result| result.subsystem == "Performance")
+            .map(|result| result.status.as_str())
+            .collect();
+        assert_eq!(performance, ["Applied"]);
+    }
     let after = writes(&rig);
     let again = report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
     assert_eq!(
