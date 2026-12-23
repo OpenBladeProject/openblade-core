@@ -2,7 +2,7 @@
   "schemaVersion": 1,
   "reviewDate": "2026-12-22",
   "physicalValidationPerformed": false,
-  "finding": "Synapse writes the performance mode and the fan flag together in one 0D/02 per fan. For automatic fans it pairs the mode value with flag 0, and the mode table includes raw 3 and 6. When its low-power adapter check is true it sends raw 0 instead. On exit it writes raw 6 on battery, or the default AC mode, with flag 0. The default AC mode is raw 0 unless a product lists defaultACMode. Product 737 keeps its mode in hardware and does not make that exit write.",
+  "finding": "Synapse writes the performance mode and the fan flag together in one 0D/02 per fan. For automatic fans it pairs the mode value with flag 0, and the mode table includes raw 3 and 6. On the charger, when its low-power check is true, it sends raw 0 instead. On exit it writes raw 6 on battery, or the default AC mode, with flag 0. The default AC mode is raw 0 unless a product lists defaultACMode. Product 737 keeps its mode in hardware and skips this write, except on the charger with a fan curve active, when it writes its default AC mode.",
   "scope": "Returning manual fans to Automatic while the laptop reads raw 3 or 6. OpenBlade writes the same mode back with flag 0. It does not offer those modes or accept manual fan speeds in them.",
   "fields": {
     "modeEnumOffset": "BatterySaver_Ultrabook_LowPowerMode is raw 3 in the mode table.",
@@ -398,7 +398,8 @@
       "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68",
       "modeEnumOffset": 2010724,
       "exitWriteOffset": 436010,
-      "automaticProfileOffset": 1546973
+      "automaticProfileOffset": 1546973,
+      "defaultACMode": 2
     }
   ]
 }

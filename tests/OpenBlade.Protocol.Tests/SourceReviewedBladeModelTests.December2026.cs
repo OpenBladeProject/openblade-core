@@ -298,11 +298,17 @@ public sealed partial class SourceReviewedBladeModelTests
         var session = new Session { Mode = 6, Manual = 1, EchoThermalAck = product == 0x029D };
         await using var port = Create(product, session, power: () => PowerSource.ExternalUnknown);
 
+        await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanTargetsAsync(4000, 4000, default));
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+
         await port.SetFanModeAsync(FanMode.Automatic, default);
 
         Assert.Equal(new byte[][] { [1, 1, 6, 0], [1, 2, 6, 0] }, session.Commands
             .Where(command => command.CommandId < 0x80).Select(command => command.Arguments.ToArray()).ToArray());
         Assert.Equal(PerformancePreset.BatteryBalanced, (await port.QueryPerformanceFanStateAsync(default)).Performance);
+
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+        Assert.Equal((byte)0, session.Mode);
     }
 
     public static TheoryData<int, byte> CustomFromBatteryModes()
