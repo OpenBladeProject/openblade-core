@@ -1155,24 +1155,37 @@ fn fans_rules() -> MemoryFiles {
     files
 }
 
-/// Holds the next clock-offset query until `CALL_BUDGET` and a margin have
-/// passed, so the observation outlives its budget and then finishes.
-fn stall_the_next_query(fake: &Fake) -> std::thread::JoinHandle<()> {
+/// Holds the next clock-offset query until its caller has given it up: the
+/// caller blocks its mailbox job until the call ends or is abandoned, so the
+/// first job to retire behind the held query releases it, and goes on only
+/// once it has ended. The flag says that this happened.
+fn stall_the_next_query(rig: &Rig, fake: &Fake, lane: &Arc<Lane>) -> Arc<AtomicBool> {
     let (release, hold) = std::sync::mpsc::channel();
     fake.with(|d| d.query_hold = Some(hold));
-    let fake = fake.clone();
-    std::thread::spawn(move || {
-        while fake.with(|d| d.query_hold.is_some()) {
-            std::thread::sleep(Duration::from_millis(1));
+    let released = Arc::new(AtomicBool::new(false));
+    let (fake, lane, done) = (fake.clone(), lane.clone(), released.clone());
+    let release = std::sync::Mutex::new(Some(release));
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        if fake.with(|d| d.query_hold.is_some()) {
+            return;
         }
-        std::thread::sleep(CALL_BUDGET + Duration::from_millis(25));
-        let _ = release.send(());
-    })
+        let Some(release) = release.lock().unwrap().take() else {
+            return;
+        };
+        release.send(()).unwrap();
+        // The lane runs one call at a time, so this one follows the held one.
+        assert!(matches!(
+            lane.call_for_tests(|m| m.state()),
+            Called::Done(_)
+        ));
+        done.store(true, Ordering::Release);
+    }));
+    released
 }
 
 /// A lane that could not look at the offsets the reconciliation compares gives
 /// no verdict, so neither step writes: the observation outlives its budget and
-/// the query then returns before the fan step reaches its own fence, which
+/// the query returns only then, before the fan step reaches its own fence, which
 /// would otherwise let it write beside the performance step's refusal. Both
 /// steps reply with the thermal fence's message and nothing is marked, and the
 /// next reconciliation looks afresh.
@@ -1188,11 +1201,10 @@ async fn a_stalled_observation_refuses_both_steps_and_the_fans_do_not_write() {
     watch.left().await;
     assert_eq!(rig.port.state.lock().unwrap().fans, [0, 0]);
     changed_outside(&fake);
-    rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(40));
-    let releaser = stall_the_next_query(&fake);
+    let released = stall_the_next_query(&rig, &fake, &lane);
     let reply = report(&rig, 1, Some(GAME)).await;
-    releaser.join().unwrap();
-    rig.port.state.lock().unwrap().latency = None;
+    rig.port.state.lock().unwrap().on_mutation_retired = None;
+    assert!(released.load(Ordering::Acquire), "the query was never held");
     let message = reply["result"]["message"].as_str().unwrap();
     // Both steps reply with the fence's message, which the reply joins once.
     assert!(
