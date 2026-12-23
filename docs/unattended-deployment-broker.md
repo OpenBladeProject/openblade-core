@@ -44,6 +44,44 @@ one Session Agent at normal integrity. Only an exact broker-attested rollback
 may restore the prior process shape; a rejected, failed, mismatched, or
 indeterminate deployment does not relaunch a potentially partial installation.
 
+## Native installations
+
+A native package adds a Service and a Session Agent that run from their own
+protected folder instead of `%ProgramFiles%\OpenBlade`. The broker finds that
+folder with the Tray's reader (see
+[the Tray and the installed Session Agent](windows-native-package-epochs.md#the-tray-and-the-installed-session-agent)).
+No request, manifest or argument can name it.
+
+The Service is healthy when Windows runs the Service of the selected native
+installation, with the same service type, start type, account and quoted path
+rules as a managed one, and every native file matches its package record. The
+broker reads the service and the selection again before it answers. It reports an
+indeterminate result for any other path, a changed file, an unfinished switch, or
+a service or selection that changed during the check. While a native installation
+is selected, the managed Service path is not healthy either.
+
+The payload check still covers the managed files. For a selected native
+installation it also covers the package record and every native file, and both
+parts must come from one build. Without one, the check and its recorded hash are
+the same as before.
+
+A finished native install that the broker could not prove in time is recorded as
+indeterminate, and later requests answer `unresolved-deployment`. At its next
+start the broker clears it when the installer had finished successfully, the exact
+target build is installed and its native Service is healthy. The first report stays
+unchanged, and the journal records `startup-target-reconciled`. A deployment that
+it cannot prove stays unresolved.
+
+CPU voltage validation needs the managed Service. It does not accept a native
+installation.
+
+These checks run in the enrolled broker, so they apply only after the next
+attended provisioning. A broker enrolled before them accepts only the managed
+path: it leaves every native install unresolved. Provision before the first native
+package, because `upgrade-cpu-voltage` refuses while a deployment is unresolved.
+
+## Relaunch after an install
+
 After success the client starts only the Tray, and the Tray starts the Session
 Agent of the active backend. The client makes the same selection with the Tray's
 own code (see

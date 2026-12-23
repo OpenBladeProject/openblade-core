@@ -128,6 +128,7 @@ public sealed class NativeGuardianPackageTests
         using (var agent = OpenAgent(files, directory)!)
         {
             agent.RequireCurrent();
+            Assert.Equal(new NativeVerifiedImage(GuardianFile, package.Guardian.Size, package.Guardian.Sha256), agent.VerifyImages()[2]);
             Assert.Equal(Path.Combine(directory, "app", "OpenBlade.SessionAgent.exe"), agent.AgentPath);
             Assert.EndsWith("+" + new string('a', 40), agent.Version, StringComparison.Ordinal);
         }

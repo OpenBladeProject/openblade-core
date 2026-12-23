@@ -187,6 +187,11 @@
       "reason": "These test projects link the private-fixture default-owner setup directly."
     },
     {
+      "patterns": ["tests/OpenBlade.Testing/CommittedNativeStore.cs"],
+      "testProjects": ["tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj"],
+      "reason": "These test projects link the committed native store fixture directly."
+    },
+    {
       "patterns": ["scripts/Test-FirmwareUpdate.ps1"],
       "testProjects": ["tests/OpenBlade.FirmwareSmoke.Tests/OpenBlade.FirmwareSmoke.Tests.csproj"],
       "reason": "FirmwareSmoke tests inspect the firmware-update script."

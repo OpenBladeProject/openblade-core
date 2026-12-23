@@ -40,6 +40,69 @@ public sealed class WindowsNativeSelectedAgentTests
         Assert.Throws<IOException>(() => Directory.Move(directory, directory + "-moved"));
     }
 
+    // The deployment broker and FirmwareSmoke answer for the Service too.
+    [Fact]
+    public async Task EveryRoleImageIsVerifiedAgainstTheSelectedPackageAndPinned()
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await WindowsNativeEpochTests.Package(files);
+        string directory = Commit(files, package);
+        using var agent = Open(files, ServiceOf(directory))!;
+        Assert.Equal([new("OpenBlade.Service.exe", package.Service.Size, package.Service.Sha256),
+            new("OpenBlade.SessionAgent.exe", package.Agent.Size, package.Agent.Sha256)], agent.VerifyImages());
+        Assert.Equal(NativeCanonical.Digest(package.Record), agent.PackageSha256);
+        Assert.Throws<IOException>(() => File.WriteAllBytes(agent.ServicePath, [1]));
+        Assert.Throws<IOException>(() => File.Delete(agent.ServicePath));
+        agent.RequireCurrent();
+    }
+
+    // The Tray starts only the Agent, so opening the selection does not read
+    // the Service image. VerifyImages does.
+    [Theory]
+    [InlineData("differs")]
+    [InlineData("longer")]
+    [InlineData("writable-by-users")]
+    [InlineData("hard-link")]
+    public async Task ChangedServiceImageIsRefusedByVerifyImages(string damage)
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await WindowsNativeEpochTests.Package(files);
+        string directory = Commit(files, package), service = ServiceOf(directory).Trim('"'), outside = files.Root + ".outside";
+        switch (damage)
+        {
+            case "differs": Flip(service); break;
+            case "longer": File.AppendAllText(service, "x"); break;
+            case "writable-by-users": GrantUsersWrite(new FileInfo(service)); break;
+            case "hard-link": Assert.True(CreateHardLinkW(outside, service, 0)); break;
+        }
+        try
+        {
+            using var agent = Open(files, ServiceOf(directory))!;
+            var refusal = Record.Exception(() => agent.VerifyImages());
+            Assert.True(refusal is IOException or InvalidDataException or UnauthorizedAccessException, refusal?.ToString() ?? "admitted");
+        }
+        finally { File.Delete(outside); }
+    }
+
+    // Each image is held to its own identity in the selection, not only to the
+    // package record beside it.
+    [Fact]
+    public async Task ServiceOfAnotherIdentityIsRefusedByVerifyImages()
+    {
+        using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
+        using var package = await WindowsNativeEpochTests.Package(files);
+        string directory = Commit(files, package);
+        foreach (string name in new[] { "origin.bin", "Committed.bin" }) { Rename(Path.Combine(directory, name)); }
+        string current = Path.Combine(files.Root, "current.bin");
+        Rename(Path.Combine(files.Root, WindowsNativeEpochTransaction.FrontierName(NativeEpochRecord.Parse(File.ReadAllBytes(current)))));
+        Rename(current);
+        using var agent = Open(files, ServiceOf(directory))!;
+        Assert.Throws<InvalidDataException>(() => agent.VerifyImages());
+
+        static void Rename(string path) => File.WriteAllBytes(path,
+            (NativeEpochRecord.Parse(File.ReadAllBytes(path)) with { ServiceId = new string('9', 64) + "-service" }).Encode());
+    }
+
     [Fact]
     public async Task EpochReplacedAfterResolutionIsRefusedWithoutBlockingItsPublisher()
     {

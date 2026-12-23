@@ -266,7 +266,18 @@ public sealed class BrokerStartupReconciler(
                 // archive failed. Preserve that immutable historical observation;
                 // it grants no current health or cleanup authority.
                 && !(preparedRollback && await durableRecords.MatchesExistingTerminalReportAsync(
-                    report with { ServiceHealthy = true }, cancellationToken).ConfigureAwait(false)))
+                    report with { ServiceHealthy = true }, cancellationToken).ConfigureAwait(false))
+                // The check after the install could not prove this native target yet
+                // and recorded it as indeterminate without a healthy service. That
+                // record is kept: the target and its Service were proven just now.
+                && !(verification.NativeSelected && disposition == BrokerDeploymentDisposition.Succeeded
+                    && await durableRecords.MatchesExistingTerminalReportAsync(
+                        report with
+                        {
+                            Disposition = BrokerDeploymentDisposition.Indeterminate,
+                            ServiceHealthy = false,
+                        },
+                        cancellationToken).ConfigureAwait(false)))
             {
                 return false;
             }

@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Security.Cryptography;
 using OpenBlade.Deployment;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -20,7 +21,11 @@ public sealed record BrokerInstalledState(
 public sealed record BrokerPostInstallVerification(
     bool ExactTargetInstalled,
     bool ServiceHealthy,
-    bool ExactPreviousStateRestored);
+    bool ExactPreviousStateRestored)
+{
+    /// <summary>The payload that was verified includes a selected native installation.</summary>
+    public bool NativeSelected { get; init; }
+}
 
 public interface IBrokerInstalledStateVerifier
 {
@@ -173,15 +178,18 @@ public sealed class WindowsBrokerInstalledStateVerifier(
         "OpenBlade");
     private readonly TimeSpan healthObservationTimeout = HealthObservationTimeout;
     private readonly TimeSpan healthObservationInterval = HealthObservationInterval;
+    private readonly Func<WindowsNativeSelectedAgent?> openNative = WindowsBrokerNativeSelection.Open;
 
     internal WindowsBrokerInstalledStateVerifier(
         IBrokerServiceHealthProbe serviceHealthProbe,
         string installDirectory,
+        Func<WindowsNativeSelectedAgent?> openNative,
         TimeSpan? healthObservationTimeout = null,
         TimeSpan? healthObservationInterval = null)
         : this(serviceHealthProbe)
     {
         this.installDirectory = Path.GetFullPath(installDirectory);
+        this.openNative = openNative;
         this.healthObservationTimeout = healthObservationTimeout ?? HealthObservationTimeout;
         this.healthObservationInterval = healthObservationInterval ?? HealthObservationInterval;
     }
@@ -189,7 +197,7 @@ public sealed class WindowsBrokerInstalledStateVerifier(
     public Task<BrokerInstalledState> ReadBeforeInstallAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
-        return Task.FromResult(ReadInstalledState());
+        return Task.FromResult(ReadInstalledState().State);
     }
 
     public async Task<BrokerPostInstallVerification> VerifyAfterInstallAsync(
@@ -199,10 +207,11 @@ public sealed class WindowsBrokerInstalledStateVerifier(
     {
         if (expectedRelease.Manifest.SchemaVersion == 2)
         {
-            BrokerInstalledState after = ReadInstalledState();
+            (BrokerInstalledState after, string? native) = ReadInstalledState();
             bool healthy = await ObserveServiceAsync(false, cancellationToken).ConfigureAwait(false)
-                == BrokerServiceObservation.Healthy;
-            return new(after.ProductVersion == expectedRelease.Manifest.CpuVoltageServiceVersion, healthy,
+                == BrokerServiceObservation.Healthy && NativeSelectionIs(native);
+            // CPU voltage validation is bound to the managed Service, so a native one is never its target.
+            return new(native is null && after.ProductVersion == expectedRelease.Manifest.CpuVoltageServiceVersion, healthy,
                 after.PayloadSha256 == before.PayloadSha256 && after.Version == before.Version && healthy);
         }
         return await VerifyCurrentStateAsync(before, expectedRelease.Manifest.Version,
@@ -219,9 +228,10 @@ public sealed class WindowsBrokerInstalledStateVerifier(
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedVersion);
         ArgumentException.ThrowIfNullOrWhiteSpace(expectedSourceRevision);
         BrokerInstalledState? after = null;
+        string? native = null;
         try
         {
-            after = ReadInstalledState();
+            (after, native) = ReadInstalledState();
         }
         catch (Exception exception) when (exception is
             IOException or UnauthorizedAccessException or InvalidDataException)
@@ -233,7 +243,9 @@ public sealed class WindowsBrokerInstalledStateVerifier(
             stopOnConfirmedAbsence: after?.IsNotInstalled == true,
             cancellationToken)
             .ConfigureAwait(false);
-        bool serviceHealthy = serviceObservation == BrokerServiceObservation.Healthy;
+        // The payload and the service must describe one selection.
+        bool serviceHealthy = serviceObservation == BrokerServiceObservation.Healthy
+            && (after is null || NativeSelectionIs(native));
         return new BrokerPostInstallVerification(
             ExactTargetInstalled: after is not null
                 && !after.IsNotInstalled
@@ -252,11 +264,32 @@ public sealed class WindowsBrokerInstalledStateVerifier(
                             after.PayloadSha256,
                             before.PayloadSha256,
                             StringComparison.Ordinal)
-                        && serviceHealthy));
+                        && serviceHealthy))
+        {
+            NativeSelected = native is not null,
+        };
     }
 
-    private BrokerInstalledState ReadInstalledState()
+    private bool NativeSelectionIs(string? appDirectory)
     {
+        try
+        {
+            using WindowsNativeSelectedAgent? native = openNative();
+            return string.Equals(native?.AppDirectory, appDirectory, StringComparison.Ordinal);
+        }
+        catch (Exception exception) when (exception is
+            IOException or UnauthorizedAccessException or InvalidDataException)
+        {
+            return false;
+        }
+    }
+
+    // The installed payload and the application folder of the native epoch it
+    // includes, or null while the managed backend is active. The epoch stays
+    // pinned while the payload is read.
+    private (BrokerInstalledState State, string? Native) ReadInstalledState()
+    {
+        using WindowsNativeSelectedAgent? native = openNative();
         try
         {
             ProtectedBrokerStorage.RejectReparsePoint(installDirectory);
@@ -264,7 +297,10 @@ public sealed class WindowsBrokerInstalledStateVerifier(
         catch (Exception exception) when (exception is
             FileNotFoundException or DirectoryNotFoundException)
         {
-            return BrokerInstalledState.NotInstalled;
+            return native is null
+                ? (BrokerInstalledState.NotInstalled, null)
+                : throw new InvalidDataException(
+                    "A native OpenBlade installation is selected without its installed payload.");
         }
 
         using IncrementalHash payloadHash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
@@ -333,10 +369,42 @@ public sealed class WindowsBrokerInstalledStateVerifier(
 
         string effectiveServiceVersion = serviceProductVersion
             ?? throw new InvalidDataException("The installed OpenBlade payload is empty.");
-        return CreateInstalledState(
+        if (native is not null)
+        {
+            AppendNativePayload(payloadHash, native, effectiveServiceVersion);
+        }
+
+        return (CreateInstalledState(
             effectiveServiceVersion,
             trayProductVersion ?? effectiveServiceVersion,
-            Convert.ToHexString(payloadHash.GetHashAndReset()).ToLowerInvariant());
+            Convert.ToHexString(payloadHash.GetHashAndReset()).ToLowerInvariant()), native?.AppDirectory);
+    }
+
+    // The package installs the managed files beside its native images, and both
+    // must come from one build. The epoch's own name stays out of the hash, so
+    // selecting the same package again reproduces it.
+    private static void AppendNativePayload(
+        IncrementalHash payloadHash,
+        WindowsNativeSelectedAgent native,
+        string serviceProductVersion)
+    {
+        // A stable managed build states no source revision.
+        string nativeVersion = serviceProductVersion.Contains('+', StringComparison.Ordinal)
+            ? native.Version
+            : native.Version.Split('+', 2)[0];
+        if (!string.Equals(nativeVersion, serviceProductVersion, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidDataException(
+                "The selected native OpenBlade build differs from the installed service payload.");
+        }
+
+        payloadHash.AppendData(System.Text.Encoding.UTF8.GetBytes($"native\0{native.PackageSha256}\0"));
+        foreach (NativeVerifiedImage image in native.VerifyImages())
+        {
+            payloadHash.AppendData(System.Text.Encoding.UTF8.GetBytes($"{image.File}\0{image.Sha256}\0"));
+        }
+
+        native.RequireCurrent();
     }
 
     /// <summary>

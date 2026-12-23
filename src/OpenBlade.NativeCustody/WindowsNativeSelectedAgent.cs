@@ -6,27 +6,38 @@ using System.Security.Cryptography;
 
 namespace OpenBlade.NativeCustody;
 
+// One role image whose bytes match the selected package's record.
+internal sealed record NativeVerifiedImage(string File, long Size, string Sha256);
+
 // The committed native epoch's Session Agent, as the signed-in user may read
 // it: every file it opens is one the public root lets Users read, and it takes
 // no lock and writes nothing. It trusts the installer's protected custody (the
 // owner, DACL, non-reparse and exact-path checks of each open) and does not
 // authenticate the signed package again; the native Agent does that when it
 // starts. The Agent image and its folders stay pinned until disposal.
+// The deployment broker and FirmwareSmoke read the same selection and also ask
+// for VerifyImages, because they answer for the Service as well.
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeSelectedAgent : IDisposable
 {
     // WindowsNativeRoleInventory's resource: a header, the 20-byte source
     // revision, four version words, then one digest for each role image.
     private const int RevisionBytes = 20, VersionBytes = 4 * sizeof(ushort);
+    // OpenBladeReleaseManifestCodec reserves 65535.x.y.z for these builds.
+    private const int LocalDevMajor = ushort.MaxValue;
 
     private readonly WindowsNativeEpochFiles files;
     private readonly List<IDisposable> held = [];
     private readonly byte[] selected;
+    private readonly NativeEpochRecord record;
+    private string[] package = [];
+    private NativeVerifiedImage? agentImage;
 
     private WindowsNativeSelectedAgent(WindowsNativeEpochFiles files, byte[] selected, NativeEpochRecord record)
     {
         this.files = files;
         this.selected = selected;
+        this.record = record;
         AppDirectory = Path.Combine(files.Root, record.Epoch, "app");
     }
 
@@ -36,6 +47,9 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
     // The package's product version and source revision, for example
     // 0.87.2+<40 hex digits>. The native images carry no version resource.
     internal string Version { get; private set; } = string.Empty;
+    // The digest of package.bin, which names the signed installer, both of its
+    // release files and every role image. Two epochs of one package share it.
+    internal string PackageSha256 => record.Package;
 
     // Null means that the managed backend is active. readServiceCommand
     // returns the OpenBlade service's configured command line, or null when
@@ -86,7 +100,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
             value = new WindowsNativeSelectedAgent(files, selected!, record);
             if (!string.Equals(service, $"\"{value.ServicePath}\"", StringComparison.OrdinalIgnoreCase))
             { throw new IOException("The OpenBlade service is not configured for the selected native installation."); }
-            value.Verify(record);
+            value.Verify();
             value.RequireCurrent();
             return value;
         }
@@ -112,7 +126,12 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         WindowsNativeEpochTransaction.RequireFrontier(files, current);
     }
 
-    private void Verify(NativeEpochRecord record)
+    // Every role image of the package in its order. Each stays pinned like the
+    // Agent's. The caller still ends its own check with RequireCurrent.
+    internal IReadOnlyList<NativeVerifiedImage> VerifyImages() =>
+        [.. record.Recipe.Images.Select(image => image.File == agentImage!.File ? agentImage : VerifyImage(image))];
+
+    private void Verify()
     {
         string directory = Path.Combine(files.Root, record.Epoch);
         held.Add(files.RetainDirectory(directory));
@@ -128,21 +147,36 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         var origin = NativeEpochRecord.Parse(Read("origin.bin"));
         if (origin.Phase != NativeEpochPhase.Provisional || origin with { Phase = record.Phase, Readiness = record.Readiness } != record)
         { throw new InvalidDataException("Native origin differs from its selection."); }
-        byte[] package = Read("package.bin");
-        var (recipe, fields) = NativePackageRecipe.ReadPackageRecord(package);
-        string[] agent = NativeArtifact.RecordFields(NativeCanonical.Base64(fields[9], "OpenBlade.NativePackage"));
+        byte[] bytes = Read("package.bin");
+        (var recipe, package) = NativePackageRecipe.ReadPackageRecord(bytes);
         byte[] roles = Read("roles.bin");
-        if (NativeCanonical.Digest(package) != record.Package || recipe != record.Recipe || fields[1] != record.Installation
-            || agent[0] != record.AgentId || agent[1] != "agent" || NativeCanonical.Digest(roles) != fields[7])
+        if (NativeCanonical.Digest(bytes) != record.Package || recipe != record.Recipe || package[1] != record.Installation
+            || NativeCanonical.Digest(roles) != package[7])
         { throw new InvalidDataException("Native package differs from its selection."); }
         Version = ReadVersion(roles, recipe);
         if (!Directory.EnumerateFileSystemEntries(AppDirectory).Select(Path.GetFileName).Order(StringComparer.Ordinal)
                 .SequenceEqual(recipe.Images.Select(image => image.File).Order(StringComparer.Ordinal)))
         { throw new InvalidDataException("Native installation contents differ."); }
-        var image = files.OpenFile(AgentPath);
-        held.Add(image);
-        if (image.Length.ToString(CultureInfo.InvariantCulture) != agent[7] || Convert.ToHexStringLower(SHA256.HashData(image)) != agent[8])
-        { throw new InvalidDataException("Native Session Agent image differs."); }
+        agentImage = VerifyImage(recipe.Images.Single(image => image.Role == "agent"));
+    }
+
+    private NativeVerifiedImage VerifyImage(NativePackageImage image)
+    {
+        string[] artifact = NativeArtifact.RecordFields(NativeCanonical.Base64(package[image.RecordField], "OpenBlade.NativePackage"));
+        string? id = image.Role switch
+        {
+            "service" => record.ServiceId,
+            "agent" => record.AgentId,
+            NativePackageRecipe.GuardianRole => record.GuardianId,
+            _ => throw new UnreachableException(),
+        };
+        if (artifact[0] != id || artifact[1] != image.Role) { throw new InvalidDataException("Native package differs from its selection."); }
+        var file = files.OpenFile(Path.Combine(AppDirectory, image.File));
+        held.Add(file);
+        string digest = Convert.ToHexStringLower(SHA256.HashData(file));
+        if (file.Length.ToString(CultureInfo.InvariantCulture) != artifact[7] || digest != artifact[8])
+        { throw new InvalidDataException("Native image differs: " + image.File); }
+        return new(image.File, file.Length, digest);
     }
 
     private static string ReadVersion(ReadOnlySpan<byte> roles, NativePackageRecipe recipe)
@@ -154,7 +188,9 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         ReadOnlySpan<byte> words = roles.Slice(header.Length + RevisionBytes, VersionBytes);
         var version = new Version(BinaryPrimitives.ReadUInt16LittleEndian(words), BinaryPrimitives.ReadUInt16LittleEndian(words[2..]),
             BinaryPrimitives.ReadUInt16LittleEndian(words[4..]), BinaryPrimitives.ReadUInt16LittleEndian(words[6..]));
-        return $"{version.ToString(version.Revision == 0 ? 3 : 4)}+{Convert.ToHexStringLower(source)}";
+        // A local-development version always has its four parts, also when the
+        // last one is zero; every other build leaves a zero revision out.
+        return $"{version.ToString(version.Revision == 0 && version.Major != LocalDevMajor ? 3 : 4)}+{Convert.ToHexStringLower(source)}";
     }
 
     public void Dispose()

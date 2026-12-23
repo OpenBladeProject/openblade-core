@@ -3,6 +3,7 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using Microsoft.Win32.SafeHandles;
 using OpenBlade.Contracts;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.DeploymentBroker;
 
@@ -22,6 +23,7 @@ internal sealed record BrokerServiceConfigurationEvidence(
 {
     public uint Win32ExitCode { get; init; }
     public uint ServiceSpecificExitCode { get; init; }
+    public uint ProcessId { get; init; }
 }
 
 internal static class BrokerServiceConfigurationPolicy
@@ -60,9 +62,47 @@ internal static class BrokerServiceConfigurationPolicy
     }
 }
 
+/// <summary>
+/// The native installation that the OpenBlade service runs from, or null while the
+/// managed backend is active. It opens the reader the Tray uses: only a committed
+/// selection that the service configuration names is returned, and an unfinished,
+/// changed or untrusted one throws. It takes no lock and writes nothing.
+/// </summary>
+internal static class WindowsBrokerNativeSelection
+{
+    internal static WindowsNativeSelectedAgent? Open() => WindowsNativeSelectedAgent.OpenProduct(() =>
+    {
+        try
+        {
+            BrokerServiceConfigurationEvidence evidence = WindowsBrokerServiceConfigurationReader.Read();
+            return evidence.Exists ? evidence.BinaryPath : null;
+        }
+        catch (Win32Exception exception)
+        {
+            // Callers treat an unreadable installation as IOException.
+            throw new IOException("The OpenBlade service configuration is unavailable.", exception);
+        }
+    });
+}
+
 internal sealed class WindowsBrokerServiceHealthProbe : IBrokerServiceHealthProbe
 {
     internal const string ServiceName = "OpenBlade";
+    private readonly Func<BrokerServiceConfigurationEvidence> readService;
+    private readonly Func<Func<string?>, WindowsNativeSelectedAgent?> openNative;
+
+    public WindowsBrokerServiceHealthProbe()
+        : this(WindowsBrokerServiceConfigurationReader.Read, WindowsNativeSelectedAgent.OpenProduct)
+    {
+    }
+
+    internal WindowsBrokerServiceHealthProbe(
+        Func<BrokerServiceConfigurationEvidence> readService,
+        Func<Func<string?>, WindowsNativeSelectedAgent?> openNative)
+    {
+        this.readService = readService;
+        this.openNative = openNative;
+    }
 
     internal static string ExpectedExecutablePath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles),
@@ -74,13 +114,16 @@ internal sealed class WindowsBrokerServiceHealthProbe : IBrokerServiceHealthProb
         cancellationToken.ThrowIfCancellationRequested();
         try
         {
-            BrokerServiceConfigurationEvidence evidence = WindowsBrokerServiceConfigurationReader.Read();
+            BrokerServiceConfigurationEvidence evidence = readService();
             if (!evidence.Exists)
             {
                 return Task.FromResult(BrokerServiceObservation.Absent);
             }
 
-            if (BrokerServiceConfigurationPolicy.IsTrusted(evidence, ExpectedExecutablePath))
+            using WindowsNativeSelectedAgent? native = openNative(() => evidence.BinaryPath);
+            if (native is null
+                ? BrokerServiceConfigurationPolicy.IsTrusted(evidence, ExpectedExecutablePath)
+                : IsTrustedNative(evidence, native))
             {
                 return Task.FromResult(BrokerServiceObservation.Healthy);
             }
@@ -106,6 +149,24 @@ internal sealed class WindowsBrokerServiceHealthProbe : IBrokerServiceHealthProb
             DiagnosticTrace.TraceException(nameof(WindowsBrokerServiceHealthProbe), nameof(ObserveAsync), exception);
             return Task.FromResult(BrokerServiceObservation.Indeterminate);
         }
+    }
+
+    // The managed policy with the selected epoch's Service path, over images that
+    // match their package. Nothing may change until the check ends: the service
+    // stays the same configured process and the selection stays current.
+    private bool IsTrustedNative(
+        BrokerServiceConfigurationEvidence evidence,
+        WindowsNativeSelectedAgent native)
+    {
+        if (!BrokerServiceConfigurationPolicy.IsTrusted(evidence, native.ServicePath))
+        {
+            return false;
+        }
+
+        native.VerifyImages();
+        bool sameService = readService() == evidence;
+        native.RequireCurrent();
+        return sameService;
     }
 
     internal static string FormatServiceStatusContext(BrokerServiceConfigurationEvidence evidence) =>
@@ -217,6 +278,7 @@ internal static class WindowsBrokerServiceConfigurationReader
             {
                 Win32ExitCode = status.Win32ExitCode,
                 ServiceSpecificExitCode = status.ServiceSpecificExitCode,
+                ProcessId = status.ProcessId,
             };
         }
         finally
