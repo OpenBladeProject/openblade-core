@@ -1910,17 +1910,16 @@ impl Runtime {
             let fan_value = store.current_fan_override(query)?;
             let base = base.without_private_policy();
             #[cfg(feature = "service-profile-triggers-v1")]
-            let convergence = {
-                let class = convergence_power(query, policy_fresh.as_ref(), &store)?;
-                policy_runtime.thermal_convergence(
-                    &base,
-                    &store,
-                    &policy_sid,
-                    caller.session,
-                    class,
-                    layer.at(class)?.as_ref(),
-                )?
-            };
+            let class = convergence_power(query, policy_fresh.as_ref(), &store)?;
+            #[cfg(feature = "service-profile-triggers-v1")]
+            let convergence = policy_runtime.thermal_convergence(
+                &base,
+                &store,
+                &policy_sid,
+                caller.session,
+                class,
+                layer.at(class)?.as_ref(),
+            )?;
             let projected = base
                 .thermal_profiles(store.profiles()?)?
                 .thermal_intent(
@@ -1939,6 +1938,12 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let projected = projected.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                &layer,
+                class,
+                &policy_runtime,
+            )?);
             policy_runtime.project_saved_members(
                 projected,
                 &store,
@@ -1953,6 +1958,10 @@ impl Runtime {
         *self.fan_pending.borrow_mut() = Some(permit.clone());
         let awaiting = FanAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         drop(awaiting);
         verify_retained_failure(&self.fatal)?;
         permit.fresh.verify_health()?;
@@ -2231,7 +2240,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 base = base.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 );
             }
             let perf_override = permit.storage.current_override(power)?;
@@ -2251,6 +2262,12 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             {
                 base = base.with_thermal_convergence(convergence);
+            }
+            #[cfg(feature = "service-cooling-pad-v1")]
+            {
+                base = base.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                    &layer, power, self,
+                )?);
             }
             base = base
                 .thermal_profiles(permit.storage.profiles()?)?

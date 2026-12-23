@@ -1,7 +1,13 @@
 //! The laptop cooling pad's settings: C# `CoolingPadSettings` with its
 //! validation and profile form. The settings page saves one, and power and
 //! application profiles may hold their own. Loading one starts no control.
+//!
+//! `control` holds the curves and their emergency limit, for the host that
+//! runs the pad.
 use std::vec::Vec;
+
+#[cfg(feature = "cooling-pad")]
+pub mod control;
 
 /// `CoolingPadSettings.MinimumRpm`, `MaximumRpm`, `RpmStep` and
 /// `MaximumCurvePoints`.

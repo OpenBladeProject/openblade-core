@@ -993,6 +993,28 @@ public sealed class WindowsNativeEpochTests
     }
 
     [Fact]
+    public void CoolingPadIsNotAdmittedByFeatureOrMarker()
+    {
+        // The features and marker build.rs gives the admitted temporary-charge composition built with
+        // service-cooling-pad-v1. Packaging has not admitted the pad, so the image is refused by name, and the feature or a forged marker alone is refused too.
+        const string marker = "service-cooling-pad-v1";
+        const string refusal = "The cooling pad is not admitted for packaging.";
+        const string features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+        const string admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+        string built = string.Join(',', features.Split(',').Append(marker).Order(StringComparer.Ordinal));
+        foreach (string claimed in new[] { admitted + "," + marker, admitted })
+        {
+            var refused = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+                [.. Image("service", schema: 2, features: built, capabilities: claimed)], "service", new string('a', 40)));
+            Assert.Equal(refusal, refused.Message);
+        }
+
+        var forged = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+            [.. Image("service", schema: 2, features: features, capabilities: admitted + "," + marker)], "service", new string('a', 40)));
+        Assert.Equal(refusal, forged.Message);
+    }
+
+    [Fact]
     public void KeyboardLightingIsNotAdmittedByFeatureOrMarker()
     {
         // The features and marker build.rs gives the admitted temporary-charge composition built with
@@ -2347,7 +2369,7 @@ public sealed class WindowsNativeEpochTests
     }
 
     [Fact]
-    public async Task ActualSignedCleanupNeedsOriginalStatusDrainAndCannotClearFirmwareOwnerHistory()
+    public async Task ActualSignedCleanupNeedsItsLaunchHistoryAndCannotClearFirmwareOwnerHistory()
     {
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await Package(files);
@@ -2356,12 +2378,11 @@ public sealed class WindowsNativeEpochTests
         { epoch = tx.Record.Epoch; tx.CommitAfterBoundReadiness(new string('e', 64)); }
         using var cleanup = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(Path.Combine(files.Root, epoch, "app", "OpenBlade.Service.exe"), cleanup.ServicePath);
-        Assert.Throws<NativeRecoveryException>(() => cleanup.RetireAfterStatusDrain(17, 1));
-        files.Publish(Path.Combine(files.Root, epoch, "status-drain-17-1.bin"), NativeCanonical.Lines("OpenBlade.NativeStatusDrain.v1", epoch, "17", "1"));
+        Assert.Equal(NativeRecoveryReason.UnknownAttemptHistory, Assert.Throws<NativeRecoveryException>(() => cleanup.RetireRecoverableSelection(17, 1)).Reason);
         string owner = Path.Combine(files.Root, "owner");
         files.Publish(Path.Combine(owner, "owner-00000000000000000001.bin"), NativeCanonical.Lines("OpenBlade.NativeOwner.v1", "Active", "1", new string('0', 64), cleanup.Record.Installation, epoch,
             package.Service.Id, "17:1", new string('f', 64)));
-        Assert.Throws<NativeRecoveryException>(() => cleanup.RetireAfterStatusDrain(17, 1));
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => cleanup.RetireRecoverableSelection(17, 1)).Reason);
         Assert.Equal(NativeEpochPhase.Committed, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
     }
 

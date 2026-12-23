@@ -210,6 +210,9 @@ const _: () = assert!(drain_plan::fits(
 ));
 const MAX_SUBSCRIPTIONS: usize = 8;
 
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "cooling_pad.rs"]
+mod cooling_pad;
 #[cfg(feature = "service-lighting-input-v1")]
 #[path = "readiness_lighting_input.rs"]
 mod lighting_input_stream;
@@ -382,6 +385,13 @@ trait StatusSource {
     // (`maintain_fan_curve_loop`).
     #[cfg(feature = "service-fan-curve-v1")]
     fn maintain_fan_curve(&mut self) -> Option<Reconciling> {
+        None
+    }
+    // The cooling pad beside the publisher: its loop
+    // (`cooling_pad::Port::run`), taken once when connections are served, and
+    // its requests (`cooling_pad::serve`), neither under the source lock.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    fn cooling_pad(&mut self) -> Option<cooling_pad::Port> {
         None
     }
     // Stop's owned Fan Stop handback (`Runtime::stop_fan_stop`), before the
@@ -841,6 +851,17 @@ impl Ports {
             std::future::pending::<io::Result<()>>().await
         };
         tokio::pin!(lighting_stream);
+        // The cooling pad's loop holds no lock: its thread owns the pad.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let pad = self.source.lock().await.cooling_pad();
+        let cooling_pad = async move {
+            #[cfg(feature = "service-cooling-pad-v1")]
+            if let Some(pad) = pad {
+                return pad.run().await;
+            }
+            std::future::pending::<io::Result<()>>().await
+        };
+        tokio::pin!(cooling_pad);
         // Keep lock acquisition in a polled future. Awaiting it inside the
         // selected tick branch would stop polling a refresh that owns the lock.
         let origin_check = async {
@@ -989,6 +1010,7 @@ impl Ports {
                 result = &mut fan_stop => break (result, false),
                 result = &mut fan_curve => break (result, false),
                 result = &mut lighting_stream => break (result, false),
+                result = &mut cooling_pad => break (result, false),
                 signal = &mut *shutdown => break (signal.map_err(|_| lost_shutdown()), true),
                 result = &mut refresh, if publications.is_some() => break (result, false),
                 joined = connections.join_next(), if !connections.is_empty() => match joined {
@@ -1159,6 +1181,10 @@ async fn serve_connection(
         #[cfg(feature = "service-session-power-relay-v1")]
         session_lifecycle::serve_report(&mut *stream, &request, caller, &source, requested).await?;
         guard().map_err(ExchangeError::Runtime)
+    } else if is_cooling_pad(&request) {
+        #[cfg(feature = "service-cooling-pad-v1")]
+        cooling_pad::serve(&mut *stream, &request, caller, &source).await?;
+        guard().map_err(ExchangeError::Runtime)
     } else if cfg!(feature = "service-thermal-mutation-v1")
         && matches!(
             request,
@@ -1225,6 +1251,18 @@ async fn serve_connection(
             .await
             .map_err(ExchangeError::Client)?;
         guard().map_err(ExchangeError::Runtime)
+    }
+}
+
+/// Whether `request` is one of the pad's, which decode only where the
+/// composition serves them (`validate`).
+fn is_cooling_pad(request: &StatusRequest) -> bool {
+    #[cfg(feature = "service-cooling-pad-v1")]
+    return request.is_cooling_pad();
+    #[cfg(not(feature = "service-cooling-pad-v1"))]
+    {
+        let _ = request;
+        false
     }
 }
 

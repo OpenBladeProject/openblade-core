@@ -198,8 +198,6 @@ pub(super) fn remember_failure(fatal: &Mutex<Option<&'static str>>, error: &io::
 mod battery;
 #[cfg(feature = "service-temporary-charge-v1")]
 pub(super) use battery::BatteryUpdate;
-#[cfg(feature = "service-thermal-convergence-v1")]
-pub(super) use triggers::convergence_loop::OBSERVE_BUDGET as CONVERGENCE_OBSERVE_BUDGET;
 #[cfg(feature = "service-fan-curve-v1")]
 pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
@@ -311,6 +309,12 @@ pub(super) use hyperboost::Pad;
     feature = "service-keyboard-driver-mode-v1"
 ))]
 pub(super) use hyperboost::cleanup::CleanupExit as HyperBoostCleanupExit;
+#[cfg(all(
+    test,
+    feature = "service-hyperboost-v1",
+    feature = "service-cooling-pad-v1"
+))]
+pub(super) use hyperboost::pad::Session as PadSession;
 #[cfg(feature = "service-hyperboost-v1")]
 pub(super) use hyperboost::{MODEL as HYPERBOOST_MODEL, Probes};
 // The capability record admits HyperBoost writes exactly where the native
@@ -781,6 +785,16 @@ pub(super) struct Runtime {
     // The low-power preparation's last suspend generation (`low_power`).
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     low_power_prepared: Rc<low_power::Prepared>,
+    // The cooling pad (`cooling_pad::Pad`), a separate accessory: Stop and
+    // the low-power preparation hand it back beside the laptop. Unset serves
+    // no pad.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    cooling_pad: Rc<std::cell::OnceCell<Rc<super::cooling_pad::Pad>>>,
+    // The last confirmed HyperBoost entry that took the pad's path, until its
+    // exit or the next confirmed entry (`hyperboost::pad`). It may outlive its
+    // ownership, so its exit compares it with the entry that owns.
+    #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+    pad_session: Rc<std::cell::RefCell<Option<hyperboost::pad::Session>>>,
     // Confirmed thermal drift, shared with the reader that observes it
     // (`thermal_drift`).
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1196,6 +1210,10 @@ impl Runtime {
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             low_power_prepared: Rc::default(),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1632,6 +1650,10 @@ impl Runtime {
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             low_power_prepared: Rc::new(low_power_prepared),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1730,6 +1752,35 @@ impl Runtime {
                 .into(),
         }
     }
+    /// Serves `pad` and publishes its status in every projection.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn compose_cooling_pad(
+        &self,
+        pad: super::cooling_pad::Pad,
+        mailbox: &MailboxSource,
+    ) {
+        mailbox.publish_cooling_pad(pad.shared());
+        let _ = self.cooling_pad.set(Rc::new(pad));
+    }
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn cooling_pad(&self) -> Option<Rc<super::cooling_pad::Pad>> {
+        self.cooling_pad.get().cloned()
+    }
+    /// A saved profile's pad settings are not valid. The first is recorded.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn refuse_pad_profile(&self) {
+        let first = self
+            .cooling_pad
+            .get()
+            .is_some_and(|pad| pad.refuse_profile());
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        if first {
+            self.diagnostic_history
+                .record_summary("Failed", super::cooling_pad::PROFILE_REFUSED);
+        }
+        #[cfg(not(feature = "service-diagnostics-export-v1"))]
+        let _ = first;
+    }
     /// The foreground application `sid` reported in `session` while its
     /// lease holds, and none otherwise.
     fn foreground(&self, sid: &str, session: u32) -> Foreground {
@@ -1807,17 +1858,16 @@ impl Runtime {
             let profile = layer.at(query)?;
             let desired = store.desired(query, profile.as_ref())?;
             #[cfg(feature = "service-profile-triggers-v1")]
-            let convergence = {
-                let class = convergence_power(query, fresh.as_ref(), &store)?;
-                runtime.thermal_convergence(
-                    &base,
-                    &store,
-                    &policy_sid,
-                    session,
-                    class,
-                    layer.at(class)?.as_ref(),
-                )?
-            };
+            let class = convergence_power(query, fresh.as_ref(), &store)?;
+            #[cfg(feature = "service-profile-triggers-v1")]
+            let convergence = runtime.thermal_convergence(
+                &base,
+                &store,
+                &policy_sid,
+                session,
+                class,
+                layer.at(class)?.as_ref(),
+            )?;
             let projected = base
                 .thermal_profiles(store.profiles()?)?
                 .thermal_intent(
@@ -1836,6 +1886,9 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let projected = projected
+                .with_cooling_pad_profile(super::cooling_pad::profile(&layer, class, &runtime)?);
             runtime.project_saved_members(
                 projected,
                 &store,
@@ -2225,6 +2278,10 @@ impl Runtime {
             gpu_clock,
         });
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         permit.verify_failure()?;
         let result = match result {
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -2488,7 +2545,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 status.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 )
             } else {
                 status

@@ -648,14 +648,14 @@ gate:
 | shared | Exact device, controller, custody, quarantine, fresh 07/8C class with Windows agreement, pending journal, GPU fence | The shared thermal refusal |
 | native only | Managed's ownership journal neither absent nor Relinquished, or unreadable | Blocked, the journal-pending reply below |
 | 6965-7002 | Already in the requested state | Applied, `HyperBoost is already active.` or `HyperBoost is already off.`, before the GPU fence and with nothing prepared |
-| 7004-7023 | Pad path selection | A connected pad refuses: native admits the pad-less path only |
+| 7004-7023 | Pad path selection | The exact pad selects the pad path, in a build with `service-cooling-pad-v1`. Without it a connected pad refuses |
 | 7024-7032 | Fresh confirmed state | Holds for every reading the Reader decodes |
 | 7134-7140, first for an unclassified external reading | Managed resolves ExternalUnknown's intent and then refuses the source; native's saved layer has no destination for that class | Blocked, `HyperBoost requires a confirmed external power source.` |
 | 7121-7132 | Entry only: admitted saved intent at the class, no outstanding owned fan change, a saved aggregate, no GPU clock effect without a composed lane | The fan handback reply, or Blocked, managed's intent text. An exit refuses the fan change first, with its own reply, and otherwise skips the restore (above) |
 | 7134-7140 | `PowerSourcePolicy.IsExternal` | Blocked, `HyperBoost requires a confirmed external power source.` |
-| 7142-7159 | Fresh pad absence | Blocked, managed's pad-absence text |
+| 7142-7159 | Fresh pad absence, or the exact pad | Blocked, managed's pad-absence text, for a failed or ambiguous observation |
 | port 914-922 | Entry base: Silent, Balanced, Performance or Custom with Automatic fans, or manual (Maximum) fans | Blocked, managed's precondition text |
-| 6806-6812 | Per-command revalidation before each enable setter | Pad absence again, and the journal before every setter of either direction |
+| 6806-6812 | Per-command revalidation before each enable setter | The same pad path again, and the journal before every setter of either direction |
 
 Each gate has a concrete source reason: managed's own check at that line, or,
 for the journal, managed's ownership of its own recovery
@@ -663,13 +663,29 @@ for the journal, managed's ownership of its own recovery
 transition: entry goes directly from every admitted base, and exit goes
 directly to the saved destination.
 
-The cooling pad (1532:0F43) is observed read-only by the present HID
-interfaces' hardware IDs, without opening any interface
-(`discovery::hardware_id_present`). Absence needs a complete scan with every
-row and ID list readable. A pad, a failed or incomplete scan, or a pad that
-appears before either enable setter refuses. Native never writes an accessory
-command or assumes a pad. The pad-present path is not admitted: it needs the
-pad's interface contract, which is not reviewed for native use.
+The cooling pad (1532:0F43) is observed read-only. How depends on the build:
+
+- With `service-cooling-pad-v1`, native makes managed's own observation
+  (`cooling_pad::windows::observe`): the exact control collection must be
+  present once. Such a pad selects managed's pad path, which writes the same
+  pair on RZ09-0581, and every enable setter must find it again. The reply is
+  managed's `HyperBoost is active. Keep the supported cooling pad connected.`
+  An ambiguous or unreadable pad refuses.
+- Without it, the pad is matched by the present HID interfaces' hardware IDs,
+  without opening any interface (`discovery::hardware_id_present`). That does
+  not establish the exact accessory, so a pad refuses the entry.
+
+In both, absence needs a complete scan with every row readable, and a pad that
+appears before either enable setter of a pad-less entry refuses. HyperBoost
+never writes an accessory command or assumes a pad.
+
+While native owns a session that entered with the pad, a confirmed absence of
+the pad runs one exit, as managed's observation does (`hyperboost::pad`). It is
+[the Service's own cleanup exit](#exit-after-the-pad-left), so it also runs in a
+locked session. Managed journals the path a session entered on. The native
+thermal history has no such field, so native keeps it in memory: after a Service
+restart an owned session stays on without the pad, on this model's other
+admitted path, until an ordinary exit ends it.
 
 Journal decision. Native keeps its own row family and hands back to managed
 through the existing handback (option b), rather than writing managed's
@@ -905,8 +921,8 @@ Native differs from managed here in these ways:
   - A setter that may have been submitted leaves its row unsettled, which
     fences every write. Nothing is replayed, by this exit, a later suspend or
     the next process.
-  - A suspend or Stop that reaches a suspend or display-off exit once its
-    first setter's intent is being written waits for it, as managed's running
+  - A suspend or Stop that reaches a suspend, display-off or left-pad exit once
+    its first setter's intent is being written waits for it, as managed's running
     exit keeps its admission across the low-power gate
     (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
     One that arrives earlier ends the exit with nothing submitted, and the
@@ -969,7 +985,7 @@ Native differs from managed here in these ways:
     check of the cleanup admission (live origin and package trust, a known
     Windows power kind, competing-controller absence, the original custody).
     It is admitted only while the low-power gate stays clear at the generation
-    the exit was captured at (`Lifecycle::display_off_fence`), up to its first
+    the exit was captured at (`Lifecycle::clear_gate_fence`), up to its first
     setter (`CleanupScope::InFlight` above). It is not a gate
     signal and not a `WriteScope`, and the cleanup lane refuses every permit
     under it but this exit's fixed restore, so no keyboard, fan or lighting
@@ -1007,6 +1023,42 @@ Native differs from managed here in these ways:
   - It is composed where the display is read, `service-lighting-policy-v1`
     beside the lifecycle triggers. A composition without the lighting policy
     has no display-off exit.
+- <a id="exit-after-the-pad-left"></a>When the cooling pad leaves a session that
+  entered with it, native ends owned HyperBoost with the same cleanup exit
+  (`hyperboost_pad.rs`, `service-cooling-pad-v1`), as managed's `ObserveAsync`
+  does (`coolingPadExitAttemptGeneration`, ServiceControlRuntime.cs 11480).
+  Its scope is `CleanupScope::PadLeft`. The admission, the fence, the
+  ownership rule and the owed reconciliation are the display-off's above. It
+  differs in these points:
+  - It ends only the entry that took the pad's path. That entry's request is
+    kept in memory and compared with the owning row's after active work ended,
+    so neither an explicit exit nor an entry whose caller went away passes it
+    on.
+  - The pad's own loop reports the absence, and the exit observes the pad once
+    more as its last check before its first row (`ExitPermit::resolve`). Only a
+    confirmed absence admits it: a pad that is back needs no exit, and a scan
+    that failed is no disconnect. The scan is not made again before a setter,
+    since an exit in flight finishes. The job's cancellation ends it, so it
+    takes no time from a Stop.
+  - A refused exit, or one its window has no time for, sent nothing and is
+    tried again after 2 s. Managed makes one attempt for each session, but only
+    once its own observation admits it. After any other end, a possible
+    submission included, there is no other attempt.
+  - One refusal can last: while another user's store is the latest capture, it
+    cannot write the entering session's rows. The exit is then asked again every
+    2 s until that user leaves, each time stopping the reader, and the history
+    gets no line. Managed's exit names no user and is made.
+  - A display-off whose exit ended unconfirmed and a pad that left in the same
+    tick each record that HyperBoost was not confirmed off. Only the first sent
+    anything.
+  - The Balanced step comes first for the display-off's reason: the exit names
+    no console user, so it can resolve no saved intent. The reconciliation
+    follows in the same origin tick, or at the unlock. The exit's result is
+    read and published at once either way, unless a suspend overtook the exit:
+    then the resume reads the device.
+  - Low power starts no such exit. The suspend's own preparation makes it.
+  - An unplug that reaches the laptop and the pad together exits once: the
+    exit that runs second finds nothing owned.
 - After a native Stop, managed adopts no native ownership, and the handback
   record carries no ownership item (option b). Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
@@ -1162,7 +1214,8 @@ A package is still blocked by the following:
 - The status carries a writable HyperBoost only where the composition has
   the probes: `service-hyperboost-v1` beside the lifecycle triggers (the
   [capability record](windows-rust-development-service.md#capability-record)).
-  With a pad connected native still refuses the entry the record admits.
+  With a pad connected, a build without `service-cooling-pad-v1` still
+  refuses the entry the record admits.
 - `validatePadlessHyperBoostLifecycle`, managed's developer validation
   request, is not served.
 - A result carries no `HyperBoostRestoredPerformance`.
@@ -1580,10 +1633,9 @@ It takes no sample in low power, on battery or unknown Windows power, while a
 request holds the operation gate or a job holds the read lane, while the Fan
 Stop guardian owns the hardware, while the device is unverified or while the
 console pair's write capture is refused. A dark display does not stop it, as in
-managed. It asks for no live reading, so it never touches the GPU. Its read, as
-every read the Service makes for itself, marks its hold on the read lane, so an
-ObserveState that arrives meanwhile waits for it instead of being refused
-(`ReadSource::own_read`, `ReadSource::enter_observation`).
+managed. It asks for no live reading, so it never touches the GPU. An
+ObserveState that arrives during its read waits for the read lane, as behind any
+other job (`ReadSource::own_read`, `ReadSource::enter_observation`).
 
 Managed's other periodic steps already have native counterparts: the keyboard
 Driver-mode step, the lighting restore and renderer recovery, and the
@@ -2328,9 +2380,10 @@ Profile schema 28 adds an optional `coolingPad` to each power profile and
 application override. The settings type is `openblade_domain::cooling_pad`;
 `profile_set` refuses an entry that is not a `CoolingPadSettings.IsProfileEntry`,
 refuses any entry below schema 28, omits an absent one and lets an application's
-entry replace the baseline's whole. The native Service controls no pad yet: it
-reads, keeps, publishes and writes back these settings, and nothing applies
-them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
+entry replace the baseline's whole. The native Service reads, keeps, publishes
+and writes back these settings; a build with `service-cooling-pad-v1` also
+applies them ([cooling pad](windows-native-cooling-pad.md)). A status leaves out
+an entry that is refused. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
 without checking its values, as they do for `thxAudio`.
 
 Profile schema 29 and override schema 11 add Custom GPU Boost. A document of an
@@ -2409,7 +2462,10 @@ room later:
   current ones;
 - the largest fan control among the same places, carried as the desired one
   and the temporary override;
-- an identified laptop's capability record, where the laptop is not verified.
+- an identified laptop's capability record, where the laptop is not verified;
+- in a build with `service-cooling-pad-v1`, the largest `coolingPad` member
+  (`largest_status_value`): full curves, every optional value and a message of
+  its greatest length.
 
 A set that does not fit is still stored when its frame is no larger than the
 saved set's, so a set already over the limit can be edited or made smaller. A
@@ -2417,9 +2473,9 @@ save measures at most twice.
 
 The reserve covers the rest a later status adds: confirmed values, firmware,
 battery health, live readings, temporary overrides, the message and the
-observation members. Native publishes no `coolingPad` or `cpuTuning` status.
-A change that publishes either, or another large member, must add its largest
-form to the measurement.
+observation members. Native publishes no `cpuTuning` status. A change that
+publishes it, or another large member, must add its largest form to the
+measurement.
 
 Deviations from managed:
 
@@ -2431,8 +2487,10 @@ Deviations from managed:
   a cooling pad, admits four more than managed's.
 - Native compares whole frames where managed compares the profiles' JSON plus
   three times the largest lighting.
-- Managed's measurement holds no fan control or capability record beyond the
-  current status's.
+- Managed's measurement holds no fan control, capability record or cooling pad
+  status beyond the current status's. Native's largest pad status is about
+  4 KB, so a build that serves the pad admits about three application profiles
+  fewer than one without it.
 - Saving lighting by hand is not measured, as in managed: an override larger
   than every saved lighting is counted only from the next save. If it no longer
   fits, status reads and subscriptions get a closed connection until the
@@ -5204,10 +5262,9 @@ Deviations from managed:
     read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
     serialization with `try_lock`: a busy reader skips it until the next
     pass, and the holder's read renews the retention. An `observeState`
-    that finds this read holding the lane waits for it
-    (`ReadSource::enter_observation`) and then reads, instead of being
-    refused as for any other busy read; this read waits on nothing an
-    observation holds. It never stops the reader.
+    that finds this read holding the lane waits for it and then reads, as
+    it does for every job (`ReadSource::enter_observation`). It never stops
+    the reader.
   - Maintenance read side effects. The read is a full observation of the
     exact device, published as the convergence loop's is, and kept that
     way: its publication is what keeps the retained status from expiring,
