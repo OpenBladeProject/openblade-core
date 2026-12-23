@@ -4,8 +4,8 @@ using OpenBlade.NativeCustody;
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.Setup;
-using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 using OpenBlade.Testing;
+using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 

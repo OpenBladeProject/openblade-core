@@ -3,8 +3,8 @@ using OpenBlade.NativeCustody;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
-using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 using OpenBlade.Testing;
+using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 

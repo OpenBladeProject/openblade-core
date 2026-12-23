@@ -1,7 +1,7 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using OpenBlade.NativeCustody;
-using static OpenBlade.Setup.Tests.NativeGuardianRehearsalTests;
 using OpenBlade.Testing;
+using static OpenBlade.Setup.Tests.NativeGuardianRehearsalTests;
 
 namespace OpenBlade.Setup.Tests;
 

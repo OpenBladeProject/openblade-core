@@ -1,5 +1,4 @@
 using OpenBlade.NativeCustody;
-
 using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
