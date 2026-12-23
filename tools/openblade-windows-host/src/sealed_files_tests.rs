@@ -193,6 +193,26 @@ fn a_record_takes_its_second_stage_while_the_first_is_held() {
 
 /// What nobody holds refuses once: a name that is taken, and a stage with
 /// another protection.
+/// Both stages share one end: a holder of the first that takes all of the
+/// time leaves none for the second, which is then not even opened.
+#[test]
+fn a_second_stage_gets_no_time_of_its_own() {
+    let fixture = Fixture::new();
+    let stages = ["first.pending", "second.pending"];
+    let [first, second] = stages.map(|stage| Oplock::attributes(&fixture.file(stage)));
+    let ended = Folder {
+        directory: &fixture.parent(),
+        check: &|_| Ok(()),
+        until: Instant::now() + Duration::from_millis(500),
+        boundary: &|_| Ok(()),
+    }
+    .publish_record(stages, "record.bin", b"whole");
+    assert!(held_file::outlasted(&ended.unwrap_err()));
+    assert!(first.break_requested());
+    assert!(!second.break_requested());
+    assert!(text(&fixture, "record.bin").is_none());
+}
+
 #[test]
 fn only_a_holder_sends_a_record_through_its_second_stage() {
     let fixture = Fixture::new();

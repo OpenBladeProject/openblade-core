@@ -641,6 +641,13 @@ fn a_start_seals_a_bounded_number_of_files_and_a_history_holds_a_bounded_number(
         )
         .unwrap()
     };
+    // Sixty-four runs are not due: one has to be left behind a sealed file.
+    let root = OwnerRoot::new("sealed-not-due");
+    write(&root, &vectors.files(&case(64, vec![])));
+    let store = start(&root);
+    assert!(store.seal_failure.is_none());
+    assert_eq!((store.files.sealed, store.files.records), (0, 4 * 64));
+    drop(store);
     // Six files are due, after seals that failed for as long.
     let backlog = vectors.files(&case(6 * 64 + 1, vec![]));
     let root = undisturbed(|| {
