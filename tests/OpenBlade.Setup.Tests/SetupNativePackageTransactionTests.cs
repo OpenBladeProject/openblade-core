@@ -366,7 +366,7 @@ public sealed partial class SetupNativePackageTransactionTests
         var native = new SetupNativePackageTransaction(new NativePayload { ExistingInstall = false, FailActivation = true }, transactionFiles, package, Guid.NewGuid());
         transactionFiles.PublishedForTests = path => { if (Path.GetFileName(path) == "Retired.bin") { throw new IOException("not published"); } };
         var platform = new RecordingSetupPlatform { PayloadOverride = native, Transaction = new RecordingPayloadTransaction(false) };
-        var reported = await Assert.ThrowsAsync<AggregateException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        var reported = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
         Assert.DoesNotContain("Repair is needed.", reported.Message, StringComparison.Ordinal);
         Assert.Contains("service-remove", platform.Operations);
     }
@@ -391,7 +391,8 @@ public sealed partial class SetupNativePackageTransactionTests
         var native = new SetupNativePackageTransaction(payload, files.RetainFixtureView(), package, Guid.NewGuid());
         var platform = new RecordingSetupPlatform { PayloadOverride = native, ServiceExists = true, Transaction = new RecordingPayloadTransaction(true) };
         var reported = await Assert.ThrowsAsync<AggregateException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
-        Assert.Equal(["install tree in use", "staging folder in use"], reported.InnerExceptions.Select(failure => failure.Message));
+        Assert.Equal(["Setup did not finish. The previous version of OpenBlade was restored. Reason: install tree in use", "staging folder in use"],
+            reported.InnerExceptions.Select(failure => failure.Message));
         Assert.False(native.IsActivated);
         Assert.False(native.FencesManagedService);
         Assert.Contains("service-restore", platform.Operations);
@@ -487,6 +488,7 @@ public sealed partial class SetupNativePackageTransactionTests
             PredecessorKind = prior is null ? null : SetupServicePredecessorKind.Native,
             Transaction = new RecordingPayloadTransaction(true),
             PrepareService = actual.PrepareServiceForInstallAsync,
+            ReadTransition = () => actual.ServiceTransition,
         };
         var reported = await Record.ExceptionAsync(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
         Assert.Equal(returnsService ? ["config", "description", "failure", "failureflag"] : [], scm.Commands.Select(command => command[0]));
@@ -616,10 +618,20 @@ public sealed partial class SetupNativePackageTransactionTests
                 serviceImage: Path.Combine(selected, "app", "OpenBlade.Service.exe"), returnsService: closes)).Reported;
         }
         if (closes) { Assert.IsType<SetupNativeRecordsClosedException>(reported); AdmitManagedService(epochs); return; }
+        // The native version of a finished install is untouched and can still run.
+        if (evidence == "committed")
+        {
+            Assert.Equal("Setup did not finish. The previous version of OpenBlade was restored and left stopped, as it was before. "
+                + "Reason: Native mailbox observation requires a running handoff-capable managed upgrade first.", Assert.IsType<SetupPreviousVersionRestoredException>(reported).Message);
+            foreach (var (path, bytes) in before) { Assert.Equal(bytes, File.ReadAllBytes(path)); }
+            return;
+        }
 
         var wrapper = Assert.IsType<NativeRecoveryException>(reported);
-        Assert.Equal((NativeRecoveryReason.PreStartTransitionInterrupted, "Native transition requires explicit selection/attempt recovery; retired paths and incoming startup were not replayed."),
-            (wrapper.Reason, wrapper.Message));
+        string outcome = evidence == "retired-after-start" ? "the installed version of OpenBlade can no longer start. "
+            : "OpenBlade may be stopped. Setup kept its files and records, because it could not confirm that the installed version can run again. ";
+        Assert.Equal((NativeRecoveryReason.PreStartTransitionInterrupted, "Setup did not finish, and " + outcome
+            + "Restart the computer, then run this installer again. Reason: " + wrapper.InnerException!.Message), (wrapper.Reason, wrapper.Message));
         // Once the epoch is retired, only the stopped predecessor is in the way.
         if (evidence == "retired-after-start")
         {
