@@ -481,9 +481,11 @@ What Setup reports:
 | "Setup could not write to Program Files" | The journal of this or an earlier run cannot be created or opened, for example on a full disk. The Windows error follows. |
 | "Its files were kept, but its service and startup entries were not restored" | Setup could not stop OpenBlade or move the previous files back. Restart the computer, then run the same installer again. |
 | "The OpenBlade service is registered, but its files are missing" | Uninstall OpenBlade, then run Setup again. |
-| "the previous version was kept" | Burn's rollback found a version that an interrupted run had replaced. Run an OpenBlade installer again. |
+| "the OpenBlade files on this computer were kept" | In the package log of the graphical installer. Burn's rollback found a version of the command-line Setup, or a rollback folder of an interrupted run, and removed nothing. If OpenBlade does not start, run an OpenBlade installer again. |
+| "Another version of OpenBlade is installed" | In the package log. The bundle marker belongs to another bundle, for example one that replaced this one. Nothing was removed. |
 | "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
 | "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
+| "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
 | "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 | "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |

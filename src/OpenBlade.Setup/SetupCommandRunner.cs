@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.ExceptionServices;
 using OpenBlade.NativeCustody;
 
@@ -413,9 +414,7 @@ public sealed class SetupCommandRunner(
             && uninstallLifecycle.BundleOwnershipExisted
             && !uninstallLifecycle.BundleOwnershipMatchesCurrentBuild)
         {
-            Console.WriteLine(
-                "A different OpenBlade payload owns this installation; "
-                + "the superseded bundle uninstall was ignored.");
+            ReportNothingRemoved("Another version of OpenBlade is installed, so this installer removed nothing.");
             return 0;
         }
         // Without a marker the bundle never finished an install, and Burn is
@@ -430,9 +429,8 @@ public sealed class SetupCommandRunner(
             && !uninstallLifecycle.BundleOwnershipExisted
             && (uninstallLifecycle.Startup.UninstallRegistrationExisted || platform.HoldsReplacedVersion()))
         {
-            Console.WriteLine(
-                "This OpenBlade bundle did not finish installing, and the previous version was kept. "
-                + "Run an OpenBlade installer again.");
+            ReportNothingRemoved("This installation did not finish, and the OpenBlade files on this computer were kept. "
+                + "If OpenBlade does not start, run an OpenBlade installer again.");
             return 0;
         }
         if (uninstallLifecycle.BundleOwnershipExisted
@@ -556,6 +554,13 @@ public sealed class SetupCommandRunner(
             throw new InvalidOperationException(
                 "The graphical-installer ownership marker could not be captured safely.");
         }
+    }
+
+    // Burn discards the console output of a package and keeps its log.
+    private static void ReportNothingRemoved(string message)
+    {
+        Trace.TraceInformation(message);
+        Console.WriteLine(message);
     }
 
     private static void WriteCommitWarningNoThrow(string? warning)

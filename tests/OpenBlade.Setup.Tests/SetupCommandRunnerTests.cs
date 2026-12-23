@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using OpenBlade.NativeCustody;
 using OpenBlade.Setup;
 
@@ -231,6 +232,38 @@ public sealed class SetupCommandRunnerTests
         Assert.Contains("service-remove", platform.Operations);
         Assert.Contains("binaries-remove", platform.Operations);
         Assert.Equal(request.EndsWith("data", StringComparison.Ordinal), platform.Operations.Contains("data-remove"));
+    }
+
+    // Burn shows no console output, so the reason is in the package log.
+    [Theory]
+    [InlineData(false, "This installation did not finish, and the OpenBlade files on this computer were kept. If OpenBlade does not start, run an OpenBlade installer again.")]
+    [InlineData(true, "Another version of OpenBlade is installed, so this installer removed nothing.")]
+    public async Task Uninstall_ThatRemovesNothingSaysSoInTheLog(bool marker, string expected)
+    {
+        RecordingSetupPlatform platform = new()
+        {
+            ServiceExists = true,
+            BundleOwnershipExisted = marker,
+            BundleOwnershipMatchesCurrentBuild = false,
+            ReplacedVersionHeld = true,
+        };
+        using var log = new TraceOfThisTest();
+        Trace.Listeners.Add(log);
+        try { Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(BundleManaged("uninstall"), CancellationToken.None)); }
+        finally { Trace.Listeners.Remove(log); }
+
+        Assert.Equal(["lifecycle-capture"], platform.Operations);
+        Assert.Equal([expected], log.Lines);
+    }
+
+    // Other tests run at the same time and write to the same trace.
+    private sealed class TraceOfThisTest : TraceListener
+    {
+        private readonly AsyncLocal<bool> here = new() { Value = true };
+        internal List<string> Lines { get; } = [];
+        public override void Write(string? message) { }
+        public override void WriteLine(string? message) { if (here.Value) { Lines.Add(message ?? ""); } }
+        public override void TraceEvent(TraceEventCache? eventCache, string source, TraceEventType eventType, int id, string? message) => WriteLine(message);
     }
 
     // The Service still runs when an install refuses. An uninstall goes on.
