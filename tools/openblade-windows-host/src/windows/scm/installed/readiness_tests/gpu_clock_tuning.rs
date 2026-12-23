@@ -265,6 +265,9 @@ async fn an_uncertain_submission_stops_writes_until_a_read_only_resolution() {
         d.queries_fail = false;
         d.lose_on_set = false;
     });
+    let unconfirmed =
+        async || super::fresh_observe(&rig).await["status"]["unconfirmedWrites"].clone();
+    assert_eq!(unconfirmed().await, json!([0]));
     let (firmware, sets, inits) = (writes(&rig), fake.sets(), fake.inits());
     // The dGPU is idle and the ungated query was spent: every next step is
     // refused before any firmware row, with or without tuning.
@@ -289,6 +292,7 @@ async fn an_uncertain_submission_stops_writes_until_a_read_only_resolution() {
     assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(writes(&rig), firmware);
     assert_eq!(fake.current(), (125, 500));
+    assert_eq!(unconfirmed().await, json!([]));
     rig.stop().await;
 }
 
