@@ -1028,6 +1028,10 @@ Native differs from managed here in these ways:
   Its scope is `CleanupScope::PadLeft`. The admission, the fence, the
   ownership rule and the owed reconciliation are the display-off's above. It
   differs in these points:
+  - It ends only the entry that took the pad's path. That entry's request is
+    kept in memory and compared with the owning row's after active work ended,
+    so neither an explicit exit nor an entry whose caller went away passes it
+    on.
   - The pad's own loop reports the absence, and the exit observes the pad once
     more as its last check before its first row (`ExitPermit::resolve`). Only a
     confirmed absence admits it: a pad that is back needs no exit, and a scan
@@ -1038,10 +1042,18 @@ Native differs from managed here in these ways:
     tried again after 2 s. Managed makes one attempt for each session, but only
     once its own observation admits it. After any other end, a possible
     submission included, there is no other attempt.
+  - One refusal can last: while another user's store is the latest capture, it
+    cannot write the entering session's rows. The exit is then asked again every
+    2 s until that user leaves, each time stopping the reader, and the history
+    gets no line. Managed's exit names no user and is made.
+  - A display-off whose exit ended unconfirmed and a pad that left in the same
+    tick each record that HyperBoost was not confirmed off. Only the first sent
+    anything.
   - The Balanced step comes first for the display-off's reason: the exit names
     no console user, so it can resolve no saved intent. The reconciliation
     follows in the same origin tick, or at the unlock. The exit's result is
-    read and published at once either way.
+    read and published at once either way, unless a suspend overtook the exit:
+    then the resume reads the device.
   - Low power starts no such exit. The suspend's own preparation makes it.
   - An unplug that reaches the laptop and the pad together exits once: the
     exit that runs second finds nothing owned.
@@ -2356,7 +2368,10 @@ room later:
   current ones;
 - the largest fan control among the same places, carried as the desired one
   and the temporary override;
-- an identified laptop's capability record, where the laptop is not verified.
+- an identified laptop's capability record, where the laptop is not verified;
+- in a build with `service-cooling-pad-v1`, the largest `coolingPad` member
+  (`largest_status_value`): full curves, every optional value and a message of
+  its greatest length.
 
 A set that does not fit is still stored when its frame is no larger than the
 saved set's, so a set already over the limit can be edited or made smaller. A
@@ -2364,9 +2379,9 @@ save measures at most twice.
 
 The reserve covers the rest a later status adds: confirmed values, firmware,
 battery health, live readings, temporary overrides, the message and the
-observation members. Native publishes no `coolingPad` or `cpuTuning` status.
-A change that publishes either, or another large member, must add its largest
-form to the measurement.
+observation members. Native publishes no `cpuTuning` status. A change that
+publishes it, or another large member, must add its largest form to the
+measurement.
 
 Deviations from managed:
 
@@ -2378,8 +2393,10 @@ Deviations from managed:
   a cooling pad, admits four more than managed's.
 - Native compares whole frames where managed compares the profiles' JSON plus
   three times the largest lighting.
-- Managed's measurement holds no fan control or capability record beyond the
-  current status's.
+- Managed's measurement holds no fan control, capability record or cooling pad
+  status beyond the current status's. Native's largest pad status is about
+  4 KB, so a build that serves the pad admits about three application profiles
+  fewer than one without it.
 - Saving lighting by hand is not measured, as in managed: an override larger
   than every saved lighting is counted only from the next save. If it no longer
   fits, status reads and subscriptions get a closed connection until the
