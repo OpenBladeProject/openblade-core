@@ -2,6 +2,8 @@ use std::{env, fs, path::PathBuf, process::Command};
 
 #[path = "src/native_package/identity_bound.rs"]
 mod identity_bound;
+#[path = "src/product_version.rs"]
+mod product_version;
 
 fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_metadata_acquisition_probe)");
@@ -11,6 +13,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_lighting)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_report_channel)");
     println!("cargo::rustc-check-cfg=cfg(openblade_function_row_brightness)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_refresh)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_display)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_function_key)");
     for name in ["OPENBLADE_NATIVE_BUILD_NONCE", "OPENBLADE_NATIVE_SOURCE"] {
         println!("cargo:rerun-if-env-changed={name}");
@@ -27,6 +31,7 @@ fn main() {
     {
         panic!("native binding requires a fresh 32-byte lowercase nonce and exact source revision");
     }
+    product_version::embed(&source);
     if !nonce.is_empty()
         && env::var("TARGET").as_deref() == Ok("x86_64-pc-windows-msvc")
         && !env::var("CARGO_CFG_TARGET_FEATURE")
@@ -195,6 +200,16 @@ fn main() {
     if has("agent-function-row-v1") && has("agent-display-brightness-write-v1") {
         println!("cargo::rustc-cfg=openblade_function_row_brightness");
     }
+    // Fn+R cycles the refresh rate through the manual refresh-rate write.
+    if has("agent-function-row-v1") && has("agent-display-refresh-write-v1") {
+        println!("cargo::rustc-cfg=openblade_function_row_refresh");
+    }
+    // The Display endpoint's route to the function row, for either write.
+    if has("agent-function-row-v1")
+        && (has("agent-display-brightness-write-v1") || has("agent-display-refresh-write-v1"))
+    {
+        println!("cargo::rustc-cfg=openblade_function_row_display");
+    }
     // The manual-operation frame shared by the HDR, refresh-rate and color-profile
     // writes.
     if has("agent-display-hdr-write-v1")
@@ -288,6 +303,12 @@ fn main() {
         // Nor its guardian client, which runs an owned Stop.
         let capabilities = if role == "service" && has("service-fan-stop-guardian-client-v1") {
             format!("{capabilities},service-fan-stop-guardian-client-v1")
+        } else {
+            capabilities
+        };
+        // Nor the periodic adapter classification, which starts reconciliations.
+        let capabilities = if role == "service" && has("service-power-observation-v1") {
+            format!("{capabilities},service-power-observation-v1")
         } else {
             capabilities
         };

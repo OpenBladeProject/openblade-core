@@ -34,7 +34,9 @@
     <None Include="..\..\tools\openblade-windows-host\tests\data\dynamic-lighting-agent-vectors.json" Link="dynamic-lighting-agent-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\function-key-vectors.json" Link="function-key-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\function-row-hook-vectors.json" Link="function-row-hook-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\function-row-status-vectors.json" Link="function-row-status-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\fn-input-reset-vectors.json" Link="fn-input-reset-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="..\..\tools\openblade-windows-host\tests\data\refresh-cycle-vectors.json" Link="refresh-cycle-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\performance-shortcut-input-vectors.json" Link="performance-shortcut-input-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\performance-shortcut-pump-vectors.json" Link="performance-shortcut-pump-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="..\..\tools\openblade-windows-host\tests\data\performance-shortcut-composition-vectors.json" Link="performance-shortcut-composition-vectors.json" CopyToOutputDirectory="PreserveNewest" />

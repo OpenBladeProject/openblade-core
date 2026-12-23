@@ -234,6 +234,18 @@ impl Origin {
             .map_err(|_| deny())?
             .undrained_launches()
     }
+    /// Seals the launches of earlier processes that drained
+    /// (`InstalledPackage::seal_drained_launches`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn seal_drained_launches(
+        &self,
+        _clean: &crate::installed::CleanEnd,
+    ) -> io::Result<()> {
+        self.package
+            .lock()
+            .map_err(|_| deny())?
+            .seal_drained_launches()
+    }
     pub(crate) fn confirm_transport_drain(&self) -> io::Result<()> {
         self.package
             .lock()

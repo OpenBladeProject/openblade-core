@@ -14,7 +14,8 @@ use crate::{
 use std::{fs::File, io::Write, path::PathBuf, sync::Arc};
 
 #[cfg(feature = "service-battery-policy-v1")]
-type RecordCheck = Arc<dyn Fn(&Record, bool) -> io::Result<()> + Send + Sync>;
+type OwnerCheck =
+    Arc<dyn Fn(&crate::native_owner_record::Owner<'_>, bool) -> io::Result<()> + Send + Sync>;
 use windows_sys::Win32::{
     Security::Authorization::ConvertStringSidToSidW, Security::GetLengthSid,
     Storage::FileSystem::FILE_ALL_ACCESS,
@@ -155,6 +156,9 @@ impl crate::installed::readiness::mailbox_read::ReadCustody for JournalCustody {
         self.0.lock().unwrap().journal_reserve(expected, needed)
     }
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        self.0.lock().unwrap().journal_replace(expected, bytes)
+    }
+    fn journal_retire_prepared(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.0.lock().unwrap().journal_replace(expected, bytes)
     }
 }
@@ -682,15 +686,6 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
             Progress::Prepared,
         )
         .unwrap();
-    assert_eq!(
-        std::fs::read(
-            machine
-                .path
-                .join("thermal-history/segment-00000000000000000001.bin")
-        )
-        .unwrap(),
-        seed
-    );
     assert!(
         custody
             .0
@@ -727,7 +722,17 @@ fn history_growth_real_storage_reserves_before_prepared_across_original_owners()
     let mut owner = custody.0.lock().unwrap();
     owner.retire_active().unwrap();
     drop(owner);
+    // The process held the segment it sealed; nothing else could read it.
     drop(custody);
+    assert_eq!(
+        std::fs::read(
+            machine
+                .path
+                .join("thermal-history/segment-00000000000000000001.bin")
+        )
+        .unwrap(),
+        seed
+    );
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('9')).unwrap();
     let custody = Arc::new(JournalCustody(std::sync::Mutex::new(owner)));
@@ -840,6 +845,7 @@ fn history_protected_publication_cuts_recover_only_matched_metadata_and_preserve
         if recoverable {
             assert!(recovered.unwrap().unwrap().is_empty());
         }
+        drop(owner);
         let active = std::fs::read(machine.path.join("thermal-mutation.journal")).unwrap();
         let archived = std::fs::read(
             machine
@@ -932,6 +938,7 @@ fn verify_fan_protected_history(vector: Value, terminal: &str) {
         .unwrap()
         .unwrap();
     assert!(tail.is_empty());
+    drop(owner);
     let segment = std::fs::read(
         machine
             .path
@@ -952,7 +959,7 @@ fn battery_v1_protected_history_requires_original_producer_and_retains_interleav
     let machine = PrivateRoot::open("owner-journal");
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('7')).unwrap();
-    let admitted: RecordCheck = Arc::new(|original, temporary| {
+    let admitted: OwnerCheck = Arc::new(|original, temporary| {
         if !temporary
             && original.nonce == "7".repeat(64)
             && original.epoch == "7".repeat(32)
@@ -994,6 +1001,7 @@ fn battery_v1_protected_history_requires_original_producer_and_retains_interleav
         .unwrap()
         .unwrap();
     assert!(tail.is_empty());
+    drop(owner);
     assert_eq!(
         std::fs::read(
             machine
@@ -1017,18 +1025,24 @@ fn battery_correction_protected_complete_rehashed_active_and_archived_inputs() {
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('7')).unwrap();
     owner.retire_active().unwrap();
-    owner.battery_producer_fixture = Some(Arc::new(|original, temporary| {
-        if !temporary
-            && original.nonce == "7".repeat(64)
-            && original.epoch == "7".repeat(32)
-            && original.installation == "1".repeat(32)
-            && original.artifact == format!("{}-service", "3".repeat(64))
-        {
-            Ok(())
-        } else {
-            Err(io::ErrorKind::PermissionDenied.into())
-        }
-    }));
+    drop(owner);
+    // A process holds the sealed files it authenticated, so each case is one.
+    let process = || {
+        let mut owner = machine.owner().unwrap();
+        owner.battery_producer_fixture = Some(Arc::new(|original, temporary| {
+            if !temporary
+                && original.nonce == "7".repeat(64)
+                && original.epoch == "7".repeat(32)
+                && original.installation == "1".repeat(32)
+                && original.artifact == format!("{}-service", "3".repeat(64))
+            {
+                Ok(())
+            } else {
+                Err(io::ErrorKind::PermissionDenied.into())
+            }
+        }));
+        owner
+    };
     for case in vector["corrections"].as_array().unwrap() {
         for rolled in [false, true] {
             let raw = case[if rolled { "archivedJournal" } else { "journal" }]
@@ -1074,7 +1088,7 @@ fn battery_correction_protected_complete_rehashed_active_and_archived_inputs() {
             };
             std::fs::write(&journal, &physical).unwrap();
             let before = std::fs::read(&journal).unwrap();
-            let result = owner.journal_read_release(false);
+            let result = process().journal_read_release(false);
             assert_eq!(
                 result.is_ok(),
                 case["valid"].as_bool().unwrap(),
@@ -1125,7 +1139,7 @@ fn tfc_v1_protected_original_producer_is_checked_for_each_required_family() {
     let machine = PrivateRoot::open("owner-journal");
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('7')).unwrap();
-    let basic: RecordCheck = Arc::new(|original, temporary| {
+    let basic: OwnerCheck = Arc::new(|original, temporary| {
         if !temporary && original.nonce == "7".repeat(64) {
             Ok(())
         } else {
