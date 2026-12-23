@@ -501,8 +501,8 @@ async fn firmware_already_out_settles_read_only_at_a_display_off() {
 
 /// The Service of a later generation that Setup activated over `files`, whose
 /// journal rows carry another owner than the entry's. The model's custody
-/// always writes; a restart of the same installation keeps its consumed epoch
-/// and gets a recovery-only custody, which writes nothing (`ReadLease`).
+/// always writes, as a process that follows a clean end may; after any other
+/// end it is recovery-only and writes nothing (`ReadLease`).
 async fn next_generation(files: MemoryFiles, selector: u8) -> Rig {
     let rig = restarted_at(files, selector).await;
     rig.custody.generation.store(8, Ordering::Release);

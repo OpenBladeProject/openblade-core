@@ -4,15 +4,13 @@
 
 use std::{
     fs, io,
-    os::windows::fs::OpenOptionsExt,
-    path::{Path, PathBuf},
+    path::PathBuf,
     ptr::{null, null_mut},
 };
 
 use sha2::{Digest, Sha256};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, ERROR_MORE_DATA, HANDLE, WAIT_ABANDONED, WAIT_OBJECT_0},
-    Storage::FileSystem::{FILE_FLAG_WRITE_THROUGH, FILE_SHARE_READ, ReplaceFileW},
     System::{
         Registry::{
             HKEY_LOCAL_MACHINE, RRF_NOEXPAND, RRF_RT_REG_EXPAND_SZ, RRF_RT_REG_SZ,
@@ -34,48 +32,9 @@ use super::{
 };
 use crate::session_native::{
     driver_journal::{self, Journal},
+    keyboard_status::wide,
     ui_preferences::MAXIMUM_BYTES,
 };
-
-/// `FileMode.CreateNew` with write-through; `share_read` is `FileShare.Read`,
-/// otherwise `FileShare.None`.
-pub(super) fn create_new(path: &Path, share_read: bool) -> io::Result<fs::File> {
-    fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .share_mode(if share_read { FILE_SHARE_READ } else { 0 })
-        .custom_flags(FILE_FLAG_WRITE_THROUGH)
-        .open(path)
-}
-
-/// Managed `File.Replace` over an existing file, else a move.
-pub(super) fn replace(temporary: &Path, destination: &Path) -> io::Result<()> {
-    if fs::symlink_metadata(destination).is_err() {
-        return fs::rename(temporary, destination);
-    }
-    let destination = wide(destination.as_os_str());
-    let temporary = wide(temporary.as_os_str());
-    // SAFETY: both names are NUL-terminated; no backup, no reserved arguments.
-    let replaced = unsafe {
-        ReplaceFileW(
-            destination.as_ptr(),
-            temporary.as_ptr(),
-            null(),
-            0,
-            null(),
-            null(),
-        )
-    };
-    if replaced == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    Ok(())
-}
-
-fn wide(text: &std::ffi::OsStr) -> Vec<u16> {
-    use std::os::windows::ffi::OsStrExt;
-    text.encode_wide().chain([0]).collect()
-}
 
 /// This process: the marker's helper is the Agent's worker lifetime.
 fn helper(started_at: Ticks) -> Option<Helper> {

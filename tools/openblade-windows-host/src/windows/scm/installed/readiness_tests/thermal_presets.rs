@@ -1044,6 +1044,9 @@ fn saved_custom_settings_resolve_only_when_canonical() {
         json!({"cpu":1,"gpu":0,"maximumFans":null}),
         json!({"cpu":1,"gpu":0,"maximumFans":true}),
         json!({"cpu":2,"gpu":2}),
+        // RZ09-0581 has no Custom GPU level 3 (Boost).
+        json!({"cpu":1,"gpu":3}),
+        json!({"cpu":3,"gpu":3}),
         json!({"cpu":1}),
     ] {
         assert!(custom_destination(&settings).is_none(), "{settings}");
@@ -1053,12 +1056,15 @@ fn saved_custom_settings_resolve_only_when_canonical() {
 #[tokio::test]
 async fn unsupported_custom_intent_is_stored_or_rejected_without_a_setter() {
     const NO_POLICY: &str = "Performance override intent was stored. Hardware result: No supported performance destination is selected by the current power and profile policy.";
-    // High/High, an unreviewed CPU level and maximum fans are outside the
-    // RZ09-0581 range. Custom is an ordinary command: on battery managed
+    // High/High, an unreviewed CPU level, GPU Boost and maximum fans are outside
+    // the RZ09-0581 range. Custom is an ordinary command: on battery managed
     // rejects it before storing it (above).
     for (request, actual) in [
         (custom(2, 2, false), FULL),
         (custom(3, 0, false), FULL),
+        (custom(1, 3, false), FULL),
+        (custom(3, 3, false), FULL),
+        (custom(0, 3, false), LIMITED),
         (custom(1, 0, true), LIMITED),
     ] {
         let rig = rig_at(2, 0, actual, MemoryFiles::default());

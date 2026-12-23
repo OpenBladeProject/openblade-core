@@ -646,6 +646,9 @@ impl Permit for FanPermit {
     fn cleanup(&self) -> bool {
         self.release.load(Ordering::Acquire)
     }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.storage.append_pace()
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         verify_retained_failure(&self.fatal).ok()?;
         self.fresh
@@ -1265,6 +1268,9 @@ impl Permit for FanHandbackPermit {
     }
     fn cleanup(&self) -> bool {
         true
+    }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.owner.storage.append_pace()
     }
     // An owned handback is fenced as every thermal writer is (managed
     // blocks prior-authority cleanup while a thermal confirmation is

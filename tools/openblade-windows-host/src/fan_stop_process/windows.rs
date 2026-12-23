@@ -29,7 +29,7 @@ use crate::fan_stop_host::{
 };
 use crate::fan_stop_owner::{Failure, StopRequest};
 use crate::fan_stop_store::{self as guardian_store, verify_protected_directory};
-use crate::guardian_installation;
+use crate::guardian_installation::{self, InstalledImage};
 use crate::overlapped::transfer;
 use crate::retained_process::{InstanceError, RetainedProcessInstance};
 use crate::windows_protected_path as paths;
@@ -135,7 +135,7 @@ fn run() -> io::Result<i32> {
     {
         return Ok(REFUSED);
     }
-    guardian_installation::verify_installed_image(&executable)?;
+    let image = guardian_installation::pin_installed_image(&executable)?;
     let Some(arguments) = std::env::args_os()
         .skip(1)
         .map(|argument| argument.into_string().ok())
@@ -161,13 +161,16 @@ fn run() -> io::Result<i32> {
     let reservation = store::read_reservation(&files, run.operation)?;
     let service = retain_service(&directory.join(launch::SERVICE_IMAGE_NAME), &reservation)?;
     match role {
-        Role::Proxy(run) => run_proxy(&run, &executable, service),
+        Role::Proxy(run) => run_proxy(&run, &executable, image, service),
         Role::Owner {
             run,
             control,
             job,
             caller,
         } => {
+            // Only the proxy launches from the path. The owner may outlive
+            // the Service, so it does not keep its folder pinned.
+            drop(image);
             // SAFETY: the proxy passed these three inheritable handle values,
             // which this process now owns (managed wraps them owning).
             let (job, caller, control) = unsafe {
@@ -195,7 +198,7 @@ fn run() -> io::Result<i32> {
 /// original process object, LocalSystem in session zero and its start
 /// time. The image path is compared exactly (managed ignores case).
 fn retain_service(image: &Path, reservation: &Reservation) -> io::Result<ServicePeer> {
-    guardian_installation::verify_installed_image(image)?;
+    guardian_installation::pin_installed_image(image)?;
     let pid = u32::try_from(reservation.service_pid).map_err(|_| invalid("service pid"))?;
     let created = launch::filetime(reservation.service_start_utc_ticks)
         .ok_or_else(|| invalid("service start"))?;
@@ -288,8 +291,15 @@ impl RunFiles for Store {
 
 /// `RunProxyAsync`: the private caller job, the owner launched outside it,
 /// the owner's identity on standard output, and the liveness pump until the
-/// owner exits.
-fn run_proxy(run: &Run, executable: &Path, service: ServicePeer) -> io::Result<i32> {
+/// owner exits. `image` is the verified `executable`, held until the owner
+/// exists, so the owner is the image the proxy verified even when the Service,
+/// which holds it too, has gone meanwhile.
+fn run_proxy(
+    run: &Run,
+    executable: &Path,
+    image: InstalledImage,
+    service: ServicePeer,
+) -> io::Result<i32> {
     let (read, write) = control_pipe()?;
     let lifetime = CallerLifetime::create()?;
     let arguments = launch::owner_arguments(
@@ -301,7 +311,7 @@ fn run_proxy(run: &Run, executable: &Path, service: ServicePeer) -> io::Result<i
     let owner = start_owner(executable, &arguments, &read, &lifetime);
     // Managed disposes its copy of the client handle and the lifetime's
     // query handles whatever the launch did; the job itself stays rooted.
-    drop((read, lifetime));
+    drop((read, lifetime, image));
     let (owner, pid) = owner?;
     let stop = Arc::new(AtomicBool::new(false));
     let pump = {

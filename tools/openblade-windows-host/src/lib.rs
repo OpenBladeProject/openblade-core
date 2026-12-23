@@ -1,5 +1,10 @@
 //! Development contracts for the Windows host.
 
+// `native_package.rs` compiles into this library and into the Service. This
+// lets both copies name the client's guardian image by one path.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-client-v1"))]
+extern crate self as openblade_windows_host;
+
 pub mod configuration;
 pub mod cpu_worker;
 pub mod json_object;
@@ -133,5 +138,11 @@ mod native_package;
 #[allow(dead_code)]
 mod service_install_identity;
 
+#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+#[allow(dead_code)] // The Service alone reads and deletes read runs with these.
+mod held_file;
 #[cfg(windows)]
 mod native_owner_record;
+#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+#[allow(dead_code)]
+mod sealed_files;

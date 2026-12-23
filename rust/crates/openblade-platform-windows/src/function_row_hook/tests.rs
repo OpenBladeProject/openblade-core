@@ -64,7 +64,8 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
         self.tick.load(SeqCst)
     }
 
-    fn install(&mut self, _: &Arc<Shared>) -> Result<u32, HookError> {
+    fn install(&mut self, shared: &Arc<Shared>) -> Result<u32, HookError> {
+        assert!(!shared.installed.load(SeqCst));
         self.calls.push("install");
         self.install_error
             .map_or(Ok(42), |code| Err(HookError::Install(code)))
@@ -81,7 +82,8 @@ impl<F: FnMut(&mut Callback, Instant) -> Result<bool, u32>> Messages for Fake<F>
         (self.on_pump)(callback, self.now)
     }
 
-    fn uninstall(&mut self, handle: u32, _: &Shared) -> Result<(), u32> {
+    fn uninstall(&mut self, handle: u32, shared: &Shared) -> Result<(), u32> {
+        assert!(!shared.installed.load(SeqCst), "no longer reported");
         self.calls.push("uninstall");
         assert_eq!(handle, self.handle);
         self.uninstall_error.map_or(Ok(()), Err)
@@ -518,6 +520,32 @@ fn install_failure_retires_without_unhook_and_pump_failure_still_unhooks() {
     assert_eq!(messages.calls, ["install", "pump", "uninstall"]);
     assert!(control.needs_recovery(Recovery::MessageLoopFailed));
     assert!(!control.retired_cleanly());
+}
+
+/// A run reports its hook only while it is in place, never from a start that
+/// failed to install it.
+#[test]
+fn a_run_reports_its_hook_only_while_it_is_installed() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    for install_error in [Some(7), None] {
+        let (hook, control, _actions) = FunctionRowHook::new();
+        let mut pumped = 0;
+        let mut messages = Fake::new(|_: &mut Callback, _| {
+            assert!(control.installed());
+            pumped += 1;
+            control.stop();
+            Ok(true)
+        });
+        messages.install_error = install_error;
+        control.publish(ACTIVE, messages.now + Duration::from_secs(1));
+        assert!(!control.installed());
+        let result = hook.run_with(ADMITTED, &mut messages, &SLOT);
+        assert_eq!(result.is_err(), install_error.is_some());
+        drop(messages);
+        assert_eq!(pumped, usize::from(install_error.is_none()));
+        assert!(!control.installed());
+        assert!(control.retired_cleanly());
+    }
 }
 
 #[test]

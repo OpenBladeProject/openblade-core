@@ -126,7 +126,7 @@ cancels the active transition and waits for it.
 | `ResumeAfterSuccessfulExplicitRead` | `Recovery::explicit_read_from` (`recovery.rs:377-399`) with `resume_latest` (`automatic.rs:212-217`) and `resume_gated` (`:240-244`), called from `Writer::query` (`write.rs:281-290`). |
 | `ScheduleTransition` and `CancelActiveTransition` | `schedule` (`automatic.rs:596-615`) fills one slot and wakes the runner; `cancel_active` (`:586-591`). |
 | `RunTransitionAsync` | `run_transition` (`automation.rs:235-307`) with `plan` (`:322-380`), `transition_unavailable` / `transition_baseline` (`automatic.rs:355-372`), `admit_transition` (`:380-415`), `complete_transition` (`:419-476`), `cancel_transition` (`:479-489`) and `fail_transition` (`:493-514`). |
-| `ApplyProfileForTransitionAsync` | `ProfileApplier` (`automation.rs:63-90`) runs `profile_apply::transition` (`display_query/profile_apply.rs:503-539`) under the display operation gate. |
+| `ApplyProfileForTransitionAsync` | `ProfileApplier` runs `profile_apply::transition` (`display_query/profile_apply.rs:503-539`); `run_transition` holds the display operation gate around it. |
 | Applier operation gate | `Gate` (`write.rs`) serializes every manual query and write and every function-row step with the transition, with or without automation. |
 | Task scheduling and disposal | `serve` (`automation.rs:186-231`) runs one transition at a time on a blocking thread and waits only for the slot or stop. Stop cancels the running transition and joins it. `run_automated` (`display_query.rs:543-601`) runs it beside the display endpoint as one lifetime. |
 | Retry delay | `Cancel::sleep` (`automatic.rs:69-106`), a condition-variable wait that a cancel ends at once. |
@@ -178,6 +178,15 @@ blocking threads.
   stays pending, and the explicit read that resolves the field schedules it
   again unless automation is paused or held. Managed has no such gate and
   applies the target at once.
+- A function-row step in doubt. An unconfirmed brightness key or Fn+R changes
+  nothing automation schedules by, as in managed. An attempt that would write
+  a field such a step left in doubt first reads the display, under its turn at
+  the gate. A read that does not observe the field ends the attempt as an
+  unavailable display does (Failed), with nothing submitted
+  ([function row](windows-native-agent-function-row.md#refresh-rate)).
+- The result is recorded before the turn at the gate ends, so the next
+  operation on the display knows every doubt the transition left. Managed
+  releases its operation gate first.
 - Manual preemption order. A manual mutation marks itself pending and cancels
   the running transition before it waits for the display gate, and pauses
   scheduling from then on, as managed `BeginManualOperation` does before the

@@ -6,6 +6,12 @@ use std::io;
 #[path = "fan_request.rs"]
 mod fan_request;
 pub(crate) use fan_request::FanOverride;
+#[cfg(all(
+    feature = "installed-service-candidate",
+    feature = "service-profiles-v1"
+))]
+#[path = "service_status/profile_frame.rs"]
+pub(crate) mod profile_frame;
 #[path = "service_status/profiles.rs"]
 mod profiles;
 pub(crate) use profiles::ProfilesBody;
@@ -82,6 +88,8 @@ pub(crate) use fn_input_reset::driver_row_vectors;
     )
 ))]
 pub(crate) use fn_input_reset::{Step as FnInputResetStep, fn_input_reset_vectors};
+#[cfg(all(test, feature = "agent-function-row-v1"))]
+pub(crate) use fn_input_reset::{patched as patched_status, recorded_base as recorded_status};
 #[cfg(any(
     feature = "agent-dynamic-lighting-v1",
     feature = "service-dynamic-lighting-v1"
@@ -1525,7 +1533,7 @@ impl StatusResponse {
             error_code: None,
         }
     }
-    #[cfg(feature = "installed-service-candidate")]
+
     pub(crate) fn success(request: &StatusRequest, status: Snapshot) -> Self {
         Self {
             frame: Frame::Response,
@@ -1641,17 +1649,31 @@ impl StatusResponse {
 }
 
 #[cfg(feature = "installed-service-candidate")]
-pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
-    #[derive(Serialize)]
-    #[serde(tag = "frame", rename_all = "camelCase")]
-    enum Event<'a> {
-        StatusEvent { version: i32, status: &'a Snapshot },
-    }
+#[derive(Serialize)]
+#[serde(tag = "frame", rename_all = "camelCase")]
+enum Event<'a> {
+    StatusEvent { version: i32, status: &'a Snapshot },
+}
 
-    crate::service_frame::encode(&Event::StatusEvent {
-        version: PROTOCOL_VERSION,
-        status,
-    })
+#[cfg(feature = "installed-service-candidate")]
+impl<'a> Event<'a> {
+    fn of(status: &'a Snapshot) -> Self {
+        Self::StatusEvent {
+            version: PROTOCOL_VERSION,
+            status,
+        }
+    }
+}
+
+/// The subscription event that carries `status`.
+#[cfg(feature = "installed-service-candidate")]
+pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + '_ {
+    Event::of(status)
+}
+
+#[cfg(all(test, feature = "installed-service-candidate"))]
+pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
+    crate::service_frame::encode(&status_event(status))
 }
 
 #[cfg(feature = "native-agent-entry-compile-check")]
@@ -1743,6 +1765,9 @@ struct BatteryDiagnostic {
 #[derive(Clone, Default)]
 struct Diagnostics {
     public: String,
+    /// Why this process never writes, while it is recovery-only
+    /// (`Snapshot::with_recovery_only`).
+    recovery_only: Option<&'static str>,
     private: Option<String>,
     battery: Option<BatteryDiagnostic>,
     caller_denied: bool,
@@ -2307,6 +2332,9 @@ impl Snapshot {
     fn render_message(&mut self) {
         let d = &self.diagnostics;
         let mut parts = vec![d.public.as_str()];
+        if let Some(reason) = d.recovery_only {
+            parts.push(reason);
+        }
         if d.caller_denied {
             parts.push(
                 "Public hardware observation; private configuration is unavailable to this caller.",
@@ -3238,7 +3266,8 @@ impl Snapshot {
     ///   or native owns HyperBoost on that power (18513-18515,
     ///   UnclassifiedExternalPower.cs 180-183);
     /// - the status is redacted for another caller or a private family is
-    ///   unavailable.
+    ///   unavailable;
+    /// - the process is recovery-only (`with_recovery_only`).
     ///
     /// A pending one-shot and Fan Stop recovery add their own blocks after it.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3249,6 +3278,7 @@ impl Snapshot {
             || !self.has_fresh_mailbox_read()
             || unsettled
             || self.write_pending
+            || self.diagnostics.recovery_only.is_some()
             || self.hyperboost_journal_blocked
             || (external && (self.hyperboost_owned || !self.external_power_present))
             || self.diagnostics.caller_denied
@@ -3257,6 +3287,17 @@ impl Snapshot {
                 .private_unavailable
                 .iter()
                 .any(|down| *down);
+        self
+    }
+    /// Why this process is recovery-only, `None` when it is not: it found an
+    /// unclean end before it and never writes (`ReadCustody::unclean_end`).
+    /// The text joins the message.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn with_recovery_only(mut self, reason: Option<&'static str>) -> Self {
+        if self.diagnostics.recovery_only != reason {
+            self.diagnostics.recovery_only = reason;
+            self.render_message();
+        }
         self
     }
     /// The write fence the saved store holds for this status: an unsettled

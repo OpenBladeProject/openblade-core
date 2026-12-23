@@ -1,0 +1,126 @@
+//! Sealing old closed runs, so that an installation can start for its whole
+//! life (docs/windows-native-package-epochs.md, "Sealed runs").
+//!
+//! It runs only over an end that `continuity` judged settled, in the process
+//! that holds the owner writer, and touches only whole Retired runs before
+//! the last one. It is upkeep: when a step fails, the records it could not
+//! fold stay files and a later start tries again. Whatever it did, the
+//! history is then read again from the directory, and the process goes on
+//! only if that history ends as before.
+use super::{continuity::Unclean, history::record_name, *};
+use crate::{
+    native_owner_record::sealed::{self, Segment},
+    sealed_files::Folder,
+};
+use std::time::{Duration, Instant};
+
+/// The records of one sealed file.
+const RECORDS: u64 = sealed::RUNS as u64 * RUN_RECORDS;
+/// The most files one start seals. Each start adds one run, so this catches
+/// up after failed seals and still bounds what a start does.
+const PER_START: usize = 4;
+/// How long a file that another program has open may keep the history from
+/// being read again, and how often it is tried. A backup program or a virus
+/// scanner opens a new file for a moment, and every open here shares nothing.
+const RELOAD_WAIT: Duration = Duration::from_secs(1);
+const RELOAD_RETRY: Duration = Duration::from_millis(25);
+
+impl Store {
+    /// Seals the first `sealed::RUNS` closed runs in record files once there
+    /// are more, or deletes what an earlier seal left. A step that failed is
+    /// kept as `seal_failure`. It is an error only when the history no
+    /// longer reads as it did.
+    pub(super) fn seal_closed_runs(
+        &mut self,
+        _settled: &continuity::Settled,
+    ) -> Result<(), Unclean> {
+        let until = Instant::now() + self.fold_time;
+        for _ in 0..PER_START {
+            let due = self.seal_due();
+            if !due && self.files.covered.is_empty() {
+                return Ok(());
+            }
+            self.seal_failure = self.fold(due, until).err();
+            if let Err(error) = self.reload() {
+                self.seal_failure = Some(error);
+                return Err(Unclean::OwnerSeal);
+            }
+            if self.seal_failure.is_some() {
+                return Ok(());
+            }
+        }
+        Ok(())
+    }
+
+    /// Reads the history again, which must end in the same record. A file
+    /// that Windows could not open or read says nothing about the history,
+    /// so that is tried again for `RELOAD_WAIT`. A history that was read and
+    /// refused, or that ends in another record, is never read twice.
+    ///
+    /// The rows of the sealed thermal history were joined to the owners read
+    /// before, so its kept head (`thermal_history_store`) comes back only with
+    /// the same last record, whose predecessor digests name every one before.
+    fn reload(&mut self) -> io::Result<()> {
+        let kept = self.kept.take();
+        let before = self.last.clone();
+        let started = Instant::now();
+        while let Err(error) = self.load_history() {
+            if error.raw_os_error().is_none() || started.elapsed() >= RELOAD_WAIT {
+                return Err(error);
+            }
+            std::thread::sleep(RELOAD_RETRY);
+        }
+        if self.last != before {
+            return Err(deny());
+        }
+        self.kept.set(kept);
+        Ok(())
+    }
+
+    /// Whether more than one sealed file's worth of closed runs is in record
+    /// files, so that a run is left behind it.
+    fn seal_due(&self) -> bool {
+        self.files.sealed < sealed::MAXIMUM
+            && self
+                .last
+                .as_ref()
+                .is_some_and(|last| last.sequence - self.files.through > RECORDS)
+    }
+
+    fn fold(&self, due: bool, until: Instant) -> io::Result<()> {
+        let folder = Folder {
+            directory: &self.root,
+            check: &|file| self.check(file, Policy::Record),
+            until,
+            boundary: &|stage| self.boundary("owner-runs", stage),
+        };
+        // Leftovers first: a seal never adds to files that already stand for
+        // sealed records.
+        for (sequence, expected) in &self.files.covered {
+            folder.delete(&record_name(*sequence), |bytes| digest(bytes) == *expected)?;
+        }
+        if !due {
+            return Ok(());
+        }
+        let first = self.files.through + 1;
+        let records = (first..first + RECORDS)
+            .map(|sequence| Record::parse(&folder.read(&record_name(sequence))?))
+            .collect::<io::Result<Vec<_>>>()?;
+        let segment = Segment::seal(self.files.sealed + 1, &records)?;
+        folder.publish(
+            sealed::STAGE,
+            &sealed::name(segment.number),
+            &segment.bytes(),
+        )?;
+        for record in &records {
+            folder.delete(&record_name(record.sequence), |bytes| {
+                bytes == record.bytes()
+            })?;
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+#[path = "owner_seal_tests.rs"]
+mod tests;

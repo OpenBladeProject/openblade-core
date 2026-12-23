@@ -48,6 +48,7 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
     public SetupPayloadRecoveryDetails? RecoveryDetails => payload.RecoveryDetails;
     // Whether this run left native history the managed Service refuses.
     internal bool FencesManagedService => reservation.Epoch is not null && !closed;
+    internal bool ProvedNeverStarted => reservation.ProvedNeverStarted;
     internal bool RequiresExplicitNativeRecovery => possibleNativeActivation || priorRetirementPossible;
     internal void ObservePredecessorTransition(SetupServiceTransition transition)
     {
@@ -173,9 +174,8 @@ internal sealed class SetupNativePackageTransaction : ISetupPayloadTransaction
         List<Exception> failures = [];
         try
         {
-            // Managed cleanup is safe until activation could have submitted work.
-            if (!possibleNativeActivation || epoch?.Record.Phase == NativeEpochPhase.Committed)
-            { await payload.DisposeAsync(); }
+            // Files that were activated and not rolled back stay as they are.
+            await payload.DisposeAsync();
         }
         catch (Exception failure) { failures.Add(failure); }
         foreach (var resource in new IDisposable?[] { retained as IDisposable, epoch, package, managedTransfer, files })

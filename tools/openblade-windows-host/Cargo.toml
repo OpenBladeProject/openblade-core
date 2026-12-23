@@ -61,7 +61,9 @@ agent-gpu-v1 = ["native-agent-entry-compile-check", "openblade-platform-windows/
 # broadcast the Tray brightness message. Packaging refuses an image that
 # carries it. The same hook runs the shared Synapse default Fn layer on every
 # catalogued model (Fn navigation keys, Fn+T and, with the Windows hook
-# selected, Fn+F1-F12), reading Fn from the keyboard's report 4.
+# selected, Fn+F1-F12), reading Fn from the keyboard's report 4. With
+# agent-display-refresh-write-v1 its Fn+R cycles the refresh rate through that
+# manual write.
 # The Windows boot identity (NtQuerySystemInformation) dates a Razer-driver
 # ownership journal against the current boot.
 agent-function-row-v1 = [

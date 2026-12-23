@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Security.Cryptography;
 
 namespace OpenBlade.NativeCustody;
@@ -27,6 +28,13 @@ internal static class WindowsNativeRecoveryState
         .. images, "package.exe", "startup-owner.bin",
         "attempts.reserved", "attempts", @"attempts\custody.lock", "startup-policy.bin", "origin.bin", "Provisional.bin",
     ];
+
+    private static readonly FrozenSet<string> AnyPreparation =
+        PreparationOrder(NativePackageRecipe.KnownImages.Select(image => image.Entry)).ToFrozenSet(StringComparer.Ordinal);
+
+    // Whether Begin creates this entry before its frontier write, for a package
+    // of any version.
+    internal static bool IsPreparationEntry(string name) => AnyPreparation.Contains(name);
 
     // Caller retains the root and exclusive epoch writer. Null current is not an
     // invitation to reset counters, reservations, mappings or unknown history.

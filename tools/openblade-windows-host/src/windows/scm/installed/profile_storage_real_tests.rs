@@ -111,7 +111,7 @@ fn a_save_writes_the_aggregate_managed_writes_and_leaves_nothing_else() {
 
     assert_eq!(
         storage
-            .save_profiles(&requested(&Model::committed()))
+            .save_profiles(&requested(&Model::committed()), &published())
             .unwrap(),
         ProfileSave::Stored
     );
@@ -132,7 +132,7 @@ fn a_refused_rename_leaves_no_stage_and_the_next_save_stores() {
         // document fails for as long as it is open.
         let reader = hold(&root.path(held));
 
-        let first = storage.save_profiles(&request).unwrap();
+        let first = storage.save_profiles(&request, &published()).unwrap();
 
         drop(reader);
         assert_eq!(first, ProfileSave::Rejected(RESTORED.into()), "{held}");
@@ -141,7 +141,7 @@ fn a_refused_rename_leaves_no_stage_and_the_next_save_stores() {
         assert!(!storage.pending(), "{held}");
 
         assert_eq!(
-            storage.save_profiles(&request).unwrap(),
+            storage.save_profiles(&request, &published()).unwrap(),
             ProfileSave::Stored,
             "{held}"
         );
@@ -150,7 +150,9 @@ fn a_refused_rename_leaves_no_stage_and_the_next_save_stores() {
         // A restart opens the store and saves again.
         drop(storage);
         assert_eq!(
-            root.storage().save_profiles(&request).unwrap(),
+            root.storage()
+                .save_profiles(&request, &published())
+                .unwrap(),
             ProfileSave::Stored,
             "{held}"
         );
@@ -168,7 +170,7 @@ fn a_stage_a_crash_left_is_removed_by_the_next_save() {
 
         assert_eq!(
             storage
-                .save_profiles(&requested(&Model::committed()))
+                .save_profiles(&requested(&Model::committed()), &published())
                 .unwrap(),
             ProfileSave::Stored,
             "{name}"
@@ -190,7 +192,7 @@ fn a_stage_another_handle_holds_refuses_the_save_until_it_is_released() {
     let request = requested(&Model::committed());
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Rejected(STAGE_BLOCKED.into())
     );
 
@@ -201,7 +203,7 @@ fn a_stage_another_handle_holds_refuses_the_save_until_it_is_released() {
 
     drop(holder);
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Stored
     );
     root.assert_only_documents();
@@ -280,6 +282,11 @@ fn the_store_leaves_a_failed_stage_and_only_its_owner_discards_it() {
 struct NoCustody;
 
 impl crate::installed::readiness::mailbox_read::ReadCustody for NoCustody {
+    fn unclean_end(
+        &self,
+    ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+        None
+    }
     fn authorize(&self) -> Option<crate::discovery::performance::ReadAdmission> {
         None
     }
@@ -510,7 +517,7 @@ fn shared_user_data_and_its_thermal_convergence_ledger_go_to_native_and_back() {
     let storage = open();
     assert_eq!(
         storage
-            .save_profiles(&at_75_percent(&managed["profiles.json"]))
+            .save_profiles(&at_75_percent(&managed["profiles.json"]), &published())
             .unwrap(),
         ProfileSave::Stored
     );

@@ -210,6 +210,7 @@ public sealed class SetupServiceQuiescenceTests
 internal sealed class ServiceExitProcess(string executablePath) : ISetupProcess
 {
     public int Id { get; init; } = 123;
+    public DateTime? StartTimeUtc { get; init; }
     internal TaskCompletionSource Exit { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal TaskCompletionSource WaitStarted { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
     internal bool Retained { get; private set; }

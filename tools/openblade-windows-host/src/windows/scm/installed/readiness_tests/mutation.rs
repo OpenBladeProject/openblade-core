@@ -66,6 +66,7 @@ mod unclassified_external;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
+use crate::installed::readiness::ownership::durable::continuity::Unclean;
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
@@ -157,9 +158,12 @@ struct MemoryFiles {
     terminal_attempts: Arc<AtomicUsize>,
     /// A file whose replacement blocks for this long, as slow storage does.
     stalled_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
-    /// A file whose every replacement on a fixture job takes this long on the
-    /// job's paused clock. Elsewhere it takes no time.
+    /// A file whose every replacement on a fixture job takes this long: on the
+    /// job's paused clock, or really where its clock runs, as a battery job's
+    /// does. Elsewhere it takes no time.
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
+    /// The progress of the next journal row that takes this long, once.
+    paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
 }
 impl MemoryFiles {
     fn put(&self, name: &str, value: Value) {
@@ -345,14 +349,18 @@ impl Files for MemoryFiles {
             && file == name
             && std::thread::current().name() == Some("openblade-firmware-observer")
         {
-            // A synchronous append spends paused time by polling one advance.
-            let mut advance = std::pin::pin!(tokio::time::advance(time));
-            let _ = advance
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+            spend_replace(time);
         }
         if name == "thermal-mutation.journal" {
             let progress = last_progress(bytes);
+            let paced = self
+                .paced_row
+                .lock()
+                .unwrap()
+                .take_if(|(row, _)| progress == Some(*row));
+            if let Some((_, time)) = paced {
+                spend_replace(time);
+            }
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
             if progress == Some(1) || progress == Some(60) || progress == Some(80) {
@@ -744,7 +752,7 @@ impl Custody {
     /// mutation and is not recovery-only, as the owner Store requires.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn writable(&self) -> bool {
-        self.activations.load(Ordering::Acquire) > 0 && !ReadCustody::recovery_only(self)
+        self.activations.load(Ordering::Acquire) > 0 && ReadCustody::unclean_end(self).is_none()
     }
 }
 impl ReadCustody for Custody {
@@ -975,9 +983,8 @@ impl ReadCustody for Custody {
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
         Ok(())
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.activation_refusal.load(Ordering::Acquire) == 3
+    fn unclean_end(&self) -> Option<Unclean> {
+        (self.activation_refusal.load(Ordering::Acquire) == 3).then_some(Unclean::UnretiredOwner)
     }
     fn revoke(&self) {
         self.live.store(false, Ordering::Release);
@@ -3126,6 +3133,17 @@ async fn next_frame(client: &mut (impl AsyncRead + Unpin), what: &str) -> Value 
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
+/// The origin's power-source tick. It runs frozen, unless the case already
+/// paused the clock: a loaded host spends none of the tick's job deadlines.
+#[cfg(feature = "service-temporary-charge-v1")]
+async fn origin_tick(r: &Rig) {
+    let tick = Box::pin(r.process_power_source());
+    if clock_is_paused() {
+        tick.await.unwrap();
+    } else {
+        frozen(&r.port, tick).await.unwrap();
+    }
+}
 async fn fresh_observe(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true); // Same metadata readiness probe as installed prepare.
     rig.request(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
@@ -3208,6 +3226,31 @@ async fn correction_transient_fresh_refusal_keeps_endpoint_and_reader_available(
     );
     rig.custody.fresh_refuse.store(false, Ordering::Release);
     assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 1);
+    rig.stop().await;
+}
+/// A recovery-only custody says so in every status: `writesBlocked`, and one
+/// sentence in the message that says why. A write it refuses sends nothing,
+/// and the sentence leaves the status with the condition.
+#[tokio::test]
+async fn writes_blocked_says_why_in_a_recovery_only_process() {
+    let why = Unclean::UnretiredOwner.message();
+    let said = |reply: &Value| reply["status"]["message"].as_str().unwrap().contains(why);
+    let rig = Rig::new(MemoryFiles::default());
+    let healthy = fresh_observe(&rig).await;
+    assert_eq!(healthy["status"]["writesBlocked"], false, "{healthy}");
+    assert!(!said(&healthy), "{healthy}");
+    rig.custody.activation_refusal.store(3, Ordering::Release);
+    for _ in 0..2 {
+        let blocked = fresh_observe(&rig).await;
+        assert_eq!(blocked["status"]["writesBlocked"], true, "{blocked}");
+        assert!(said(&blocked), "{blocked}");
+        assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+        assert_eq!(rig.port.state.lock().unwrap().writes, 0);
+    }
+    rig.custody.activation_refusal.store(0, Ordering::Release);
+    let cleared = fresh_observe(&rig).await;
+    assert_eq!(cleared["status"]["writesBlocked"], false, "{cleared}");
+    assert!(!said(&cleared), "{cleared}");
     rig.stop().await;
 }
 #[tokio::test]
@@ -6129,9 +6172,9 @@ async fn fan_v2_owned_stop_cleanup_too_slow_for_its_recipe_writes_no_row() {
 }
 
 /// One 400 ms stall in the cleanup's first exchange is charged once, at its
-/// own length, as `Pace` charges every recipe: the rows are charged at the
-/// second longest exchange, so a handback that needs well under a second of
-/// its deadline is admitted and completes. A device slow throughout is still
+/// own length, as `Pace` charges every recipe, and no row is charged at it,
+/// so a handback that needs well under a second of its deadline is admitted
+/// and completes. A device slow throughout is still
 /// refused (`fan_v2_owned_stop_cleanup_too_slow_for_its_recipe_writes_no_row`).
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
@@ -6153,8 +6196,8 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
 }
 
 /// Owned Stop's fan handback is paced to what is left of the source drain
-/// (`StatusSource::drain_by`), not only to its job's own 3 s. At 100 ms per
-/// exchange (35 ms each way and the 30 ms settle) it needs about 1.5 s: with
+/// (`StatusSource::drain_by`), not only to its job's own 3 s. At 150 ms per
+/// exchange (60 ms each way and the 30 ms settle) it needs about 1.5 s: with
 /// 4 s of drain left it completes inside its job's 3 s, but with 1 s left it
 /// writes no row and sends no setter, where the job's 3 s alone would have
 /// let the drain's timeout cancel it after its 31. The job's 3 s are counted
@@ -6169,7 +6212,7 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
         assert_eq!(applied["result"]["status"], 1, "{applied}");
         let rows = fan_rows(&r).len();
         r.origin.stop();
-        r.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
+        r.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
         let sent = r.port.state.lock().unwrap().sent.len();
         let deadline = Instant::now() + Duration::from_millis(window);
         let stopped = r.source.lock().await.drain_by(deadline).await;
@@ -6191,9 +6234,89 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
     }
 }
 
+/// The handback's six rows are charged at the pace of the journal's last rows,
+/// here the fan request's own, all of them slow. On a device that answers at once, 100 ms a row leaves
+/// room in the 2 s of a Stop and 300 ms a row does not: that handback writes
+/// no row and sends no setter, and the fans stay recorded as owned. At the
+/// pace of its exchanges it would have started and ended after its 31. The
+/// owner's own release and, with nobody signed in, the Service's cleanup
+/// admission are both charged so.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
+    for (append, handed_back, signed_in) in [
+        (100, true, true),
+        (300, false, true),
+        (100, true, false),
+        (300, false, false),
+    ] {
+        let append = Duration::from_millis(append);
+        let r = fan_rig(0, 0);
+        r.custody.scoped_fresh.store(!signed_in, Ordering::Release);
+        r.get().await;
+        assert_eq!(r.storage.append_pace(), None);
+        *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+        let applied = r.request(fan_request(145, Some(1), 3700)).await;
+        *r.files.paced_replace.lock().unwrap() = None;
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        let measured = r.storage.append_pace().unwrap();
+        assert!(measured >= append, "{measured:?}");
+        let rows = fan_rows(&r).len();
+        if !signed_in {
+            let custody = r.custody.clone();
+            r.runtime.read_cleanup(move |passed, scope| {
+                CleanupFresh::capture(custody.clone(), passed, scope)
+            });
+            r.custody.current_console.store(false, Ordering::Release);
+        }
+        r.origin.stop();
+        let sent = r.port.state.lock().unwrap().sent.len();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert_eq!(stopped.is_ok(), handed_back, "{append:?}");
+        let state = r.port.state.lock().unwrap();
+        let setters = state.sent[sent..]
+            .iter()
+            .filter(|(class, command, ..)| *class == 13 && *command & 0x80 == 0)
+            .count();
+        assert_eq!(setters > 0, handed_back, "{append:?}");
+        assert_eq!(state.fans, if handed_back { [0, 0] } else { [1, 1] });
+        drop(state);
+        let after = fan_rows(&r);
+        assert_eq!(after.len() > rows, handed_back, "{after:?}");
+        assert_eq!(r.storage.outstanding_fan(), !handed_back);
+    }
+}
+
+/// One stalled row says nothing about the next ones, not even the last row
+/// before the Stop: whichever row of the fan request took 400 ms, a handback
+/// over a journal that is fast again fits the 2 s and hands the fans back.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_after_one_stalled_row_hands_fans_back() {
+    let stall = Duration::from_millis(400);
+    for row in [0, 13, 30] {
+        let r = fan_rig(0, 0);
+        r.get().await;
+        *r.files.paced_row.lock().unwrap() = Some((row, stall));
+        let applied = r.request(fan_request(146, Some(1), 3700)).await;
+        assert!(r.files.paced_row.lock().unwrap().is_none(), "{row}");
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        assert!(r.storage.append_pace().unwrap() < stall, "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 30);
+        r.origin.stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert!(stopped.is_ok(), "{row}: {stopped:?}");
+        assert_eq!(r.port.state.lock().unwrap().fans, [0, 0], "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50, "{row}");
+        assert!(!r.storage.outstanding_fan(), "{row}");
+    }
+}
+
 /// The fan handback gets the fans' share of the source drain's own bound
-/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 150 ms per
-/// exchange the handback needs about 2.25 s, which the job's own 3 s would
+/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 230 ms per
+/// exchange the handback needs about 2.3 s, which the job's own 3 s would
 /// admit, so a plain drain refuses it with no row and no setter.
 #[cfg(all(
     feature = "service-fan-mutation-v2",
@@ -6207,7 +6330,7 @@ async fn fan_v2_owned_stop_cleanup_gets_the_drain_bound() {
     assert_eq!(applied["result"]["status"], 1, "{applied}");
     let rows = fan_rows(&r).len();
     r.origin.stop();
-    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
+    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(100));
     assert!(r.source.lock().await.drain().await.is_err());
     assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
     assert_eq!(fan_rows(&r).len(), rows);
@@ -9043,6 +9166,34 @@ async fn battery_v1_failed_ack_other_invalid_failed_or_exhausted_reads_fence_wit
         r.stop().await;
     }
 }
+/// The last rows before a Stop may be another family's: battery rows are timed
+/// as the fan's own, and a handback that does not fit at their pace writes
+/// nothing.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn battery_v1_slow_battery_rows_are_what_the_next_fan_handback_charges() {
+    let append = Duration::from_millis(350);
+    let r = fan_rig(0, 0);
+    r.get().await;
+    let result = r.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(r.storage.append_pace().unwrap() < append);
+    *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+    let result = r
+        .request(battery_request(2, "setBatteryProtection", json!(false)))
+        .await;
+    *r.files.paced_replace.lock().unwrap() = None;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(r.storage.append_pace().unwrap() >= append);
+    let rows = fan_rows(&r).len();
+    r.origin.stop();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(r.source.lock().await.drain_by(deadline).await.is_err());
+    assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
+    assert_eq!(fan_rows(&r).len(), rows);
+    assert!(r.storage.outstanding_fan());
+}
+
 #[cfg(feature = "service-battery-policy-v1")]
 #[tokio::test]
 async fn battery_v1_positive_fan_coexists_then_original_reserved_release_on_stop() {
@@ -10765,7 +10916,13 @@ impl Rig {
 /// only keeps a descheduled thread from hanging the test. The arrival this sets
 /// is the budget start for a recipe that serves no request, such as a source
 /// cancellation; a request sets its own.
-#[cfg(feature = "service-temporary-charge-v1")]
+#[cfg(any(
+    feature = "service-temporary-charge-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
+))]
 async fn frozen<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     tokio::time::pause();
     let now = Some(tokio::time::Instant::now());
@@ -11010,6 +11167,15 @@ fn clock_is_paused() -> bool {
     }
     tokio::time::Instant::now() == mark
 }
+/// Lets a file replacement on a fixture job take `time`: on the job's paused
+/// clock, or really where its clock runs.
+fn spend_replace(time: Duration) {
+    if clock_is_paused() {
+        advance_paused_clock(time);
+    } else {
+        std::thread::sleep(time);
+    }
+}
 /// Runs the test clock again for a rig's Stop (`Rig::drain`), whose exchange
 /// then holds it. A test that paused the clock to age a result has it paused
 /// still, and the drain's bounds wait on OS threads: the status observer's
@@ -11074,7 +11240,13 @@ where
 /// directly, so a loaded host cannot turn a status-observer wait into
 /// hundreds of milliseconds of virtual time (each 5 ms poll of a slow thread
 /// would otherwise be auto-advanced by the idle runtime).
-#[cfg(feature = "service-battery-policy-v1")]
+#[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-v1",
+    feature = "service-one-shot-laptop-controls-v1",
+    feature = "service-fan-mutation-v2"
+))]
 async fn hold_clock<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     const PER_EXIT: u32 = 4;
     const POLL: Duration = Duration::from_millis(5);

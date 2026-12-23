@@ -1,11 +1,42 @@
 //! Protected adapter for the portable thermal grammar. Never resolves a new root.
+//!
+//! The sealed segments are read and authenticated once in a process, by its
+//! first read of the journal under the owner writer it holds. `Kept` is what
+//! remains of that: the head a tail is checked against, and every sealed file
+//! open without sharing. Later reads and rows then read only the active
+//! journal, and list the sealed names.
+//!
+//! What keeps the head true while the process runs: Windows refuses every
+//! other data open, rename and deletion of a file held without sharing, so no
+//! sealed file can change or go. One that appears beside them fails the
+//! count of names every operation starts with (`namespace`), as does a stage
+//! or a roll that did not finish. What this cannot see is a change below the
+//! file system, or of a file's access list, links or reparse point, which
+//! need no data access. The next process's own authentication finds those.
+//!
+//! Every operation takes the kept head out of the Store before it reads the
+//! journal and puts it back only where it succeeded, so an error, an
+//! unconfirmed write or a panic on the way drops it, and the next read
+//! authenticates everything again or refuses.
 use super::*;
-use crate::thermal_history::{self as history, ACTIVE, Backend, Entry, SEGMENT, STAGING, View};
+use crate::thermal_history::{
+    self as history, ACTIVE, Backend, Entry, SEGMENT, STAGING, Sealed, View,
+};
+use std::cell::RefCell;
 use windows_sys::{
     Wdk::Storage::FileSystem::FILE_DIRECTORY_FILE,
     Win32::Storage::FileSystem::{DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE},
 };
-pub(super) struct History<'a>(pub(super) &'a Store);
+pub(super) struct History<'a> {
+    store: &'a Store,
+    /// The sealed files this operation read, still open.
+    held: RefCell<Vec<File>>,
+}
+/// The authenticated segments and their files, each held without sharing.
+pub(super) struct Kept {
+    pub(super) sealed: Sealed,
+    files: Vec<File>,
+}
 // Inspection cannot publish recovered metadata or mutate a journal. Ordinary
 // read/recovery and write paths retain their existing error semantics.
 struct ReleaseHistory<'a>(History<'a>);
@@ -23,19 +54,25 @@ impl Backend for ReleaseHistory<'_> {
         self.0.namespace_checked(sequence, true)
     }
 }
-impl History<'_> {
+impl<'a> History<'a> {
+    pub(super) fn new(store: &'a Store) -> Self {
+        Self {
+            store,
+            held: RefCell::default(),
+        }
+    }
     fn boundary(&self, name: &str, stage: &str) -> io::Result<()> {
-        self.0
+        self.store
             .boundary(name.split('-').next().unwrap_or_default(), stage)
     }
     fn directory(&self, create: bool) -> io::Result<Option<File>> {
-        let file = match paths::open_directory(&self.0.root, OsStr::new("thermal-history")) {
+        let file = match paths::open_directory(&self.store.root, OsStr::new("thermal-history")) {
             Ok(f) => f,
             Err(e) if paths::missing_leaf(&e) && !create => return Ok(None),
             Err(e) if paths::missing_leaf(&e) => {
-                let security = paths::retain_descriptor(&self.0.root)?;
+                let security = paths::retain_descriptor(&self.store.root)?;
                 paths::open_relative_with_security(
-                    &self.0.root,
+                    &self.store.root,
                     OsStr::new("thermal-history"),
                     FILE_GENERIC_READ | FILE_GENERIC_WRITE,
                     FILE_SHARE_READ | FILE_SHARE_WRITE,
@@ -47,7 +84,7 @@ impl History<'_> {
             Err(e) => return Err(e),
         };
         paths::directory_info(&file)?;
-        self.0.check(&file, Policy::ROOT)?;
+        self.store.check(&file, Policy::ROOT)?;
         Ok(Some(file))
     }
     fn open(&self, parent: &File, name: &str, create: bool, delete: bool) -> io::Result<File> {
@@ -77,14 +114,15 @@ impl History<'_> {
             }
         })?;
         paths::check_regular_file(&f)?;
-        self.0.check(&f, Policy::Record)?;
+        self.store.check(&f, Policy::Record)?;
         Ok(f)
     }
     fn read_checked(&self, name: &str, max: usize, release: bool) -> io::Result<Option<Vec<u8>>> {
-        self.0.verify_journal_custody()?;
+        self.store.verify_journal_custody()?;
         let dir;
-        let parent = if matches!(name, ACTIVE | STAGING | "thermal-mutation.journal.pending") {
-            &self.0.root
+        let sealed = !matches!(name, ACTIVE | STAGING | "thermal-mutation.journal.pending");
+        let parent = if !sealed {
+            &self.store.root
         } else {
             dir = match self.directory(false)? {
                 Some(d) => d,
@@ -112,8 +150,13 @@ impl History<'_> {
         if f.metadata()?.len() != n as u64 {
             return Err(deny());
         }
+        if sealed {
+            self.held.borrow_mut().push(f);
+        }
         Ok(Some(b))
     }
+    /// That no roll is unfinished and the directory holds exactly the three
+    /// files of each segment up to `sequence`.
     fn namespace_checked(&self, sequence: u64, release: bool) -> io::Result<()> {
         if self
             .read_checked(STAGING, SEGMENT + 2048, release)?
@@ -125,7 +168,7 @@ impl History<'_> {
             return if sequence == 0 { Ok(()) } else { Err(deny()) };
         };
         let mut count = 0u64;
-        for entry in std::fs::read_dir(self.0.path.join("thermal-history"))? {
+        for entry in std::fs::read_dir(self.store.path.join("thermal-history"))? {
             let name = entry?.file_name();
             let name = name.to_str().ok_or_else(deny)?;
             let (kind, rest) = name.split_once('-').ok_or_else(deny)?;
@@ -141,11 +184,7 @@ impl History<'_> {
             }
             count = count.checked_add(1).ok_or_else(deny)?;
         }
-        if count != sequence.checked_mul(3).ok_or_else(deny)?
-            || self
-                .read_checked(STAGING, SEGMENT + 2048, release)?
-                .is_some()
-        {
+        if count != sequence.checked_mul(3).ok_or_else(deny)? {
             return Err(deny());
         }
         Ok(())
@@ -156,7 +195,7 @@ impl Backend for History<'_> {
         self.read_checked(name, max, false)
     }
     fn once(&self, name: &str, bytes: &[u8]) -> io::Result<()> {
-        self.0.verify_journal_custody()?;
+        self.store.verify_journal_custody()?;
         let dir = self.directory(true)?.ok_or_else(deny)?;
         let mut f = self.open(&dir, name, true, false)?;
         self.boundary(name, "created")?;
@@ -172,7 +211,7 @@ impl Backend for History<'_> {
         Ok(())
     }
     fn publish_active(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
-        self.0.verify_journal_custody()?;
+        self.store.verify_journal_custody()?;
         if self
             .read("thermal-mutation.journal.pending", SEGMENT + 2048)?
             .is_some()
@@ -184,7 +223,7 @@ impl Backend for History<'_> {
             Some(old) if old == bytes => (),
             Some(_) => return Err(deny()),
             None => {
-                let mut f = self.open(&self.0.root, STAGING, true, false)?;
+                let mut f = self.open(&self.store.root, STAGING, true, false)?;
                 self.boundary("active", "created")?;
                 f.write_all(bytes)?;
                 self.boundary("active", "written")?;
@@ -198,7 +237,7 @@ impl Backend for History<'_> {
             return Err(deny());
         }
         self.boundary("active", "readback")?;
-        let f = self.open(&self.0.root, STAGING, false, true)?;
+        let f = self.open(&self.store.root, STAGING, false, true)?;
         paths::rename_same_directory(&f, ACTIVE, true)?;
         self.boundary("active", "renamed")?;
         f.sync_all()?;
@@ -218,23 +257,33 @@ impl Store {
         &self,
         pending: bool,
     ) -> io::Result<Option<Vec<u8>>> {
-        let b = ReleaseHistory(History(self));
+        let b = ReleaseHistory(History::new(self));
         if pending {
             return b.read("thermal-mutation.journal.pending", SEGMENT + 2048);
         }
+        let kept = self.kept.take();
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
         // Authenticate all existing evidence without invoking recover/publish.
-        history::inspect(&b, &view, |e, r| self.join_row(e, r))?;
+        let kept = match kept {
+            Some(kept) => kept,
+            None => Kept {
+                sealed: Sealed::authenticate(&b, view.sequence, |e, r| self.join_row(e, r))?,
+                files: Vec::new(),
+            },
+        };
+        kept.sealed.precedes(&view)?;
+        kept.sealed
+            .continues(&view.tail, |e, r| self.join_row(e, r))?;
+        b.namespace(view.sequence)?;
+        self.keep(kept, b.0);
         Ok(view.physical.map(|_| view.tail))
     }
     pub(super) fn join_row(&self, entry: &Entry, _raw: &[u8]) -> io::Result<()> {
-        if !self.active_records.contains_key(&entry.owner) {
-            return Err(
-                crate::installed::readiness::thermal_mutation::fatal_admission(
-                    "Thermal journal original owner binding changed.",
-                ),
-            );
-        }
+        let original = self.runs.owner(&entry.owner).ok_or_else(|| {
+            crate::installed::readiness::thermal_mutation::fatal_admission(
+                "Thermal journal original owner binding changed.",
+            )
+        })?;
         if entry.tfc.is_some()
             || entry.battery.is_some()
             || entry
@@ -242,58 +291,105 @@ impl Store {
                 .as_ref()
                 .is_some_and(|f| openblade_domain::fan_history::coexists(&f.contract))
         {
-            let original = self.active_records.get(&entry.owner).ok_or_else(deny)?;
             #[cfg(test)]
             if self.verifier.is_some() {
                 return self.battery_producer_fixture.as_ref().ok_or_else(deny)?(
-                    original,
+                    &original,
                     entry.tfc.is_some(),
                 );
             }
             let mut cache = self.battery_producers.lock().map_err(|_| deny())?;
-            if !cache.contains_key(&original.epoch) {
+            if !cache.contains_key(original.epoch) {
                 let proof = crate::native_package::historical_battery_producer(
                     self.path.parent().ok_or_else(deny)?,
-                    &original.installation,
-                    &original.epoch,
-                    &original.artifact,
+                    original.installation,
+                    original.epoch,
+                    original.artifact,
                 )?;
-                cache.insert(original.epoch.clone(), proof);
+                cache.insert(original.epoch.to_owned(), proof);
             }
             if entry.tfc.is_some() {
                 cache
-                    .get(&original.epoch)
+                    .get(original.epoch)
                     .ok_or_else(deny)?
                     .verify_temporary()?;
             }
-            cache.get(&original.epoch).ok_or_else(deny)?.verify(
-                &original.installation,
-                &original.epoch,
-                &original.artifact,
+            cache.get(original.epoch).ok_or_else(deny)?.verify(
+                original.installation,
+                original.epoch,
+                original.artifact,
             )?;
         }
         Ok(())
     }
-    pub(super) fn journal_view(&self) -> io::Result<View> {
-        let b = History(self);
+    /// Keeps what an operation proved, once all of it succeeded.
+    pub(super) fn keep(&self, mut kept: Kept, files: History<'_>) {
+        kept.files.append(&mut files.held.into_inner());
+        self.kept.set(Some(kept));
+    }
+    /// The active journal, and the segments it names as sealed before it. It
+    /// finishes an interrupted roll, which only a process that keeps no
+    /// segments yet can find. The rows of the tail are the caller's to check.
+    pub(super) fn journal_head(&self, b: &History<'_>) -> io::Result<(View, Kept)> {
+        let kept = self.kept.take();
         let view = history::active(b.read(ACTIVE, SEGMENT + 2048)?)?;
-        // Authenticate all previous immutable evidence before metadata recovery.
-        history::inspect_prefix(&b, &view, |e, r| self.join_row(e, r))?;
-        let view = history::recover(&b, view, |e, r| self.join_row(e, r))?;
-        history::inspect(&b, &view, |e, r| self.join_row(e, r))?;
-        Ok(view)
+        let (view, kept) = match kept {
+            Some(kept) => {
+                kept.sealed.precedes(&view)?;
+                (view, kept)
+            }
+            None => {
+                let sealed = Sealed::authenticate(b, view.sequence, |e, r| self.join_row(e, r))?;
+                sealed.precedes(&view)?;
+                let (view, sealed) = history::recover(b, view, sealed, |e, r| self.join_row(e, r))?;
+                let files = Vec::new();
+                (view, Kept { sealed, files })
+            }
+        };
+        b.namespace(kept.sealed.sequence())?;
+        Ok((view, kept))
+    }
+    /// `journal_head` with the tail's rows checked.
+    pub(super) fn journal_view(&self, b: &History<'_>) -> io::Result<(View, Kept)> {
+        let (view, kept) = self.journal_head(b)?;
+        kept.sealed
+            .continues(&view.tail, |e, r| self.join_row(e, r))?;
+        Ok((view, kept))
     }
     pub(in crate::installed) fn journal_reserve(
         &self,
         expected: Option<&[u8]>,
         needed: usize,
     ) -> io::Result<Option<Vec<u8>>> {
-        self.journal_view()?;
-        let tail = history::reserve(&History(self), expected, needed, |e, r| self.join_row(e, r))?;
-        Ok(if self.journal_view()?.physical.is_some() {
-            Some(tail)
-        } else {
-            None
-        })
+        let b = History::new(self);
+        let (view, mut kept) = self.journal_view(&b)?;
+        if view.tail != expected.unwrap_or_default() {
+            return Err(deny());
+        }
+        let rolled = history::reserve(&b, &view, &kept.sealed, needed, |e, r| self.join_row(e, r));
+        let tail = match rolled {
+            Ok(None) => view.physical.map(|_| view.tail),
+            Ok(Some(sealed)) => {
+                b.namespace(sealed.sequence())?;
+                kept.sealed = sealed;
+                Some(Vec::new())
+            }
+            Err(error) => {
+                // Refused before anything was written, so nothing is in doubt.
+                if history::known_capacity_refusal(&error) {
+                    self.keep(kept, b);
+                }
+                return Err(error);
+            }
+        };
+        self.keep(kept, b);
+        Ok(tail)
     }
 }
+
+#[cfg(test)]
+#[path = "thermal_history_cost_tests.rs"]
+mod cost_tests;
+#[cfg(test)]
+#[path = "thermal_history_store_tests.rs"]
+mod tests;
