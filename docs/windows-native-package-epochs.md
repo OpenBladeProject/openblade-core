@@ -327,7 +327,9 @@ A reader takes the guardian's image only when all of this holds:
 - The app folder of a selected epoch has exactly the version's files.
 
 The image is held, checked and retained like the other two, also when Setup
-finishes and retires an epoch that never started.
+finishes and retires an epoch that never started. The Service gives the held
+image to its guardian client, which starts that file and no other; see
+[The guardian image](windows-native-thermal-mutation.md#the-guardian-image).
 
 One closed constant in each language keeps the version out of production:
 `NativePackageRecipe.GuardianAdmitted` and `GUARDIAN_ADMITTED`. While they are
@@ -344,8 +346,7 @@ The stage that admits Fan Stop therefore has to:
 
 - Review both DLLs into both import lists first.
 - Open both constants together.
-- Launch the guardian from the held image and admit the Service's guardian
-  client.
+- Admit the Service's guardian client.
 
 ## The Tray and the installed Session Agent
 

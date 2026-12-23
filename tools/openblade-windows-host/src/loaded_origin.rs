@@ -209,6 +209,15 @@ impl Origin {
         }
         Ok(fields[0].to_owned())
     }
+    /// The Fan Stop guardian image of this Service's own epoch, or `None`
+    /// when its package has none.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(crate) fn guardian_image(
+        &self,
+    ) -> io::Result<Option<openblade_windows_host::fan_stop_client::windows::GuardianImage>> {
+        self.verify()?;
+        Ok(self.package.lock().map_err(|_| deny())?.guardian_image())
+    }
     pub(crate) fn mailbox_mapping(&self) -> io::Result<Vec<u8>> {
         self.verify()?;
         self.package.lock().map_err(|_| deny())?.mailbox_mapping()

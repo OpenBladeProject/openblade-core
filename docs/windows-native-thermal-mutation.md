@@ -4943,8 +4943,9 @@ guardian's admission readers (`WindowsAdmissionReaders`), opening no device.
 The Service inspects the guardian store once at start
 (`fan_stop_startup::load_windows` over the shared `ReservationStore`); the
 status, every writer and the client share that disposition, as managed's
-client reads it once at construction. When the client's installation
-checks fail it reports the guardian unavailable and starts nothing.
+client reads it once at construction. When the epoch has no guardian, or the
+client's installation checks fail, it reports the guardian unavailable and
+starts nothing ([The guardian image](#the-guardian-image)).
 
 Entry reading. A Stop request reads the device afresh under the operation
 gate, as managed's `ReadFanStopServiceAdmissionAsync` does before
@@ -5321,10 +5322,60 @@ owner, and it never retries a launch.
   `guardian_installation`, which the guardian also uses. The client keeps
   its exception names in its own `failure` module.
 
+#### The guardian image
+
+The client starts only the guardian that the Service's own package epoch
+holds. `Origin::guardian_image` gives it that image as one value,
+`GuardianImage`: the path in the epoch's app folder, the SHA-256 the package
+records, and the custody's open handle. Managed instead names
+`OpenBlade.FanStop.Guardian.exe` beside the Service.
+
+- An epoch whose package has no guardian gives none. Fan Stop then reports
+  `GuardianUnavailable` with the message "Fan Stop is unavailable: the
+  installed version does not include its safety guardian.", where managed
+  reports no message. Nothing is checked, written, reserved or started, and no
+  other file is looked for, the Program Files copy included.
+- The custody opens the image for reading and shares reading only. Windows
+  then refuses every open for writing or deleting, so the file cannot be
+  changed, deleted, renamed or replaced, and it refuses to move a folder above
+  it. The loader opens an image for execution and shares reading and deleting,
+  which that handle allows, and so do the checks of the client and of the
+  guardian. The client shares the custody's handle until its last run has
+  ended.
+- Share modes do not cover byte-range locks, and a user who may read the image
+  could lock it exclusively and so fail the owner's check. The handle
+  therefore also holds a shared lock, which lets everyone read and refuses
+  every exclusive one. An image that is already locked is refused.
+- Before a start reserves anything, the client pins the path from the drive
+  down, applies managed's protection rule to the file and its folder, and
+  requires the path to name the held file and its bytes to have the recorded
+  digest. Any difference is `NotSubmitted`. The pin lasts until the proxy
+  exists, so nothing can change between the check and `CreateProcessW`.
+  Managed checks path and protection once, when the Service starts.
+- The owner that connects must run from that path. The image is pinned and
+  checked again first, so the path still names the held file. The guardian of
+  another epoch, or the managed app's, is another image even with equal bytes:
+  the run ends as `RecoveryRequired`, its reservation stays, and the client
+  only releases its handle.
+- A reservation that a failed start leaves stays until it is resolved, and
+  nothing in the product resolves it yet; this must be solved before Fan Stop
+  is admitted.
+- A guardian that an earlier epoch or the managed app left running keeps its
+  reservation in the shared store. The Service then starts unresolved, or a
+  reservation made later is refused, and no second owner starts. The owner's
+  exclusion refuses one as well.
+- The guardian checks its own image and `OpenBlade.Service.exe` beside it, as
+  before; an epoch's app folder has both. Its proxy now holds its image until
+  the owner exists. Managed's proxy does not.
+
+Both package readers still refuse a package with a guardian and a Service with
+this client, so every production epoch today gives none.
+
 The module's documentation lists every deviation from managed, and the
 cases it keeps as managed has them. The tests drive the client through its
 seams with an in-memory store, a scripted pipe, proxy and owner, and a
-thread seam. No test opens a pipe, starts a process or opens the store.
+thread seam. The image tests use real files in a private temporary folder. No
+test opens a pipe, starts a process or opens the store.
 
 Attended validation on the installed Service covers what the seams stand
 in for:
@@ -5333,7 +5384,8 @@ in for:
    DACL. The LocalSystem owner connects at the identification level; a
    process of another account, an administrator's included, cannot. A
    second pipe of the same name refuses the run.
-2. The proxy starts without a window in the Service's directory, with no
+2. The proxy starts from the held image while the Service keeps it open,
+   without a window, in the epoch's app folder, with no
    standard input or error and its standard output on the `.Output` pipe.
    The Service keeps no write end, so the proxy's exit ends that stream.
 3. The identity arrives on that pipe within the shared 15 s budget. A

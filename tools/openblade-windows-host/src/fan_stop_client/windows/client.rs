@@ -11,6 +11,7 @@
 //! during the start is kept for its pump, as managed's lock would have
 //! held it until the start returned.
 
+use super::image::GuardianImage;
 use super::run;
 use crate::fan_stop_client::{
     Availability, Continuation, FanStopSettings, GuardianClient, OperationId, Phase, Snapshot,
@@ -20,7 +21,7 @@ use crate::fan_stop_process::launch::{self, Run};
 use openblade_domain::fan_stop::guardian::status;
 use openblade_domain::fan_stop::reservation::{self, Files, Reservation};
 use std::io;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::{Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
@@ -71,9 +72,9 @@ pub(super) struct Installation {
     /// The reservation's Service process (this one).
     pub service_pid: u32,
     pub service_start_utc_ticks: i64,
-    /// The protected guardian image beside the Service, and its directory.
-    pub image: PathBuf,
-    pub directory: PathBuf,
+    /// The guardian image the Service's package custody holds. The client
+    /// keeps it open until its last run has ended.
+    pub image: GuardianImage,
     /// The fixed guardian store as the guardian's command line names it.
     pub store: String,
 }
@@ -122,16 +123,19 @@ pub(super) trait System: Send + Sync + 'static {
     type Channel: Channel;
     type Proxy: Proxy;
     type Owner: Owner;
+    /// The verified image, held until this drops.
+    type Image;
 
     fn store(&self) -> &Self::Store;
-    /// Managed `VerifyProtectedPath` on the guardian image.
-    fn verify_image(&self, image: &Path) -> io::Result<()>;
+    /// Managed `VerifyProtectedPath` on the guardian image, which must also
+    /// be the held one ([`GuardianImage::pin`]).
+    fn pin_image(&self, image: &GuardianImage) -> io::Result<Self::Image>;
     /// The pipe's single, first instance, SYSTEM only.
     fn create_channel(&self, name: &str) -> io::Result<Self::Channel>;
-    /// Starts the proxy for `run` (its command line after its image), in
-    /// `directory`, its standard output captured, without a window. An
-    /// error means no process was created.
-    fn launch(&self, image: &Path, directory: &Path, run: &Run) -> io::Result<Self::Proxy>;
+    /// Starts the pinned `image` as the proxy for `run` (its command line
+    /// after its image), in the image's directory, its standard output
+    /// captured, without a window. An error means no process was created.
+    fn launch(&self, image: &Self::Image, run: &Run) -> io::Result<Self::Proxy>;
     /// Opens the process `pid` and retains that object.
     fn open_owner(&self, pid: u32) -> io::Result<Self::Owner>;
     /// Starts a thread.
@@ -209,8 +213,11 @@ impl<S: System> Client<S> {
         &self.inner
     }
 
-    /// `StartAsync` after the claim: the reservation, the pipe and the
-    /// proxy, then the run thread. Managed's ladder (100-127): nothing
+    /// `StartAsync` after the claim: the image check, the reservation, the
+    /// pipe and the proxy, then the run thread. An image that is no longer
+    /// the held one is `NotSubmitted` before anything is reserved, and the
+    /// checked one stays pinned until the proxy exists. Then managed's ladder
+    /// (100-127): nothing
     /// reserved is `NotSubmitted`; a failure before the proxy exists
     /// archives the reservation as not started, or is uncertain when that
     /// fails; a failure once the proxy exists is uncertain and keeps the
@@ -221,6 +228,9 @@ impl<S: System> Client<S> {
             return Submission::NotSubmitted;
         }
         let installation = &inner.installation;
+        let Ok(image) = inner.system.pin_image(&installation.image) else {
+            return Submission::NotSubmitted;
+        };
         let reserved = Reservation {
             operation_id: operation,
             service_pid: installation.service_pid.cast_signed(),
@@ -237,11 +247,10 @@ impl<S: System> Client<S> {
             store: installation.store.clone(),
         };
         let launched = inner.system.create_channel(&run.pipe).and_then(|channel| {
-            let proxy = inner
-                .system
-                .launch(&installation.image, &installation.directory, &run)?;
+            let proxy = inner.system.launch(&image, &run)?;
             Ok((channel, proxy))
         });
+        drop(image);
         let Ok((channel, proxy)) = launched else {
             return match reservation::abandon_before_launch(inner.system.store(), operation) {
                 Ok(()) => Submission::NotSubmitted,

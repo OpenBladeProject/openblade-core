@@ -28,6 +28,11 @@ use identity_bound::MAX_IDENTITY_BYTES;
 #[path = "native_package/recipe.rs"]
 mod recipe;
 use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "native_package/guardian_image.rs"]
+mod guardian_image;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+use openblade_windows_host::fan_stop_client::windows::GuardianImage;
 /// Largest base64 artifact record a package carries: up to 8193 bytes of
 /// record, which the managed encoder also refuses to exceed. An identity at
 /// `MAX_IDENTITY_BYTES` plus its size, digest and imports fits. The package's
@@ -1887,6 +1892,8 @@ pub(crate) struct InstalledPackage {
     startup_owner: Option<crate::retained_process::RetainedProcessInstance>,
     service_identity: Vec<u8>,
     agent_identity: Vec<u8>,
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    guardian_image: Option<GuardianImage>,
     committed_phase_retained: bool,
     service_custody: Option<File>,
     service_attempt: Option<ServiceAttempt>,
@@ -2139,6 +2146,12 @@ impl InstalledPackage {
         } else {
             &self.agent_identity
         }
+    }
+    /// The Fan Stop guardian image this package carries, held open like the
+    /// other role images, or `None` for a package without one.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(crate) fn guardian_image(&self) -> Option<GuardianImage> {
+        self.guardian_image.clone()
     }
     pub(crate) fn epoch_id(&self) -> &str {
         &self.epoch.id
@@ -2426,14 +2439,18 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     // original signed package remains independently verifiable, not a live HMAC.
     let app_path = root_path.join(&epoch.id).join("app");
     app_names(&app_path, recipe)?;
+    let mut image_files = Vec::with_capacity(recipe.images.len());
     let images = recipe
         .images
         .iter()
-        .map(|image| retain_bytes(&app, image.file, 64 * 1024 * 1024, &mut held))
+        .map(|image| retain_bytes(&app, image.file, 64 * 1024 * 1024, &mut image_files))
         .collect::<io::Result<Vec<_>>>()?;
     require_role_images(&package, &images, &digests, &epoch, &release)?;
     // Every recipe lists the Service and the Session Agent first.
     let (service, agent) = (&images[0], &images[1]);
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    let guardian_image = guardian_image::held(recipe, &app_path, &digests, &image_files)?;
+    held.append(&mut image_files);
     held.push(root_record);
     let mut result = InstalledPackage {
         root,
@@ -2449,6 +2466,8 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         promotion: Promotion::default(),
         service_identity: compiled_record(service)?.to_vec(),
         agent_identity: compiled_record(agent)?.to_vec(),
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        guardian_image,
         committed_phase_retained: epoch.phase == "Committed",
         epoch,
         startup_owner,
