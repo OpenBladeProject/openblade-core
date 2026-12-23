@@ -577,10 +577,9 @@ mod special_keys {
                 assert_eq!(value["deviceVerified"], verified, "{name}");
                 assert_eq!(pair(&value) == published(), admitted, "{name}");
                 assert_eq!(value["firmware"]["modelNumber"], "RZ09-0581", "{name}");
-                let frame = crate::service_status::encode_status_event(&status).unwrap();
                 frames.push(serde_json::json!({
                     "name": name,
-                    "frame": String::from_utf8(frame).unwrap(),
+                    "frame": crate::service_status::recorded_status_event(&status),
                     "verified": verified,
                     "admitted": admitted,
                 }));
