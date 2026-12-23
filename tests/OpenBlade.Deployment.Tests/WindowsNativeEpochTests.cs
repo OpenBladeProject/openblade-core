@@ -89,18 +89,26 @@ public sealed class WindowsNativeEpochTests
         Package(files, Image("service", nonce, marker, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation),
             Image("agent", nonce, 2, schema, mailbox: mailbox, sourceRevision: sourceRevision, mutation: mutation), sourceRevision);
 
-    internal static async Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null)
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, byte[] service, byte[] agent, string? sourceRevision = null) =>
+        Open(files, WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision), sourceRevision);
+
+    internal static async Task<WindowsNativePackage> Open(WindowsNativeEpochFiles files, byte[] bytes, string? sourceRevision = null)
     {
-        byte[] bytes = WindowsNativeInventoryBurnExtractorTests.NativeEpochBundle(service, agent, sourceRevision);
         using var signed = OpenBladeSignedReleaseVerifierTests.TestRelease.CreateWithInstallerBytes(bytes, sourceRevision ?? new string('a', 40));
+        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
+        return await OpenSigned(files, bytes, signed.ManifestBytes, signed.SignatureBytes,
+            NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy));
+    }
+
+    // Holds the installer as a file of its own, as Setup does, and opens it with the given release.
+    internal static Task<WindowsNativePackage> OpenSigned(WindowsNativeEpochFiles files, byte[] bytes, byte[] manifest,
+        byte[] signature, NativeLocalDevEnrollment enrollment)
+    {
         SeedRoot(files);
         var source = WindowsNativeEpochFiles.CreatePrivateFixture();
         string path = Path.Combine(source.Root, "package.exe");
         File.WriteAllBytes(path, bytes);
-        var held = source.OpenFile(path);
-        var release = OpenBladeSignedReleaseVerifier.Verify(signed.ManifestBytes, signed.SignatureBytes, signed.Policy);
-        return await WindowsNativePackage.OpenLocalDevAsync(held, source, signed.ManifestBytes,
-            signed.SignatureBytes, NativeLocalDevEnrollment.ForAlgorithmTests(release.Manifest.InstallationId, signed.Policy), CancellationToken.None);
+        return WindowsNativePackage.OpenLocalDevAsync(source.OpenFile(path), source, manifest, signature, enrollment, CancellationToken.None);
     }
 
     [Fact]
@@ -666,41 +674,64 @@ public sealed class WindowsNativeEpochTests
             [.. Image("agent", schema: 2, features: feature, capabilities: temporary)], "agent", source));
     }
 
-    [Fact]
-    public void FanStopGuardianIsNotAdmittedByFeatureOrMarker()
+    [Theory]
+    [InlineData("service-fan-stop-guardian-v1")]
+    [InlineData("service-fan-stop-guardian-host-v1")]
+    public void FanStopGuardianIsNotAdmittedByFeatureOrMarker(string name)
     {
         string source = new('a', 40);
         const string message = "The Fan Stop guardian is not admitted for packaging.";
-        // The guardian process's owner feature cannot build beside either entry. A record that
-        // claims it anyway is refused by name; an Agent record carrying it is refused as well.
+        // Neither feature of the guardian process can build beside either entry. A Service or
+        // Agent record that claims one anyway is refused by name.
         const string admitted = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
         const string temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
         Assert.Equal("service-temporary-charge-v1", NativeArtifact.Inspect(
             [.. Image("service", schema: 2, features: admitted, capabilities: temporary)], "service", source).StartupPolicy);
-        string feature = admitted.Replace("service-fan-mutation-v2,", "service-fan-mutation-v2,service-fan-stop-guardian-v1,", StringComparison.Ordinal);
-        var byFeature = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
-            [.. Image("service", schema: 2, features: feature, capabilities: temporary)], "service", source));
-        Assert.Equal(message, byFeature.Message);
-        var byMarker = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
-            [.. Image("service", schema: 2, features: admitted, capabilities: temporary + ",service-fan-stop-guardian-v1")], "service", source));
-        Assert.Equal(message, byMarker.Message);
-        Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
-            [.. Image("agent", schema: 2, features: feature, capabilities: temporary)], "agent", source));
+        string feature = admitted.Replace("service-fan-mutation-v2,", $"service-fan-mutation-v2,{name},", StringComparison.Ordinal);
+        const string agent = "native-agent-entry-compile-check";
+        Assert.Equal("none", NativeArtifact.Inspect([.. Image("agent", schema: 2, features: agent, capabilities: "none")], "agent", source).Capabilities);
+        foreach (var (role, features, capabilities) in new[]
+        {
+            ("service", feature, temporary), ("service", admitted, $"{temporary},{name}"),
+            ("agent", $"{agent},{name}", "none"), ("agent", agent, name),
+        })
+        {
+            Assert.Equal(message, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect(
+                [.. Image(role, schema: 2, features: features, capabilities: capabilities)], role, source)).Message);
+        }
     }
 
     [Fact]
-    public void FanStopGuardianImageIsRefusedAsAPackagedRole()
+    public void FanStopGuardianImageFitsItsOwnRoleOnly()
     {
         string source = new('a', 40);
         // What build.rs records for the guardian binary: its own role, and the host build's marker.
         const string features = "driver-api-trust,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1";
-        byte[] guardian = Image("guardian", schema: 2, features: features, capabilities: "service-fan-stop-guardian-host-v1");
-        var unknown = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], "guardian", source));
-        Assert.Equal("Unknown native artifact role.", unknown.Message);
+        const string marker = "service-fan-stop-guardian-host-v1";
+        const string unbound = "Native artifact build identity is unbound or differs from its authenticated role/build.";
+        byte[] guardian = Image("guardian", schema: 2, features: features, capabilities: marker);
+        Assert.Equal(new string('b', 64) + "-guardian", NativeArtifact.Inspect([.. guardian], "guardian", source).Id);
         foreach (string slot in (string[])["service", "agent"])
         {
-            var error = Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], slot, source));
-            Assert.Equal("Native artifact build identity is unbound or differs from its authenticated role/build.", error.Message);
+            Assert.Equal(unbound, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], slot, source)).Message);
+            Assert.Equal(unbound, Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. Image(slot, schema: 2)], "guardian", source)).Message);
+            // Nor does the guardian's build pass as one of the other roles.
+            Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. Image(slot, schema: 2, features: features, capabilities: marker)], slot, source));
+        }
+        Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. guardian], "other", source));
+        // No other feature set or capability is a guardian, however close.
+        foreach (var (other, claimed) in new[]
+        {
+            (features, "none"),
+            (features, "service-fan-stop-guardian-v1"),
+            (features, marker + ",service-fan-stop-guardian-v1"),
+            ("driver-api-trust,service-fan-stop-guardian-host-v1", marker),
+            ("driver-api-trust,service-fan-stop-guardian-v1", marker),
+            ("driver-api-trust,native-agent-entry-compile-check,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1", marker),
+            ("driver-api-trust,service-fan-stop-guardian-client-v1,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1", marker),
+        })
+        {
+            Assert.Throws<InvalidDataException>(() => NativeArtifact.Inspect([.. Image("guardian", schema: 2, features: other, capabilities: claimed)], "guardian", source));
         }
     }
 
@@ -1390,7 +1421,7 @@ public sealed class WindowsNativeEpochTests
         return [.. data.RootElement.GetProperty("cases").EnumerateArray().Select(c => c.Clone())];
     }
 
-    private static byte[] Base64(JsonElement item, string name) => Convert.FromBase64String(item.GetProperty(name).GetString()!);
+    internal static byte[] Base64(JsonElement item, string name) => Convert.FromBase64String(item.GetProperty(name).GetString()!);
 
     [Fact]
     public void CompiledIdentityIsAdmittedUpToTheSharedBoundAndNoFurther()
@@ -1443,6 +1474,7 @@ public sealed class WindowsNativeEpochTests
             ("OpenBlade.NativeArtifactRecord.v2", 11, new() { [4] = NativeArtifact.MaximumIdentityBytes, [10] = NativeArtifact.MaximumIdentityBytes }),
             ("OpenBlade.NativeArtifactRecord.v1", 10, new()),
             ("OpenBlade.NativePackage.v2", 12, new() { [8] = NativeArtifact.MaximumRecordBase64, [9] = NativeArtifact.MaximumRecordBase64 }),
+            ("OpenBlade.NativePackage.v3", 13, new() { [8] = NativeArtifact.MaximumRecordBase64, [9] = NativeArtifact.MaximumRecordBase64, [12] = NativeArtifact.MaximumRecordBase64 }),
         })
         {
             for (int index = 0; index < count; index++) { rows.Add(header, count, index, widened.GetValueOrDefault(index, 2048)); }

@@ -58,7 +58,8 @@
 //! the profile triggers (`write_pause`), keyboard lighting requests,
 //! brightness steps and refresh-rate changes, display-brightness presses,
 //! the lighting keepalive and stream frames, the keyboard Driver-mode
-//! owner's maintenance and its release at shutdown and low power, and the
+//! owner's maintenance and its release at shutdown and low power, the owned
+//! HyperBoost exit at Stop, a suspend and a display-off, and the
 //! temporary-charge cancel on Battery. Work a pause parks is retried once it
 //! clears, which moves no write epoch: a report's debt stays owed for the
 //! next report, a lifecycle cause is re-armed (`Pending::paused`) and the
@@ -104,17 +105,14 @@
 //! - A one-shot request also reconciles the record read-only before its
 //!   refusal, as the lighting doubt latch does; managed's request replies
 //!   the pending message without reading.
-//! - The owned-Stop fan handback and HyperBoost's lifecycle cleanup run
-//!   while the record is pending. Managed pauses both: the fan handback
-//!   reaches `ApplyScopedIntentAsync` (ServiceControlRuntime.cs 13997-14001
-//!   and 14029), which refuses at 15176-15179, and HyperBoost's
-//!   `RestoreOwnedHyperBoostForLifecycleCoreAsync` (13194) reaches
-//!   `SetHyperBoostCoreAsync` (13295), which refuses at 6921-6924. Native
-//!   reaches those firmware handoffs directly, as the repository's
-//!   transition rules require: those writes restore firmware
-//!   Automatic and leave HyperBoost through their own journal, exact-device
-//!   and competing-controller admission, touch none of the three one-shot
-//!   controls, and strand nothing for the next start to recover.
+//! - The owned-Stop fan handback runs while the record is pending. Managed
+//!   pauses it: it reaches `ApplyScopedIntentAsync` (ServiceControlRuntime.cs
+//!   13997-14001 and 14029), which refuses at 15176-15179. Native reaches
+//!   that firmware handoff directly, as the repository's transition rules
+//!   require: its writes restore firmware Automatic through their own
+//!   journal, exact-device and competing-controller admission, touch none of
+//!   the three one-shot controls, and strand nothing for the next start to
+//!   recover.
 //! - A setter reply with another non-success status, which managed's
 //!   session may map to `KnownNotApplied`, is unconfirmed here.
 //! - The recovery message omits managed's note that a new power profile is

@@ -10,6 +10,9 @@ internal sealed class NativeEpochReservation
     // Null until Begin is about to reserve its folder.
     internal string? Epoch { get; private set; }
     internal byte[]? Previous { get; private set; }
+    // Set when retiring the epoch passed every check that nothing started from
+    // it, also when a record could then not be written.
+    internal bool ProvedNeverStarted { get; set; }
     internal void Bind(string epoch, byte[]? previous)
     {
         if (Epoch is not null) { throw new InvalidOperationException("A native reservation names one epoch only."); }
@@ -43,8 +46,7 @@ internal sealed class WindowsNativeEpochPreparation(WindowsNativeEpochFiles file
         Publish("package.bin", package.Record);
         Keep("package.bin");
         Evidence("roles.bin", package.Inventory);
-        Image(@"app\OpenBlade.Service.exe", package.Service, package.ServiceImage);
-        Image(@"app\OpenBlade.SessionAgent.exe", package.Agent, package.AgentImage);
+        foreach (var role in package.Roles()) { Image(role.Entry, role.Artifact, role.Image); }
         Hold("package.exe", package.CopyPackageTo, kept => WindowsNativeRecoveryState.Digest(kept) == WindowsNativeRecoveryState.PackageDigest(package));
         testCrashBoundary?.Invoke(NativeEpochBoundary.PackageWritten);
         Publish("startup-owner.bin", startupOwner);
@@ -54,7 +56,7 @@ internal sealed class WindowsNativeEpochPreparation(WindowsNativeEpochFiles file
             previous is null ? new string('0', 64) : NativeCanonical.Digest(previous),
             checked((predecessor?.Ordinal ?? 0) + 1), package.Installation,
             NativeCanonical.Digest(package.Record), request.ToString("N"), package.Service.Id, package.Agent.Id,
-            new string('0', 64), NativeCanonical.Digest(startupOwner));
+            new string('0', 64), NativeCanonical.Digest(startupOwner), package.Guardian?.Id);
         byte[] selection = record.Encode();
         // Whoever can list a folder can open each entry of it for its
         // attributes, and an oplock taken that way holds up the Service that

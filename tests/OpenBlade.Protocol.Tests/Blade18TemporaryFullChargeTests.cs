@@ -43,6 +43,74 @@ public abstract class SourceReviewedTemporaryFullChargeTests
         Assert.Empty(session.Writes);
     }
 
+    // Another program can change the shared byte after OpenBlade's last status read.
+    // The set reads it again and refuses instead of erasing the new option.
+    [Theory]
+    [InlineData(1)]
+    [InlineData(2)]
+    [InlineData(8)]
+    public async Task FullCharge_OptionTurnedOnSinceLastReadIsSeenBeforeWrite(byte otherBit)
+    {
+        var session = new Session();
+        var policy = new ExperimentalFeaturesPolicy(Model);
+        await using var port = Create(session, policy);
+        foreach (bool enabled in new[] { true, false })
+        {
+            session.Flags = enabled ? (byte)0 : (byte)4;
+            Assert.Equal(!enabled, await port.QueryTemporaryFullChargeAsync(CancellationToken.None));
+            session.Flags |= otherBit;
+            var failure = await Assert.ThrowsAsync<BladeWriteException>(
+                () => port.SetTemporaryFullChargeAsync(enabled, CancellationToken.None));
+            Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        }
+        Assert.Empty(session.Writes);
+        Assert.True(policy.WritesAllowed);
+    }
+
+    // The other option appears after the write. The readback is not the exact
+    // requested byte, so writes pause without a second attempt.
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 2)]
+    [InlineData(true, 8)]
+    [InlineData(false, 8)]
+    public async Task FullCharge_OptionTurnedOnAfterWritePausesWithoutReplay(bool enabled, byte otherBit)
+    {
+        var session = new Session { Flags = enabled ? (byte)0 : (byte)4 };
+        session.AfterSet = () => session.Flags |= otherBit;
+        var policy = new ExperimentalFeaturesPolicy(Model);
+        await using var port = Create(session, policy);
+        var failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetTemporaryFullChargeAsync(enabled, CancellationToken.None));
+        Assert.Equal(WriteSubmissionState.Indeterminate, failure.SubmissionState);
+        Assert.False(policy.WritesAllowed);
+        Assert.True(policy.TemporaryFullChargeRecoveryRequired);
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetTemporaryFullChargeAsync(enabled, CancellationToken.None));
+        Assert.Single(session.Writes);
+    }
+
+    // The limiter keeps its value under the override and accepts a new one only
+    // after the override is confirmed off.
+    [Fact]
+    public async Task FullCharge_HandsBackToChargeLimitAfterConfirmedCancel()
+    {
+        var session = new Session();
+        await using var port = Create(session);
+        await port.SetTemporaryFullChargeAsync(true, CancellationToken.None);
+        var failure = await Assert.ThrowsAsync<BladeWriteException>(
+            () => port.SetChargeLimitAsync(70, CancellationToken.None));
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, failure.SubmissionState);
+        Assert.Equal(0xD0, session.PolicyRaw);
+
+        await port.SetTemporaryFullChargeAsync(false, CancellationToken.None);
+        Assert.Equal(0xD0, session.PolicyRaw);
+        await port.SetChargeLimitAsync(70, CancellationToken.None);
+
+        Assert.Equal(0xC6, session.PolicyRaw);
+        Assert.Equal(new (byte, byte)[] { (0x0F, 4), (0x0F, 0), (0x12, 0xC6) },
+            session.Writes.Select(command => (command.CommandId, command.Arguments.Span[0])));
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData("10")]
@@ -473,21 +541,37 @@ public sealed class Rz090529TemporaryFullChargeTests : SourceReviewedTemporaryFu
 {
     protected override ushort ProductId => 0x02C7;
 
-    // Products 709 and 711 each pin their own rzDevice25 and 6737 helpers; no other
-    // source-reviewed model inherits the contract.
+    // Products 694, 695, 696, 709, 711 and 737 each pin their own rzDevice25 and 6737 helpers;
+    // no other source-reviewed model inherits the contract.
     [Fact]
     public void Admission_IsLimitedToProductsWithReviewedHelpers()
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
         {
-            bool admitted = model.ProductId is 0x02A0 or 0x02C5 or 0x02C7;
+            bool admitted = model.ProductId is 0x02A0 or 0x02B6 or 0x02B7 or 0x02B8 or 0x02C5 or 0x02C7 or 0x02E1;
             Assert.Equal(admitted, ExperimentalBladePort.CreateCapabilities(model, enabled: true).SupportsTemporaryFullCharge);
             Assert.False(ExperimentalBladePort.CreateCapabilities(model, enabled: false).SupportsTemporaryFullCharge);
         }
+        AssertEvidence(0x02B6,
+            "https://apps.razer.com/synapse/products/694/mw/rzDevice25.06135650b7453937e0e8.js;SHA256=0E5BD5C21DD610E5D889F608B2EBB1D80BFC7CA90237FBBC3A292ADBAF06EF90",
+            "https://apps.razer.com/synapse/products/694/mw/6737.63910b6756fd6d249dc6.js;SHA256=488D72368F0EBFB2A4DD80BE68E8C2BAB8020CBBCC65CA786757FEA79507B997",
+            "https://apps.razer.com/synapse/products/694/mw/main.1b1b68e07824e5af9833.js;SHA256=F1AEEAFF4BBDB631B4E66BF8B2B6415FB0EADDF24343A146787B091F89AA7BDC");
+        AssertEvidence(0x02B7,
+            "https://apps.razer.com/synapse/products/695/mw/rzDevice25.60bfcef58690c8bb715d.js;SHA256=2D69449422DAC50C23A0EC81A5421CAB178BD04610725273FA67497574195491",
+            "https://apps.razer.com/synapse/products/695/mw/6737.7ec91e479ef65c194b6c.js;SHA256=22D359EB7EDA08A9D2F4766EB6898A875A5F009EDB666BA4CD5A0425491AD1DA",
+            "https://apps.razer.com/synapse/products/695/mw/main.27df2e7ddab0b6bc34cc.js;SHA256=A12CD7047CC1CF093DBB458D703BA4D18CFE77110F47391B180EA5B33BA5E379");
+        AssertEvidence(0x02B8,
+            "https://apps.razer.com/synapse/products/696/mw/rzDevice25.6339454cb5b2fe587300.js;SHA256=8780AA380D11665A2D551174D162C7278404465772219D0530A29B09E297BC81",
+            "https://apps.razer.com/synapse/products/696/mw/6737.2463f7361e4d145671a2.js;SHA256=4EF6AFB6402DD50CD6DE07CA96E191F475797903507C82CAE194F0AF63E32ECC",
+            "https://apps.razer.com/synapse/products/696/mw/main.ded18de8aee09a8f8238.js;SHA256=1A9CC3E1E8E28BB827AD17A720A03E6C62BA7A37F27774E8FA1B1B8E827E281F");
         AssertEvidence(0x02C7,
             "https://apps.razer.com/synapse/products/711/mw/rzDevice25.c8da1ead63e6cf002d32.js;SHA256=02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9",
             "https://apps.razer.com/synapse/products/711/mw/6737.c63928b0e4fd1b7673b4.js;SHA256=3EF16C0BEB5E8399CDEE51E9995A717E029CDF2125324735440B68A34D2D7B88",
             "https://apps.razer.com/synapse/products/711/mw/main.1f8e0c604f19af3ea24c.js;SHA256=C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E");
+        AssertEvidence(0x02E1,
+            "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js;SHA256=C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99",
+            "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js;SHA256=4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68",
+            "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js;SHA256=3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C");
         AssertEvidence(0x02C5,
             "https://apps.razer.com/synapse/products/709/mw/rzDevice25.d532642d8de7a9cfcf5d.js;SHA256=9109826D790FEB8597BBFC115231066CA66E2C480ED9769BB85F3F91188AAD0A",
             "https://apps.razer.com/synapse/products/709/mw/6737.d34a3f9a638030f35c6a.js;SHA256=4758FB7E2D8296564FB9CE971F6DCE3D580ED5407EEF07A69E1C362A04FF28C0",
@@ -530,12 +614,12 @@ public sealed class Rz090529TemporaryFullChargeTests : SourceReviewedTemporaryFu
         public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 
-    // Both admitted backends already accept status-only SET ACKs for their other
+    // These admitted backends already accept status-only SET ACKs for their other
     // source-reviewed setters; the pinned 07/0F helpers parse payload only when present.
     [Fact]
     public void Admission_UsesEachModelsReviewedStatusOnlySetAckContract()
     {
-        foreach (ushort product in new ushort[] { 0x02C5, 0x02C7 })
+        foreach (ushort product in new ushort[] { 0x02B6, 0x02B7, 0x02B8, 0x02C5, 0x02C7, 0x02E1 })
         {
             ExperimentalBladeModel model = ExperimentalBladeModels.All.Single(item => item.ProductId == product);
             Assert.True(ExperimentalBladePort.UsesSourceBackedSetAckContract(model));
@@ -555,4 +639,24 @@ public sealed class Rz090529TemporaryFullChargeTests : SourceReviewedTemporaryFu
 public sealed class Rz090530TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
 {
     protected override ushort ProductId => 0x02C5;
+}
+
+public sealed class Rz090508TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
+{
+    protected override ushort ProductId => 0x02B6;
+}
+
+public sealed class Rz090510TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
+{
+    protected override ushort ProductId => 0x02B7;
+}
+
+public sealed class Rz090509TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
+{
+    protected override ushort ProductId => 0x02B8;
+}
+
+public sealed class Rz090582TemporaryFullChargeTests : SourceReviewedTemporaryFullChargeTests
+{
+    protected override ushort ProductId => 0x02E1;
 }

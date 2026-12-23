@@ -470,7 +470,7 @@ async fn a_profile_save_restores_the_lighting_it_released() {
     }
     let drawn = frames(&rig);
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     assert_eq!(saved["result"]["status"], 0, "{saved}");
     assert_eq!(suppressions(&rig).await, json!([]));
@@ -497,7 +497,7 @@ async fn a_profile_save_restore_under_a_latched_doubt_writes_nothing() {
     let before = setters(&rig);
     rig.runtime.latch_lighting_for_tests();
     let saved = rig
-        .request(json!({"operation":"updateProfiles","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
+        .request(json!({"operation":"updateProfiles","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","profiles":profiles}))
         .await;
     let (status, message) = reply(&saved);
     assert_eq!(status, 0, "{saved}");
@@ -599,7 +599,7 @@ const NOT_SUPPORTED: &str = "Lighting value is not supported by the verified cap
 const UNCLASSIFIED: &str = "Hardware application was not confirmed. The external power adapter could not be classified; lighting power policy writes are blocked.";
 
 fn save_request(n: u8, profiles: &Value) -> Value {
-    json!({"operation":"updateProfiles","version":93,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
+    json!({"operation":"updateProfiles","version":94,"requestId":format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),"profiles":profiles})
 }
 
 /// The saved profiles with the display-off policy turned off at every class.
@@ -802,7 +802,7 @@ async fn a_fenced_startup_pauses_every_lighting_writer_whatever_the_doubt() {
                 "enable" => override_policy(4, true),
                 "save" => save_request(5, &without_display_policy(&rig)),
                 _ => {
-                    json!({"operation":"stepKeyboardBrightness","version":93,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
+                    json!({"operation":"stepKeyboardBrightness","version":94,"requestId":"cccccccc-bbbb-cccc-dddd-000000000001","direction":1,"lifetime":0})
                 }
             };
             let answered = rig.request(request).await;
@@ -900,6 +900,10 @@ mod triggers {
     /// activation of that user, as `Runtime::native` composes it.
     async fn activate(rig: &Rig) {
         wired(rig);
+        activate_wired(rig).await;
+    }
+
+    async fn activate_wired(rig: &Rig) {
         let epoch = rig.custody.clone();
         rig.runtime
             .read_admission_epoch(move || epoch.lifecycle.active());
@@ -1128,6 +1132,341 @@ mod triggers {
         assert!(!table.write_pending() && table.any());
         assert_eq!(rig.port.state.lock().unwrap().lighting[0], 0);
         rig.stop().await;
+    }
+
+    /// A refusal's name, and the switch that starts and ends it.
+    type Loss = (&'static str, fn(&Rig, bool));
+
+    /// The adapter cannot be classified, or the write capture is refused:
+    /// the two refusals that end a display report before anything was sent.
+    const LOSSES: [Loss; 2] = [
+        ("unclassified", |rig, lost| {
+            rig.port.state.lock().unwrap().windows_on_battery = lost.then_some(None);
+        }),
+        ("capture", |rig, lost| {
+            rig.custody.write_denied.store(lost, Ordering::Release);
+        }),
+    ];
+
+    /// The keyboard Off at a display-off, with the baseline read before it.
+    async fn dark() -> Rig {
+        let rig = Rig::new(files(true, false, false));
+        wired(&rig);
+        rig.get().await;
+        rig.start_static_renderer().await;
+        display(&rig, 1);
+        tick(&rig).await;
+        display(&rig, 0);
+        tick(&rig).await;
+        assert!(rig.runtime.suppressions_for_tests().any());
+        assert!(is_dark(&rig));
+        rig
+    }
+
+    fn is_dark(rig: &Rig) -> bool {
+        rig.port.state.lock().unwrap().lighting[0] == 0
+    }
+
+    /// `dark`, then a display-on that `lose` refused: the change is recorded,
+    /// its write is owed and nothing was written.
+    async fn refused_on(name: &str, lose: fn(&Rig, bool)) -> Rig {
+        let rig = dark().await;
+        lose(&rig, true);
+        let before = written(&rig);
+        display(&rig, 1);
+        tick(&rig).await;
+        let table = rig.runtime.suppressions_for_tests();
+        assert!(!table.any() && table.write_pending(), "{name}: {table:?}");
+        assert_eq!(written(&rig), before, "{name}");
+        assert!(is_dark(&rig), "{name}");
+        rig
+    }
+
+    /// Without the restore slice nothing repeats a refused display report:
+    /// the change is recorded, and the next request writes it.
+    #[cfg(not(feature = "service-lighting-restore-v1"))]
+    #[tokio::test]
+    async fn a_refused_display_on_is_recorded_for_the_next_request() {
+        for (name, lose) in LOSSES {
+            let rig = refused_on(name, lose).await;
+            lose(&rig, false);
+            assert_eq!(
+                reply(&rig.request(suppression(2, DISPLAY, false)).await).0,
+                1,
+                "{name}"
+            );
+            assert!(!rig.runtime.suppressions_for_tests().write_pending());
+            assert!(!is_dark(&rig), "{name}");
+            rig.stop().await;
+        }
+    }
+
+    /// An Agent request in the same state keeps its reply and records
+    /// nothing: the Agent asks again, and the Service owes nothing for it.
+    #[tokio::test]
+    async fn an_agent_release_on_an_unclassified_adapter_is_only_refused() {
+        let rig = dark().await;
+        LOSSES[0].1(&rig, true);
+        let (before, table) = (setters(&rig), rig.runtime.suppressions_for_tests());
+        assert_eq!(
+            reply(&rig.request(suppression(2, DISPLAY, false)).await),
+            (2, UNCLASSIFIED)
+        );
+        assert_eq!(rig.runtime.suppressions_for_tests(), table);
+        LOSSES[0].1(&rig, false);
+        #[cfg(feature = "service-lighting-restore-v1")]
+        {
+            assert!(!rig.runtime.display_owed_for_tests());
+            owed::pass(&rig).await;
+        }
+        assert_eq!(setters(&rig), before);
+        assert!(is_dark(&rig));
+        // The Agent's own retry writes it.
+        assert_eq!(
+            reply(&rig.request(suppression(3, DISPLAY, false)).await).0,
+            1
+        );
+        assert!(!is_dark(&rig));
+        rig.stop().await;
+    }
+
+    /// The one attempt a refused display report owes, on the restore pass
+    /// (managed `ApplyLightingSuppressionDeferredByPowerClassificationAsync`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    mod owed {
+        use super::*;
+
+        /// One restore cadence of origin ticks.
+        pub(super) async fn pass(rig: &Rig) {
+            for _ in 0..30 {
+                tick(rig).await;
+            }
+        }
+
+        /// The display comes on while the adapter is unclassified, or the
+        /// capture refused. The next pass after that ends lights the keyboard,
+        /// once.
+        #[tokio::test]
+        async fn a_refused_display_on_is_written_by_the_next_pass() {
+            for (name, lose) in LOSSES {
+                let rig = refused_on(name, lose).await;
+                assert!(rig.runtime.display_owed_for_tests(), "{name}");
+                lose(&rig, false);
+                pass(&rig).await;
+                let table = rig.runtime.suppressions_for_tests();
+                assert!(!table.any() && !table.write_pending(), "{name}: {table:?}");
+                assert!(!rig.runtime.display_owed_for_tests(), "{name}");
+                assert!(!is_dark(&rig), "{name}");
+                let once = setters(&rig);
+                pass(&rig).await;
+                assert_eq!(setters(&rig), once, "{name}: written again");
+                rig.stop().await;
+            }
+        }
+
+        /// Still refused at the pass: nothing is written and it stays owed,
+        /// for the pass after the refusal ends.
+        #[tokio::test]
+        async fn a_display_on_still_refused_stays_owed() {
+            for (name, lose) in LOSSES {
+                let rig = refused_on(name, lose).await;
+                let before = written(&rig);
+                for _ in 0..3 {
+                    pass(&rig).await;
+                    assert!(rig.runtime.display_owed_for_tests(), "{name}");
+                    assert!(rig.runtime.suppressions_for_tests().write_pending());
+                }
+                assert_eq!(written(&rig), before, "{name}");
+                lose(&rig, false);
+                pass(&rig).await;
+                assert!(!is_dark(&rig), "{name}");
+                assert!(!rig.runtime.display_owed_for_tests(), "{name}");
+                rig.stop().await;
+            }
+        }
+
+        /// The display goes off again before the retry: the attempt follows
+        /// the state the table holds then, and the keyboard stays Off.
+        #[tokio::test]
+        async fn a_display_off_before_the_retry_keeps_the_keyboard_off() {
+            for (name, lose) in LOSSES {
+                for lost in [true, false] {
+                    let rig = refused_on(name, lose).await;
+                    lose(&rig, lost);
+                    display(&rig, 0);
+                    tick(&rig).await;
+                    assert!(rig.runtime.suppressions_for_tests().any(), "{name}");
+                    assert_eq!(rig.runtime.display_owed_for_tests(), lost, "{name}");
+                    lose(&rig, false);
+                    pass(&rig).await;
+                    let table = rig.runtime.suppressions_for_tests();
+                    assert!(table.any() && !table.write_pending(), "{name}: {table:?}");
+                    assert!(!rig.runtime.display_owed_for_tests(), "{name}");
+                    assert!(is_dark(&rig), "{name}");
+                    display(&rig, 1);
+                    tick(&rig).await;
+                    assert!(!is_dark(&rig), "{name}");
+                    rig.stop().await;
+                }
+            }
+        }
+
+        /// The low-power gate raised in between: the attempt stays owed and
+        /// sends no lighting report until the gate clears.
+        #[tokio::test]
+        async fn a_low_power_gate_holds_the_owed_attempt() {
+            for (name, lose) in LOSSES {
+                let rig = refused_on(name, lose).await;
+                lose(&rig, false);
+                rig.custody.lifecycle.ingress(POWER, 4);
+                let before = sent(&rig).len();
+                pass(&rig).await;
+                assert_eq!(sent(&rig).len(), before, "{name}");
+                assert!(rig.runtime.display_owed_for_tests(), "{name}");
+                assert!(is_dark(&rig), "{name}");
+                rig.custody.lifecycle.ingress(POWER, 18);
+                pass(&rig).await;
+                assert!(!is_dark(&rig), "{name}");
+                assert!(!rig.runtime.display_owed_for_tests(), "{name}");
+                rig.stop().await;
+            }
+        }
+
+        /// The pass before and after a hold: the attempt stays owed and
+        /// nothing is written for it.
+        async fn held(hold: fn(&Rig)) {
+            let (name, lose) = LOSSES[0];
+            let rig = refused_on(name, lose).await;
+            lose(&rig, false);
+            hold(&rig);
+            let before = written(&rig);
+            pass(&rig).await;
+            assert_eq!(written(&rig), before);
+            assert!(
+                rig.runtime.display_owed_for_tests(),
+                "the attempt was spent"
+            );
+            rig.stop().await;
+        }
+
+        /// A doubt another write latched holds the attempt.
+        #[tokio::test]
+        async fn a_latched_doubt_holds_the_owed_attempt() {
+            held(|rig| rig.runtime.latch_lighting_for_tests()).await;
+        }
+
+        /// The writers' pause holds it too.
+        #[cfg(feature = "service-fan-stop-v1")]
+        #[tokio::test]
+        async fn a_writers_pause_holds_the_owed_attempt() {
+            use openblade_domain::fan_stop::reservation::StartupDisposition;
+            held(|rig| {
+                super::super::super::fan_stop::fence(rig, StartupDisposition::Unresolved);
+            })
+            .await;
+        }
+
+        /// The attempt is spent when it is made: a setter that may have been
+        /// submitted is not sent again, whatever the passes after it.
+        #[tokio::test]
+        async fn an_uncertain_owed_attempt_is_not_repeated() {
+            let (name, lose) = LOSSES[0];
+            let rig = refused_on(name, lose).await;
+            lose(&rig, false);
+            let before = setters(&rig);
+            rig.port.state.lock().unwrap().lighting_timeout = Some(before + 1);
+            pass(&rig).await;
+            assert_eq!(setters(&rig), before + 1);
+            assert!(rig.runtime.lighting_latched_for_tests());
+            assert!(!rig.runtime.display_owed_for_tests());
+            rig.port.state.lock().unwrap().lighting_timeout = None;
+            for _ in 0..3 {
+                pass(&rig).await;
+            }
+            assert_eq!(setters(&rig), before + 1, "the setter was replayed");
+            rig.stop().await;
+        }
+
+        /// An Agent request that writes the table first makes the owed
+        /// attempt, whatever came of it.
+        #[tokio::test]
+        async fn an_agent_write_spends_the_owed_attempt() {
+            for uncertain in [false, true] {
+                let (name, lose) = LOSSES[0];
+                let rig = refused_on(name, lose).await;
+                lose(&rig, false);
+                if uncertain {
+                    let next = setters(&rig) + 1;
+                    rig.port.state.lock().unwrap().lighting_timeout = Some(next);
+                }
+                let answered = rig.request(suppression(2, DISPLAY, false)).await;
+                assert_eq!(reply(&answered).0 == 1, !uncertain);
+                rig.port.state.lock().unwrap().lighting_timeout = None;
+                assert!(
+                    !rig.runtime.display_owed_for_tests(),
+                    "uncertain={uncertain}"
+                );
+                let before = setters(&rig);
+                pass(&rig).await;
+                pass(&rig).await;
+                assert_eq!(setters(&rig), before, "uncertain={uncertain}");
+                rig.stop().await;
+            }
+        }
+
+        /// Another controller makes the attempt yield, which spends it: the
+        /// write stays recorded for the next request, as after any yield, and
+        /// no pass tries again once the controller is gone.
+        #[tokio::test]
+        async fn an_owed_attempt_that_yields_is_spent() {
+            let (name, lose) = LOSSES[0];
+            let rig = refused_on(name, lose).await;
+            lose(&rig, false);
+            rig.custody.controller.store(true, Ordering::Release);
+            let before = setters(&rig);
+            pass(&rig).await;
+            assert!(!rig.runtime.display_owed_for_tests());
+            assert!(rig.runtime.suppressions_for_tests().write_pending());
+            rig.custody.controller.store(false, Ordering::Release);
+            pass(&rig).await;
+            assert_eq!(setters(&rig), before);
+            rig.stop().await;
+        }
+
+        /// A write an Agent request recorded in low power belongs to the
+        /// next request: the pass makes no attempt of its own for it.
+        #[tokio::test]
+        async fn a_write_an_agent_request_recorded_is_not_attempted() {
+            let rig = Rig::new(files(true, false, false));
+            wired(&rig);
+            rig.get().await;
+            rig.start_static_renderer().await;
+            rig.custody.lifecycle.ingress(POWER, 4);
+            assert_eq!(
+                reply(&rig.request(suppression(2, DISPLAY, true)).await),
+                (0, DEFERRED_LOW_POWER)
+            );
+            rig.custody.lifecycle.ingress(POWER, 18);
+            let before = setters(&rig);
+            pass(&rig).await;
+            assert_eq!(setters(&rig), before);
+            assert!(rig.runtime.suppressions_for_tests().write_pending());
+            assert!(!is_dark(&rig));
+            rig.stop().await;
+        }
+
+        /// A user activation clears the table, and with it the debt.
+        #[tokio::test]
+        async fn an_activation_drops_the_owed_attempt() {
+            let (name, lose) = LOSSES[0];
+            let rig = refused_on(name, lose).await;
+            lose(&rig, false);
+            activate_wired(&rig).await;
+            assert!(!rig.runtime.suppressions_for_tests().write_pending());
+            pass(&rig).await;
+            assert!(!rig.runtime.display_owed_for_tests());
+            rig.stop().await;
+        }
     }
 
     /// A save that changes the active application's thermal intent keeps the

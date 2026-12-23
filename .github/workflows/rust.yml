@@ -9,7 +9,7 @@ on:
       - 'tools/openblade-discovery/**'
       - 'tools/openblade-windows-host/**'
       - 'src/OpenBlade.NativeCustody/**'
-      - 'build/development-deployment/WindowsNative*.cs'
+      - 'build/development-deployment/*.cs'
       - 'src/OpenBlade.SessionAgent/ThxBaseAudioPackage.json'
       - 'evidence/legacy-captures/decoded/rz09-0581-pid-02e0-bios-3.01-*.json'
       - 'src/OpenBlade.Tray.Core/ServiceClient.cs'
@@ -71,7 +71,7 @@ on:
       - 'tools/openblade-discovery/**'
       - 'tools/openblade-windows-host/**'
       - 'src/OpenBlade.NativeCustody/**'
-      - 'build/development-deployment/WindowsNative*.cs'
+      - 'build/development-deployment/*.cs'
       - 'src/OpenBlade.SessionAgent/ThxBaseAudioPackage.json'
       - 'evidence/legacy-captures/decoded/rz09-0581-pid-02e0-bios-3.01-*.json'
       - 'src/OpenBlade.Tray.Core/ServiceClient.cs'
@@ -553,6 +553,8 @@ jobs:
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           cargo fmt --all --check --manifest-path $manifest
           cargo test --locked --manifest-path $manifest --target ${{ matrix.target }}
+          # Compiled only: the receipt test needs a standard user token, and the hosted runner is elevated.
+          cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --features scratch-candidate-receipt --test candidate_receipt_offline --no-run
           cargo clippy --locked --manifest-path $manifest --target ${{ matrix.target }} --all-targets -- -D warnings
           cargo build --locked --manifest-path $manifest --target ${{ matrix.target }}
           cargo build --locked --manifest-path $manifest --target ${{ matrix.target }} --bin openblade-rust-session-agent --features session-test-support
@@ -621,7 +623,8 @@ jobs:
       # create no pipe and touch no store; the pipe, the proxy launch and the
       # retained owner are left to attended validation. The lane also builds
       # what the client shares with the guardian: its command line, the store
-      # and the overlapped transfer.
+      # and the overlapped transfer. The package custody gives the client its
+      # guardian image in this build only.
       - name: Test and lint the Fan Stop guardian client
         if: runner.os == 'Windows' && !matrix.part
         run: |
@@ -629,7 +632,7 @@ jobs:
           $PSNativeCommandUseErrorActionPreference = $true
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
           # One run per filter, so a filter that matches no test fails the step.
-          foreach ($filter in @('fan_stop_client::windows', 'fan_stop_client::tests', 'fan_stop_store')) {
+          foreach ($filter in @('fan_stop_client::windows', 'fan_stop_client::tests', 'fan_stop_store', 'native_package::tests::guardian_role')) {
             # Capture the exit code instead of throwing, so the output is printed first.
             $PSNativeCommandUseErrorActionPreference = $false
             $output = cargo test --locked --manifest-path $manifest --target ${{ matrix.target }} --lib --features service-fan-stop-guardian-client-v1 -- $filter
@@ -1346,6 +1349,9 @@ jobs:
               ($specialKeysWide + 'diagnostic_export'),
               ($specialKeysWide + 'firmware_queries'),
               ($specialKeysWide + 'service_status::capability'),
+              # The display-off HyperBoost exit beside the Fan Stop fence that
+              # refuses it and every other writer.
+              ($specialKeysWide + 'display_off'),
               ($specialKeysWide + 'lighting_advisory'),
               ($oneShot + 'one_shot'),
               ($oneShot + 'laptop_pending'),

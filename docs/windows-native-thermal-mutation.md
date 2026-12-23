@@ -16,7 +16,7 @@ selection and Setup handoff consumers retain the same authenticated mailbox
 handoff requirement. A correctly authenticated role inventory can carry this
 composition. There is no new default native publishing or installation path.
 
-The installed v93 dispatcher accepts typed `setPerformanceOverride` and
+The installed v94 dispatcher accepts typed `setPerformanceOverride` and
 `reportApplicationContext` requests only in this composition. The SID comes
 from the actual named-pipe peer token, with active interactive session continuity
 checked before and after the operation. The real supplier independently matches
@@ -295,11 +295,12 @@ What the remaining lifecycle work needs from this supplier:
   the Windows power generation. The C1 port must keep that fence: native gets
   it from the `PBT_APMPOWERSTATUSCHANGE` epoch advance, and C1 must not drop
   it or move it onto the setting read.
-- C2 (display-off work) needs the off transition that
-  `openblade_domain::power_setting::power_event_signal` drops
-  (`power_setting.rs:130-132` maps only `DisplayTransition::On` to a signal).
-  Managed uses `DisplayOff` for lighting suppression and HyperBoost display-off
-  preparation; it must not become a gate signal.
+- C2 (display-off work) is the origin tick's: it compares the display state
+  itself (`observe_console_display`), since
+  `openblade_domain::power_setting::power_event_signal` maps only
+  `DisplayTransition::On` to a signal. Managed uses `DisplayOff` for lighting
+  suppression and HyperBoost display-off preparation, and so does native; it
+  never becomes a gate signal.
 - C3 (resume recovery) needs managed's resume dispatch on `DisplayOn`: when
   the gate was set, `Publish` queues the same deduplicated resume path as a
   missed `PBT_APMRESUMEAUTOMATIC` (`WindowsServiceLifecycleEventSource.cs:363-368`).
@@ -330,11 +331,11 @@ profile materialization occurs. The native writer retains its own exclusive
 configuration writer handle, protected relative paths, atomic replacement and
 independent byte readback.
 
-Manual overrides at schemas 8, 9 and the current 10 support Silent, Balanced,
+Manual overrides at schemas 8 to 10 and the current 11 support Silent, Balanced,
 Performance, Battery Saver, Battery Balanced and Custom (see
 [preset recipes](#preset-recipes)),
 Persistent and UntilPowerSourceChange lifetimes, and explicit nullable clear.
-Every save writes schema 10, as managed does. Each setter clears
+Every save writes schema 11, as managed does. Each setter clears
 the other performance slot as managed setters do. Temporary state saved on
 a classified source expires when a fresh classified power source differs.
 Unclassified external power expires only battery intent and never establishes
@@ -344,7 +345,7 @@ A status read expires nothing unless fresh Windows power agrees with its base.
 Existing manual fan detail/custom/GPU fields
 are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
-control below schema 10 makes the document invalid. Stored fan speeds admit
+control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
 so a larger saved target is refused when selected. A fan request above 5400
 RPM fails closed at decode: the native Service closes the connection without a
@@ -785,12 +786,13 @@ Native differs from managed here in these ways:
   explicit disable that finds HyperBoost already off clears it and retires
   the journal (6965-6994). Natively, every reading the drift tracker observes
   and an explicit exit that replies `HyperBoost is already off.` end the
-  ownership for every lifecycle exit: the battery boundary, Stop and suspend.
+  ownership for every lifecycle exit: the battery boundary, Stop, suspend and
+  display-off.
   A HyperBoost that appears afterwards was entered outside OpenBlade and is
   neither exited nor adopted. The journal is settled with the HyperBoost row
   Prepared and KnownNotSubmitted at the next admitted write: the explicit
-  exit's own capture, the next battery boundary, or the Stop or suspend
-  cleanup. A read holds no write admission, so until then only the process
+  exit's own capture, the next battery boundary, or the Stop, suspend or
+  display-off cleanup. A read holds no write admission, so until then only the process
   knows. The boundary's read-only adoption below stays for an entry no
   earlier reading contradicted.
 - A restarted Service starts with nothing observed, so its first reading
@@ -799,7 +801,8 @@ Native differs from managed here in these ways:
   Service was down from the one it entered. Where the earlier process had
   seen HyperBoost off and could not settle the journal before it stopped, a
   HyperBoost active at the restart's first reading reads as owned and is
-  exited at the next boundary. The journal stays unsettled only where no
+  exited at a later boundary, by a Service that may write: one that follows a
+  clean end (below). The journal stays unsettled only where no
   write was admitted: an unsettled row, an owned fan change the Stop's
   handback could not close, no cleanup admission (a competing controller,
   unknown Windows power, a lease that never activated), a journal segment
@@ -868,11 +871,17 @@ Native differs from managed here in these ways:
     Windows power kind, competing-controller absence and the exact original
     custody. Managed's ownership journal is read before the request and
     before each setter. An outstanding owned fan change, an unsettled journal
-    row and the GPU fence refuse it. Each setter is admitted on a classified
-    class that agrees with Windows (`admits_restore_class`), behind its own
-    durable row, and settles on its exact acknowledgement and the
-    independent readback. The admission names no console user, as the other
-    cleanups do not.
+    row and the GPU fence refuse it. So does an unconfirmed one-shot
+    laptop-control write, before any read, as managed's is Blocked
+    (ServiceControlRuntime.cs 6932): Stop then reports the exit as not made,
+    and the next boundary after the record is read back exits. An ownership
+    a reading already ended is decided before that record and the guardian's
+    recovery, as managed's is (13257-13290): the Stop succeeds, and the
+    journal is settled where the cleanup admission allows its rows. Each setter is
+    admitted on a classified class that agrees with Windows
+    (`admits_restore_class`), behind its own durable row, and settles on its
+    exact acknowledgement and the independent readback. The admission names no
+    console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
     (`Pace::covers_before_rows`): one that cannot fit writes nothing. Its
     rows must fit the active journal segment as it is. A cleanup never rolls
@@ -894,6 +903,45 @@ Native differs from managed here in these ways:
   - A setter that may have been submitted leaves its row unsettled, which
     fences every write. Nothing is replayed, by this exit, a later suspend or
     the next process.
+  - A suspend or Stop that reaches a suspend or display-off exit once its
+    first setter's intent is being written waits for it, as managed's running
+    exit keeps its admission across the low-power gate
+    (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
+    One that arrives earlier ends the exit with nothing submitted, and the
+    boundary makes its own. The exception is a Stop while the low-power gate
+    is set, such as one inside a suspend's own exit. The Stop's cleanup scope
+    is not admitted then, so HyperBoost stays on, the ownership stays in the
+    journal and the Stop reports it.
+    - The same job goes on (`CleanupScope::InFlight`), because only it knows
+      which setters it has not sent. It sends each setter once, right after
+      that setter's own intent row, and then reads back. A second job would
+      have to adopt an unsettled row. No job can start under this scope.
+    - Every step still needs the rest of the admission: package, process and
+      SCM trust, competing-controller absence, a known Windows power kind and
+      the original custody. After Stop revokes the origin, the owned-Stop form
+      of the same trust answers (`through_stop`). Lost trust answers neither.
+    - It ends by the first of three bounds: its own deadline, the 1.5 s suspend
+      window from the notice (`Lifecycle::in_flight_fence`), and at Stop its
+      share of the drain (`drain_plan::EXIT_IN_FLIGHT`, 1.4 s). Stop waits
+      before the keyboard's release, in the fans' share: an exit runs only
+      with no owned fan change, so that Stop has no handback to make.
+    - A suspend preparation that waited has what is left of its window for the
+      keyboard.
+  - An exit that something else ends after its first setter leaves its row
+    unsettled: a competing controller, an unclassified or unknown power
+    source, lost origin trust or custody, a resume or second suspend, or a
+    bound above. One setter leaves the zones apart, one in Balanced and one in
+    HyperBoost; two leave both in Balanced, unconfirmed. Until the handback,
+    in this process and after a restart, every thermal write is refused, an
+    explicit HyperBoost off included, and the keyboard's Driver mode is not
+    released at a suspend or Stop. The Stop fails with "Fan submission remains
+    unresolved at Stop.", or after lost origin trust with "Unexpected origin
+    loss cannot authorize owned fan cleanup."
+  - An explicit exit and the battery boundary's exit run under the console
+    user's ordinary admission, on another path, which pins the lifecycle
+    epoch. A suspend, a Stop, a lock or any other session change, or a
+    power-status notice between their setters still ends them, with the same
+    consequences.
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an
@@ -903,21 +951,94 @@ Native differs from managed here in these ways:
   - The suspend exit is composed with the keyboard owner
     (`service-keyboard-driver-mode-v1`), which carries the suspend
     preparation. Without it only Stop and the battery boundary exit.
-- Native has no display-off exit. Managed exits owned HyperBoost at a
-  display-off (`PrepareOwnedHyperBoostForDisplayOffAsync`,
-  `ServiceLifecycleRefreshLoop.cs` 139). Native's power-setting reader reports
-  only DisplayOn; the off transition is C2 of the lifecycle port, and it must
-  not become a gate signal. A Modern Standby display-off sends no
-  `PBT_APMSUSPEND`, so owned HyperBoost stays active through it until the
-  battery boundary, a suspend, a Stop or an explicit exit.
+- At a console display-off native ends owned HyperBoost too
+  (`hyperboost_display_off.rs`), as managed's
+  `PrepareOwnedHyperBoostForDisplayOffAsync` does
+  (`ServiceLifecycleRefreshLoop.cs` 139). A Modern Standby display-off sends
+  no `PBT_APMSUSPEND`, so without it HyperBoost would run on through one. The
+  origin tick reads the display (`observe_console_display`): the reading is
+  level state the SCM callback keeps, it signals no gate, and only its change
+  to off exits. The exit is the cleanup exit above, with its rows,
+  acknowledgements, readback, pacing and refusals, and these rules of its
+  own:
+  - Its scope is `CleanupScope::DisplayOff`. A display-off often finds the
+    session locked, and managed's exit reads no console session, so the
+    ordinary capture would refuse where managed exits. The scope keeps every
+    check of the cleanup admission (live origin and package trust, a known
+    Windows power kind, competing-controller absence, the original custody).
+    It is admitted only while the low-power gate stays clear at the generation
+    the exit was captured at (`Lifecycle::display_off_fence`), up to its first
+    setter (`CleanupScope::InFlight` above). It is not a gate
+    signal and not a `WriteScope`, and the cleanup lane refuses every permit
+    under it but this exit's fixed restore, so no keyboard, fan or lighting
+    write can take it.
+  - A lock or unlock notice that lands inside the exit moves the lifecycle
+    epoch and leaves the exit admitted; an idle display-off and its lock
+    arrive together, and fencing on the epoch would stop a recipe between its
+    two setters. A suspend or Stop inside it is handled as described above.
+  - The exit runs before the display-off lighting suppression, which has a
+    deadline of its own and follows whatever the exit returned. While the gate
+    is set neither runs; the suspend's own preparation exits then.
+  - The tick consumes the display change as it reads it, so a refused or
+    uncertain exit is not retried, as managed's is not ("will not retry it
+    during this lifecycle boundary"). A refused one leaves HyperBoost on and
+    owned for the next display-off, battery boundary, suspend or Stop. A
+    possible submission fences the store without replay.
+  - Only HyperBoost this process entered is exited: the entry row's `owner`
+    must be this process's own run. An earlier process that could hand its
+    ownership on had retired its run, so HyperBoost still on under its
+    entry was left by a refused Stop exit or entered outside OpenBlade while
+    the Service was down, and nothing durable tells those apart. Managed's
+    `ownsHyperBoost` is false after an ordinary start too. The battery, suspend
+    and Stop exits keep the journal's ownership, as before.
+  - The destination is always Balanced, and one owed reconciliation then
+    applies the saved intent (`Runtime::lifecycle_owes`). Managed first writes
+    the mode HyperBoost was entered from (`ownedHyperBoostBaseMode ??
+    Balanced`, ServiceControlRuntime.cs 7101), so the two agree only for a
+    session entered from Balanced. Native also enters from Silent, Performance
+    and Custom. The Balanced step is needed: applying saved intent
+    takes the unlocked console user's own admission, which a cleanup
+    admission does not prove. With the session unlocked the reconciliation
+    runs in the same origin tick. With it locked it runs once, at the first
+    tick after the unlock, where managed applies the saved settings at once;
+    until then the laptop stays in Balanced with Automatic fans.
+  - It is composed where the display is read, `service-lighting-policy-v1`
+    beside the lifecycle triggers. A composition without the lighting policy
+    has no display-off exit.
 - After a native Stop, managed adopts no native ownership, and the handback
   record carries no ownership item (option b). Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next
   start rather than adopting a session, and the handback already declines
   inherited fan ownership. A native session left active, by a refused Stop
   exit or a crash, is HyperBoost active without a managed ownership journal, which
-  managed treats as an external change; a native restart reads its ownership
-  again from the journal.
+  managed treats as an external change; a native restart after a refused Stop
+  reads its ownership again from the journal and may end it later (below).
+- Native has no unexpected-exit recovery for HyperBoost. Managed's next start
+  exits a session it still owns (`ReconcileUnexpectedExitAsync`), after a
+  crash and also after a Stop whose cleanup was refused, since both keep its
+  run marker. A native start exits nothing after either:
+  - After a crash the owner chain's last record is not Retired
+    (`native_owner_record`), so no later native generation may activate its
+    mutation lane (`durable_owner::activate_bound`), and any later process of
+    the same generation reads through a recovery-only lease, which writes no
+    journal row and no setter at any boundary. Exiting there would mean
+    adopting an unretired chain or letting a recovery-only lease write, which
+    is a wider change of custody than this exit. HyperBoost therefore stays on
+    after a crash, an unplug included, until Setup hands the generation back to
+    managed or the user turns it off elsewhere.
+  - A Stop that refused the exit still retires its owner run. Over a settled
+    journal that is a clean end, so the next process, of the same generation
+    or a later one, may write
+    ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+    Its journal reads the same as when HyperBoost was turned off and entered
+    outside OpenBlade while the Service was down. Ending it at the first
+    reading could end that one, so the start exits nothing. The next battery
+    boundary or explicit exit does, and so does a suspend or Stop once this
+    process has activated its write lease. A display-off does not.
+  - A Stop whose exit left an unsettled row is not a clean end. The next
+    process reads through a recovery-only lease, as after a crash: it writes
+    nothing at any boundary and refuses an explicit exit, and HyperBoost
+    stays on.
 - Without the lifecycle triggers, the native composition has no HyperBoost
   probes, so every request replies `HyperBoost control is unavailable right
   now.` before any read or write, and nothing natively enters HyperBoost
@@ -926,7 +1047,7 @@ Native differs from managed here in these ways:
 ##### Status members and the recovery request
 
 The managed contract carries the three HyperBoost status members and
-`recoverHyperBoostRestore` at protocol 93, so native fills and serves them
+`recoverHyperBoostRestore` at protocol 94, so native fills and serves them
 with no protocol change. The metadata observer reads the members with each
 status, on its own thread and for every caller
 (`status_source::observe_hyperboost`):
@@ -1043,7 +1164,8 @@ A package is still blocked by the following:
 - `validatePadlessHyperBoostLifecycle`, managed's developer validation
   request, is not served.
 - A result carries no `HyperBoostRestoredPerformance`.
-- There is no display-off exit.
+- A display-off exit needs the lighting policy beside the probes, and there is
+  no exit at a start after a crash (above).
 
 `ServiceControlRuntimeTests.NativeHyperBoostOwnedVectors` records managed's
 reply and writes for entry and exit from each confirmed state the getter
@@ -1080,7 +1202,7 @@ The admitted range is the RZ09-0581 capability
 (`tests/data/profile-capabilities-rz09-0581.json`): CPU and GPU Low, Medium or
 High except High/High, and no maximum fans
 (`thermal_mutation::Destination::custom`). Request validation follows managed
-`CustomPerformanceSettings.IsWellFormed`: CPU 0 to 3 and GPU 0 to 2 as canonical
+`CustomPerformanceSettings.IsWellFormed`: CPU and GPU 0 to 3 as canonical
 integers, an optional `maximumFans` flag, and optional legacy
 `gpuClockOffsets`, which exclude `gpuClockTuning`. A well-formed request
 outside the range is stored and replies Blocked with the no-eligible-destination
@@ -1329,8 +1451,11 @@ once at composition beside the transaction seed and kept, since nothing in the
 process writes the journal before a capture. A last row that is unsettled, an
 owned HyperBoost entry, an unreadable journal, or a replace stage left behind
 (`thermal-mutation.journal.pending`, which makes every store open refuse)
-blocks. A failed read is not kept and is read again at the next status. An
-interrupted rollover therefore over-blocks until the first capture recovers it.
+blocks. A failed read is not kept and is read again at the next status. All of
+these but the owned HyperBoost entry are also unclean ends, which block for
+the life of the process
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+An interrupted rollover is one too, so no capture recovers it.
 The per-user markers (`manual-overrides.json.pending`,
 `battery-configuration.commit.json.recovery-required`) cannot be read before a
 user is known, so they are not part of the pre-capture answer.
@@ -1438,7 +1563,7 @@ ineligible saved request also replies Blocked with that prefix, even when the
 policy-selected preset is confirmed; the hardware result then says that the
 policy selects another destination. Requested override, effective
 selected value/provenance, and observed state remain distinct. Mutation success
-frames contain only the operation result, as required by the unchanged v93
+frames contain only the operation result, as required by the unchanged v94
 single-body response contract. Status travels separately through GetStatus,
 ObserveState and subscriptions.
 
@@ -1587,8 +1712,7 @@ performance request to apply it.` Owned Stop cleanup writes, when it must,
 only through the owner's selector: shutdown reaches the firmware handoff
 without applying saved settings. When fans already read Automatic, under any
 selector, Custom or HyperBoost, Stop writes nothing and closes the owner with
-51 (see [native fans](windows-rust-native-fans.md); managed instead rejects a
-Custom High/High read and keeps ownership). Native has no automatic
+51 (see [native fans](windows-rust-native-fans.md)). Native has no automatic
 reconciliation, so fans returned to Automatic by firmware or another
 controller do not apply it.
 
@@ -2098,7 +2222,7 @@ The typed model, codec and validator are in
   `Capabilities::rz09_0581()`, the capabilities the managed battery and
   lighting factories admit for that model.
 - `document`, `preferences`: `ProfileStore.ReadDocument` and
-  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 28, and the
+  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 29, and the
   documents managed writes back.
 - `migrate`: the rewrite `BatteryConfigurationStore.LoadCoreAsync` makes when
   the store opens, for a committed aggregate and for the schema-less legacy
@@ -2114,6 +2238,11 @@ reads, keeps, publishes and writes back these settings, and nothing applies
 them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
 without checking its values, as they do for `thxAudio`.
 
+Profile schema 29 and override schema 11 add Custom GPU Boost. A document of an
+older schema that holds it is refused as invalid, by level or by name and in
+any letter case, as managed `CustomPerformanceSettings.ContainsGpuBoost` finds
+it. RZ09-0581 does not offer GPU Boost, so validation refuses to save it there.
+
 A request is handled in managed's order:
 
 1. The frame is decoded and admitted as `IpcMessageCodec` does. A frame it
@@ -2122,17 +2251,19 @@ A request is handled in managed's order:
    intent is validated against the device. A refusal is managed's `Failed`
    reply, `The requested intent was rejected: <message>`, and nothing is
    written.
-3. The intended documents are read with the reader this service uses on
+3. A set whose status would no longer fit one frame is refused the same way.
+   See [Status frame limit](#status-frame-limit).
+4. The intended documents are read with the reader this service uses on
    every later request and when it starts. A set that reader would refuse is
    answered `Failed` and nothing is written, so the service never stores what
    it cannot read back.
-4. The aggregate is replaced in one recorded transaction: an exact backup of
+5. The aggregate is replaced in one recorded transaction: an exact backup of
    each document, then `battery-configuration.commit.json.recovery-required`,
    then profile, preferences and marker, then managed's verification: the
    store holds exactly the intended bytes and they read back as the admitted
    set. The preferences bytes are carried over unless reading them migrated
    something. The record and backups are removed only after the verification.
-5. The reply is `Stored` with
+6. The reply is `Stored` with
    `Profiles stored without automatic hardware application.`, and the saved
    set is published to the owner at the next status revision. A save that
    finished after the frame deadline is answered all the same.
@@ -2158,9 +2289,68 @@ unchanged: a failed `manual-overrides.json.pending` and a pending journal stay
 on disk as the evidence the handback to managed preserves, and the installed
 store refuses to discard either.
 
+### Status frame limit
+
+Every status carries every saved profile, and a status over 64 KiB reaches no
+client. Managed `EnsureProfilesFitStatusFrameAsync` therefore refuses a save
+before anything is written, and so does native
+(`service_status/profile_frame.rs`), with managed's message and `Failed`
+status. The check only refuses, so it has no feature of its own.
+
+A reply or event that does not fit a frame ends only its own connection, as
+managed `WriteServerFrameAsync` does: the Service stays up, a subscriber whose
+event does not fit is dropped, and later requests are served, so a smaller
+`updateProfiles` repairs the state. Only a value that cannot be serialized ends
+the Service. Saved profiles and lighting are published to their owner alone, so
+the start's self-probe and every other reader still get a status.
+
+The frame is the status event this service would write, length prefix
+included, at most 65,536 bytes less managed's 2,560 byte reserve. It is this
+user's current status with the requested profiles, and with what can take more
+room later:
+
+- the largest lighting among the saved profiles, application overrides, and
+  the current confirmed, desired and overridden lighting, carried as all three
+  current ones;
+- the largest fan control among the same places, carried as the desired one
+  and the temporary override;
+- an identified laptop's capability record, where the laptop is not verified.
+
+A set that does not fit is still stored when its frame is no larger than the
+saved set's, so a set already over the limit can be edited or made smaller. A
+save measures at most twice.
+
+The reserve covers the rest a later status adds: confirmed values, firmware,
+battery health, live readings, temporary overrides, the message and the
+observation members. Native publishes no `coolingPad` or `cpuTuning` status.
+A change that publishes either, or another large member, must add its largest
+form to the measurement.
+
+Deviations from managed:
+
+- The sizes differ, so the two Services do not switch at the same byte. Native
+  measures its own status, which holds raw UTF-8 where managed's
+  `System.Text.Json` escapes a non-ASCII UTF-16 unit to six bytes, and it has a
+  different member set. Over ASCII application profiles the two limits are
+  within six profiles of each other: a native status with little in it, without
+  a cooling pad, admits four more than managed's.
+- Native compares whole frames where managed compares the profiles' JSON plus
+  three times the largest lighting.
+- Managed's measurement holds no fan control or capability record beyond the
+  current status's.
+- Saving lighting by hand is not measured, as in managed: an override larger
+  than every saved lighting is counted only from the next save. If it no longer
+  fits, status reads and subscriptions get a closed connection until the
+  override is cleared or the profiles are made smaller, and the Service stays up
+  to take either request.
+
+`profile-frame-limit-vectors.json` records managed's answers around its limit
+(`ServiceControlRuntimeTests.NativeProfileFrameVectors`), and the native test
+replays them.
+
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:
-`profile-set-vectors-v28.json` (decode, validation, reply and stored bytes),
+`profile-set-vectors-v29.json` (decode, validation, reply and stored bytes),
 `profile-aggregate-vectors.json` (loading and migrating schemas 1 to 28),
 `profile-migration-vectors.json` (what opening the store leaves on disk),
 `profile-ordinal-ignore-case.json` (the comparison that finds duplicates) and
@@ -2290,8 +2480,8 @@ pin the placement.
 
 Two sources migrate, through `profile_set::migrate`:
 
-- A committed aggregate at schemas 1 to 28 that `read_aggregate` reports as
-  migrated: every schema below 28, and a schema 28 aggregate that
+- A committed aggregate at schemas 1 to 29 that `read_aggregate` reports as
+  migrated: every schema below 29, and a schema 29 aggregate that
   normalisation changes. This is managed's chain. `ProfileStore.ReadDocument`
   (`ProfileStore.cs:182-310`) rejects lighting and cooling pad members newer than the document
   (`:205-216`) and normalises the battery profile
@@ -2395,10 +2585,10 @@ another file under one of the change's backup names, fails every attempt the
 same way until it is removed. The only failure managed holds, the
 verification failure, is held as described above.
 
-`profile-migration-vectors.json` holds 125 cases recorded from
+`profile-migration-vectors.json` holds 128 cases recorded from
 `BatteryConfigurationStore.LoadAsync` by
 `ServiceControlRuntimeTests.NativeProfileMigrationVectors`: every schema from 1
-to 27, schema 28 left alone and schema 28 rewritten, boundary values, 54
+to 28, schema 29 left alone and schema 29 rewritten, boundary values, 54
 legacy profiles and the envelopes managed preserves, each with the files left
 on disk and their digests. Ten rows carry `nativeDifference`: managed's
 outcome is still their expectation, and the native readers pin their own
@@ -3272,10 +3462,11 @@ Remaining residuals:
 
 Not ported:
 
-- Managed's HyperBoost display-off preparation
-  (`PrepareOwnedHyperBoostForDisplayOffAsync`). The display state report and
-  its lighting suppression are ported (`observe_console_display`), and
-  display-off never sets the gate.
+- Managed's display-off work is not part of this slice. The display report,
+  its lighting suppression and the HyperBoost exit come with the lighting
+  policy (`observe_console_display`, [Owned
+  HyperBoost](#owned-hyperboost-service-hyperboost-v1)). Display-off never
+  sets the gate in either.
 - A swap between the classified external classes, full and limited adapter,
   under an unchanged Windows AC line status. Detecting it needs a firmware
   adapter read on a notice and a record of the last applied class; the next
@@ -3585,7 +3776,7 @@ A tombstone or a spent budget suppresses its contradiction, and the status
 publishes Suppressed with its components, `Tombstoned` or `BudgetExhausted`
 and `explicitReapplyRequired`, as managed does. With
 `service-thermal-convergence-v1`, native serves managed's
-`reapplyChangedSettings` at protocol 93 (`thermal_reapply.rs`), its only
+`reapplyChangedSettings` at protocol 94 (`thermal_reapply.rs`), its only
 exit. It needs no wire change: the request carries only its version and
 request ID, and the reply is an ordinary operation result with the status
 the request published.
@@ -3707,7 +3898,7 @@ message, and the capability record of an identified status carries
 without the feature keeps the no-evidence status and both flags false.
 
 `ServiceControlRuntimeTests.NativeFanStopVectors` records managed's replies
-and statuses for each case through the real runtime and the v93 codec into
+and statuses for each case through the real runtime and the v94 codec into
 `tests/data/fan-stop-vectors.json`, and the evidence flags from the
 production factory's own predicates. The native readiness tests replay every
 row through the framed dispatcher (`readiness_tests/fan_stop.rs`) and the
@@ -4353,8 +4544,9 @@ owner's feature with the Windows host below), is managed
 `OpenBlade.FanStop.Guardian`'s `Program` around the owner engine, built as
 the `openblade-fan-stop-guardian` binary and installed, like managed's, as
 `OpenBlade.FanStop.Guardian.exe`. Both package readers refuse the feature
-and its marker by name, and the library refuses to build it beside either
-entry.
+and its marker by name in a Service or Agent image, and the library refuses
+to build it beside either entry. The guardian has a package role of its own;
+see [three-role packages](windows-native-package-epochs.md#three-role-packages).
 
 - Roles: the **proxy** (`--proxy <pipe> <operation> <store>`) is the
   Service's direct child. It joins a private job that kills its members
@@ -4709,9 +4901,12 @@ terminal rule are the engine's.
   a Service or Agent feature. The image carries the
   same `.obid` build identity section as those two, with role `guardian`
   and the capability `service-fan-stop-guardian-host-v1`. Both package
-  readers read the format and refuse the image: they know no guardian role,
-  and they refuse the guardian features by name. A packaging stage has to
-  admit both before a package can carry it.
+  readers know the guardian role and take no other features or capability
+  for it. The Service and Agent roles refuse the guardian features by name.
+  Production still refuses a package with a guardian. It also refuses this
+  image for its imports: the GPU sampler uses `pdh.dll` and `dxgi.dll`,
+  which neither reader's list of reviewed system DLLs has. See
+  [three-role packages](windows-native-package-epochs.md#three-role-packages).
 
 The composition tests run the owner role over the host's own constructor
 with fakes below its seams: a channel and a temperature source that touch
@@ -4748,8 +4943,9 @@ guardian's admission readers (`WindowsAdmissionReaders`), opening no device.
 The Service inspects the guardian store once at start
 (`fan_stop_startup::load_windows` over the shared `ReservationStore`); the
 status, every writer and the client share that disposition, as managed's
-client reads it once at construction. When the client's installation
-checks fail it reports the guardian unavailable and starts nothing.
+client reads it once at construction. When the epoch has no guardian, or the
+client's installation checks fail, it reports the guardian unavailable and
+starts nothing ([The guardian image](#the-guardian-image)).
 
 Entry reading. A Stop request reads the device afresh under the operation
 gate, as managed's `ReadFanStopServiceAdmissionAsync` does before
@@ -5126,10 +5322,60 @@ owner, and it never retries a launch.
   `guardian_installation`, which the guardian also uses. The client keeps
   its exception names in its own `failure` module.
 
+#### The guardian image
+
+The client starts only the guardian that the Service's own package epoch
+holds. `Origin::guardian_image` gives it that image as one value,
+`GuardianImage`: the path in the epoch's app folder, the SHA-256 the package
+records, and the custody's open handle. Managed instead names
+`OpenBlade.FanStop.Guardian.exe` beside the Service.
+
+- An epoch whose package has no guardian gives none. Fan Stop then reports
+  `GuardianUnavailable` with the message "Fan Stop is unavailable: the
+  installed version does not include its safety guardian.", where managed
+  reports no message. Nothing is checked, written, reserved or started, and no
+  other file is looked for, the Program Files copy included.
+- The custody opens the image for reading and shares reading only. Windows
+  then refuses every open for writing or deleting, so the file cannot be
+  changed, deleted, renamed or replaced, and it refuses to move a folder above
+  it. The loader opens an image for execution and shares reading and deleting,
+  which that handle allows, and so do the checks of the client and of the
+  guardian. The client shares the custody's handle until its last run has
+  ended.
+- Share modes do not cover byte-range locks, and a user who may read the image
+  could lock it exclusively and so fail the owner's check. The handle
+  therefore also holds a shared lock, which lets everyone read and refuses
+  every exclusive one. An image that is already locked is refused.
+- Before a start reserves anything, the client pins the path from the drive
+  down, applies managed's protection rule to the file and its folder, and
+  requires the path to name the held file and its bytes to have the recorded
+  digest. Any difference is `NotSubmitted`. The pin lasts until the proxy
+  exists, so nothing can change between the check and `CreateProcessW`.
+  Managed checks path and protection once, when the Service starts.
+- The owner that connects must run from that path. The image is pinned and
+  checked again first, so the path still names the held file. The guardian of
+  another epoch, or the managed app's, is another image even with equal bytes:
+  the run ends as `RecoveryRequired`, its reservation stays, and the client
+  only releases its handle.
+- A reservation that a failed start leaves stays until it is resolved, and
+  nothing in the product resolves it yet; this must be solved before Fan Stop
+  is admitted.
+- A guardian that an earlier epoch or the managed app left running keeps its
+  reservation in the shared store. The Service then starts unresolved, or a
+  reservation made later is refused, and no second owner starts. The owner's
+  exclusion refuses one as well.
+- The guardian checks its own image and `OpenBlade.Service.exe` beside it, as
+  before; an epoch's app folder has both. Its proxy now holds its image until
+  the owner exists. Managed's proxy does not.
+
+Both package readers still refuse a package with a guardian and a Service with
+this client, so every production epoch today gives none.
+
 The module's documentation lists every deviation from managed, and the
 cases it keeps as managed has them. The tests drive the client through its
 seams with an in-memory store, a scripted pipe, proxy and owner, and a
-thread seam. No test opens a pipe, starts a process or opens the store.
+thread seam. The image tests use real files in a private temporary folder. No
+test opens a pipe, starts a process or opens the store.
 
 Attended validation on the installed Service covers what the seams stand
 in for:
@@ -5138,7 +5384,8 @@ in for:
    DACL. The LocalSystem owner connects at the identification level; a
    process of another account, an administrator's included, cannot. A
    second pipe of the same name refuses the run.
-2. The proxy starts without a window in the Service's directory, with no
+2. The proxy starts from the held image while the Service keeps it open,
+   without a window, in the epoch's app folder, with no
    standard input or error and its standard output on the `.Output` pipe.
    The Service keeps no write end, so the proxy's exit ends that stream.
 3. The identity arrives on that pipe within the shared 15 s budget. A
@@ -5709,9 +5956,9 @@ reads the aggregate once and decodes its profiles into the typed set
 in memory).
 An unexpected Custom final selector rejects confirmation without allocating
 unreserved Custom component queries. Ordinary full observation still reads both
-Custom components. CustomManual High/High confirms the Custom performance and
-Maximum fan selectors while CPU/GPU levels and the full
-CustomPerformanceSettings remain unknown. The shared managed codec admits absent
+Custom components. A pair the model does not offer, such as High/High or a CPU
+level only Synapse sets, confirms the Custom performance and the fan selector
+while the CustomPerformanceSettings remain unknown. The shared managed codec admits absent
 settings only for confirmed Custom observation; desired and requested Custom
 intent remains strict, and malformed present settings are rejected.
 
@@ -5786,7 +6033,7 @@ ProtectedFiles, with only the security verifier injected, in a private directory
 under the temporary directory, through a refused rename, leftover and held staging files, a recorded transaction
 and exact-byte deletion. Constructors take those inputs before any default
 root resolution. Real controller/token/session/SCM/HID suppliers are compiled,
-not executed. Managed tests parse emitted native replies with the actual v93 codec
+not executed. Managed tests parse emitted native replies with the actual v94 codec
 and inspect explicit artifact capabilities and conservative recovery refusal.
 The native test marker emits the original received UTF-8 payload, preserving
 property order and the leading polymorphic discriminator. Extraction retains

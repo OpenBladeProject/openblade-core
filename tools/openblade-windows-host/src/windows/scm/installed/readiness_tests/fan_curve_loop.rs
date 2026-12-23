@@ -48,7 +48,7 @@ fn curve() -> Value {
 }
 fn fan_override(n: u32, mode: Option<u8>, settings: Value) -> Value {
     let value = mode.map(|mode| json!({"value":mode,"lifetime":1}));
-    json!({"operation":"setFanOverride","version":93,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
+    json!({"operation":"setFanOverride","version":94,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"value":value,"settings":settings})
 }
 fn fixed(rpm: u16) -> Value {
     let mut settings = curve();

@@ -5,7 +5,7 @@
 use std::{io, time::SystemTime};
 use tokio::time::Instant;
 
-use openblade_protocol::custom_performance::CustomPerformanceLevel;
+use openblade_domain::thermal_observation::ReadCustomLevels;
 
 use super::super::{FRAME_LENGTH, Frame, Transfer};
 use super::{
@@ -147,13 +147,10 @@ impl QueryLog {
         self.reject(&[(0x0D, 0x82)], Outcome::ContentRejected);
     }
 
-    /// RZ09-0581 admits every 0D/87 pair but High and High.
-    pub(in super::super) fn check_custom_levels(
-        &mut self,
-        cpu: CustomPerformanceLevel,
-        gpu: CustomPerformanceLevel,
-    ) {
-        if (cpu, gpu) == (CustomPerformanceLevel::High, CustomPerformanceLevel::High) {
+    /// Two valid 0D/87 levels are a pair this model does not offer. The read
+    /// still succeeds.
+    pub(in super::super) fn check_custom_levels(&mut self, levels: ReadCustomLevels) {
+        if matches!(levels, ReadCustomLevels::Unoffered { .. }) {
             self.reject(&[(0x0D, 0x87)], Outcome::ModelAdmissionRejected);
         }
     }

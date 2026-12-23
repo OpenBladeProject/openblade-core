@@ -72,38 +72,71 @@ public static class RazerBladeModelCatalog
         new("RZ09-0287", "Razer Blade Pro 17", 2019) { UsbVendorId = "1532", UsbProductId = "0234", SupportBasis = BladeSupportBasis.SourceReviewed },
         new("RZ09-0314", "Razer Blade Pro 17", 2019) { UsbVendorId = "1532", UsbProductId = "024C", SupportBasis = BladeSupportBasis.SourceReviewed },
         new("RZ09-0313", "Razer Blade 15 Advanced", 2019) { UsbVendorId = "1532", UsbProductId = "024B", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0582", "Razer Blade 18", 2026) { UsbVendorId = "1532", UsbProductId = "02E1", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0485", "Razer Blade 15", 2023) { UsbVendorId = "1532", UsbProductId = "029E", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0410", "Razer Blade 15 Base", 2021) { UsbVendorId = "1532", UsbProductId = "027A", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0368", "Razer Blade Pro 17", 2021) { UsbVendorId = "1532", UsbProductId = "026E", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0367", "Razer Blade 15 Advanced", 2021) { UsbVendorId = "1532", UsbProductId = "026D", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0329", "Razer Blade Pro 17", 2020) { UsbVendorId = "1532", UsbProductId = "0256", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-03102", "Razer Blade Stealth 13", 2020) { UsbVendorId = "1532", UsbProductId = "0252", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0327", "Razer Blade Stealth 13", 2020) { UsbVendorId = "1532", UsbProductId = "0259", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0310", "Razer Blade Stealth 13", 2019) { UsbVendorId = "1532", UsbProductId = "024A", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-03135", "Razer Blade 15 Studio Edition", 2019) { UsbVendorId = "1532", UsbProductId = "024D", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0288", "Razer Blade 15 Advanced", 2019) { UsbVendorId = "1532", UsbProductId = "023A", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0281", "Razer Blade Stealth 13", 2019) { UsbVendorId = "1532", UsbProductId = "0239", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0270", "Razer Blade 15 Base", 2018) { UsbVendorId = "1532", UsbProductId = "023B", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0238", "Razer Blade 15 Advanced", 2018) { UsbVendorId = "1532", UsbProductId = "0233", SupportBasis = BladeSupportBasis.SourceReviewed },
+        new("RZ09-0238", "Razer Blade 15 Advanced", 2018) { UsbVendorId = "1532", UsbProductId = "0240", SupportBasis = BladeSupportBasis.SourceReviewed },
     ];
-
-    // Full SKUs that begin with a catalog model number but belong to a
-    // different product, so they must not borrow that model's name, USB
-    // identity or diagnostics. RZ09-03135 is the Blade 15 Studio Edition
-    // (Late 2019): it shares RZ09-0313's BIOS image but reports the product
-    // "Blade 15 Studio Edition - Late 2019"
-    // (evidence/source-reviewed-blades/2026-12-17-rz09-0313-bios-firmware.json).
-    // Other RZ09-0313x SKUs, including RZ09-03138, keep the RZ09-0313 match.
-    // The native backend reads this list from the frozen Windows model
-    // inventory, so its Find mirrors reject the same SKUs.
-    public static IReadOnlyList<string> DistinctProductSkuPrefixes { get; } = Array.AsReadOnly(new[] { "RZ09-03135" });
 
     public static IReadOnlyList<RazerBladeModelInfo> All { get; } = Array.AsReadOnly(Models);
 
-    public static RazerBladeModelInfo? Find(string? modelNumber)
+    /// <summary>
+    /// The model a SKU or model number names. Null when none matches, or when
+    /// several USB products share the number: a caller that knows the USB product
+    /// must use it, and any other caller must not guess.
+    /// </summary>
+    public static RazerBladeModelInfo? Find(string? modelNumber) => Find(Models, modelNumber);
+
+    internal static RazerBladeModelInfo? Find(
+        IReadOnlyList<RazerBladeModelInfo> models, string? modelNumber) =>
+        FindAll(models, modelNumber) is [var model] ? model : null;
+
+    /// <summary>
+    /// The model with this number and USB product. Without a matching product, what
+    /// every model with the number has in common: the USB product is empty when it
+    /// differs, and the result is null when the name, year or support basis differs.
+    /// For names and diagnostics, never for choosing commands, drivers or an Fn profile.
+    /// </summary>
+    public static RazerBladeModelInfo? Describe(string? modelNumber, string? usbProductId = null)
     {
-        if (string.IsNullOrWhiteSpace(modelNumber))
-        {
-            return null;
-        }
+        IReadOnlyList<RazerBladeModelInfo> models = FindAll(Models, modelNumber);
+        return models.SingleOrDefault(model => string.Equals(
+            model.UsbProductId, usbProductId, StringComparison.OrdinalIgnoreCase)) ?? Describe(models);
+    }
 
-        string candidate = modelNumber.Trim();
-        if (DistinctProductSkuPrefixes.Any(prefix => candidate.StartsWith(
-            prefix,
-            StringComparison.OrdinalIgnoreCase)))
-        {
-            return null;
-        }
+    internal static RazerBladeModelInfo? Describe(IReadOnlyList<RazerBladeModelInfo> models) =>
+        models.Count == 1 ? models[0]
+        : models.Select(model => model with { UsbProductId = string.Empty }).Distinct().ToArray() is [var common]
+            ? common : null;
 
-        return Models.FirstOrDefault(model => candidate.StartsWith(
-            model.ModelNumber,
-            StringComparison.OrdinalIgnoreCase));
+    /// <summary>The support basis that every model with this number has.</summary>
+    public static BladeSupportBasis FindSupportBasis(string? modelNumber) =>
+        FindSupportBasis(FindAll(Models, modelNumber));
+
+    internal static BladeSupportBasis FindSupportBasis(IReadOnlyList<RazerBladeModelInfo> models) =>
+        models.Select(model => model.SupportBasis).Distinct().ToArray() is [var basis]
+            ? basis : BladeSupportBasis.NotEstablished;
+
+    // The most specific model number wins: RZ09-03102 beside RZ09-0310, and
+    // RZ09-03135 (the Studio Edition) beside RZ09-0313. Rows with the same number are all returned.
+    private static IReadOnlyList<RazerBladeModelInfo> FindAll(
+        IReadOnlyList<RazerBladeModelInfo> models, string? modelNumber)
+    {
+        string candidate = modelNumber?.Trim() ?? string.Empty;
+        RazerBladeModelInfo[] matches = [.. models.Where(model => candidate.StartsWith(
+            model.ModelNumber, StringComparison.OrdinalIgnoreCase))];
+        int length = matches.Select(model => model.ModelNumber.Length).DefaultIfEmpty().Max();
+        return [.. matches.Where(model => model.ModelNumber.Length == length)];
     }
 }

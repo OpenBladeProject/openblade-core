@@ -147,7 +147,7 @@ public sealed class WindowsNativeRoleInventoryTests
         ImmutableArray<byte> two = Resource(), three = GuardianResource();
         int version = two.AsSpan().IndexOf("v1"u8) + 1;
 
-        // The production entry points name no version and so admit the two-role inventory only.
+        // A caller that names no version gets the two-role inventory only.
         foreach (var bad in new[] { three, three.SetItem(version, (byte)'1'), two.SetItem(version, (byte)'2') })
         {
             Assert.Throws<InvalidDataException>(() => WindowsNativeRoleInventory.DecodeForBuild(Build, bad.AsSpan()));

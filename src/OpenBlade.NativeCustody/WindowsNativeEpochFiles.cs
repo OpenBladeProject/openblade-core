@@ -15,9 +15,10 @@ internal enum ManagedBootstrapBoundary { IntentPublished, DirectoryCreated, Excl
 internal enum NativeFileBoundary { Created, Written, Flushed, Verified, Renamed, OwnerDirectoryCreated }
 
 // Absent: nothing has the store's name. Foreign: Setup did not create the entry
-// that has it. Unreadable: the entry exists, but its owner could not be read.
-// Present: everything else.
-internal enum NativeStorePresence { Absent, Foreign, Unreadable, Present }
+// that has it. DeletePending: the entry was deleted and is gone as soon as the
+// last handle to it closes. Unreadable: the entry exists, but its owner could
+// not be read. Present: everything else.
+internal enum NativeStorePresence { Absent, Foreign, DeletePending, Unreadable, Present }
 
 // Retained non-reparse NTFS files and namespaces for native package/epoch evidence.
 // Private fixtures explicitly use the current-token owner; product paths require privileged owners.
@@ -29,6 +30,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     private const int MaximumRecordBytes = 16384;
     // Win32 errors that report a missing entry or a missing parent.
     private const int FileNotFound = 2, PathNotFound = 3, AccessDenied = 5;
+    // Win32 reports this as AccessDenied, so only the NT status tells it apart.
+    private const int StatusDeletePending = unchecked((int)0xC0000056);
     // Access rights shared by every open.
     private const uint ReadControl = 0x00020000, ListDirectory = 0x00000001, GenericRead = 0x80000000, DeleteAccess = 0x00010000;
     private const uint ReadAttributes = 0x00000080, Synchronize = 0x00100000, WriteDac = 0x00040000;
@@ -52,6 +55,14 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // completes in milliseconds when uncontended or when its holder
     // acknowledges.
     internal static readonly TimeSpan PublicationOplockWait = TimeSpan.FromSeconds(1);
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+    // A test of something else, on a busy host, may wait longer; the oplock
+    // tests keep the product wait above.
+    internal static AsyncLocal<TimeSpan?> PublicationOplockWaitForTests { get; } = new();
+    private static TimeSpan PublicationWait => PublicationOplockWaitForTests.Value ?? PublicationOplockWait;
+#else
+    private static TimeSpan PublicationWait => PublicationOplockWait;
+#endif
     // How often, and for how long, a call past that wait is cancelled before
     // its outcome is reported as unknown.
     private static readonly TimeSpan CancellationRetry = TimeSpan.FromMilliseconds(10), CancellationBound = TimeSpan.FromSeconds(5);
@@ -73,6 +84,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // beside the record, which is safe only where no standard user can list
     // the record's folder (see Publish).
     internal string? Staging { get; }
+    // Where Setup keeps the epoch folders it moved out of the store, outside
+    // Root for the same reason as ProductStaging.
+    internal string Abandoned => IsPrivateFixture ? Root + ".abandoned" : Path.Combine(ManagedHandoffAnchor, "NativeAbandoned");
     internal bool IsPrivateFixture => owner is not null;
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal NativeFileBoundary? CrashBoundaryForTests { get; set; }
@@ -84,7 +98,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // Called with Publish's verified file just before the rename, once it has
     // its record's DACL: the only time anyone else could open a staged file.
     internal Action<string>? RenamingForTests { get; set; }
+    // Called with the name of each entry that was moved out of the store.
+    internal Action<string>? MovedAsideForTests { get; set; }
 #endif
+    internal void AtMovedAside(string name)
+    {
+#if OPENBLADE_NATIVE_PACKAGE_TESTS
+        MovedAsideForTests?.Invoke(name);
+#endif
+    }
     private void AtBoundary(NativeFileBoundary boundary)
     {
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
@@ -252,6 +274,10 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // descriptor is read, never a reparse target's, through a handle that no
     // share mode denies.
     //
+    // An entry that is being deleted is DeletePending. Nobody can open it, and it
+    // is gone once its holder closes it, so custody asks for a retry and Setup
+    // for a restart. It never counts as absent.
+    //
     // An entry that cannot be read is Unreadable. Custody and Setup treat it
     // as Present, because it can be the store. The Tray does not have to: the
     // service configuration tells it which backend runs. Only the Service's
@@ -260,10 +286,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     internal static NativeStorePresence ObserveStore(string root, NativeStoreDeniedOwner? deniedOwner = null)
     {
         NativeStorePresence presence;
-        using (SafeFileHandle entry = CreateFile(root, AttributeAccess, FileShare.ReadWrite | FileShare.Delete, directory: true, out int error, out _))
+        using (SafeFileHandle entry = CreateFile(root, AttributeAccess, FileShare.ReadWrite | FileShare.Delete, directory: true, out int error, out _, out int status))
         {
             presence = !entry.IsInvalid ? ClassifyStore(new RawSecurityDescriptor(new HandleSecurity(entry, true).GetSecurityDescriptorBinaryForm(), 0))
                 : error is FileNotFound or PathNotFound ? NativeStorePresence.Absent
+                : status == StatusDeletePending ? NativeStorePresence.DeletePending
                 : error == AccessDenied && deniedOwner?.Read(root) is { } owner ? ClassifyOwner(owner)
                 : NativeStorePresence.Unreadable;
         }
@@ -333,6 +360,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         // absent. A redirected/unreadable old ancestor is not transition evidence.
         RequireLegacyStoreAbsent();
         CreateStoreIfAbsent(ProductRoot);
+        EnsureMachineData();
+        return CompleteInstallOpen(OpenProductForSetup(ProductRoot));
+    }
+
+    private static void EnsureMachineData()
+    {
         // A first install publishes root.bin before Setup protects its machine
         // data folder, which holds the product staging directory. Create that
         // folder with the same recipe Setup applies to it (owner
@@ -345,7 +378,6 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
             RequireAbsent(ManagedHandoffAnchor);
             new DirectoryInfo(ManagedHandoffAnchor).Create(PrivateDirectorySecurity(null));
         }
-        return CompleteInstallOpen(OpenProductForSetup(ProductRoot));
     }
 
     // Setup never adopts, repairs or removes an entry it did not create: the
@@ -360,11 +392,15 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 break;
             case NativeStorePresence.Foreign:
                 throw new IOException("OpenBlade Setup did not create " + root + ". Remove it, then run Setup again.");
+            case NativeStorePresence.DeletePending: throw StoreIsBeingDeleted(root);
             // The caller opens it next, and that open's checks decide.
             case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
             default: throw new UnreachableException();
         }
     }
+
+    internal static IOException StoreIsBeingDeleted(string root) => new("Another program still holds the deleted folder " + root
+        + " open. The installed version was not changed. Restart the computer, then run Setup again.");
 
     // The product root's installer recipe, which AcceptsPublicRoot admits:
     // protected, owned by Administrators, full control to Administrators and
@@ -399,15 +435,32 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 // through this lease, whose root pin NTFS-protects them.
                 VerifySharedAncestors(rootLease, Path.GetDirectoryName(files.Root)!, rootLease.Handles.Count - 1);
             }
-            string transition = Path.Combine(files.Root, "root.bin");
-            byte[] expected = NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent");
-            if (!File.Exists(transition)) { files.Publish(transition, expected); }
-            using var record = files.OpenFile(transition);
-            RequireExact(record, expected);
-            files.EnsureOwnerStore();
+            files.CompleteBootstrap();
             return files;
         }
         catch { files.Dispose(); throw; }
+    }
+
+    private void CompleteBootstrap()
+    {
+        string transition = Path.Combine(Root, "root.bin");
+        byte[] expected = NativeCanonical.Lines("OpenBlade.NativeRoot.v1", "legacy-store-absent");
+        if (!File.Exists(transition)) { Publish(transition, expected); }
+        using var record = OpenFile(transition);
+        RequireExact(record, expected);
+        EnsureOwnerStore();
+    }
+
+    // Finishes, for Setup, a store that an earlier run began to create. It holds
+    // no owner folder yet and nothing but the two files that come before it, so
+    // no epoch was ever reserved in it.
+    internal void CompleteInterruptedBootstrap()
+    {
+        if (Directory.EnumerateFileSystemEntries(Root).Any(entry => Path.GetFileName(entry) is not ("root.bin" or "writer.lock"))) { return; }
+        if (IsPrivateFixture) { CompleteBootstrap(); return; }
+        RequireLegacyStoreAbsent();
+        EnsureMachineData();
+        CompleteInstallOpen(this);
     }
 
     // The installer-protected machine-data namespace is the creation anchor.
@@ -682,8 +735,9 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     {
         RequireInRoot(path);
         using var parent = PinDirectory(Path.GetDirectoryName(path)!);
-        // Reserve the name permanently before constructing children. Reservation
-        // files are never removed or reused, including failed preparations.
+        // Reserve the name permanently before constructing children. A reservation
+        // is never reused, also not after a failed preparation. It leaves the store
+        // only together with its whole epoch (WindowsNativeAbandonedPreparation).
         string claim = path + ".reserved";
         using (var file = new FileStream(claim, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { file.Flush(true); }
         RequireAbsent(path);
@@ -1027,7 +1081,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         }
         try
         {
-            if (!worker.Join(PublicationOplockWait))
+            if (!worker.Join(PublicationWait))
             {
                 var clock = System.Diagnostics.Stopwatch.StartNew();
                 do { _ = CancelSynchronousIo(thread); }
@@ -1207,7 +1261,12 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // An asynchronous handle (synchronous false) serves AwaitOplockBreak's
     // bounded request.
     private static SafeFileHandle CreateFile(string path, uint access, FileShare share, bool directory, out int error, out bool breaking,
-        bool synchronous = true)
+        bool synchronous = true) => CreateFile(path, access, share, directory, out error, out breaking, out _, synchronous);
+
+    // status is the NT status, which tells some failures apart that share one
+    // Win32 error.
+    private static SafeFileHandle CreateFile(string path, uint access, FileShare share, bool directory, out int error, out bool breaking,
+        out int status, bool synchronous = true)
     {
         const uint caseInsensitive = 0x40, fileOpen = 1;
         const uint nonDirectoryFile = 0x40, synchronousNonAlert = 0x20, completeIfOplocked = 0x100;
@@ -1226,7 +1285,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
                 // CreateFileW adds SYNCHRONIZE and FILE_READ_ATTRIBUTES, and
                 // FILE_FLAG_BACKUP_SEMANTICS opens either kind of entry; the
                 // caller checks which kind it got.
-                int status = NtCreateFile(out SafeFileHandle handle, access | Synchronize | ReadAttributes, ref attributes, out _, 0, 0, share, fileOpen,
+                status = NtCreateFile(out SafeFileHandle handle, access | Synchronize | ReadAttributes, ref attributes, out _, 0, 0, share, fileOpen,
                     (synchronous ? synchronousNonAlert : 0)
                     | reparsePoint | completeIfOplocked | (directory ? backupIntent : nonDirectoryFile), 0, 0);
                 breaking = status == oplockBreakInProgress;
@@ -1418,28 +1477,39 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     // while the file is staged, and its exact path, owner, DACL and volume
     // are checked through that handle: a directory made or changed by anyone
     // else is refused, and the rename into place stays on one volume.
-    private DirectoryLease RetainStaging(DirectoryLease destination)
+    private DirectoryLease RetainStaging(DirectoryLease destination) => RetainPrivateFolder(Staging!, destination);
+
+    // The folder for the epoch folders Setup moves out of the store. records is
+    // a lease on the store.
+    internal DirectoryLease RetainAbandoned(DirectoryLease records)
     {
-        string staging = Staging!;
-        if (!IsPresentDirectory(staging))
+        if (!IsPrivateFixture) { EnsureMachineData(); }
+        return RetainPrivateFolder(Abandoned, records);
+    }
+
+    // A folder outside Root with the private recipe, on the volume of records so
+    // that a rename between the two is one step. It is created when absent.
+    private DirectoryLease RetainPrivateFolder(string folder, DirectoryLease records)
+    {
+        if (!IsPresentDirectory(folder))
         {
-            string parent = Path.GetDirectoryName(staging)!;
+            string parent = Path.GetDirectoryName(folder)!;
             if (!IsPresentDirectory(parent))
-            { throw new DirectoryNotFoundException("Native record staging requires its parent folder: " + parent); }
+            { throw new DirectoryNotFoundException("A private native folder requires its parent folder: " + parent); }
             // An entry made by anyone else in between is refused below.
-            new DirectoryInfo(staging).Create(PrivateDirectorySecurity(owner));
+            new DirectoryInfo(folder).Create(PrivateDirectorySecurity(owner));
         }
         var lease = new DirectoryLease();
         try
         {
-            PinAncestors(Path.GetDirectoryName(staging)!, lease, null);
-            SafeFileHandle leaf = OpenChecked(staging, directory: true, null);
+            PinAncestors(Path.GetDirectoryName(folder)!, lease, null);
+            SafeFileHandle leaf = OpenChecked(folder, directory: true, null);
             lease.Handles.Add(leaf);
             if (!AcceptsPrivateStaging(new RawSecurityDescriptor(new HandleSecurity(leaf, true).GetSecurityDescriptorBinaryForm(), 0), owner))
-            { throw new UnauthorizedAccessException("The native record staging directory is not private: " + staging); }
-            if (!GetFileInformationByHandle(leaf, out FileInformation staged)
-                || !GetFileInformationByHandle(destination.Handles[^1], out FileInformation target) || staged.Volume != target.Volume)
-            { throw new IOException("Native record staging must be on its records' volume: " + staging); }
+            { throw new UnauthorizedAccessException("The native folder is not private: " + folder); }
+            if (!GetFileInformationByHandle(leaf, out FileInformation created)
+                || !GetFileInformationByHandle(records.Handles[^1], out FileInformation target) || created.Volume != target.Volume)
+            { throw new IOException("A private native folder must be on the volume of its records: " + folder); }
             return lease;
         }
         catch { lease.Dispose(); throw; }

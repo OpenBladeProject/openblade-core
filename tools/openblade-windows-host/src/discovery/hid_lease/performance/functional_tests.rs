@@ -2,7 +2,8 @@ mod managed_replay;
 
 use super::{functional::*, *};
 use crate::discovery::{
-    DiscoverySource, HostObservation, Interface, Platform, RegistrySource, RegistryText, ScanState,
+    DiscoverySource, HostObservation, Interface, Inventory, Platform, RegistrySource, RegistryText,
+    ScanState,
 };
 use openblade_domain::model::{self, ControlCollection, ModelContract, served};
 use openblade_protocol::calculate_checksum;
@@ -278,6 +279,20 @@ fn probed() -> impl Iterator<Item = &'static ModelContract> {
         .filter(|row| row.control == ControlCollection::FunctionalProbe)
 }
 
+/// Another catalogued laptop has the same Windows product name.
+fn shares_name(contract: &ModelContract) -> bool {
+    let inventory = Inventory::load().unwrap();
+    let product = contract.product_id;
+    let row = inventory
+        .models
+        .iter()
+        .find(|row| row.device_id() == Some((0x1532, product)))
+        .unwrap();
+    inventory
+        .shared_registry_product_names
+        .contains(&row.windows_registry_product_name)
+}
+
 fn row(model: &str) -> &'static ModelContract {
     model::ALL.iter().find(|row| row.model == model).unwrap()
 }
@@ -530,7 +545,7 @@ const COHERENT: Answer = Answer::Selectors(0, 0);
 
 #[tokio::test(start_paused = true)]
 async fn every_functional_model_finds_its_one_collection_with_managed_getters() {
-    assert_eq!(probed().count(), 23);
+    assert_eq!(probed().count(), 38);
     for contract in probed() {
         // A mode this release does not know still identifies the collection,
         // and the two channels need not agree.
@@ -648,8 +663,15 @@ async fn the_answering_collection_is_chosen_and_every_other_one_is_closed() {
             ])
         );
 
+        // Without its USB product, a laptop whose name others carry is not
+        // identified at all.
         let laptop = new(&[]);
-        assert_eq!(laptop.outcome().await, Err(Refusal::NoAnswer));
+        let refusal = if shares_name(contract) {
+            Refusal::Host
+        } else {
+            Refusal::NoAnswer
+        };
+        assert_eq!(laptop.outcome().await, Err(refusal));
         assert!(laptop.log().is_empty());
     }
 }
@@ -737,7 +759,8 @@ async fn only_the_exact_device_with_the_control_report_length_is_asked() {
     for contract in probed() {
         let foreign = [
             (0x1533, contract.product_id),
-            (0x1532, contract.product_id ^ 1),
+            // No laptop's product, so it cannot make a shared name ambiguous.
+            (0x1532, contract.product_id ^ 0x8000),
         ];
         for device in foreign {
             let hinted = Rc::new(

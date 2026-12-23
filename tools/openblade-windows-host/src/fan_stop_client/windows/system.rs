@@ -5,10 +5,11 @@
 
 use super::client::{Channel, Installation, Owner, OwnerFacts, Proxy, System};
 use super::failure::named;
+use super::image::{GuardianImage, PinnedImage};
 use crate::child_process::{Child, Console};
 use crate::fan_stop_process::launch::{self, Run};
 use crate::fan_stop_store::ReservationStore;
-use crate::guardian_installation::{require_local_system, verify_installed_image};
+use crate::guardian_installation::require_local_system;
 use crate::overlapped;
 use crate::retained_process::{InstanceError, RetainedProcessInstance};
 use openblade_domain::fan_stop::guardian::MAXIMUM_FRAME_BYTES;
@@ -16,7 +17,6 @@ use std::ffi::OsStr;
 use std::fs::File;
 use std::io;
 use std::os::windows::io::{AsHandle, AsRawHandle, FromRawHandle, OwnedHandle};
-use std::path::Path;
 use std::ptr::{null, null_mut};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::thread::{self, JoinHandle};
@@ -76,19 +76,13 @@ fn end_of_pipe(result: io::Result<usize>) -> io::Result<usize> {
     }
 }
 
-/// Managed's constructor checks (`WindowsFanStopGuardianClient.cs` 33-39)
-/// and the reservation's Service identity (`Process.GetCurrentProcess`,
-/// 69-73).
-pub(super) fn installation() -> io::Result<Installation> {
+/// Managed's constructor checks (`WindowsFanStopGuardianClient.cs` 33-39) on
+/// the held guardian `image`, and the reservation's Service identity
+/// (`Process.GetCurrentProcess`, 69-73).
+pub(super) fn installation(image: GuardianImage) -> io::Result<Installation> {
     require_local_system()?;
-    let service = std::env::current_exe()?;
-    let directory = service
-        .parent()
-        .ok_or_else(|| invalid("Guardian paths must be local absolute paths."))?
-        .to_path_buf();
-    let image = directory.join(launch::IMAGE_NAME);
     // The image and its directory, as managed verifies both.
-    verify_installed_image(&image)?;
+    image.pin()?;
     let store = ReservationStore::path()?
         .to_str()
         .ok_or_else(|| invalid("Guardian paths must be local absolute paths."))?
@@ -100,7 +94,6 @@ pub(super) fn installation() -> io::Result<Installation> {
         service_pid: std::process::id(),
         service_start_utc_ticks,
         image,
-        directory,
         store,
     })
 }
@@ -145,13 +138,14 @@ impl System for Os {
     type Channel = ServerPipe;
     type Proxy = ProxyProcess;
     type Owner = OwnerProcess;
+    type Image = PinnedImage;
 
     fn store(&self) -> &ReservationStore {
         &self.store
     }
 
-    fn verify_image(&self, image: &Path) -> io::Result<()> {
-        verify_installed_image(image)
+    fn pin_image(&self, image: &GuardianImage) -> io::Result<PinnedImage> {
+        image.pin()
     }
 
     /// Managed's `NamedPipeServerStream(InOut, 1, Byte, Asynchronous |
@@ -164,10 +158,10 @@ impl System for Os {
     }
 
     /// Managed's `ProcessStartInfo` (84-94): no shell, no window, standard
-    /// output captured, the Service's directory. The output is a pipe this
+    /// output captured, the image's directory. The output is a pipe this
     /// process reads overlapped, so the identity read keeps its deadline;
     /// the proxy inherits only its synchronous write end.
-    fn launch(&self, image: &Path, directory: &Path, run: &Run) -> io::Result<ProxyProcess> {
+    fn launch(&self, image: &PinnedImage, run: &Run) -> io::Result<ProxyProcess> {
         let arguments = launch::proxy_arguments(run);
         let name = format!("{}{OUTPUT_SUFFIX}", run.pipe);
         let output = create_pipe(&name, PIPE_ACCESS_INBOUND, 0)?;
@@ -191,12 +185,12 @@ impl System for Os {
             )
         })?;
         let (process, _) = Child {
-            image,
+            image: image.path(),
             arguments: &arguments,
             inherit: &[write.as_raw_handle()],
             console: Console::Output(write.as_raw_handle()),
             flags: CREATE_NO_WINDOW,
-            directory: Some(directory),
+            directory: image.path().parent(),
         }
         .spawn()?;
         // Only the proxy holds the write end now: its exit ends the stream.

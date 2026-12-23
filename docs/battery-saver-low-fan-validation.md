@@ -39,6 +39,11 @@ unknown; that command was not tested.
 
 ## Execution
 
+The trials below are complete. Their developer commands and the owner-handoff
+script `build/Invoke-BatterySaverLowFanValidation.ps1` have been removed; commit
+`91ce3a12` is the last one that contains them. This section describes how the
+recorded trials ran.
+
 Run only with explicit authorization for the out-of-range 1,500 RPM experiment.
 The baseline must independently confirm Battery Saver / Automatic on battery,
 and both stored targets must be restorable within the existing 2,000–5,400 RPM

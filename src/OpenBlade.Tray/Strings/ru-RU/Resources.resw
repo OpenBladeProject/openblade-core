@@ -288,8 +288,14 @@
   <data name="MainWindow_DashboardChargeLimitSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Предел заряда</value>
   </data>
+  <data name="MainWindow_DashboardCustomCpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Неизвестный уровень</value>
+  </data>
   <data name="MainWindow_DashboardCustomCpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Пользовательский уровень CPU</value>
+  </data>
+  <data name="MainWindow_DashboardCustomGpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Неизвестный уровень</value>
   </data>
   <data name="MainWindow_DashboardCustomGpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Пользовательский уровень GPU</value>
@@ -943,9 +949,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockBatteryProtection2.Text" xml:space="preserve">
     <value>Защита аккумулятора</value>
   </data>
-  <data name="MainWindow_TextBlockBatteryProtection3.Text" xml:space="preserve">
-    <value>Защита аккумулятора</value>
-  </data>
   <data name="MainWindow_TextBlockBehavior.Text" xml:space="preserve">
     <value>Поведение</value>
   </data>
@@ -961,16 +964,10 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockBlockAltTab2.Text" xml:space="preserve">
     <value>Блокировать Alt+Tab</value>
   </data>
-  <data name="MainWindow_TextBlockBlockAltTab3.Text" xml:space="preserve">
-    <value>Блокировать Alt+Tab</value>
-  </data>
   <data name="MainWindow_TextBlockBlockTheWindowsKey.Text" xml:space="preserve">
     <value>Блокировать клавишу Windows</value>
   </data>
   <data name="MainWindow_TextBlockBlockWindowsKey.Text" xml:space="preserve">
-    <value>Блокировать клавишу Windows</value>
-  </data>
-  <data name="MainWindow_TextBlockBlockWindowsKey2.Text" xml:space="preserve">
     <value>Блокировать клавишу Windows</value>
   </data>
   <data name="MainWindow_TextBlockBreathingColors.Text" xml:space="preserve">
@@ -1001,9 +998,6 @@ OpenBlade повторно проверит и остановит работаю
     <value>Предел заряда</value>
   </data>
   <data name="MainWindow_TextBlockChargeLimit2.Text" xml:space="preserve">
-    <value>Предел заряда</value>
-  </data>
-  <data name="MainWindow_TextBlockChargeLimit3.Text" xml:space="preserve">
     <value>Предел заряда</value>
   </data>
   <data name="MainWindow_TextBlockCheckCurrentState.Text" xml:space="preserve">
@@ -1090,9 +1084,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockColorProfile2.Text" xml:space="preserve">
     <value>Цветовой профиль</value>
   </data>
-  <data name="MainWindow_TextBlockColorProfile3.Text" xml:space="preserve">
-    <value>Цветовой профиль</value>
-  </data>
   <data name="MainWindow_TextBlockConfirmedFnPResults.Text" xml:space="preserve">
     <value>Подтверждённые результаты Fn+P.</value>
   </data>
@@ -1132,9 +1123,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockDisplayTurnsOff.Text" xml:space="preserve">
     <value>Дисплей выключается</value>
   </data>
-  <data name="MainWindow_TextBlockDisplayTurnsOff2.Text" xml:space="preserve">
-    <value>Дисплей выключается</value>
-  </data>
   <data name="MainWindow_TextBlockDocumentation.Text" xml:space="preserve">
     <value>Документация</value>
   </data>
@@ -1171,9 +1159,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockFans3.Text" xml:space="preserve">
     <value>Вентиляторы</value>
   </data>
-  <data name="MainWindow_TextBlockFans4.Text" xml:space="preserve">
-    <value>Вентиляторы</value>
-  </data>
   <data name="MainWindow_TextBlockFanSpeed.Text" xml:space="preserve">
     <value>Скорость вентиляторов</value>
   </data>
@@ -1195,16 +1180,10 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockFunctionKeys.Text" xml:space="preserve">
     <value>Функциональные клавиши</value>
   </data>
-  <data name="MainWindow_TextBlockFunctionKeys2.Text" xml:space="preserve">
-    <value>Функциональные клавиши</value>
-  </data>
   <data name="MainWindow_TextBlockGamingMode.Text" xml:space="preserve">
     <value>Игровой режим</value>
   </data>
   <data name="MainWindow_TextBlockGamingMode2.Text" xml:space="preserve">
-    <value>Игровой режим</value>
-  </data>
-  <data name="MainWindow_TextBlockGamingMode3.Text" xml:space="preserve">
     <value>Игровой режим</value>
   </data>
   <data name="MainWindow_TextBlockGPU.Text" xml:space="preserve">
@@ -1222,13 +1201,7 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockGPUTuning2.Text" xml:space="preserve">
     <value>Настройка GPU</value>
   </data>
-  <data name="MainWindow_TextBlockGPUTuning3.Text" xml:space="preserve">
-    <value>Настройка GPU</value>
-  </data>
   <data name="MainWindow_TextBlockHDR.Text" xml:space="preserve">
-    <value>HDR</value>
-  </data>
-  <data name="MainWindow_TextBlockHDR2.Text" xml:space="preserve">
     <value>HDR</value>
   </data>
   <data name="MainWindow_TextBlockImportPreset.Text" xml:space="preserve">
@@ -1238,9 +1211,6 @@ OpenBlade повторно проверит и остановит работаю
     <value>Тайм-аут бездействия</value>
   </data>
   <data name="MainWindow_TextBlockInactivityTimeout2.Text" xml:space="preserve">
-    <value>Тайм-аут бездействия</value>
-  </data>
-  <data name="MainWindow_TextBlockInactivityTimeout3.Text" xml:space="preserve">
     <value>Тайм-аут бездействия</value>
   </data>
   <data name="MainWindow_TextBlockIncreaseHowStronglyAudioLevelsDriveThe.Text" xml:space="preserve">
@@ -1297,9 +1267,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockLaptopLidLogo.Text" xml:space="preserve">
     <value>Логотип на крышке ноутбука</value>
   </data>
-  <data name="MainWindow_TextBlockLaptopLidLogo2.Text" xml:space="preserve">
-    <value>Логотип на крышке ноутбука</value>
-  </data>
   <data name="MainWindow_TextBlockLaptopLogo.Text" xml:space="preserve">
     <value>Логотип ноутбука</value>
   </data>
@@ -1307,9 +1274,6 @@ OpenBlade повторно проверит и остановит работаю
     <value>Производительность ноутбука</value>
   </data>
   <data name="MainWindow_TextBlockLaptopPerformance2.Text" xml:space="preserve">
-    <value>Производительность ноутбука</value>
-  </data>
-  <data name="MainWindow_TextBlockLaptopPerformance3.Text" xml:space="preserve">
     <value>Производительность ноутбука</value>
   </data>
   <data name="MainWindow_TextBlockLatestRelease.Text" xml:space="preserve">
@@ -1468,9 +1432,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_TextBlockRefreshRate2.Text" xml:space="preserve">
     <value>Частота обновления</value>
   </data>
-  <data name="MainWindow_TextBlockRefreshRate3.Text" xml:space="preserve">
-    <value>Частота обновления</value>
-  </data>
   <data name="MainWindow_TextBlockReleaseNotes.Text" xml:space="preserve">
     <value>Примечания к выпуску</value>
   </data>
@@ -1562,9 +1523,6 @@ OpenBlade повторно проверит и остановит работаю
     <value>Анимация запуска</value>
   </data>
   <data name="MainWindow_TextBlockStartupAnimation2.Text" xml:space="preserve">
-    <value>Анимация запуска</value>
-  </data>
-  <data name="MainWindow_TextBlockStartupAnimation3.Text" xml:space="preserve">
     <value>Анимация запуска</value>
   </data>
   <data name="MainWindow_TextBlockStatusRow.Text" xml:space="preserve">
@@ -1682,9 +1640,6 @@ OpenBlade повторно проверит и остановит работаю
     <value>Режим питания Windows</value>
   </data>
   <data name="MainWindow_TextBlockWindowsPowerMode2.Text" xml:space="preserve">
-    <value>Режим питания Windows</value>
-  </data>
-  <data name="MainWindow_TextBlockWindowsPowerMode3.Text" xml:space="preserve">
     <value>Режим питания Windows</value>
   </data>
   <data name="MainWindow_TextBlockYourDashboardIsEmpty.Text" xml:space="preserve">
@@ -2476,9 +2431,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_DisplayBrightnessTitle.Text" xml:space="preserve">
     <value>Яркость дисплея</value>
   </data>
-  <data name="MainWindow_ProfileDisplayBrightnessCompactTitle.Text" xml:space="preserve">
-    <value>Яркость дисплея</value>
-  </data>
   <data name="MainWindow_ProfileDisplayBrightnessTitle.Text" xml:space="preserve">
     <value>Яркость дисплея</value>
   </data>
@@ -3185,9 +3137,6 @@ OpenBlade повторно проверит и остановит работаю
   <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
     <value>Удалить из профиля</value>
   </data>
-  <data name="MainWindow_CoolingPadProfileCompactTitle.Text" xml:space="preserve">
-    <value>Охлаждающая подставка</value>
-  </data>
   <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
     <value>Охлаждающая подставка</value>
   </data>
@@ -3196,5 +3145,11 @@ OpenBlade повторно проверит и остановит работаю
   </data>
   <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
     <value>Активный профиль питания</value>
+  </data>
+  <data name="MainWindow_DisplayGpuModeTitle.Text" xml:space="preserve">
+    <value>Режим GPU</value>
+  </data>
+  <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
+    <value>Режим экрана</value>
   </data>
 </root>

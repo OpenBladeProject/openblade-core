@@ -326,6 +326,21 @@ const WITHOUT_READBACK: Lighting = Lighting {
     wave_direction: true,
     ..BRIGHTNESS_AND_LOGO
 };
+const WITHOUT_READBACK_OR_LOGO: Lighting = Lighting {
+    logo_storage: None,
+    ..WITHOUT_READBACK
+};
+/// Base models. Their sources show no Wave.
+const WITHOUT_WAVE: Lighting = Lighting {
+    effects: &[Off, Static, Spectrum, Breathing],
+    observed_effects: &[Static, Spectrum, Breathing, Tidal, AudioMeter],
+    wave_direction: false,
+    ..WITHOUT_READBACK_OR_LOGO
+};
+const STEALTH: Lighting = Lighting {
+    observed_effects: &[Static, Spectrum, Breathing, AudioMeter],
+    ..WITHOUT_WAVE
+};
 const MCU_STANDARD: Lighting = Lighting {
     keyboard: Keyboard::McuStandardSetter,
     effects: WITHOUT_KEY_EFFECTS,
@@ -470,3 +485,21 @@ pub(super) const RZ09_0351: Lighting = BRIGHTNESS;
 pub(super) const RZ09_0369: Lighting = BRIGHTNESS;
 pub(super) const RZ09_0301: Lighting = MCU_STANDARD;
 pub(super) const RZ09_0300: Lighting = BRIGHTNESS;
+pub(super) const RZ09_03135: Lighting = WITHOUT_READBACK_OR_LOGO;
+pub(super) const RZ09_0329: Lighting = WITHOUT_READBACK;
+pub(super) const RZ09_0368: Lighting = WITHOUT_READBACK;
+pub(super) const RZ09_0367: Lighting = WITHOUT_READBACK;
+pub(super) const RZ09_0410: Lighting = WITHOUT_WAVE;
+pub(super) const RZ09_0485: Lighting = WITHOUT_READBACK_OR_LOGO;
+pub(super) const RZ09_0288: Lighting = WITHOUT_READBACK;
+pub(super) const RZ09_0270: Lighting = WITHOUT_WAVE;
+pub(super) const RZ09_0238_0233: Lighting = WITHOUT_READBACK;
+pub(super) const RZ09_0238_0240: Lighting = WITHOUT_READBACK_OR_LOGO;
+pub(super) const RZ09_0281: Lighting = STEALTH;
+pub(super) const RZ09_0310: Lighting = STEALTH;
+pub(super) const RZ09_03102: Lighting = STEALTH;
+pub(super) const RZ09_0327: Lighting = STEALTH;
+pub(super) const RZ09_0582: Lighting = Lighting {
+    logo_storage: Some(1),
+    ..WITHOUT_READBACK
+};

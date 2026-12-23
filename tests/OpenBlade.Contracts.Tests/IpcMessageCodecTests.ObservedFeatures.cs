@@ -171,18 +171,7 @@ public sealed partial class IpcMessageCodecTests
     }
 
     [Fact]
-    public async Task LocalDimming_MalformedClearAdmissionIsRejectedOnRead()
-    {
-        ServiceServerFrame frame = new ServiceStatusEvent(OpenBladeIpc.ProtocolVersion, CreateObservedFeatureStatus());
-        JsonObject root = Assert.IsType<JsonObject>(
-            JsonNode.Parse(JsonSerializer.Serialize<ServiceServerFrame>(frame)));
-        JsonObject capabilities = Assert.IsType<JsonObject>(
-            root[nameof(ServiceStatusEvent.Status)]![nameof(ServiceStatusSnapshot.Capabilities)]);
-        JsonObject localDimming = Assert.IsType<JsonObject>(capabilities[nameof(DeviceCapabilities.LocalDimming)]);
-        localDimming[nameof(LocalDimmingCapabilities.Access)] = (int)DeviceFeatureAccess.ObservedOnly;
-        using MemoryStream stream = FrameJson(root.ToJsonString());
-
-        await Assert.ThrowsAsync<InvalidDataException>(() =>
-            IpcMessageCodec.ReadServerFrameAsync(stream, CancellationToken.None));
-    }
+    public Task LocalDimming_MalformedClearAdmissionIsRejectedOnRead() =>
+        AssertChangedCapabilityIsRejectedOnReadAsync(CreateObservedFeatureStatus(), capabilities =>
+            ReplaceAccess(capabilities["localDimming"]!.AsObject(), "access", DeviceFeatureAccess.ObservedOnly));
 }

@@ -1,5 +1,10 @@
 //! Development contracts for the Windows host.
 
+// `native_package.rs` compiles into this library and into the Service. This
+// lets both copies name the client's guardian image by one path.
+#[cfg(all(windows, feature = "service-fan-stop-guardian-client-v1"))]
+extern crate self as openblade_windows_host;
+
 pub mod configuration;
 pub mod cpu_worker;
 pub mod json_object;

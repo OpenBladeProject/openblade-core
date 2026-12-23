@@ -88,7 +88,7 @@ public sealed class WindowsModelCommandTraceTests : IDisposable
             Directory.GetFiles(directory).Select(static path => Path.GetFileNameWithoutExtension(path)!).Order(StringComparer.Ordinal));
         Assert.InRange(Directory.GetFiles(directory).Sum(static path => new FileInfo(path).Length), 1, MaximumTotalBytes);
         string[] models = [.. ExperimentalBladeModels.All.Select(static model => model.ProductId.ToString("X4", CultureInfo.InvariantCulture))];
-        Assert.Equal(23, models.Length);
+        Assert.Equal(38, models.Length);
         foreach (string area in Areas)
         {
             (string name, IReadOnlyList<TraceFixture.Entry> entries) = TraceFixture.Parse(

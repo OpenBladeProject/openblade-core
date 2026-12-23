@@ -25,13 +25,39 @@ pub enum ReportEncodingError {
     DestinationLength { actual: usize },
 }
 
-/// The exact-model getter vocabulary; broader saved settings may include Boost.
+/// The Custom levels RZ09-0581 offers, one per component; broader saved
+/// settings may include Boost.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
 pub enum CustomPerformanceLevel {
     Low = 0,
     Medium = 1,
     High = 2,
+}
+
+/// A Custom level the firmware can store and the 0D/87 getter return. Only the
+/// CPU has the last two, which Synapse can leave behind: Boost, and the level
+/// Synapse stores while its CPU overclocking option is on. Reading one does not
+/// make it a level this model offers, so no setter takes this type.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[repr(u8)]
+pub enum StoredCustomLevel {
+    Low = 0,
+    Medium = 1,
+    High = 2,
+    Boost = 3,
+    SynapseCpuOverclock = 4,
+}
+
+impl StoredCustomLevel {
+    pub fn offered(self) -> Option<CustomPerformanceLevel> {
+        match self {
+            Self::Low => Some(CustomPerformanceLevel::Low),
+            Self::Medium => Some(CustomPerformanceLevel::Medium),
+            Self::High => Some(CustomPerformanceLevel::High),
+            Self::Boost | Self::SynapseCpuOverclock => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

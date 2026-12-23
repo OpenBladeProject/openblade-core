@@ -250,6 +250,8 @@ public sealed class SetupPayloadNativeFolderTests
         public Stream OpenRead(string path) => inner.OpenRead(Record(path));
         public void MoveDirectory(string source, string destination) => inner.MoveDirectory(source, destination);
         public void DeleteDirectory(string path) => inner.DeleteDirectory(path);
+        public FileStream OpenJournal(string path, FileMode mode) => inner.OpenJournal(path, mode);
+        public void DeleteFile(string path) => inner.DeleteFile(path);
 
         public void CopyFile(string source, string destination)
         {

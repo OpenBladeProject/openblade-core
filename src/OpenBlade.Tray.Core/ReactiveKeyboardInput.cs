@@ -593,20 +593,6 @@ public static class RazerBladeReactiveInputDevice
     }
 }
 
-public static class Rz09_0581ReactiveInputDevice
-{
-    public static bool IsTargetPath(string? path) =>
-        RazerBladeReactiveInputDevice.ClassifyPath(path)
-            == RazerBladeInputDeviceKind.Rz09_0581;
-}
-
-public static class Rz09_0528ReactiveInputDevice
-{
-    public static bool IsTargetPath(string? path) =>
-        RazerBladeReactiveInputDevice.ClassifyPath(path)
-            == RazerBladeInputDeviceKind.Rz09_0528;
-}
-
 // Standard USB keyboard usages from each model's pinned regional descriptors.
 // Windows HidP_TranslateUsagesToI8042ScanCodes independently verifies these
 // scan-code bindings; physical output is selected by each admitted backend.

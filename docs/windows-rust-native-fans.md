@@ -45,10 +45,8 @@ Custom with Automatic fans and HyperBoost (mode 7 with Automatic fans), on any
 power source: Stop reads only the pair for this, not 07/8C. Managed does the
 same: `ExactFanControlOwnership.ObserveTopology` clears ownership on any
 confirmed Automatic fan mode, and shutdown cleanup writes nothing when fans
-already use firmware Automatic. One difference remains: managed's read rejects
-Custom High/High with Automatic fans (`MapThermalState` throws), so managed
-keeps ownership there, while native Stop reads no Custom levels and settles
-it. The 51 row repeats the owner's record,
+already use firmware Automatic. Stop reads no Custom levels, so it settles
+Custom with Automatic fans whatever its levels, as managed does. The 51 row repeats the owner's record,
 including the source it recorded. The old selector is never written back first.
 
 An explicit Automatic request closes the owner the same way when it has
@@ -58,11 +56,8 @@ decoded 07/8C source to resolve the saved intent: a classified class, or
 unclassified external power (source 3) with fresh Windows AC presence (see
 [unclassified external power](windows-native-thermal-mutation.md#unclassified-external-power)).
 Its baseline read uses the same Custom getter as every native observation, so
-a Custom reply publishes the levels it read. Custom High/High with Automatic
-fans, which native and managed reads both reject, has no baseline: the request
-is Blocked, saves no intent and keeps the owner, and Stop still settles it.
-A saved Balanced or
-Performance preset that differs from the observed selector on external power
+a Custom reply publishes the levels it read, or `null` levels for a pair this
+model does not offer, such as High/High. A saved Balanced or Performance preset that differs from the observed selector on external power
 writes its own pair and closes with 50. The reply names the firmware selector
 only when it differs from the owner's recorded Balanced or Performance
 selector, claims the saved preset only when the readback confirms it, and
@@ -204,6 +199,27 @@ injected/private-root tests. No installed-native execution, provider execution,
 hardware observation, installation or sleep/resume test establishes this slice.
 Stop guardian, duty control, cooling pad, broad automation, other models,
 full Windows replacement and coordinated runtime/package cutover remain later work.
+
+## Manual fans under a battery selector
+
+Synapse can leave selector 3 (Battery Saver) or 6 (Battery Balanced) with the
+manual flag set. Native returns those fans to Automatic only through a saved
+destination ([Apply on fan handback](windows-native-thermal-mutation.md#apply-on-fan-handback)).
+Without one, or when the saved preset is a battery preset and the charger is
+unread or rejected, `Plan::select_toward` has no plan: nothing is written and
+the fans stay manual.
+
+Since main 863952f3 (#1109) managed hands them back on such a charger too. It
+keeps the reported selector, clears only its fan flag with one `0D/02` per
+zone, reads both zones again before each write, accepts a second zone that
+firmware already returned to Automatic, and restores no saved performance
+(`OrdinaryThermalPowerAdmission`, `ProductionBatteryPort.SetFan`,
+`ControlCoordinator`). Native needs four things for that, which this port does
+not have: a fan pair for selectors 3 and 6 (`FanPair::state` admits 0 and 2),
+an owner record that names them without a destination, reserved transactions for
+the reread before each setter, and a settled outcome for a zone that needed no
+write. Its power admission is ready: a fan command without a carried preset is
+already admitted on unclassified power with fresh Windows AC presence.
 
 ## Manual fan curve (`service-fan-curve-v1`)
 
