@@ -42,6 +42,7 @@ foreach ($name in $Suite) {
     # Skipped tests do not count as executed.
     [xml]$report = Get-Content -LiteralPath (Join-Path $results "$name.trx") -Raw
     $executed = [int]$report.TestRun.ResultSummary.Counters.executed
+    Remove-Item -LiteralPath $results -Recurse -Force
     if ($executed -lt $minimumTests[$name]) {
         throw "Native $name package tests ran $executed tests; at least $($minimumTests[$name]) must run."
     }
