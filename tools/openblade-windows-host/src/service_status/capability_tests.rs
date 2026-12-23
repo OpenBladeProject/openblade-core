@@ -251,8 +251,12 @@ mod projections {
     }
 
     fn read(performance: ObservedPerformance, fresh: bool) -> Snapshot {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
-        base().with_mailbox_read(performance, ReadConfirmation::new(deadline, move || fresh))
+        let taken = tokio::time::Instant::now();
+        let deadline = taken + Duration::from_secs(60);
+        base().with_mailbox_read(
+            performance,
+            ReadConfirmation::new(taken, deadline, move || fresh),
+        )
     }
 
     fn capabilities(status: &Snapshot) -> Option<&FeatureRecord> {

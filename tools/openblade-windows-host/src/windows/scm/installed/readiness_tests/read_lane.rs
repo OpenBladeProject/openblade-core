@@ -11,7 +11,7 @@ fn observe_state(n: u32) -> Value {
 
 /// The observation readiness creates for an ObserveState, with a deadline the
 /// host's delays do not reach.
-async fn client_observation(rig: &Rig) -> Observation {
+pub(super) async fn client_observation(rig: &Rig) -> Observation {
     let request: crate::service_status::StatusRequest =
         serde_json::from_value(observe_state(9)).unwrap();
     let mut source = rig.source.lock().await;
@@ -19,7 +19,7 @@ async fn client_observation(rig: &Rig) -> Observation {
 }
 
 /// Polls `reply` for long enough that a refusal would have arrived.
-async fn unanswered(reply: impl std::future::Future) {
+pub(super) async fn unanswered(reply: impl std::future::Future) {
     tokio::select! {
         _ = reply => panic!("answered while the lane is held"),
         () = tokio::time::sleep(Duration::from_millis(50)) => {}
@@ -142,8 +142,69 @@ async fn the_service_s_own_read_never_queues() {
     fresh_observe(&rig).await;
     let lane = rig.reader.read_lane_for_tests();
     let held = lane.lock().await;
-    assert!(rig.observe(Duration::from_secs(2)).await.unwrap().is_none());
+    let mut own = rig
+        .source
+        .lock()
+        .await
+        .observe_performance(USER, Instant::now() + HANG_GUARD);
+    std::future::poll_fn(|cx| {
+        assert!(
+            matches!(own.as_mut().poll(cx), Poll::Ready(Ok(None))),
+            "refused at once"
+        );
+        Poll::Ready(())
+    })
+    .await;
     drop(held);
     assert!(rig.observe(Duration::from_secs(2)).await.unwrap().is_some());
+    rig.stop().await;
+}
+
+/// Readings are ordered by when their job held the lane, not by when a write
+/// stores its own: a write's earlier reading neither discards nor replaces a
+/// later observation, and a later one still discards an earlier observation.
+#[tokio::test]
+async fn a_write_s_reading_yields_to_a_later_observation_only() {
+    let rig = Rig::new(MemoryFiles::default());
+    fresh_observe(&rig).await;
+    let earlier = rig.observe(HANG_GUARD).await.unwrap().expect("a reading");
+    for later_write in [false, true] {
+        let held = Arc::new(AtomicBool::new(false));
+        let holding = {
+            let mut state = rig.port.state.lock().unwrap();
+            state.held_read = Some(held.clone());
+            state.holding.clone()
+        };
+        let mut observation = client_observation(&rig).await;
+        tokio::select! {
+            _ = &mut observation => panic!("the held read returned"),
+            () = holding.notified() => {}
+        }
+        let stored = if later_write {
+            let taken = Instant::now();
+            rig.source
+                .lock()
+                .await
+                .publications()
+                .unwrap()
+                .borrow()
+                .active
+                .clone()
+                .with_mailbox_read(
+                    openblade_domain::thermal_observation::ObservedPerformance::BalancedAutomatic,
+                    crate::service_status::ReadConfirmation::new(taken, taken + HANG_GUARD, || {
+                        true
+                    }),
+                )
+        } else {
+            earlier.clone()
+        };
+        rig.reader.retain_mutation(&stored);
+        release_held_read(&rig, &held);
+        assert_eq!(observation.await.unwrap().is_none(), later_write);
+        let completed = rig.reader.last_completed_for_tests();
+        rig.reader.retain_mutation(&earlier);
+        assert_eq!(rig.reader.last_completed_for_tests(), completed, "kept");
+    }
     rig.stop().await;
 }

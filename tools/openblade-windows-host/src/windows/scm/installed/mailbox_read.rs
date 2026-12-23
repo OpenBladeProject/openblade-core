@@ -1465,6 +1465,14 @@ impl MailboxSource {
             }
         }
     }
+    /// `ReadSource::rebase_mutation`; without a reader no later reading exists.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn rebase_mutation(&self, status: &Snapshot, latest: &Snapshot) -> Snapshot {
+        match self {
+            Self::Reader(reader) => reader.rebase_mutation(status, latest),
+            Self::NoReader { .. } => status.rebase_thermal_mutation(latest),
+        }
+    }
     pub(super) fn next_refresh(&self) -> Option<Instant> {
         match self {
             Self::Reader(reader) => reader.next_refresh(),
@@ -1636,10 +1644,6 @@ pub(super) struct ReadSource {
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_startup: super::fan_stop_startup::Startup,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
-    /// When the job behind `last` started, or when a mutation's result was
-    /// retained as it. A mutation may be retained while an observation waits
-    /// for its GPU sample, whose older reading is never stored over it.
-    newest_job: Rc<std::cell::Cell<Option<Instant>>>,
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
@@ -1792,7 +1796,6 @@ impl ReadSource {
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_startup: Default::default(),
             last: Rc::default(),
-            newest_job: Rc::default(),
             verification: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
@@ -2459,8 +2462,7 @@ impl ReadSource {
             if admission != Some(reading.admission) || Instant::now() >= deadline {
                 return Ok(None);
             }
-            // A mutation's result was retained while this job waited for its
-            // GPU sample: this reading is older than the one published.
+            // A reading taken after this one is never replaced by it.
             if source.superseded(started) {
                 return Ok(None);
             }
@@ -2493,7 +2495,7 @@ impl ReadSource {
             );
             let mut observed = current.with_mailbox_read(
                 reading.performance,
-                crate::service_status::ReadConfirmation::new(deadline, move || {
+                crate::service_status::ReadConfirmation::new(started, deadline, move || {
                     lease.authorize() == Some(proof)
                 }),
             );
@@ -2512,7 +2514,7 @@ impl ReadSource {
                     .with_live_readings(live, battery_power, fans, cpu, gpu)
                     .with_battery_health(source.live.battery_health());
             }
-            source.retain(&observed, started);
+            source.retain(&observed);
             source.decorate(&publisher, None)?;
             // The reply carries the firmware versions publication N carries.
             #[cfg(feature = "service-live-readings-v1")]
@@ -2566,18 +2568,23 @@ impl ReadSource {
     pub(super) fn confirm_drained(&self) -> io::Result<()> {
         self.lease.confirm_drained()
     }
-    /// Stores the reading of the job started at `job` as the last one.
-    fn retain(&self, snapshot: &Snapshot, job: Instant) {
-        self.newest_job.set(Some(job));
+    /// Stores the reading `snapshot` carries as the last one.
+    fn retain(&self, snapshot: &Snapshot) {
         *self.last.borrow_mut() = Some((snapshot.clone(), Instant::now()));
         // Every caller checked that the reading's admission is current.
         if let Some(admission) = self.lease.authorize() {
             self.verification.confirmed(admission);
         }
     }
-    /// Whether a job started after `job` already stored its reading.
-    fn superseded(&self, job: Instant) -> bool {
-        self.newest_job.get().is_some_and(|newest| newest > job)
+    /// Whether the last stored reading was taken after `taken`. The read lane
+    /// orders the readings, and each is dated while or as its job leaves it
+    /// (`ReadConfirmation`), not when its request stores it.
+    fn superseded(&self, taken: Instant) -> bool {
+        self.last
+            .borrow()
+            .as_ref()
+            .and_then(|(last, _)| last.mailbox_read_taken())
+            .is_some_and(|last| last > taken)
     }
 }
 
@@ -2824,10 +2831,29 @@ impl ReadSource {
             .external();
         Ok(value.with_external_changes(external))
     }
+    /// Stores a write's fresh reading, unless a later job's is stored already.
     pub(super) fn retain_mutation(&self, snapshot: &Snapshot) {
-        if snapshot.has_fresh_mailbox_read() {
-            self.retain(snapshot, Instant::now());
+        if snapshot.has_fresh_mailbox_read() && !self.reading_superseded(snapshot) {
+            self.retain(snapshot);
         }
+    }
+    fn reading_superseded(&self, snapshot: &Snapshot) -> bool {
+        snapshot
+            .mailbox_read_taken()
+            .is_some_and(|taken| self.superseded(taken))
+    }
+    /// A write's `status` on the `latest` publication. An observation queued
+    /// behind the write's job may finish before the write does, which still
+    /// awaits its GPU clocks or another step: the later reading then stays
+    /// published, and the write adds only its saved intent.
+    fn rebase_mutation(&self, status: &Snapshot, latest: &Snapshot) -> Snapshot {
+        if self.reading_superseded(status) {
+            return status
+                .clone()
+                .without_thermal_observation()
+                .rebase_thermal_mutation(latest);
+        }
+        status.rebase_thermal_mutation(latest)
     }
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
@@ -3622,6 +3648,28 @@ mod tests {
             inactive: status(1),
         }))
         .0
+    }
+
+    /// The wait for the read lane may outlive the read admission. The lane
+    /// itself refuses then, so the observation asks for no sample and starts
+    /// no job.
+    #[tokio::test]
+    async fn an_observe_state_whose_admission_ended_in_the_wait_gets_no_lane() {
+        for ended in [false, true] {
+            let (source, custody, _held) = compose(BlockAt::Verify);
+            let lane = source.operation.clone();
+            let holder = lane.lock().await;
+            let entry = source.enter_observation(true);
+            tokio::pin!(entry);
+            std::future::poll_fn(|cx| {
+                assert!(entry.as_mut().poll(cx).is_pending(), "waits");
+                std::task::Poll::Ready(())
+            })
+            .await;
+            custody.live.store(!ended, Ordering::Release);
+            drop(holder);
+            assert_eq!(entry.await.is_none(), ended);
+        }
     }
 
     #[tokio::test]

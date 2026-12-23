@@ -1725,15 +1725,21 @@ pub(crate) struct DisplayAutomationFields<'a> {
 // In-process evidence only. Never deserialized from a caller or retained status.
 #[derive(Clone)]
 pub(crate) struct ReadConfirmation {
+    // When its job held the device: the order of the readings.
+    taken: tokio::time::Instant,
     deadline: tokio::time::Instant,
     guard: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 }
 impl ReadConfirmation {
+    /// The witness of a reading whose job held the device at `taken`, valid
+    /// until `deadline` while `guard` holds.
     pub(crate) fn new(
+        taken: tokio::time::Instant,
         deadline: tokio::time::Instant,
         guard: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
+            taken,
             deadline,
             guard: std::sync::Arc::new(guard),
         }
@@ -2374,6 +2380,12 @@ impl Snapshot {
         self.read_confirmation
             .as_ref()
             .is_some_and(ReadConfirmation::valid)
+    }
+    /// When the job whose reading this status carries held the device, however
+    /// long ago; `None` without a reading.
+    #[cfg(all(windows, feature = "service-mailbox-observation-v1"))]
+    pub(crate) fn mailbox_read_taken(&self) -> Option<tokio::time::Instant> {
+        self.read_confirmation.as_ref().map(|read| read.taken)
     }
     /// The confirmed fans managed `DeviceSubsystemOrder.ForTransition` reads:
     /// the last confirmed fan mode, which managed retains between

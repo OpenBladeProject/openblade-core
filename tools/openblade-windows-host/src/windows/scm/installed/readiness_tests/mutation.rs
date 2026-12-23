@@ -2245,7 +2245,8 @@ async fn a_fenced_record_blocks_a_status_with_a_fresh_read() {
     let rig = Rig::new(files);
     rig.get().await;
     let fresh = || {
-        let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(60);
+        let taken = tokio::time::Instant::now();
+        let deadline = taken + std::time::Duration::from_secs(60);
         crate::service_status::Snapshot::observed_read_only(
             0,
             0,
@@ -2257,7 +2258,7 @@ async fn a_fenced_record_blocks_a_status_with_a_fresh_read() {
         )
         .with_mailbox_read(
             openblade_domain::thermal_observation::ObservedPerformance::BalancedAutomatic,
-            crate::service_status::ReadConfirmation::new(deadline, || true),
+            crate::service_status::ReadConfirmation::new(taken, deadline, || true),
         )
     };
     let blocked = |status: crate::service_status::Snapshot| {

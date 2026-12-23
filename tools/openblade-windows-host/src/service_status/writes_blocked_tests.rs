@@ -12,11 +12,12 @@ const EXTERNAL: bool = false;
 /// A verified status with a fresh read, as `ReadSource` projects it before
 /// the fold.
 fn read(on_battery: bool, fresh: bool) -> Snapshot {
-    let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+    let taken = tokio::time::Instant::now();
+    let deadline = taken + Duration::from_secs(60);
     Snapshot::observed_read_only(0, 0, on_battery, false, vec![], None, "Awaiting.".into())
         .with_mailbox_read(
             ObservedPerformance::BalancedAutomatic,
-            ReadConfirmation::new(deadline, move || fresh),
+            ReadConfirmation::new(taken, deadline, move || fresh),
         )
 }
 

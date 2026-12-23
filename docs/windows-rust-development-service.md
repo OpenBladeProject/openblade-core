@@ -1329,8 +1329,11 @@ Known differences from managed:
   it, such as the read the Service owes itself as it starts, waits for its turn
   as managed's waits for its operation gate. The wait counts against the
   request's two seconds, and a suspend or a Fan Stop delegation that arrives
-  meanwhile still refuses it. The Service's own reads never wait: one that finds
-  the lane held is asked for again by its loop.
+  meanwhile still refuses it. A write that still awaits its GPU clocks after its
+  job lets a waiting ObserveState read first; the readings are ordered by their
+  jobs, so that later one is answered, published and kept over the write's own.
+  The Service's own reads never wait: one that finds the lane held is asked for
+  again by its loop.
 
 #### Diagnostic export (read-only)
 
