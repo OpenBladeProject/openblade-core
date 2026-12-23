@@ -5,6 +5,8 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+## [0.93.2-nightly.126] - 2026-12-23
+
 ### Added
 
 - OpenBlade now supports 15 more laptops: Blade 18 (2026), Blade 15 (2023), Blade 15 Base (2018 and Mid 2021), Blade 15 Advanced (2018 in black and Mercury White, Early 2019 and Early 2021), Blade 15 Studio Edition (Late 2019), Blade Pro 17 (Early 2020 and Early 2021), and Blade Stealth 13 (Early 2019, Late 2019, Early 2020 and Late 2020). They get performance modes, fixed fan speeds and curves, and keyboard lighting; see [controls by model](docs/experimental-blade-support.md#december-2026-models). These laptops still need testing by owners. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
@@ -1445,7 +1447,8 @@ Stable release of 0.87.0-nightly.124. It includes every change in the nightly se
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.88.1-nightly.125...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.93.2-nightly.126...HEAD
+[0.93.2-nightly.126]: https://github.com/OpenBladeProject/openblade-core/compare/v0.88.1-nightly.125...v0.93.2-nightly.126
 [0.88.1-nightly.125]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...v0.88.1-nightly.125
 [0.87.0]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...v0.87.0
 [0.87.0-nightly.124]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...v0.87.0-nightly.124
