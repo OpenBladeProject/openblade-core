@@ -3713,6 +3713,7 @@ public sealed class ControlCoordinator
         ConfirmedDeviceState right) =>
         left.Performance == right.Performance
         && left.CustomPerformance == right.CustomPerformance
+        && left.UnofferedCustomPerformance == right.UnofferedCustomPerformance
         && left.GpuClockOffsets?.Current == right.GpuClockOffsets?.Current
         && left.Fans == right.Fans
         && left.HyperBoostActive == right.HyperBoostActive;

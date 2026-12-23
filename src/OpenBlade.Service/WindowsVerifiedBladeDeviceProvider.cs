@@ -1157,6 +1157,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                     // Null marks HyperBoost activity unknown, never off.
                     HyperBoostActive = performanceFan?.HyperBoostActive,
                     CustomPerformance = performanceFan?.CustomPerformance,
+                    UnofferedCustomPerformance = performanceFan?.UnofferedCustomPerformance,
                     GpuClockOffsets = gpuOffsets,
                     LogoLighting = logo,
                     LocalDimmingActive = localDimming,
@@ -1343,6 +1344,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                 {
                     HyperBoostActive = performanceFan.HyperBoostActive,
                     CustomPerformance = performanceFan.CustomPerformance,
+                    UnofferedCustomPerformance = performanceFan.UnofferedCustomPerformance,
                     GpuClockOffsets = managedGpuClockOffsets,
                 };
             }

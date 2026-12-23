@@ -3226,6 +3226,21 @@ public sealed partial class IpcMessageCodecTests
         Assert.Equal(active, actual.ConfirmedState!.HyperBoostActive);
     }
 
+    // The pair stays inside the service, so clients of the same protocol keep
+    // reading the message. They see Custom without levels.
+    [Fact]
+    public async Task UnofferedCustomPerformance_IsNotSentToClients()
+    {
+        var confirmed = new ConfirmedDeviceState(PerformancePreset.Custom, FanMode.Automatic, null, null)
+        {
+            UnofferedCustomPerformance = new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High),
+        };
+
+        ServiceStatusSnapshot actual = await RoundTripStatusAsync(CreateStatus() with { ConfirmedState = confirmed });
+
+        Assert.Equal(confirmed with { UnofferedCustomPerformance = null }, actual.ConfirmedState);
+    }
+
     [Fact]
     public void ConfirmedDeviceState_DefaultsHyperBoostToConfirmedInactive()
     {

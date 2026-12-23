@@ -2782,11 +2782,14 @@ internal sealed partial class ProductionBatteryPort :
             || cpu == CustomPerformanceLevel.High && gpu == CustomPerformanceLevel.High)
         {
             // Synapse can leave Custom active at a pair outside that vocabulary. The paired
-            // selector and fan flag are still confirmed, so keep only the levels unknown.
+            // selector and fan flag are still confirmed, so report the levels apart from the ones OpenBlade offers.
             // Failing the read would block every control, including leaving Custom.
             session.RetainQueryFailure(0x0D, 0x87, FirmwareQueryOutcome.ModelAdmissionRejected);
             return new(PerformancePreset.Custom,
-                state == ThermalModeState.CustomManual ? FanMode.Maximum : FanMode.Automatic);
+                state == ThermalModeState.CustomManual ? FanMode.Maximum : FanMode.Automatic)
+            {
+                UnofferedCustomPerformance = new(cpu, gpu),
+            };
         }
 
         return new ProductionPerformanceFanState(

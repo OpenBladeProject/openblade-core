@@ -288,8 +288,14 @@
   <data name="MainWindow_DashboardChargeLimitSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Предел заряда</value>
   </data>
+  <data name="MainWindow_DashboardCustomCpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Неизвестный уровень</value>
+  </data>
   <data name="MainWindow_DashboardCustomCpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Пользовательский уровень CPU</value>
+  </data>
+  <data name="MainWindow_DashboardCustomGpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Неизвестный уровень</value>
   </data>
   <data name="MainWindow_DashboardCustomGpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Пользовательский уровень GPU</value>

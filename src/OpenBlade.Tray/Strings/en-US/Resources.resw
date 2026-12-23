@@ -288,8 +288,14 @@
   <data name="MainWindow_DashboardChargeLimitSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Charge limit</value>
   </data>
+  <data name="MainWindow_DashboardCustomCpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Unknown level</value>
+  </data>
   <data name="MainWindow_DashboardCustomCpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Custom CPU level</value>
+  </data>
+  <data name="MainWindow_DashboardCustomGpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Unknown level</value>
   </data>
   <data name="MainWindow_DashboardCustomGpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Custom GPU level</value>

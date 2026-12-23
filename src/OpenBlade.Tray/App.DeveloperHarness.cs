@@ -1787,13 +1787,14 @@ public partial class App
                 unclassified: state == "source-reviewed-unclassified");
             return;
         }
-        if (state is "experimental-custom" or "experimental-custom-usbc"
+        if (state is "experimental-custom" or "experimental-custom-usbc" or "custom-unknown-levels"
             or "hyperboost-usbc" or "hyperboost-usbc-blocked")
         {
             ApplyExperimentalCustomSnapshotState(window,
-                usbC: state != "experimental-custom",
+                usbC: state is not ("experimental-custom" or "custom-unknown-levels"),
                 hyperBoostActive: state == "hyperboost-usbc",
-                controllerBlocked: state == "hyperboost-usbc-blocked");
+                controllerBlocked: state == "hyperboost-usbc-blocked",
+                unknownLevels: state == "custom-unknown-levels");
             return;
         }
         if (state == "blade18-paused")
@@ -2098,7 +2099,8 @@ public partial class App
         MainWindow window,
         bool usbC = false,
         bool hyperBoostActive = false,
-        bool controllerBlocked = false)
+        bool controllerBlocked = false,
+        bool unknownLevels = false)
     {
         // Disconnected preview only: no service connection or hardware operations.
         var custom = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High)
@@ -2137,7 +2139,7 @@ public partial class App
             1, true, false, controllerBlocked ? (string[])["RazerAppEngine"] : [], null, [],
             "Experimental Custom preview", capabilities,
             new ConfirmedDeviceState(PerformancePreset.Custom, FanMode.Automatic, null, null)
-            { CustomPerformance = custom, HyperBoostActive = hyperBoostActive }, profiles,
+            { CustomPerformance = unknownLevels ? null : custom, HyperBoostActive = hyperBoostActive }, profiles,
             new DesiredDeviceState(
                 new ResolvedSetting<PerformancePreset>(PerformancePreset.Custom, SettingValueSource.PowerProfile),
                 new ResolvedSetting<FanMode>(FanMode.Automatic, SettingValueSource.PowerProfile),

@@ -48,6 +48,12 @@ public sealed record CustomPerformanceCombination(
         Enum.IsDefined(Cpu) && Enum.IsDefined(Gpu);
 }
 
+/// <summary>Active Custom levels that this laptop's capabilities do not offer.</summary>
+public sealed record UnofferedCustomPerformance(
+    CustomPerformanceLevel Cpu,
+    CustomPerformanceLevel Gpu,
+    bool MaximumFans = false);
+
 public sealed record CustomPerformanceCapabilities(
     IReadOnlySet<CustomPerformanceCombination> AllowedCombinations)
 {
@@ -651,6 +657,12 @@ public sealed record ConfirmedDeviceState(
     public bool? HyperBoostActive { get; init; } = false;
 
     public CustomPerformanceSettings? CustomPerformance { get; init; }
+
+    // The levels read while Custom is active at a pair OpenBlade does not offer, so
+    // CustomPerformance is null. It tells one such pair from another inside the
+    // service. It is not sent over IPC, offered or written.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public UnofferedCustomPerformance? UnofferedCustomPerformance { get; init; }
 
     public GpuClockOffsetCapabilities? GpuClockOffsets { get; init; }
 
