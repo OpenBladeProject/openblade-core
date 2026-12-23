@@ -5033,10 +5033,9 @@ Deviations from managed:
     read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
     serialization with `try_lock`: a busy reader skips it until the next
     pass, and the holder's read renews the retention. An `observeState`
-    that finds this read holding the lane waits for it
-    (`ReadSource::enter_observation`) and then reads, instead of being
-    refused as for any other busy read; this read waits on nothing an
-    observation holds. It never stops the reader.
+    that finds this read holding the lane waits for it and then reads, as
+    it does for every job (`ReadSource::enter_observation`). It never stops
+    the reader.
   - Maintenance read side effects. The read is a full observation of the
     exact device, published as the convergence loop's is, and kept that
     way: its publication is what keeps the retained status from expiring,

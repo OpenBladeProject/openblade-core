@@ -46,6 +46,8 @@ mod pool_pins;
 mod pool_seed;
 #[path = "profile_layer_lighting.rs"]
 mod profile_layer_lighting;
+#[path = "read_lane.rs"]
+mod read_lane;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
 #[cfg(feature = "service-temporary-charge-v1")]

@@ -1324,6 +1324,13 @@ Known differences from managed:
   steady state. Native also withdraws it in low power and publishes no
   `CheckingConnection`. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
+- One observation or write job uses the device at a time (the read lane,
+  `ReadSource::enter_observation`). An ObserveState that finds another job on
+  it, such as the read the Service owes itself as it starts, waits for its turn
+  as managed's waits for its operation gate. The wait counts against the
+  request's two seconds, and a suspend or a Fan Stop delegation that arrives
+  meanwhile still refuses it. The Service's own reads never wait: one that finds
+  the lane held is asked for again by its loop.
 
 #### Diagnostic export (read-only)
 
