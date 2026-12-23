@@ -423,20 +423,53 @@ pub fn valid_progress(destination: i32, progress: u8) -> bool {
         && (progress == Progress::KnownNotSubmitted as u8
             || chains.any(|chain| chain.iter().any(|step| *step as u8 == progress)))
 }
-/// Existing exact0581 performance-only policy; not a firmware prerequisite.
-/// Managed `DeferredPerformanceIntentMessage` defers on every external source
-/// (`PowerSourcePolicy.IsExternal`): full (0) and limited (2) adapters. On
-/// unclassified external power (3) the managed coordinator also leaves manual
-/// fans in place (its latent manual-fan intent writes nothing), so the
-/// performance pair is deferred there too.
+/// What a performance step applies saved or requested intent for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PerformanceStep {
+    /// A request that names a preset or clears one.
+    Explicit,
+    /// A user's reapply of changed settings: managed applies each changed
+    /// setting on its own (`ReapplyChangedSubsystemAsync`).
+    Reapply,
+    /// A reconciliation of all saved intent: managed `ApplyDesiredStateAsync`.
+    Transition,
+}
+/// Whether a performance step leaves its preset for the return to Automatic
+/// because the saved fans are manual (`desired_manual`). Exact0581 policy; not
+/// a firmware prerequisite.
+///
+/// - External power, classified (0 and 2) or not (3): while the fans are
+///   manual, for every step. Managed `DeferredPerformanceIntentMessage` defers
+///   an explicit request on every external source, and its coordinator leaves
+///   manual fans in place.
+/// - Battery (1), a whole reconciliation: whatever the current fans are, as
+///   managed's coordinator does (`latentManualPerformanceIntent`). The fans
+///   enter under the selector they are found with.
+/// - Battery, a reapply: while the fans are manual.
+/// - Battery, an explicit request: never. The preset is written, over fans
+///   OpenBlade owns through their return to Automatic.
+///
+/// Managed's coordinator rule has no power condition. On external power native
+/// still writes the preset before it enters the fans: without that step the
+/// fans could not enter from Silent or Custom, for which native has no reviewed
+/// manual state pair and managed does.
 pub fn defer_manual_performance(
     current: ObservedPerformance,
     power: i32,
     desired_manual: bool,
+    step: PerformanceStep,
 ) -> bool {
-    matches!(power, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
-        && desired_manual
-        && current.projection().1 != 0
+    let manual = current.projection().1 != 0;
+    desired_manual
+        && match power {
+            crate::automation::BATTERY => match step {
+                PerformanceStep::Explicit => false,
+                PerformanceStep::Reapply => manual,
+                PerformanceStep::Transition => true,
+            },
+            0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL => manual,
+            _ => false,
+        }
 }
 
 #[cfg(test)]
@@ -444,14 +477,28 @@ mod tests {
     extern crate std;
     use super::*;
     #[test]
-    fn manual_performance_defers_on_every_external_class_only() {
+    fn manual_performance_defers_on_external_power_and_when_reconciling_on_battery() {
+        use PerformanceStep::{Explicit, Reapply, Transition};
         for power in 0..=4 {
-            let external = matches!(power, 0 | 2 | 3);
-            let manual = ObservedPerformance::PerformanceManual;
-            assert_eq!(defer_manual_performance(manual, power, true), external);
-            assert!(!defer_manual_performance(manual, power, false));
-            let automatic = ObservedPerformance::PerformanceAutomatic;
-            assert!(!defer_manual_performance(automatic, power, true));
+            for step in [Explicit, Reapply, Transition] {
+                let defers = |current, desired_manual| {
+                    defer_manual_performance(current, power, desired_manual, step)
+                };
+                let manual = ObservedPerformance::PerformanceManual;
+                let automatic = ObservedPerformance::PerformanceAutomatic;
+                let external = matches!(power, 0 | 2 | 3);
+                assert_eq!(
+                    defers(manual, true),
+                    external || power == 1 && step != Explicit,
+                    "{power} {step:?}"
+                );
+                assert_eq!(
+                    defers(automatic, true),
+                    power == 1 && step == Transition,
+                    "{power} {step:?}"
+                );
+                assert!(!defers(manual, false) && !defers(automatic, false));
+            }
         }
     }
     #[test]

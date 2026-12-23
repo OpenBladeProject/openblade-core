@@ -888,21 +888,20 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
     gpu.profiles_gpu(2);
     let curve = MemoryFiles::default();
     curve.profiles(2);
-    let battery = MemoryFiles::default();
-    battery.profiles(2);
-    let mut document = battery.document("profiles.json");
-    document["profiles"]["battery"]["performance"] = json!(3);
-    document["profiles"]["battery"]["fans"] = json!(1);
-    battery.put("profiles.json", document);
-    battery.commit_configuration();
+    let silent = MemoryFiles::default();
+    silent.profiles(0);
+    let mut document = silent.document("profiles.json");
+    document["profiles"]["pluggedIn"]["fans"] = json!(1);
+    silent.put("profiles.json", document);
+    silent.commit_configuration();
     let unclassified = files_with_game(json!({"pluggedIn":{"performance":2}}));
     // (case, files, selector, adapter level, reconciliations that read
     // firmware, then the adapter level and explicit request that apply)
     let mut cases = vec![
         // The plugged-in profile's GPU tuning: refused after the reading.
         ("gpu", gpu, 2, 15, 1, 10, value(0, 1)),
-        // Fixed fans in the battery profile: no native plan on battery.
-        ("battery", battery, 3, 0, 1, 0, value(4, 1)),
+        // Fixed fans under a Silent profile: no native plan from Silent.
+        ("silent", silent, 5, 15, 1, 15, value(2, 1)),
         // An adapter that stays unclassified: transient, so retried twice.
         ("unclassified", unclassified, 0, 0x10, 3, 15, value(0, 1)),
     ];
@@ -917,9 +916,6 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
             let mut s = rig.port.state.lock().unwrap();
             s.actual = actual;
             s.recommended = 15;
-        }
-        if case == "battery" {
-            rig.metadata.store(1, Ordering::Release);
         }
         if case == "curve" {
             let curve = rig.request(fan_request(1, Some(2), 3700)).await;
@@ -946,15 +942,15 @@ async fn an_owed_reconciliation_reads_firmware_a_bounded_number_of_times() {
 
 /// A rule that saved intent alone refuses at every class Windows power
 /// admits reads no firmware and reserves no transaction pair: GPU tuning has
-/// no native writer and Fixed fans have no plan on battery. The refusal
-/// settles the debt.
+/// no native writer and a curve has no plan on battery. The refusal settles
+/// the debt.
 #[tokio::test]
 async fn a_rule_refused_by_saved_intent_alone_reads_no_firmware() {
     let files = MemoryFiles::default();
     files.profiles(2);
     let mut document = files.document("profiles.json");
     document["profiles"]["battery"]["performance"] = json!(3);
-    document["profiles"]["battery"]["fans"] = json!(1);
+    document["profiles"]["battery"]["fans"] = json!(2);
     document["profiles"]["battery"]["gpuClockTuning"] =
         json!({"enabled":true,"offsets":{"coreMegahertz":10,"memoryMegahertz":20}});
     files.put("profiles.json", document);

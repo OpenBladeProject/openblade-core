@@ -21,6 +21,7 @@ const HYPERBOOST_PENDING: i64 = 15;
 const PENDING_RECONCILIATION: i64 = 17;
 const BUDGET_EXHAUSTED: i64 = 18;
 const TOMBSTONED: i64 = 19;
+const INTERNAL_STATE_UNAVAILABLE: i64 = 21;
 /// The selector another controller leaves (Silent); the Game rule saves 2.
 const EXTERNAL: u8 = 5;
 /// `WTS_SESSION_LOCK`.
@@ -463,6 +464,112 @@ async fn fixed_fans() -> (Rig, Journal) {
     select(&rig, 0).await;
     (rig, journal)
 }
+/// A rig on battery whose battery profile (Battery Saver) saves Fixed fans,
+/// at `selector` with Automatic fans, after its first reconciliation.
+async fn battery_fixed(selector: u8) -> Rig {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let mut document = files.document("profiles.json");
+    document["profiles"]["battery"]["fans"] = json!(1);
+    files.put("profiles.json", document);
+    files.commit_configuration();
+    let rig = rig_at(files, selector);
+    rig.port.state.lock().unwrap().actual = 0;
+    rig.metadata.store(1, Ordering::Release);
+    report(&rig, 1, Some(r"C:\Tools\Other.exe")).await;
+    wired(&rig).await;
+    rig
+}
+/// The loop on battery with a battery profile that saves Fixed fans: fans
+/// another controller returned to Automatic are entered again under the
+/// selector they are found with, and the preset, which the Automatic reading
+/// contradicts too, waits for their return. The attempt is confirmed, so its
+/// budget is spent once and nothing repeats.
+#[tokio::test]
+async fn battery_fans_converge_with_their_preset_left_waiting() {
+    let rig = battery_fixed(0).await;
+    assert_eq!(device_state(&rig), ([0; 2], [1; 2]));
+    let _journal = run_loop(&rig);
+    select(&rig, 0).await;
+    observe(&rig, 1).await;
+    moved(&rig, 0, 0);
+    let status = observe(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    assert_eq!(convergence(&status)["state"], CONVERGING, "{status}");
+    let written = writes(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    assert_eq!(device_state(&rig), ([0; 2], [1; 2]));
+    let state = ledger(&rig);
+    assert!(state["inFlight"].is_null(), "{state}");
+    assert_eq!(state["tombstones"][0]["terminalDisposition"], 0, "{state}");
+    assert_eq!(state["budgets"][0]["consumedClaims"], 1, "{state}");
+    let status = rig.get().await;
+    assert_eq!(convergence(&status)["state"], MATCHED, "{status}");
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    rig.stop().await;
+}
+
+/// The loop enters the saved manual fans again after an explicit battery
+/// preset returned them, under that preset, as managed's Maintain policy does.
+#[tokio::test]
+async fn battery_fans_an_explicit_preset_returned_converge_under_it() {
+    let rig = battery_fixed(0).await;
+    let _journal = run_loop(&rig);
+    select(&rig, 0).await;
+    observe(&rig, 1).await;
+    let reply = rig.set(91, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    let status = observe(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    assert_eq!(convergence(&status)["state"], CONVERGING, "{status}");
+    let written = writes(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    assert_eq!(device_state(&rig), ([6; 2], [1; 2]));
+    let status = rig.get().await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    assert_eq!(convergence(&status)["state"], MATCHED, "{status}");
+    rig.stop().await;
+}
+
+/// D9 still refuses a preset over an owned fan change that is not handed back
+/// where the attempt would write it: on external power, and on battery once
+/// the saved fans are Automatic. No claim is spent and nothing is written.
+#[tokio::test]
+async fn a_preset_the_attempt_would_write_is_refused_over_an_open_fan_record() {
+    for battery in [false, true] {
+        let (rig, _journal) = if battery {
+            let rig = battery_fixed(0).await;
+            // Stored and not applied, so the owner stays.
+            rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(800));
+            let reply = rig.request(fan_request(90, Some(0), 3700)).await;
+            rig.port.state.lock().unwrap().latency = None;
+            assert_eq!(reply["result"]["status"], 2, "{reply}");
+            let journal = run_loop(&rig);
+            select(&rig, 0).await;
+            (rig, journal)
+        } else {
+            fixed_fans().await
+        };
+        assert!(rig.storage.outstanding_fan(), "{battery}");
+        moved(&rig, EXTERNAL, 0);
+        let status = observe(&rig, 1).await;
+        assert_eq!(convergence(&status)["state"], PAUSED, "{battery}: {status}");
+        assert_eq!(
+            convergence(&status)["reason"],
+            INTERNAL_STATE_UNAVAILABLE,
+            "{battery}: {status}"
+        );
+        let written = writes(&rig);
+        tick(&rig).await;
+        assert_eq!(writes(&rig), written, "{battery}");
+        abandon(rig).await;
+    }
+}
+
 /// `converging` with the journal flag of `glitching`.
 async fn converging_glitching() -> (Rig, Journal, Arc<AtomicBool>) {
     let rig = applied_game().await;
@@ -475,10 +582,10 @@ fn fans(status: &Value) -> &Value {
 }
 
 /// D9 for fans, as managed projects them: saved fan intent native has no
-/// recipe for, ManualCurve on AC or Fixed on battery, reads as Automatic
+/// recipe for, ManualCurve on AC or Fixed under Silent, reads as Automatic
 /// over Automatic fans. It contradicts nothing, spends no claim, and a
 /// real performance drift still converges alone. With the curve loop,
-/// ManualCurve on AC has a recipe, so only Fixed on battery remains.
+/// ManualCurve on AC has a recipe, so only Fixed under Silent remains.
 #[tokio::test]
 async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_converges() {
     let cases: &[bool] = if cfg!(feature = "service-fan-curve-v1") {
@@ -486,45 +593,38 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
     } else {
         &[false, true]
     };
-    for &battery in cases {
-        let (source, rule, fan) = if battery {
-            ("battery", json!({"battery":{"performance":4}}), 1)
-        } else {
-            ("pluggedIn", json!({"pluggedIn":{"performance":2}}), 2)
-        };
-        let files = files_with_game(rule);
+    for &silent in cases {
+        let (preset, fan) = if silent { (0, 1) } else { (2, 2) };
+        let files = files_with_game(json!({"pluggedIn":{"performance":preset}}));
         let mut document = files.document("profiles.json");
-        document["profiles"][source]["fans"] = json!(fan);
+        document["profiles"]["pluggedIn"]["fans"] = json!(fan);
         files.put("profiles.json", document);
         files.commit_configuration();
         let rig = rig_at(files, 0);
-        if battery {
-            rig.port.state.lock().unwrap().actual = 0;
-            rig.metadata.store(1, Ordering::Release);
-        }
         report(&rig, 1, Some(r"C:\Games\Game.exe")).await;
         wired(&rig).await;
         let _journal = run_loop(&rig);
         select(&rig, 0).await;
         let status = observe(&rig, 1).await;
         let saved = performance(&status).clone();
-        assert_eq!(fans(&status), 0, "{battery} {status}");
-        assert_eq!(convergence(&status)["state"], MATCHED, "{battery} {status}");
+        assert_eq!(fans(&status), 0, "{silent} {status}");
+        assert_eq!(convergence(&status)["state"], MATCHED, "{silent} {status}");
         let written = writes(&rig);
         tick(&rig).await;
         tick(&rig).await;
-        assert_eq!(writes(&rig), written, "{battery}");
-        let status = drift(&rig, 2).await;
+        assert_eq!(writes(&rig), written, "{silent}");
+        moved(&rig, if silent { 2 } else { EXTERNAL }, 0);
+        let status = observe(&rig, 2).await;
         assert_eq!(
             convergence(&status)["state"],
             CONVERGING,
-            "{battery} {status}"
+            "{silent} {status}"
         );
         assert_eq!(convergence(&status)["affectedComponents"], json!([0]));
         tick(&rig).await;
         let status = observe(&rig, 3).await;
-        assert_eq!(performance(&status), &saved, "{battery} {status}");
-        assert_eq!(convergence(&status)["state"], MATCHED, "{battery} {status}");
+        assert_eq!(performance(&status), &saved, "{silent} {status}");
+        assert_eq!(convergence(&status)["state"], MATCHED, "{silent} {status}");
         let state = ledger(&rig);
         assert_eq!(state["tombstones"][0]["terminalDisposition"], 0, "{state}");
         assert_eq!(state["tombstones"][0]["contradiction"], 1, "{state}");
@@ -536,14 +636,14 @@ async fn unsupported_fan_intent_is_automatic_and_a_performance_drift_still_conve
         let status = observe(&rig, 4).await;
         // Firmware reports no preset under them, so only their topology
         // contradicts (managed `ManualTopologyOnly`).
-        assert_eq!(convergence(&status)["state"], PAUSED, "{battery} {status}");
-        assert_eq!(convergence(&status)["reason"], 16, "{battery} {status}");
+        assert_eq!(convergence(&status)["state"], PAUSED, "{silent} {status}");
+        assert_eq!(convergence(&status)["reason"], 16, "{silent} {status}");
         let (written, before) = (writes(&rig), raw(&rig, LEDGER));
         tick(&rig).await;
         assert_eq!(
             (writes(&rig), raw(&rig, LEDGER)),
             (written, before),
-            "{battery}"
+            "{silent}"
         );
         rig.stop().await;
     }

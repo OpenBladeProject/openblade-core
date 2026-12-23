@@ -1436,16 +1436,25 @@ Native differs from managed here in these ways:
   in native. A performance setter holds it only until its SET is sent, as
   managed does.
 - Managed admits a fan command with no reading check while Windows reports
-  battery; native still reads 07/8C before each setter and stops on a battery
-  reading, which no fan destination holds, and on an unclassified reading,
+  battery; native still reads 07/8C before each setter. A recipe planned on
+  battery needs a battery reading each time, one planned on external power
+  stops on it, and both stop on an unclassified reading,
   which needs Windows AC. Managed's Balanced handback there writes both
   setters without an adapter query. Native also stops such a fan command when
   the Windows kind after its reply differs from the one before its query,
   which managed does not check there.
-- A fan return to Automatic that carries a saved battery preset needs fresh
-  Windows AC presence in native. Managed applies the carried preset through
+- A fan return to Automatic that carries a saved battery preset needs, in
+  native, either fresh Windows AC presence with an external reading or Windows
+  battery with a battery reading. Managed applies the carried preset through
   `SetPerformanceAsync`, which admits a battery preset's selectors on Windows
   battery unchecked (`allowBattery: IsBatterySelectorCommand`).
+- An explicit battery preset over a fan change OpenBlade owns goes through
+  that owner's return to Automatic, which writes the preset's pair as managed
+  does at once. The journal holds a fan row under the request instead of a
+  performance row, and the return makes its own adapter reading. The saved
+  fans stay as they are. A reconciliation on battery leaves the preset for the
+  return whatever the fans are, as managed does
+  ([Fans on battery](windows-rust-native-fans.md#fans-on-battery)).
 - A battery preset's setter on Windows battery: managed admits it without an
   adapter query; native queries 07/8C and needs a battery reading, with
   Windows battery before the query and after the reply.
@@ -1723,8 +1732,9 @@ unapplied intent:
 | --- | --- |
 | External power (PluggedIn, limited USB-C or unclassified) with current-manual plus desired-manual fans, when a native destination resolves | Stored, `Performance intent was stored and will be applied when fans return to Automatic.` |
 | The same manual-fan state with no native destination (for example a clear under a High/High Custom profile) | Blocked, `Performance override was cleared. Hardware result: No supported performance destination...` |
+| Battery, an explicit preset over a fan change OpenBlade owns | Confirmed, as without one: the owner's return writes the preset. Otherwise Blocked, `Performance override intent was stored. Hardware result: <the return's cause>` |
 | Confirmed HyperBoost and a Battery Saver or Battery Balanced destination, without `service-thermal-hyperboost-exit-v1` | Blocked, `Performance override intent was stored. Hardware result: Leaving HyperBoost for a battery preset needs the HyperBoost restore sequence, which this build does not submit; no thermal setter was submitted.` |
-| OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
+| External power or confirmed HyperBoost, and an OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
 | GPU effect, ineligible policy, power change, admission, capacity, storage or transport cause after the intent was saved | Blocked, `Performance override intent was stored. Hardware result: <cause>` |
 | Saved clear that was not applied | Blocked, `Performance override was cleared. Hardware result: <cause>` |
 | Fan intent saved but not applied | Blocked, `Fan override intent was stored. Hardware result: ...` or `Fan override was cleared. Hardware result: ...` |
@@ -1806,9 +1816,11 @@ destination from `FanMode.Maximum` (`ProductionBatteryPort.cs:810-822` and
 `:988-991`). The destination's own pairs are the fixture's Automatic pairs
 under each selector (`Rz09_0581_02e0_3_01_BatteryProduction.json`, the
 `performance-*-channel-1/2` entries). Without a destination
-(`Plan::select_toward`) native has no plan for those baselines and writes
-nothing: its fan state pair admits selectors 0 and 2 only (`FanPair::state`).
-Managed does hand them back there. Its direct transition
+(`Plan::select_toward`) native has a plan for the battery selectors on battery
+and classified external power, and for Silent and Custom only on battery, where
+managed returns them through Balanced. On external power it writes nothing for
+those two: its fan state pair admits selectors 0, 2, 3 and 6 only
+(`FanPair::state`). Managed does hand them back there. Its direct transition
 (`ProductionBatteryPort.cs:1278-1323`) rewrites the fan state pair under the
 observed selector with fan value 0, which is the same bytes as that selector's
 performance pair in the fixture. That handback is deferred, not ported. With a
@@ -1826,9 +1838,11 @@ value is not supported by the verified capability table.` (`Fan override was
 cleared.` for a clear).
 
 The fan journal row records the destination selector. Manual fans keep
-selector 0 or 2. An Automatic row may also carry Silent (5), Battery Saver (3)
-or Battery Balanced (6), the battery pair never on unclassified power (3), or
-Custom (4) with its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
+selector 0, 2, 3 or 6. An Automatic row may also carry Silent (5) or
+Custom (4). The battery selectors (3 and 6) are never on unclassified power
+(source 3), and a battery row (source 1) admits only the selectors in
+[Fans on battery](windows-rust-native-fans.md#fans-on-battery).
+Custom (4) has its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
 High/High excluded). `custom` is absent otherwise, so earlier rows keep their
 bytes and digest, and an explicit null is refused. A Custom row reserves its
 four setters, two power readings, the final pair and the level reads. Rust
@@ -3238,7 +3252,7 @@ admits reads no firmware and reserves no transaction pair
 (`refused_by_saved_intent`): a performance policy with a GPU clock effect and no
 composed GPU lane ([GPU clock tuning](#gpu-clock-tuning-service-gpu-clock-tuning-v1)),
 or no eligible destination, and fan intent with no native plan (ManualCurve
-without `service-fan-curve-v1`, or manual fans on battery). It replies the refusal the step would reach after
+without `service-fan-curve-v1` or on battery). It replies the refusal the step would reach after
 its reading. A read at one class ends no temporary override kept for another,
 so one saved on the limited adapter is still selected at that class after the
 full adapter's class was read.
@@ -3452,9 +3466,10 @@ subsystems (managed `ConfirmedCoupledWrites`,
 `ServiceControlRuntime.cs:14932-14938`). An overwrite whose intent has no
 destination, such as a GPU clock effect, writes no preset and owns the one
 it leaves in place, so a later intent compares with it. Saved intent that
-native cannot apply is not OpenBlade's own. A fan intent with no native recipe (Fixed or
-a curve on battery or under Silent, battery selectors or Custom, and every
-ManualCurve without `service-fan-curve-v1`) is projected onto the fans firmware reports, as managed
+native cannot apply is not OpenBlade's own. A fan intent with no native recipe
+(manual fans under Silent or Custom, under Performance on battery or a battery
+preset on unclassified power, a curve on battery, and every
+ManualCurve without `service-fan-curve-v1`; `Plan::enters`) is projected onto the fans firmware reports, as managed
 `ResolveExperimentalFanHardwareDesired` does
 (`ServiceControlRuntime.cs:19616-19636`): Automatic fans read as that
 intent, and manual fans still mark the change. A setter whose step was
@@ -3471,9 +3486,20 @@ effect leaves it unresolved, the reading is no evidence and the recorded
 change stays as it is. Either subsystem changed, or an observed HyperBoost,
 excludes both from that reconciliation. The excluded steps write nothing
 and reply with managed's paused or deferred message, and the debt settles.
-Under manual firmware fans with a fan intent that has no native recipe,
-such as Silent with Fixed fans, an unplug and a replug therefore both write
-nothing and report `externalChanges` [1] until the fans read Automatic.
+Under manual firmware fans with a fan intent that has no native recipe, such
+as Silent with Fixed fans on both sources, an unplug and a replug therefore
+both write nothing and report `externalChanges` [1] until the fans read
+Automatic. An unplug to a battery preset with Fixed or Maximum fans has a
+recipe and reports nothing.
+
+A battery preset that a reconciliation leaves for the return to Automatic is
+compared too: firmware that shows it with Automatic fans is no change outside
+OpenBlade. Under manual fans the preset they run under stays OpenBlade's own
+beside it. Under Automatic fans neither the preset firmware keeps nor those
+fans are OpenBlade's own any more: unless the fan step enters the saved fans,
+the next reconciliation reports both, and `reapplyChangedSettings` then
+writes the battery preset and enters them. Managed compares with the prior
+saved intent and reports the same.
 
 A user's startup and a user activation apply over drift (managed
 `preserveObservedExternalChanges: false`). Startup is keyed on the SID, as
@@ -3868,11 +3894,14 @@ Native differs from managed in these ways:
   the driver's offsets with the saved tuning, `ThermalConvergenceClassifier.cs`
   90-105, and native reads no offsets for it, so the loop could neither detect
   a GPU contradiction nor judge its own write; a reconciliation applies the
-  tuning instead) or an owned fan change still to hand back; for fans, fan
-  intent native has no recipe for (ManualCurve without the curve loop, Stop, or
-  Fixed and Maximum on battery or under a destination other than Balanced or
-  Performance) or an owned fan row no live owner holds; for either, no saved
-  fan intent. Before reserving, a fan contradiction over an owned fan row also needs the
+  tuning instead) or an owned fan change still to hand back, unless the
+  attempt leaves the preset for the fans' return to Automatic (manual fans
+  saved on battery); for fans, fan
+  intent native has no recipe for (ManualCurve without the curve loop or on
+  battery, Stop, or Fixed and Maximum under a destination whose selector
+  enters no manual fans on that power class) or an owned fan row no live owner
+  holds; for either, no saved fan intent. Before reserving, a fan contradiction
+  over an owned fan row also needs the
   continuity the fan step itself checks (`Runtime::holds_fan_continuity`:
   the live owner, its proof generation, custody and authentication), so the
   attempt is never reserved only for its fan step to refuse it. Managed
@@ -3992,7 +4021,7 @@ its immediate quarantined publication, the pending and in-flight blocks
 writing nothing, a rearm published before the first step of a reapply whose
 client disconnected, which then converges the drift, a Stored reply after a
 rearm, unknown Windows power, a performance-only reapply running no fan
-step, and the manual-fan bridge on battery. `thermal_reapply.rs` checks the
+step, and the manual-fan bridge on both power sources. `thermal_reapply.rs` checks the
 three reply summaries.
 
 ## Fan Stop without its guardian (`service-fan-stop-v1`)
@@ -6009,7 +6038,12 @@ Every admitted preset uses its destination directly when current admission
 permits it. Exact0581 external-power current-manual plus effective-desired-manual
 fan policy stores the request without setters; it does not restore per-preset
 fans. The fan request that later returns the fans to Automatic applies it.
-Automatic-active plus saved fixed fan intent remains direct. No blanket
+Automatic-active plus saved fixed fan intent remains direct there: managed's
+reconciliation instead leaves the preset for the return to Automatic, whatever
+the fans are. Native keeps the external-power order because it has no reviewed
+manual state pair for Silent or Custom, so fans saved manual could not be
+entered from either without the preset first. On battery native follows
+managed. No blanket
 Balanced/Automatic reset is an entry prerequisite.
 The same native port worker and finite process transaction allocator are used;
 all write, per-command power and final readback identifiers are reserved before

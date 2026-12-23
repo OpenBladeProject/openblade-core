@@ -1261,9 +1261,10 @@ same record for the same state.
   to what native serves: thermal (presets, Automatic fans, the Custom range,
   unclassified external power), fans (Automatic, Fixed and Maximum, the RPM
   range, direct transitions, manual fans on limited power, and the RPM range
-  for Balanced and Performance only, the presets `fan_recipe::Plan::select`
-  plans manual fans from), battery (charge limits 50 to 80 and protection
-  off), temporary charge (the temporary full charge, which
+  for Balanced, Performance, Battery Saver and Battery Balanced only, the
+  presets `fan_recipe::Plan::select` plans manual fans from), battery (charge
+  limits 50 to 80 and protection off), temporary charge (the temporary full
+  charge, which
   `setFullChargeOverride` refuses without `service-temporary-charge-v1`),
   lighting (the nine admitted effects, the 6x17 layout and the logo modes;
   keyboard brightness and refresh rates only with profiles, which serve their

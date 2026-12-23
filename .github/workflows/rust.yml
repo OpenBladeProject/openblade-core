@@ -1486,6 +1486,8 @@ jobs:
               ($fanCurve + 'native_package'),
               ($fanCurve + 'capability_tests'),
               ($fanCurve + 'fan_v2'),
+              ($fanCurve + 'fan_battery'),
+              ($fanCurveWide + 'fan_battery'),
               ($fanCurveWide + 'curve_loop'),
               ($fanCurveWide + 'convergence_loop'),
               ($fanCurveWide + 'live_readings::tests'),
@@ -1591,7 +1593,8 @@ jobs:
           # the monitor's runs and the loop slot that starts them.
           $client = 'service-fan-stop-guardian-client-v1'
           $automatic = 'service-fan-stop-automatic-v1'
-          # The periodic adapter classification sends the client's supply query.
+          # The periodic adapter classification sends the client's supply query,
+          # and the marks of unapplied battery settings follow its class.
           $classified = 'service-power-observation-v1'
           foreach ($lane in @(
               @($client, 'fan_stop'),
@@ -1608,6 +1611,7 @@ jobs:
               @($classified, 'power_observation'),
               @($classified, 'power_class'),
               @($classified, 'an_observe_state_waits_until_the_services_own_read_ends'),
+              @($classified, 'fan_battery'),
               @("service-lighting-restore-v1,$classified", 'power_class'),
               @($automatic, 'fan_stop'),
               @($automatic, 'fan_stop_guardian::automatic::'),

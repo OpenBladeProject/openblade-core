@@ -38,7 +38,9 @@
 //! - D9: a contradiction native has no recipe for is refused before
 //!   reserving, with no claim spent: no saved destination, an incomplete
 //!   GPU clock policy or an owned fan change still to hand back for
-//!   performance; fan intent without a native recipe
+//!   performance, unless the attempt leaves the preset for the fans' return
+//!   to Automatic (`Runtime::convergence_intent`); fan intent without a
+//!   native recipe
 //!   (`thermal_drift::Fans::Unplanned`) or an owned fan row no live owner
 //!   holds for fans; and no saved fan intent for either. As managed
 //!   projects unsupported fan intent onto a confirmed Automatic reading,
@@ -65,6 +67,7 @@ use crate::installed::readiness::thermal_drift::Fans;
 use crate::installed::readiness::thermal_storage::SavedPolicy;
 use crate::service_status::thermal_convergence::{DISCLOSURE_PENDING, MAINTAIN, Reason};
 use openblade_domain::{
+    automation::BATTERY,
     profile_set::FanMode,
     thermal_convergence as ledger,
     thermal_mutation::{CUSTOM, Destination, Preset},
@@ -281,7 +284,9 @@ impl Runtime {
     /// The saved intent a contradiction converges to, with its revisions,
     /// or `None` for D9's refusals: for performance, no saved destination,
     /// an incomplete GPU clock policy or an owned fan change still to hand
-    /// back; for fans, intent without a native recipe
+    /// back, which stands in the way of no preset that the attempt leaves for
+    /// the fans' return to Automatic (`defer_manual_performance`: battery
+    /// with manual saved fans); for fans, intent without a native recipe
     /// (`thermal_drift::Fans::Unplanned`) or an owned fan row no live owner
     /// holds, which the fan step refuses; for either, no saved fan intent.
     fn convergence_intent(
@@ -301,7 +306,8 @@ impl Runtime {
         if performance
             && (observation.desired.performance.is_none()
                 || storage.gpu_incomplete(class, profile)?
-                || storage.outstanding_fan())
+                || storage.outstanding_fan()
+                    && !(class == BATTERY && storage.desired_manual_fans(class, profile)?))
         {
             return Ok(None);
         }
