@@ -68,6 +68,8 @@
 //!    unavailable reply fails (managed `Failure(state.Message ?? ...)`,
 //!    Indeterminate after a submission) instead of being decided from it.
 //! 8. Each writer's own deviations apply to its step.
+//! 9. Before the gate, one read resolves what an unconfirmed function-row step
+//!    left in a configured field (`write::read_step_doubt`).
 use super::{
     brightness_write,
     color_write::{self, SetColorProfile},

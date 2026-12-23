@@ -37,6 +37,7 @@ use crate::session_native::display_query::{CycleOutcome, DisplayPort};
 
 /// Managed `BoundedEnumActionPump.DefaultCapacity`.
 pub(super) const CAPACITY: usize = 16;
+
 /// The blocking refresh-rate cycle.
 pub(super) trait Cycle: Send + Sync {
     fn cycle(&self, canceled: &AtomicBool) -> CycleOutcome;
