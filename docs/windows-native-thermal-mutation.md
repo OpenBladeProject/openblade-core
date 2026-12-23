@@ -1293,12 +1293,13 @@ the same destination. A persistent explicit override does, and so does a
 temporary saved unclassified within one Windows power generation. A temporary
 saved on full or limited power does not, because the other class retires it,
 and a profile destination does not, because unclassified power selects no
-profile. Two transitions stay in their first reading's class: a direct
+profile. Three transitions stay in their first reading's class: a direct
 HyperBoost exit to Performance (after managed
-`requireExternalPowerOnDirectHyperBoostExit`), and a fan transition that writes
+`requireExternalPowerOnDirectHyperBoostExit`), a fan transition that writes
 the Performance state pair without carrying a saved preset, owned Stop included
-(after managed acPreset with `EnsureThermalWritePowerAsync`). A target-only
-change under manual fans has no such pin. Battery stops the pair without replay.
+(after managed acPreset with `EnsureThermalWritePowerAsync`), and every fan
+recipe under a battery selector. A target-only change under any other selector
+has no such pin. Battery stops the pair without replay.
 Without presence, an unclassified reading, like a confirmed HyperBoost state on
 unclassified power (managed `CanAdmitUnclassifiedExternalControl`), is Blocked
 before any intent is stored: `Hardware application was not confirmed. The external power
@@ -1313,7 +1314,9 @@ includes native overclocking; ordinary external presence does not admit it.`
 A performance or fan clear replies Stored, `Override cleared. Power-profile
 application waits for adapter classification.` A fan clear first hands an
 OpenBlade-owned manual fan change back to Automatic under the observed
-selector, without a saved preset (managed `RestoreOwnedAutomaticFansCoreAsync`);
+selector, without a saved preset (managed `RestoreOwnedAutomaticFansCoreAsync`;
+[under a battery selector](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)
+it reads both channels again before each setter);
 if that handback is not confirmed, the reply is Blocked, `Fan control could
 not be handed back to firmware. <cause>`. Owned Stop cleanup needs the same
 presence and hands back on any external class, whichever class the owner's
@@ -1669,10 +1672,11 @@ destination from `FanMode.Maximum` (`ProductionBatteryPort.cs:810-822` and
 `:988-991`). The destination's own pairs are the fixture's Automatic pairs
 under each selector (`Rz09_0581_02e0_3_01_BatteryProduction.json`, the
 `performance-*-channel-1/2` entries). Without a destination
-(`Plan::select_toward`) native has a plan for the battery selectors on battery
-and classified external power, and for Silent and Custom only on battery, where
-managed returns them through Balanced. On external power it writes nothing for
-those two: its fan state pair admits selectors 0, 2, 3 and 6 only
+(`Plan::select_toward`) native has a plan for the battery selectors on every
+power source ([on an unread charger](windows-rust-native-fans.md#manual-fans-under-a-battery-selector)
+with a read before each setter), and for Silent and Custom only on battery,
+where managed returns them through Balanced. On external power it writes nothing
+for those two: its fan state pair admits selectors 0, 2, 3 and 6 only
 (`FanPair::state`). Managed does hand them back there. Its direct transition
 (`ProductionBatteryPort.cs:1278-1323`) rewrites the fan state pair under the
 observed selector with fan value 0, which is the same bytes as that selector's
@@ -1692,9 +1696,9 @@ cleared.` for a clear).
 
 The fan journal row records the destination selector. Manual fans keep
 selector 0, 2, 3 or 6. An Automatic row may also carry Silent (5) or
-Custom (4). The battery selectors (3 and 6) are never on unclassified power
-(source 3), and a battery row (source 1) admits only the selectors in
-[Fans on battery](windows-rust-native-fans.md#fans-on-battery).
+Custom (4). The battery selectors (3 and 6) are on unclassified power
+(source 3) only in an Automatic row, and a battery row (source 1) admits only
+the selectors in [Fans on battery](windows-rust-native-fans.md#fans-on-battery).
 Custom (4) has its levels in `custom` (`[cpu, gpu]`, the RZ09-0581 range,
 High/High excluded). `custom` is absent otherwise, so earlier rows keep their
 bytes and digest, and an explicit null is refused. A Custom row reserves its

@@ -56,6 +56,8 @@ public sealed class NativeFanBatteryHistoryTests
             ("return to Battery Saver on battery", Fan(0, entry: false, 3, 1)),
             ("return to Battery Balanced on battery", Fan(0, entry: false, 6, 1)),
             ("return to Balanced on battery", Fan(0, entry: false, 0, 1)),
+            ("return to Battery Saver on unclassified power", Fan(0, entry: false, 3, 3)),
+            ("return to Battery Balanced on unclassified power", Fan(0, entry: false, 6, 3)),
             ("Fixed entry under Battery Saver on full power", Fan(1, entry: true, 3, 0)),
             ("Maximum targets under Battery Balanced on limited power", Fan(3, entry: false, 6, 2)),
             ("curve entry under Battery Saver on limited power", Curve(entry: true, 3, 2)),
@@ -109,7 +111,16 @@ public sealed class NativeFanBatteryHistoryTests
         Add("curve step under Performance on battery", Curve(entry: false, 2, 1));
         Add("entry under Battery Saver on unclassified power", Fan(1, entry: true, 3, 3));
         Add("targets under Battery Balanced on unclassified power", Fan(1, entry: false, 6, 3));
+        Add("Maximum under Battery Balanced on unclassified power", Fan(3, entry: false, 6, 3));
         Add("curve step under Battery Saver on unclassified power", Curve(entry: false, 3, 3));
+        Add("return to Battery Saver with Custom levels on unclassified power", Custom(3, 3));
+        var entered = Fan(0, entry: false, 3, 3);
+        entered["entry"] = true;
+        entered["ids"] = NativeFanCurveHistoryTests.Pairs(5, 5);
+        Add("return with an entry under Battery Saver on unclassified power", entered);
+        var reserved = Fan(0, entry: false, 6, 3);
+        reserved["cleanup"] = NativeFanCurveHistoryTests.Pairs(11, 5);
+        Add("return with cleanup pairs under Battery Balanced on unclassified power", reserved);
         Add("targets under Silent on full power", Fan(1, entry: false, 5, 0));
         return rows;
     }
