@@ -2,12 +2,13 @@
   "schemaVersion": 1,
   "reviewDate": "2026-12-22",
   "physicalValidationPerformed": false,
-  "finding": "Synapse writes the performance mode and the fan flag together in one 0D/02 per fan. For automatic fans it sends the mode value with flag 0, for every mode including raw 3 and 6. On exit it writes raw 6 (on battery) or raw 0 with flag 0, whatever mode and fan setting it finds.",
+  "finding": "Synapse writes the performance mode and the fan flag together in one 0D/02 per fan. For automatic fans it pairs the mode value with flag 0, and the mode table includes raw 3 and 6. When its low-power adapter check is true it sends raw 0 instead. On exit it writes raw 6 on battery, or the default AC mode, with flag 0. The default AC mode is raw 0 unless a product lists defaultACMode. Product 737 keeps its mode in hardware and does not make that exit write.",
   "scope": "Returning manual fans to Automatic while the laptop reads raw 3 or 6. OpenBlade writes the same mode back with flag 0. It does not offer those modes or accept manual fan speeds in them.",
   "fields": {
     "modeEnumOffset": "BatterySaver_Ultrabook_LowPowerMode is raw 3 in the mode table.",
-    "exitWriteOffset": "cleanUpDevice writes the mode with flag 0.",
-    "automaticProfileOffset": "getPerformanceFanModeProfile pairs any mode with the fan flag; automatic is 0, manual and curve are 1."
+    "exitWriteOffset": "The cleanUpDevice call that writes the mode with flag 0.",
+    "automaticProfileOffset": "getPerformanceFanModeProfile pairs any mode with the fan flag; automatic is 0, manual and curve are 1.",
+    "defaultACMode": "defaultACPerformanceMode in the product's main script, when it sets one."
   },
   "products": [
     {
@@ -278,7 +279,8 @@
       "sha256": "E8A2CFF2F19A59B8F425E7EC70BFF5873551479560005435E1B04B34F9CC7454",
       "modeEnumOffset": 1916924,
       "exitWriteOffset": 161952,
-      "automaticProfileOffset": 1496415
+      "automaticProfileOffset": 1496415,
+      "defaultACMode": 4
     },
     {
       "usbIdentity": "1532:028C",
@@ -298,7 +300,8 @@
       "sha256": "A0617C87D755999BA5E7DF565966343EC2A012565DB2A560767893129DCA372A",
       "modeEnumOffset": 883697,
       "exitWriteOffset": 1217009,
-      "automaticProfileOffset": 2354352
+      "automaticProfileOffset": 2354352,
+      "defaultACMode": 4
     },
     {
       "usbIdentity": "1532:029E",
@@ -318,7 +321,8 @@
       "sha256": "A7374ADAB2212BF0962167A97AFD1A09C80F4F21C1FD2674CE474FEAA9DAD1FB",
       "modeEnumOffset": 2011131,
       "exitWriteOffset": 436010,
-      "automaticProfileOffset": 1547380
+      "automaticProfileOffset": 1547380,
+      "defaultACMode": 4
     },
     {
       "usbIdentity": "1532:02A0",
@@ -328,7 +332,8 @@
       "sha256": "651F63DCC0EFC92B0FD7496EE70751707B5F650F20AF5C01C3255B61817C1997",
       "modeEnumOffset": 909212,
       "exitWriteOffset": 1186051,
-      "automaticProfileOffset": 1874095
+      "automaticProfileOffset": 1874095,
+      "defaultACMode": 4
     },
     {
       "usbIdentity": "1532:02B6",
@@ -338,7 +343,8 @@
       "sha256": "488D72368F0EBFB2A4DD80BE68E8C2BAB8020CBBCC65CA786757FEA79507B997",
       "modeEnumOffset": 1924642,
       "exitWriteOffset": 163245,
-      "automaticProfileOffset": 1502362
+      "automaticProfileOffset": 1502362,
+      "defaultACMode": 1
     },
     {
       "usbIdentity": "1532:02B7",
@@ -348,7 +354,8 @@
       "sha256": "22D359EB7EDA08A9D2F4766EB6898A875A5F009EDB666BA4CD5A0425491AD1DA",
       "modeEnumOffset": 899776,
       "exitWriteOffset": 1228591,
-      "automaticProfileOffset": 2362470
+      "automaticProfileOffset": 2362470,
+      "defaultACMode": 1
     },
     {
       "usbIdentity": "1532:02B8",
@@ -358,7 +365,8 @@
       "sha256": "4EF6AFB6402DD50CD6DE07CA96E191F475797903507C82CAE194F0AF63E32ECC",
       "modeEnumOffset": 888283,
       "exitWriteOffset": 1180802,
-      "automaticProfileOffset": 2255710
+      "automaticProfileOffset": 2255710,
+      "defaultACMode": 1
     },
     {
       "usbIdentity": "1532:02C5",
@@ -368,7 +376,8 @@
       "sha256": "66D1C312E5504C5A1E238FAFB0F37F117EC6E889EC9B2C56EE77407ED4738336",
       "modeEnumOffset": 886097,
       "exitWriteOffset": 1219628,
-      "automaticProfileOffset": 2356318
+      "automaticProfileOffset": 2356318,
+      "defaultACMode": 2
     },
     {
       "usbIdentity": "1532:02C7",
@@ -378,7 +387,8 @@
       "sha256": "3EF16C0BEB5E8399CDEE51E9995A717E029CDF2125324735440B68A34D2D7B88",
       "modeEnumOffset": 886107,
       "exitWriteOffset": 1219638,
-      "automaticProfileOffset": 2356328
+      "automaticProfileOffset": 2356328,
+      "defaultACMode": 2
     },
     {
       "usbIdentity": "1532:02E1",
