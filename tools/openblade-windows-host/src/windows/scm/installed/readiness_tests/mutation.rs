@@ -3136,7 +3136,7 @@ async fn correction_transient_fresh_refusal_keeps_endpoint_and_reader_available(
 /// sentence in the message that says why. A write it refuses sends nothing,
 /// and the sentence leaves the status with the condition.
 #[tokio::test]
-async fn a_recovery_only_process_reports_that_writes_are_blocked_and_why() {
+async fn writes_blocked_says_why_in_a_recovery_only_process() {
     let why = Unclean::UnretiredOwner.message();
     let said = |reply: &Value| reply["status"]["message"].as_str().unwrap().contains(why);
     let rig = Rig::new(MemoryFiles::default());
