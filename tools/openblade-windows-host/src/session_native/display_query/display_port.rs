@@ -271,18 +271,6 @@ impl DisplayPort {
             .cycle_refresh_rate(&route.brightness, canceled)
             .unwrap_or(CycleOutcome::Uncertain)
     }
-
-    /// Blocking: one read, with no press, that resolves what an `Uncertain`
-    /// cycle left in doubt. What it cannot resolve waits for the next press or
-    /// an explicit read.
-    #[cfg(openblade_function_row_refresh)]
-    pub(in crate::session_native) fn settle_refresh(&self, canceled: &AtomicBool) {
-        if let Some((route, _running)) = self.enter() {
-            let _ = route
-                .writer
-                .settle_refresh_rate(&route.brightness, canceled);
-        }
-    }
 }
 
 /// The step's outcome from the recorded operation. A fatal error may follow

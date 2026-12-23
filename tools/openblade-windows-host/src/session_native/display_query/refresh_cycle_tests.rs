@@ -8,7 +8,7 @@ use crate::session_native::display_query::{
     recovery::Recovery,
     refresh_cycle::{
         CycleOutcome::{self, Changed, Refused, Uncertain, Unchanged},
-        cycle, settle,
+        cycle,
     },
     write::{Gate, STALE_AFTER},
 };
@@ -288,7 +288,7 @@ fn the_next_press_resolves_an_unconfirmed_change_and_starts_afresh() {
     for (doubt, restart) in DOUBTS.into_iter().flat_map(|d| [(d, false), (d, true)]) {
         let mut rig = Rig::new(Memory::legacy(1));
         let left = doubted(&rig, doubt);
-        // Paused without a hold, and only the refresh rate is in doubt.
+        // On record as a pause; managed pauses nothing for a step.
         assert_eq!(schedule(&rig), (json!(false), json!(true), json!(1)));
         let record = rig.file.record();
         assert!(flag(&record, "UncertainRefreshRate"));
@@ -298,6 +298,10 @@ fn the_next_press_resolves_an_unconfirmed_change_and_starts_afresh() {
             rig = Rig::new(rig.file.clone());
             assert_eq!(rig.unresolved(), Fields::REFRESH);
         }
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (false, false, Fields::default())
+        );
         let mut host = at(left);
         assert_eq!(cycled(&rig, &mut host), Changed);
         assert_eq!(host.panel.desktop, if left == 60 { 240 } else { 60 });
@@ -332,15 +336,19 @@ fn a_press_that_cannot_read_the_display_leaves_the_doubt() {
     // An unavailable snapshot, and one taken before the doubt.
     let mut recovery = rig.recovery.lock().unwrap();
     let taken = recovery.epoch();
-    assert!(!recovery.resolve_step(Fields::REFRESH, &Snapshot::unavailable("gone"), taken));
     let stale = Recovery::load(Memory::default()).epoch();
-    assert!(!recovery.resolve_step(Fields::REFRESH, &snapshot(Some("fixed-60")), stale));
-    // Nor does a step of another field resolve this one.
-    assert!(!recovery.resolve_step(Fields::BRIGHTNESS, &snapshot(Some("fixed-60")), taken));
-    assert_eq!(recovery.unresolved(), Fields::REFRESH);
+    for (fields, state, taken) in [
+        (Fields::REFRESH, Snapshot::unavailable("gone"), taken),
+        (Fields::REFRESH, snapshot(Some("fixed-60")), stale),
+        // Nor does a write of another field resolve this one.
+        (Fields::BRIGHTNESS, snapshot(Some("fixed-60")), taken),
+    ] {
+        recovery.resolve_step(fields, &state, taken);
+        assert_eq!(recovery.unresolved(), Fields::REFRESH);
+    }
     // A rate that matches no option was observed.
-    assert!(recovery.resolve_step(Fields::REFRESH, &snapshot(None), taken));
-    assert_eq!(recovery.flags(), (false, false, Fields::default()));
+    recovery.resolve_step(Fields::REFRESH, &snapshot(None), taken);
+    assert_eq!(recovery.unresolved(), Fields::default());
 }
 
 /// The press ends only its own doubt: a manual hold stays through it, before
@@ -458,10 +466,10 @@ fn a_press_keeps_a_pause_that_it_did_not_add() {
     }
 }
 
-/// A manual operation whose end the checkpoint did not save doubts every
-/// uncertain field, so a step's is no longer a step's alone.
+/// A manual operation whose end the checkpoint did not save leaves its own
+/// doubt, pause and hold, and the press resolves only the step's.
 #[test]
-fn a_press_leaves_a_doubt_that_a_manual_operation_took_over() {
+fn a_press_leaves_what_a_failed_manual_checkpoint_latched() {
     let rig = Rig::new(Memory::legacy(1));
     let left = doubted(&rig, DOUBTS[1]);
     {
@@ -471,15 +479,18 @@ fn a_press_leaves_a_doubt_that_a_manual_operation_took_over() {
         recovery.complete(Status::Failed, &Snapshot::unavailable("unread"));
         rig.file.allow.store(saved, Ordering::SeqCst);
     }
-    let mut host = at(left);
-    assert_eq!(cycled(&rig, &mut host), Refused(WritesPaused));
-    assert_eq!(host.interactions(), (0, 0, 0));
-    assert!(rig.unresolved().refresh);
+    assert_eq!(cycled(&rig, &mut at(left)), Changed);
+    assert_eq!(rig.unresolved(), Fields::HDR);
+    assert_eq!(
+        rig.recovery.lock().unwrap().flags(),
+        (true, true, Fields::HDR)
+    );
 }
 
-/// Two steps' doubts are one pause, which ends with the last of them.
+/// Two steps' doubts resolve each on its own, and the record names the one
+/// that is left.
 #[test]
-fn a_pause_of_two_steps_ends_with_the_last_doubt() {
+fn a_press_leaves_the_doubt_of_another_step() {
     for restart in [false, true] {
         let mut rig = Rig::new(Memory::legacy(1));
         {
@@ -494,70 +505,60 @@ fn a_pause_of_two_steps_ends_with_the_last_doubt() {
         }
         assert_eq!(cycled(&rig, &mut at(left)), Changed);
         assert_eq!(schedule(&rig), (json!(false), json!(true), json!(1)));
+        assert_eq!(step_members(&rig), [json!(false), json!(true), json!(true)]);
         let mut recovery = rig.recovery.lock().unwrap();
+        assert_eq!(recovery.unresolved(), Fields::BRIGHTNESS);
         let taken = recovery.epoch();
         let mut read = serde_json::to_value(snapshot(Some("fixed-60"))).unwrap();
         read["brightnessPercent"] = json!(50);
         read["supportedBrightnessLevels"] = json!([0, 50, 100]);
         let read: Snapshot = serde_json::from_value(read).unwrap();
-        assert!(recovery.resolve_step(Fields::BRIGHTNESS, &read, taken));
-        assert_eq!(recovery.flags(), (false, false, Fields::default()));
+        recovery.resolve_step(Fields::BRIGHTNESS, &read, taken);
+        assert_eq!(recovery.unresolved(), Fields::default());
+        drop(recovery);
+        assert_eq!(schedule(&rig), (json!(false), json!(false), json!(1)));
     }
 }
 
-/// A resolution the checkpoint cannot save resolves nothing, and latches as
-/// every failed checkpoint does. The next press resolves the refresh rate; the
-/// latched pause and hold wait for an explicit read.
+/// While the checkpoint cannot be saved a press changes nothing, on record or
+/// on the panel, and pauses nothing: managed keeps no record of a press.
 #[test]
-fn a_resolution_that_cannot_be_saved_resolves_nothing() {
+fn a_press_that_cannot_be_recorded_changes_nothing() {
     let rig = Rig::new(Memory::legacy(1));
     let left = doubted(&rig, DOUBTS[1]);
     let before = rig.file.record();
     let mut host = at(left);
     let saved = rig.file.allow.swap(0, Ordering::SeqCst);
-    assert_eq!(cycled(&rig, &mut host), Refused(WritesPaused));
+    assert_eq!(cycled(&rig, &mut host), Refused(StepUnrecorded));
     assert_eq!(host.interactions(), (0, 0, 0));
-    assert_eq!(rig.unresolved(), Fields::REFRESH);
     assert_eq!(rig.file.record(), before);
+    assert_eq!(
+        rig.recovery.lock().unwrap().flags(),
+        (false, false, Fields::default())
+    );
     rig.file.allow.store(saved, Ordering::SeqCst);
     assert_eq!(cycled(&rig, &mut host), Changed);
-    assert_eq!(schedule(&rig), (json!(true), json!(true), json!(1)));
-}
-
-/// A doubt whose own record could not be saved latches the pause and the hold.
-/// The next press resolves the refresh rate alone.
-#[test]
-fn a_press_keeps_the_pause_of_a_failed_checkpoint() {
-    let rig = Rig::new(Memory::legacy(1));
-    // The step's begin is saved; its end is not.
-    rig.file.allow.store(1, Ordering::SeqCst);
-    let left = doubted(&rig, DOUBTS[1]);
-    rig.file.allow.store(usize::MAX, Ordering::SeqCst);
-    assert_eq!(cycled(&rig, &mut at(left)), Changed);
-    assert_eq!(schedule(&rig), (json!(true), json!(true), json!(1)));
-    assert_eq!(rig.unresolved(), Fields::default());
-}
-
-/// The worker's later read resolves the doubt without a press, and reads
-/// nothing without one to resolve.
-#[test]
-fn a_later_read_resolves_an_unconfirmed_change() {
-    let rig = Rig::new(Memory::legacy(1));
-    let settled = |host: &mut Host<Panel>, canceled| {
-        let canceled = AtomicBool::new(canceled);
-        settle(&rig.recovery, &Gate::default(), host, &rig.owner, &canceled).unwrap();
-        assert_eq!(host.interactions(), (0, 0, 0));
-        std::mem::take(&mut host.queries)
-    };
-    let mut host = admitted(1, 60, 240);
-    assert_eq!(settled(&mut host, false), 0);
-    doubted(&rig, DOUBTS[1]);
-    assert_eq!(settled(&mut host, true), 1);
-    assert_eq!(rig.unresolved(), Fields::REFRESH);
-    assert_eq!(settled(&mut host, false), 1);
-    assert_eq!(rig.unresolved(), Fields::default());
     assert_eq!(schedule(&rig), (json!(false), json!(false), json!(1)));
-    assert_eq!(settled(&mut host, false), 0);
+}
+
+/// A doubt whose own save failed is on record as the step in flight, which a
+/// restart loads the same way.
+#[test]
+fn a_doubt_that_could_not_be_saved_is_on_record_as_the_step_in_flight() {
+    for restart in [false, true] {
+        let mut rig = Rig::new(Memory::legacy(1));
+        // The step's begin is saved; its end is not.
+        rig.file.allow.store(1, Ordering::SeqCst);
+        let left = doubted(&rig, DOUBTS[1]);
+        rig.file.allow.store(usize::MAX, Ordering::SeqCst);
+        if restart {
+            rig = Rig::new(Memory::with(&rig.file.record().to_string()));
+            assert!(rig.unresolved().refresh);
+        }
+        assert_eq!(cycled(&rig, &mut at(left)), Changed);
+        assert_eq!(schedule(&rig), (json!(false), json!(false), json!(1)));
+        assert_eq!(rig.unresolved(), Fields::default());
+    }
 }
 
 /// The host on a live power admission: its fence admits only the context the
@@ -590,65 +591,148 @@ impl ManualHost for Live {
     }
 }
 
-/// Automation resumes with the read that resolves the doubt, but only after
-/// the press's own write, whose power context scheduling a transition moves.
-/// It then applies only a target the pause withheld: with none, the rate the
-/// user just chose stays.
+/// The panel's transitions, over the production profile composition.
+#[cfg(feature = "agent-display-automation-v1")]
+struct Profile<'a>(&'a mut Live, &'a SharedBrightness);
+
+#[cfg(feature = "agent-display-automation-v1")]
+mod profile {
+    use super::*;
+    use crate::session_native::display_query::{
+        automation::Applier,
+        brightness_write,
+        color_write::SetColorProfile,
+        hdr_write::SetHdr,
+        manual_write::Attempt,
+        profile_apply::{self, Applied, ApplyProfile, ProfileHost},
+        write::refreshed,
+    };
+
+    impl ProfileHost for Profile<'_> {
+        fn power(&self) -> Option<PowerContext> {
+            self.0.power.capture()
+        }
+        fn query(
+            &mut self,
+            brightness: &SharedBrightness,
+            canceled: &AtomicBool,
+        ) -> io::Result<Snapshot> {
+            self.0.query(brightness, canceled)
+        }
+        fn refresh(
+            &mut self,
+            request: &SetRefreshRate,
+            admitted: PowerContext,
+            canceled: &AtomicBool,
+        ) -> Attempt {
+            self.0.host.power = Some(admitted);
+            request.attempt(self.0, admitted, canceled)
+        }
+        fn hdr(&mut self, _: &SetHdr, _: PowerContext, _: &AtomicBool) -> Attempt {
+            unreachable!("only the refresh rate is configured")
+        }
+        fn color(&mut self, _: &SetColorProfile, _: PowerContext, _: &AtomicBool) -> Attempt {
+            unreachable!("only the refresh rate is configured")
+        }
+        fn brightness(
+            &mut self,
+            _: &SharedBrightness,
+            _: u8,
+            _: PowerContext,
+            _: &AtomicBool,
+        ) -> brightness_write::Attempt {
+            unreachable!("only the refresh rate is configured")
+        }
+    }
+
+    impl Applier for Profile<'_> {
+        fn shared(&self) -> (Gate, SharedBrightness) {
+            (Gate::default(), self.1.clone())
+        }
+        fn query(&mut self, canceled: &AtomicBool) -> io::Result<Snapshot> {
+            refreshed(self.0.query(self.1, canceled))
+        }
+        fn apply(
+            &mut self,
+            request: &ApplyProfile,
+            admitted: PowerContext,
+            canceled: &AtomicBool,
+        ) -> io::Result<Applied> {
+            let brightness = self.1;
+            Ok(profile_apply::transition(
+                self, brightness, request, admitted, canceled,
+            ))
+        }
+    }
+}
+
+/// Unplugged after an unconfirmed Fn+R: the battery's rate applies when it is
+/// due, so the rate the next press chooses stays. Managed's coordinator, which
+/// hears of no press, keeps a record of its own.
 #[cfg(feature = "agent-display-automation-v1")]
 #[test]
-fn a_resolving_press_lets_automation_go_on_after_its_own_change() {
+fn a_profile_applies_over_an_unconfirmed_press_when_it_is_due() {
     use crate::session_native::{
-        display_query::{profile_apply::Settings, recovery::Target},
+        display_query::{automation::run_transition, profile_apply::Settings, recovery::Target},
         power_admission::PowerAdmission,
     };
-    let target = |source| Target {
-        source,
-        application: None,
-        base: Settings {
-            refresh_rate_key: Some("fixed-240".into()),
-            hdr_enabled: None,
-            color_profile_key: None,
-            brightness_percent: None,
-        },
-        application_settings: None,
-    };
-    for (withheld, pressed) in [(false, true), (true, true), (true, false)] {
+    for managed in [true, false] {
         let rig = Rig::new(Memory::default());
+        let own = Rig::new(Memory::legacy(1));
+        let presses = if managed { &own } else { &rig };
         let power = PowerAdmission::default();
-        rig.recovery
-            .lock()
-            .unwrap()
-            .attach(power.clone(), Arc::default());
-        let observe = |source: u8| {
+        let recovery = || rig.recovery.lock().unwrap();
+        recovery().attach(power.clone(), Arc::default());
+        let status = |source: u8, rate: &str| {
             power.observed(source.into(), false);
-            rig.recovery.lock().unwrap().observe(target(source));
+            recovery().observe(Target {
+                source,
+                application: None,
+                base: Settings {
+                    refresh_rate_key: Some(rate.into()),
+                    ..Settings::default()
+                },
+                application_settings: None,
+            });
         };
-        let scheduled = || {
-            let recovery = rig.recovery.lock().unwrap();
-            recovery
-                .scheduled()
-                .map(|transition| transition.target.source)
-        };
-        observe(1);
-        doubted(&rig, DOUBTS[1]);
-        if withheld {
-            observe(0);
-        }
-        assert_eq!(scheduled(), None);
         let mut host = Live {
-            host: at(60),
+            host: at(240),
             power: power.clone(),
         };
-        host.host.power = power.capture_manual();
-        let (gate, canceled) = (Gate::default(), AtomicBool::new(false));
-        if pressed {
-            let outcome = cycle(&rig.recovery, &gate, &mut host, &rig.owner, &canceled);
-            assert_eq!(outcome.unwrap(), Changed, "withheld {withheld}");
-        } else {
-            settle(&rig.recovery, &gate, &mut host, &rig.owner, &canceled).unwrap();
-        }
-        assert!(!rig.recovery.lock().unwrap().flags().1);
-        assert_eq!(scheduled(), withheld.then_some(0));
+        let press = |host: &mut Live| {
+            host.host.power = power.capture_manual();
+            // The panel's signal offers both rates at any desktop rate.
+            host.host.panel.physical = 240;
+            host.host.panel.reply_key = (host.host.panel.desktop == 60).then_some(Some("fixed-60"));
+            cycle(
+                &presses.recovery,
+                &Gate::default(),
+                host,
+                &rig.owner,
+                &AtomicBool::new(false),
+            )
+            .unwrap()
+        };
+        status(1, "fixed-240");
+        DOUBTS[1](&mut host.host.panel);
+        assert_eq!(press(&mut host), Uncertain);
+        assert_eq!(rig.unresolved().refresh, !managed);
+        assert_eq!(recovery().flags(), (false, false, Fields::default()));
+        host.host.panel.effect = Effect::Plan;
+        status(0, "fixed-60");
+        let transition = recovery().take_transition().expect("the battery's profile");
+        run_transition(
+            &rig.recovery,
+            &mut Profile(&mut host, &rig.owner),
+            &transition,
+            |_, _| panic!("the first attempt applies"),
+        )
+        .unwrap();
+        assert_eq!(host.host.panel.desktop, 60, "managed {managed}");
+        assert_eq!(press(&mut host), Changed);
+        assert_eq!(host.host.panel.desktop, 240, "managed {managed}");
+        assert!(recovery().scheduled().is_none());
+        assert_eq!(rig.unresolved(), Fields::default());
     }
 }
 
@@ -677,8 +761,8 @@ fn a_cycle_keeps_no_source_it_can_no_longer_vouch_for() {
     }
 }
 
-/// A crash mid-cycle restarts paused with the refresh rate unresolved, and
-/// the record names the doubt as the step's, so the next press resolves it.
+/// A crash mid-cycle restarts with the refresh rate in doubt, on record as the
+/// step's, so the next press resolves it.
 #[test]
 fn a_crash_mid_cycle_is_resolved_by_the_next_press() {
     let file = Memory::legacy(1);

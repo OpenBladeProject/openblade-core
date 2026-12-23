@@ -272,6 +272,17 @@ impl Rig {
             canceled,
         )
     }
+    pub(in crate::session_native::display_query) fn behave(&self, mode: Mode) {
+        *self.wmi.mode.lock().unwrap() = mode;
+    }
+    pub(in crate::session_native::display_query) fn level(&self) -> u8 {
+        *self.wmi.percent.lock().unwrap()
+    }
+    /// The next read of the panel fails.
+    pub(in crate::session_native::display_query) fn fail_next_read(&self) {
+        let next = self.wmi.reads.load(Ordering::SeqCst) + 1;
+        self.wmi.fail_read_at.store(next, Ordering::SeqCst);
+    }
     pub(in crate::session_native::display_query) fn submitted(&self) -> usize {
         self.wmi.submitted.load(Ordering::SeqCst)
     }
@@ -937,7 +948,7 @@ mod step {
     }
 
     #[test]
-    fn a_crash_mid_step_restarts_paused_until_the_next_key() {
+    fn a_crash_mid_step_restarts_with_an_unconfirmed_step() {
         let file = Memory::with(&owned_record(false));
         let mut recovery = Recovery::load(file.clone());
         assert!(recovery.begin_step(Fields::BRIGHTNESS, Some(1)));
@@ -950,12 +961,12 @@ mod step {
         drop(recovery);
 
         let restarted = Rig::new(25, Mode::Apply, file);
-        assert!(restarted.recovery.lock().unwrap().unresolved().brightness);
+        {
+            let recovery = restarted.recovery.lock().unwrap();
+            assert!(recovery.unresolved().brightness);
+            assert_eq!(recovery.flags(), (false, false, Fields::default()));
+        }
         let mut host = Host::admitted(1);
-        assert_eq!(
-            restarted.set(&mut host, 1, 100).unwrap().error,
-            Some(PAUSED)
-        );
         let (outcome, changed) = restarted.step(&mut host, Increase);
         assert_eq!((outcome.status, changed), (Status::Succeeded, Some(50)));
         let record = restarted.file.record();
@@ -963,7 +974,7 @@ mod step {
     }
 
     #[test]
-    fn a_checkpoint_failure_after_a_step_keeps_it_uncertain() {
+    fn a_failed_save_of_a_step_s_result_costs_a_restart_one_read() {
         let file = Memory::legacy(1);
         // The step's begin persists; its completion does not.
         file.allow.store(1, Ordering::SeqCst);
@@ -973,9 +984,18 @@ mod step {
         assert_eq!(outcome.status, Status::Succeeded);
         let record = rig.file.record();
         assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
-        let recovery = rig.recovery.lock().unwrap();
-        assert!(recovery.unresolved().brightness);
-        assert_eq!(recovery.flags(), (true, true, Fields::BRIGHTNESS));
+        // The step is confirmed, and managed's coordinator knows of none.
+        {
+            let recovery = rig.recovery.lock().unwrap();
+            assert_eq!(recovery.unresolved(), Fields::default());
+            assert_eq!(recovery.flags(), (false, false, Fields::default()));
+        }
+        let restarted = Rig::new(50, Mode::Apply, Memory::with(&record.to_string()));
+        assert!(restarted.recovery.lock().unwrap().unresolved().brightness);
+        let queries = host.queries;
+        let (outcome, changed) = restarted.step(&mut host, Increase);
+        assert_eq!((outcome.status, changed), (Status::Succeeded, Some(75)));
+        assert_eq!(host.queries, queries + 2);
     }
 
     #[test]
@@ -998,6 +1018,10 @@ mod step {
         assert_eq!(
             (outcome.status, outcome.error),
             (Status::Blocked, Some(CHECKPOINT))
+        );
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (false, false, Fields::default())
         );
         assert_eq!(host.fence_checks.load(Ordering::SeqCst), 0);
         // The fence refused after preparation (Origin, session, power or Stop).
@@ -1040,16 +1064,17 @@ mod step {
             assert!(flag(&record, "AutomaticWritesPaused") && flag(&record, "UncertainBrightness"));
             assert!(flag(&record, "FunctionRowStepBrightness"));
 
-            // A manual setBrightness reads nothing first, so it stays paused.
-            *rig.wmi.mode.lock().unwrap() = Mode::Apply;
-            assert_eq!(rig.set(&mut host, 1, 100).unwrap().error, Some(PAUSED));
-            assert_eq!(rig.submitted(), 1);
+            // Managed pauses nothing for a step.
+            assert_eq!(
+                rig.recovery.lock().unwrap().flags(),
+                (false, false, Fields::default())
+            );
+            rig.behave(Mode::Apply);
 
             // A key whose read shows no brightness resolves nothing and keeps
             // the worker whose submission is unresolved.
             let starts = rig.wmi.starts.load(Ordering::SeqCst);
-            let next = rig.wmi.reads.load(Ordering::SeqCst) + 1;
-            rig.wmi.fail_read_at.store(next, Ordering::SeqCst);
+            rig.fail_next_read();
             let before = rig.file.record();
             let (blocked, _) = rig.step(&mut host, Increase);
             assert_eq!(blocked.error, Some(PAUSED));
@@ -1243,10 +1268,10 @@ mod step {
         assert_eq!((outcome.status, changed), (Status::Succeeded, Some(75)));
     }
 
-    /// A step that found automation already paused and held adds to that
-    /// pause: the resolving read ends it as after a manual write.
+    /// A step that found automation paused and held leaves both to the read
+    /// that would end them without it.
     #[test]
-    fn an_unconfirmed_step_over_a_held_pause_resolves_as_a_manual_write() {
+    fn an_unconfirmed_step_leaves_a_held_pause_to_its_read() {
         let latched = json!({
             "SchemaVersion": 4,
             "LastReconciledPowerSource": 1,
@@ -1271,12 +1296,17 @@ mod step {
         );
         let (outcome, _) = rig.step(&mut Host::admitted(1), Increase);
         assert_eq!(outcome.status, Status::Indeterminate);
+        assert_eq!(
+            rig.recovery.lock().unwrap().flags(),
+            (true, true, Fields::default())
+        );
         let read = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
         explicit_read(&rig.owner, &rig.recovery, &read, rig.epoch()).unwrap();
         assert_eq!(
             rig.recovery.lock().unwrap().flags(),
             (false, false, Fields::default())
         );
+        assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
         assert!(!flag(&rig.file.record(), "ManualHold"));
     }
 
@@ -1393,14 +1423,13 @@ mod step {
         assert_eq!(outcome.status, Status::Indeterminate);
         explicit_read(&rig.owner, &rig.recovery, &stale, taken).unwrap();
         assert!(rig.recovery.lock().unwrap().unresolved().brightness);
-        assert!(rig.recovery.lock().unwrap().flags().1);
         // Nor did it retire the worker whose submission is unresolved.
         let starts = rig.wmi.starts.load(Ordering::SeqCst);
         let fresh = fixture_query_owned(rig.owner.clone(), &AtomicBool::new(false)).unwrap();
         assert_eq!(rig.wmi.starts.load(Ordering::SeqCst), starts);
         explicit_read(&rig.owner, &rig.recovery, &fresh, rig.epoch()).unwrap();
         assert!(!rig.recovery.lock().unwrap().unresolved().brightness);
-        assert!(!rig.recovery.lock().unwrap().flags().1);
+        assert!(!flag(&rig.file.record(), "AutomaticWritesPaused"));
     }
 
     /// Review probe B at the gate: a step waits for an endpoint operation's

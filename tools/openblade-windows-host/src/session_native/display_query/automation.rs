@@ -18,12 +18,16 @@
 //! stops at the first refused or ambiguous step and never replays: only a
 //! Failed or Blocked attempt, which submitted nothing, is retried once after
 //! `RETRY_DELAY`, and an Indeterminate result pauses automation until an
-//! explicit read confirms the display.
+//! explicit read confirms the display. A field that an unconfirmed
+//! function-row step left in doubt pauses nothing, as in managed: the attempt
+//! that would write it reads the display first, and submits nothing if the
+//! read cannot observe it.
 use super::{
+    manual_write::ManualWriteOutcome,
     observation::{SharedBrightness, Snapshot},
-    profile_apply::{self, Applied, ApplyProfile, Settings},
+    profile_apply::{self, Applied, ApplyProfile, Settings, UNAVAILABLE},
     recovery::{CheckpointFile, Fields, Recovery, Status, Target, Transition, baseline},
-    write::{Gate, WindowsHost, lock, refreshed},
+    write::{Gate, WindowsHost, lock, read_step_doubt, refreshed, turn},
 };
 use crate::{service_status, session_native::power_admission::PowerAdmission};
 use serde_json::Value;
@@ -45,9 +49,13 @@ pub(super) const RETRY_DELAY: Duration = Duration::from_secs(1);
 /// baseline cannot restore.
 pub(super) const REFRESH_UNRESTORABLE: &str = "The application's previous refresh rate could not be restored because its baseline is unknown.";
 
-/// The display reads and writes one transition uses. Production is
-/// `ProfileApplier`; tests script it.
+/// The display reads and writes one transition uses, each under a turn at the
+/// gate that `run_transition` takes. Production is `ProfileApplier`; tests
+/// script it.
 pub(super) trait Applier {
+    /// The display operation gate, and the brightness owner whose worker a
+    /// function-row step may have left in doubt.
+    fn shared(&self) -> (Gate, SharedBrightness);
     /// Managed `QueryAsync`: an interrupted read is an unavailable snapshot.
     fn query(&mut self, canceled: &AtomicBool) -> io::Result<Snapshot>;
     /// Managed `ApplyProfileForTransitionAsync`. An error means nothing ran.
@@ -67,8 +75,11 @@ pub(super) struct ProfileApplier {
 }
 
 impl Applier for ProfileApplier {
+    fn shared(&self) -> (Gate, SharedBrightness) {
+        (self.gate.clone(), self.brightness.clone())
+    }
+
     fn query(&mut self, canceled: &AtomicBool) -> io::Result<Snapshot> {
-        let _turn = super::write::turn(&self.gate)?;
         refreshed(self.host.query(&self.brightness, canceled))
     }
 
@@ -78,7 +89,6 @@ impl Applier for ProfileApplier {
         admitted: crate::session_native::power_admission::PowerContext,
         canceled: &AtomicBool,
     ) -> io::Result<Applied> {
-        let _turn = super::write::turn(&self.gate)?;
         Ok(profile_apply::transition(
             &mut self.host,
             &self.brightness,
@@ -240,11 +250,13 @@ pub(super) fn run_transition<F: CheckpointFile>(
 ) -> io::Result<()> {
     let target = &transition.target;
     let canceled = transition.cancel.flag();
+    let (gate, brightness) = applier.shared();
     let (recorded, owned) = lock(recovery)?.transition_start();
     let baseline = match recorded {
         Some(recorded) => Some(recorded),
         None if target.application.is_some() => {
-            let state = match applier.query(canceled) {
+            let queried = turn(&gate).and_then(|_turn| applier.query(canceled));
+            let state = match queried {
                 Ok(state) => state,
                 Err(error) => {
                     lock(recovery)?.fail_transition(transition, false, &error);
@@ -271,8 +283,14 @@ pub(super) fn run_transition<F: CheckpointFile>(
         return Ok(());
     };
     let mut attempt = 1;
-    let applied = loop {
-        let applied = match applier.apply(&request, transition.admitted, canceled) {
+    // The last attempt keeps its turn until its result is on record, so the
+    // next operation on the display knows every doubt it left.
+    let (_turn, applied) = loop {
+        let applied = turn(&gate).and_then(|turn| {
+            let applied = apply(recovery, applier, &brightness, &request, transition)?;
+            Ok((turn, applied))
+        });
+        let (turn, applied) = match applied {
             Ok(applied) => applied,
             Err(error) => {
                 lock(recovery)?.fail_transition(transition, owns, &error);
@@ -284,8 +302,9 @@ pub(super) fn run_transition<F: CheckpointFile>(
             || attempt == MAXIMUM_ATTEMPTS
             || applied.fatal.is_some()
         {
-            break applied;
+            break (turn, applied);
         }
+        drop(turn);
         if !delay(&transition.cancel, RETRY_DELAY) {
             lock(recovery)?.cancel_transition(owns);
             return Ok(());
@@ -304,6 +323,33 @@ pub(super) fn run_transition<F: CheckpointFile>(
     };
     lock(recovery)?.complete_transition(transition, owns, status, error, unresolved);
     fatal.map_or(Ok(()), Err)
+}
+
+/// One attempt, under its turn at the gate. Where a function-row step left a
+/// field of the request in doubt, a read resolves that first; a display it
+/// cannot observe fails the attempt as an unavailable one does, with nothing
+/// submitted.
+fn apply<F: CheckpointFile>(
+    recovery: &Mutex<Recovery<F>>,
+    applier: &mut impl Applier,
+    brightness: &SharedBrightness,
+    request: &ApplyProfile,
+    transition: &Transition,
+) -> io::Result<Applied> {
+    let canceled = transition.cancel.flag();
+    let fields = request.settings.fields();
+    if read_step_doubt(brightness, recovery, fields, || applier.query(canceled))? {
+        return applier.apply(request, transition.admitted, canceled);
+    }
+    Ok(Applied {
+        outcome: ManualWriteOutcome {
+            status: Status::Failed,
+            error: Some(Cow::Borrowed(UNAVAILABLE)),
+            state: Snapshot::unavailable(UNAVAILABLE),
+        },
+        unresolved: Fields::default(),
+        fatal: None,
+    })
 }
 
 /// The settings one transition writes and the ownership it records.

@@ -12,10 +12,6 @@
 //!   refresh-rate shortcut.
 //! - As in managed there is no on-screen display and no retry; a failure is
 //!   only recorded, with why the press was refused.
-//! - After a change that may have been submitted without confirmation, the
-//!   worker reads the display once more `SETTLE` later unless a press comes
-//!   first (`DisplayPort::settle_refresh`): the doubt pauses display
-//!   automation, which managed never does for Fn+R.
 //!
 //! The worker is not joined at the role's end. It may still be reading a
 //! submitted change back, and the Display endpoint's withdrawal already waits
@@ -30,7 +26,7 @@ use std::{
         },
     },
     thread,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use openblade_domain::default_fn_layer::catalog::Shortcuts;
@@ -41,24 +37,14 @@ use crate::session_native::display_query::{CycleOutcome, DisplayPort};
 
 /// Managed `BoundedEnumActionPump.DefaultCapacity`.
 pub(super) const CAPACITY: usize = 16;
-/// How long an unconfirmed change gets to settle before the worker reads the
-/// display again.
-pub(super) const SETTLE: Duration = Duration::from_secs(1);
-
-/// The blocking refresh-rate operations.
+/// The blocking refresh-rate cycle.
 pub(super) trait Cycle: Send + Sync {
     fn cycle(&self, canceled: &AtomicBool) -> CycleOutcome;
-    /// The read that resolves an `Uncertain` cycle, if it can.
-    fn settle(&self, canceled: &AtomicBool);
 }
 
 impl Cycle for DisplayPort {
     fn cycle(&self, canceled: &AtomicBool) -> CycleOutcome {
         self.cycle_refresh(canceled)
-    }
-
-    fn settle(&self, canceled: &AtomicBool) {
-        self.settle_refresh(canceled);
     }
 }
 
@@ -127,18 +113,6 @@ impl Queue {
         state.pending -= 1;
         Some(Arc::clone(&state.canceled))
     }
-
-    /// Wait `limit` without a press: the cancellation for what the worker
-    /// does then, or none once a press is queued or the queue is closed.
-    fn quiet(&self, limit: Duration) -> Option<Arc<AtomicBool>> {
-        let (state, waited) = self
-            .changed
-            .wait_timeout_while(self.state(), limit, |state| {
-                !state.closed && state.pending == 0
-            })
-            .unwrap_or_else(PoisonError::into_inner);
-        waited.timed_out().then(|| Arc::clone(&state.canceled))
-    }
 }
 
 /// The role's Fn+R worker, closed when dropped.
@@ -205,10 +179,5 @@ pub(super) fn run(queue: &Queue, cycle: &dyn Cycle, admission: &Admission, recor
             record(Event::FunctionRow(notice));
         }
         last = notice;
-        if outcome == CycleOutcome::Uncertain
-            && let Some(canceled) = queue.quiet(SETTLE)
-        {
-            cycle.settle(&canceled);
-        }
     }
 }

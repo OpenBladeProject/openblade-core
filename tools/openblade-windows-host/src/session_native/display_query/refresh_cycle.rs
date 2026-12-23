@@ -14,13 +14,13 @@
 //!
 //! The same read resolves what an earlier unconfirmed cycle left in doubt
 //! (`write::resolve_step`), and the cycle then goes on as a new request from
-//! the state just read. `settle` makes such a read without a press.
+//! the state just read.
 use super::{
     manual_write::{Attempt, ManualHost, ManualRequest},
     observation::{SharedBrightness, Snapshot},
     recovery::{CheckpointFile, Fields, Recovery, Status},
     refresh_write::{PAUSED, SetRefreshRate, UNCONFIRMED},
-    write::{CHECKPOINT, Gate, begin_step, lock, operation_turn, read_step_doubt, resolve_step},
+    write::{CHECKPOINT, Gate, begin_step, lock, operation_turn, resolve_step},
 };
 use crate::session_native::power_admission::PowerContext;
 use openblade_platform_windows::{
@@ -69,31 +69,8 @@ pub(super) fn cycle<F: CheckpointFile, H: ManualHost<Native: RefreshNative>>(
         Ok(state) if state.available() => state,
         _ => return Ok(CycleOutcome::Refused(RefreshRateRefusal::DisplayUnread)),
     };
-    let resolved = resolve_step(brightness, recovery, Fields::REFRESH, &state, taken)?;
-    let outcome = request_next(recovery, host, &state, power, canceled);
-    if resolved {
-        lock(recovery)?.resume_after_step();
-    }
-    outcome
-}
-
-/// Blocking: one read that resolves what an unconfirmed cycle left in doubt,
-/// so display automation does not wait for the next press. It reads and
-/// submits nothing without such a doubt.
-pub(super) fn settle<F: CheckpointFile, H: ManualHost<Native: RefreshNative>>(
-    recovery: &Mutex<Recovery<F>>,
-    gate: &Gate,
-    host: &mut H,
-    brightness: &SharedBrightness,
-    canceled: &AtomicBool,
-) -> io::Result<()> {
-    let _turn = operation_turn(recovery, gate, false)?;
-    if read_step_doubt(brightness, recovery, Fields::REFRESH, || {
-        host.query(brightness, canceled)
-    })? {
-        lock(recovery)?.resume_after_step();
-    }
-    Ok(())
+    resolve_step(brightness, recovery, Fields::REFRESH, &state, taken)?;
+    request_next(recovery, host, &state, power, canceled)
 }
 
 /// Request the option after the one `state` shows, as one recorded step.

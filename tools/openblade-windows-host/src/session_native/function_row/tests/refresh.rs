@@ -22,7 +22,7 @@ use crate::session_native::{
     display_query::CycleOutcome,
     function_row::{
         Signals,
-        refresh::{CAPACITY, Cycle, Queue, Refresh, SETTLE, run},
+        refresh::{CAPACITY, Cycle, Queue, Refresh, run},
     },
 };
 
@@ -51,10 +51,6 @@ impl Cycle for Script<'_> {
             self.queue.close();
         }
         outcome
-    }
-
-    fn settle(&self, _: &AtomicBool) {
-        panic!("a queued press reads the display itself");
     }
 }
 
@@ -102,7 +98,6 @@ fn each_press_runs_one_cycle_and_a_repeated_failure_is_recorded_once() {
 struct Held {
     started: Sender<bool>,
     finish: Mutex<Receiver<CycleOutcome>>,
-    settled: Sender<bool>,
 }
 
 struct Presses {
@@ -110,8 +105,6 @@ struct Presses {
     admission: Arc<Admission>,
     started: Receiver<bool>,
     finish: Sender<CycleOutcome>,
-    /// The later reads' cancellations.
-    settled: Receiver<bool>,
     cycle: std::sync::Weak<Held>,
 }
 
@@ -122,21 +115,15 @@ impl Cycle for Held {
         self.started.send(canceled.load(SeqCst)).unwrap();
         outcome
     }
-
-    fn settle(&self, canceled: &AtomicBool) {
-        self.settled.send(canceled.load(SeqCst)).unwrap();
-    }
 }
 
 impl Presses {
     fn over(admission: Arc<Admission>) -> Self {
         let (started, on_started) = channel();
         let (finish, on_finish) = channel();
-        let (settled, on_settled) = channel();
         let cycle = Arc::new(Held {
             started,
             finish: Mutex::new(on_finish),
-            settled,
         });
         let held = Arc::downgrade(&cycle);
         Self {
@@ -144,7 +131,6 @@ impl Presses {
             admission,
             started: on_started,
             finish,
-            settled: on_settled,
             cycle: held,
         }
     }
@@ -265,10 +251,6 @@ fn a_canceled_press_is_no_failure() {
             self.1.close();
             REFUSED
         }
-
-        fn settle(&self, _: &AtomicBool) {
-            unreachable!("nothing was submitted");
-        }
     }
     events();
     let admission = admitted();
@@ -321,10 +303,6 @@ fn a_press_no_longer_admitted_is_recorded() {
         fn cycle(&self, _: &AtomicBool) -> CycleOutcome {
             panic!("the press is not admitted");
         }
-
-        fn settle(&self, _: &AtomicBool) {
-            panic!("nothing is in doubt");
-        }
     }
     thread_local!(static QUEUE: &'static Queue = Box::leak(Box::default()));
     fn close(event: Event) {
@@ -341,46 +319,6 @@ fn a_press_no_longer_admitted_is_recorded() {
             RefreshRateRefusal::PressNotAdmitted
         ))]
     );
-}
-
-/// An unconfirmed change is read once more, after the panel had time to
-/// settle, unless a press, which reads it itself, or the role's end is first.
-#[test]
-fn an_unconfirmed_change_gets_one_later_read() {
-    let started = |presses: &Presses| {
-        assert!(!presses.canceled());
-        assert!(!presses.canceled());
-    };
-    let presses = Presses::over(admitted());
-    presses.press();
-    presses.finish.send(CycleOutcome::Uncertain).unwrap();
-    started(&presses);
-    let ended = Instant::now();
-    // A reset cancels the press before it, not the read.
-    presses.admission.cancel_layer_actions();
-    assert_eq!(presses.settled.recv_timeout(LIMIT), Ok(false));
-    assert!(ended.elapsed() >= SETTLE / 2);
-    assert!(presses.settled.recv_timeout(2 * SETTLE).is_err(), "once");
-    // A refused or confirmed press leaves nothing to read.
-    for outcome in [REFUSED, CycleOutcome::Changed] {
-        presses.press();
-        presses.finish.send(outcome).unwrap();
-        started(&presses);
-    }
-    // A press comes first.
-    presses.press();
-    presses.finish.send(CycleOutcome::Uncertain).unwrap();
-    started(&presses);
-    presses.press();
-    presses.finish.send(CycleOutcome::Changed).unwrap();
-    started(&presses);
-    assert!(presses.settled.recv_timeout(2 * SETTLE).is_err());
-    // The role ends first.
-    presses.press();
-    presses.finish.send(CycleOutcome::Uncertain).unwrap();
-    started(&presses);
-    drop(presses.refresh);
-    assert!(presses.settled.recv().is_err());
 }
 
 #[test]

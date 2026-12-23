@@ -80,14 +80,17 @@ pub(super) struct Refused {
 /// manual display write: a request touching an unresolved field is refused
 /// with `paused`, then the durable checkpoint for `fields` precedes any device
 /// interaction. A refusal is answered by `query`; `None` admits the
-/// operation, which must then be completed.
+/// operation, which must then be completed. What a function-row step left in
+/// doubt is read first (`read_step_doubt`), as managed's write knows none.
 pub(super) fn begin<F: CheckpointFile>(
+    brightness: &SharedBrightness,
     recovery: &Mutex<Recovery<F>>,
     fields: Fields,
     paused: &'static str,
     power: Option<PowerContext>,
-    query: impl FnOnce() -> io::Result<Snapshot>,
+    mut query: impl FnMut() -> io::Result<Snapshot>,
 ) -> io::Result<Option<Refused>> {
+    read_step_doubt(brightness, recovery, fields, &mut query)?;
     let source = power.map(|power| power.source);
     let Some(error) = start(recovery, fields, paused, |recovery| {
         recovery.begin(fields, source)
@@ -103,8 +106,8 @@ pub(super) fn begin<F: CheckpointFile>(
 
 /// `begin` for a function-row step of `fields`: the same write gate, but the
 /// step's own record (`Recovery::begin_step`), and a step without a trusted
-/// power context is refused before it. A refusal is the error alone: the key
-/// reads no reply.
+/// power context is refused before it. The caller has read what an earlier
+/// step left. A refusal is the error alone: the key reads no reply.
 #[cfg(openblade_function_row_display)]
 pub(super) fn begin_step<F: CheckpointFile>(
     recovery: &Mutex<Recovery<F>>,
@@ -184,35 +187,32 @@ fn reopen_brightness<F: CheckpointFile>(
     Ok(())
 }
 
-/// A function-row step's own read, taken at epoch `taken` under its turn at
-/// the display operation gate, resolves what an earlier unconfirmed step of
-/// `fields` left (`Recovery::resolve_step`), so the key does not wait for an
-/// explicit read. The uncertain write is not repeated: what follows is a new
-/// step from the state just read. Brightness reopens its worker as an
-/// explicit read does. True when it resolved a doubt.
-#[cfg(openblade_function_row_display)]
+/// A read taken at epoch `taken`, under the reader's turn at the display
+/// operation gate, resolves what an unconfirmed function-row step of `fields`
+/// left (`Recovery::resolve_step`). The uncertain write is not repeated: what
+/// follows is a new write from the state just read. Brightness reopens its
+/// worker as an explicit read does.
 pub(super) fn resolve_step<F: CheckpointFile>(
     brightness: &SharedBrightness,
     recovery: &Mutex<Recovery<F>>,
     fields: Fields,
     state: &Snapshot,
     taken: Epoch,
-) -> io::Result<bool> {
+) -> io::Result<()> {
     if lock(recovery)?.step_doubt(fields) != Some(taken) {
-        return Ok(false);
+        return Ok(());
     }
-    #[cfg(openblade_function_row_brightness)]
-    if fields.overlaps(Fields::BRIGHTNESS) {
+    if fields.brightness {
         reopen_brightness(brightness, recovery, state, taken)?;
     }
-    #[cfg(not(openblade_function_row_brightness))]
-    let _ = brightness;
-    Ok(lock(recovery)?.resolve_step(fields, state, taken))
+    lock(recovery)?.resolve_step(fields, state, taken);
+    Ok(())
 }
 
-/// `resolve_step` with a read made only for it: `query` runs only while an
-/// unconfirmed step left `fields` in doubt, and its failure resolves nothing.
-#[cfg(openblade_function_row_display)]
+/// What a write of `fields` does before its own admission: while an
+/// unconfirmed function-row step left one of them in doubt, one read by
+/// `query` to resolve it. False when the doubt is still there, so nothing may
+/// be submitted.
 pub(super) fn read_step_doubt<F: CheckpointFile>(
     brightness: &SharedBrightness,
     recovery: &Mutex<Recovery<F>>,
@@ -220,12 +220,12 @@ pub(super) fn read_step_doubt<F: CheckpointFile>(
     query: impl FnOnce() -> io::Result<Snapshot>,
 ) -> io::Result<bool> {
     let Some(taken) = lock(recovery)?.step_doubt(fields) else {
-        return Ok(false);
+        return Ok(true);
     };
-    let Ok(state) = query() else {
-        return Ok(false);
-    };
-    resolve_step(brightness, recovery, fields, &state, taken)
+    if let Ok(state) = query() {
+        resolve_step(brightness, recovery, fields, &state, taken)?;
+    }
+    Ok(lock(recovery)?.step_doubt(fields).is_none())
 }
 
 /// Managed `DisplayProfileApplier.operationGate`: manual queries and writes,
@@ -541,22 +541,6 @@ impl Writer {
         canceled: &std::sync::atomic::AtomicBool,
     ) -> io::Result<super::refresh_cycle::CycleOutcome> {
         super::refresh_cycle::cycle(
-            &self.recovery,
-            &self.gate,
-            &mut self.host.refresh_writer(),
-            brightness,
-            canceled,
-        )
-    }
-
-    /// Blocking: `refresh_cycle::settle` on the same gate and checkpoint.
-    #[cfg(openblade_function_row_refresh)]
-    pub(super) fn settle_refresh_rate(
-        &self,
-        brightness: &SharedBrightness,
-        canceled: &std::sync::atomic::AtomicBool,
-    ) -> io::Result<()> {
-        super::refresh_cycle::settle(
             &self.recovery,
             &self.gate,
             &mut self.host.refresh_writer(),

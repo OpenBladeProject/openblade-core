@@ -935,3 +935,74 @@ fn color_operation_gates_only_color_and_reopens_on_any_available_read() {
     assert_eq!(restarted.unresolved(), Fields::default());
     assert_eq!(restarted.flags(), (false, false, Fields::default()));
 }
+
+/// What a record's native members claim. Whatever they say, a doubt that no
+/// member names as a step's stays with its pause until an explicit read, and
+/// a member without its uncertain field and pause claims nothing.
+#[test]
+fn a_record_s_step_members_claim_only_uncertain_fields_under_a_pause() {
+    let refresh = Fields {
+        refresh: true,
+        ..Fields::default()
+    };
+    let brightness = brightness_only();
+    let (none, both) = (Fields::default(), refresh.include(brightness));
+    let members = |refresh, brightness, pause| [refresh, brightness, pause].map(|flag| json!(flag));
+    let load = |hold: bool, paused: bool, uncertain: Fields, members: [Value; 3]| {
+        let mut record: Value = serde_json::from_str(&fixture("pluggedin-minimal")).unwrap();
+        record["ManualHold"] = hold.into();
+        record["AutomaticWritesPaused"] = paused.into();
+        record["UncertainRefreshRate"] = uncertain.refresh.into();
+        record["UncertainBrightness"] = uncertain.brightness.into();
+        for (member, value) in [STEP_REFRESH, STEP_BRIGHTNESS, STEP_PAUSE]
+            .into_iter()
+            .zip(members)
+        {
+            record[member] = value;
+        }
+        let state = Recovery::load(Mem::with(record.to_string().as_bytes()));
+        (state.flags(), state.unresolved, state.stepped)
+    };
+    for hold in [false, true] {
+        // A step's, whether or not it was alone.
+        assert_eq!(
+            load(hold, true, refresh, members(true, false, true)),
+            ((hold, false, none), none, refresh)
+        );
+        assert_eq!(
+            load(hold, true, both, members(true, true, true)),
+            ((hold, false, none), none, both)
+        );
+        // Beside another's doubt, or a pause that no step added.
+        assert_eq!(
+            load(hold, true, both, members(true, false, false)),
+            ((hold, true, brightness), brightness, refresh)
+        );
+        assert_eq!(
+            load(hold, true, refresh, members(true, false, false)),
+            ((hold, true, none), none, refresh)
+        );
+        // Half valid: another's field beside the claimed pause, a claimed
+        // field that is not uncertain, a pause without a field, no pause.
+        assert_eq!(
+            load(hold, true, both, members(true, false, true)),
+            ((hold, true, brightness), brightness, refresh)
+        );
+        assert_eq!(
+            load(hold, true, refresh, members(false, true, true)),
+            ((hold, true, refresh), refresh, none)
+        );
+        assert_eq!(
+            load(hold, true, none, members(true, true, true)),
+            ((hold, true, none), none, none)
+        );
+        assert_eq!(
+            load(hold, false, none, members(true, true, true)),
+            ((hold, false, none), none, none)
+        );
+        assert_eq!(
+            load(hold, true, both, [json!("true"), json!(1), json!([true])]),
+            ((hold, true, both), both, none)
+        );
+    }
+}

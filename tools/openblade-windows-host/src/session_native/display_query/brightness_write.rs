@@ -111,7 +111,7 @@ pub(super) fn set_brightness<F: CheckpointFile>(
 /// (`Recovery::complete_step`).
 ///
 /// A step whose brightness an earlier unconfirmed step left in doubt first
-/// reads the display, which resolves that doubt or leaves the step paused.
+/// reads the display, which resolves that doubt or refuses the step.
 #[cfg(openblade_function_row_brightness)]
 pub(super) fn step_brightness<F: CheckpointFile>(
     host: &mut impl WriteHost,
@@ -125,14 +125,10 @@ pub(super) fn step_brightness<F: CheckpointFile>(
         Direction::Decrease => BrightnessRequest::StepDown,
         Direction::Increase => BrightnessRequest::StepUp,
     };
-    let resolved = read_step_doubt(brightness, recovery, Fields::BRIGHTNESS, || {
+    read_step_doubt(brightness, recovery, Fields::BRIGHTNESS, || {
         host.query(brightness, canceled)
     })?;
-    let stepped = operate(host, brightness, recovery, Journal::Step, request, canceled);
-    if resolved {
-        lock(recovery)?.resume_after_step();
-    }
-    stepped
+    operate(host, brightness, recovery, Journal::Step, request, canceled)
 }
 
 /// Which record an operation keeps: a manual operation (managed
@@ -160,9 +156,14 @@ fn operate<F: CheckpointFile>(
     let power = host.power();
     let (refused, expected) = match journal {
         Journal::Manual(expected) => (
-            begin(recovery, Fields::BRIGHTNESS, PAUSED, power, || {
-                host.query(brightness, canceled)
-            })?,
+            begin(
+                brightness,
+                recovery,
+                Fields::BRIGHTNESS,
+                PAUSED,
+                power,
+                || host.query(brightness, canceled),
+            )?,
             Some(expected),
         ),
         #[cfg(openblade_function_row_brightness)]
