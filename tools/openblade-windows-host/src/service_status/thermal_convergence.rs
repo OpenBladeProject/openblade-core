@@ -429,6 +429,7 @@ mod snapshot_tests {
                 performance: Some(5),
                 fans: Some(3),
                 custom: Some((0, 2)),
+                unoffered_custom: false,
                 hyper_boost: Some(false),
             }
         );

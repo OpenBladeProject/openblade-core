@@ -4113,6 +4113,12 @@ mod tests {
                 .await
                 .unwrap()
                 .unwrap();
+            // The convergence rule still tells it from levels not read, also
+            // in a status that only retains this one's confirmed state.
+            #[cfg(feature = "service-profile-triggers-v1")]
+            for status in [&observed, &status(0).retained_mailbox(&observed, 9)] {
+                assert!(status.confirmed_thermal().unoffered_custom);
+            }
             let json = serde_json::to_value(observed).unwrap();
             assert_eq!(json["confirmedState"]["performance"], 5);
             assert_eq!(json["confirmedState"]["fans"], 0);

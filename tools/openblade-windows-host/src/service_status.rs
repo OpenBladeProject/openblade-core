@@ -1679,6 +1679,12 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     external_power_present: bool,
+    // The confirmed Custom selector holds a pair this model does not offer
+    // (managed `UnofferedCustomPerformance`). The status reports its levels as
+    // unknown; the thermal convergence rule tells it from levels not read.
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
+    unoffered_custom: bool,
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_journal_blocked: bool,
@@ -1758,13 +1764,15 @@ pub(crate) struct ConfirmedPerformance {
 
 /// `Snapshot::confirmed_thermal`: managed `ConfirmedDeviceState`'s thermal
 /// members as wire values, `None` when unknown. Custom levels are the CPU
-/// and GPU wire values.
+/// and GPU wire values; `unoffered_custom` is a confirmed pair the model does
+/// not offer, whose levels are not published.
 #[cfg(feature = "service-profile-triggers-v1")]
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) struct ConfirmedThermal {
     pub(crate) performance: Option<i32>,
     pub(crate) fans: Option<i32>,
     pub(crate) custom: Option<(u8, u8)>,
+    pub(crate) unoffered_custom: bool,
     pub(crate) hyper_boost: Option<bool>,
 }
 
@@ -1884,6 +1892,7 @@ impl Snapshot {
                 ..Diagnostics::default()
             },
             external_power_present: false,
+            unoffered_custom: false,
             hyperboost_journal_blocked: false,
             write_pending: false,
             hyperboost_owned: false,
@@ -2043,6 +2052,12 @@ impl Snapshot {
         self.capabilities = Some(capability_record::compiled(state.is_some()));
         self.confirmed_state = state;
     }
+    /// `confirm` of the state `other` confirmed.
+    #[cfg(feature = "installed-service-candidate")]
+    fn confirm_as(&mut self, other: &Self) {
+        self.confirm(other.confirmed_state.clone());
+        self.unoffered_custom = other.unoffered_custom;
+    }
     /// Publishes the special-key pair while the Service's own confirmed
     /// keyboard Driver mode is active (`driver_mode_confirmed`) and this status
     /// verifies the exact device, which only the exact RZ09-0581 Reader's
@@ -2079,6 +2094,7 @@ impl Snapshot {
                 serde_json::json!({ "cpu": levels.cpu as u8, "gpu": levels.gpu as u8, "maximumFans": false })
             })),
         ])));
+        self.unoffered_custom = observation.holds_unoffered_custom();
         self.device_verified = true; // Real opened exact host/HID validation preceded this result.
         // Only a mode this read job confirmed may follow (`with_keyboard_driver_mode`).
         #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
@@ -2343,12 +2359,15 @@ impl Snapshot {
                 .and_then(Value::as_u64)
                 .and_then(|value| u8::try_from(value).ok())
         };
+        let performance = int("performance");
         ConfirmedThermal {
-            performance: int("performance"),
+            performance,
             fans: int("fans"),
             custom: state
                 .and_then(|state| state.get("customPerformance"))
                 .and_then(|custom| Some((level(custom, "cpu")?, level(custom, "gpu")?))),
+            unoffered_custom: self.unoffered_custom
+                && performance == Some(openblade_domain::thermal_mutation::CUSTOM),
             hyper_boost: state
                 .and_then(|state| state.get("hyperBoostActive"))
                 .and_then(Value::as_bool),
@@ -2398,7 +2417,7 @@ impl Snapshot {
     pub(crate) fn retained_mailbox(&self, thermal: &Self, revision: i64) -> Self {
         let mut retained = self.clone();
         retained.read_confirmation = None;
-        retained.confirm(thermal.confirmed_state.clone());
+        retained.confirm_as(thermal);
         retained.writes_blocked = true;
         retained.revision = revision;
         retained.append_public_message(
@@ -3238,7 +3257,7 @@ impl Snapshot {
         if self.has_fresh_mailbox_read() {
             result.diagnostics.public = self.diagnostics.public.clone();
             result.render_message();
-            result.confirm(self.confirmed_state.clone());
+            result.confirm_as(self);
             result.read_confirmation = self.read_confirmation.clone();
             result.device_verified = self.device_verified;
             // Managed copies the mode only with a verified device.

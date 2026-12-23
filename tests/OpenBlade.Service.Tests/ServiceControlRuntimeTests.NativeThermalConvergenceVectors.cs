@@ -142,6 +142,8 @@ public sealed partial class ServiceControlRuntimeTests
             Fans = (FanMode?)(int?)confirmed["fans"],
             HyperBoostActive = (bool?)confirmed["hyperBoost"],
             CustomPerformance = CustomLevels(confirmed["custom"]),
+            UnofferedCustomPerformance = CustomLevels(confirmed["unoffered"]) is { } unoffered
+                ? new(unoffered.Cpu, unoffered.Gpu) : null,
         };
         if ((bool?)row["unsettled"] == true)
         {
