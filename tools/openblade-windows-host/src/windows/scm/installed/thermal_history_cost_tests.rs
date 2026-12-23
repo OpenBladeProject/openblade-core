@@ -120,7 +120,7 @@ fn the_cost_of_a_row_by_sealed_segments() {
             ..reservation('1')
         };
         store.activate_injected(earlier).unwrap();
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
     }
     let mut store = open();
     continuity::clean_end(&Undrained::of(&[]), &mut store).unwrap();

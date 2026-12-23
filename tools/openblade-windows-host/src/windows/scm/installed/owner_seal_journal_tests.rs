@@ -136,7 +136,7 @@ fn a_fold_or_its_failure_leaves_the_kept_head_for_the_next_run() {
         assert!(installation.holds(3));
         let spent = installation.opens(|| append(&store, &rows(6, 66, CONFIRMED)));
         assert_eq!(spent, row, "{failure:?}");
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         drop(store);
         let next = start(&installation.root);
         assert_eq!(next.files.sealed, 1);

@@ -148,7 +148,7 @@ fn a_restarted_service_writes_again_after_every_clean_end() {
         );
         append(&store, &rows);
         journal.extend_from_slice(&rows);
-        store.retire_active(record_end()).unwrap();
+        store.retire_unhurried().unwrap();
         assert_eq!(records(&root).len() as u64, pid * RUN_RECORDS);
     }
     let mut last = root.store().unwrap();
@@ -170,7 +170,7 @@ fn a_second_process_cannot_open_the_history_while_the_first_holds_it() {
     assert!(root.store().is_err());
     append(&first, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
     // A Stop that has retired but not yet ended: still held.
-    first.retire_active(record_end()).unwrap();
+    first.retire_unhurried().unwrap();
     assert!(root.store().is_err());
     let before = records(&root);
     drop(first);
@@ -190,7 +190,7 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
     let mut second = root.store().unwrap();
     assert_eq!(found(true, &mut second), None);
     second.activate_injected(reservation(EPOCH, 2)).unwrap();
-    second.retire_active(record_end()).unwrap();
+    second.retire_unhurried().unwrap();
     drop(second);
     // Nor does one after a run that did.
     drop(root.store().unwrap());
@@ -257,7 +257,7 @@ fn a_start_that_owned_the_laptop_is_not_taken_for_one_that_never_did() {
     owned.activate_injected(reservation(EPOCH, 1)).unwrap();
     assert_eq!(records(&root).len(), 2);
     append(&owned, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
-    owned.retire_active(record_end()).unwrap();
+    owned.retire_unhurried().unwrap();
     drop(owned);
     assert_eq!(next(), None);
     // The same process with its records gone from the last one back.
@@ -291,7 +291,7 @@ fn a_run_that_was_only_reserved_is_followed_by_the_next_process() {
     // Its process and nonce are used up all the same.
     assert!(store.activate_injected(reservation(EPOCH, 2)).is_err());
     store.activate_injected(reservation(EPOCH, 4)).unwrap();
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     drop(store);
     let mut store = root.store().unwrap();
     assert_eq!(found(true, &mut store), None);
@@ -320,7 +320,7 @@ fn an_unretired_run_keeps_every_later_process_recovery_only() {
             assert!(store.activate_injected(reservation('5', pid)).is_err());
             assert!(!store.activation_started());
             // Nor can it retire the run for the process that left it.
-            store.retire_active(record_end()).unwrap();
+            store.retire_unhurried().unwrap();
             assert_eq!(records(&root), before, "{tag}");
         }
     }
@@ -410,7 +410,7 @@ fn the_history_bound_refuses_the_run_that_would_not_fit() {
     store
         .activate_injected(reservation(EPOCH, fitting))
         .unwrap();
-    store.retire_active(record_end()).unwrap();
+    store.retire_unhurried().unwrap();
     drop(store);
     assert_eq!(records(&root).len() as u64, MAXIMUM_RECORDS);
     // The full history loads, and no generation gets a run past it.
@@ -701,7 +701,7 @@ fn an_owned_fan_is_an_unclean_end() {
             ..reservation(EPOCH, 1)
         })
         .unwrap();
-    first.retire_active(record_end()).unwrap();
+    first.retire_unhurried().unwrap();
     drop(first);
     std::fs::write(root.path("thermal-mutation.journal"), rows).unwrap();
     assert_eq!(
@@ -718,7 +718,7 @@ fn an_owned_fan_is_an_unclean_end() {
         })
         .unwrap();
     append(&first, journal.as_bytes());
-    first.retire_active(record_end()).unwrap();
+    first.retire_unhurried().unwrap();
     drop(first);
     assert_eq!(found(true, &mut root.store().unwrap()), None);
 }

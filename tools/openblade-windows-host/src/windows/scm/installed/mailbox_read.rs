@@ -3887,9 +3887,10 @@ mod tests {
         let held = Mutex::new(Some(root.active('4')));
         let owner_retired = || root.path("owner-00000000000000000004.bin").exists();
         let records = RefCell::new(vec![]);
+        let end = std::time::Instant::now() + std::time::Duration::from_secs(60);
         let stop = |read_run: bool| {
             let retired = retire_original(&state, &held, |owner| {
-                owner.retire_runs(record_end(), |_| {
+                owner.retire_runs(end, |_| {
                     assert!(owner_retired());
                     records.borrow_mut().push("read run");
                     read_run.then_some(()).ok_or_else(deny)
