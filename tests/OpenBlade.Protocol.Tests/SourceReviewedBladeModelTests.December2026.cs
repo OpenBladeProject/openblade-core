@@ -235,7 +235,7 @@ public sealed partial class SourceReviewedBladeModelTests
         return data;
     }
 
-    // Synapse leaves raw 6 when it exits on battery, on every product. Rejecting that
+    // Synapse leaves raw 6 when it exits on battery, on nearly every product. Rejecting that
     // reading would block every preset and fan change after the charger returns.
     [Theory]
     [MemberData(nameof(UnofferedBatteryModes))]
@@ -256,6 +256,59 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal((byte)0, charger.Mode);
             Assert.Equal(PerformancePreset.Balanced, (await port.QueryPerformanceFanStateAsync(default)).Performance);
         }
+    }
+
+    // Manual fans can still be set in a leftover battery mode. Presets then require
+    // Automatic first, so Automatic must work there and keep the mode it found.
+    [Theory]
+    [MemberData(nameof(UnofferedBatteryModes))]
+    public async Task UnofferedBatteryMode_ManualFansReturnToAutomatic(int product, byte mode, PerformancePreset reported)
+    {
+        foreach (PowerSource source in new[] { PowerSource.Battery, PowerSource.PluggedIn, PowerSource.ExternalUnknown })
+        {
+            var session = new Session { Mode = mode, Manual = 1, EchoThermalAck = product == 0x029D };
+            if (source == PowerSource.Battery)
+            {
+                session.Adapter = [0, 0x11];
+            }
+            await using var port = Create(product, session, power: () => source);
+            await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanTargetsAsync(4000, 4000, default));
+            Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+
+            await port.SetFanModeAsync(FanMode.Automatic, default);
+            Assert.Equal(new byte[][] { [1, 1, mode, 0], [1, 2, mode, 0] }, session.Commands
+                .Where(command => command.CommandId < 0x80).Select(command => command.Arguments.ToArray()).ToArray());
+            ProductionPerformanceFanState state = await port.QueryPerformanceFanStateAsync(default);
+            Assert.Equal((reported, FanMode.Automatic), (state.Performance, state.Fans));
+
+            if (source != PowerSource.Battery)
+            {
+                await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+                Assert.Equal((byte)0, session.Mode);
+            }
+        }
+    }
+
+    // Raw 6 is DC Balanced on these two, and a leftover mode once the charger is connected.
+    [Theory]
+    [InlineData(0x029F)]
+    [InlineData(0x029D)]
+    public async Task BatteryBalancedOnTheCharger_ManualFansReturnToAutomatic(int product)
+    {
+        var session = new Session { Mode = 6, Manual = 1, EchoThermalAck = product == 0x029D };
+        await using var port = Create(product, session, power: () => PowerSource.ExternalUnknown);
+
+        await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanTargetsAsync(4000, 4000, default));
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+
+        await port.SetFanModeAsync(FanMode.Automatic, default);
+
+        Assert.Equal(new byte[][] { [1, 1, 6, 0], [1, 2, 6, 0] }, session.Commands
+            .Where(command => command.CommandId < 0x80).Select(command => command.Arguments.ToArray()).ToArray());
+        Assert.Equal(PerformancePreset.BatteryBalanced, (await port.QueryPerformanceFanStateAsync(default)).Performance);
+
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+        Assert.Equal((byte)0, session.Mode);
     }
 
     public static TheoryData<int, byte> CustomFromBatteryModes()
