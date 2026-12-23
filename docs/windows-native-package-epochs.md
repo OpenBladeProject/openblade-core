@@ -236,10 +236,26 @@ binding denies. After attempted native activation, errors preserve unresolved
 state and bypass the managed runner's automatic restoration/fallback sequence.
 The default managed path keeps its previous behavior.
 
-Before Setup changes or removes anything, SetupGuardianQuiescenceGuard refuses
-a Fan Stop guardian process that runs from the install folder, a transaction
-sibling of it, or anywhere under %ProgramData%\OpenBlade.NativeEpochs, where an
-epoch keeps its images. It only observes; the guardian's owner ends it.
+SetupGuardianQuiescenceGuard refuses a pending Fan Stop reservation, and a
+guardian process that runs from the install folder, a transaction sibling of it,
+or anywhere under %ProgramData%\OpenBlade.NativeEpochs, where an epoch keeps its
+images. A guardian whose path cannot be read is refused too; one that has ended
+is not. The guard only observes. The guardian's owner ends it.
+
+When it asks depends on the installed Service:
+
+- Not running: nothing in the run can end the guardian, so Setup refuses before
+  its first change.
+- Running: its guardian returns the fans to Automatic and ends when Setup stops
+  that Service. Setup gives it ten seconds after the stop and then refuses. The
+  installed files and the epoch are unchanged by then. A first native install
+  brings the managed version back. After a native version, and in every
+  uninstall, the Service stays registered but stopped, and the sign-in tasks and
+  shortcuts stay removed. Windows starts the Service again at the next restart,
+  and running Setup again restores the rest.
+
+Setup asks again before it moves the payload folders, configures the Service, or
+removes files or data.
 
 ### An ordinary Setup over a native version
 
@@ -293,6 +309,13 @@ real service control manager, registry, PawnIO or native store for more. After
 each step the rehearsal asks both Services whether
 they may take control and requires the expected answer. A skipped test there is
 a known gap and names the code that causes it.
+
+`NativeGuardianRehearsalTests` does the same for packages with the Fan Stop
+guardian, which it admits for each test: every change between two roles, three
+roles and the managed version, an upgrade that ends at each of its writes, every
+refusal above, and what an uninstall keeps. One test holds production to refusing
+such a package. An uninstall keeps every epoch with its images. The guardian's
+history is in the saved data and goes only when that is removed.
 
 The tests need `-p:OpenBladeNativePackageTests=true`, which the solution build
 does not set. `build/Test-NativeSetupLifecycle.ps1` builds and runs them. CI
