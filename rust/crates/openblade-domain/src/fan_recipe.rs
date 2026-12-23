@@ -194,6 +194,12 @@ impl Plan {
     /// fan value 0. Native has no such pair for Silent (5) and Custom (4)
     /// (`FanPair::state`), so there those baselines have no native plan
     /// without a destination.
+    ///
+    /// Automatic fans under Silent or Custom have no fan pair either, but the
+    /// destination's own pairs are one: on battery a reconciliation leaves the
+    /// battery preset there for this return, which managed writes from every
+    /// selector. External power keeps the no-op: its preset is written first,
+    /// so none waits.
     pub fn select_toward(
         baseline: O,
         intent: FanIntent,
@@ -204,13 +210,17 @@ impl Plan {
         let mut plan = match Self::select(baseline, intent, source) {
             Some(plan) => plan,
             None if carried.is_some()
-                && matches!(
+                && (matches!(
                     baseline,
                     O::SilentManual
                         | O::BatterySaverManual
                         | O::BatteryBalancedManual
                         | O::Custom { manual: true, .. }
-                ) =>
+                ) || source == BATTERY
+                    && matches!(
+                        baseline,
+                        O::SilentAutomatic | O::Custom { manual: false, .. }
+                    )) =>
             {
                 let auto = Self::select(O::FixedMaximum, intent, source)?;
                 Self {
@@ -494,6 +504,40 @@ mod tests {
                 assert!(Plan::select_toward(baseline, auto, 1, Some(ordinary)).is_none());
             }
         }
+    }
+    /// A battery preset left waiting under Automatic fans of a selector that
+    /// has no fan pair is written by the return that carries it, on battery
+    /// only and only for the return.
+    #[test]
+    fn a_return_on_battery_writes_the_preset_waiting_under_automatic_fans() {
+        use crate::thermal_mutation::Preset;
+        let auto = FanIntent::checked(0, 3700).unwrap();
+        let fixed = FanIntent::checked(1, 3700).unwrap();
+        let waiting = Some(Preset::BatterySaver.into());
+        for baseline in [
+            O::SilentAutomatic,
+            O::PerformanceAutomatic,
+            O::Custom {
+                manual: false,
+                levels: None,
+            },
+        ] {
+            let p = Plan::select_toward(baseline, auto, BATTERY, waiting).unwrap();
+            assert_eq!((p.selector, p.setters(), p.pairs()), (3, 2, 3));
+            assert!(!p.entry && !p.intermediate && !p.unchanged);
+            assert!(p.confirms(O::BatterySaverAutomatic) && !p.confirms(baseline));
+            assert!(Plan::select_toward(baseline, fixed, BATTERY, waiting).is_none());
+            if baseline == O::PerformanceAutomatic {
+                continue;
+            }
+            assert!(Plan::select_toward(baseline, auto, BATTERY, None).is_none());
+            for source in [0, 2, 3] {
+                let ordinary = Some(Preset::Balanced.into());
+                assert!(Plan::select_toward(baseline, auto, source, ordinary).is_none());
+                assert!(Plan::select_toward(baseline, auto, source, waiting).is_none());
+            }
+        }
+        assert!(Plan::select_toward(O::HyperBoostObserved, auto, BATTERY, waiting).is_none());
     }
     /// The setters `plan` writes, as the shared vector lists them.
     fn writes(plan: Plan) -> std::vec::Vec<std::string::String> {
