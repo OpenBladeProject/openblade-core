@@ -569,8 +569,7 @@ fn a_restart_after_a_failed_save_doubts_what_the_agent_did() {
                 };
                 let on_record = || {
                     let restarted = Rig::with(Memory::with(&rig.file.record().to_string()));
-                    let doubts = restarted.recovery().unresolved();
-                    doubts
+                    restarted.recovery().unresolved()
                 };
                 let covered = |step: &str| {
                     let (doubted, on_record) = (rig.recovery().unresolved(), on_record());
