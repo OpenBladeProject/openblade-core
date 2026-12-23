@@ -244,18 +244,29 @@ is not. The guard only observes. The guardian's owner ends it.
 
 When it asks depends on the installed Service:
 
-- Not running: nothing in the run can end the guardian, so Setup refuses before
-  its first change.
-- Running: its guardian returns the fans to Automatic and ends when Setup stops
-  that Service. Setup gives it ten seconds after the stop and then refuses. The
-  installed files and the epoch are unchanged by then. A first native install
-  brings the managed version back. After a native version, and in every
-  uninstall, the Service stays registered but stopped, and the sign-in tasks and
-  shortcuts stay removed. Windows starts the Service again at the next restart,
-  and running Setup again restores the rest.
+- Not running: nothing in the run can end the guardian or clear the reservation,
+  so Setup refuses before its first change.
+- Running, with a reservation of another Service process: Setup compares the
+  process number and start time in the reservation with the running Service. If
+  they differ, or Setup cannot read them, it refuses before its first change.
+- Running otherwise: the guardian returns the fans to Automatic and ends when
+  Setup stops that Service. Setup gives it ten seconds after the stop and then
+  refuses. The installed files and the epoch are unchanged by then. A first
+  native install brings the managed version back. After a native version, and in
+  every uninstall, the Service stays registered but stopped, and the sign-in
+  tasks and shortcuts stay removed. An update, a repair and a return to the
+  managed version have also removed the uninstall entry. Windows starts the
+  Service again at the next restart. Running Setup again restores the rest, but
+  only if the reservation was archived.
 
-Setup asks again before it moves the payload folders, configures the Service, or
-removes files or data.
+A restart of the computer ends a guardian that stays, but keeps a pending
+reservation. Only the Service process that wrote the reservation archives it.
+After that process has ended, the refusal does not clear by itself: the
+reservation has to be resolved by hand first.
+
+Setup asks again before it moves the payload folders, configures the Service for
+the version it installs, or removes files or data. It does not ask before it
+starts the previous Service again after a refusal.
 
 ### An ordinary Setup over a native version
 
