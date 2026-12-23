@@ -11,10 +11,12 @@ use std::sync::atomic::{AtomicBool, Ordering};
 /// nothing: dropping it costs nothing, and the next request or
 /// reconciliation takes a fresh capture. A recipe is in flight once its first
 /// setter's intent is journaled (`enter`). Refusing it then would leave that
-/// row unsettled and the fans, the performance pair or the Custom levels half
-/// written with no owner, so from there on a notice ends it only if it
-/// interrupts (`Lifecycle::interruptions`): a suspend, a resume, a changed
-/// Windows power source, or a power event with no known harmless meaning.
+/// row unsettled, which fences every later write, and the fans, the
+/// performance pair or the Custom levels half written with no owner, so from
+/// there on a notice ends it only if it interrupts
+/// (`Lifecycle::interruptions`): a suspend, a resume, a changed Windows power
+/// source, or a power event with no known harmless meaning. A battery policy
+/// or temporary-charge write is such a recipe of one setter.
 ///
 /// This replaces the epoch comparison alone. Every admission still checks
 /// Stop, the console session, its lock and user, the custody, the
@@ -56,7 +58,7 @@ impl InFlight {
 }
 #[cfg(test)]
 mod tests {
-    use super::*;
+    use super::{super::Fence, *};
     use openblade_domain::{low_power_gate::Signal, power_setting::PowerSetting};
     use windows_sys::Win32::System::Services::{
         SERVICE_CONTROL_POWEREVENT as POWER, SERVICE_CONTROL_SESSIONCHANGE as SESSION,
@@ -132,24 +134,51 @@ mod tests {
         lifecycle.observe_power_kind(Some(2));
         assert!(!in_flight.carries(&lifecycle));
     }
-    /// A second resume notice belongs to the first inside the gate's window
-    /// and is a new resume after it. A stale suspend sets no gate and still
-    /// interrupts, as it may be the boundary before one not yet delivered.
+    /// The notice of the user's return belongs to a resume already delivered,
+    /// inside the gate's window and after it. Another resume notice does only
+    /// inside it. A stale suspend sets no gate and still interrupts, as it
+    /// may be the boundary before one not yet delivered.
     #[test]
-    fn a_resume_notice_interrupts_unless_the_gate_already_placed_it() {
-        for (signal, after, carried) in [
-            (Signal::Resume, SECOND, true),
-            (Signal::Resume, 3 * SECOND, false),
-            (Signal::Suspend, -1, false),
+    fn a_resume_notice_interrupts_unless_it_belongs_to_a_delivered_resume() {
+        for (event, signal, after, carried) in [
+            (7, Signal::Resume, SECOND, true),
+            (7, Signal::Resume, 3 * SECOND, true),
+            (18, Signal::Resume, SECOND, true),
+            (18, Signal::Resume, 3 * SECOND, false),
+            (4, Signal::Suspend, -1, false),
         ] {
             let lifecycle = Lifecycle::default();
             lifecycle.record(POWER, Some(Signal::Suspend), SECOND);
             lifecycle.record(POWER, Some(Signal::Resume), 2 * SECOND);
             let in_flight = lifecycle.in_flight().unwrap();
             in_flight.enter();
-            lifecycle.record(POWER, Some(signal), 2 * SECOND + after);
+            let at = 2 * SECOND + after;
+            let _ = lifecycle.apply(POWER, at, Fence::of(POWER, event), |_| Some(signal));
             assert!(lifecycle.active().is_some());
-            assert_eq!(in_flight.carries(&lifecycle), carried, "{signal:?} {after}");
+            assert_eq!(in_flight.carries(&lifecycle), carried, "{event} {after}");
+        }
+        // The user's return that clears a set gate is the resume itself.
+        let lifecycle = Lifecycle::default();
+        lifecycle.ingress(POWER, 18);
+        lifecycle.ingress(POWER, 4);
+        let in_flight = lifecycle.in_flight().unwrap();
+        in_flight.enter();
+        lifecycle.ingress(POWER, 7);
+        assert!(lifecycle.active().is_some());
+        assert!(!in_flight.carries(&lifecycle));
+    }
+    /// A display-on opens the gate's first boundary without counting a
+    /// resume, so the first resume after it is not a second notice of one.
+    #[test]
+    fn a_display_on_does_not_hide_the_first_resume() {
+        for event in [7, 18] {
+            let (lifecycle, in_flight) = flying();
+            for level in [0, 1] {
+                lifecycle.notice(POWER, 0x8013, Some(PowerSetting::ConsoleDisplay(level)));
+            }
+            assert!(in_flight.carries(&lifecycle), "{event}");
+            lifecycle.ingress(POWER, event);
+            assert!(!in_flight.carries(&lifecycle), "{event}");
         }
     }
     /// Low power, a display-on that recovers a missed resume and an

@@ -109,7 +109,9 @@ D1 decision, revised: a low-power cleanup pins its suspend generation only
 ownership. The earlier epoch fence let a lock between the release setter's
 acknowledgement and its readback turn a good release into uncertainty for the
 rest of the process. Owned Stop and the shutdown handback keep the ordinary
-epoch, which every notice moves, until their first setter row. `low_power()` returns
+epoch, which every notice moves, until their first setter row. A handback
+under the fan owner's own capture is past that from its first check, because
+the request that took the capture journaled its setters under it. `low_power()` returns
 the current transition for timers that ask outside a write, and `None`
 (unreadable or exhausted) means low power. Timers that need only the answer
 use `low_power_or_unknown()`, which is true for `None`. Request-driven
@@ -123,8 +125,9 @@ no longer stops for that alone: `Lifecycle::in_flight` gives its capture an
 `InFlight`, which the permit enters at the recipe's first setter row and which
 then admits a moved epoch while the gate is clear and `Lifecycle` counted no
 interruption since. A suspend, a resume, an unknown power event and a changed
-Windows power kind each count one (`Fence`); a session notice and a
-PBT_APMPOWERSTATUSCHANGE do not. `WindowsGuard` and `CleanupGuard` still read
+Windows power kind each count one (`Fence`); a session notice, a
+PBT_APMPOWERSTATUSCHANGE and the PBT_APMRESUMESUSPEND of a resume already
+delivered do not. `WindowsGuard` and `CleanupGuard` still read
 every other fact before each setter. `in_flight_proof` gives the Reader the
 captured epoch while the recipe is carried, so its comparison with the capture
 holds. See
@@ -3364,8 +3367,9 @@ Native differs from managed in these ways:
   current: in low power, under a locked session, an unknown AC line, a
   competing controller or a fence held by another user, and for a
   preserved aggregate, since the saved-intent reads before it fail.
-  The projection a fan request retains pins its capture's epoch, so it is
-  absent from the next power or session notice until another request
+  The projection a fan request retains keeps its capture. Once that request
+  journaled a setter, a notice that changes nothing leaves it present; a
+  suspend, a resume or another Windows source ends it until another request
   retains a projection. The member is also absent until a thermal request
   or startup retains this user's policy.
 - AwaitingObservation. Managed publishes it after a policy change until its

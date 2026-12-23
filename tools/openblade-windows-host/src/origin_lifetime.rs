@@ -1,6 +1,6 @@
 //! Sticky loaded-origin outcome shared by ingress and publication checks.
 use openblade_domain::{
-    low_power_gate::{LowPowerGate, Signal, Transition, View, WriteScope},
+    low_power_gate::{Accepted, LowPowerGate, Signal, Transition, View, WriteScope},
     power_setting::{ConsoleDisplay, PowerSetting, power_event_signal},
 };
 use std::{
@@ -272,13 +272,7 @@ impl Lifecycle {
         // the notice's stamp, the same QPC stamp the preparation ages.
         let accepted =
             signal(&mut state.display).and_then(|signal| state.gate.apply(signal, timestamp));
-        // The second notice of one resume leaves the boundary as it was and
-        // interrupts nothing. A stale signal and an unknown power event have
-        // no boundary to compare, and do.
-        if accepted.is_some_and(|accepted| accepted.changed)
-            || fence == Fence::Interrupts
-                && accepted.is_none_or(|accepted| accepted.transition != boundary)
-        {
+        if fence.interrupts(boundary, accepted) {
             state.interruptions = state.interruptions.wrapping_add(1);
         }
         // Published under the lock, so views are stored in notice order.
@@ -325,7 +319,8 @@ impl Lifecycle {
     }
     /// What an owned cleanup of this scope pins now, or `None` while the
     /// gate refuses it. Owned Stop pins the ordinary epoch (`epoch_for`), so
-    /// any later notice fences it. A low-power cleanup pins its suspend
+    /// any later notice fences it until its recipe is in flight (`InFlight`),
+    /// which a keyboard release never is. A low-power cleanup pins its suspend
     /// generation only, as managed's `IsActiveForGeneration` does: a session
     /// notice during the suspend moves the epoch and leaves the cleanup
     /// admitted, and the generation's end (a resume, DisplayOn or another
@@ -410,9 +405,11 @@ impl Lifecycle {
 ///
 /// Windows also raises PBT_APMPOWERSTATUSCHANGE for a battery level or a
 /// charging state, and a session notice does not say that the captured user
-/// or session changed. Neither interrupts a thermal recipe in flight
-/// (`InFlight`): the power kind each power notice samples and the session
-/// checks of every admission do. Every other power event interrupts it, one
+/// or session changed. Neither interrupts a recipe in flight (`InFlight`):
+/// the power kind each power notice samples and the session checks of every
+/// admission do. Nor does PBT_APMRESUMESUSPEND, which Windows sends when the
+/// user returns, however long after the PBT_APMRESUMEAUTOMATIC of the same
+/// resume and never without it. Every other power event interrupts it, one
 /// this process does not know included.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Fence {
@@ -420,20 +417,44 @@ enum Fence {
     Skips,
     /// Advances the epoch, which refuses whatever is not in flight.
     Unstarted,
+    /// As `Unstarted`, for the later notice of a resume already delivered.
+    UserReturned,
     /// Advances the epoch and interrupts a recipe in flight too, unless the
     /// gate places the notice inside the boundary it last recorded.
     Interrupts,
 }
 impl Fence {
     fn of(code: u32, event: u32) -> Self {
-        use openblade_domain::power_setting::{PBT_APMPOWERSTATUSCHANGE, PBT_POWERSETTINGCHANGE};
+        use openblade_domain::power_setting::{
+            PBT_APMPOWERSTATUSCHANGE, PBT_APMRESUMESUSPEND, PBT_POWERSETTINGCHANGE,
+        };
         use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
         match (code, event) {
             (SERVICE_CONTROL_POWEREVENT, PBT_POWERSETTINGCHANGE) => Self::Skips,
             (SERVICE_CONTROL_POWEREVENT, PBT_APMPOWERSTATUSCHANGE) => Self::Unstarted,
+            (SERVICE_CONTROL_POWEREVENT, PBT_APMRESUMESUSPEND) => Self::UserReturned,
             (SERVICE_CONTROL_POWEREVENT, _) => Self::Interrupts,
             _ => Self::Unstarted,
         }
+    }
+    /// Whether a notice that found the gate at `boundary`, and whose signal
+    /// the gate `accepted`, interrupts a recipe in flight. Setting or clearing
+    /// the gate always does. A stale signal and an unknown power event have no
+    /// boundary to compare, and do. At generation zero the gate has counted
+    /// no suspend and no resume, so it can place neither: a display-on may
+    /// have opened the boundary just before the first resume.
+    fn interrupts(self, boundary: Transition, accepted: Option<Accepted>) -> bool {
+        let flipped =
+            accepted.is_some_and(|now| now.transition.suspending() != boundary.suspending());
+        let counted = boundary.generation != 0;
+        flipped
+            || match self {
+                Self::Skips | Self::Unstarted => false,
+                Self::UserReturned => !counted,
+                Self::Interrupts => {
+                    !counted || accepted.is_none_or(|now| now.transition != boundary)
+                }
+            }
     }
 }
 /// The gate signal of an SCM control (`openblade_domain::power_setting`,
