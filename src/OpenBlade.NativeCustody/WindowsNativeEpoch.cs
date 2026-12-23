@@ -40,6 +40,12 @@ internal sealed record NativeEpochRecord(NativeEpochPhase Phase, string Epoch, s
         NativePackageRecipe.RequireOneBuild(f[7], f[8], guardian);
         return new(phase, f[1], f[2], ordinal, f[4], f[5], f[6], f[7], f[8], f[9], f[10], guardian);
     }
+
+    // Whether a store that selects this record stops this build's managed
+    // Service. A record of a version that this build does not admit does so in
+    // every phase, because the Service cannot read that it is retired.
+    internal static bool FencesManagedService(byte[] selected) =>
+        !NativePackageRecipe.AdmitsEpochRecord(selected) || Parse(selected).Phase != NativeEpochPhase.Retired;
 }
 
 // Exclusive writer ownership lasts through Setup's transaction. A lock is never

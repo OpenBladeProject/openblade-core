@@ -15,6 +15,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     internal NativeArtifact ServiceArtifact => package?.Service ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal byte[] ManagedVerificationProjection => package?.VerificationProjection ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal string SourceRevision => package?.SourceRevision ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
+    internal string StoreRoot => files.Root;
     internal string ServicePath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.Service.exe");
     internal string AgentPath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.SessionAgent.exe");
     internal string ServiceSha256 => package?.Service.Sha256 ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
@@ -31,12 +32,21 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         switch (WindowsNativeEpochFiles.ObserveStore(productRoot))
         {
             case NativeStorePresence.Absent or NativeStorePresence.Foreign: return null;
+            case NativeStorePresence.DeletePending: throw WindowsNativeEpochFiles.StoreIsBeingDeleted(productRoot);
             case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
             default: throw new UnreachableException();
         }
         var files = WindowsNativeEpochFiles.OpenProductForSetup(productRoot);
-        try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
+        try { return await RecoverAndOpenForSetupAsync(trust, files, token, incoming); }
         catch { files.Dispose(); throw; }
+    }
+    // Setup's own first step on a store: what earlier runs left unfinished
+    // before they selected anything is out of the way before it is judged.
+    internal static Task<WindowsNativeInstalledSelection?> RecoverAndOpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
+    {
+        files.CompleteInterruptedBootstrap();
+        _ = WindowsNativeAbandonedPreparation.MoveAside(files);
+        return OpenForSetupAsync(trust, files, token, incoming, storage);
     }
     internal static async Task<WindowsNativeInstalledSelection?> OpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
     {
@@ -179,6 +189,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     // from. That is read again from disk under the held writer and attempt
     // custody, so no caller's own flag can stand in for it.
     internal void RetireNeverStarted() => Retire(neverStarted: true, null, null, null);
+    internal bool ProvedNeverStarted { get; private set; }
     private void Retire(bool neverStarted, uint? expectedPid, long? expectedCreated, WindowsNativeHandbackWriter? handback)
     {
         RequireCurrent();
@@ -223,6 +234,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Every refusal check has passed. The native launcher refuses an epoch
         // with an exit marker, so the marker is published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
+        ProvedNeverStarted = neverStarted;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
             PublishProofSnapshot(directory, proof);
