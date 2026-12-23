@@ -465,8 +465,8 @@ internal sealed partial class ExperimentalBladePort(
             .ConfigureAwait(false)).State;
 
     /// <summary>
-    /// <c>Levels</c> is set only while Custom is active. A stored Synapse CPU overclocking
-    /// level is reported there and leaves <c>State.CustomPerformance</c> null, so Custom is
+    /// <c>Levels</c> is set only while Custom is active. A stored pair that this model does
+    /// not offer is reported there and leaves <c>State.CustomPerformance</c> null, so Custom is
     /// confirmed with unknown levels.
     /// </summary>
     private async Task<(ProductionPerformanceFanState State, StoredCustomLevels? Levels)> ReadPerformanceWithLevelsAsync(

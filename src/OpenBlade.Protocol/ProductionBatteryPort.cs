@@ -2757,51 +2757,38 @@ internal sealed partial class ProductionBatteryPort :
             return MapThermalState(state);
         }
 
-        (CustomPerformanceLevel cpu, ReadOnlyMemory<byte> cpuPayload) =
+        CustomPerformanceLevel cpu =
             await QueryCustomPerformanceLevelAsync(
                 CustomPerformanceDomain.Cpu,
                 cancellationToken).ConfigureAwait(false);
-        (CustomPerformanceLevel gpu, ReadOnlyMemory<byte> gpuPayload) =
+        CustomPerformanceLevel gpu =
             await QueryCustomPerformanceLevelAsync(
                 CustomPerformanceDomain.Gpu,
                 cancellationToken).ConfigureAwait(false);
-        var custom = new CustomPerformanceSettings(cpu, gpu);
         // Captured getters are independently admitted even when this port has
         // no Custom setters, or its writable combination list is narrower.
         // Keep the validated read vocabulary (Low..High, excluding High/High)
         // separate from experimental Boost and per-model write admission.
-        if (cpu == CustomPerformanceLevel.High && gpu == CustomPerformanceLevel.High)
+        if (cpu > CustomPerformanceLevel.High
+            || cpu == CustomPerformanceLevel.High && gpu == CustomPerformanceLevel.High)
         {
+            // Synapse can leave Custom active at a pair outside that vocabulary. The paired
+            // selector and fan flag are still confirmed, so keep only the levels unknown.
+            // Failing the read would block every control, including leaving Custom.
             session.RetainQueryFailure(0x0D, 0x87, FirmwareQueryOutcome.ModelAdmissionRejected);
-            if (state == ThermalModeState.CustomManual)
-            {
-                // The paired selector and manual flag are still confirmed.
-                // Keep the levels unknown so Automatic handback can proceed.
-                return new(PerformancePreset.Custom, FanMode.Maximum);
-            }
-
-            poisoned = true;
-            throw new RazerProtocolException(
-                "Custom performance returned a combination not admitted for this exact device.",
-                HidProtocolValidationFailure.PayloadValidator)
-            {
-                StateQuery = DeviceStateQuery.CustomPerformanceCombination,
-                RejectedPayloadHex = DeviceStateContentRejection.FormatPayloads(
-                    cpuPayload.Span,
-                    gpuPayload.Span),
-            };
+            return new(PerformancePreset.Custom,
+                state == ThermalModeState.CustomManual ? FanMode.Maximum : FanMode.Automatic);
         }
 
         return new ProductionPerformanceFanState(
             PerformancePreset.Custom,
             state == ThermalModeState.CustomManual ? FanMode.Maximum : FanMode.Automatic)
         {
-            CustomPerformance = custom,
+            CustomPerformance = new CustomPerformanceSettings(cpu, gpu),
         };
     }
 
-    private async Task<(CustomPerformanceLevel Level, ReadOnlyMemory<byte> Payload)>
-        QueryCustomPerformanceLevelAsync(
+    private async Task<CustomPerformanceLevel> QueryCustomPerformanceLevelAsync(
         CustomPerformanceDomain domain,
         CancellationToken cancellationToken)
     {
@@ -2844,7 +2831,7 @@ internal sealed partial class ProductionBatteryPort :
             };
         }
 
-        return (level, result.Value);
+        return level;
     }
 
     private async Task<ReadOnlyMemory<byte>> QueryThermalChannelAsync(

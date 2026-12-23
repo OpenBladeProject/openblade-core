@@ -4,8 +4,9 @@ using OpenBlade.Service;
 
 namespace OpenBlade.Service.Tests;
 
-// Synapse stores CPU level 4 while its CPU overclocking option is on. The whole service path must
-// handle a laptop that is already in Custom at that level, not only the firmware port.
+// Synapse stores CPU level 4 while its CPU overclocking option is on, and level 3 on models where
+// OpenBlade does not offer Boost. The whole service path must handle a laptop that is already in
+// Custom at such a level, not only the firmware port.
 public sealed partial class ExperimentalBladeBatteryIntegrationTests
 {
     private static async Task WithStoredOverclockRuntimeAsync(int productId, Io io,
@@ -38,13 +39,15 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     }
 
     [Theory]
-    [InlineData(0x02C7)]
-    [InlineData(0x02E1)]
-    [InlineData(0x02B7)]
-    [InlineData(0x029F)]
-    public async Task StoredOverclockLevel_ActiveCustomIsShownChangedAndLeft(int productId)
+    [InlineData(0x02C7, 4)]
+    [InlineData(0x02E1, 4)]
+    [InlineData(0x02B7, 4)]
+    [InlineData(0x029F, 4)]
+    [InlineData(0x0253, 3)]
+    [InlineData(0x029D, 3)]
+    public async Task StoredOverclockLevel_ActiveCustomIsShownChangedAndLeft(int productId, byte stored)
     {
-        var io = new Io { Raw = 0xD0, Mode = 4, Cpu = 4, Gpu = 1 };
+        var io = new Io { Raw = 0xD0, Mode = 4, Cpu = stored, Gpu = 1 };
         await WithStoredOverclockRuntimeAsync(productId, io, async runtime =>
         {
             ConfirmedDeviceState observed = runtime.GetStatus().ConfirmedState!;
@@ -58,7 +61,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
             Assert.Equal((4, 1, 2), ((int)io.Mode, (int)io.Cpu, (int)io.Gpu));
             Assert.Equal(levels, runtime.GetStatus().ConfirmedState!.CustomPerformance);
 
-            io.Cpu = 4;
+            io.Cpu = stored;
             await runtime.ObserveAsync(CancellationToken.None);
             ControlOperationResult left = await runtime.SetPerformanceConfigurationOverrideAsync(
                 new(PerformancePreset.Balanced, OverrideLifetime.UntilPowerSourceChange), CancellationToken.None);
@@ -68,13 +71,15 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     }
 
     [Theory]
-    [InlineData(0x02C7)]
-    [InlineData(0x02E1)]
-    [InlineData(0x02B7)]
-    [InlineData(0x029F)]
-    public async Task StoredOverclockLevel_InterruptedEntryCanBeResumed(int productId)
+    [InlineData(0x02C7, 4)]
+    [InlineData(0x02E1, 4)]
+    [InlineData(0x02B7, 4)]
+    [InlineData(0x029F, 4)]
+    [InlineData(0x0253, 3)]
+    [InlineData(0x029D, 3)]
+    public async Task StoredOverclockLevel_InterruptedEntryCanBeResumed(int productId, byte stored)
     {
-        var io = new Io { Raw = 0xD0, Mode = 0, Cpu = 4, Gpu = 1 };
+        var io = new Io { Raw = 0xD0, Mode = 0, Cpu = stored, Gpu = 1 };
         await WithStoredOverclockRuntimeAsync(productId, io, async runtime =>
         {
             // The mode commands land, then the level read that follows them fails.
@@ -86,7 +91,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
             ControlOperationResult interrupted = await runtime.SetPerformanceConfigurationOverrideAsync(
                 request, CancellationToken.None);
             Assert.NotEqual(ControlOperationStatus.Applied, interrupted.Status);
-            Assert.Equal((4, 4), ((int)io.Mode, (int)io.Cpu));
+            Assert.Equal((4, (int)stored), ((int)io.Mode, (int)io.Cpu));
 
             io.RejectedGetter = null;
             int before = io.Commands.Count;

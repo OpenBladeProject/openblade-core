@@ -84,10 +84,10 @@ CPU поддерживаются 5000 об/мин. Проверка кривых
 | Blade 18 (2025) | `RZ09-0529` | Balanced, Silent, Turbo, Maximum Power, Battery Saver, Custom CPU и GPU Low/Medium/High/Boost, Automatic, фиксированные обороты и кривые, смещения частот ядра и памяти GPU, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 | Blade 14 (2024) | `RZ09-0508` | Balanced, Silent, Turbo, Custom Low/Medium/High с CPU Boost, Automatic, фиксированные обороты и кривые, Maximum Fans, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 | Blade 16 (2024) | `RZ09-0510` | Balanced, Silent, Turbo, Custom Low/Medium/High с CPU Boost, Automatic, фиксированные обороты и кривые, Maximum Fans, HyperBoost с подставкой и без неё, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
-| Blade 18 (2024) | `RZ09-0509` | Balanced, Silent, Turbo, Custom Low/Medium/High, Automatic, фиксированные обороты и кривые, Maximum Fans, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
+| Blade 18 (2024) | `RZ09-0509` | Balanced, Silent, Turbo, Custom Low/Medium/High с CPU Boost, Automatic, фиксированные обороты и кривые, Maximum Fans, пределы заряда 50–80% с шагом 5% или отключение защиты, экспериментальная временная полная зарядка |
 
 Все четыре модели предлагают уровни CPU/GPU Low, Medium и High в Custom.
-На Blade 14 (2024) и Blade 16 (2024) также доступен CPU Boost. На Blade 18 (2025)
+На Blade 14 (2024), Blade 16 (2024) и Blade 18 (2024) также доступен CPU Boost. На Blade 18 (2025)
 уровень Boost доступен и для CPU, и для GPU; в Synapse он называется Max.
 
 Все четыре модели предлагают Balanced от аккумулятора. Остальные перечисленные

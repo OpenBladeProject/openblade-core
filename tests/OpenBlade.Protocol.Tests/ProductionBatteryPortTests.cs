@@ -2848,32 +2848,112 @@ public sealed partial class ProductionBatteryPortTests
         Assert.Equal(expectedArguments, Convert.ToHexString(session.Commands[^1].Arguments.Span));
     }
 
-    [Fact]
-    public async Task UnsupportedCustomPerformanceCombination_ReportsCombinationQueryAndPoisonsFurtherGetters()
+    // Synapse can leave Custom active at High/High, Boost or its overclocking level.
+    [Theory]
+    [InlineData(2, 2, 0)]
+    [InlineData(3, 1, 0)]
+    [InlineData(4, 0, 0)]
+    [InlineData(4, 2, 1)]
+    public async Task StoredSynapseCustomLevels_KeepCustomConfirmedWithUnknownLevels(byte cpu, byte gpu, byte manual)
     {
-        var session = new ScriptedSession(
-            Success([0x01, 0x01, 0x04, 0x00]),
-            Success([0x01, 0x02, 0x04, 0x00]),
-            Success([0x01, 0x01, 0x02]),
-            Success([0x01, 0x02, 0x02]));
-        var capabilities = new CustomPerformanceCapabilities(
-            new HashSet<CustomPerformanceCombination>
-            {
-                new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low),
-            });
+        HidSessionResult<ReadOnlyMemory<byte>>[] read =
+        [
+            Success([0x01, 0x01, 0x04, manual]), Success([0x01, 0x02, 0x04, manual]),
+            Success([0x01, 0x01, cpu]), Success([0x01, 0x02, gpu]),
+        ];
+        var session = new ScriptedSession([.. read, .. read]);
         await using var port = CreatePort(
             session,
-            Catalog(CustomPerformanceFixtures()),
-            customPerformanceCapabilities: capabilities);
+            Catalog([.. MaximumCapabilityFixtures(), .. CustomPerformanceFixtures()]),
+            AcceptedAdapterPowerReadEvidence(),
+            admittedAdapterPowerStates: AdapterPowerProtocol.SynapseAdapterStates,
+            supportsDirectManualFanTransitions: true);
 
-        RazerProtocolException error = await Assert.ThrowsAsync<RazerProtocolException>(
-            () => port.QueryPerformanceFanStateAsync(default));
-        await Assert.ThrowsAsync<IOException>(() => port.QueryProtectionAsync(default));
+        for (int attempt = 0; attempt < 2; attempt++)
+        {
+            ProductionPerformanceFanState state = await port.QueryPerformanceFanStateAsync(default);
+            Assert.Equal((PerformancePreset.Custom, manual == 1 ? FanMode.Maximum : FanMode.Automatic),
+                (state.Performance, state.Fans));
+            Assert.Null(state.CustomPerformance);
+        }
+        Assert.Equal(8, session.Commands.Count);
+    }
 
-        Assert.Equal(HidProtocolValidationFailure.PayloadValidator, error.ValidationFailure);
-        Assert.Equal(DeviceStateQuery.CustomPerformanceCombination, error.StateQuery);
-        Assert.Equal("01 01 02 / 01 02 02", error.RejectedPayloadHex);
-        Assert.Equal(4, session.Commands.Count);
+    [Fact]
+    public async Task StoredSynapseCustomLevels_AreReplacedByTheRequestedOnes()
+    {
+        var session = new ScriptedSession(
+            Success([0x01, 0x01, 0x04, 0x00]), Success([0x01, 0x02, 0x04, 0x00]),
+            Success([0x01, 0x01, 0x04]), Success([0x01, 0x02, 0x02]),
+            Success([0x01, 0x01, 0x04, 0x00]), Success([0x01, 0x02, 0x04, 0x00]),
+            Success([0x01, 0x01, 0x02]), Success([0x01, 0x02, 0x01]),
+            Success([0x01, 0x01, 0x04, 0x00]), Success([0x01, 0x02, 0x04, 0x00]),
+            Success([0x01, 0x01, 0x02]), Success([0x01, 0x02, 0x01]));
+        await using var port = CreatePort(session, Catalog(CustomPerformanceFixtures()));
+
+        await port.SetCustomPerformanceAsync(new(CustomPerformanceLevel.High, CustomPerformanceLevel.Medium), default);
+
+        Assert.Equal(["01010400", "01020400", "010102", "010201"],
+            session.Commands.Where(command => command.CommandId is 0x02 or 0x07)
+                .Select(command => Convert.ToHexString(command.Arguments.Span)).ToArray());
+    }
+
+    // Manual fans in Custom reapply the CPU and GPU levels, so they need known ones.
+    [Theory]
+    [InlineData(FanMode.Fixed)]
+    [InlineData(FanMode.Maximum)]
+    public async Task StoredSynapseCustomLevels_RefuseManualFanEntryBeforeAnyWrite(FanMode mode)
+    {
+        var session = new ScriptedSession(
+            Success([0x01, 0x01, 0x04, 0x00]), Success([0x01, 0x02, 0x04, 0x00]),
+            Success([0x01, 0x01, 0x03]), Success([0x01, 0x02, 0x02]));
+        await using var port = CreateStoredLevelFanPort(session);
+
+        BladeWriteException error = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanControlAsync(
+            new FanControlSettings(mode, 4000, ManualFanCurve.Default), default));
+
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, error.SubmissionState);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
+    [Fact]
+    public async Task StoredSynapseCustomLevels_ReleaseManualFansThroughBalanced()
+    {
+        var session = new ScriptedSession(
+            Success([0x01, 0x01, 0x04, 0x01]), Success([0x01, 0x02, 0x04, 0x01]),
+            Success([0x01, 0x01, 0x04]), Success([0x01, 0x02, 0x02]),
+            Success([0x11, 0x11]), Success([0x01, 0x01, 0x00, 0x00]),
+            Success([0x11, 0x11]), Success([0x01, 0x02, 0x00, 0x00]),
+            Success([0x01, 0x01, 0x00, 0x00]), Success([0x01, 0x02, 0x00, 0x00]));
+        await using var port = CreateStoredLevelFanPort(session);
+
+        await port.SetFanControlAsync(
+            new FanControlSettings(FanMode.Automatic, 4000, ManualFanCurve.Default), default);
+
+        Assert.Equal(["01010000", "01020000"],
+            session.Commands.Where(command => command.CommandId < 0x80)
+                .Select(command => Convert.ToHexString(command.Arguments.Span)).ToArray());
+    }
+
+    private static ProductionBatteryPort CreateStoredLevelFanPort(ScriptedSession session) => CreatePort(
+        session,
+        Catalog([.. MaximumCapabilityFixtures(), .. CustomPerformanceFixtures()]),
+        AcceptedAdapterPowerReadEvidence(),
+        admittedAdapterPowerStates: AdapterPowerProtocol.SynapseAdapterStates,
+        supportsDirectManualFanTransitions: true);
+
+    [Theory]
+    [InlineData(5, 1)]
+    [InlineData(1, 3)]
+    public async Task UndefinedStoredCustomLevel_StillRejectsTheRead(byte cpu, byte gpu)
+    {
+        var session = new ScriptedSession(
+            Success([0x01, 0x01, 0x04, 0x00]), Success([0x01, 0x02, 0x04, 0x00]),
+            Success([0x01, 0x01, cpu]), Success([0x01, 0x02, gpu]));
+        await using var port = CreatePort(session, Catalog(CustomPerformanceFixtures()));
+
+        await Assert.ThrowsAsync<RazerProtocolException>(() => port.QueryPerformanceFanStateAsync(default));
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
     }
 
     [Fact]
