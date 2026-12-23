@@ -93,13 +93,16 @@ The Service's cleanup admission differs: its tests capture the real
 (see [Cleanup admission](windows-rust-development-service.md#cleanup-admission)).
 
 Native and managed differ after such an event. Managed advances its fan
-authority epoch, which drops exact fan ownership (`AdvanceFanAuthorityEpoch`,
-`ServiceControlRuntime.cs:21396`), on a resume (`:13243`), an active-user
-change (`:1589`) and a competing controller's arrival (`:15707`), and its
-owned Stop handback then refuses (`:13666-13676`), so manual fans stay
-manual. Native keeps the owner through those events and hands its fans back
-to Automatic at Stop, under fresh admission that still requires the exact
-device, Windows AC and no competing controller at that moment. Returning the
+authority epoch, which drops exact fan ownership
+(`ServiceControlRuntime.AdvanceFanAuthorityEpoch`), on a resume
+(`BeginResumeValidationAsync`), an active-user change (`ActivateUserAsync`)
+and a competing controller's arrival (`RefreshControllerPresenceCore`), and
+its owned Stop handback then refuses (`OwnedManualFanHandbackBlockReason`),
+so manual fans stay manual. Native keeps the owner through those events and
+hands its fans back to Automatic at Stop, under fresh admission that still
+requires the exact device, a known Windows power state and no competing
+controller at that moment. Only an unclassified 07/8C reading also needs
+Windows AC: a classified one hands back on Windows battery too. Returning the
 fans to firmware is the safer direction, so the difference is kept.
 Disagreeing or undecodable readback (including mode 7 with manual fans) keeps
 the owner outstanding on both paths. So do manual fans under another selector at
@@ -108,20 +111,22 @@ setters and closes with 50. Without a destination there is no fan pair for
 selectors 5, 3, 6 and 4, so it writes nothing, and an unsupported saved Custom
 keeps the fans manual and says so, as managed does.
 
-Known gaps in this handback, none of which can submit a write:
+Known gaps at Stop:
 
 - HyperBoost restore. If firmware restores manual fans when HyperBoost ends,
   the owner was already closed at 51 while HyperBoost showed Automatic fans.
   Managed has the same exposure.
 - Competing controller at Stop. The settle-only permit requires fresh
   competing-controller absence; managed's Automatic no-write branch does not
-  (`ServiceControlRuntime.cs` returns on Automatic at :13648, before the
-  controller check at :13653). With Synapse running, native Stop leaves the
+  (`OwnedManualFanHandbackBlockReason` returns on Automatic before it checks
+  for a controller). With Synapse running, native Stop leaves the
   owner at 30. This fails closed and costs liveness only.
 - Low power. Native detects suspend only from a delivered `PBT_APMSUSPEND`.
-  Modern Standby may deliver none (`ServiceLifecycleRefreshLoop.cs:134-138`),
-  and no notice arrives after `STOP_PENDING`. This predates the settle-only
-  permit and affects the owner's own path too.
+  Modern Standby may deliver none (managed's `ServiceLifecycleRefreshLoop`
+  says so at its display-off branch), and no notice arrives after
+  `STOP_PENDING`. A Stop during such a suspend is admitted as if the laptop
+  were active: the owner's own path and the cleanup admission can both send
+  the handback's setters, and the settle-only permit can write its 51 row.
 
 Other requests in Custom, Silent, battery and delegated states store intent
 with a zero-setter pending software outcome until their separate native
