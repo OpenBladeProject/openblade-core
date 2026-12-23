@@ -142,6 +142,7 @@ public sealed class SetupPayloadTransaction : ISetupPayloadTransaction
         {
             try { await transaction.RollbackAsync(CancellationToken.None); }
             catch (Exception cleanupFailure) { throw new AggregateException(failure, cleanupFailure); }
+            finally { await transaction.DisposeAsync(); }
             throw;
         }
     }
