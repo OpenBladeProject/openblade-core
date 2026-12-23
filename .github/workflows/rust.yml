@@ -184,6 +184,9 @@ jobs:
             target: x86_64-pc-windows-msvc
             part: lint
             slice: 2/3
+          - os: windows-2025
+            target: x86_64-pc-windows-msvc
+            part: fan-stop
           - os: ubuntu-24.04
             target: x86_64-unknown-linux-gnu
           - os: macos-15-intel
@@ -606,7 +609,7 @@ jobs:
       # (fan_stop_host::temperature). The binary composes the shell, the
       # owner and the Windows host; clippy --bins checks it and no step runs it.
       - name: Test and lint the Fan Stop guardian
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -638,7 +641,7 @@ jobs:
       # and the overlapped transfer. The package custody gives the client its
       # guardian image in this build only.
       - name: Test and lint the Fan Stop guardian client
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $PSNativeCommandUseErrorActionPreference = $true
@@ -1488,10 +1491,9 @@ jobs:
 
       # The Fan Stop startup fence over every writer it holds. Each fenced
       # test outside the fan_stop module compiles only beside its writer's
-      # feature, so one lane composes them all. The decoders slices are near
-      # their timeout, so it runs in the entry without a part.
+      # feature, so one lane composes them all.
       - name: Test the Fan Stop startup fence beside every writer
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
@@ -1513,7 +1515,7 @@ jobs:
       # beside every writer the delegation refuses. No guardian process, pipe or
       # device is reached.
       - name: Test the Fan Stop guardian backend and its hardware delegation
-        if: runner.os == 'Windows' && !matrix.part
+        if: matrix.part == 'fan-stop'
         run: |
           $ErrorActionPreference = 'Stop'
           $manifest = '../tools/openblade-windows-host/Cargo.toml'
