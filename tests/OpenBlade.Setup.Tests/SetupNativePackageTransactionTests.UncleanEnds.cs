@@ -74,13 +74,10 @@ public sealed partial class SetupNativePackageTransactionTests
         for (int run = 0; run < 2; run++)
         {
             var scm = new InertNativeScm { Exists = true };
-            var refusal = await Assert.ThrowsAsync<NativeRecoveryException>(() => RunOver(ended, tree, scm, command));
-            if (command is NativeRepair or ManagedInstall)
-            {
-                Assert.Equal(NativeRecoveryReason.PreStartTransitionInterrupted, refusal.Reason);
-                refusal = Assert.IsType<NativeRecoveryException>(refusal.InnerException);
-            }
-            Assert.Equal(Enum.Parse<NativeRecoveryReason>(setup), refusal.Reason);
+            var reported = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => RunOver(ended, tree, scm, command));
+            // The epoch is as it was, so the installed version stays.
+            Assert.IsType(command is NativeRepair or ManagedInstall ? typeof(SetupPreviousVersionRestoredException) : typeof(SetupUninstallRefusedException), reported);
+            Assert.Equal(Enum.Parse<NativeRecoveryReason>(setup), Assert.IsType<NativeRecoveryException>(reported.InnerException).Reason);
             Assert.Equal(before, Records(ended));
             Assert.DoesNotContain(scm.Commands, sent => sent[0] is "config" or "create" or "start" or "delete");
         }
