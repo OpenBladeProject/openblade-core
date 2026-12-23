@@ -1891,7 +1891,7 @@ impl Runtime {
         let mark = reconcile.is_none().then(|| self.gate_mark());
         let application = self.foreground(&sid, caller.session);
         #[cfg(feature = "service-profile-triggers-v1")]
-        if let Some(classes) = reconcile
+        if let FanStep::Reconcile(classes) = step
             && let Some(refused) =
                 refused_by_saved_intent(&storage, &application, classes, fresh.as_ref())?
         {
@@ -2032,19 +2032,21 @@ impl Runtime {
         } else if !permit.storage.outstanding_fan() && !permit.storage.pending() {
             self.fan_owner.borrow_mut().take();
         }
-        let applied = result.as_ref().is_ok_and(Option::is_some)
-            && permit.authorize() == Some(proof)
+        // Whatever this step journaled reached its confirmed end.
+        let settled = !permit.storage.pending()
             && (permit.owned.load(Ordering::Acquire)
                 || !permit.prepared.load(Ordering::Acquire)
                 || permit.storage.progress() == Some(50));
+        let applied = result.as_ref().is_ok_and(Option::is_some)
+            && permit.authorize() == Some(proof)
+            && settled;
         // Saved but unapplied fan intent is Blocked, as managed reports it: managed
         // has no fan deferral that returns Stored.
-        let status =
-            if !permit.storage.pending() && permit.accepted.load(Ordering::Acquire) && applied {
-                1
-            } else {
-                2
-            };
+        let status = if permit.accepted.load(Ordering::Acquire) && applied {
+            1
+        } else {
+            2
+        };
         let refused;
         let message = if status == 1 {
             "Fan setters completed and independent mode was confirmed. Target RPM and rotation are not readable on this backend."
@@ -2147,12 +2149,12 @@ impl Runtime {
             .lock()
             .map_err(|_| io::ErrorKind::Other)?;
         let observed = result.as_ref().ok().copied().flatten();
-        // A hand-over replies through its performance step, which owns the
-        // readback whatever admission it still has, as its own readback, and
-        // projects the status.
+        // A hand-over replies through its performance step, which projects the
+        // status and owns a settled return's readback as its own, whatever
+        // admission is left: an unsettled one confirms nothing.
         if permit.returned.is_some() {
             return Ok(Stepped {
-                readback: observed,
+                readback: observed.filter(|_| settled),
                 class,
                 ..Stepped::new(
                     Outcome {

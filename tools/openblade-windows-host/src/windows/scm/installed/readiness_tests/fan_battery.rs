@@ -851,6 +851,30 @@ async fn a_preset_changed_during_the_return_of_owned_fans_sends_nothing() {
     let _ = r.source.lock().await.drain().await;
 }
 
+/// No profiles are saved and the temporary Fixed override has ended, so no
+/// saved fans remain. A reconciliation has no plan for that and refuses it,
+/// but the return enters no saved fans, so the preset is applied.
+#[tokio::test]
+async fn a_preset_returns_owned_fans_with_no_fans_saved() {
+    let r = fan_rig_files(BATTERY_SAVER, 0, MemoryFiles::default());
+    unplugged(&r);
+    r.get().await;
+    let mut request = fan_request(337, Some(1), 3700);
+    request["value"]["lifetime"] = json!(0);
+    let out = r.request(request).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    // A read at another source ends the override.
+    assert_eq!(r.storage.desired_fan(2, None).unwrap(), None);
+    assert!(r.storage.outstanding_fan());
+    let from = sent(&r);
+    let out = r.set(233, value(4, 1)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    assert_eq!(setters(&r, from), state_pair(BATTERY_BALANCED, 0));
+    assert!(!r.storage.outstanding_fan());
+    r.origin.stop();
+    r.stop().await;
+}
+
 /// Firmware shows HyperBoost over fans OpenBlade still owns: no fan return is
 /// admitted there, so the preset is stored and the reply names the open
 /// record.

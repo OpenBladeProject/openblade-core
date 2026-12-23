@@ -1708,7 +1708,7 @@ async fn a_settled_submission_the_gate_overtakes_before_its_final_authorization_
 }
 
 /// The same for a preset whose return of owned fans was submitted and
-/// settled: it keeps its own result, and the preset it wrote is OpenBlade's.
+/// settled: it keeps its own result.
 #[tokio::test]
 async fn a_settled_return_of_owned_fans_the_gate_overtakes_keeps_its_result() {
     let rig = battery_rig(gated).await;
