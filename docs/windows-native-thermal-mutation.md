@@ -127,7 +127,8 @@ then admits a moved epoch while the gate is clear and `Lifecycle` counted no
 interruption since. A suspend, a resume, an unknown power event and a changed
 Windows power kind each count one (`Fence`); a session notice, a
 PBT_APMPOWERSTATUSCHANGE and the PBT_APMRESUMESUSPEND of a resume already
-delivered do not. `WindowsGuard` and `CleanupGuard` still read
+delivered do not. Until the gate has counted its first suspend or resume, every
+resume notice does. `WindowsGuard` and `CleanupGuard` still read
 every other fact before each setter. `in_flight_proof` gives the Reader the
 captured epoch while the recipe is carried, so its comparison with the capture
 holds. See
@@ -3370,7 +3371,8 @@ Native differs from managed in these ways:
   The projection a fan request retains keeps its capture. Once that request
   journaled a setter, a notice that changes nothing leaves it present; a
   suspend, a resume or another Windows source ends it until another request
-  retains a projection. The member is also absent until a thermal request
+  retains a projection. The battery projection a policy or temporary-charge
+  request retains behaves the same. The member is also absent until a thermal request
   or startup retains this user's policy.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from

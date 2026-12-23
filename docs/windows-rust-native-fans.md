@@ -227,7 +227,8 @@ the next setter admits the recipe while:
 - no suspend, no resume and no unknown power event was delivered since the
   capture. PBT_APMRESUMESUSPEND, which Windows sends when the user returns, is
   part of the resume PBT_APMRESUMEAUTOMATIC announced, however much later it
-  comes;
+  comes. Until the gate has counted its first suspend or resume it cannot tell
+  the two apart, and either one still ends the recipe;
 - no power notice sampled another Windows power kind since the capture, one
   that changed and came back included.
 
@@ -242,7 +243,9 @@ This covers every fan request, curve step and reconciliation, the performance
 pair, Custom, both HyperBoost recipes, and owned Stop's fan and HyperBoost
 handback. It also covers a battery policy or temporary-charge write between its
 one setter and the readback that confirms it, because its unsettled row would
-fence the same store. Nothing else changed: a job still starts only at the
+fence the same store. The battery projection that request retains therefore
+stays across such notices too, as a fan request's does. Nothing else changed: a
+job still starts only at the
 captured epoch, and the epoch still fences keyboard Driver mode and lighting
 writes, whose own owners take them again at the new epoch.
 

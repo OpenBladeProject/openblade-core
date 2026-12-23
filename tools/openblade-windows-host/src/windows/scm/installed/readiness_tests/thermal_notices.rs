@@ -25,6 +25,8 @@ const SESSION_UNLOCK: u32 = 8;
 /// Adapter readings: battery, and the full adapter.
 const ON_BATTERY: u8 = 0;
 const FULL: u8 = 15;
+/// A second of the lifecycle's test clock.
+const SECOND: i64 = 10_000_000;
 /// Windows power kinds as `Lifecycle::observe_power_kind` takes them.
 const KIND_BATTERY: u8 = 1;
 const KIND_AC: u8 = 2;
@@ -68,6 +70,17 @@ impl Recipe {
             #[cfg(feature = "service-temporary-charge-v1")]
             (Self::FullCharge, FULL),
         ]
+    }
+    fn is_battery(self) -> bool {
+        #[cfg(feature = "service-battery-policy-v1")]
+        if matches!(self, Self::BatteryPolicy) {
+            return true;
+        }
+        #[cfg(feature = "service-temporary-charge-v1")]
+        if matches!(self, Self::FullCharge) {
+            return true;
+        }
+        false
     }
     fn setters(self) -> usize {
         match self {
@@ -261,19 +274,37 @@ async fn a_recipe_in_flight_passes_a_notice_that_changes_nothing() {
 }
 
 /// The resume notice Windows sends when the user returns belongs to the
-/// resume the recipe was captured after, and changes nothing.
+/// resume the recipe was captured after, and changes nothing: right behind
+/// it, and after the two seconds that give it a gate generation of its own.
 #[tokio::test]
 async fn a_recipe_in_flight_passes_the_second_notice_of_one_resume() {
     for (recipe, adapter) in Recipe::all() {
-        let rig = recipe.rig(adapter).await;
-        notice(&rig.custody, kind(adapter), POWER, SUSPEND);
-        notice(&rig.custody, kind(adapter), POWER, RESUME_AUTOMATIC);
-        at_setter(&rig, 1, move |custody| {
-            notice(custody, kind(adapter), POWER, RESUME_SUSPEND);
-        });
-        let ended = run(&rig, recipe, adapter).await;
-        assert_eq!(ended.0["status"], 1, "{recipe:?}: {ended:?}");
-        assert_eq!(ended.2, recipe.setters(), "{recipe:?}");
+        for late in [false, true] {
+            let case = format!("{recipe:?} at {adapter}, late {late}");
+            let rig = recipe.rig(adapter).await;
+            let lifecycle = &rig.custody.lifecycle;
+            notice(&rig.custody, kind(adapter), POWER, SUSPEND);
+            notice(&rig.custody, kind(adapter), POWER, RESUME_AUTOMATIC);
+            let resumed = lifecycle.low_power().unwrap();
+            assert_eq!(resumed.generation, 2, "{case}");
+            at_setter(&rig, 1, move |custody| {
+                if late {
+                    let returned = resumed.timestamp + 3 * SECOND;
+                    let lifecycle = &custody.lifecycle;
+                    lifecycle.observe_power_kind(Some(kind(adapter)));
+                    lifecycle.ingress_at(POWER, RESUME_SUSPEND, returned);
+                } else {
+                    notice(custody, kind(adapter), POWER, RESUME_SUSPEND);
+                }
+            });
+            let ended = run(&rig, recipe, adapter).await;
+            assert_eq!(ended.0["status"], 1, "{case}: {ended:?}");
+            assert_eq!(ended.2, recipe.setters(), "{case}");
+            if late {
+                let generation = rig.custody.lifecycle.low_power().unwrap().generation;
+                assert_eq!(generation, 4, "{case}");
+            }
+        }
     }
 }
 
@@ -399,17 +430,26 @@ async fn a_recipe_in_flight_stops_before_the_next_setter_at_a_change() {
 
 /// Before the first setter's row, any notice refuses the recipe as it did:
 /// nothing is sent, no setter is journaled, the store is not fenced, and
-/// the same request then succeeds.
+/// the same request then succeeds. A battery write's second power read is
+/// the one after its preparation row, which starts no flight.
 #[tokio::test]
 async fn a_notice_before_the_first_setter_refuses_and_leaves_nothing_behind() {
     for (recipe, adapter) in Recipe::all() {
-        for (code, event) in [(POWER, STATUS), (SESSION, SESSION_LOCK)] {
-            let case = format!("{recipe:?} at {adapter}: {code}/{event}");
+        let cases = [
+            (1, POWER, STATUS),
+            (1, SESSION, SESSION_LOCK),
+            (2, POWER, STATUS),
+        ];
+        for (nth, code, event) in cases {
+            if nth == 2 && !recipe.is_battery() {
+                continue;
+            }
+            let case = format!("{recipe:?} at {adapter}: {code}/{event} at read {nth}");
             let rig = recipe.rig(adapter).await;
             let custody = Arc::downgrade(&rig.custody);
-            let first = rig.port.state.lock().unwrap().power_reads + 1;
+            let at = rig.port.state.lock().unwrap().power_reads + nth;
             rig.port.state.lock().unwrap().on_power = Some(Arc::new(move |read| {
-                if read == first {
+                if read == at {
                     notice(&custody.upgrade().unwrap(), kind(adapter), code, event);
                 }
             }));
@@ -418,6 +458,10 @@ async fn a_notice_before_the_first_setter_refuses_and_leaves_nothing_behind() {
             assert_eq!((refused.2, refused.5), (0, false), "{case}: {refused:?}");
             assert!(
                 refused.1.iter().all(|progress| matches!(progress, 0 | 6)),
+                "{case}: {refused:?}"
+            );
+            assert!(
+                nth == 1 || refused.1.first() == Some(&0),
                 "{case}: {refused:?}"
             );
             let again = rig.request(recipe.request(2, adapter)).await;

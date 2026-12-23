@@ -192,6 +192,13 @@ impl Lifecycle {
     pub(crate) fn record(&self, code: u32, signal: Option<Signal>, timestamp: i64) {
         let _ = self.apply(code, timestamp, Fence::Interrupts, |_| signal);
     }
+    /// `ingress` at a timestamp of the test's own.
+    #[cfg(test)]
+    pub(crate) fn ingress_at(&self, code: u32, event: u32, timestamp: i64) {
+        let _ = self.apply(code, timestamp, Fence::of(code, event), |display| {
+            signal_for(code, event, display, None)
+        });
+    }
     /// Arms the hold of each new suspend generation's SCM callback for the
     /// preparer on this thread: until it records an outcome for that
     /// generation (`HoldArm::prepared`), at most `cap` from the notice's QPC
@@ -418,6 +425,9 @@ enum Fence {
     /// Advances the epoch, which refuses whatever is not in flight.
     Unstarted,
     /// As `Unstarted`, for the later notice of a resume already delivered.
+    /// It can still open a gate boundary, so a PBT_APMRESUMEAUTOMATIC within
+    /// two seconds behind it, with no suspend between, would pass as part of
+    /// the same resume; Windows documents no such order.
     UserReturned,
     /// Advances the epoch and interrupts a recipe in flight too, unless the
     /// gate places the notice inside the boundary it last recorded.

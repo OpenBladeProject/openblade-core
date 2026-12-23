@@ -58,7 +58,7 @@ impl InFlight {
 }
 #[cfg(test)]
 mod tests {
-    use super::{super::Fence, *};
+    use super::*;
     use openblade_domain::{low_power_gate::Signal, power_setting::PowerSetting};
     use windows_sys::Win32::System::Services::{
         SERVICE_CONTROL_POWEREVENT as POWER, SERVICE_CONTROL_SESSIONCHANGE as SESSION,
@@ -140,20 +140,19 @@ mod tests {
     /// may be the boundary before one not yet delivered.
     #[test]
     fn a_resume_notice_interrupts_unless_it_belongs_to_a_delivered_resume() {
-        for (event, signal, after, carried) in [
-            (7, Signal::Resume, SECOND, true),
-            (7, Signal::Resume, 3 * SECOND, true),
-            (18, Signal::Resume, SECOND, true),
-            (18, Signal::Resume, 3 * SECOND, false),
-            (4, Signal::Suspend, -1, false),
+        for (event, after, carried) in [
+            (7, SECOND, true),
+            (7, 3 * SECOND, true),
+            (18, SECOND, true),
+            (18, 3 * SECOND, false),
+            (4, -1, false),
         ] {
             let lifecycle = Lifecycle::default();
             lifecycle.record(POWER, Some(Signal::Suspend), SECOND);
             lifecycle.record(POWER, Some(Signal::Resume), 2 * SECOND);
             let in_flight = lifecycle.in_flight().unwrap();
             in_flight.enter();
-            let at = 2 * SECOND + after;
-            let _ = lifecycle.apply(POWER, at, Fence::of(POWER, event), |_| Some(signal));
+            lifecycle.ingress_at(POWER, event, 2 * SECOND + after);
             assert!(lifecycle.active().is_some());
             assert_eq!(in_flight.carries(&lifecycle), carried, "{event} {after}");
         }
