@@ -15,6 +15,7 @@ fn folding<T>(
     fold(&Folder {
         directory: &directory,
         check,
+        until: Instant::now() + Duration::from_secs(60),
         boundary,
     })
 }
@@ -121,6 +122,27 @@ fn a_stage_that_is_caught_while_it_is_new_ends_the_publication() {
     drop(holder);
     publish().unwrap();
     assert_eq!(text(&fixture, "sealed.bin").unwrap(), b"sealed");
+}
+
+/// A fold whose time is over opens, changes and deletes nothing more.
+#[test]
+fn a_fold_ends_with_its_time() {
+    let fixture = Fixture::new();
+    fixture.file("record.bin");
+    let folder = Folder {
+        directory: &fixture.parent(),
+        check: &|_| Ok(()),
+        until: Instant::now(),
+        boundary: &|_| Ok(()),
+    };
+    for ended in [
+        folder.publish("stage.pending", "sealed.bin", b"sealed"),
+        folder.delete("record.bin", |_| true),
+        folder.read("record.bin").map(drop),
+    ] {
+        assert!(held_file::outlasted(&ended.unwrap_err()));
+    }
+    assert_eq!(std::fs::read_dir(&fixture.0).unwrap().count(), 1);
 }
 
 /// Another program that opens the new file at once does not fail its

@@ -95,6 +95,9 @@ pub(in crate::installed) struct Store {
     /// Why this process could not finish sealing old runs (`owner_seal`).
     #[cfg(feature = "service-thermal-mutation-v1")]
     seal_failure: Option<io::Error>,
+    /// How long a start seals them (`sealed_files::FOLD_TIME`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(in crate::installed) fold_time: std::time::Duration,
     activated_here: bool,
     activation_started: bool,
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -142,6 +145,8 @@ impl Store {
             files: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             seal_failure: None,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fold_time: crate::sealed_files::FOLD_TIME,
             activated_here: false,
             activation_started: false,
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -183,6 +188,8 @@ impl Store {
             files: Default::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             seal_failure: None,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fold_time: std::time::Duration::from_secs(60),
             activated_here: false,
             activation_started: false,
             #[cfg(feature = "service-thermal-mutation-v1")]

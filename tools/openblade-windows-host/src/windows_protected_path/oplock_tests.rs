@@ -39,6 +39,16 @@ const FSCTL_REQUEST_OPLOCK: u32 = 0x0009_0240;
 /// an unacknowledged break never returns while the holder is alive.
 const BOUND: Duration = Duration::from_secs(10);
 
+/// Repeats `scenario` while it says, with `None`, that another program on this
+/// PC held one of its files past a bound. A virus scanner does that to new
+/// files on a busy machine, and what ends there is what the bounds are for.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(crate) fn undisturbed<T>(mut scenario: impl FnMut() -> Option<T>) -> T {
+    (0..20)
+        .find_map(|_| scenario())
+        .expect("a scenario that no other program disturbs")
+}
+
 /// `<temp>\OpenBlade.OplockFixture-*`, removed when dropped.
 pub(crate) struct Fixture(pub(crate) PathBuf);
 

@@ -8,7 +8,9 @@
 //! for as long as it likes. Each call therefore runs on a thread of its own
 //! and is cancelled after [`Bounds::holder`], as Setup's WithinPublicationWait
 //! cancels its own (WindowsNativeEpochFiles.cs, #1036). `open_relative`
-//! bounds the opens.
+//! bounds the opens. A holder that answers just in time costs that much for
+//! each file it holds, so the caller also names the end of all its changes,
+//! and none starts or waits past it.
 //!
 //! What a cancelled rename did is read from the file's own final path, never
 //! assumed. A call that does not end within [`Bounds::cancel`] either is left
@@ -51,19 +53,34 @@ const BOUNDS: Bounds = Bounds {
     holder: Duration::from_secs(1),
     cancel: Duration::from_secs(5),
 };
+impl Bounds {
+    /// The bounds of a call that waits for nobody past `until`.
+    fn until(until: Instant) -> io::Result<Self> {
+        Ok(Self {
+            holder: BOUNDS.holder.min(left(until)?),
+            ..BOUNDS
+        })
+    }
+}
 /// A cancellation that arrives before the call waits finds nothing to cancel,
 /// so it is repeated.
 const CANCEL_RETRY: Duration = Duration::from_millis(10);
 
 /// Gives `file`, a file of `directory`, the new name `target` in it. The file
 /// has that name when this returns `Ok`. A name that is taken refuses.
-pub(crate) fn rename_new(directory: &File, file: &File, target: &str) -> io::Result<()> {
+pub(crate) fn rename_new(
+    directory: &File,
+    file: &File,
+    target: &str,
+    until: Instant,
+) -> io::Result<()> {
+    let bounds = Bounds::until(until)?;
     let before = final_path(file)?;
     let mut published = final_path(directory)?;
     published.push(u16::from(b'\\'));
     published.extend(target.encode_utf16());
     let name = target.to_owned();
-    let ended = within(&BOUNDS, file, move |file| {
+    let ended = within(&bounds, file, move |file| {
         paths::rename_same_directory(file, &name, false)
     })?;
     let cancelled = match ended {
@@ -86,15 +103,28 @@ pub(crate) fn rename_new(directory: &File, file: &File, target: &str) -> io::Res
 /// Deletes `file`, which was opened with DELETE access and is closed here.
 /// With POSIX semantics its name goes at once, whatever handles others keep.
 /// A cancelled delete is reported as held whether or not it took effect.
-pub(crate) fn delete(file: File) -> io::Result<()> {
-    match within(&BOUNDS, &file, mark_deleted)? {
+pub(crate) fn delete(file: File, until: Instant) -> io::Result<()> {
+    match within(&Bounds::until(until)?, &file, mark_deleted)? {
         Ended::Returned(result) => result,
         Ended::Cancelled => Err(held()),
     }
 }
 
+/// How long is left until `until`, or an error that `outlasted` names.
+pub(crate) fn left(until: Instant) -> io::Result<Duration> {
+    let left = until.saturating_duration_since(Instant::now());
+    if left.is_zero() {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            "the time for changing these records is over",
+        ));
+    }
+    Ok(left)
+}
+
 /// Whether `error` says that a holder outlasted a bound of this module or of
-/// `open_relative`. The next such file would cost the caller as much again.
+/// `open_relative`, or that the caller's time is over. The next file would
+/// cost the caller as much again.
 pub(crate) fn outlasted(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32)
         || error.kind() == io::ErrorKind::TimedOut

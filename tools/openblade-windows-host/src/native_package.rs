@@ -1735,14 +1735,19 @@ struct ServiceAttempt {
 }
 impl ServiceAttempt {
     /// Seals the earlier launches that drained (`Foldable::seal`), whose
-    /// records and stage pass `check`.
+    /// records and stage pass `check`, for `time` at most.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    fn seal_drained(&mut self, check: &dyn Fn(&File) -> io::Result<()>) -> io::Result<()> {
+    fn seal_drained(
+        &mut self,
+        time: std::time::Duration,
+        check: &dyn Fn(&File) -> io::Result<()>,
+    ) -> io::Result<()> {
         self.foldable.seal(
             &self.generation,
             &crate::sealed_files::Folder {
                 directory: &self.attempts,
                 check,
+                until: std::time::Instant::now() + time,
                 boundary: &|_| Ok(()),
             },
         )
@@ -1891,7 +1896,9 @@ impl InstalledPackage {
         self.service_attempt
             .as_mut()
             .ok_or_else(deny)?
-            .seal_drained(&|file| paths::verify_security(file, Policy::Record))
+            .seal_drained(crate::sealed_files::FOLD_TIME, &|file| {
+                paths::verify_security(file, Policy::Record)
+            })
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
         if matches!(

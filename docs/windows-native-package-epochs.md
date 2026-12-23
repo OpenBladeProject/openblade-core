@@ -316,8 +316,8 @@ The rules, for both languages:
    pair that is kept does not keep the later ones.
 
 Steps 5 and 6 are upkeep: a failure there changes nothing for this process.
-What failed in steps 2 to 6 is a warning in the diagnostics export
-(`OpenBlade.NativeHistory`), once a package serves it.
+What failed in steps 2 to 6 is a warning only in the diagnostics export
+(`OpenBlade.NativeHistory`), which no package serves yet.
 
 Neither flush of step 2 may go. The first makes the sealed file complete
 before it can be found, and the second makes its name last before a record is
@@ -327,9 +327,14 @@ A rename or a delete waits for whoever holds an oplock on the file, and any
 user who may list `attempts` can hold one there. Each therefore runs on a
 thread of its own and is cancelled after one second (`held_file`), as Setup's
 publication is. A cancelled rename or delete ends the fold it belongs to, and
-the next clean start repeats it. Each fold waits for one holder at most, so
-holders cost a start about five seconds in all. A deleted name goes at once,
-even while another program still has the file open.
+the next clean start repeats it. A holder can also let go just in time, on
+every file it holds. So a start spends at most three seconds on each kind of
+record (`sealed_files::FOLD_TIME`): owner runs, launches and read runs. After
+that it opens, renames and deletes nothing more of that kind, waits for no
+holder, and the next clean start goes on from there. Each of the three can
+overrun its time by one open, which waits half a second at most for a holder.
+A deleted name goes at once, even while another program still has the file
+open.
 
 A call that does not end within five seconds of its cancellation is left on
 its thread with the handle, and its outcome is unknown: the fold ends and

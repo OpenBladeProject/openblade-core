@@ -127,8 +127,8 @@ impl Run<'_> {
     /// run that did not retire. This process has not retired, so its own
     /// acquisition is one of those. A pair that is not exact or cannot be
     /// opened is kept and does not keep the others: the last such error is
-    /// returned at the end. Only a holder that outlasts its bound ends it,
-    /// so that one start waits for one of them at most.
+    /// returned at the end. Only a holder that outlasts its bound and the end
+    /// of the fold's time end it.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(super) fn delete_earlier(
         &self,
@@ -141,6 +141,7 @@ impl Run<'_> {
         let folder = crate::sealed_files::Folder {
             directory: root,
             check,
+            until: std::time::Instant::now() + crate::sealed_files::FOLD_TIME,
             boundary: &|_| Ok(()),
         };
         let prefix = format!("{RETIRED}{}-", self.epoch);
@@ -225,6 +226,7 @@ impl Run<'_> {
 mod tests {
     use super::super::super::ownership::durable::fixture::OwnerRoot;
     use super::*;
+    use crate::windows_protected_path::oplock_tests::undisturbed;
 
     const EPOCH: &str = "22222222222222222222222222222222";
 
@@ -362,6 +364,14 @@ mod tests {
         fn retired(&self, run: &Run, mapping: &[u8]) {
             self.write(&run.own().acquired, &run.acquisition(mapping));
             self.write(&run.own().retired, &run.retirement());
+        }
+
+        /// `delete_earlier`, again while another program holds a record.
+        fn delete_undisturbed(&self, run: &Run, clean: &CleanEnd) -> io::Result<()> {
+            undisturbed(|| match self.delete_earlier(run, clean) {
+                Err(error) if crate::held_file::outlasted(&error) => None,
+                ended => Some(ended),
+            })
         }
 
         fn delete_earlier(&self, run: &Run, clean: &CleanEnd) -> io::Result<()> {
@@ -550,7 +560,7 @@ mod tests {
         handoff.retired(&run(22, 500), MAPPING);
         handoff.retired(&run(23, 600), MAPPING);
         handoff.write(&run(24, 700).own().retired, &run(24, 700).retirement());
-        handoff.delete_earlier(&current, &clean).unwrap();
+        handoff.delete_undisturbed(&current, &clean).unwrap();
         kept.sort();
         assert_eq!(handoff.names(), kept);
         // An acquisition of another mapping is kept with its retirement, and
@@ -562,7 +572,7 @@ mod tests {
         for n in 0..20 {
             handoff.retired(&run(n + 40, u64::from(n) * 37 + 1), MAPPING);
         }
-        assert!(handoff.delete_earlier(&current, &clean).is_err());
+        assert!(handoff.delete_undisturbed(&current, &clean).is_err());
         assert_eq!(handoff.names().len(), kept.len() + 4);
         drop(reader);
     }
@@ -586,7 +596,7 @@ mod tests {
         let asked = holders.iter().filter(|held| held.break_requested());
         assert_eq!(asked.count(), 1);
         drop(holders);
-        handoff.delete_earlier(&current, &clean).unwrap();
+        handoff.delete_undisturbed(&current, &clean).unwrap();
         assert!(handoff.names().is_empty());
     }
 }

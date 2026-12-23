@@ -6,6 +6,11 @@ use windows_sys::Win32::Storage::FileSystem::{
     DELETE, FILE_GENERIC_READ, FILE_GENERIC_WRITE, FILE_READ_ATTRIBUTES,
 };
 
+/// An end that no test reaches.
+fn later() -> Instant {
+    Instant::now() + Duration::from_secs(60)
+}
+
 /// A file of the fixture, held as a fold holds a record.
 fn held_open(fixture: &Fixture, name: &str) -> File {
     std::fs::OpenOptions::new()
@@ -31,14 +36,14 @@ fn a_rename_ends_at_its_bound_and_leaves_the_file_where_it_was() {
     let file = held_open(&fixture, "stage.pending");
     let holder = Oplock::attributes(&stage);
     let started = Instant::now();
-    let error = rename_new(&fixture.parent(), &file, "sealed.bin").unwrap_err();
+    let error = rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap_err();
     assert_held(&error);
     assert!(started.elapsed() < BOUNDS.holder + BOUNDS.cancel);
     assert!(holder.break_requested());
     assert!(stage.exists() && !fixture.0.join("sealed.bin").exists());
     // The same handle works once the holder let go.
     drop(holder);
-    rename_new(&fixture.parent(), &file, "sealed.bin").unwrap();
+    rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap();
     assert!(!stage.exists() && fixture.0.join("sealed.bin").exists());
 }
 
@@ -47,12 +52,33 @@ fn a_delete_ends_at_its_bound() {
     let fixture = Fixture::new();
     let record = fixture.file("record.bin");
     let holder = Oplock::attributes(&record);
-    assert_held(&delete(held_open(&fixture, "record.bin")).unwrap_err());
+    assert_held(&delete(held_open(&fixture, "record.bin"), later()).unwrap_err());
     assert!(holder.break_requested());
     drop(holder);
     assert!(record.exists());
-    delete(held_open(&fixture, "record.bin")).unwrap();
+    delete(held_open(&fixture, "record.bin"), later()).unwrap();
     assert!(!record.exists());
+}
+
+/// The caller's end shortens the wait for a holder, and after it nothing is
+/// changed, held or not.
+#[test]
+fn nothing_waits_or_starts_past_the_end_the_caller_names() {
+    let fixture = Fixture::new();
+    let record = fixture.file("record.bin");
+    let started = Instant::now();
+    // On a machine that stalls here the end may have passed, which is an error.
+    let bounds = Bounds::until(started + BOUNDS.holder / 2);
+    assert!(!bounds.is_ok_and(|bounds| bounds.holder > BOUNDS.holder / 2));
+    assert_eq!(Bounds::until(later()).unwrap().holder, BOUNDS.holder);
+    let stage = held_open(&fixture, "record.bin");
+    for ended in [
+        rename_new(&fixture.parent(), &stage, "sealed.bin", started),
+        delete(stage, started),
+    ] {
+        assert!(outlasted(&ended.unwrap_err()));
+        assert!(record.exists());
+    }
 }
 
 #[test]
@@ -61,7 +87,7 @@ fn a_holder_that_acknowledges_promptly_costs_no_error() {
     let stage = fixture.file("stage.pending");
     let file = held_open(&fixture, "stage.pending");
     let _holder = Oplock::attributes(&stage).acknowledging_after(Duration::from_millis(20));
-    rename_new(&fixture.parent(), &file, "sealed.bin").unwrap();
+    rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap();
 }
 
 /// A deleted name goes at once, so it can be created again and no reader
@@ -74,7 +100,7 @@ fn a_deleted_name_is_free_while_another_handle_still_has_the_file() {
         .access_mode(FILE_READ_ATTRIBUTES)
         .open(&record)
         .unwrap();
-    delete(held_open(&fixture, "record.bin")).unwrap();
+    delete(held_open(&fixture, "record.bin"), later()).unwrap();
     assert_eq!(std::fs::read_dir(&fixture.0).unwrap().count(), 0);
     fixture.file("record.bin");
     drop(other);
@@ -87,7 +113,7 @@ fn a_rename_never_replaces_and_stays_in_its_directory() {
     let stage = fixture.file("stage.pending");
     std::fs::write(fixture.0.join("sealed.bin"), b"earlier").unwrap();
     let file = held_open(&fixture, "stage.pending");
-    let error = rename_new(&fixture.parent(), &file, "sealed.bin").unwrap_err();
+    let error = rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap_err();
     assert!(!outlasted(&error), "{error:?}");
     assert!(stage.exists());
     assert_eq!(
@@ -96,7 +122,7 @@ fn a_rename_never_replaces_and_stays_in_its_directory() {
     );
     // A file of another directory is not published in this one.
     let elsewhere = Fixture::new();
-    assert!(rename_new(&elsewhere.parent(), &file, "other.bin").is_err());
+    assert!(rename_new(&elsewhere.parent(), &file, "other.bin", later()).is_err());
 }
 
 /// A cancellation that comes before the call waits does nothing, so one is
@@ -144,7 +170,18 @@ fn a_call_that_does_not_end_is_left_with_an_unknown_outcome() {
     assert!(std::fs::File::open(&stage).is_err());
     release.send(()).unwrap();
     finished.recv_timeout(BOUNDS.cancel).unwrap();
-    assert!(!stage.exists() && fixture.0.join("sealed.bin").exists());
+    let sealed = fixture.0.join("sealed.bin");
+    assert!(!stage.exists() && sealed.exists());
+    // The thread closes its handle after that, and the fixture goes only then.
+    let until = later();
+    while let Err(error) = std::fs::OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&sealed)
+    {
+        assert!(Instant::now() < until, "{error:?}");
+        thread::sleep(CANCEL_RETRY);
+    }
 }
 
 #[test]

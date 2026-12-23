@@ -310,7 +310,7 @@ means neither, because the entry's folder is private too.
 | `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
-| `<epoch>\attempts`, its launch/drain records and sealed launches | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames and deletes them, for one second at most | yes |
+| `<epoch>\attempts`, its launch/drain records and sealed launches | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames and deletes them, waiting one second at most for a holder and three seconds in all at a start | yes |
 | `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | oplock (private DACL, listable folder) |
 | `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |

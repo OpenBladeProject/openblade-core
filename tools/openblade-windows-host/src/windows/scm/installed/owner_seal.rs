@@ -34,12 +34,13 @@ impl Store {
         &mut self,
         _settled: &continuity::Settled,
     ) -> Result<(), Unclean> {
+        let until = Instant::now() + self.fold_time;
         for _ in 0..PER_START {
             let due = self.seal_due();
             if !due && self.files.covered.is_empty() {
                 return Ok(());
             }
-            self.seal_failure = self.fold(due).err();
+            self.seal_failure = self.fold(due, until).err();
             if let Err(error) = self.reload() {
                 self.seal_failure = Some(error);
                 return Err(Unclean::OwnerSeal);
@@ -80,10 +81,11 @@ impl Store {
                 .is_some_and(|last| last.sequence - self.files.through > RECORDS)
     }
 
-    fn fold(&self, due: bool) -> io::Result<()> {
+    fn fold(&self, due: bool, until: Instant) -> io::Result<()> {
         let folder = Folder {
             directory: &self.root,
             check: &|file| self.check(file, Policy::Record),
+            until,
             boundary: &|stage| self.boundary("owner-runs", stage),
         };
         // Leftovers first: a seal never adds to files that already stand for
@@ -96,10 +98,7 @@ impl Store {
         }
         let first = self.files.through + 1;
         let records = (first..first + RECORDS)
-            .map(|sequence| {
-                let bytes = bounded(&mut self.open_record(&record_name(sequence), false)?)?;
-                Record::parse(&bytes)
-            })
+            .map(|sequence| Record::parse(&folder.read(&record_name(sequence))?))
             .collect::<io::Result<Vec<_>>>()?;
         let segment = Segment::seal(self.files.sealed + 1, &records)?;
         folder.publish(

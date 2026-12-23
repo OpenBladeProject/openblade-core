@@ -1,7 +1,8 @@
 //! Folding small protected records into one sealed file of the same
 //! directory: the sealed file is written, read back and renamed into place
 //! before any record it stands for is deleted. A holder of one of these files
-//! costs a bounded wait and an error (`held_file`).
+//! costs a bounded wait and an error (`held_file`), and all of them together
+//! no more than the time of the fold.
 //!
 //! A crash at any point leaves the records, or the sealed file with any
 //! subset of them, and at most a stage. A stage is never evidence, so the
@@ -15,6 +16,7 @@ use std::{
     ffi::OsStr,
     fs::File,
     io::{self, Read, Seek, Write},
+    time::{Duration, Instant},
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::{
@@ -26,11 +28,18 @@ use windows_sys::{
 /// The largest record or sealed file read here.
 const BYTES: u64 = 16384;
 
+/// How long a start folds one kind of record. Without a holder even four
+/// sealed files take less. What is left over is for the next start.
+pub(crate) const FOLD_TIME: Duration = Duration::from_secs(3);
+
 /// The directory whose records are folded, under its retained custody.
 pub(crate) struct Folder<'a> {
     pub(crate) directory: &'a File,
     /// Whether a file has the protection of a record.
     pub(crate) check: &'a dyn Fn(&File) -> io::Result<()>,
+    /// When the fold ends, wherever it is: no file is opened, renamed or
+    /// deleted after it.
+    pub(crate) until: Instant,
     /// A crash point of the tests.
     pub(crate) boundary: &'a dyn Fn(&str) -> io::Result<()>,
 }
@@ -40,7 +49,7 @@ impl Folder<'_> {
     /// that exists refuses, and a stage left by an earlier fold is replaced.
     pub(crate) fn publish(&self, stage: &str, target: &str, bytes: &[u8]) -> io::Result<()> {
         match self.open(stage, FILE_OPEN) {
-            Ok(left) => held_file::delete(left)?,
+            Ok(left) => held_file::delete(left, self.until)?,
             Err(error) if missing_leaf(&error) => {}
             Err(error) => return Err(error),
         }
@@ -59,7 +68,7 @@ impl Folder<'_> {
         // The bytes were read back through this handle, and the rename is
         // confirmed by where the handle is, so nothing opens the new name:
         // another program may already have the file open.
-        held_file::rename_new(self.directory, &file, target)?;
+        held_file::rename_new(self.directory, &file, target, self.until)?;
         (self.boundary)("renamed")?;
         // Neither this flush nor the one before the rename may go: records
         // are deleted on the strength of both, and no offline test sees a
@@ -80,7 +89,7 @@ impl Folder<'_> {
         if !folded(&read(&mut file)?) {
             return Err(denied("a folded record changed"));
         }
-        held_file::delete(file)
+        held_file::delete(file, self.until)
     }
 
     /// The bytes of the record `name`.
@@ -89,6 +98,7 @@ impl Folder<'_> {
     }
 
     fn open(&self, name: &str, disposition: u32) -> io::Result<File> {
+        held_file::left(self.until)?;
         let file = paths::open_relative(
             self.directory,
             OsStr::new(name),
