@@ -7,7 +7,7 @@ use super::super::{
     history::{RECORD_STAGE, RECORD_STAGES, record_name},
 };
 use super::*;
-use crate::{native_owner_record::RUN, native_package::Undrained};
+use crate::{native_owner_record::RUN, native_package::Undrained, sealed_files::RECORD_TIME};
 use std::collections::BTreeMap;
 use windows_sys::Win32::Storage::FileSystem::{
     FILE_SHARE_DELETE, FILE_SHARE_READ, FILE_SHARE_WRITE,
@@ -425,8 +425,15 @@ fn a_stop_outlives_a_moments_holder() {
         store.retire_active(started + time).unwrap_err();
         assert!(started.elapsed() >= time, "{case}: it was tried once");
         assert!(store.in_doubt.is_none(), "{case}");
+        // The look at the rows has the time of the Stop, and not that of one
+        // record.
+        let kept = if held == [JOURNAL] {
+            RECORD_TIME + Duration::from_secs(2)
+        } else {
+            time
+        };
         let letting_go = std::thread::spawn(move || {
-            std::thread::sleep(time);
+            std::thread::sleep(kept);
             drop(holders);
         });
         store
@@ -453,6 +460,18 @@ fn a_stop_whose_time_is_over_publishes_nothing() {
     let error = store.retire_active(Instant::now()).unwrap_err();
     assert!(crate::held_file::outlasted(&error), "{error:?}");
     assert!(on_disk(&root) == before);
+    // Retiring takes all the time there is, so nothing is left for Retired.
+    let end = Instant::now() + std::time::Duration::from_secs(2);
+    store.history_boundary = Some(Arc::new(move |boundary| {
+        if boundary == "owner:verified" {
+            std::thread::sleep(end.saturating_duration_since(Instant::now()));
+        }
+        Ok(())
+    }));
+    let error = store.retire_active(end).unwrap_err();
+    assert!(crate::held_file::outlasted(&error), "{error:?}");
+    assert_eq!(last_on_disk(&root), Some(Phase::Retiring));
+    store.history_boundary = None;
     store.retire_active(record_end()).unwrap();
     assert_eq!(last_on_disk(&root), Some(Phase::Retired));
 }

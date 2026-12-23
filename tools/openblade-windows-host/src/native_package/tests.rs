@@ -653,16 +653,21 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         Some(&AttemptRefusal::HistoryOverLimit)
     );
     assert_eq!(records, oversized);
-    let mut malformed = before;
-    malformed.insert("launch-1-1.bin".into(), b"malformed".to_vec());
-    assert_eq!(
-        check(&malformed)
-            .unwrap_err()
-            .get_ref()
-            .unwrap()
-            .downcast_ref::<AttemptRefusal>(),
-        Some(&AttemptRefusal::MalformedHistory)
-    );
+    // Setup's record that a process ended is refused by its name alone, and
+    // Setup counts on that (`CanNoLongerStart` in C#).
+    for name in ["launch-1-1.bin", "exited-1-1.bin"] {
+        let mut malformed = early.clone();
+        malformed.insert(name.into(), b"malformed".to_vec());
+        assert_eq!(
+            check(&malformed)
+                .unwrap_err()
+                .get_ref()
+                .unwrap()
+                .downcast_ref::<AttemptRefusal>(),
+            Some(&AttemptRefusal::MalformedHistory),
+            "{name}"
+        );
+    }
 }
 
 #[test]
