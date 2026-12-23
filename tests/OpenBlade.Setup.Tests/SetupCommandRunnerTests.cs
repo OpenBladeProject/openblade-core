@@ -196,19 +196,27 @@ public sealed class SetupCommandRunnerTests
         Assert.Equal(["lifecycle-capture"], platform.Operations);
     }
 
-    // Only Burn's rollback of an install that never finished keeps the version
-    // that an interrupted run moved away. What a user asks for is done.
+    // Only Burn's rollback of an install that never finished keeps a version of
+    // the command-line Setup, which has an uninstall entry, and one that an
+    // interrupted run moved away. What a user asks for is done.
     [Theory]
-    [InlineData("bundle", false, true, true)]
-    [InlineData("bundle", false, false, false)]
-    [InlineData("bundle", true, true, false)]
-    [InlineData("bundle and data", false, true, false)]
-    [InlineData("console", false, true, false)]
-    [InlineData("console and data", false, true, false)]
-    [InlineData("orphaned bundle", true, true, false)]
-    public async Task Uninstall_KeepsAReplacedVersionOnlyForARollbackByBurn(string request, bool marker, bool held, bool keeps)
+    [InlineData("bundle", false, false, true, true)]
+    [InlineData("bundle", false, true, false, true)]
+    [InlineData("bundle", false, false, false, false)]
+    [InlineData("bundle", true, true, true, false)]
+    [InlineData("bundle and data", false, true, true, false)]
+    [InlineData("console", false, true, true, false)]
+    [InlineData("console and data", false, true, true, false)]
+    [InlineData("orphaned bundle", true, true, true, false)]
+    public async Task Uninstall_KeepsAnotherVersionOnlyForARollbackByBurn(string request, bool marker, bool entry, bool held, bool keeps)
     {
-        RecordingSetupPlatform platform = new() { ServiceExists = true, BundleOwnershipExisted = marker, ReplacedVersionHeld = held };
+        RecordingSetupPlatform platform = new()
+        {
+            ServiceExists = true,
+            BundleOwnershipExisted = marker,
+            UninstallRegistrationExisted = entry,
+            ReplacedVersionHeld = held,
+        };
 
         Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(request switch
         {

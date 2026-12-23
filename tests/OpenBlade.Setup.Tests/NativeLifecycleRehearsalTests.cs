@@ -406,6 +406,118 @@ public sealed class NativeLifecycleRehearsalTests
         }
     }
 
+    private static string NewBundle() => Guid.NewGuid().ToString("D");
+
+    // The graphical installer's Setup fails or refuses and puts back what was
+    // there, and Burn rolls the package back. The version that was there still
+    // works, and a user can still remove it.
+    [Theory]
+    [InlineData("command line", "health")]
+    [InlineData("command line", "service-start")]
+    [InlineData("command line", "bundle-marker")]
+    [InlineData("command line", "refusal")]
+    [InlineData("installer", "health")]
+    [InlineData("installer", "bundle-marker")]
+    [InlineData("installer", "refusal")]
+    public async Task ABurnRollbackKeepsTheVersionThatAFailedInstallPutBack(string installedBy, string cause)
+    {
+        using var computer = new RehearsedComputer();
+        string earlier = NewBundle(), failing = NewBundle();
+        bool commandLine = installedBy == "command line";
+        Assert.Equal(0, commandLine ? await computer.InstallManagedAsync("managed 1") : await computer.InstallBundleAsync("managed 1", earlier));
+        var files = computer.InstalledFiles();
+        string unproven = Path.Combine(computer.ProgramFiles, "OpenBlade.rollback.old");
+        if (cause == "refusal")
+        {
+            Directory.CreateDirectory(unproven);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallBundleAsync("managed 2", failing));
+            Directory.Delete(unproven);
+        }
+        else
+        {
+            computer.Windows.FailingStep = cause;
+            await Assert.ThrowsAsync<IOException>(() => computer.InstallBundleAsync("managed 2", failing));
+        }
+
+        Assert.Equal(0, await computer.UninstallBundleAsync(failing));
+
+        computer.RequireOwner(LaptopOwner.Managed);
+        Assert.Equal(files, computer.InstalledFiles());
+        Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
+        Assert.Equal((commandLine, commandLine ? null : earlier), (computer.Windows.Exists(), computer.Windows.BundleMarker));
+
+        Assert.Equal(0, commandLine ? await computer.UninstallAsync(setup: SetupBuild.Ordinary) : await computer.UninstallBundleAsync(earlier));
+        RequireNothingInstalled(computer);
+        computer.RequireSavedDataUntouched();
+    }
+
+    // Without an earlier version there is nothing to keep, also when Setup ended
+    // before it could remove its own files.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ABurnRollbackOfAFirstInstallLeavesNothing(bool ended)
+    {
+        using var computer = new RehearsedComputer();
+        if (ended)
+        {
+            await computer.CrashAfterActivationAsync("managed 1");
+            Assert.Contains("OpenBlade", computer.ProgramFilesEntries());
+        }
+        else
+        {
+            computer.Windows.FailingStep = "health";
+            await Assert.ThrowsAsync<IOException>(() => computer.InstallBundleAsync("managed 1", NewBundle()));
+        }
+
+        Assert.Equal(0, await computer.UninstallBundleAsync(NewBundle()));
+
+        RequireNothingInstalled(computer);
+        computer.RequireSavedDataUntouched();
+    }
+
+    // A bundle that took over from the command-line Setup owns the installation,
+    // so the removal in Windows removes everything.
+    [Fact]
+    public async Task ABundleThatReplacedACommandLineVersionIsRemovedCompletely()
+    {
+        using var computer = new RehearsedComputer();
+        string bundle = NewBundle();
+        await computer.InstallManagedAsync("managed 1");
+        Assert.Equal(0, await computer.InstallBundleAsync("managed 2", bundle));
+        Assert.Equal((false, bundle), (computer.Windows.Exists(), computer.Windows.BundleMarker));
+
+        Assert.Equal(0, await computer.UninstallBundleAsync(bundle));
+
+        RequireNothingInstalled(computer);
+        computer.RequireSavedDataUntouched();
+    }
+
+    [Fact]
+    public async Task ACommandLineVersionIsRemovedWithItsDataAfterABurnRollback()
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallManagedAsync("managed 1");
+        computer.Windows.FailingStep = "health";
+        string failing = NewBundle();
+        await Assert.ThrowsAsync<IOException>(() => computer.InstallBundleAsync("managed 2", failing));
+        Assert.Equal(0, await computer.UninstallBundleAsync(failing));
+
+        Assert.Equal(0, await computer.UninstallAsync(removeData: true, SetupBuild.Ordinary));
+
+        RequireNothingInstalled(computer);
+        computer.RequireSavedDataRemoved();
+    }
+
+    private static void RequireNothingInstalled(RehearsedComputer computer)
+    {
+        computer.RequireOwner(LaptopOwner.None, running: false);
+        Assert.Empty(computer.ProgramFilesEntries());
+        Assert.False(computer.Windows.Exists());
+        Assert.Null(computer.Windows.BundleMarker);
+        Assert.Null(computer.Windows.ServicePath);
+    }
+
     // The graphical installer's Setup ends after it replaced a version that has
     // no bundle marker, and Burn rolls the package back. The next Setup run
     // works, and an uninstall that the user asks for removes everything.
@@ -420,7 +532,7 @@ public sealed class NativeLifecycleRehearsalTests
         string[] before = [.. computer.ProgramFilesEntries().Order()];
         Assert.Equal(["rollback", "setup"], before.Where(entry => entry != "OpenBlade").Select(entry => entry.Split('.')[1]));
 
-        Assert.Equal(0, await computer.RollBackBundleAsync());
+        Assert.Equal(0, await computer.UninstallBundleAsync(NewBundle()));
 
         Assert.Equal(before, computer.ProgramFilesEntries().Order());
         Assert.NotNull(computer.Windows.ServicePath);

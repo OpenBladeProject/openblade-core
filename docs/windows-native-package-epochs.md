@@ -442,18 +442,30 @@ back:
 - Setup restores the bundle ownership marker that was there before, or removes
   its own, as the first step of its recovery. The uninstall then does not find
   this bundle's marker, also when the previous files cannot be moved back.
-- A bundle's uninstall that finds no marker, while a journal says that a rollback
-  folder is or may be needed, changes nothing and reports success
-  (`HoldsReplacedVersion`). The next Setup run decides about the folders. With
-  `--purge`, with this bundle's marker, or without a bundle, the user asked for
-  the uninstall, and it removes everything.
+- A bundle's uninstall that finds no marker changes nothing and reports success in
+  two cases. The uninstall entry of the command-line Setup exists: that Setup
+  writes no marker, and a bundle removes the entry before it replaces anything, so
+  the installed version is not the bundle's. Or a journal says that a rollback
+  folder is or may be needed (`HoldsReplacedVersion`), and the next Setup run
+  decides about the folders.
+- With `--purge`, with this bundle's marker, or without a bundle, the user asked
+  for the uninstall, and it removes everything.
 
-One case stays open. Setup writes the marker one step before the commit. When it
-is ended between the two, Burn's rollback removes the new version and the
-rollback folder. Nothing on disk tells this from a power loss at the same point,
-after which the new version runs and the user removes it later in Windows
-Installed apps. Keeping the files there would make that version impossible to
-remove.
+Two cases stay open.
+
+A bundle that replaces a version of the command-line Setup removes that version's
+uninstall entry before it stops the Service, and a recovery writes the entry back
+as its last step. When Setup is ended while the entry is away and no rollback
+folder exists, that is before the folders are renamed or late in the recovery,
+Burn's rollback removes the version that was installed. The saved data stays.
+
+Setup writes the marker one step before the commit. When it is ended between the
+two, Burn's rollback removes the new version and the rollback folder. Nothing on
+disk tells this from a power loss at the same point, after which the new version
+runs and the user removes it later in Windows Installed apps. Keeping the files
+there would make that version impossible to remove. The rollback also removes the
+installed version when Setup fails after it wrote the marker and Windows then
+refuses to remove or restore the marker.
 
 What Setup reports:
 

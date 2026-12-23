@@ -419,13 +419,16 @@ public sealed class SetupCommandRunner(
             return 0;
         }
         // Without a marker the bundle never finished an install, and Burn is
-        // rolling it back. The folder an interrupted run kept may be the only
-        // copy of the previous version, so nothing is removed and the next Setup
-        // run decides. A request to remove the saved data comes from a user.
+        // rolling it back. Only the command-line Setup writes the uninstall
+        // entry, and a bundle removes it before it replaces any file, so with
+        // that entry the installed version is not the bundle's. The folder an
+        // interrupted run kept may be the only copy of the previous version;
+        // then the next Setup run decides. In both cases nothing is removed. A
+        // request to remove the saved data comes from a user.
         if (command == SetupCommand.Uninstall
             && invocation.BundleManaged
             && !uninstallLifecycle.BundleOwnershipExisted
-            && platform.HoldsReplacedVersion())
+            && (uninstallLifecycle.Startup.UninstallRegistrationExisted || platform.HoldsReplacedVersion()))
         {
             Console.WriteLine(
                 "This OpenBlade bundle did not finish installing, and the previous version was kept. "

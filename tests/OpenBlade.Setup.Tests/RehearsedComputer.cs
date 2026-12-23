@@ -135,9 +135,22 @@ internal sealed class RehearsedComputer : IDisposable
         }, SetupBuild.Ordinary, null, null);
     }
 
-    // What Burn runs for a package whose install failed.
-    internal Task<int> RollBackBundleAsync() =>
-        RunAsync(["uninstall", "--bundle-managed", "--bundle-owner-id", Guid.NewGuid().ToString("D")], SetupBuild.Ordinary, null);
+    // What the graphical installer runs for the package of one bundle.
+    internal Task<int> InstallBundleAsync(string release, string bundle)
+    {
+        WritePayload(release);
+        return RunBundleAsync("install", bundle);
+    }
+
+    // What Burn runs for a package whose install failed, and also what it runs
+    // when a user removes the bundle.
+    internal Task<int> UninstallBundleAsync(string bundle) => RunBundleAsync("uninstall", bundle);
+
+    private Task<int> RunBundleAsync(string command, string bundle)
+    {
+        Windows.RunningBundle = bundle;
+        return RunAsync([command, "--bundle-managed", "--bundle-owner-id", bundle], SetupBuild.Ordinary, null);
+    }
 
     private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run)
     {
@@ -503,12 +516,19 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public void Install(UninstallRegistrationRequest request) => uninstallEntry = true;
     void IUninstallRegistration.Remove() => uninstallEntry = false;
 
-    // The standalone Setup writes no bundle marker, and no bundle here finishes.
-    BundleOwnershipIdentity? IBundleOwnershipRegistration.Capture() => null;
-    bool IBundleOwnershipRegistration.IsOwnedByCurrentBuild(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
-    void IBundleOwnershipRegistration.Install() => throw new NotSupportedException();
-    void IBundleOwnershipRegistration.Restore(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
-    void IBundleOwnershipRegistration.Remove() => throw new NotSupportedException();
+    // The bundle whose Setup runs, and the marker of the bundle that owns the
+    // installation. The command-line Setup writes no marker.
+    internal string? RunningBundle { get; set; }
+    internal string? BundleMarker { get; private set; }
+    BundleOwnershipIdentity? IBundleOwnershipRegistration.Capture() => BundleMarker is { } bundle ? new("WiX Burn", "1.0.0", bundle) : null;
+    bool IBundleOwnershipRegistration.IsOwnedByCurrentBuild(BundleOwnershipIdentity ownership) => ownership.InstalledBuild == RunningBundle;
+    void IBundleOwnershipRegistration.Install()
+    {
+        BundleMarker = RunningBundle ?? throw new InvalidOperationException("no bundle runs");
+        Step("bundle-marker");
+    }
+    void IBundleOwnershipRegistration.Restore(BundleOwnershipIdentity ownership) => BundleMarker = ownership.InstalledBuild;
+    void IBundleOwnershipRegistration.Remove() => BundleMarker = null;
     Task<bool> IDynamicLightingIdentityRegistration.IsRegisteredAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => Task.FromResult(false);
     Task IDynamicLightingIdentityRegistration.InstallIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => throw new NotSupportedException();
     Task IDynamicLightingIdentityRegistration.RemoveIfPresentAsync(string installDirectory, string userSid, CancellationToken cancellationToken) => Task.CompletedTask;
