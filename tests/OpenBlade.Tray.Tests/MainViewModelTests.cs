@@ -4124,8 +4124,10 @@ public sealed partial class MainViewModelTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
     public async Task UsbCCustomPerformance_SelectSaveAndDiscardPreserveOwnProfile(
-        bool readbackMatchesSaved, bool watchBeforeAcknowledgement)
+        bool? readbackMatchesSaved, bool watchBeforeAcknowledgement)
     {
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
@@ -4161,7 +4163,13 @@ public sealed partial class MainViewModelTests
         var edited = new CustomPerformanceSettings(CustomPerformanceLevel.Medium, savedCustom.Gpu);
         await Assert.IsType<AsyncRelayCommand>(viewModel.SetCustomPerformanceCommand).ExecuteAsync(edited);
         Assert.True(viewModel.HasThermalProfileDraft);
-        CustomPerformanceSettings restoredReadback = readbackMatchesSaved ? savedCustom : edited;
+        // Null: the laptop reports Custom at levels OpenBlade does not offer.
+        CustomPerformanceSettings? restoredReadback = readbackMatchesSaved switch
+        {
+            true => savedCustom,
+            false => edited,
+            null => null,
+        };
         // The mock stores profile edits but does not run service reconciliation.
         // Publish its independent post-restore observation through the watch
         // stream; discard does not synchronously query or guess the readback.
@@ -4201,9 +4209,75 @@ public sealed partial class MainViewModelTests
             Assert.Equal(edited.Cpu, viewModel.SelectedCustomCpuLevel);
             await PublishStatusAndWaitAsync(client, dispatcher, viewModel, restoredStatus);
         }
-        Assert.Equal(restoredReadback.Cpu, viewModel.SelectedCustomCpuLevel);
-        Assert.Equal(restoredReadback.Gpu, viewModel.SelectedCustomGpuLevel);
+        Assert.Equal(restoredReadback?.Cpu, viewModel.ShownCustomCpuLevel);
+        Assert.Equal(restoredReadback?.Gpu, viewModel.ShownCustomGpuLevel);
         Assert.Equal(savedCustom, viewModel.Profiles.UsbC.CustomPerformance);
+    }
+
+    // Another app can leave Custom at levels OpenBlade does not offer. The pickers
+    // show none, and choosing the saved level again must reach the service.
+    [Fact]
+    public async Task UnofferedCustomLevelsAreShownAsUnknownUntilTheUserChoosesOne()
+    {
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot baseline = CreateStatus(verified: true, blocked: false);
+        CustomPerformanceSettings saved = CustomPerformanceSettings.Default;
+        ServiceStatusSnapshot known = baseline with
+        {
+            Revision = 2,
+            Message = "Custom at saved levels",
+            Capabilities = baseline.Capabilities! with
+            {
+                PerformancePresets = new HashSet<PerformancePreset>
+                    { PerformancePreset.Balanced, PerformancePreset.Custom },
+                CustomPerformance = new CustomPerformanceCapabilities(new HashSet<CustomPerformanceCombination>
+                    { new(saved.Cpu, saved.Gpu) }),
+            },
+            ActivePowerSource = PowerSource.PluggedIn,
+            ConfirmedState = baseline.ConfirmedState! with
+            {
+                Performance = PerformancePreset.Custom,
+                CustomPerformance = saved,
+            },
+            DesiredState = baseline.DesiredState with
+            {
+                Performance = new(PerformancePreset.Custom, SettingValueSource.PowerProfile),
+                CustomPerformance = saved,
+            },
+        };
+        await PublishStatusAndWaitAsync(client, dispatcher, viewModel, known);
+        Assert.False(viewModel.AreCustomLevelsUnknown);
+        Assert.Equal<CustomPerformanceLevel?>(saved.Cpu, viewModel.ShownCustomCpuLevel);
+
+        var notified = new HashSet<string?>();
+        viewModel.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+        await PublishStatusAndWaitAsync(client, dispatcher, viewModel, known with
+        {
+            Revision = 3,
+            Message = "Custom at other levels",
+            ConfirmedState = known.ConfirmedState! with { CustomPerformance = null },
+        });
+        Assert.True(viewModel.AreCustomLevelsUnknown);
+        Assert.Null(viewModel.ShownCustomCpuLevel);
+        Assert.Null(viewModel.ShownCustomGpuLevel);
+        Assert.Contains(nameof(MainViewModel.ShownCustomCpuLevel), notified);
+        Assert.Contains(nameof(MainViewModel.ShownCustomGpuLevel), notified);
+        Assert.Equal(saved, viewModel.CurrentCustomPerformanceSettings);
+
+        // A refused change must not present the saved levels as active.
+        client.NextResult = new ControlOperationResult(ControlOperationStatus.Blocked, "Not now.");
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetCustomPerformanceCommand).ExecuteAsync(saved);
+        Assert.True(viewModel.AreCustomLevelsUnknown);
+        Assert.Null(viewModel.ShownCustomCpuLevel);
+
+        client.NextResult = new ControlOperationResult(ControlOperationStatus.Applied, "Applied");
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetCustomPerformanceCommand).ExecuteAsync(saved);
+        Assert.Equal(saved, client.PerformanceOverride?.CustomPerformance);
+        Assert.Equal<CustomPerformanceLevel?>(saved.Cpu, viewModel.ShownCustomCpuLevel);
+        Assert.Equal<CustomPerformanceLevel?>(saved.Gpu, viewModel.ShownCustomGpuLevel);
     }
 
     [Fact]

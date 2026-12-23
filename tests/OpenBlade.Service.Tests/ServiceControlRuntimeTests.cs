@@ -33020,6 +33020,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
             {
                 HyperBoostActive = ConfirmedState.HyperBoostActive,
                 CustomPerformance = ConfirmedState.CustomPerformance,
+                UnofferedCustomPerformance = ConfirmedState.UnofferedCustomPerformance,
                 GpuClockOffsets = ConfirmedState.GpuClockOffsets,
             });
         }
@@ -33192,7 +33193,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
 
             if (SuppressConfirmationFor != DeviceSubsystem.Performance)
             {
-                ConfirmedState = ConfirmedState with { Performance = value };
+                ConfirmedState = ConfirmedState with { Performance = value, UnofferedCustomPerformance = null };
             }
 
             AfterSetter?.Invoke(DeviceSubsystem.Performance);
@@ -33330,6 +33331,7 @@ public sealed partial class ServiceControlRuntimeTests : IDisposable
                     CustomPerformance = value == PerformancePreset.Custom
                         ? customPerformance
                         : null,
+                    UnofferedCustomPerformance = null,
                 };
             }
 

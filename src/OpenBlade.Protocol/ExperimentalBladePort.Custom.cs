@@ -45,11 +45,13 @@ internal sealed partial class ExperimentalBladePort
     {
         /// <summary>
         /// Null when this model does not offer the stored pair: Custom is confirmed, but its
-        /// levels are not ones OpenBlade can report or restore.
+        /// levels are not ones OpenBlade can offer or restore.
         /// </summary>
         internal CustomPerformanceSettings? Settings => Offered
             ? new(Cpu, Gpu) { MaximumFans = MaximumFans }
             : null;
+
+        internal UnofferedCustomPerformance? Unoffered => Offered ? null : new(Cpu, Gpu, MaximumFans);
 
         public override string ToString() =>
             $"CPU={(Cpu == CustomPerformanceProtocol.SynapseCpuOverclockLevel ? "SynapseOverclock" : Cpu)};GPU={Gpu}"

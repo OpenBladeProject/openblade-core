@@ -936,7 +936,8 @@
                                                                     AccessibleName="{CustomResource MainWindow_DashboardCustomCpuSelectorText.AccessibleName}"
                                                                     IsEnabled="{x:Bind CanEditPerformance, Mode=OneWay}"
                                                                     ItemsSource="{x:Bind AvailableCustomCpuLevels, Mode=OneWay}"
-                                                                    SelectedItem="{Binding SelectedCustomCpuLevel, Mode=OneWay}"
+                                                                    PlaceholderText="{CustomResource MainWindow_DashboardCustomCpuSelectorText.PlaceholderText}"
+                                                                    SelectedItem="{Binding ShownCustomCpuLevel, Mode=OneWay}"
                                                                     SelectionChanged="OnDashboardCustomCpuChanged" />
                                 </Grid>
                             </Border>
@@ -962,7 +963,8 @@
                                                                     AccessibleName="{CustomResource MainWindow_DashboardCustomGpuSelectorText.AccessibleName}"
                                                                     IsEnabled="{x:Bind CanEditPerformance, Mode=OneWay}"
                                                                     ItemsSource="{x:Bind AvailableCustomGpuLevels, Mode=OneWay}"
-                                                                    SelectedItem="{Binding SelectedCustomGpuLevel, Mode=OneWay}"
+                                                                    PlaceholderText="{CustomResource MainWindow_DashboardCustomGpuSelectorText.PlaceholderText}"
+                                                                    SelectedItem="{Binding ShownCustomGpuLevel, Mode=OneWay}"
                                                                     SelectionChanged="OnDashboardCustomGpuChanged" />
                                 </Grid>
                             </Border>

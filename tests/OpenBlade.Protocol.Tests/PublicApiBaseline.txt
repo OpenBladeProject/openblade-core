@@ -777,6 +777,7 @@ type struct OpenBlade.Protocol.ProductionPerformanceFanState
   interface System.IEquatable<OpenBlade.Protocol.ProductionPerformanceFanState>
   ctor (System.Nullable<OpenBlade.Contracts.PerformancePreset> Performance, System.Nullable<OpenBlade.Contracts.FanMode> Fans)
   method OpenBlade.Contracts.CustomPerformanceSettings get_CustomPerformance()
+  method OpenBlade.Contracts.UnofferedCustomPerformance get_UnofferedCustomPerformance()
   method System.Boolean get_HyperBoostActive()
   method System.Nullable<OpenBlade.Contracts.FanMode> get_Fans()
   method System.Nullable<OpenBlade.Contracts.PerformancePreset> get_Performance()
@@ -785,6 +786,7 @@ type struct OpenBlade.Protocol.ProductionPerformanceFanState
   method System.Void set_Fans(System.Nullable<OpenBlade.Contracts.FanMode> value)
   method System.Void set_HyperBoostActive(System.Boolean value)
   method System.Void set_Performance(System.Nullable<OpenBlade.Contracts.PerformancePreset> value)
+  method System.Void set_UnofferedCustomPerformance(OpenBlade.Contracts.UnofferedCustomPerformance value)
   method override System.Boolean Equals(System.Object obj)
   method override System.Int32 GetHashCode()
   method override System.String ToString()
@@ -792,6 +794,7 @@ type struct OpenBlade.Protocol.ProductionPerformanceFanState
   method static System.Boolean op_Inequality(OpenBlade.Protocol.ProductionPerformanceFanState left, OpenBlade.Protocol.ProductionPerformanceFanState right)
   method virtual System.Boolean Equals(OpenBlade.Protocol.ProductionPerformanceFanState other)
   property OpenBlade.Contracts.CustomPerformanceSettings CustomPerformance { get; init; }
+  property OpenBlade.Contracts.UnofferedCustomPerformance UnofferedCustomPerformance { get; init; }
   property System.Boolean HyperBoostActive { get; init; }
   property System.Nullable<OpenBlade.Contracts.FanMode> Fans { get; init; }
   property System.Nullable<OpenBlade.Contracts.PerformancePreset> Performance { get; init; }

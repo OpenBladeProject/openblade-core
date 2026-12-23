@@ -2379,7 +2379,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             || Volatile.Read(ref disposed) != 0
             || sender is not ResponsiveChoiceSelector selector
             || args.SelectedItem is not CustomPerformanceLevel selected
-            || selected == ViewModel.SelectedCustomCpuLevel)
+            || selected == ViewModel.ShownCustomCpuLevel)
         {
             return;
         }
@@ -2398,7 +2398,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             || Volatile.Read(ref disposed) != 0
             || sender is not ResponsiveChoiceSelector selector
             || args.SelectedItem is not CustomPerformanceLevel selected
-            || selected == ViewModel.SelectedCustomGpuLevel)
+            || selected == ViewModel.ShownCustomGpuLevel)
         {
             return;
         }

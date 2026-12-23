@@ -2875,6 +2875,8 @@ public sealed partial class ProductionBatteryPortTests
             Assert.Equal((PerformancePreset.Custom, manual == 1 ? FanMode.Maximum : FanMode.Automatic),
                 (state.Performance, state.Fans));
             Assert.Null(state.CustomPerformance);
+            Assert.Equal(new((CustomPerformanceLevel)cpu, (CustomPerformanceLevel)gpu),
+                state.UnofferedCustomPerformance);
         }
         Assert.Equal(8, session.Commands.Count);
     }

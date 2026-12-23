@@ -407,6 +407,7 @@ type sealed class OpenBlade.Contracts.ConfirmedDeviceState
   method OpenBlade.Contracts.GpuClockOffsetCapabilities get_GpuClockOffsets()
   method OpenBlade.Contracts.IndependentLightingSettings get_IndependentLighting()
   method OpenBlade.Contracts.LightingSettings get_Lighting()
+  method OpenBlade.Contracts.UnofferedCustomPerformance get_UnofferedCustomPerformance()
   method System.Nullable<OpenBlade.Contracts.FanMode> get_Fans()
   method System.Nullable<OpenBlade.Contracts.LogoLightingMode> get_LogoLighting()
   method System.Nullable<OpenBlade.Contracts.PerformancePreset> get_Performance()
@@ -423,6 +424,7 @@ type sealed class OpenBlade.Contracts.ConfirmedDeviceState
   method System.Void set_LocalDimmingActive(System.Nullable<System.Boolean> value)
   method System.Void set_LogoLighting(System.Nullable<OpenBlade.Contracts.LogoLightingMode> value)
   method System.Void set_Performance(System.Nullable<OpenBlade.Contracts.PerformancePreset> value)
+  method System.Void set_UnofferedCustomPerformance(OpenBlade.Contracts.UnofferedCustomPerformance value)
   method override System.Boolean Equals(System.Object obj)
   method override System.Int32 GetHashCode()
   method override System.String ToString()
@@ -434,6 +436,7 @@ type sealed class OpenBlade.Contracts.ConfirmedDeviceState
   property OpenBlade.Contracts.GpuClockOffsetCapabilities GpuClockOffsets { get; init; }
   property OpenBlade.Contracts.IndependentLightingSettings IndependentLighting { get; init; }
   property OpenBlade.Contracts.LightingSettings Lighting { get; init; }
+  property OpenBlade.Contracts.UnofferedCustomPerformance UnofferedCustomPerformance { get; init; }
   property System.Nullable<OpenBlade.Contracts.FanMode> Fans { get; init; }
   property System.Nullable<OpenBlade.Contracts.LogoLightingMode> LogoLighting { get; init; }
   property System.Nullable<OpenBlade.Contracts.PerformancePreset> Performance { get; init; }
@@ -4313,6 +4316,26 @@ type sealed class OpenBlade.Contracts.UniformLightingFrame
   method static System.Boolean op_Inequality(OpenBlade.Contracts.UniformLightingFrame left, OpenBlade.Contracts.UniformLightingFrame right)
   method virtual System.Boolean Equals(OpenBlade.Contracts.UniformLightingFrame other)
   property OpenBlade.Contracts.RgbColor Color { get; init; }
+type sealed class OpenBlade.Contracts.UnofferedCustomPerformance
+  interface System.IEquatable<OpenBlade.Contracts.UnofferedCustomPerformance>
+  ctor (OpenBlade.Contracts.CustomPerformanceLevel Cpu, OpenBlade.Contracts.CustomPerformanceLevel Gpu, System.Boolean MaximumFans = false)
+  method OpenBlade.Contracts.CustomPerformanceLevel get_Cpu()
+  method OpenBlade.Contracts.CustomPerformanceLevel get_Gpu()
+  method OpenBlade.Contracts.UnofferedCustomPerformance <Clone>$()
+  method System.Boolean get_MaximumFans()
+  method System.Void Deconstruct(out OpenBlade.Contracts.CustomPerformanceLevel Cpu, out OpenBlade.Contracts.CustomPerformanceLevel Gpu, out System.Boolean MaximumFans)
+  method System.Void set_Cpu(OpenBlade.Contracts.CustomPerformanceLevel value)
+  method System.Void set_Gpu(OpenBlade.Contracts.CustomPerformanceLevel value)
+  method System.Void set_MaximumFans(System.Boolean value)
+  method override System.Boolean Equals(System.Object obj)
+  method override System.Int32 GetHashCode()
+  method override System.String ToString()
+  method static System.Boolean op_Equality(OpenBlade.Contracts.UnofferedCustomPerformance left, OpenBlade.Contracts.UnofferedCustomPerformance right)
+  method static System.Boolean op_Inequality(OpenBlade.Contracts.UnofferedCustomPerformance left, OpenBlade.Contracts.UnofferedCustomPerformance right)
+  method virtual System.Boolean Equals(OpenBlade.Contracts.UnofferedCustomPerformance other)
+  property OpenBlade.Contracts.CustomPerformanceLevel Cpu { get; init; }
+  property OpenBlade.Contracts.CustomPerformanceLevel Gpu { get; init; }
+  property System.Boolean MaximumFans { get; init; }
 type sealed class OpenBlade.Contracts.UpdateProfilesRequest
   base OpenBlade.Contracts.ServiceRequest
   interface System.IEquatable<OpenBlade.Contracts.UpdateProfilesRequest>

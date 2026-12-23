@@ -53,6 +53,8 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
             ConfirmedDeviceState observed = runtime.GetStatus().ConfirmedState!;
             Assert.Equal(PerformancePreset.Custom, observed.Performance);
             Assert.Null(observed.CustomPerformance);
+            Assert.Equal(new((CustomPerformanceLevel)stored, CustomPerformanceLevel.Medium),
+                observed.UnofferedCustomPerformance);
 
             var levels = new CustomPerformanceSettings(CustomPerformanceLevel.Medium, CustomPerformanceLevel.High);
             ControlOperationResult changed = await runtime.SetPerformanceConfigurationOverrideAsync(
