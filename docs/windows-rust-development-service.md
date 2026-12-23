@@ -1775,7 +1775,8 @@ pauses with managed's reply: thermal, HyperBoost, fan, battery and lighting
 requests, refresh-rate changes, display-brightness presses, the profile
 triggers, the temporary-charge cancel on Battery, the lighting keepalive and
 frame stream, the keyboard Driver-mode owner's maintenance and release, and
-the owned HyperBoost exit at Stop, a suspend and a display-off.
+the owned HyperBoost exit at Stop, a suspend, a display-off and after the
+cooling pad left.
 A paused lifecycle cause runs once the pause clears, and a paused report's
 reconciliation stays owed for the next report. The fan
 handback at Stop still runs, unlike managed's: native reaches that firmware
@@ -2981,7 +2982,7 @@ version in each of them.
 Main's profile schema 28 is ported with it: a native Service that serves
 profiles publishes `coolingPad` inside `profiles` when a profile holds one (see
 [the thermal mutation guide](windows-native-thermal-mutation.md)). The status
-member `coolingPad` stays absent, because the native Service controls no pad.
+member `coolingPad` stays absent without `service-cooling-pad-v1`.
 The development host's protocol 51 projection publishes named fields without
 `profiles`, so it cannot carry the entry. Managed's
 `EnsureProfilesFitStatusFrameAsync`, which refuses a save whose status frame
@@ -3040,8 +3041,9 @@ protocol 80. The branch v90 `service.json`
 and `service-runtime.json` are frozen under `tests/data/ipc90`, and the
 development host closes every request in them without a reply.
 
-`lightingKept` is a member of `status.coolingPad`. The native Service has no
-cooling-pad backend and publishes no `coolingPad`, so a managed reader gets
+`lightingKept` is a member of `status.coolingPad`. A native Service without
+`service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md))
+publishes no `coolingPad`, so a managed reader gets
 its default cooling-pad status, with `lightingKept` false. A status that
 native carries verbatim from a managed peer keeps the member as that peer
 wrote it: the managed `*-v91.frames` fixtures and the two
@@ -3069,8 +3071,8 @@ admits:
 
 | Managed commits | Behavior | Why no native port |
 |---|---|---|
-| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | The native Service has no cooling-pad backend |
-| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop has no pad outcome |
+| 9a0e4ec0, 3968bdc8, da456db0, 37111d25, 749ac7da, 62279b9d, 57321c97, b5f246b7 | Cooling-pad outside changes, bounded retries, session reopen, kept pad lighting and `lightingKept` | Ported since, behind `service-cooling-pad-v1` ([Native cooling pad](windows-native-cooling-pad.md)) |
+| ac05d85d | The run marker is cleared when only the cooling-pad cleanup fails | It separates the pad's Stop outcome from the laptop's. Native Stop reports no failed pad cleanup, only a pad thread that does not end |
 
 ### Pending parity with main a8aea95f
 
@@ -3103,8 +3105,9 @@ no backend for it:
   nine models that native does not admit.
 - `confirmedState.localDimmingActive` is absent and decodes as null
   (unknown). The native Service has no local-dimming read.
-- `coolingPad` is absent. The native Service has no cooling-pad backend, so it
-  publishes neither the protocol 85 Auto mode and its profile nor protocol
+- `coolingPad` is absent in a build without `service-cooling-pad-v1`
+  ([Native cooling pad](windows-native-cooling-pad.md)), which then publishes
+  neither the protocol 85 Auto mode and its profile nor protocol
   90's `lightingKept`, which decodes as false.
 - `reportWindowsDynamicLightingAdvisory` gets managed's unsupported reply
   without `service-lighting-policy-v1`, and `clearLocalDimming` in every
@@ -3125,7 +3128,7 @@ supervisor.
 | 24966354, c91181b8 | GPU clock offsets on RZ09-0529 and RZ09-0530 (5e638b96 later removed the NVIDIA laptop-form gate) | does not apply: the native GPU clock offset writer (`service-gpu-clock-tuning-v1`) admits exact RZ09-0581 only |
 | a26e1519 | A HyperBoost exit whose Maximum Fans restore was refused and whose journal cannot be retired reports the restore failure and blocked writes | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
 | 0cf60756 | Writes stay open after a refused Maximum Fans restore | does not apply: native never admits the Maximum Fans flag on RZ09-0581 |
-| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | no native cooling-pad backend |
+| 4afe8fe2 and the cooling-pad series | Cooling-pad Auto mode and profile | ported since, behind `service-cooling-pad-v1` |
 | 5dec9093, a1728389 | Windows Dynamic Lighting advisory | `service-dynamic-lighting-v1` and `agent-dynamic-lighting-v1`, not admitted for packaging |
 | 7c56a32c, 4cca8813, 8bb17a4d, 736f6d8a, b82a614d, 5e74b33f | Observed CPU power, Intel ranges, GPU overclocking and local dimming | no native backend |
 | 520b7d03 and the lighting series | RZ09-0530 MCU edition key maps and MCU host lighting frames | no native backend |

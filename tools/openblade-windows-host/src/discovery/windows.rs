@@ -178,6 +178,26 @@ pub(crate) fn hid_interfaces(cancelled: &AtomicBool) -> io::Result<Vec<(String, 
     }
 }
 
+/// Every present HID interface's opaque path, which opens no interface. An
+/// interface whose row cannot be read, or an incomplete scan, is an error, so
+/// a caller never reads a missing path as an absent device.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[allow(dead_code)] // The other binaries over this module serve no pad.
+pub(crate) fn hid_paths(cancelled: &AtomicBool) -> io::Result<Vec<String>> {
+    let mut paths = Vec::new();
+    let state = WindowsMetadata.scan_hid(cancelled, |interface| {
+        let interface =
+            interface.ok_or_else(|| io::Error::other("a HID interface is unreadable"))?;
+        paths.push(interface.path);
+        Ok(())
+    })?;
+    if state == ScanState::Complete {
+        Ok(paths)
+    } else {
+        Err(io::Error::other("HID enumeration incomplete"))
+    }
+}
+
 /// `hardware_id_present` over Windows' present HID interfaces, which opens
 /// no interface.
 #[cfg(feature = "service-hyperboost-v1")]

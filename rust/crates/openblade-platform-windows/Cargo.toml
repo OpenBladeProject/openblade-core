@@ -8,6 +8,10 @@ publish.workspace = true
 
 [features]
 controller-process-compile-check = ["windows-sys/Win32_System_Services"]
+# The cooling pad's own controller check: the laptop's competing controllers,
+# the programs that can write the pad, and every Razer service that is not
+# stopped. Queries only; it opens no HID device.
+cooling-pad-controllers = ["controller-process-compile-check"]
 # The laptop control HID transport: one collection opened by path, its
 # metadata, and overlapped feature reports of caller-typed requests. Callers
 # select and admit the exact collection and review every request they send.

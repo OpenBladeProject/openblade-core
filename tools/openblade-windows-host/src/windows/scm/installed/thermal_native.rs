@@ -555,8 +555,8 @@ impl SettleGuard {
 /// keyboard Normal release, the owned fan Automatic handback and the owned
 /// HyperBoost exit at Stop, at shutdown and at a confirmed low-power
 /// boundary (the fans at Stop and shutdown only), and the HyperBoost exit
-/// alone at a console display-off. It names no console user,
-/// SID or logon, because the cleanup is the Service's own and must run with
+/// alone at a console display-off or once its cooling pad left. It names no
+/// console user, SID or logon, because the cleanup is the Service's own and must run with
 /// nobody signed in or the session locked (managed
 /// `ReleaseDriverModeCoreAsync` and `FreshLightingCleanupAdmission`). Every
 /// other check of the console admission stays and runs fresh on each
@@ -580,7 +580,8 @@ pub(super) struct CleanupGuard {
 impl CleanupGuard {
     /// Pins the lifecycle fence `scope` is admitted at (`CleanupScope::fence`):
     /// the ordinary epoch for Stop and shutdown, the exact suspend
-    /// generation for low power, and the exact clear one for a display-off.
+    /// generation for low power, and the exact clear one for a display-off or a
+    /// pad that left.
     /// The gate admits a low-power capture only while suspending and the
     /// others only while clear.
     pub(super) fn capture(

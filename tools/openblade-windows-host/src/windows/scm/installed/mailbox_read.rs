@@ -159,7 +159,7 @@ pub(super) enum CleanupScope {
     /// The exit of HyperBoost this process entered at one console
     /// display-off (`hyperboost::display_off`), and nothing else: live origin
     /// trust while the low-power gate stays clear at that even generation
-    /// (`Lifecycle::display_off_fence`). It is no gate signal and no
+    /// (`Lifecycle::clear_gate_fence`). It is no gate signal and no
     /// `WriteScope`. A suspend ends it until the exit is `InFlight`; a lock or
     /// unlock never does.
     #[cfg(all(
@@ -168,8 +168,13 @@ pub(super) enum CleanupScope {
         feature = "service-profile-triggers-v1"
     ))]
     DisplayOff { generation: u64 },
-    /// The rest of one HyperBoost exit that a `LowPower` or `DisplayOff`
-    /// scope admitted at `generation`, once its first setter's intent is
+    /// The exit of HyperBoost this process entered with the cooling pad, once
+    /// the pad left (`hyperboost::pad`), and nothing else: admitted and ended
+    /// as `DisplayOff` is.
+    #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+    PadLeft { generation: u64 },
+    /// The rest of one HyperBoost exit that a `LowPower`, `DisplayOff` or
+    /// `PadLeft` scope admitted at `generation`, once its first setter's intent is
     /// journaled (`in_flight`): the boundary that overtakes it, a suspend
     /// within its window (`Lifecycle::in_flight_fence`) or Stop, whose
     /// owned-Stop origin trust it then takes (`through_stop`), waits for it
@@ -206,7 +211,29 @@ impl CleanupScope {
         if let Self::DisplayOff { generation } = self {
             return Self::InFlight { generation };
         }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if let Self::PadLeft { generation } = self {
+            return Self::InFlight { generation };
+        }
         self
+    }
+    /// Whether this scope admits one exit and nothing else: the fixed restore
+    /// (`ReadSource::mutate_cleanup_in`) of the HyperBoost this process itself
+    /// entered (`hyperboost::cleanup::admits_entry`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) const fn exits_own_entry_only(self) -> bool {
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if matches!(self, Self::DisplayOff { .. }) {
+            return true;
+        }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if matches!(self, Self::PadLeft { .. }) {
+            return true;
+        }
+        false
     }
     pub(super) const fn is_in_flight(self) -> bool {
         #[cfg(all(
@@ -233,7 +260,9 @@ impl CleanupScope {
                 feature = "service-lighting-policy-v1",
                 feature = "service-profile-triggers-v1"
             ))]
-            Self::DisplayOff { generation } => lifecycle.display_off_fence(generation),
+            Self::DisplayOff { generation } => lifecycle.clear_gate_fence(generation),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            Self::PadLeft { generation } => lifecycle.clear_gate_fence(generation),
             #[cfg(all(
                 feature = "service-hyperboost-v1",
                 feature = "service-profile-triggers-v1"
@@ -276,6 +305,8 @@ pub(super) trait ReadCustody: Send + Sync {
                 feature = "service-profile-triggers-v1"
             ))]
             CleanupScope::DisplayOff { .. } => None,
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            CleanupScope::PadLeft { .. } => None,
             #[cfg(all(
                 feature = "service-hyperboost-v1",
                 feature = "service-profile-triggers-v1"
@@ -1066,8 +1097,8 @@ impl ReadCustody for ReadLease {
             },
         )
     }
-    /// The low-power and display-off scopes are `authorize` at their own gate
-    /// generation's fence (`CleanupScope::fence`, through
+    /// The low-power, display-off and left-pad scopes are `authorize` at their
+    /// own gate generation's fence (`CleanupScope::fence`, through
     /// `low_power_admission`) instead of the ordinary epoch, so a lock or
     /// unlock leaves them admitted: the same live origin trust, original
     /// custody and generation. An exit in flight keeps them after Stop
@@ -1367,6 +1398,19 @@ pub(super) struct GpuClockPublication {
 #[cfg(feature = "service-gpu-clock-tuning-v1")]
 pub(super) type GpuClockLane = Rc<dyn Fn() -> Option<GpuClockPublication>>;
 
+/// The cooling pad whose status every publication carries, once composed.
+#[cfg(feature = "service-cooling-pad-v1")]
+type PadCell = Rc<std::cell::OnceCell<Arc<crate::cooling_pad::runtime::Shared>>>;
+#[cfg(feature = "service-cooling-pad-v1")]
+fn with_cooling_pad(pad: &PadCell, value: Snapshot) -> Snapshot {
+    match pad.get() {
+        Some(pad) => {
+            value.with_cooling_pad(crate::cooling_pad::documents::status_value(&pad.status()))
+        }
+        None => value,
+    }
+}
+
 // Cloned for each maintenance pass, monitor run and request, and dropped
 // with it. The reader is large only where live readings sit beside the
 // widest writer set; boxing it would add an indirection to every read to
@@ -1378,6 +1422,8 @@ pub(super) enum MailboxSource {
     NoReader {
         origin: Arc<dyn super::status_source::StatusOrigin>,
         retired: Arc<std::sync::atomic::AtomicBool>,
+        #[cfg(feature = "service-cooling-pad-v1")]
+        cooling_pad: PadCell,
     },
 }
 impl MailboxSource {
@@ -1403,6 +1449,39 @@ impl MailboxSource {
     pub(super) fn publish_gpu_clock_lane(&self, lane: GpuClockLane) {
         if let Self::Reader(reader) = self {
             *reader.gpu_clock_lane.borrow_mut() = Some(lane);
+        }
+    }
+    /// Publishes `pad`'s status in every status from now on, whether or not
+    /// the laptop has a reader.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn publish_cooling_pad(&self, pad: &Arc<crate::cooling_pad::runtime::Shared>) {
+        let cell = match self {
+            Self::Reader(reader) => &reader.cooling_pad,
+            Self::NoReader { cooling_pad, .. } => cooling_pad,
+        };
+        let _ = cell.set(pad.clone());
+    }
+    /// `value`, the latest publication, with the pad's status and the other
+    /// facts a publication is given now.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn project_cooling_pad(&self, value: Snapshot) -> Snapshot {
+        match self {
+            Self::Reader(reader) => reader.project_device(reader.project_public(value)),
+            Self::NoReader { cooling_pad, .. } => with_cooling_pad(cooling_pad, value),
+        }
+    }
+    /// `ReadSource::curve_temperatures`; without a reader there is no sample.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn curve_temperatures(
+        &self,
+        cpu: bool,
+        gpu: bool,
+        until: Instant,
+    ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
+    {
+        match self {
+            Self::Reader(reader) => reader.curve_temperatures(cpu, gpu, until),
+            Self::NoReader { .. } => None,
         }
     }
     /// The reader's confirmed thermal drift (`thermal_drift`); without a
@@ -1452,6 +1531,8 @@ impl MailboxSource {
             Err(_) => Self::NoReader {
                 origin,
                 retired: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+                #[cfg(feature = "service-cooling-pad-v1")]
+                cooling_pad: Rc::default(),
             },
         })
     }
@@ -1462,7 +1543,8 @@ impl MailboxSource {
     ) -> io::Result<()> {
         match self {
             Self::Reader(reader) => reader.decorate(publisher, Some(metadata)),
-            Self::NoReader { .. } => {
+            #[cfg_attr(not(feature = "service-cooling-pad-v1"), allow(unused_variables))]
+            source @ Self::NoReader { .. } => {
                 let current = publisher.borrow().clone();
                 // Every cause before the first device read ends here, an owner
                 // record that cannot be read included.
@@ -1479,6 +1561,11 @@ impl MailboxSource {
                         false,
                     ),
                 };
+                #[cfg(feature = "service-cooling-pad-v1")]
+                {
+                    next.active = source.project_cooling_pad(next.active);
+                    next.inactive = source.project_cooling_pad(next.inactive);
+                }
                 if serde_json::to_vec(&next.active)? != serde_json::to_vec(&current.active)?
                     || serde_json::to_vec(&next.inactive)? != serde_json::to_vec(&current.inactive)?
                 {
@@ -1546,9 +1633,9 @@ impl MailboxSource {
     pub(super) fn confirm_drained(&self) -> io::Result<()> {
         match self {
             Self::Reader(reader) => reader.confirm_drained(),
-            Self::NoReader { origin, retired } if retired.load(Ordering::Acquire) => {
-                origin.confirm_transport_drain()
-            }
+            Self::NoReader {
+                origin, retired, ..
+            } if retired.load(Ordering::Acquire) => origin.confirm_transport_drain(),
             _ => Err(deny()),
         }
     }
@@ -1678,6 +1765,10 @@ pub(super) struct ReadSource {
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
     public: Rc<std::cell::OnceCell<PublicFn>>,
+    // The cooling pad's status, which is the laptop's in no way
+    // (`project_device`).
+    #[cfg(feature = "service-cooling-pad-v1")]
+    cooling_pad: PadCell,
     // The Agent's Dynamic Lighting observation (`with_advisory`).
     #[cfg(feature = "service-dynamic-lighting-v1")]
     advisory: Rc<std::cell::OnceCell<AdvisoryFn>>,
@@ -1863,6 +1954,8 @@ impl ReadSource {
             journal_verdict: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
             #[cfg(feature = "service-dynamic-lighting-v1")]
             advisory: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
@@ -1970,13 +2063,46 @@ impl ReadSource {
         until: Instant,
     ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
     {
-        let cpu = self.cpu.reserve_until(until)?;
-        let gpu = self
-            .gpu
-            .request_for(crate::gpu_sampler::Reader::FAN_CURVE, until)?;
-        let cpu = cpu.request();
+        self.curve_temperatures(true, true, until)
+    }
+    /// That sample of the sources a curve uses. The cooling pad's curve may
+    /// use one alone, and then the other worker is not asked, so an idle GPU
+    /// is not woken for it.
+    #[cfg(any(feature = "service-fan-curve-v1", feature = "service-cooling-pad-v1"))]
+    pub(super) fn curve_temperatures(
+        &self,
+        cpu: bool,
+        gpu: bool,
+        until: Instant,
+    ) -> Option<impl Future<Output = Option<openblade_domain::fan_curve::Temperatures>> + use<>>
+    {
+        let cpu = match cpu {
+            true => Some(self.cpu.reserve_until(until)?),
+            false => None,
+        };
+        let gpu = match gpu {
+            true => Some(
+                self.gpu
+                    .request_for(crate::gpu_sampler::Reader::FAN_CURVE, until)?,
+            ),
+            false => None,
+        };
+        let cpu = cpu.map(|cpu| cpu.request());
         Some(async move {
-            let (cpu, gpu) = tokio::join!(cpu.answer(), gpu.answer());
+            let (cpu, gpu) = tokio::join!(
+                async {
+                    match cpu {
+                        Some(cpu) => cpu.answer().await,
+                        None => Some(None),
+                    }
+                },
+                async {
+                    match gpu {
+                        Some(gpu) => gpu.answer().await,
+                        None => Some(Default::default()),
+                    }
+                }
+            );
             let (cpu, gpu) = (cpu?, gpu?);
             if Instant::now() >= until {
                 return None;
@@ -2125,6 +2251,7 @@ impl ReadSource {
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
+    /// - The cooling pad's own status, once composed.
     /// - The Windows Dynamic Lighting advisory of the verified model
     ///   (`with_advisory`).
     ///
@@ -2136,6 +2263,8 @@ impl ReadSource {
             .with_observation(self.verification.transient());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        #[cfg(feature = "service-cooling-pad-v1")]
+        let value = with_cooling_pad(&self.cooling_pad, value);
         #[cfg(feature = "service-dynamic-lighting-v1")]
         let value = self.with_advisory(value);
         value
@@ -3492,8 +3621,8 @@ impl ReadSource {
     /// One owned cleanup job under `scope`: the permit's admission must be
     /// the custody's cleanup admission of that scope, so a low-power job
     /// runs only while its suspend generation is current. The display-off
-    /// scope admits only the HyperBoost exit, which writes managed's Balanced
-    /// restore and nothing else (`Permit::restores_only`).
+    /// and left-pad scopes admit only the HyperBoost exit, which writes
+    /// managed's Balanced restore and nothing else (`Permit::restores_only`).
     pub(super) async fn mutate_cleanup_in(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3521,10 +3650,9 @@ impl ReadSource {
         }
         #[cfg(all(
             feature = "service-hyperboost-v1",
-            feature = "service-lighting-policy-v1",
             feature = "service-profile-triggers-v1"
         ))]
-        if matches!(scope, CleanupScope::DisplayOff { .. }) && !permit.restores_only() {
+        if scope.exits_own_entry_only() && !permit.restores_only() {
             return Err(deny());
         }
         // An exit in flight is the rest of a job already running: it admits
@@ -3628,6 +3756,15 @@ impl ReadSource {
         tokio::time::timeout(share, self.drain_active())
             .await
             .unwrap_or(Ok(()))
+    }
+    /// Keeps `drain_active` waiting, as a job that does not end does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
+    pub(super) fn hold_operations(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.operation.try_lock().unwrap()
     }
     /// Joins active mutation work and stops the reader. The next read restarts
     /// it (`stop_reader`), so the caller may return without a mutation.
