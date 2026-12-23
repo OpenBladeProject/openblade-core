@@ -177,7 +177,6 @@ public sealed class BatteryValidationFactoryTests
     [Fact]
     public async Task CreateWindows_IsReadOnly()
     {
-        var time = new ManualTimeProvider();
         var io = new SuccessfulQueryIo();
         IBatteryValidationRunFactory factory = BatteryValidationFactory.CreateWindows(
             new ExactRegistryValueSource(),
@@ -186,7 +185,7 @@ public sealed class BatteryValidationFactoryTests
             new EmptyServiceSource(),
             new ExactHidCandidateNative(),
             io,
-            time,
+            TimeProvider.System,
             TimeSpan.FromSeconds(3));
         HidSessionResult<IBatteryValidationPort> opened = await factory.OpenAsync(default);
         await using IBatteryValidationPort port = Assert.IsAssignableFrom<IBatteryValidationPort>(
@@ -734,8 +733,6 @@ public sealed class BatteryValidationFactoryTests
 
         public int CallCount => Volatile.Read(ref callCount);
 
-        public List<byte[]> SetReports { get; } = [];
-
         public Task<HidFeatureIoResult> ExecuteAsync(
             OpenedHidHandle handle,
             uint controlCode,
@@ -751,7 +748,6 @@ public sealed class BatteryValidationFactoryTests
                 lock (sync)
                 {
                     request = report;
-                    SetReports.Add(report);
                 }
             }
             if (controlCode == 0x000B0192)

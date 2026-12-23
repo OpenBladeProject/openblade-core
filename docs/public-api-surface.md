@@ -88,6 +88,14 @@ with the finished developer validation that was its only consumer:
 `PerformanceFanValidationTarget`. Commit `91ce3a12` is the last one that
 contains them.
 
+The protection-off and generic temporary full-charge validation surface was
+removed later with its developer commands:
+`CreateWindowsProtectionOffValidation`,
+`CreateWindowsTemporaryFullChargeValidation`,
+`IProtectionOffValidationRunFactory` and `IProtectionOffValidationPort`.
+`CreateWindows` now returns a read-only battery port. Commit `64a2ce0a` is the
+last one that contains them.
+
 ## Maintaining the baselines
 
 After an intentional API change, regenerate all three manifests from fresh
@@ -100,11 +108,3 @@ build\Update-PublicApiBaselines.ps1
 Review the manifest diff as part of the change. Do not infer the current surface
 from stale `bin` output or accept a baseline update without explaining every
 addition, removal, and `abstract`/`virtual` change.
-
-The protection-off and generic temporary full-charge validation surface was
-removed later with its developer commands:
-`CreateWindowsProtectionOffValidation`,
-`CreateWindowsTemporaryFullChargeValidation`,
-`IProtectionOffValidationRunFactory` and `IProtectionOffValidationPort`.
-`CreateWindows` now returns a read-only battery port. Commit `64a2ce0a` is the
-last one that contains them.
