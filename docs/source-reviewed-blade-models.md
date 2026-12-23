@@ -36,9 +36,10 @@ same level setter.
 
 CPU level 4 is Synapse's overclocking level. On RZ09-0508, Synapse also stores it
 for a CPU power limit in Custom. OpenBlade never writes it. When Synapse left it
-active, the service reads Custom with unknown levels, and the next level you set
-replaces it, as Synapse's own CPU level setter does. The app keeps showing the
-levels you last chose, without a notice
+active, the app shows "Unknown level" for the CPU and GPU, and the next level you
+set replaces it, as Synapse's own CPU level setter does. Reapply restores your saved
+levels. With the "Restore them" setting, OpenBlade does this once by itself, under its
+usual checks
 ([review](../evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json)).
 The same applies to any stored pair that OpenBlade does not offer on a model, such as
 Boost on RZ09-0330 ([comparison](../evidence/source-reviewed-blades/2026-12-22-custom-levels-by-model.json)).
