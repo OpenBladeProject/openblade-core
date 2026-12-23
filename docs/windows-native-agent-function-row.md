@@ -378,36 +378,44 @@ Native differs from managed here:
 - **Admission.** The press is admitted by the latest verified status and the
   Agent's trusted power context, both of which follow the open subscription.
   Managed asks the Service for its status once more.
-- **Recorded step.** The checkpoint carries the step while it may submit
-  (`AutomaticWritesPaused` with `UncertainRefreshRate`), so a restart after a
-  crash loads paused. With no power source on record and none confirmed, the
-  key is refused, as a brightness step is.
+- **Recorded step.** The checkpoint carries the step while it may submit, so
+  a crash during it leaves an unconfirmed change after the restart. A press
+  whose step cannot be recorded is refused and pauses nothing. With no power
+  source on record and none confirmed, the key is refused, as a brightness
+  step is.
 - **Unconfirmed change.** A change that may have been submitted without
-  confirmation pauses automatic writes and every refresh-rate write, without a
-  manual hold, until a display read resolves it. The next press resolves it
-  with the read it makes anyway, and goes on as a new request from the state it
-  read. Without a press the worker reads once, a second after the change. A
-  read that does not observe the refresh rate resolves nothing, and that press
-  submits nothing. Managed pauses nothing and writes again on the next press.
-- **What a press resolves.** Only the refresh-rate doubt a function-row step
-  left. It ends no manual hold, and the doubt of a manual write, a transition
-  or another field stays for an explicit read, as opening the Tray's Display
-  page makes. Automation then goes on after the press's own change, but
-  schedules only what the pause withheld, so it does not write the profile back
-  over the user's choice.
+  confirmation leaves the refresh rate in doubt, and nothing else: automation
+  stays scheduled, held or paused exactly as without the press, as in managed.
+  Whatever writes the refresh rate next (a press, a transition, or the Tray's
+  own change) first reads the display once, under the same turn at the display
+  operation gate, and then goes on as a new request from the state it read
+  (`write::read_step_doubt`). A read that does not observe the refresh rate
+  resolves nothing, and nothing is submitted: a press and a Tray change are
+  refused, and a transition ends as over an unavailable display, after its one
+  retry, with no setting of its profile written and automation not paused.
+  Managed writes again without that read.
+- **What that read resolves.** Only the doubt a function-row step left in a
+  field about to be written. The doubt of a manual write or a transition, and
+  any pause or hold, stays for an explicit read, as opening the Tray's Display
+  page makes.
 - **Restart.** The checkpoint names a step's doubt in members managed ignores
   (`FunctionRowStepRefreshRate`, `FunctionRowStepBrightness`,
-  `FunctionRowStepPause`), so the next press resolves it after a restart too.
-  A record without them (from managed, or from an earlier native build), a
-  doubt already on record when the step began and an unreadable checkpoint wait
-  for an explicit read.
+  `FunctionRowStepPause`), so all of this holds after a restart too. For
+  managed the record also shows a pause and the uncertain field, so managed
+  waits for its explicit read. A record without the members (from managed, or
+  from an earlier native build), a doubt already on record when the step began,
+  the fields of a transition the restart cut short and an unreadable checkpoint
+  wait for an explicit read. When the step's result could not be saved, the
+  record still shows the step, which costs the restarted Agent one read.
 - **Moved power source.** A confirmed change stays confirmed when the power
   source changes before it ends. Managed traces that change as stale; it
   records nothing either way.
 - **Suspend.** The reset runs in the session power relay's own suspend and
   resume notification, as managed's does, and waits for nothing. Managed also
   withdraws the layer's input until the next status, where native keeps the
-  latest status's admission. A build without
+  latest status's admission. Managed drops the queued row keys too
+  (`functionRowInputPump.Reset`); a native F1-F12 press queued behind a
+  running action acts after the resume. A build without
   `agent-session-power-relay-v1` resets at the status or reconnect that
   follows.
 
@@ -663,9 +671,8 @@ does not offer to it, and every repeat of that press take the WMI route:
   automation's baseline, ownership, last source and pause, cancels no
   transition and waits for a running one at the gate. The next transition
   applies its own target over the step, as managed does. While the step may
-  submit, the checkpoint also records `AutomaticWritesPaused` and
-  `UncertainBrightness`, so a restart after a crash mid-step loads paused
-  with brightness unresolved, as after a manual write.
+  submit, the checkpoint records it, so a crash mid-step leaves an unconfirmed
+  step after the restart.
 - A confirmed step stays confirmed when the power context moves after its
   admission, as managed's step checks none. A source the step recorded but
   no longer matches is dropped where a record without a source is admitted.
@@ -685,23 +692,22 @@ does not offer to it, and every repeat of that press take the WMI route:
 Two choices are stricter than managed, which checks neither:
 
 - A key needs a trusted manual power context, as `setBrightness` does.
-- A step that may have been submitted without confirmation pauses automatic
-  writes and every brightness write, as an unconfirmed `setBrightness` does,
-  but without a manual hold. The next key first reads the display, which
-  resolves the step's doubt as Fn+R's read does, after a restart too
-  ([Refresh rate](#refresh-rate)), and then steps from the level it read. An
-  explicit read resolves it as well. Either restores what the step found: a
-  manual hold stays, and without one automation resumes. No later read follows
-  without a key, because the row's one worker owes the other keys. The action reports `Unsupported` and
-  ends that press's repeats; the hook run goes on, because the pause, not the
-  hook, holds the doubt. A poisoned recovery or gate lock or a lost worker
-  fails the step the same way, and every later write with it.
+- A step that may have been submitted without confirmation leaves the
+  brightness in doubt, as an unconfirmed Fn+R does the refresh rate
+  ([Refresh rate](#refresh-rate)): automation goes on as without the key, and
+  the next key, transition or Tray change of the brightness reads the display
+  first. The next key steps from the level it read. An explicit read resolves
+  the doubt as well. The action reports `Unsupported` and ends that press's
+  repeats; the hook run goes on, because the checkpoint, not the hook, holds
+  the doubt. A poisoned recovery or gate lock or a lost worker fails the step
+  the same way, and every later write with it.
 
 The rest follow managed:
 
 - A failed step ends that press's repeats, as managed drops its route when the
   controller throws. The next press steps again. A step refused before any
-  submission (paused, no trusted power, an unsaved record, a stale fence)
+  submission (a field in doubt, no trusted power, an unsaved record, a stale
+  fence)
   reports `Unsupported`, so the hook run goes on as managed's pump does after
   the error. A step refused before its record reads no reply and writes no
   checkpoint.

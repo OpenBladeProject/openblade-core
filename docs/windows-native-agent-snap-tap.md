@@ -526,8 +526,8 @@ Remaining:
      launches under its own launch and recovery rules, gets a new
      endpoint. The latch is recorded when it is set. A panel step never
      latches it, as in the hook: the Display endpoint's recovery record
-     pauses every brightness write until the next step's own read or an
-     explicit one resolves a step in doubt.
+     holds a step in doubt, and whatever writes the brightness next reads
+     the display first.
    - Stop and retirement: after a stop, the relay's port withdraws every
      request not yet written except a release, and lets one exchange run:
      the one in flight, or else the settle's release. A later send is

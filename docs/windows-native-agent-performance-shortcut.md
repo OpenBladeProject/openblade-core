@@ -87,8 +87,10 @@ Native paths:
   Driver mode, after it was already left, reset nothing: managed's Fn layer
   then reads the keyboard through its own hook. The function row applies the
   same rule (`openblade_domain::fn_input_reset`), so the releases do not depend
-  on which roles run. The RZ09-0581's own Fn is not reset, as in managed. A
-  reset cancels a pending Fn+P and clears its preview
+  on which roles run. A suspend or resume resets as well when the Agent also
+  has the function row and the session power relay
+  (`Shortcuts::cancel_function_p`), as managed's power notification does. The
+  RZ09-0581's own Fn is not reset, as in managed. A reset cancels a pending Fn+P and clears its preview
   (`CancelPendingPerformanceShortcut(FunctionP)`); a pending button press
   stays queued.
 - **Selection.** Each press selects the next preset from the latest verified,

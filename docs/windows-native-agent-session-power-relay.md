@@ -110,8 +110,11 @@ or before zero, and a timestamp before the start, before writing any byte.
 - The resume deadline is the transport's bound on the report rather than a
   separate task. A pending resume past its budget is skipped when it becomes
   active, as managed skips it before the send.
-- The special keys' input reset is not ported; special keys are not part of
-  this stage.
+- The input reset runs only with the function-row role, which reads the
+  special keys: it releases Fn, drops the default Fn layer's queued actions
+  and cancels a pending Fn+P. The function-row guide lists what differs
+  ([Refresh rate](windows-native-agent-function-row.md#refresh-rate),
+  Suspend).
 
 ## Parity vectors
 
