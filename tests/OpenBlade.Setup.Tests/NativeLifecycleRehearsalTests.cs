@@ -285,9 +285,9 @@ public sealed class NativeLifecycleRehearsalTests
     // The later version may have a kind of package that this one does not admit.
     // This version's managed Service cannot read that record in any phase.
     [Theory]
-    [InlineData(NativeEpochPhase.Committed)]
-    [InlineData(NativeEpochPhase.Retired)]
-    public async Task ASelectionOfAPackageThisVersionDoesNotAdmitStopsAnOrdinarySetup(NativeEpochPhase phase)
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ASelectionOfAPackageThisVersionDoesNotAdmitStopsAnOrdinarySetup(bool retired)
     {
         using var computer = new RehearsedComputer();
         await computer.InstallNativeAsync('b');
@@ -295,8 +295,8 @@ public sealed class NativeLifecycleRehearsalTests
         Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Released));
         var selected = computer.Selected!;
         NativePackageRecipe.AdmitGuardianForTest();
-        byte[] later = (selected with { Phase = phase, Readiness = phase == NativeEpochPhase.Committed ? selected.Readiness : new string('0', 64),
-            GuardianId = selected.ServiceId[..64] + "-guardian" }).Encode();
+        if (retired) { selected = selected with { Phase = NativeEpochPhase.Retired, Readiness = new string('0', 64) }; }
+        byte[] later = (selected with { GuardianId = selected.ServiceId[..64] + "-guardian" }).Encode();
         NativePackageRecipe.AdmitGuardianForTest(false);
         File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "current.bin"), later);
 
