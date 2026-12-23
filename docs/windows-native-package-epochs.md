@@ -458,21 +458,28 @@ the installed version, which SetupServiceTransition records:
 | --- | --- | --- |
 | Unchanged, ManagedPrepared | The installed Service can run again, stopped or not. | Setup restores the tasks and shortcuts, and starts the Service if it ran before. |
 | NativeRetirementPossible | The retirement of the native epoch may have begun, or an earlier run left the epoch open. | Nothing is restored. Records and files stay, and the next run of Setup recovers from them. |
-| NativeRetired | The epoch is closed. | As above. |
+| NativeRetired | The epoch is closed, or an earlier run ended while it closed it. Its Service cannot start again. | As above. |
 | RemovalPossible | An uninstall asked Windows to delete the Service. | As above. |
 
 A native epoch counts as unchanged until just before the first record of its
 retirement. WindowsNativeInstalledSelection checks everything before that write
 and sets RetirementMayHaveBegun at it, so a refusal by any of those checks leaves
-the version that can run. A write that failed is treated as made.
+the version that can run. A write that failed is treated as made. A run that
+ended inside the retirement leaves the epoch selected. The next run sees that
+from the exit marker or `Retired.bin`, over which the launcher refuses the epoch
+(CanNoLongerStart).
 
 Setup restores the tasks and shortcuts first and the Service last. A start can
 take long or fail, and Windows starts the Service at the next restart anyway,
-but only Setup puts the rest back. Before it starts a native Service, Setup
-checks that the epoch is still selected and that Windows still names its image,
-waits for the old process to end, and releases the epoch's files. It then
-requires the same readiness as after an install, from that image. The service
-configuration of a native version is not written.
+but only Setup puts the rest back. The Service also has its own time limit, 150
+seconds, after the 60 seconds for everything else. Before it starts a native
+Service, Setup checks that the epoch is still selected and that Windows still
+names its image, releases the epoch's files, and waits for the old process to
+end. It then requires the same readiness as after an install, from that image,
+within 30 seconds. The service configuration of a native version is not written.
+
+Windows starts a crashed Service again by itself. When Setup finds the Service
+starting or running, it does not start it, and requires the same readiness.
 
 Setup starts no Service, managed or native, while a guardian may own the fans:
 when the reservation is open and a guardian process runs, or cannot be
@@ -737,7 +744,8 @@ What Setup reports:
 | "Setup did not finish and could not put everything back" | The files are the previous ones, or the message names the folder that holds them. The Service, a startup entry or a shortcut may be missing. Restart the computer, which also starts the Service, then run Setup again. |
 | "OpenBlade was not started again, because Fan Stop may still control the fans" | Everything else was put back. Restart the computer. |
 | "Setup did not finish, and OpenBlade may be stopped" | Setup could not confirm that the installed version can run again, and restored nothing. Restart the computer, then run the same installer again. |
-| "Setup did not finish removing OpenBlade, and OpenBlade may be stopped" | The same for an uninstall. Restart the computer, then remove OpenBlade again. |
+| "the installed version of OpenBlade can no longer start" | Its epoch is closed, or an earlier run ended while it closed it. Restart the computer, then run the same installer again. |
+| "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
 | "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
