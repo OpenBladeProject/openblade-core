@@ -158,6 +158,13 @@ public sealed partial class NativeHandbackTests : IDisposable
         var other = Original with { Nonce = new string('9', 64), Epoch = new string('4', 32) };
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original, other], other));
         string staging = Path.Combine(files.Root, "owner", "thermal-mutation.journal.pending");
+        // Without a proven exit a stage is refused, also over a settled journal and with no bytes.
+        Thermal(files, Performance(Original.Nonce, 5));
+        _ = WindowsNativeThermalHistory.Read(files, [Original]);
+        File.WriteAllBytes(staging, []);
+        Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
+        File.Delete(staging);
+        Thermal(files, Performance(Original.Nonce, 2));
         files.Publish(staging, Performance(Original.Nonce, 3));
         Assert.Throws<IOException>(() => WindowsNativeThermalHistory.Read(files, [Original]));
         var handback = WindowsNativeThermalHistory.Read(files, [Original], Original).Handback!;
