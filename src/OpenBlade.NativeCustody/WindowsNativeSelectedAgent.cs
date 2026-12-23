@@ -163,11 +163,11 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
     private NativeVerifiedImage VerifyImage(NativePackageImage image)
     {
         string[] artifact = NativeArtifact.RecordFields(NativeCanonical.Base64(package[image.RecordField], "OpenBlade.NativePackage"));
-        string? id = image.Role switch
+        (string? id, string name) = image.Role switch
         {
-            "service" => record.ServiceId,
-            "agent" => record.AgentId,
-            NativePackageRecipe.GuardianRole => record.GuardianId,
+            "service" => (record.ServiceId, "Service"),
+            "agent" => (record.AgentId, "Session Agent"),
+            NativePackageRecipe.GuardianRole => (record.GuardianId, "Fan Stop guardian"),
             _ => throw new UnreachableException(),
         };
         if (artifact[0] != id || artifact[1] != image.Role) { throw new InvalidDataException("Native package differs from its selection."); }
@@ -175,7 +175,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         held.Add(file);
         string digest = Convert.ToHexStringLower(SHA256.HashData(file));
         if (file.Length.ToString(CultureInfo.InvariantCulture) != artifact[7] || digest != artifact[8])
-        { throw new InvalidDataException("Native image differs: " + image.File); }
+        { throw new InvalidDataException($"Native {name} image differs."); }
         return new(image.File, file.Length, digest);
     }
 
