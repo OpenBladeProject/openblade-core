@@ -78,7 +78,7 @@ pub(crate) fn starter(
     origin: Arc<Origin>,
     admission: Arc<Admission>,
     #[cfg(openblade_function_row_brightness)] brightness: Arc<
-        crate::session_native::display_query::BrightnessPort,
+        crate::session_native::display_query::DisplayPort,
     >,
 ) -> RelayStart {
     #[cfg(openblade_function_row_brightness)]

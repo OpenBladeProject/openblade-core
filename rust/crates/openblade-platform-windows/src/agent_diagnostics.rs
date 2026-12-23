@@ -365,9 +365,21 @@ pub enum FunctionRowNotice {
     /// A display brightness step was refused before any submission, or may
     /// have been submitted without confirmation.
     DisplayBrightnessNotApplied { possibly_submitted: bool },
+    /// Fn+R changed nothing because the Agent's refresh-rate write was not
+    /// serving.
+    RefreshRateUnavailable,
+    /// Fn+R changed nothing: the press was refused before any submission.
+    RefreshRateRefused(RefreshRateRefusal),
+    /// A refresh-rate change may have been submitted without confirmation.
+    RefreshRateUnconfirmed,
+    /// Fn+R found its queue full, so the press was dropped.
+    RefreshRateQueueFull,
     /// The default Fn layer's Raw Input feed could not start, with the Win32
     /// error: Fn stays unknown, so the layer passes every key for that run.
     LayerInputUnavailable(u32),
+    /// The function-row status file the Tray reads could not be written. It is
+    /// written again until it succeeds; recorded once per run of failures.
+    StatusNotWritten,
     /// The Tray brightness message could not be registered, with the Win32
     /// error; no brightness change is shown.
     BrightnessOsdUnavailable(u32),
@@ -382,6 +394,28 @@ pub enum FunctionRowNotice {
     },
     /// The Razer-driver worker's relay to the Agent.
     DriverRelay(DriverRelayNotice),
+}
+
+/// Why a press of Fn+R was refused before any submission.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum RefreshRateRefusal {
+    /// The latest status no longer admits the layer's shortcut.
+    PressNotAdmitted,
+    /// No trusted power context.
+    PowerUnconfirmed,
+    /// The internal display could not be read.
+    DisplayUnread,
+    /// An unresolved refresh-rate write pauses every other one, and this
+    /// press's read may not resolve it.
+    WritesPaused,
+    /// The display checkpoint admits no record of the change, because no power
+    /// source is known, or could not be saved.
+    StepUnrecorded,
+    /// The write fence: the topology, Origin, session or power context moved,
+    /// or the press was canceled.
+    ContextMoved,
+    /// The display refused the change before its submission.
+    WriteRefused,
 }
 
 /// What the Agent's end of the Razer-driver worker's function-row relay

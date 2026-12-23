@@ -30,6 +30,7 @@ internal sealed class WindowsNativeThermalHistory
     internal static WindowsNativeThermalHistory Read(WindowsNativeEpochFiles files, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, NativeOwnerCustody.OwnerReference? exited = null)
     {
         var result = new WindowsNativeThermalHistory();
+        var byNonce = owners.ToLookup(o => o.Nonce, StringComparer.Ordinal);
         string owner = Path.Combine(files.Root, "owner");
         byte[]? Read(string name, int max)
         {
@@ -68,7 +69,7 @@ internal sealed class WindowsNativeThermalHistory
             byte[] descriptor = Read(Path.Combine("thermal-history", Name("checkpoint", n)), 2048) ?? throw Denied();
             var f = NativeCanonical.ParseLines(descriptor, "OpenBlade.ThermalCheckpoint.v1", 7);
             byte[] segment = Read(Path.Combine("thermal-history", Name("segment", n)), SegmentBytes) ?? throw Denied();
-            ulong rows = result.Rows(segment, owners, requireSettled: true);
+            ulong rows = result.Rows(segment, byNonce, requireSettled: true);
             if (Number(f[0]) != n || f[1] != previous || f[2] != NativeCanonical.Digest(segment) || Number(f[3]) != (ulong)segment.Length || Number(f[4]) != rows || rows == 0 || f[5] != Contract) { throw Denied(); }
             byte[] roll = Read(Path.Combine("thermal-history", Name("roll", n)), 2048) ?? throw Denied();
             byte[] old = n == 1 ? segment : Envelope(n - 1, previous, segment);
@@ -77,7 +78,7 @@ internal sealed class WindowsNativeThermalHistory
             previous = NativeCanonical.Digest(descriptor);
         }
         if (head != previous) { throw Denied(); }
-        _ = result.Rows(tail, owners, requireSettled: exited is null);
+        _ = result.Rows(tail, byNonce, requireSettled: exited is null);
         if (exited is not null) { result.Handback = result.Classify(exited, staged is null ? null : NativeCanonical.Digest(staged)); }
         if (hasDirectory)
         {
@@ -139,7 +140,7 @@ internal sealed class WindowsNativeThermalHistory
     private readonly HashSet<string> hyperBoostGenerations = new(StringComparer.Ordinal);
     private sealed record Row(string Request, string Owner, string Sid, uint Pid, uint Session, int Destination, string Intent, byte Progress, string? Fan, string? Battery, string? Temporary);
     // Each segment ends positively settled; chronology cannot be split by rolling.
-    private ulong Rows(byte[] bytes, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, bool requireSettled)
+    private ulong Rows(byte[] bytes, ILookup<string, NativeOwnerCustody.OwnerReference> owners, bool requireSettled)
     {
         if (bytes.Length > SegmentBytes || bytes.Length != 0 && bytes[^1] != 10) { throw Denied(); }
         Row? last = frontier;
@@ -205,7 +206,7 @@ internal sealed class WindowsNativeThermalHistory
             }
             else if (last is not null && last.Progress is not (5 or 6 or 30 or 50 or 51 or 62 or 63 or 72 or 73) || !resumedRelease && (row.Progress != 0 || last?.Progress == 30 && (fan is null && !coupled || row.Owner != last.Owner || row.Sid != last.Sid || row.Session != last.Session))) { throw Denied(); }
             if (fan is not null) { if (row.Progress == 30) { ownedFan = row; } else if (row.Progress is 50 or 51) { ownedFan = null; } }
-            var matches = owners.Where(o => o.Nonce == row.Owner).ToArray();
+            var matches = owners[row.Owner].ToArray();
             if (matches.Length != 1) { throw Denied(); }
             var original = matches[0];
             string key = original.Epoch;
@@ -227,7 +228,7 @@ internal sealed class WindowsNativeThermalHistory
         return count;
     }
     internal static string Empty(string installation, string epoch, string service) => NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.ThermalGeneration.v1", installation, epoch, service));
-    internal string Generation(NativeEpochRecord record, NativeArtifact service, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, IReadOnlyDictionary<string, byte[]> launches)
+    internal string Generation<T>(NativeEpochRecord record, NativeArtifact service, IReadOnlyList<NativeOwnerCustody.OwnerReference> owners, IReadOnlyDictionary<string, T> launches)
     {
         if (temporaryGenerations.Contains(record.Epoch) && !service.TemporaryChargeMutation) { throw Denied(); }
         if (batteryGenerations.Contains(record.Epoch) && !service.BatteryMutation) { throw Denied(); }

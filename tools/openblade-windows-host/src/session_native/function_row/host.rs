@@ -50,12 +50,13 @@ use openblade_platform_windows::{
 };
 
 use super::{
-    PerformancePort,
+    PerformancePort, RefreshPort,
     admission::Admission,
     effects::StageEffects,
     ownership::{Guard, Ownership},
     preference::Preference,
     service,
+    status::{Inputs, Publisher},
 };
 use crate::{
     loaded_origin::Origin,
@@ -96,6 +97,8 @@ pub(crate) trait Running {
     /// Stop admitting actions and retire (`HookControl::cancel`). Held releases
     /// and the worker's final reset still run.
     fn stop(&self);
+    /// The run's hook is installed (`HookControl::installed`).
+    fn installed(&self) -> bool;
     fn finished(&self) -> bool;
     fn join(self) -> Retirement;
 }
@@ -117,6 +120,8 @@ pub(crate) struct WindowsHooks {
     origin: Arc<Origin>,
     /// Fn+P's destination, when the performance shortcut role is built.
     performance: Option<PerformancePort>,
+    /// Fn+R's destination, when the refresh-rate write is built.
+    refresh: Option<RefreshPort>,
     #[cfg(openblade_function_row_brightness)]
     display: super::display_brightness::DisplayBrightness,
 }
@@ -126,6 +131,7 @@ impl WindowsHooks {
         record: fn(Event),
         origin: Arc<Origin>,
         performance: Option<PerformancePort>,
+        refresh: Option<RefreshPort>,
         #[cfg(openblade_function_row_brightness)]
         display: super::display_brightness::DisplayBrightness,
     ) -> Self {
@@ -133,6 +139,7 @@ impl WindowsHooks {
             record,
             origin,
             performance,
+            refresh,
             #[cfg(openblade_function_row_brightness)]
             display,
         }
@@ -178,7 +185,7 @@ impl Hooks for WindowsHooks {
             admission.display_usage(),
             Arc::clone(&canceled),
         );
-        let performance = self.performance.clone();
+        let (performance, refresh) = (self.performance.clone(), self.refresh.clone());
         let (primed, ready) = prime_signal();
         let worker = thread::Builder::new()
             .name("OpenBlade function-row actions".into())
@@ -192,7 +199,7 @@ impl Hooks for WindowsHooks {
                         #[cfg(openblade_function_row_brightness)]
                         display,
                     )
-                    .with_performance(performance);
+                    .with_shortcuts(performance, refresh);
                     // The report's failures are already sticky in the control.
                     let _ = worker.run(&mut effects);
                 });
@@ -269,6 +276,10 @@ impl Running for WindowsRunning {
         self.canceled.store(true, Release);
     }
 
+    fn installed(&self) -> bool {
+        self.control.installed()
+    }
+
     fn finished(&self) -> bool {
         self.hook.is_finished() && self.worker.is_finished()
     }
@@ -314,6 +325,11 @@ pub(crate) struct Supervisor<H: Hooks, P, G, L> {
     failed_installs: Reinstalls,
     previous_retired: bool,
     ownership_noted: Option<Ownership>,
+    /// The guard's last word, for the published status; none until it is
+    /// read, and after a change that may have made it stale.
+    ownership: Option<Ownership>,
+    /// The status the Tray reads.
+    status: Option<Publisher>,
 }
 
 impl<H, P, G, L> Supervisor<H, P, G, L>
@@ -347,7 +363,15 @@ where
             // No earlier run of this Agent holds the hook slot.
             previous_retired: true,
             ownership_noted: None,
+            ownership: None,
+            status: None,
         }
+    }
+
+    /// Keep the Tray's function-row status up to date through `status`.
+    pub(crate) fn publishing(mut self, status: Publisher) -> Self {
+        self.status = Some(status);
+        self
     }
 
     /// One bounded step. Returns true once `stop` is set and no hook is left.
@@ -358,6 +382,10 @@ where
                 self.ownership_backoff = false;
             }
             self.ownership_noted = None;
+            self.ownership = None;
+            if let Some(status) = &mut self.status {
+                status.forget();
+            }
         }
         let prefers_hook = self.preference.poll(now) == Some(Backend::WindowsHook);
         let due = self.retry_at.is_none_or(|retry| now >= retry);
@@ -374,7 +402,9 @@ where
                     !prefers_hook
                 } else {
                     prefers_hook && due && {
-                        let clear = self.guard.inspect() == Ownership::Clear;
+                        let ownership = self.guard.inspect();
+                        self.ownership = Some(ownership);
+                        let clear = ownership == Ownership::Clear;
                         if !clear {
                             // The phase is borrowed: `back_off` by hand.
                             self.retry_at = Some(now + RETRY);
@@ -415,7 +445,39 @@ where
             }
             Phase::Idle | Phase::Blocked => {}
         }
+        self.publish_status(now, prefers_hook);
         Ok(stop && !matches!(self.phase, Phase::Running { .. }))
+    }
+
+    /// The Tray's status after this step, on this thread. With another
+    /// backend selected the Razer-driver owner writes that file.
+    fn publish_status(&mut self, now: Instant, prefers_hook: bool) {
+        let Some(status) = &mut self.status else {
+            return;
+        };
+        if !prefers_hook {
+            status.forget();
+            self.ownership = None;
+            return;
+        }
+        let ownership = *self.ownership.get_or_insert_with(|| self.guard.inspect());
+        let (row, statuses) = self.admission.row_input();
+        status.publish(
+            Inputs {
+                row,
+                statuses,
+                live: matches!(
+                    &self.phase,
+                    Phase::Running {
+                        hook,
+                        stopping: false,
+                        row: Some(_),
+                    } if hook.installed()
+                ),
+                ownership,
+            },
+            now,
+        );
     }
 
     fn back_off(&mut self, until: Instant, ownership: bool) {
@@ -434,7 +496,9 @@ where
         let registration = prefers_hook.then(|| self.rows.begin());
         // Fresh evidence for every install, never a cached startup result.
         let ownership = if prefers_hook {
-            self.guard.inspect()
+            let ownership = self.guard.inspect();
+            self.ownership = Some(ownership);
+            ownership
         } else {
             Ownership::Clear
         };

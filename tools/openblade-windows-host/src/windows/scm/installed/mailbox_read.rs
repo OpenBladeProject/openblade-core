@@ -1,6 +1,6 @@
 //! Concrete read-only transfer. No firmware owner history or mutation authority.
 #[cfg(feature = "service-thermal-mutation-v1")]
-use super::ownership::durable::continuity::{CleanEnd, Unclean};
+use super::ownership::durable::continuity::{CleanEnd, Unclean, fold_earlier};
 use super::{Observation, Snapshot, subscription::Publication};
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
@@ -111,6 +111,10 @@ struct ReadLease {
     // this one stays recovery-only and never opens an owner run.
     #[cfg(feature = "service-thermal-mutation-v1")]
     clean_end: Result<CleanEnd, Unclean>,
+    // What could not be folded as this process began, for the diagnostics.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[cfg_attr(not(feature = "service-diagnostics-export-v1"), allow(dead_code))]
+    fold_failures: Vec<String>,
     // 0 acquired, 1 revoked/quarantined, 2 successfully retired.
     state: AtomicU8,
 }
@@ -897,6 +901,8 @@ impl ReadLease {
             created: origin.created,
         };
         #[cfg(feature = "service-thermal-mutation-v1")]
+        let mut owner = owner;
+        #[cfg(feature = "service-thermal-mutation-v1")]
         let read_run::Begun {
             acquisition,
             retired,
@@ -904,10 +910,25 @@ impl ReadLease {
         } = run.begin(
             &mapping,
             &origin.undrained_launches()?,
-            &owner,
+            &mut owner,
             |name| record(&root, name, &mut held),
             |name, bytes| create_attempt_record(&root, name, bytes),
         )?;
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        let fold_failures = fold_earlier(
+            &clean_end,
+            &owner,
+            &[
+                ("Sealing drained launches", &|clean| {
+                    origin.seal_drained_launches(clean)
+                }),
+                ("Deleting earlier read runs", &|clean| {
+                    run.delete_earlier(clean, &root, &path, &mapping, &|file| {
+                        paths::verify_security(file, Policy::Record)
+                    })
+                }),
+            ],
+        );
         // An observing composition has one read run per generation: its
         // second process finds the first run's record and is refused here.
         #[cfg(not(feature = "service-thermal-mutation-v1"))]
@@ -935,6 +956,8 @@ impl ReadLease {
             retirement_name: retired,
             #[cfg(feature = "service-thermal-mutation-v1")]
             clean_end,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fold_failures,
             state: AtomicU8::new(0),
         }))
     }
@@ -1383,6 +1406,18 @@ impl MailboxSource {
             Self::NoReader { .. } => Arc::default(),
         }
     }
+    /// What the reader's process could not fold as it began
+    /// (`continuity::fold_earlier`).
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    pub(super) fn fold_failures(&self) -> &[String] {
+        match self {
+            Self::Reader(reader) => &reader.fold_failures,
+            Self::NoReader { .. } => &[],
+        }
+    }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(super) fn fatal_evidence(&self) -> Arc<Mutex<Option<&'static str>>> {
         match self {
@@ -1576,6 +1611,12 @@ pub(super) struct ReadSource {
     #[cfg(feature = "service-thermal-mutation-v1")]
     factories: Option<Rc<MutationFactories>>,
     lease: Arc<dyn ReadCustody>,
+    // `ReadLease::fold_failures`, for the diagnostic history.
+    #[cfg(all(
+        feature = "service-thermal-mutation-v1",
+        feature = "service-diagnostics-export-v1"
+    ))]
+    fold_failures: Rc<[String]>,
     worker: Rc<RefCell<Worker<ReadAdmission>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     mutation: Rc<RefCell<Option<MutationLane>>>,
@@ -1661,9 +1702,22 @@ impl ReadSource {
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let power = fan_stop_supply::NativePower(origin.clone());
         let lease = ReadLease::acquire(origin)?;
+        #[cfg(all(
+            feature = "service-thermal-mutation-v1",
+            feature = "service-diagnostics-export-v1"
+        ))]
+        let fold_failures = lease.fold_failures.iter().cloned().collect();
         let source = Self::compose(lease, |custody| {
             native_read_worker(move || custody.authorize())
         });
+        #[cfg(all(
+            feature = "service-thermal-mutation-v1",
+            feature = "service-diagnostics-export-v1"
+        ))]
+        let source = Self {
+            fold_failures,
+            ..source
+        };
         // The Fan Stop supply query reads Windows power as a request
         // capture does.
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -1742,6 +1796,11 @@ impl ReadSource {
             #[cfg(feature = "service-thermal-mutation-v1")]
             fatal,
             lease,
+            #[cfg(all(
+                feature = "service-thermal-mutation-v1",
+                feature = "service-diagnostics-export-v1"
+            ))]
+            fold_failures: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             factories: None,
             worker: Rc::new(RefCell::new(worker)),

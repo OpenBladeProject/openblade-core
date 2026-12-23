@@ -61,11 +61,11 @@ pub(super) fn run(
             let owner = None;
             owner
         };
-        // The function row's display brightness keys step the panel through
-        // the Display endpoint's manual write, which publishes it here only
-        // while it holds the Display pipe.
-        #[cfg(openblade_function_row_brightness)]
-        let brightness = Arc::new(super::display_query::BrightnessPort::default());
+        // The function row's display brightness keys and Fn+R change the panel
+        // through the Display endpoint's manual writes, which it publishes
+        // here only while it holds the Display pipe.
+        #[cfg(openblade_function_row_display)]
+        let display_port = Arc::new(super::display_query::DisplayPort::default());
         // Display automation observes the same verified statuses, in order
         // (managed ServiceDisplayAutomationLoop). It resolves each status's
         // display members first and only then lets power admission take it,
@@ -296,8 +296,8 @@ pub(super) fn run(
                 feature_stop,
                 &lease.endpoints.display,
                 power.clone(),
-                #[cfg(openblade_function_row_brightness)]
-                brightness.clone(),
+                #[cfg(openblade_function_row_display)]
+                display_port.clone(),
             )
         };
         #[cfg(feature = "agent-display-automation-v1")]
@@ -308,8 +308,8 @@ pub(super) fn run(
                 &lease.endpoints.display,
                 power.clone(),
                 automation.clone(),
-                #[cfg(openblade_function_row_brightness)]
-                brightness.clone(),
+                #[cfg(openblade_function_row_display)]
+                display_port.clone(),
             )
         };
         #[cfg(not(openblade_agent_endpoint))]
@@ -354,8 +354,8 @@ pub(super) fn run(
                     function_row.clone(),
                     function_row_performance.clone(),
                     driver_owner.clone(),
-                    #[cfg(openblade_function_row_brightness)]
-                    brightness.clone(),
+                    #[cfg(openblade_function_row_display)]
+                    display_port.clone(),
                 )
             }));
             #[cfg(feature = "agent-power-mode-automation-v1")]
@@ -364,7 +364,22 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-session-power-relay-v1")]
             features.push(feature(|feature_stop| {
-                super::power_relay::run(origin.clone(), feature_stop)
+                // Managed's power notification resets the same Fn input, and
+                // with it cancels a pending Fn+P.
+                #[cfg(feature = "agent-function-row-v1")]
+                let reset_input: Option<super::power_relay::InputReset> = {
+                    let function_row = function_row.clone();
+                    #[cfg(feature = "agent-performance-shortcut-v1")]
+                    let shortcuts = performance_shortcuts.clone();
+                    Some(Box::new(move || {
+                        function_row.reset_input();
+                        #[cfg(feature = "agent-performance-shortcut-v1")]
+                        shortcuts.cancel_function_p();
+                    }))
+                };
+                #[cfg(not(feature = "agent-function-row-v1"))]
+                let reset_input = None;
+                super::power_relay::run(origin.clone(), feature_stop, reset_input)
             }));
             #[cfg(feature = "agent-lighting-policy-v1")]
             features.push(feature(|feature_stop| {
@@ -425,7 +440,7 @@ pub(super) fn run(
                         feature = "agent-snap-tap-driver-v1",
                         openblade_function_row_brightness
                     ))]
-                    brightness.clone(),
+                    display_port.clone(),
                 )
             }));
             #[cfg(feature = "agent-special-keys-v1")]

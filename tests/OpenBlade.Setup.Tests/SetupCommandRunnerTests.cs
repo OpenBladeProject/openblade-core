@@ -1119,6 +1119,24 @@ public sealed class SetupCommandRunnerTests
         Assert.Equal(["lifecycle-capture"], platform.Operations);
     }
 
+    // A Fan Stop guardian that nothing in the run can end is refused before the
+    // first change. The superseded bundle changes nothing, so it does not ask.
+    [Theory]
+    [InlineData("install", false)]
+    [InlineData("uninstall", false, "lifecycle-capture")]
+    [InlineData("uninstall", true, "lifecycle-capture")]
+    public async Task StrandedGuardian_StopsEveryCommandBeforeAnyChange(string command, bool superseded, params string[] operations)
+    {
+        InvalidOperationException stranded = new("guardian");
+        RecordingSetupPlatform platform = new() { StrandedGuardian = stranded, BundleOwnershipExisted = superseded, BundleOwnershipMatchesCurrentBuild = !superseded };
+        Task<int> run = new SetupCommandRunner(platform).RunAsync(superseded ? BundleManaged(command) : [command], CancellationToken.None);
+
+        if (superseded) { Assert.Equal(0, await run); }
+        else { Assert.Same(stranded, await Assert.ThrowsAsync<InvalidOperationException>(() => run)); }
+
+        Assert.Equal(operations, platform.Operations);
+    }
+
     // The bundle case is what Burn runs to undo its own refused install.
     [Theory]
     [InlineData(false)]
@@ -1396,6 +1414,10 @@ public sealed class SetupCommandRunnerTests
         public BundleOwnershipIdentity? CurrentBundleOwnership => bundleOwnership;
 
         public string CurrentUserSid => "S-1-5-21-test";
+
+        public Exception? StrandedGuardian { get; init; }
+        public Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken) =>
+            StrandedGuardian is { } failure ? Task.FromException(failure) : Task.CompletedTask;
 
         public Task<ISetupPayloadTransaction> StagePayloadAsync(CancellationToken cancellationToken)
         {

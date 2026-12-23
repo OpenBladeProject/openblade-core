@@ -17,7 +17,7 @@ impl OwnerRoot {
         root
     }
 
-    pub(super) fn path(&self, name: &str) -> PathBuf {
+    pub(in crate::installed) fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 
@@ -26,7 +26,7 @@ impl OwnerRoot {
         self.store_verified(Arc::new(|_| Ok(())))
     }
 
-    pub(super) fn store_verified(
+    pub(in crate::installed) fn store_verified(
         &self,
         verify: crate::installed::FileVerifier,
     ) -> io::Result<Store> {
@@ -52,7 +52,7 @@ impl Drop for OwnerRoot {
 }
 
 /// A first or later reservation whose epoch and nonce repeat `nonce`.
-pub(super) fn reservation(nonce: char) -> Record {
+pub(in crate::installed) fn reservation(nonce: char) -> Record {
     Record {
         phase: Phase::Reserved,
         sequence: 1,

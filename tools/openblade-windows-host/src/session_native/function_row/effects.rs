@@ -12,9 +12,9 @@
 //!
 //! - The shared default Fn layer's navigation keys send the named key and
 //!   Fn+T sends managed's touchpad toggle, `Ctrl+Win+F24` (`media`); Fn+P
-//!   goes to the performance shortcut role when it is built beside this one.
-//!   Fn+R would cycle the refresh rate, a display write this role does not
-//!   make, so it is never performable and passes through.
+//!   goes to the performance shortcut role when it is built beside this one,
+//!   and Fn+R to the refresh-rate worker (`refresh`) in a build that also
+//!   selects the refresh-rate write.
 //!
 //! A no-op behind a suppressed key would swallow it, leaving neither the
 //! action nor the key. This module is therefore the one place that says which
@@ -42,7 +42,7 @@ use openblade_platform_windows::{
 #[cfg(openblade_function_row_brightness)]
 use super::display_brightness::KeyEffects;
 use super::{
-    PerformancePort, media,
+    PerformancePort, RefreshPort, media,
     service::{self, Request, Service},
 };
 
@@ -84,11 +84,13 @@ pub(crate) struct LayerShortcuts {
 
 impl LayerShortcuts {
     /// What this build performs: the touchpad toggle always, Fn+P only with
-    /// the performance shortcut role's queue, and Fn+R never.
-    pub(crate) const fn of(performance: bool) -> Self {
+    /// the performance shortcut role's queue, and Fn+R only with the
+    /// refresh-rate write built and while the Display endpoint publishes its
+    /// route (`display_routed`).
+    pub(crate) const fn of(performance: bool, display_routed: bool) -> Self {
         Self {
             performance,
-            refresh_rate: false,
+            refresh_rate: cfg!(openblade_function_row_refresh) && display_routed,
             touchpad: true,
         }
     }
@@ -115,17 +117,25 @@ pub(crate) fn served(served: Served) -> Actions {
     Actions::from_bits(bits)
 }
 
-/// Keep the admission's performable set in step with the Display endpoint's
-/// route, from its current state on.
-#[cfg(openblade_function_row_brightness)]
+/// Tell the admission what the Agent performs itself: `performance` is
+/// whether Fn+P has a destination.
+pub(crate) fn admit(admission: &super::Admission, performance: bool, display_routed: bool) {
+    admission.set_performable(performable(display_routed));
+    admission.set_layer_shortcuts(LayerShortcuts::of(performance, display_routed));
+}
+
+/// Keep what the admission holds in step with the Display endpoint's route,
+/// from its current state on.
+#[cfg(openblade_function_row_display)]
 pub(crate) fn watch<R>(
     admission: &Arc<super::Admission>,
-    port: &crate::session_native::display_query::BrightnessPort<R>,
+    performance: bool,
+    port: &crate::session_native::display_query::DisplayPort<R>,
 ) {
     let admission = Arc::downgrade(admission);
     port.watch(Box::new(move |routed| {
         if let Some(admission) = admission.upgrade() {
-            admission.set_performable(performable(routed));
+            admit(&admission, performance, routed);
         }
     }));
 }
@@ -148,6 +158,7 @@ pub(crate) struct StageEffects<S> {
     #[cfg(openblade_function_row_brightness)]
     display: KeyEffects,
     performance: Option<PerformancePort>,
+    refresh: Option<RefreshPort>,
 }
 
 impl<S: Service> StageEffects<S> {
@@ -170,12 +181,18 @@ impl<S: Service> StageEffects<S> {
             #[cfg(openblade_function_row_brightness)]
             display,
             performance: None,
+            refresh: None,
         }
     }
 
-    /// Fn+P goes to `performance`.
-    pub(crate) fn with_performance(mut self, performance: Option<PerformancePort>) -> Self {
+    /// Fn+P goes to `performance` and Fn+R to `refresh`.
+    pub(crate) fn with_shortcuts(
+        mut self,
+        performance: Option<PerformancePort>,
+        refresh: Option<RefreshPort>,
+    ) -> Self {
         self.performance = performance;
+        self.refresh = refresh;
         self
     }
 
@@ -311,16 +328,17 @@ impl<S: Service> ActionEffects for StageEffects<S> {
     }
 
     fn layer_shortcut(&mut self, shortcut: Shortcut) -> EffectOutcome<()> {
-        match shortcut {
-            Shortcut::Touchpad => media::outcome(self.input.send(&media::TOUCHPAD)).0,
-            Shortcut::Performance => match &self.performance {
-                Some(queue) => {
-                    queue();
-                    EffectOutcome::Confirmed(())
-                }
-                None => EffectOutcome::Unsupported,
-            },
-            Shortcut::RefreshRate => EffectOutcome::Unsupported,
+        let queue = match shortcut {
+            Shortcut::Touchpad => return media::outcome(self.input.send(&media::TOUCHPAD)).0,
+            Shortcut::Performance => &self.performance,
+            Shortcut::RefreshRate => &self.refresh,
+        };
+        match queue {
+            Some(queue) => {
+                queue();
+                EffectOutcome::Confirmed(())
+            }
+            None => EffectOutcome::Unsupported,
         }
     }
 }

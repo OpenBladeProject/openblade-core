@@ -59,9 +59,10 @@ internal static class NativeOwnerCustody
         }
         public void Dispose() { try { writer.Dispose(); } finally { directory.Dispose(); } }
     }
-    // The most owner records a history holds, as the native reader bounds it
-    // (native_owner_record.rs MAXIMUM_RECORDS). The native Service reserves a
-    // run only while all four of its records still fit.
+    // The most owner records a history holds as files, beside its sealed runs,
+    // as the native reader bounds it (native_owner_record.rs MAXIMUM_RECORDS).
+    // The native Service reserves a run only while all four of its records
+    // still fit.
     internal const int MaximumRecords = 4096;
     private static bool ValidArtifact(string value) => value.Length == 72 && value.EndsWith("-service", StringComparison.Ordinal) && NativeCanonical.IsHex(value[..64], 64);
     private static bool ValidProcess(string value)
@@ -79,17 +80,46 @@ internal static class NativeOwnerCustody
         string[]? priorFields = null;
         int count = 0;
         var runs = new HashSet<(string Epoch, string Process)>();
-        foreach (string path in Directory.EnumerateFileSystemEntries(owner).Order(StringComparer.Ordinal))
+        var nonces = new HashSet<string>(StringComparer.Ordinal);
+        var records = new SortedSet<string>(StringComparer.Ordinal);
+        var sealedFiles = new SortedSet<int>();
+        foreach (string path in Directory.EnumerateFileSystemEntries(owner))
         {
-            if (Path.GetFileName(path) == "writer.lock") { continue; }
-            if (WindowsNativeThermalHistory.IsNamespace(Path.GetFileName(path))) { continue; }
-            if (WindowsNativeDriverModeHistory.IsNamespace(Path.GetFileName(path))) { continue; }
-            if (++count > MaximumRecords) { throw new IOException("Native owner history exceeds its bound."); }
-            using var held = files.OpenFile(path);
-            byte[] bytes = WindowsNativeEpochFiles.ReadBounded(held, 4096);
+            string name = Path.GetFileName(path);
+            if (name is "writer.lock" or NativeSealedOwnerRuns.StageName || WindowsNativeThermalHistory.IsNamespace(name) || WindowsNativeDriverModeHistory.IsNamespace(name)) { continue; }
+            if (NativeSealedOwnerRuns.Number(name) is { } number) { sealedFiles.Add(number); } else { records.Add(name); }
+            if (records.Count > MaximumRecords || sealedFiles.Count > NativeSealedOwnerRuns.MaximumFiles) { throw new IOException("Native owner history exceeds its bound."); }
+        }
+        byte[] Read(string name, int maximum)
+        { using var held = files.OpenFile(Path.Combine(owner, name)); return WindowsNativeEpochFiles.ReadBounded(held, maximum); }
+        // The sealed runs come first. The records they stand for are admitted
+        // like record files. A record file that one covers is what an
+        // interrupted deletion left: it must equal the derived record.
+        int sealedCount = 0;
+        foreach (int number in sealedFiles)
+        {
+            if (number != ++sealedCount) { throw new IOException("Native owner history lacks a sealed file."); }
+            foreach (byte[] record in NativeSealedOwnerRuns.Records(Read(NativeSealedOwnerRuns.Name(number), 16384), number))
+            {
+                Admit(record);
+                string name = $"owner-{count:D20}.bin";
+                if (records.Remove(name) && !Read(name, 4096).AsSpan().SequenceEqual(record)) { throw new IOException("A native owner record differs from its sealed run."); }
+            }
+        }
+        // The Service always leaves the last run in record files.
+        if (sealedFiles.Count != 0 && records.Count == 0) { throw new IOException("Native owner history ends in a sealed file."); }
+        foreach (string name in records)
+        {
+            Admit(Read(name, 4096));
+            if (name != $"owner-{count:D20}.bin") { throw new IOException("Native owner history is incomplete or changed."); }
+        }
+        // Admits the next record of the history.
+        void Admit(byte[] bytes)
+        {
+            count = checked(count + 1);
             string[] f = NativeCanonical.ParseLines(bytes, "OpenBlade.NativeOwner.v1", 9);
             if (!long.TryParse(f[1], System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out long sequence)
-                || sequence != count || f[1] != sequence.ToString(System.Globalization.CultureInfo.InvariantCulture) || Path.GetFileName(path) != $"owner-{sequence:D20}.bin"
+                || sequence != count || f[1] != sequence.ToString(System.Globalization.CultureInfo.InvariantCulture)
                 || f[2] != (previous is null ? new string('0', 64) : NativeCanonical.Digest(previous))
                 || !ValidArtifact(f[5]) || !ValidProcess(f[6])
                 || !NativeCanonical.IsHex(f[3], 32) || !NativeCanonical.IsHex(f[4], 32) || !NativeCanonical.IsHex(f[7], 64))
@@ -112,7 +142,7 @@ internal static class NativeOwnerCustody
             if (f[0] == "Reserved" && !runs.Add((f[4], f[6]))) { throw new IOException("Native owner run was reused."); }
             if (f[0] == "Active")
             {
-                if (references.Any(r => r.Nonce == f[7])) { throw new IOException("Native owner nonce was reused."); }
+                if (!nonces.Add(f[7])) { throw new IOException("Native owner nonce was reused."); }
                 references.Add(new(f[3], f[4], f[5], f[6], f[7], NativeCanonical.Digest(bytes)));
             }
             previous = bytes; priorFields = f;
