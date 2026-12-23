@@ -47,7 +47,9 @@ The legacy raw journal is imported unchanged as segment 1 at the first rollover.
 Each immutable segment and active raw tail is bounded to 1 MiB. A segment ends
 settled and a new operation starts with Prepared. Request chronology is checked
 across segment boundaries; segmentation cannot restart the same request.
-Original row bytes and all owner records remain intact indefinitely. No original
+Original row bytes remain intact indefinitely. So does every owner record: old
+closed runs move into sealed files that give back their exact records
+(windows-native-package-epochs.md, Sealed runs). No original
 row is relabeled to the checkpoint publisher. Segmentation resets no owner or
 attempt budget and frees no native transaction ID.
 
@@ -160,8 +162,11 @@ The seed reads the journal as release does (`journal_read_release`). That
 authenticates the active tail and every archived segment, opening the
 historical package files that prove each battery and temporary-charge row's
 producer, but never recovers. So an interrupted roll makes the seed find
-nothing instead of completing the roll when the source is composed; the first
-mutation's own read completes it, as before. The seed searches only the active
+nothing instead of completing the roll when the source is composed. No later
+mutation completes it either: a process that starts over an interrupted roll
+does not follow a clean end and never writes
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+The seed searches only the active
 tail, so a request in an archived segment adds nothing. A failed read is
 retried once. A read that fails fatal admission is not retried; the source
 keeps that failure, as its own reads keep it. So an owner store inconsistent

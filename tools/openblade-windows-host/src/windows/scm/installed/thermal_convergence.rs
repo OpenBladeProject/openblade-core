@@ -354,6 +354,9 @@ pub(super) fn classify(observation: &Observation) -> Kind {
             (Some(_), Some(desired)) => {
                 if let Some(levels) = desired.custom_levels() {
                     match confirmed.custom {
+                        // A pair this model does not offer is still a confirmed
+                        // reading, and it can never be the desired one.
+                        None if confirmed.unoffered_custom => performance = true,
                         None => unavailable = true,
                         Some(observed) => {
                             performance = observed != (levels.cpu as u8, levels.gpu as u8);

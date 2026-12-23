@@ -307,7 +307,7 @@ internal sealed class TemporaryFullChargeValidationRun : IAsyncDisposable
             return new(new HidUnit(), null);
         }
 
-        await BatteryValidationRun.DisposeBoundedAsync(
+        await BoundedValidationActorDisposal.DisposeAsync(
             current, timeProvider, cleanupDrainTimeout, pendingDisposals).ConfigureAwait(false);
         actor = null;
         if (current.Session.Disposition != RazerCommandSessionDisposition.FullyDisposed)
@@ -329,7 +329,7 @@ internal sealed class TemporaryFullChargeValidationRun : IAsyncDisposable
         {
             if (reopened.Value is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     reopened.Value, timeProvider, cleanupDrainTimeout, pendingDisposals).ConfigureAwait(false);
             }
 
@@ -346,7 +346,7 @@ internal sealed class TemporaryFullChargeValidationRun : IAsyncDisposable
         actor = null;
         if (current is not null)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 current, timeProvider, cleanupDrainTimeout, pendingDisposals).ConfigureAwait(false);
         }
     }

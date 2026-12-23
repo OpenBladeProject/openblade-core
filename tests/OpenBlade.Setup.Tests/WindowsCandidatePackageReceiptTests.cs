@@ -347,6 +347,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         await transaction.ActivateAsync(default);
         Assert.False(File.Exists(fixture.Committed));
         await transaction.CommitAsync(default);
+        await transaction.DisposeAsync();
 
         byte[] committed = File.ReadAllBytes(fixture.Committed);
         using var json = JsonDocument.Parse(committed);
@@ -419,6 +420,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         var original = await fixture.StageAsync(old, first);
         await original.ActivateAsync(default);
         await original.CommitAsync(default);
+        await original.DisposeAsync();
         byte[] priorProof = File.ReadAllBytes(fixture.Committed);
         await fixture.ReconcileAsync(old, first);
 #if OPENBLADE_CANDIDATE_RECEIPT_RUST_PROBE
@@ -448,7 +450,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         Assert.Equal(originalAcl.GetSecurityDescriptorSddlForm(AccessControlSections.Access),
             file.GetAccessControl().GetSecurityDescriptorSddlForm(AccessControlSections.Access));
 
-        var update = await fixture.StageAsync(current, second);
+        await using var update = await fixture.StageAsync(current, second);
         await update.ActivateAsync(default);
         Assert.True(File.Exists(fixture.Startup));
         // An outstanding startup reader prevents retirement and commit.
@@ -511,7 +513,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         using var fixture = await Fixture.CreateAsync();
         Guid request = Guid.NewGuid();
         var handoff = await fixture.PrepareAsync(request);
-        var transaction = await fixture.StageAsync(handoff, request);
+        await using var transaction = await fixture.StageAsync(handoff, request);
         await transaction.ActivateAsync(default);
         await transaction.CommitAsync(default);
         using (File.Open(Path.Combine(fixture.StageDirectory(request), FixedLocalDevInboxSource.InstallerFileName),
@@ -531,7 +533,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         using var fixture = await Fixture.CreateAsync();
         Guid request = Guid.NewGuid();
         var handoff = await fixture.PrepareAsync(request);
-        var transaction = await fixture.StageAsync(handoff, request);
+        await using var transaction = await fixture.StageAsync(handoff, request);
         await transaction.ActivateAsync(default);
         await transaction.CommitAsync(default);
         var binding = BrokerInFlightDeploymentCodec.ParseCanonical(File.ReadAllBytes(fixture.Paths.InFlightPath));
@@ -550,7 +552,7 @@ public sealed class WindowsCandidatePackageReceiptTests
         Guid request = Guid.NewGuid();
         var handoff = await fixture.PrepareAsync(request);
         string? staged = null;
-        var transaction = await fixture.StageAsync(handoff, request, beforeMove: () =>
+        await using var transaction = await fixture.StageAsync(handoff, request, beforeMove: () =>
         {
             if (staged is { } directory)
             {

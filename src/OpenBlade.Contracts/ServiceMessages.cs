@@ -600,6 +600,15 @@ public sealed record ServiceStatusSnapshot(
     // Advisory only: the active user's Windows Dynamic Lighting switch and the
     // exact model's LampArray presence. It never gates OpenBlade lighting.
     public WindowsDynamicLightingAdvisory WindowsDynamicLightingAdvisory { get; init; }
+
+    // Read once after admission and once after resume. Null means the value is
+    // unknown, never a default. These are possibly stored modes, not running ones,
+    // so they stay out of ConfirmedState and take no part in drift or recovery.
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public GpuModeReadout? GpuMode { get; init; }
+
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public NativePanelModeReadout? NativePanelMode { get; init; }
 }
 
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "frame")]

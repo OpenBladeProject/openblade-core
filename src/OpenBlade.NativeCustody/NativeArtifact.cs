@@ -20,7 +20,7 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
     internal const int MaximumIdentityBytes = 4096;
     // Largest base64 artifact record a package carries. An identity at
     // MaximumIdentityBytes plus its size, digest and imports fits. The
-    // package's 16384-byte record bound limits the pair. Rust states the same
+    // package's 16384-byte record bound limits all of them. Rust states the same
     // MAX_ARTIFACT_RECORD_BASE64.
     internal const int MaximumRecordBase64 = 10924;
     // The record bytes that base64 holds (8193). Encode refuses a longer record
@@ -63,10 +63,23 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         return NativeCanonical.ParseLines(bytes, v2 ? "OpenBlade.NativeArtifactRecord.v2" : "OpenBlade.NativeArtifactRecord.v1", v2 ? 12 : 11);
     }
 
+    // The one build the guardian role has: Cargo's feature closure of
+    // service-fan-stop-guardian-host-v1, and the capability build.rs records
+    // for it. The Service and Session Agent refuse the guardian's features
+    // below, so its image fits neither of their slots.
+    internal const string GuardianFeatures = "driver-api-trust,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1";
+    internal const string GuardianCapabilities = "service-fan-stop-guardian-host-v1";
+
     // Capabilities describe role composition. Features retain the whole Cargo
     // invocation, including Service features shared by a combined Agent build.
     private static void RequireCapabilities(int schema, string role, string[] features, string capabilities)
     {
+        if (role == NativePackageRecipe.GuardianRole)
+        {
+            if (schema != 2 || string.Join(',', features) != GuardianFeatures || capabilities != GuardianCapabilities)
+            { throw new InvalidDataException("The Fan Stop guardian role takes its exact host build only."); }
+            return;
+        }
         bool metadata = features.Contains("service-metadata-only-v1", StringComparer.Ordinal);
         bool hardware = features.Contains("service-hardware-compile-check", StringComparer.Ordinal);
         bool firmware = features.Contains("firmware-performance-compile-check", StringComparer.Ordinal);
@@ -106,9 +119,10 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         if (features.Contains("service-profile-triggers-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-profile-triggers-v1", StringComparer.Ordinal))
         { throw new InvalidDataException("Automatic profile reconciliation is not admitted for packaging."); }
         // The Fan Stop guardian owner holds InpOut and the duty session in its own process; the native
-        // library refuses to build it beside either entry. Refuse its feature and its capability marker
-        // by name too, so no record can carry it into a package.
-        if (features.Contains("service-fan-stop-guardian-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-fan-stop-guardian-v1", StringComparer.Ordinal))
+        // library refuses to build it beside either entry. Refuse the features of the owner and of its
+        // process, and their capability markers, by name too, so no record can carry them into a package.
+        if (((string[])["service-fan-stop-guardian-v1", GuardianCapabilities]).Any(name =>
+            features.Contains(name, StringComparer.Ordinal) || capabilities.Split(',').Contains(name, StringComparer.Ordinal)))
         { throw new InvalidDataException("The Fan Stop guardian is not admitted for packaging."); }
         // The periodic adapter classification reconciles saved intent when it finds another adapter. No
         // packaging stage has admitted it. Refuse its feature and its capability marker by name.
@@ -346,7 +360,7 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
 
     internal static NativeArtifact Inspect(ImmutableArray<byte> image, string role, string source)
     {
-        if (role is not ("service" or "agent")) { throw new InvalidDataException("Unknown native artifact role."); }
+        if (role is not ("service" or "agent" or NativePackageRecipe.GuardianRole)) { throw new InvalidDataException("Unknown native artifact role."); }
         using PEReader reader = new(image);
         var headers = reader.PEHeaders;
         if (image.Length is < 512 or > MaximumImageBytes
@@ -380,14 +394,19 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         string[] features = fields[4].Split(',', StringSplitOptions.RemoveEmptyEntries);
         if (string.Join(',', features.Order(StringComparer.Ordinal).Distinct(StringComparer.Ordinal)) != fields[4]
             || features.Any(f => f.Any(c => !char.IsAsciiLetterOrDigit(c) && c != '-'))
-            || !features.Contains(role == "service" ? "installed-service-candidate" : "native-agent-entry-compile-check", StringComparer.Ordinal))
+            || !features.Contains(role switch
+            {
+                "service" => "installed-service-candidate",
+                NativePackageRecipe.GuardianRole => "service-fan-stop-guardian-host-v1",
+                _ => "native-agent-entry-compile-check",
+            }, StringComparer.Ordinal))
         {
             throw new InvalidDataException("Native artifact features do not admit the selected role.");
         }
         string capabilities = schema == 2 ? fields[7] : "none";
         RequireCapabilities(schema, role, features, capabilities);
-        // This bounded package recipe has exactly two app-local executables. Imports
-        // must be reviewed inbox Windows system contracts (both link the C runtime
+        // The role images are a package's only app-local executables. Imports
+        // must be reviewed inbox Windows system contracts (each links the C runtime
         // statically); dynamic optional integrations require their own later
         // loader/origin policy. No Microsoft-only CIG policy is installed.
         var imports = new SortedSet<string>(StringComparer.Ordinal);

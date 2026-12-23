@@ -110,6 +110,9 @@ pub struct Features {
     pub one_shot: &'static [LaptopControl],
     /// Controls the host performs without a firmware command.
     pub host_managed: &'static [LaptopControl],
+    /// Managed reads the firmware GPU mode, and has no setter for it. The native
+    /// Service serves no such model yet.
+    pub gpu_mode_readout: bool,
 }
 
 const fn offsets(step: Option<u16>) -> GpuTuning {
@@ -135,10 +138,23 @@ const NONE: Features = Features {
     thx: None,
     one_shot: &[],
     host_managed: &[],
+    gpu_mode_readout: false,
+};
+const GPU_MODE_READOUT: Features = Features {
+    gpu_mode_readout: true,
+    ..NONE
+};
+const HOST_GAMING: Features = Features {
+    host_managed: &[GamingMode],
+    ..NONE
 };
 const FIRMWARE_GAMING: Features = Features {
     gpu_tuning: GpuTuning::ObservedOnlyFirmwareGaming,
     ..NONE
+};
+const FIRMWARE_AND_HOST_GAMING: Features = Features {
+    host_managed: &[GamingMode],
+    ..FIRMWARE_GAMING
 };
 const VALIDATED_HYPERBOOST: HyperBoost = HyperBoost::ReadWrite(HyperBoostEntry {
     minimum_mcu: None,
@@ -172,6 +188,7 @@ pub(super) const RZ09_0528: Features = Features {
     thx: Some(ThxStack::Rznb11),
     one_shot: &[StartupAnimation, FunctionKeyPrimary, GamingMode],
     host_managed: &[],
+    gpu_mode_readout: false,
 };
 pub(super) const RZ09_0483: Features = Features {
     hyperboost: HyperBoost::ReadWrite(HyperBoostEntry {
@@ -215,12 +232,12 @@ pub(super) const RZ09_0484: Features = Features {
     },
     one_shot: &[StartupAnimation],
     host_managed: &[FunctionKeyPrimary, GamingMode],
-    ..NONE
+    ..GPU_MODE_READOUT
 };
 pub(super) const RZ09_0508: Features = Features {
     cpu_power_limit: CpuPowerLimit::ObservedOnlyAmd,
     cpu_voltage_offset: CpuVoltageOffset::ReadWrite,
-    ..NONE
+    ..GPU_MODE_READOUT
 };
 pub(super) const RZ09_0510: Features = Features {
     hyperboost: HyperBoost::ReadWrite(HyperBoostEntry {
@@ -235,31 +252,47 @@ pub(super) const RZ09_0510: Features = Features {
         pad_entry_preset: Some(Preset::Turbo),
     }),
     cpu_power_limit: CpuPowerLimit::ObservedOnlyIntel { ranges_known: true },
-    ..NONE
+    ..GPU_MODE_READOUT
 };
 pub(super) const RZ09_0509: Features = Features {
     cpu_power_limit: CpuPowerLimit::ObservedOnlyIntel { ranges_known: true },
-    ..NONE
+    ..GPU_MODE_READOUT
 };
 pub(super) const RZ09_0529: Features = Features {
     cpu_power_limit: CpuPowerLimit::ObservedOnlyIntel { ranges_known: true },
     gpu_tuning: offsets(Some(1)),
-    ..NONE
+    ..GPU_MODE_READOUT
 };
 pub(super) const RZ09_0370: Features = NONE;
-pub(super) const RZ09_0427: Features = NONE;
-pub(super) const RZ09_0421: Features = NONE;
-pub(super) const RZ09_0423: Features = NONE;
+pub(super) const RZ09_0427: Features = GPU_MODE_READOUT;
+pub(super) const RZ09_0421: Features = GPU_MODE_READOUT;
+pub(super) const RZ09_0423: Features = GPU_MODE_READOUT;
 pub(super) const RZ09_0287: Features = NONE;
-pub(super) const RZ09_0313: Features = Features {
-    host_managed: &[GamingMode],
-    ..NONE
-};
+pub(super) const RZ09_0313: Features = HOST_GAMING;
 pub(super) const RZ09_0314: Features = NONE;
 pub(super) const RZ09_0409: Features = NONE;
 pub(super) const RZ09_0406: Features = NONE;
-pub(super) const RZ09_0330: Features = NONE;
+pub(super) const RZ09_0330: Features = GPU_MODE_READOUT;
 pub(super) const RZ09_0351: Features = FIRMWARE_GAMING;
 pub(super) const RZ09_0369: Features = FIRMWARE_GAMING;
 pub(super) const RZ09_0301: Features = NONE;
 pub(super) const RZ09_0300: Features = FIRMWARE_GAMING;
+pub(super) const RZ09_03135: Features = HOST_GAMING;
+pub(super) const RZ09_0329: Features = HOST_GAMING;
+pub(super) const RZ09_0368: Features = HOST_GAMING;
+pub(super) const RZ09_0367: Features = HOST_GAMING;
+pub(super) const RZ09_0410: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0485: Features = HOST_GAMING;
+pub(super) const RZ09_0288: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0270: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0238_0233: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0238_0240: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0281: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0310: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_03102: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0327: Features = FIRMWARE_AND_HOST_GAMING;
+pub(super) const RZ09_0582: Features = Features {
+    cpu_power_limit: CpuPowerLimit::ObservedOnlyIntel { ranges_known: true },
+    gpu_tuning: offsets(Some(1)),
+    ..NONE
+};

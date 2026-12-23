@@ -239,7 +239,7 @@ impl MarkerFile {
         if let Some(directory) = self.path.parent() {
             fs::create_dir_all(directory)?;
         }
-        let mut file = super::system::create_new(&self.path, true)?;
+        let mut file = crate::session_native::keyboard_status::create_new(&self.path, true)?;
         file.write_all(marker.encode().as_bytes())?;
         file.sync_all()
     }

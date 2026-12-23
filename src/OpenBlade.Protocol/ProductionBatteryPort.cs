@@ -1277,6 +1277,7 @@ internal sealed partial class ProductionBatteryPort :
             IReadOnlyList<RazerCommandDefinition> effectiveCommands = commands;
             ThermalWritePowerRequirement? powerRequirement = null;
             bool initialPowerAdmissionAvailable = false;
+            bool unclassifiedBatteryHandback = false;
             ThermalModeState? preservedManualState = null;
             // Both exact MCU/EC paths write the selector separately from manual
             // flags. Preserve the selected mode on every confirmed external
@@ -1300,10 +1301,13 @@ internal sealed partial class ProductionBatteryPort :
                     ?? throw ThermalWritePowerFailure(
                         submitted: false,
                         "Direct manual fan entry requires a confirmed admitted battery or external power state.");
-                if (powerRequirement == ThermalWritePowerRequirement.UnclassifiedExternal
-                    && batterySelectorState && !ownedStopRelease)
+                // Handing manual fans back to Automatic keeps the battery preset the
+                // firmware already reports. Entering manual fans in it stays refused.
+                unclassifiedBatteryHandback = powerRequirement == ThermalWritePowerRequirement.UnclassifiedExternal
+                    && batterySelectorState && !ownedStopRelease;
+                if (unclassifiedBatteryHandback && (requireAutomaticEntry || !stateCommands))
                 {
-                    throw KnownNotApplied("Unclassified external power does not admit selecting a battery performance preset.");
+                    throw KnownNotApplied("Unclassified external power does not admit manual fans in a battery performance preset.");
                 }
                 initialPowerAdmissionAvailable = true;
                 byte? selector = powerRequirement switch
@@ -1330,9 +1334,10 @@ internal sealed partial class ProductionBatteryPort :
                     if (ownedStopRelease || powerRequirement is ThermalWritePowerRequirement.FullPower
                         or ThermalWritePowerRequirement.LimitedExternal or ThermalWritePowerRequirement.UnclassifiedExternal)
                     {
-                        // The owned-stop release only changes the captured Auto bit
-                        // on the freshly confirmed selector3/6. It never selects Balanced0.
-                        preservedManualState = ownedStopRelease
+                        // The owned-stop release and the unclassified handback only change
+                        // the captured Auto bit on the freshly confirmed selector3/6. They
+                        // never select Balanced0.
+                        preservedManualState = ownedStopRelease || unclassifiedBatteryHandback
                             ? current.Performance == PerformancePreset.BatterySaver
                                 ? ThermalModeState.BatterySaverManual : ThermalModeState.BatteryBalancedManual
                             : acPreset?.ManualState;
@@ -1432,8 +1437,8 @@ internal sealed partial class ProductionBatteryPort :
                 }
                 PowerSource? ordinarySource = !batterySaverStop && !current.HyperBoostActive
                     ? await AdmitOrdinaryThermalCommandAsync(command, submitted, allowBattery: true,
-                        cancellationToken, allowPreservedBatteryAuto: ownedStopRelease).ConfigureAwait(false) : null;
-                if (ownedStopRelease)
+                        cancellationToken, allowPreservedBatteryAuto: ownedStopRelease || unclassifiedBatteryHandback).ConfigureAwait(false) : null;
+                if (ownedStopRelease || unclassifiedBatteryHandback)
                 {
                     // Preserve the current selector even if another controller changes
                     // it between channels. The first accepted Auto bit is staged proof,
@@ -1595,10 +1600,14 @@ internal sealed partial class ProductionBatteryPort :
             ReadOnlyMemory<byte> state = await QueryThermalChannelAsync(channel, cancellationToken)
                 .ConfigureAwait(false);
             byte expectedManual = (byte)((byte)channel <= completedChannels ? 0 : 1);
-            if (state.Span[2] != selector || state.Span[3] != expectedManual)
+            // The controller can keep one manual flag for both channels, so the
+            // first accepted Auto write may already read back on the second.
+            bool propagatedAutomatic = completedChannels > 0 && state.Span[3] == 0;
+            if (state.Span[2] != selector || state.Span[3] != expectedManual && !propagatedAutomatic)
             {
-                throw ThermalWritePowerFailure(submitted,
-                    "The current preset or staged manual flags changed during owned fan-stop release.");
+                const string message =
+                    "The current preset or staged manual flags changed during the Automatic fan handback.";
+                throw submitted ? Indeterminate(message) : ThermalWritePowerFailure(submitted, message);
             }
         }
     }
@@ -2761,38 +2770,29 @@ internal sealed partial class ProductionBatteryPort :
             return MapThermalState(state);
         }
 
-        (CustomPerformanceLevel cpu, ReadOnlyMemory<byte> cpuPayload) =
+        CustomPerformanceLevel cpu =
             await QueryCustomPerformanceLevelAsync(
                 CustomPerformanceDomain.Cpu,
                 cancellationToken).ConfigureAwait(false);
-        (CustomPerformanceLevel gpu, ReadOnlyMemory<byte> gpuPayload) =
+        CustomPerformanceLevel gpu =
             await QueryCustomPerformanceLevelAsync(
                 CustomPerformanceDomain.Gpu,
                 cancellationToken).ConfigureAwait(false);
-        var custom = new CustomPerformanceSettings(cpu, gpu);
         // Captured getters are independently admitted even when this port has
         // no Custom setters, or its writable combination list is narrower.
         // Keep the validated read vocabulary (Low..High, excluding High/High)
         // separate from experimental Boost and per-model write admission.
-        if (cpu == CustomPerformanceLevel.High && gpu == CustomPerformanceLevel.High)
+        if (cpu > CustomPerformanceLevel.High
+            || cpu == CustomPerformanceLevel.High && gpu == CustomPerformanceLevel.High)
         {
+            // Synapse can leave Custom active at a pair outside that vocabulary. The paired
+            // selector and fan flag are still confirmed, so report the levels apart from the ones OpenBlade offers.
+            // Failing the read would block every control, including leaving Custom.
             session.RetainQueryFailure(0x0D, 0x87, FirmwareQueryOutcome.ModelAdmissionRejected);
-            if (state == ThermalModeState.CustomManual)
+            return new(PerformancePreset.Custom,
+                state == ThermalModeState.CustomManual ? FanMode.Maximum : FanMode.Automatic)
             {
-                // The paired selector and manual flag are still confirmed.
-                // Keep the levels unknown so Automatic handback can proceed.
-                return new(PerformancePreset.Custom, FanMode.Maximum);
-            }
-
-            poisoned = true;
-            throw new RazerProtocolException(
-                "Custom performance returned a combination not admitted for this exact device.",
-                HidProtocolValidationFailure.PayloadValidator)
-            {
-                StateQuery = DeviceStateQuery.CustomPerformanceCombination,
-                RejectedPayloadHex = DeviceStateContentRejection.FormatPayloads(
-                    cpuPayload.Span,
-                    gpuPayload.Span),
+                UnofferedCustomPerformance = new(cpu, gpu),
             };
         }
 
@@ -2800,12 +2800,11 @@ internal sealed partial class ProductionBatteryPort :
             PerformancePreset.Custom,
             state == ThermalModeState.CustomManual ? FanMode.Maximum : FanMode.Automatic)
         {
-            CustomPerformance = custom,
+            CustomPerformance = new CustomPerformanceSettings(cpu, gpu),
         };
     }
 
-    private async Task<(CustomPerformanceLevel Level, ReadOnlyMemory<byte> Payload)>
-        QueryCustomPerformanceLevelAsync(
+    private async Task<CustomPerformanceLevel> QueryCustomPerformanceLevelAsync(
         CustomPerformanceDomain domain,
         CancellationToken cancellationToken)
     {
@@ -2848,7 +2847,7 @@ internal sealed partial class ProductionBatteryPort :
             };
         }
 
-        return (level, result.Value);
+        return level;
     }
 
     private async Task<ReadOnlyMemory<byte>> QueryThermalChannelAsync(

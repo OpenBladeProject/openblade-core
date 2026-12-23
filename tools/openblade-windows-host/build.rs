@@ -13,6 +13,8 @@ fn main() {
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_lighting)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_report_channel)");
     println!("cargo::rustc-check-cfg=cfg(openblade_function_row_brightness)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_refresh)");
+    println!("cargo::rustc-check-cfg=cfg(openblade_function_row_display)");
     println!("cargo::rustc-check-cfg=cfg(openblade_agent_function_key)");
     for name in ["OPENBLADE_NATIVE_BUILD_NONCE", "OPENBLADE_NATIVE_SOURCE"] {
         println!("cargo:rerun-if-env-changed={name}");
@@ -198,6 +200,16 @@ fn main() {
     if has("agent-function-row-v1") && has("agent-display-brightness-write-v1") {
         println!("cargo::rustc-cfg=openblade_function_row_brightness");
     }
+    // Fn+R cycles the refresh rate through the manual refresh-rate write.
+    if has("agent-function-row-v1") && has("agent-display-refresh-write-v1") {
+        println!("cargo::rustc-cfg=openblade_function_row_refresh");
+    }
+    // The Display endpoint's route to the function row, for either write.
+    if has("agent-function-row-v1")
+        && (has("agent-display-brightness-write-v1") || has("agent-display-refresh-write-v1"))
+    {
+        println!("cargo::rustc-cfg=openblade_function_row_display");
+    }
     // The manual-operation frame shared by the HDR, refresh-rate and color-profile
     // writes.
     if has("agent-display-hdr-write-v1")
@@ -250,7 +262,8 @@ fn main() {
         } else if role == "agent" && !agent.is_empty() {
             &agent
         } else if role == "guardian" && has("service-fan-stop-guardian-host-v1") {
-            // The guardian composition. No package reader admits its role.
+            // The guardian composition, the only one the package readers take
+            // for its role. Production admits no package that carries it yet.
             "service-fan-stop-guardian-host-v1"
         } else {
             "none"

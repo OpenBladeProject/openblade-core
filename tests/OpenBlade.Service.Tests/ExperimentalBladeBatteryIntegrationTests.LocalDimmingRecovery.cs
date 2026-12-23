@@ -89,7 +89,7 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     [InlineData(1)]
     [InlineData(2)]
     [InlineData(3)]
-    public async Task LocalDimming_StateReadFailureLeavesOnlyLocalDimmingUnknown(int failureKind)
+    public async Task LocalDimming_StateReadFailureLeavesOnlySharedByteStateUnknown(int failureKind)
     {
         var io = new Io { Raw = 0xD0, SkuHardwareConfiguration = 0x02, PowerModeControl = 0x08 };
         var native = new Native { ProductId = 0x02B7 };
@@ -108,18 +108,25 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         Assert.Null(failed.LocalDimmingActive);
         Assert.Equal(healthy.Performance, failed.Performance);
         Assert.Equal(healthy.Fans, failed.Fans);
-        Assert.Equal(healthy.Battery, failed.Battery);
+        // Temporary full charge is a bit of the same byte, so it is unknown too.
+        Assert.False(healthy.Battery!.TemporaryFullCharge);
+        var limiterOnly = new ConfirmedBatteryState(healthy.Battery.ProtectionEnabled, healthy.Battery.ChargeLimitPercent, null);
+        Assert.Equal(limiterOnly, failed.Battery);
         Assert.Equal(healthy.Lighting, failed.Lighting);
 
-        // The failure is remembered: later state reads skip 07/8F.
+        // Later state reads retry 07/8F once for temporary full charge and never
+        // repeat the failed query for local dimming.
         before = io.Commands.Count;
         ConfirmedDeviceState skipped = await device.ReadStateAsync(CancellationToken.None);
-        Assert.DoesNotContain(io.Commands.Skip(before), command => command is (0x07, 0x8F));
+        Assert.Equal(1, io.Commands.Skip(before).Count(command => command is (0x07, 0x8F)));
         Assert.Null(skipped.LocalDimmingActive);
-        Assert.Equal(healthy.Battery, skipped.Battery);
+        Assert.Equal(limiterOnly, skipped.Battery);
 
-        // A Clear reads Power Mode Control afresh and lifts the skip.
+        // The next good read of the shared byte restores both bits.
         io.RejectedGetter = null;
+        ConfirmedDeviceState readable = await device.ReadStateAsync(CancellationToken.None);
+        Assert.True(readable.LocalDimmingActive);
+        Assert.Equal(healthy.Battery, readable.Battery);
         await device.ClearLocalDimmingAsync(CancellationToken.None);
         Assert.False((await device.ReadStateAsync(CancellationToken.None)).LocalDimmingActive);
         Assert.False(provider.IsExperimentalWritesPaused);
@@ -173,7 +180,8 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
         Assert.NotNull(state.Performance);
         Assert.Null(state.LocalDimmingActive);
         Assert.Equal(1, io.Commands.Count(command => command is (0x0D, 0x8F)));
-        Assert.DoesNotContain(io.Commands, command => command is (0x07, 0x8F));
+        // 07/8F is read for temporary full charge only.
+        Assert.False(state.Battery.TemporaryFullCharge);
         Assert.Null((await device.ReadCapabilitiesAsync(CancellationToken.None)).LocalDimming);
         Assert.False(provider.IsExperimentalWritesPaused);
     }

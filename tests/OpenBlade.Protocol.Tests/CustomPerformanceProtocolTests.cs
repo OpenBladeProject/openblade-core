@@ -33,6 +33,20 @@ public sealed class CustomPerformanceProtocolTests
         Assert.Equal(expected, actual);
     }
 
+    // Boost and Synapse's overclocking level can be stored for the CPU only.
+    [Theory]
+    [InlineData(0x03, true)]
+    [InlineData(0x04, true)]
+    [InlineData(0x05, false)]
+    public void TryDecodeQuery_DecodesStoredSynapseCpuLevels(byte encoded, bool decoded)
+    {
+        Assert.Equal(decoded, CustomPerformanceProtocol.TryDecodeQuery(
+            [0x01, 0x01, encoded], CustomPerformanceDomain.Cpu, out CustomPerformanceLevel level));
+        Assert.Equal(decoded ? encoded : 0, (int)level);
+        Assert.False(CustomPerformanceProtocol.TryDecodeQuery(
+            [0x01, 0x02, encoded], CustomPerformanceDomain.Gpu, out _));
+    }
+
     [Theory]
     [InlineData(new byte[] { 0x01, 0x02 })]
     [InlineData(new byte[] { 0x01, 0x01, 0x01 })]

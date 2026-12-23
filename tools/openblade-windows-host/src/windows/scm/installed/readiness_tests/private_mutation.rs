@@ -14,7 +14,8 @@ use crate::{
 use std::{fs::File, io::Write, path::PathBuf, sync::Arc};
 
 #[cfg(feature = "service-battery-policy-v1")]
-type RecordCheck = Arc<dyn Fn(&Record, bool) -> io::Result<()> + Send + Sync>;
+type OwnerCheck =
+    Arc<dyn Fn(&crate::native_owner_record::Owner<'_>, bool) -> io::Result<()> + Send + Sync>;
 use windows_sys::Win32::{
     Security::Authorization::ConvertStringSidToSidW, Security::GetLengthSid,
     Storage::FileSystem::FILE_ALL_ACCESS,
@@ -123,6 +124,11 @@ fn private_acl(bytes: &[u8], owner: &[u8]) -> Option<bool> {
 }
 struct JournalCustody(std::sync::Mutex<Store>);
 impl crate::installed::readiness::mailbox_read::ReadCustody for JournalCustody {
+    fn unclean_end(
+        &self,
+    ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+        None
+    }
     fn authorize(&self) -> Option<crate::discovery::performance::ReadAdmission> {
         Some(crate::discovery::performance::ReadAdmission {
             lifecycle: 1,
@@ -947,7 +953,7 @@ fn battery_v1_protected_history_requires_original_producer_and_retains_interleav
     let machine = PrivateRoot::open("owner-journal");
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('7')).unwrap();
-    let admitted: RecordCheck = Arc::new(|original, temporary| {
+    let admitted: OwnerCheck = Arc::new(|original, temporary| {
         if !temporary
             && original.nonce == "7".repeat(64)
             && original.epoch == "7".repeat(32)
@@ -1120,7 +1126,7 @@ fn tfc_v1_protected_original_producer_is_checked_for_each_required_family() {
     let machine = PrivateRoot::open("owner-journal");
     let mut owner = machine.owner().unwrap();
     owner.activate_injected(reservation('7')).unwrap();
-    let basic: RecordCheck = Arc::new(|original, temporary| {
+    let basic: OwnerCheck = Arc::new(|original, temporary| {
         if !temporary && original.nonce == "7".repeat(64) {
             Ok(())
         } else {

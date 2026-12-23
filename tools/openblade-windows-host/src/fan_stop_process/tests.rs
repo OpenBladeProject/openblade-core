@@ -984,14 +984,17 @@ fn each_store_object_is_checked_by_its_own_rule() {
     }
     let calls = |code: &str, name: &str| code.matches(&format!("{name}(")).count();
     // The guardian's own image and the Service's, each with its directory.
-    assert_eq!(calls(SOURCE, "verify_installed_image"), 2);
-    assert_eq!(calls(SOURCE, "verify_trusted_image"), 0);
-    let image = body(
-        INSTALLATION,
-        "pub(crate) fn verify_installed_image(",
-        "\n}\n",
-    );
-    assert_eq!(calls(image, "verify_trusted_image"), 2);
+    assert_eq!(calls(SOURCE, "pin_installed_image"), 2);
+    assert_eq!(calls(SOURCE, "pin_image_admitting"), 0);
+    let image = body(INSTALLATION, "pub(crate) fn pin_installed_image(", "\n}\n");
+    assert!(image.contains("pin_image_admitting(image, trusted_image)"));
+    let image = body(INSTALLATION, "pub(crate) fn pin_image_admitting(", "\n}\n");
+    assert!(image.contains("verify_descriptor(&directory, rule)"));
+    assert!(image.contains("verify_descriptor(&file, rule)"));
+    // The proxy holds its verified image until the owner exists.
+    let proxy = body(SOURCE, "fn run_proxy(", "\n}\n");
+    let started = proxy.find("start_owner(executable").unwrap();
+    assert!(proxy.find("drop((read, lifetime, image))").unwrap() > started);
     assert_eq!(calls(SOURCE, "verify_protected_directory"), 2);
     let open = body(SOURCE, "    fn open(path: &Path)", "\n    }\n");
     let root = body(SOURCE, "    fn run_root(", "\n    }\n");
@@ -1419,6 +1422,15 @@ fn launch_refuses_everything_else() {
     // Exactly 128 UTF-16 units is admitted.
     let bounded = format!("OpenBlade.FanStop.{}", "x".repeat(110));
     assert!(launch::parse(&strings(&["--proxy", &bounded, COMPACT, STORE])).is_some());
+}
+
+/// The package recipe puts both images beside each other in an epoch's app
+/// folder under these names, so the guardian finds itself and its Service there
+/// (`native_package::tests::guardian_role` pins the recipe's).
+#[test]
+fn the_guardian_and_its_service_have_their_package_names() {
+    assert_eq!(launch::IMAGE_NAME, "OpenBlade.FanStop.Guardian.exe");
+    assert_eq!(launch::SERVICE_IMAGE_NAME, "OpenBlade.Service.exe");
 }
 
 /// Managed `AppendArgument`'s quoting, which the CRT reads back verbatim.

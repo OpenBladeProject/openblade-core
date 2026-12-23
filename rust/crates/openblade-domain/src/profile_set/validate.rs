@@ -316,6 +316,7 @@ impl Validator {
             // A storage-only policy never admits a new combination or flag.
             None => {
                 custom.cpu == Level::BOOST
+                    || custom.gpu == Level::BOOST
                     || (custom.cpu, custom.gpu) == (Level::HIGH, Level::HIGH)
                     || custom.maximum_fans
             }

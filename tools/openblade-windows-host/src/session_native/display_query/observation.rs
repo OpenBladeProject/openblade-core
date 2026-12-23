@@ -206,6 +206,32 @@ impl Snapshot {
             .filter(|_| self.is_available)
     }
 
+    /// Whether the internal display was read.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn available(&self) -> bool {
+        self.is_available
+    }
+
+    /// Managed `Blade18FnActionExecutor.CycleRefreshRateAsync`: the fixed
+    /// refresh option after the current one, in the offered order and
+    /// wrapping. The first follows a dynamic or unclassified current rate;
+    /// fewer than two fixed options have none to cycle to.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn next_fixed_refresh(&self) -> Option<&str> {
+        let current = self.current_refresh_key.as_deref();
+        let fixed: Vec<&str> = self
+            .refresh_options
+            .iter()
+            .filter(|option| !option.is_dynamic)
+            .map(|option| option.key.as_str())
+            .collect();
+        let after = fixed
+            .iter()
+            .position(|key| Some(*key) == current)
+            .map_or(0, |index| index + 1);
+        (fixed.len() >= 2).then(|| fixed[after % fixed.len()])
+    }
+
     /// The active color-profile ID of this available snapshot under
     /// confirmed SDR (managed `ActiveColorProfileId`).
     #[cfg(feature = "agent-display-color-write-v1")]

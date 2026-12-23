@@ -22,14 +22,23 @@ use windows_sys::{
 
 const ZERO: &str = "0000000000000000000000000000000000000000000000000000000000000000";
 const DOMAIN: &[u8] = b"OpenBlade-Local-Dev-Deployment-Manifest-v1\0";
-const ROLES: &[u8] = b"OpenBlade.WindowsNativeRoles\0v1\0win-x64\0";
 #[path = "native_package/identity_bound.rs"]
 mod identity_bound;
 use identity_bound::MAX_IDENTITY_BYTES;
+#[path = "native_package/recipe.rs"]
+mod recipe;
+#[path = "native_package/sealed_launches.rs"]
+mod sealed_launches;
+use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[path = "native_package/guardian_image.rs"]
+mod guardian_image;
+#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+use openblade_windows_host::fan_stop_client::windows::GuardianImage;
 /// Largest base64 artifact record a package carries: up to 8193 bytes of
 /// record, which the managed encoder also refuses to exceed. An identity at
 /// `MAX_IDENTITY_BYTES` plus its size, digest and imports fits. The package's
-/// 16384-byte record bound limits the pair. The managed
+/// 16384-byte record bound limits all of them. The managed
 /// `NativeArtifact.MaximumRecordBase64` states the same value.
 const MAX_ARTIFACT_RECORD_BASE64: usize = 10924;
 
@@ -108,10 +117,11 @@ pub(crate) fn create_attempt_record(parent: &File, name: &str, bytes: &[u8]) -> 
     Ok(())
 }
 
-// One custody record plus 4096 launch/drain pairs is the shared C#/Rust limit.
-// Admission reserves the final drain slot; drain publication never checks it.
+// One custody record plus 4096 launch/drain pairs, beside the sealed files and
+// their stage, is the shared C#/Rust limit. Admission reserves the final drain
+// slot; drain publication never checks it.
 const MAXIMUM_ATTEMPTS: usize = 4096;
-const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS;
+const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 1;
 #[derive(Debug, PartialEq)]
 enum AttemptRefusal {
     BudgetExhausted,
@@ -127,20 +137,50 @@ impl std::error::Error for AttemptRefusal {}
 fn attempt_refusal(reason: AttemptRefusal) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
+/// The earlier launches of a generation that left no drain record, each as
+/// an owner record names its process (`pid:created`). Only `History::read`
+/// makes one, from the attempt history that
+/// `require_launch_budget` reads under the attempt custody, so no holder can
+/// claim that a launch drained.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Undrained(Vec<String>);
+impl Undrained {
+    /// Adds the launch of process `pid`, created at `created`.
+    fn add(&mut self, (pid, created): sealed_launches::Process) {
+        self.0.push(format!("{pid}:{created}"));
+    }
+    /// Whether `process`, as an owner record names it, is one of them.
+    pub(crate) fn holds(&self, process: &str) -> bool {
+        self.0.iter().any(|undrained| undrained == process)
+    }
+    #[cfg(test)]
+    pub(crate) fn of(processes: &[&str]) -> Self {
+        Self(
+            processes
+                .iter()
+                .map(|&process| process.to_owned())
+                .collect(),
+        )
+    }
+}
+/// Reads the generation's attempt history and admits the launch of `process`. An
+/// undrained older launch is retained. The result is not a drain certificate;
+/// recovery still refuses it, including after a later original's clean stop.
+/// The caller learns which are left (`InstalledPackage::undrained_launches`):
+/// one whose owner run is still open keeps every later process from writing.
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
-    epoch: &Epoch,
-    origin: &[u8],
-    image: &std::path::Path,
-    read_only_mailbox: bool,
-) -> io::Result<()> {
+    generation: &sealed_launches::Generation,
+    process: sealed_launches::Process,
+) -> io::Result<sealed_launches::History> {
     use std::collections::BTreeMap;
     if names.len() > MAXIMUM_ATTEMPT_ENTRIES {
         return Err(attempt_refusal(AttemptRefusal::HistoryOverLimit));
     }
     let mut launches = BTreeMap::new();
     let mut drains = BTreeMap::new();
+    let mut sealed = Vec::new();
     let mut custody = false;
     let malformed = || attempt_refusal(AttemptRefusal::MalformedHistory);
     for name in names {
@@ -149,6 +189,13 @@ fn require_launch_budget(
                 return Err(malformed());
             }
             custody = true;
+            continue;
+        }
+        if name == sealed_launches::STAGE {
+            continue;
+        }
+        if let Some(number) = sealed_launches::number(&name) {
+            sealed.push(number);
             continue;
         }
         let (target, key) = if let Some(key) = name.strip_prefix("launch-") {
@@ -165,51 +212,23 @@ fn require_launch_budget(
     if !custody {
         return Err(malformed());
     }
-    if launches.len() > MAXIMUM_ATTEMPTS || drains.len() > MAXIMUM_ATTEMPTS {
+    if launches.len() > MAXIMUM_ATTEMPTS
+        || drains.len() > MAXIMUM_ATTEMPTS
+        || sealed.len() > sealed_launches::MAXIMUM
+    {
         return Err(attempt_refusal(AttemptRefusal::HistoryOverLimit));
     }
-    for (name, bytes) in &launches {
-        let f = lines(bytes, "OpenBlade.NativeServiceLaunch.v1", 10).map_err(|_| malformed())?;
-        let owner = StartupOwner::parse(&encode(
-            "OpenBlade.NativeStartupOwner.v2",
-            &[f[0], f[2], f[5], f[6], f[7], f[9]],
-        ))
+    let history = sealed_launches::History::read(generation, sealed, &launches, &drains, read)
         .map_err(|_| malformed())?;
-        if f[0] != epoch.id
-            || f[1] != digest(origin)
-            || f[2] != epoch.request
-            || f[3] != epoch.package
-            || f[4] != epoch.service
-            || f[7] != "0"
-            || f[8] != "LocalSystem-primary-session0"
-            || owner.image != image
-            || name != &format!("{}-{}.bin", owner.pid, owner.created)
-        {
-            return Err(malformed());
-        }
-        if let Some(drain) = drains.get(name)
-            && *drain
-                != encode(
-                    if read_only_mailbox {
-                        "OpenBlade.NativeTransportDrain.v1"
-                    } else {
-                        "OpenBlade.NativeStatusDrain.v2"
-                    },
-                    &[&epoch.id, &digest(bytes), f[5], f[6]],
-                )
-        {
-            return Err(malformed());
-        }
-    }
-    if drains.keys().any(|key| !launches.contains_key(key)) {
-        return Err(malformed());
-    }
-    // An unmatched older launch is retained. This is not a drain certificate;
-    // recovery still refuses it, including after a later original's clean stop.
     if launches.len() == MAXIMUM_ATTEMPTS {
         return Err(attempt_refusal(AttemptRefusal::BudgetExhausted));
     }
-    Ok(())
+    // A launch still in a record file is refused by its create-new. A sealed
+    // one left no file to collide with.
+    if history.sealed.contains(&process) {
+        return Err(deny());
+    }
+    Ok(history)
 }
 
 fn publish_metadata_drain(
@@ -306,10 +325,17 @@ struct Epoch {
     agent: String,
     readiness: String,
     owner: String,
+    /// The Fan Stop guardian's artifact, which only a package that carries it names.
+    guardian: Option<String>,
 }
 impl Epoch {
     fn parse(bytes: &[u8]) -> io::Result<Self> {
-        let f = lines(bytes, "OpenBlade.NativeEpoch.v1", 11)?;
+        Self::parse_admitting(bytes, GUARDIAN_ADMITTED)
+    }
+    fn parse_admitting(bytes: &[u8], guardian: bool) -> io::Result<Self> {
+        let recipe = Recipe::of_epoch(bytes, guardian).ok_or_else(deny)?;
+        let f = lines(bytes, recipe.epoch_header, recipe.epoch_fields)?;
+        let guardian = recipe.has_guardian().then(|| f[11]);
         let ordinal = f[3].parse::<u64>().map_err(|_| deny())?;
         if !matches!(f[0], "Provisional" | "Committed" | "Unresolved" | "Retired")
             || !is_hex(f[1], 32)
@@ -326,6 +352,10 @@ impl Epoch {
             || !is_hex(f[9], 64)
             || !is_hex(f[10], 64)
             || (f[0] == "Committed") == (f[9] == ZERO)
+            // A guardian joins only the Service and Agent of its own build.
+            || guardian.is_some_and(|id| {
+                !artifact_id(id, GUARDIAN) || id[..64] != f[7][..64] || id[..64] != f[8][..64]
+            })
         {
             return Err(deny());
         }
@@ -341,7 +371,17 @@ impl Epoch {
             agent: f[8].into(),
             readiness: f[9].into(),
             owner: f[10].into(),
+            guardian: guardian.map(Into::into),
         })
+    }
+    fn recipe(&self) -> &'static Recipe {
+        Recipe::with_guardian(self.guardian.is_some())
+    }
+    /// The artifact each role image must be, in the recipe's order.
+    fn artifacts(&self) -> impl Iterator<Item = &str> {
+        [self.service.as_str(), &self.agent]
+            .into_iter()
+            .chain(self.guardian.as_deref())
     }
     fn same_origin(&self, other: &Self) -> bool {
         self.id == other.id
@@ -353,6 +393,7 @@ impl Epoch {
             && self.service == other.service
             && self.agent == other.agent
             && self.owner == other.owner
+            && self.guardian == other.guardian
     }
 }
 fn artifact_id(id: &str, role: &str) -> bool {
@@ -402,21 +443,125 @@ struct Enrollment {
 fn decode64(value: &str) -> io::Result<Vec<u8>> {
     decode64_bounded(value, 4096)
 }
-/// A package record's fields, with the Service and Agent artifact records it
-/// carries decoded. Both production readers parse through this after checking
-/// the bytes against the epoch's package digest.
+/// A package record's fields, with the artifact record of each role image it
+/// carries decoded, in the recipe's order. Both production readers take it
+/// from [`committed_package`], which checks the bytes against the epoch.
 struct PackageRecord<'a> {
+    recipe: &'static Recipe,
     fields: Vec<&'a str>,
-    service: Vec<u8>,
-    agent: Vec<u8>,
+    artifacts: Vec<Vec<u8>>,
 }
-fn package_record(bytes: &[u8]) -> io::Result<PackageRecord<'_>> {
-    let fields = lines(bytes, "OpenBlade.NativePackage.v2", 12)?;
+fn package_record_admitting(bytes: &[u8], guardian: bool) -> io::Result<PackageRecord<'_>> {
+    let recipe = Recipe::of_package(bytes, guardian).ok_or_else(deny)?;
+    let fields = lines(bytes, recipe.package_header, recipe.package_fields)?;
+    if fields[10] != recipe.name {
+        return Err(deny());
+    }
     Ok(PackageRecord {
-        service: decode64_bounded(fields[8], MAX_ARTIFACT_RECORD_BASE64)?,
-        agent: decode64_bounded(fields[9], MAX_ARTIFACT_RECORD_BASE64)?,
+        artifacts: recipe
+            .images
+            .iter()
+            .map(|image| decode64_bounded(fields[image.record_field], MAX_ARTIFACT_RECORD_BASE64))
+            .collect::<io::Result<_>>()?,
+        recipe,
         fields,
     })
+}
+/// The package record that `epoch` commits to, of the epoch's own version.
+fn committed_package<'a>(bytes: &'a [u8], epoch: &Epoch) -> io::Result<PackageRecord<'a>> {
+    committed_package_admitting(bytes, epoch, GUARDIAN_ADMITTED)
+}
+fn committed_package_admitting<'a>(
+    bytes: &'a [u8],
+    epoch: &Epoch,
+    guardian: bool,
+) -> io::Result<PackageRecord<'a>> {
+    if digest(bytes) != epoch.package {
+        return Err(deny());
+    }
+    let package = package_record_admitting(bytes, guardian)?;
+    if package.recipe != epoch.recipe() {
+        return Err(deny());
+    }
+    Ok(package)
+}
+/// A package record names the installation of its epoch and exactly the signed
+/// release read beside it: manifest, signature, key and installer.
+fn require_release_binding(
+    f: &[&str],
+    installation: &str,
+    release: &Release,
+    manifest: &[u8],
+    signature: &[u8],
+) -> io::Result<()> {
+    if f[0] != "LocalDev"
+        || f[1] != installation
+        || f[1] != release.installation_id.replace('-', "")
+        || f[2] != release.installer_sha256
+        || f[3] != release.installer_size.to_string()
+        || f[4] != digest(manifest)
+        || f[5] != digest(signature)
+        || f[6] != release.signing_key_id
+    {
+        return Err(deny());
+    }
+    Ok(())
+}
+/// The digest roles.bin lists for each role image, in the recipe's order.
+fn role_digests(inventory: &[u8], recipe: &Recipe, release: &Release) -> io::Result<Vec<[u8; 32]>> {
+    let build = inventory
+        .strip_prefix(recipe.inventory_header)
+        .filter(|rest| rest.len() == 28 + 32 * recipe.images.len())
+        .ok_or_else(deny)?;
+    if hex(&build[..20]) != release.source_revision {
+        return Err(deny());
+    }
+    let version: Vec<_> = release
+        .version
+        .split('.')
+        .map(|s| s.parse::<u16>().map_err(|_| deny()))
+        .collect::<io::Result<_>>()?;
+    for (i, v) in version.iter().enumerate() {
+        if build[20 + i * 2..22 + i * 2] != v.to_le_bytes() {
+            return Err(deny());
+        }
+    }
+    let digests = build[28..].as_chunks().0.to_vec();
+    if (1..digests.len()).any(|i| digests[i..].contains(&digests[i - 1])) {
+        return Err(deny());
+    }
+    Ok(digests)
+}
+/// Each role image is the one its artifact record, the inventory and the
+/// epoch name, and all of them come from one package version.
+fn require_role_images(
+    package: &PackageRecord<'_>,
+    images: &[Vec<u8>],
+    digests: &[[u8; 32]],
+    epoch: &Epoch,
+    release: &Release,
+) -> io::Result<()> {
+    let recipe = package.recipe;
+    if recipe != epoch.recipe()
+        || images.len() != recipe.images.len()
+        || digests.len() != images.len()
+    {
+        return Err(deny());
+    }
+    for (((role, record), (image, listed)), artifact) in recipe
+        .images
+        .iter()
+        .zip(&package.artifacts)
+        .zip(images.iter().zip(digests))
+        .zip(epoch.artifacts())
+    {
+        if inspect_artifact(record, image, role.role, release)? != artifact
+            || listed[..] != Sha256::digest(image)[..]
+        {
+            return Err(deny());
+        }
+    }
+    Ok(())
 }
 fn decode64_bounded(value: &str, maximum: usize) -> io::Result<Vec<u8>> {
     if value.is_empty() || !value.len().is_multiple_of(4) || value.len() > maximum {
@@ -680,9 +825,24 @@ fn compiled_record(image: &[u8]) -> io::Result<&[u8]> {
     result.ok_or_else(deny)
 }
 
+const GUARDIAN_HOST: &str = "service-fan-stop-guardian-host-v1";
+const GUARDIAN_FEATURES: &str =
+    "driver-api-trust,service-fan-stop-guardian-host-v1,service-fan-stop-guardian-v1";
+
 // This contract is authenticated transitively by signed package -> exact PE ->
 // .obid. Neither an incoming image nor a policy label grants old-epoch rights.
 fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Result<()> {
+    if role == GUARDIAN {
+        // The one build this role has: Cargo's feature closure of the host
+        // feature, and the capability build.rs records for it. The other two
+        // roles refuse the guardian's features below, so its image fits
+        // neither of their slots.
+        return if schema == 2 && features == GUARDIAN_FEATURES && value == GUARDIAN_HOST {
+            Ok(())
+        } else {
+            Err(deny())
+        };
+    }
     let features: Vec<_> = features.split(',').collect();
     let has = |name| features.contains(&name);
     let metadata = has("service-metadata-only-v1");
@@ -763,13 +923,13 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     }
     // The Fan Stop guardian owner holds InpOut and the duty session in its
     // own process (`fan_stop_process`); the library refuses to build it
-    // beside either entry. Refuse its feature and marker by name too, so no
-    // record can carry it into a package.
-    const FAN_STOP_GUARDIAN: &str = "service-fan-stop-guardian-v1";
-    if has(FAN_STOP_GUARDIAN)
-        || value
-            .split(',')
-            .any(|capability| capability == FAN_STOP_GUARDIAN)
+    // beside either entry. Refuse the features of the owner and of its
+    // process, and their markers, by name too, so no record can carry them
+    // into a package.
+    const FAN_STOP_GUARDIAN: [&str; 2] = ["service-fan-stop-guardian-v1", GUARDIAN_HOST];
+    if FAN_STOP_GUARDIAN
+        .iter()
+        .any(|&name| has(name) || value.split(',').any(|capability| capability == name))
     {
         return Err(deny());
     }
@@ -1392,9 +1552,14 @@ pub(crate) fn ends_with_marker_for_tests(capabilities: &str, marker: &str) -> bo
     stripped.ends_with(&format!(",{marker}"))
 }
 
+/// What the Service of this compiled identity may do at startup. No other
+/// role has a startup policy.
 fn startup_policy(identity: &[u8]) -> io::Result<&'static str> {
     if identity.starts_with(b"OpenBlade.NativeArtifact.v2\n") {
         let f = lines(identity, "OpenBlade.NativeArtifact.v2", 8)?;
+        if f[1] != "service" {
+            return Err(deny());
+        }
         capabilities(2, f[1], f[4], f[7])?;
         Ok(
             if f[7] == "private-service-custody-v1,service-metadata-only-v1" {
@@ -1422,7 +1587,10 @@ fn startup_policy(identity: &[u8]) -> io::Result<&'static str> {
             },
         )
     } else {
-        lines(identity, "OpenBlade.NativeArtifact.v1", 7)?;
+        let f = lines(identity, "OpenBlade.NativeArtifact.v1", 7)?;
+        if f[1] != "service" {
+            return Err(deny());
+        }
         Ok("metadata-only-no-firmware")
     }
 }
@@ -1464,10 +1632,10 @@ fn inspect_artifact(
     ordered.sort_unstable();
     ordered.dedup();
     if features != ordered
-        || !features.contains(&if role == "service" {
-            "installed-service-candidate"
-        } else {
-            "native-agent-entry-compile-check"
+        || !features.contains(&match role {
+            "service" => "installed-service-candidate",
+            GUARDIAN => GUARDIAN_HOST,
+            _ => "native-agent-entry-compile-check",
         })
     {
         return Err(deny());
@@ -1716,9 +1884,43 @@ pub(crate) struct InstalledPackage {
     startup_owner: Option<crate::retained_process::RetainedProcessInstance>,
     service_identity: Vec<u8>,
     agent_identity: Vec<u8>,
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    guardian_image: Option<GuardianImage>,
     committed_phase_retained: bool,
     service_custody: Option<File>,
-    service_attempt: Option<(File, String)>,
+    service_attempt: Option<ServiceAttempt>,
+}
+/// This process's launch in its generation's attempt history.
+struct ServiceAttempt {
+    /// The attempts directory, under the retained service custody.
+    attempts: File,
+    /// The digest of this process's launch record.
+    launch: String,
+    /// The earlier launches of this generation without a drain record.
+    undrained: Undrained,
+    generation: sealed_launches::Generation,
+    /// The earlier launches that may be sealed.
+    foldable: sealed_launches::Foldable,
+}
+impl ServiceAttempt {
+    /// Seals the earlier launches that drained (`Foldable::seal`), whose
+    /// records and stage pass `check`, for `time` at most.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn seal_drained(
+        &mut self,
+        time: std::time::Duration,
+        check: &dyn Fn(&File) -> io::Result<()>,
+    ) -> io::Result<()> {
+        self.foldable.seal(
+            &self.generation,
+            &crate::sealed_files::Folder {
+                directory: &self.attempts,
+                check,
+                until: std::time::Instant::now() + time,
+                boundary: &|_| Ok(()),
+            },
+        )
+    }
 }
 impl InstalledPackage {
     // This fixed metadata-only entry contract is committed by the signed service
@@ -1731,7 +1933,6 @@ impl InstalledPackage {
         session: u32,
         image: &std::path::Path,
     ) -> io::Result<()> {
-        use std::os::windows::ffi::OsStrExt;
         if self.service_custody.is_some()
             || pid == 0
             || created == 0
@@ -1784,29 +1985,19 @@ impl InstalledPackage {
         let submission =
             retain_bytes(&self.directories[0], "submission.bin", 2048, &mut self.held)?;
         require_submission(&self.epoch, &origin, &submission)?;
-        let path: Vec<u8> = image
-            .as_os_str()
-            .encode_wide()
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        if path.is_empty() || path.len() > 8192 {
-            return Err(deny());
-        }
-        let bytes = encode(
-            "OpenBlade.NativeServiceLaunch.v1",
-            &[
-                &self.epoch.id,
-                &digest(&origin),
-                &self.epoch.request,
-                &self.epoch.package,
-                &self.epoch.service,
-                &pid.to_string(),
-                &created.to_string(),
-                &session.to_string(),
-                "LocalSystem-primary-session0",
-                &encode64(&path),
-            ],
-        );
+        let generation = sealed_launches::Generation::new(
+            &self.epoch,
+            &origin,
+            image,
+            matches!(
+                startup_policy(&self.service_identity)?,
+                "service-mailbox-observation-v1"
+                    | "service-thermal-mutation-v1"
+                    | "service-fan-mutation-v2"
+                    | "service-battery-policy-v1"
+                    | "service-temporary-charge-v1"
+            ),
+        )?;
         // The retained directory ancestry prevents path replacement during this
         // bounded enumeration; individual records are opened relative to it.
         let attempt_path = self
@@ -1821,7 +2012,8 @@ impl InstalledPackage {
                 entry.and_then(|entry| entry.file_name().into_string().map_err(|_| deny()))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        require_launch_budget(
+        let process = (pid, created);
+        let history = require_launch_budget(
             names,
             |name| {
                 let mut record = paths::open_relative(
@@ -1836,21 +2028,46 @@ impl InstalledPackage {
                 paths::verify_security(&record, Policy::Record)?;
                 read_bytes(&mut record, 16384)
             },
-            &self.epoch,
-            &origin,
-            image,
-            matches!(
-                startup_policy(&self.service_identity)?,
-                "service-mailbox-observation-v1"
-                    | "service-thermal-mutation-v1"
-                    | "service-fan-mutation-v2"
-                    | "service-battery-policy-v1"
-                    | "service-temporary-charge-v1"
-            ),
+            &generation,
+            process,
         )?;
-        create_attempt_record(&attempts, &format!("launch-{pid}-{created}.bin"), &bytes)?;
-        self.service_attempt = Some((attempts, digest(&bytes)));
+        let bytes = generation.launch(process);
+        create_attempt_record(&attempts, &sealed_launches::launch_name(process), &bytes)?;
+        self.service_attempt = Some(ServiceAttempt {
+            attempts,
+            launch: digest(&bytes),
+            undrained: history.undrained,
+            generation,
+            foldable: history.foldable,
+        });
         Ok(())
+    }
+    /// The earlier processes of this generation that left no drain record,
+    /// as this process's attempt found the history under the custody it
+    /// still holds. Without an attempt nothing is known.
+    pub(crate) fn undrained_launches(&self) -> io::Result<Undrained> {
+        if self.service_custody.is_none() {
+            return Err(deny());
+        }
+        self.service_attempt
+            .as_ref()
+            .map(|attempt| attempt.undrained.clone())
+            .ok_or_else(deny)
+    }
+    /// Seals the drained launches of earlier processes, under the custody this
+    /// process still holds. `Origin::seal_drained_launches` takes the proof of a
+    /// clean end that this needs.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn seal_drained_launches(&mut self) -> io::Result<()> {
+        if self.service_custody.is_none() {
+            return Err(deny());
+        }
+        self.service_attempt
+            .as_mut()
+            .ok_or_else(deny)?
+            .seal_drained(crate::sealed_files::FOLD_TIME, &|file| {
+                paths::verify_security(file, Policy::Record)
+            })
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
         if matches!(
@@ -1863,7 +2080,9 @@ impl InstalledPackage {
         ) {
             return Err(deny());
         }
-        let (attempts, launch) = self.service_attempt.as_ref().ok_or_else(deny)?;
+        let ServiceAttempt {
+            attempts, launch, ..
+        } = self.service_attempt.as_ref().ok_or_else(deny)?;
         if self.service_custody.is_none() {
             return Err(deny());
         }
@@ -1872,7 +2091,9 @@ impl InstalledPackage {
         })
     }
     pub(crate) fn record_transport_drain(&self, pid: u32, created: u64) -> io::Result<()> {
-        let (attempts, launch) = self.service_attempt.as_ref().ok_or_else(deny)?;
+        let ServiceAttempt {
+            attempts, launch, ..
+        } = self.service_attempt.as_ref().ok_or_else(deny)?;
         if self.service_custody.is_none()
             || !matches!(
                 startup_policy(&self.service_identity)?,
@@ -1940,6 +2161,12 @@ impl InstalledPackage {
             &self.agent_identity
         }
     }
+    /// The Fan Stop guardian image this package carries, held open like the
+    /// other role images, or `None` for a package without one.
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    pub(crate) fn guardian_image(&self) -> Option<GuardianImage> {
+        self.guardian_image.clone()
+    }
     pub(crate) fn epoch_id(&self) -> &str {
         &self.epoch.id
     }
@@ -2004,7 +2231,10 @@ impl InstalledPackage {
                 self.commitment = Sha256::digest(&self.selection).into();
                 self.startup_owner = None;
             }
-            app_names(self.service_path.parent().ok_or_else(deny)?)?;
+            app_names(
+                self.service_path.parent().ok_or_else(deny)?,
+                self.epoch.recipe(),
+            )?;
             if let Some(owner) = &mut self.startup_owner {
                 owner
                     .check_live()
@@ -2056,14 +2286,14 @@ fn retain_bytes(parent: &File, name: &str, max: u64, held: &mut Vec<File>) -> io
     held.push(file);
     Ok(bytes)
 }
-fn app_names(app_path: &std::path::Path) -> io::Result<()> {
+fn app_names(app_path: &std::path::Path, recipe: &Recipe) -> io::Result<()> {
     let mut names = std::fs::read_dir(app_path)?
         .map(|e| e.map(|e| e.file_name()))
         .collect::<io::Result<Vec<_>>>()?;
     names.sort();
-    if names
-        != ["OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe"].map(std::ffi::OsString::from)
-    {
+    let mut expected: Vec<_> = recipe.images.iter().map(|image| image.file).collect();
+    expected.sort_unstable();
+    if names != expected {
         return Err(deny());
     }
     Ok(())
@@ -2182,48 +2412,18 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         None
     };
     let package = retain_bytes(&generation, "package.bin", 16384, &mut held)?;
-    if digest(&package) != epoch.package {
-        return Err(deny());
-    }
-    let PackageRecord {
-        fields: f,
-        service: service_record,
-        agent: agent_record,
-    } = package_record(&package)?;
+    let package = committed_package(&package, &epoch)?;
+    let (f, recipe) = (&package.fields, package.recipe);
     let manifest = retain_bytes(&generation, "release.json", 4096, &mut held)?;
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
     let release = authenticate_bound_projection(&projection, f[11], &manifest, &signature)?;
-    if f[0] != "LocalDev"
-        || f[1] != epoch.installation
-        || f[1] != release.installation_id.replace('-', "")
-        || f[2] != release.installer_sha256
-        || f[3] != release.installer_size.to_string()
-        || f[4] != digest(&manifest)
-        || f[5] != digest(&signature)
-        || f[6] != release.signing_key_id
-        || f[10] != "two-executables-static-crt-system-imports-v2"
-    {
-        return Err(deny());
-    }
+    require_release_binding(f, &epoch.installation, &release, &manifest, &signature)?;
     let inventory = retain_bytes(&generation, "roles.bin", 4096, &mut held)?;
-    if digest(&inventory) != f[7]
-        || inventory.len() != ROLES.len() + 28 + 64
-        || !inventory.starts_with(ROLES)
-        || hex(&inventory[ROLES.len()..ROLES.len() + 20]) != release.source_revision
-    {
+    if digest(&inventory) != f[7] {
         return Err(deny());
     }
-    let version: Vec<_> = release
-        .version
-        .split('.')
-        .map(|s| s.parse::<u16>().map_err(|_| deny()))
-        .collect::<io::Result<_>>()?;
-    for (i, v) in version.iter().enumerate() {
-        if inventory[ROLES.len() + 20 + i * 2..ROLES.len() + 22 + i * 2] != v.to_le_bytes() {
-            return Err(deny());
-        }
-    }
+    let digests = role_digests(&inventory, recipe, &release)?;
     let mut original = open_file(&generation, "package.exe", false)?;
     if original.metadata()?.len() != release.installer_size {
         return Err(deny());
@@ -2252,21 +2452,19 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     // Protected projection custody is part of the privileged installer TCB. The
     // original signed package remains independently verifiable, not a live HMAC.
     let app_path = root_path.join(&epoch.id).join("app");
-    app_names(&app_path)?;
-    let service = retain_bytes(&app, "OpenBlade.Service.exe", 64 * 1024 * 1024, &mut held)?;
-    let agent = retain_bytes(
-        &app,
-        "OpenBlade.SessionAgent.exe",
-        64 * 1024 * 1024,
-        &mut held,
-    )?;
-    if inspect_artifact(&service_record, &service, "service", &release)? != epoch.service
-        || inspect_artifact(&agent_record, &agent, "agent", &release)? != epoch.agent
-        || inventory[inventory.len() - 64..inventory.len() - 32] != Sha256::digest(&service)[..]
-        || inventory[inventory.len() - 32..] != Sha256::digest(&agent)[..]
-    {
-        return Err(deny());
-    }
+    app_names(&app_path, recipe)?;
+    let mut image_files = Vec::with_capacity(recipe.images.len());
+    let images = recipe
+        .images
+        .iter()
+        .map(|image| retain_bytes(&app, image.file, 64 * 1024 * 1024, &mut image_files))
+        .collect::<io::Result<Vec<_>>>()?;
+    require_role_images(&package, &images, &digests, &epoch, &release)?;
+    // Every recipe lists the Service and the Session Agent first.
+    let (service, agent) = (&images[0], &images[1]);
+    #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+    let guardian_image = guardian_image::held(recipe, &app_path, &digests, &image_files)?;
+    held.append(&mut image_files);
     held.push(root_record);
     let mut result = InstalledPackage {
         root,
@@ -2280,8 +2478,10 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
         commitment: Sha256::digest(&selection).into(),
         denied: false,
         promotion: Promotion::default(),
-        service_identity: compiled_record(&service)?.to_vec(),
-        agent_identity: compiled_record(&agent)?.to_vec(),
+        service_identity: compiled_record(service)?.to_vec(),
+        agent_identity: compiled_record(agent)?.to_vec(),
+        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+        guardian_image,
         committed_phase_retained: epoch.phase == "Committed",
         epoch,
         startup_owner,
@@ -2353,30 +2553,16 @@ pub(crate) fn historical_battery_producer(
         return Err(deny());
     }
     let package = retain_bytes(&generation, "package.bin", 16384, &mut held)?;
-    if digest(&package) != origin.package {
-        return Err(deny());
-    }
     let PackageRecord {
         fields: f,
-        service: service_record,
+        artifacts,
         ..
-    } = package_record(&package)?;
+    } = committed_package(&package, &origin)?;
     let manifest = retain_bytes(&generation, "release.json", 4096, &mut held)?;
     let signature = retain_bytes(&generation, "release.sig", 64, &mut held)?;
     let projection = retain_bytes(&generation, "verification.bin", 2048, &mut held)?;
     let release = authenticate_bound_projection(&projection, f[11], &manifest, &signature)?;
-    if f[0] != "LocalDev"
-        || f[1] != origin.installation
-        || f[1] != release.installation_id.replace('-', "")
-        || f[2] != release.installer_sha256
-        || f[3] != release.installer_size.to_string()
-        || f[4] != digest(&manifest)
-        || f[5] != digest(&signature)
-        || f[6] != release.signing_key_id
-        || f[10] != "two-executables-static-crt-system-imports-v2"
-    {
-        return Err(deny());
-    }
+    require_release_binding(&f, &origin.installation, &release, &manifest, &signature)?;
     let mut original = open_file(&generation, "package.exe", false)?;
     if original.metadata()?.len() != release.installer_size {
         return Err(deny());
@@ -2403,7 +2589,7 @@ pub(crate) fn historical_battery_producer(
     paths::verify_security(&app, Policy::Directory { extra_rights: 0 })?;
     let service = retain_bytes(&app, "OpenBlade.Service.exe", 64 * 1024 * 1024, &mut held)?;
     let policy = startup_policy(compiled_record(&service)?)?;
-    if inspect_artifact(&service_record, &service, "service", &release)? != artifact
+    if inspect_artifact(&artifacts[0], &service, "service", &release)? != artifact
         || !matches!(
             policy,
             "service-battery-policy-v1" | "service-temporary-charge-v1"

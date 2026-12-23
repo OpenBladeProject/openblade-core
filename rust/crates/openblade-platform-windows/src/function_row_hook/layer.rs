@@ -67,20 +67,26 @@ pub struct LayerObservation {
     pub touchpad: bool,
 }
 
-const PROFILE_BITS: u64 = 0x1F;
-const ADMITTED: u64 = 1 << 5;
-const WINDOWS_HOOK: u64 = 1 << 6;
-const PERFORMANCE: u64 = 1 << 7;
-const REFRESH_RATE: u64 = 1 << 8;
-const TOUCHPAD: u64 = 1 << 9;
+const PROFILE_BITS: u64 = 0xFF;
+const ADMITTED: u64 = 1 << 8;
+const WINDOWS_HOOK: u64 = 1 << 9;
+const PERFORMANCE: u64 = 1 << 10;
+const REFRESH_RATE: u64 = 1 << 11;
+const TOUCHPAD: u64 = 1 << 12;
 const _: () = assert!(PROFILES.len() < PROFILE_BITS as usize);
 const _: () = assert!(TOUCHPAD < 1 << super::OBSERVATION_BITS);
+
+/// Whether both are the same laptop's profile. The USB product decides: two
+/// products share the model number RZ09-0238.
+fn same_laptop(left: &Profile, right: &Profile) -> bool {
+    left.usb_product_id == right.usb_product_id
+}
 
 impl LayerObservation {
     fn index(profile: &Profile) -> u64 {
         PROFILES
             .iter()
-            .position(|candidate| candidate.model_number == profile.model_number)
+            .position(|candidate| same_laptop(candidate, profile))
             .map_or(0, |index| index as u64 + 1)
     }
 
@@ -367,7 +373,7 @@ pub(super) fn refuse_exclusive() -> Exclusive {
 
 /// The laptop keyboard of `profile` sent this packet.
 pub(super) fn same_profile(keyboard: Option<&'static Profile>, profile: &Profile) -> bool {
-    keyboard.is_some_and(|keyboard| keyboard.model_number == profile.model_number)
+    keyboard.is_some_and(|keyboard| same_laptop(keyboard, profile))
 }
 
 /// The profile whose laptop keyboard has this device path's product ID.

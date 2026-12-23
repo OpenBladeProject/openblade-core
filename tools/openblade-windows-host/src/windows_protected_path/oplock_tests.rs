@@ -39,11 +39,21 @@ const FSCTL_REQUEST_OPLOCK: u32 = 0x0009_0240;
 /// an unacknowledged break never returns while the holder is alive.
 const BOUND: Duration = Duration::from_secs(10);
 
+/// Repeats `scenario` while it says, with `None`, that another program on this
+/// PC held one of its files past a bound. A virus scanner does that to new
+/// files on a busy machine, and what ends there is what the bounds are for.
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(crate) fn undisturbed<T>(mut scenario: impl FnMut() -> Option<T>) -> T {
+    (0..20)
+        .find_map(|_| scenario())
+        .expect("a scenario that no other program disturbs")
+}
+
 /// `<temp>\OpenBlade.OplockFixture-*`, removed when dropped.
-struct Fixture(PathBuf);
+pub(crate) struct Fixture(pub(crate) PathBuf);
 
 impl Fixture {
-    fn new() -> Self {
+    pub(crate) fn new() -> Self {
         static NEXT: AtomicUsize = AtomicUsize::new(0);
         let nanos = SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -58,7 +68,7 @@ impl Fixture {
         fixture
     }
 
-    fn file(&self, name: &str) -> PathBuf {
+    pub(crate) fn file(&self, name: &str) -> PathBuf {
         let path = self.0.join(name);
         fs::write(&path, b"record").unwrap();
         path
@@ -71,7 +81,7 @@ impl Fixture {
     }
 
     /// The fixture directory, as admission holds a pinned parent.
-    fn parent(&self) -> File {
+    pub(crate) fn parent(&self) -> File {
         OpenOptions::new()
             .access_mode(ANCESTOR_ACCESS)
             .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
@@ -89,7 +99,7 @@ impl Drop for Fixture {
 
 /// An oplock whose holder never acknowledges a break. Dropping it closes the
 /// handle, which ends any break and completes the pending request.
-struct Oplock {
+pub(crate) struct Oplock {
     file: Option<File>,
     event: OwnedHandle,
     // The kernel writes these until the request completes.
@@ -107,6 +117,19 @@ impl Oplock {
             .open(path)
             .unwrap();
         Self::request(file, FSCTL_REQUEST_BATCH_OPLOCK, false)
+    }
+
+    /// A read and handle-caching oplock on a file opened for its attributes
+    /// alone, which any user that may list the folder can take past every
+    /// share mode.
+    pub(crate) fn attributes(path: &Path) -> Self {
+        let file = OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES | SYNCHRONIZE)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .custom_flags(FILE_FLAG_OVERLAPPED)
+            .open(path)
+            .unwrap();
+        Self::request(file, FSCTL_REQUEST_OPLOCK, true)
     }
 
     /// A read and handle-caching oplock on a directory listed sharing
@@ -177,7 +200,7 @@ impl Oplock {
 
     /// A holder that acknowledges as an indexer or backup holder does: it
     /// closes its handle `delay` after the break starts.
-    fn acknowledging_after(mut self, delay: Duration) -> Self {
+    pub(crate) fn acknowledging_after(mut self, delay: Duration) -> Self {
         let file = self.file.take();
         let event = self.event.as_raw_handle() as usize;
         self.acknowledger = Some(thread::spawn(move || {
@@ -194,7 +217,7 @@ impl Oplock {
     }
 
     /// The request completes when its break starts.
-    fn break_requested(&self) -> bool {
+    pub(crate) fn break_requested(&self) -> bool {
         // SAFETY: The event handle is owned by self.
         unsafe { WaitForSingleObject(self.event.as_raw_handle(), 0) == WAIT_OBJECT_0 }
     }
@@ -350,6 +373,32 @@ fn a_batch_oplock_holder_sharing_nothing_is_a_sharing_violation_at_once() {
     let parent = fixture.parent();
     let error = bounded(move || open_record(parent, "record.bin", FILE_GENERIC_READ)).unwrap_err();
     assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION as i32));
+}
+
+/// No share mode keeps a handle for attributes alone out, so anyone who may
+/// list a folder can put an oplock on a record that is open sharing nothing.
+/// The record still opens and reads beside it; only its rename and its delete
+/// wait for the holder (`held_file`).
+#[test]
+fn an_attribute_only_holder_passes_every_share_mode_and_blocks_no_read() {
+    let fixture = Fixture::new();
+    let path = fixture.file("record.bin");
+    let exclusive = OpenOptions::new()
+        .read(true)
+        .share_mode(0)
+        .open(&path)
+        .unwrap();
+    let oplock = Oplock::attributes(&path);
+    drop(exclusive);
+    let parent = fixture.parent();
+    let bytes = bounded(move || {
+        let mut bytes = Vec::new();
+        open_record(parent, "record.bin", FILE_GENERIC_READ)?.read_to_end(&mut bytes)?;
+        io::Result::Ok(bytes)
+    })
+    .unwrap();
+    assert_eq!(bytes, b"record");
+    assert!(!oplock.break_requested());
 }
 
 #[test]

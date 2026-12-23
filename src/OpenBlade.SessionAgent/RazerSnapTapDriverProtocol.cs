@@ -45,7 +45,6 @@ internal static class RazerSnapTapDriverProtocol
     internal const int NotificationLength = 0x130;
 
     // The driver returns STATUS_UNSUCCESSFUL when EnumInputHook reaches the end.
-    internal const uint EnumTerminalNtStatus = 0xC0000001;
     internal const int EnumTerminalWin32ErrorCode = 31;
 
     // A client-side corruption bound. The vendor list has no encoded count or static maximum.

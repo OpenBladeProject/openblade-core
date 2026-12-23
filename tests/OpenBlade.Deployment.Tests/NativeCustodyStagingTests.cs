@@ -294,7 +294,7 @@ public sealed partial class ManagedMailboxCorrectionTests
             string path = Path.Combine(root, "second.bin");
             var refusal = Assert.Throws<UnauthorizedAccessException>(() =>
                 files.Publish(path, NativeCanonical.Lines("OpenBlade.HeldEntryFixture.v1", "second")));
-            Assert.Equal("The native record staging directory is not private: " + files.Staging, refusal.Message);
+            Assert.Equal("The native folder is not private: " + files.Staging, refusal.Message);
             Assert.False(File.Exists(path));
             Assert.Empty(staging.EnumerateFileSystemInfos());
         }

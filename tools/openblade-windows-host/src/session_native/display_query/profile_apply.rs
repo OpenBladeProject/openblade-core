@@ -68,6 +68,8 @@
 //!    unavailable reply fails (managed `Failure(state.Message ?? ...)`,
 //!    Indeterminate after a submission) instead of being decided from it.
 //! 8. Each writer's own deviations apply to its step.
+//! 9. Before the gate, one read resolves what an unconfirmed function-row step
+//!    left in a configured field (`write::read_step_doubt`).
 use super::{
     brightness_write,
     color_write::{self, SetColorProfile},
@@ -466,9 +468,14 @@ pub(super) fn run<F: CheckpointFile, H: ProfileHost>(
     canceled: &AtomicBool,
 ) -> io::Result<ManualWriteOutcome> {
     let power = host.power();
-    if let Some(refused) = begin(recovery, request.settings.fields(), PAUSED, power, || {
-        host.query(brightness, canceled)
-    })? {
+    if let Some(refused) = begin(
+        brightness,
+        recovery,
+        request.settings.fields(),
+        PAUSED,
+        power,
+        || host.query(brightness, canceled),
+    )? {
         return Ok(refused.into());
     }
 

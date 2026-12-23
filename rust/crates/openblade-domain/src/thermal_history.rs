@@ -67,23 +67,22 @@ impl PerformanceOverride {
     }
 }
 
-/// Managed `CustomPerformanceSettings.IsWellFormed`: a defined CPU level
-/// (Low 0 to Boost 3), a GPU level of Low, Medium or High, the optional
-/// maximum-fan flag and optional legacy GPU offsets. Numbers must be in their
+/// Managed `CustomPerformanceSettings.IsWellFormed`: defined CPU and GPU
+/// levels (Low 0 to Boost 3), the optional maximum-fan flag and optional legacy GPU offsets. Numbers must be in their
 /// canonical integer form, so the managed reader's intent digest agrees.
 pub fn validate_custom_performance(v: &Value) -> io::Result<()> {
-    let level = |key: &str, max: u64| {
+    let level = |key: &str| {
         v[key]
             .as_u64()
-            .is_some_and(|n| n <= max && canonical_integer(&v[key]))
+            .is_some_and(|n| n <= 3 && canonical_integer(&v[key]))
     };
     let members = v.as_object().is_some_and(|o| {
         o.keys()
             .all(|k| ["cpu", "gpu", "maximumFans", "gpuClockOffsets"].contains(&k.as_str()))
     });
     if !members
-        || !level("cpu", 3)
-        || !level("gpu", 2)
+        || !level("cpu")
+        || !level("gpu")
         || v.get("maximumFans").is_some_and(|f| !f.is_boolean())
         || v.get("gpuClockOffsets")
             .is_some_and(|o| !o.is_null() && !valid_offsets(o, true))
@@ -909,6 +908,32 @@ mod tests {
                 Err(deny())
             } else {
                 Ok(())
+            }
+        }
+    }
+    /// Managed `IpcJsonValidation` refuses a member name it cannot decode as a
+    /// malformed message (`IpcJsonValidationTests`), at any depth.
+    #[test]
+    fn member_names_that_are_not_valid_text_are_refused() {
+        for (before, after) in [
+            ("{\"", "\":1}"),
+            ("{\"nested\":{\"", "\":1}}"),
+            ("[{\"nested\":[{\"", "\":1}]}]"),
+        ] {
+            for name in [
+                br"\ud800".as_slice(),
+                br"\udc00",
+                br"a\ud800b",
+                &[0xFF],
+                &[0xC3],
+                &[0xED, 0xA0, 0x80],
+            ] {
+                let payload = [before.as_bytes(), name, after.as_bytes()].concat();
+                assert!(validate_json_members(&payload).is_err(), "{name:?}");
+            }
+            for name in [r"\u0061", r"\ud83d\ude00", "\u{e9}"] {
+                let payload = format!("{before}{name}{after}");
+                validate_json_members(payload.as_bytes()).unwrap();
             }
         }
     }

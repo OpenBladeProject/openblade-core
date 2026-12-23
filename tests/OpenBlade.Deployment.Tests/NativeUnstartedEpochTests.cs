@@ -5,8 +5,13 @@ namespace OpenBlade.Deployment.Tests;
 // A Setup run that failed before any native start closes its own epoch, and
 // the managed Service's custody then admits it. Private filesystem only.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeUnstartedEpochTests
+public sealed class NativeUnstartedEpochTests : IDisposable
 {
+    // These cases count the files a publication leaves, not its oplock wait.
+    public NativeUnstartedEpochTests() =>
+        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
+    public void Dispose() => WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
+
     private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;
     private static readonly string[] Entries =
     [
@@ -28,8 +33,10 @@ public sealed class NativeUnstartedEpochTests
     private static NativeEpochReservation Fail(WindowsNativeEpochFiles files, WindowsNativePackage package, Guid request, NativeEpochBoundary boundary)
     {
         var reservation = new NativeEpochReservation();
-        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
-        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation));
+        // Only the injected stop counts: a publication that ran out of time on a
+        // busy computer also throws an IOException, and leaves fewer files.
+        Assert.Equal("prepare failed", Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
+        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation)).Message);
         return reservation;
     }
 
@@ -110,7 +117,7 @@ public sealed class NativeUnstartedEpochTests
     [InlineData("startup-policy.bin")]
     [InlineData("origin.bin")]
     [InlineData("app.reserved")]
-    public async Task ATornOrForeignEntryKeepsTheFenceAndPublishesNoSelection(string entry)
+    public async Task APreparationThatCannotBeFinishedIsMovedAsideOnlyWhenItIsSetupsOwn(string entry)
     {
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
         using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
@@ -120,10 +127,21 @@ public sealed class NativeUnstartedEpochTests
         byte[] torn = entry == "app.reserved" ? [1] : File.ReadAllBytes(path)[..^1];
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.Write)) { stream.SetLength(0); stream.Write(torn); }
         var refusal = await Record.ExceptionAsync(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
-        Assert.True(refusal is IOException or InvalidDataException, refusal?.ToString());
-        Assert.Equal(torn, File.ReadAllBytes(path));
         Assert.Null(files.ReadCurrent());
         Assert.Empty(Directory.EnumerateFiles(files.Root, "selection-*.bin"));
+        if (entry != "app.reserved")
+        {
+            // Torn by a power loss: the managed Service runs again at once.
+            Assert.Null(refusal);
+            Assert.Equal(torn, File.ReadAllBytes(Path.Combine(files.Abandoned, reservation.Epoch!, entry)));
+            Admit(files);
+            return;
+        }
+        // Setup never writes into a reservation. Both failures are reported.
+        var both = Assert.IsType<AggregateException>(refusal).InnerExceptions;
+        Assert.True(both[0] is IOException or InvalidDataException);
+        Assert.Equal(NativeRecoveryReason.UnknownBootstrapHistory, Assert.IsType<NativeRecoveryException>(both[1]).Reason);
+        Assert.Equal(torn, File.ReadAllBytes(path));
         Fenced(files);
     }
 
@@ -226,6 +244,27 @@ public sealed class NativeUnstartedEpochTests
         Fenced(files);
     }
 
+    // The disk is still full while Setup closes the preparation. Until the
+    // frontier exists it is moved aside, and the managed Service runs again.
+    [Theory]
+    [InlineData("origin.bin", true)]
+    [InlineData("Provisional.bin", true)]
+    [InlineData("selection-00000000000000000001-0.bin", false)]
+    [InlineData("current.bin", false)]
+    public async Task AClosingThatFailsBeforeTheFrontierMovesThePreparationAside(string record, bool moved)
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = Fail(files, package, request, NativeEpochBoundary.PackageWritten);
+        files.PublishedForTests = path => { if (Path.GetFileName(path) == record) { throw new IOException("disk full"); } };
+        var failure = await Record.ExceptionAsync(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+        files.PublishedForTests = null;
+        Assert.Equal(moved ? null : "disk full", failure?.Message);
+        Assert.Equal(moved, Directory.Exists(Path.Combine(files.Abandoned, reservation.Epoch!)));
+        if (moved) { Admit(files); } else { Fenced(files); }
+    }
+
     // Two Setup runs of one commitment share its request. Between this run's
     // own check and its retirement the other one can close this epoch and
     // publish its own, which this run must not retire.
@@ -262,8 +301,10 @@ public sealed class NativeUnstartedEpochTests
         public byte[] VerificationProjection => package.VerificationProjection;
         public System.Collections.Immutable.ImmutableArray<byte> ServiceImage => package.ServiceImage;
         public System.Collections.Immutable.ImmutableArray<byte> AgentImage => package.AgentImage;
+        public System.Collections.Immutable.ImmutableArray<byte> GuardianImage => package.GuardianImage;
         public NativeArtifact Service => package.Service;
         public NativeArtifact Agent => package.Agent;
+        public NativeArtifact? Guardian => package.Guardian;
         public void CopyPackageTo(Stream destination) => package.CopyPackageTo(destination);
         public void Dispose() { }
     }
@@ -282,6 +323,9 @@ public sealed class NativeUnstartedEpochTests
         Assert.False(File.Exists(Path.Combine(files.Root, reservation.Epoch!, "origin.bin")));
         Fenced(files);
     }
+
+    // Nothing in the product catches this, as nothing runs after a crash.
+    private sealed class CrashException : Exception;
 
     // A crash after each record the closing publishes, for a failure before
     // the frontier and one after it. The managed Service is fenced or admitted,
@@ -304,7 +348,7 @@ public sealed class NativeUnstartedEpochTests
             files.PublishedForTests = path =>
             {
                 published.Add(Path.GetFileName(path));
-                if (published.Count == crash) { throw new IOException("crash"); }
+                if (published.Count == crash) { throw new CrashException(); }
             };
             var failure = await Record.ExceptionAsync(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
             files.PublishedForTests = null;
@@ -330,11 +374,10 @@ public sealed class NativeUnstartedEpochTests
             else
             {
                 // Before the frontier the next run is the same as after a
-                // crashed Begin: the fence stays, or a retried install of this
-                // package supersedes the preparation.
+                // crashed Begin: Setup moves the preparation out of the store.
                 Fenced(files);
-                if (File.Exists(Path.Combine(files.Root, reservation.Epoch!, "package.bin")))
-                { using var next = WindowsNativeEpochTransaction.Begin(files, package, Guid.NewGuid()); }
+                Assert.Equal([reservation.Epoch!], WindowsNativeAbandonedPreparation.MoveAside(files));
+                Admit(files);
                 continue;
             }
             Assert.Equal(NativeEpochPhase.Retired, Current(files).Phase);

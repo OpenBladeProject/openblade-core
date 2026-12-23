@@ -242,6 +242,10 @@ const FIVE_PERCENT_LIMIT: Power = Power {
     }),
     ..NONE
 };
+const FIVE_PERCENT_LIMIT_AND_FULL_CHARGE: Power = Power {
+    temporary_full_charge: TemporaryFullCharge::Independent,
+    ..FIVE_PERCENT_LIMIT
+};
 
 pub(super) const RZ09_0581: Power = VALIDATED;
 pub(super) const RZ09_0528: Power = VALIDATED;
@@ -257,19 +261,16 @@ pub(super) const RZ09_0484: Power = Power {
     temporary_full_charge: TemporaryFullCharge::Independent,
     ..EVERY_PERCENT_LIMIT
 };
-pub(super) const RZ09_0508: Power = FIVE_PERCENT_LIMIT;
+pub(super) const RZ09_0508: Power = FIVE_PERCENT_LIMIT_AND_FULL_CHARGE;
 pub(super) const RZ09_0510: Power = Power {
     local_dimming: LocalDimming::ClearOnMiniLed,
-    ..FIVE_PERCENT_LIMIT
+    ..FIVE_PERCENT_LIMIT_AND_FULL_CHARGE
 };
 pub(super) const RZ09_0509: Power = Power {
     local_dimming: LocalDimming::ClearOnMiniLed,
-    ..FIVE_PERCENT_LIMIT
+    ..FIVE_PERCENT_LIMIT_AND_FULL_CHARGE
 };
-pub(super) const RZ09_0529: Power = Power {
-    temporary_full_charge: TemporaryFullCharge::Independent,
-    ..FIVE_PERCENT_LIMIT
-};
+pub(super) const RZ09_0529: Power = FIVE_PERCENT_LIMIT_AND_FULL_CHARGE;
 pub(super) const RZ09_0370: Power = NONE;
 pub(super) const RZ09_0427: Power = FIVE_PERCENT_LIMIT;
 pub(super) const RZ09_0421: Power = FIVE_PERCENT_LIMIT;
@@ -284,3 +285,21 @@ pub(super) const RZ09_0351: Power = NONE;
 pub(super) const RZ09_0369: Power = NONE;
 pub(super) const RZ09_0301: Power = NONE;
 pub(super) const RZ09_0300: Power = NONE;
+pub(super) const RZ09_03135: Power = NONE;
+pub(super) const RZ09_0329: Power = NONE;
+pub(super) const RZ09_0368: Power = NONE;
+pub(super) const RZ09_0367: Power = NONE;
+pub(super) const RZ09_0410: Power = NONE;
+pub(super) const RZ09_0485: Power = FIVE_PERCENT_LIMIT;
+pub(super) const RZ09_0288: Power = NONE;
+pub(super) const RZ09_0270: Power = NONE;
+pub(super) const RZ09_0238_0233: Power = NONE;
+pub(super) const RZ09_0238_0240: Power = NONE;
+pub(super) const RZ09_0281: Power = NONE;
+pub(super) const RZ09_0310: Power = NONE;
+pub(super) const RZ09_03102: Power = NONE;
+pub(super) const RZ09_0327: Power = NONE;
+pub(super) const RZ09_0582: Power = Power {
+    local_dimming: LocalDimming::ObservedOnly,
+    ..FIVE_PERCENT_LIMIT_AND_FULL_CHARGE
+};

@@ -41,10 +41,10 @@ use crate::{
     session_native::{function_key::FunctionKey, service_client::tests::fn_input_reset_updates},
 };
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
 const QUIET: u64 = 100;
 
-/// The managed v93 fixture status as a verified RZ09-0581 on AC with Driver
+/// The managed v94 fixture status as a verified RZ09-0581 on AC with Driver
 /// mode active, Balanced desired and confirmed, and Silent, Balanced,
 /// Performance and Custom admitted; `patch` changes it further.
 fn status(patch: impl FnOnce(&mut Value)) -> Status {
@@ -347,6 +347,35 @@ fn a_fn_input_reset_cancels_only_a_pending_fn_p() {
             matches!(&kept[..], [Call::Override(_), Call::Preview(2, None)]),
             "{kept:?}"
         );
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+    });
+}
+
+/// A suspend or resume runs the same managed reset, which no status brings: a
+/// Fn+P from before it is not sent after it.
+#[test]
+fn a_suspend_cancels_only_a_pending_fn_p() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        h.shortcuts.queue(Source::FunctionP);
+        settle().await;
+        assert_eq!(h.calls(), [Call::Preview(1, Some(0))]);
+        h.shortcuts.cancel_function_p();
+        h.shortcuts.cancel_function_p();
+        settle().await;
+        assert_eq!(h.calls(), [Call::Preview(1, None)]);
+        elapse(3000).await;
+        assert_eq!(h.calls(), []);
+        // The dedicated button's press survives, as managed keeps it.
+        h.shortcuts.queue(Source::DedicatedButton);
+        settle().await;
+        h.shortcuts.cancel_function_p();
+        settle().await;
+        assert!(matches!(h.calls()[..], [Call::Preview(2, Some(_))]));
+        elapse(3000).await;
+        assert!(matches!(h.calls()[..], [Call::Override(_), ..]));
         h.stop.send(true).unwrap();
         server.await.unwrap().unwrap();
     });

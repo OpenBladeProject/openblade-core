@@ -1,0 +1,492 @@
+{
+  "schemaVersion": 1,
+  "audit": "Custom CPU and GPU levels that Synapse leaves stored on the laptop",
+  "base": "ca3885d3",
+  "coordinates": "zero-based byte offsets of the first byte of each quoted snippet in the original file; not character offsets",
+  "physicalValidation": "none; vendor files inspected read-only; no vendor code executed and no hardware commands sent",
+  "trigger": "A Blade 18 (2025), RZ09-0529, tester reported an error when enabling Custom. The diagnostics export did not contain the failed attempt or the stored levels, so which of the two levels below was stored is not known.",
+  "findings": {
+    "maxLevels": "Products 711 and 737 offer Max (3) for the CPU and the GPU independently. This is a thermal level sent through 0D/07; native overclocking is a separate control.",
+    "overclockLevel": "Level 4 is the CPU level Synapse stores while CPU overclocking is on. Product 694 also stores it when its CPU power limit is active in Custom. When the stored CPU level already equals the requested one, every reviewed module also writes level 4 first. In both cases Synapse replaces it directly through 0D/07. Synapse's overclocking option also covers voltage and power settings, which OpenBlade does not change here."
+  },
+  "decisions": [
+    "RZ09-0529 and RZ09-0582 admit CPU and GPU levels 0-3 in every combination. No other model admits GPU level 3.",
+    "A stored CPU level 4 no longer blocks entering Custom, changing its levels or leaving it. The first level write replaces it and is confirmed by 0D/87. While it is active, OpenBlade reports Custom with unknown levels, so observation, fan control and recovery after an interrupted change keep working. OpenBlade never reports 4 as a level and never writes it.",
+    "Other stored values outside the model's levels still stop Custom before any write. Superseded by 2026-12-22-custom-levels-by-model.json for pairs that Synapse can store."
+  ],
+  "sources": [
+    {
+      "id": "711-ui",
+      "url": "https://apps.razer.com/synapse/products/711/ui/static/js/892.12b29c32.chunk.js",
+      "bytes": 437192,
+      "sha256": "FE1298AD9FAAE66301E76B439311F19393E4A46E1F8C5EB42B65350DA88F9100"
+    },
+    {
+      "id": "711-policy",
+      "url": "https://apps.razer.com/synapse/products/711/mw/6737.c63928b0e4fd1b7673b4.js",
+      "bytes": 2457106,
+      "sha256": "3EF16C0BEB5E8399CDEE51E9995A717E029CDF2125324735440B68A34D2D7B88"
+    },
+    {
+      "id": "711-main",
+      "url": "https://apps.razer.com/synapse/products/711/mw/main.1f8e0c604f19af3ea24c.js",
+      "bytes": 184695,
+      "sha256": "C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E"
+    },
+    {
+      "id": "711-device",
+      "url": "https://apps.razer.com/synapse/products/711/mw/rzDevice25.c8da1ead63e6cf002d32.js",
+      "bytes": 279417,
+      "sha256": "02C55B78B3EABDCC104D725C64C94CADE500FA78D29713ACE5FEF520D243EBB9"
+    },
+    {
+      "id": "737-ui",
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "bytes": 437472,
+      "sha256": "39443A44A291CE5C1C8D4FFDC93817BE22C67116F0A80A70032F1A15A0408B68"
+    },
+    {
+      "id": "737-policy",
+      "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+      "bytes": 2448469,
+      "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68"
+    },
+    {
+      "id": "737-main",
+      "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+      "bytes": 186284,
+      "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C"
+    },
+    {
+      "id": "737-device",
+      "url": "https://apps.razer.com/synapse/products/737/mw/rzDevice25.9aa2eada1e54a4c94cc6.js",
+      "bytes": 277459,
+      "sha256": "C748D9F1502784A24DE91670DDCB09229ACF5EC89E6F89E1EC1746D504E4FC99"
+    },
+    {
+      "id": "694-policy",
+      "url": "https://apps.razer.com/synapse/products/694/mw/6737.63910b6756fd6d249dc6.js",
+      "bytes": 2354604,
+      "sha256": "488D72368F0EBFB2A4DD80BE68E8C2BAB8020CBBCC65CA786757FEA79507B997"
+    }
+  ],
+  "snippets": [
+    {
+      "source": "711-ui",
+      "claim": "The performance page passes both Max flags and no unsupportedCpuBoostOption",
+      "offsetUtf8": 165848,
+      "text": "isMaxCpuSupported:!0,isMaxGpuSupported:!0"
+    },
+    {
+      "source": "711-ui",
+      "claim": "CPU list with Max as value 3",
+      "offsetUtf8": 83465,
+      "text": "ps=[{key:\"low\",name:y.luF,value:0},{key:\"medium\",name:y.wbE,value:1},{key:\"high\",name:y.jT4,value:2},{key:\"max\",name:y.ZuR,value:3}]"
+    },
+    {
+      "source": "711-ui",
+      "claim": "GPU list with Max as value 3",
+      "offsetUtf8": 83702,
+      "text": "hs=[{key:\"low\",name:y.luF,value:0},{key:\"medium\",name:y.wbE,value:1},{key:\"linear\",name:y.jT4,value:2},{key:\"max\",name:y.ZuR,value:3}]"
+    },
+    {
+      "source": "711-ui",
+      "claim": "The Max flags select those lists",
+      "offsetUtf8": 87200,
+      "text": "ue=(0,S.useMemo)(()=>j?ps:T?ds:ms,[T]),he=(0,S.useMemo)(()=>P?hs:us)"
+    },
+    {
+      "source": "711-ui",
+      "claim": "A click sends the list value unchanged",
+      "offsetUtf8": 88428,
+      "text": "Se=e=>{q(e),U.setAdvFanMode(e)},fe=e=>{Q(e),U.setAdvFanModeWattage(e)}"
+    },
+    {
+      "source": "711-policy",
+      "claim": "Entering Custom writes the CPU and GPU levels without reading the stored ones; CPU overclocking substitutes level kS",
+      "offsetUtf8": 1890647,
+      "text": "let t=a?m.kS:n.performanceSettings.cpu"
+    },
+    {
+      "source": "711-policy",
+      "claim": "The CPU level setter writes kS and reads it back only while the stored level equals the requested one, then writes the requested level",
+      "offsetUtf8": 1977324,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS),yield(0,g.yy)(100*Math.pow(2,r))"
+    },
+    {
+      "source": "711-main",
+      "claim": "kS is exported as g in module 7414",
+      "offsetUtf8": 119658,
+      "text": "kS:()=>g"
+    },
+    {
+      "source": "711-main",
+      "claim": "g is 4",
+      "offsetUtf8": 125203,
+      "text": ",g=4,C=window"
+    },
+    {
+      "source": "711-device",
+      "claim": "The CPU level setter header: three argument bytes, class 0D, command 07",
+      "offsetUtf8": 66563,
+      "text": "C=new Uint8Array([3,13,7])"
+    },
+    {
+      "source": "711-device",
+      "claim": "The GPU level setter uses the same header",
+      "offsetUtf8": 66685,
+      "text": "D=new Uint8Array([3,13,7])"
+    },
+    {
+      "source": "737-ui",
+      "claim": "The performance page passes both Max flags and no unsupportedCpuBoostOption",
+      "offsetUtf8": 175185,
+      "text": "isMaxCpuSupported:!0,isMaxGpuSupported:!0"
+    },
+    {
+      "source": "737-ui",
+      "claim": "CPU list with Max as value 3",
+      "offsetUtf8": 92802,
+      "text": "ps=[{key:\"low\",name:y.luF,value:0},{key:\"medium\",name:y.wbE,value:1},{key:\"high\",name:y.jT4,value:2},{key:\"max\",name:y.ZuR,value:3}]"
+    },
+    {
+      "source": "737-ui",
+      "claim": "GPU list with Max as value 3",
+      "offsetUtf8": 93039,
+      "text": "hs=[{key:\"low\",name:y.luF,value:0},{key:\"medium\",name:y.wbE,value:1},{key:\"linear\",name:y.jT4,value:2},{key:\"max\",name:y.ZuR,value:3}]"
+    },
+    {
+      "source": "737-ui",
+      "claim": "The Max flags select those lists",
+      "offsetUtf8": 96537,
+      "text": "ue=(0,S.useMemo)(()=>j?ps:T?ds:ms,[T]),he=(0,S.useMemo)(()=>P?hs:us)"
+    },
+    {
+      "source": "737-ui",
+      "claim": "A click sends the list value unchanged",
+      "offsetUtf8": 97765,
+      "text": "Se=e=>{q(e),U.setAdvFanMode(e)},fe=e=>{Q(e),U.setAdvFanModeWattage(e)}"
+    },
+    {
+      "source": "737-policy",
+      "claim": "Entering Custom writes the CPU and GPU levels without reading the stored ones; CPU overclocking substitutes level kS",
+      "offsetUtf8": 1391625,
+      "text": "let t=a?m.kS:n.performanceSettings.cpu"
+    },
+    {
+      "source": "737-policy",
+      "claim": "The CPU level setter writes kS and reads it back only while the stored level equals the requested one, then writes the requested level",
+      "offsetUtf8": 1477914,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS),yield(0,g.yy)(100*Math.pow(2,r))"
+    },
+    {
+      "source": "737-main",
+      "claim": "kS is exported as g in module 7414",
+      "offsetUtf8": 8677,
+      "text": "kS:()=>g"
+    },
+    {
+      "source": "737-main",
+      "claim": "g is 4",
+      "offsetUtf8": 14220,
+      "text": ",g=4,C=window"
+    },
+    {
+      "source": "737-device",
+      "claim": "The CPU level setter header: three argument bytes, class 0D, command 07",
+      "offsetUtf8": 276493,
+      "text": "C=new Uint8Array([3,13,7])"
+    },
+    {
+      "source": "737-device",
+      "claim": "The GPU level setter uses the same header",
+      "offsetUtf8": 276615,
+      "text": "D=new Uint8Array([3,13,7])"
+    },
+    {
+      "source": "694-policy",
+      "claim": "An active CPU power limit in Custom also stores level kS",
+      "offsetUtf8": 188604,
+      "text": "p.activePowerPreset==on.F8.N.CPUPowerLimit&&\"custom\"===g.performance[e].mode&&(yield c.setAdvFanMode(1,a.U08.CPU_Fan,N.kS))"
+    }
+  ],
+  "overclockLevelByModel": [
+    {
+      "model": "RZ09-0287",
+      "usb": "1532:0234",
+      "vendorProductId": 564,
+      "file": "6737.09466ede91c383e63db5.js",
+      "bytes": 2354613,
+      "sha256": "578C055A626C97F320A8642DDCF6D727EDEC267C02BF4BDF68D9921A7DF92A8F",
+      "offsetUtf8": 807012,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0301",
+      "usb": "1532:0245",
+      "vendorProductId": 581,
+      "file": "6737.f49b9965ecd5cf011e43.js",
+      "bytes": 2354604,
+      "sha256": "5B11C5CD3E26BBD74DAC7A98413AB31315DAFEFAD5B783DBF0CF014E6A33D017",
+      "offsetUtf8": 807003,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0313",
+      "usb": "1532:024B",
+      "vendorProductId": 587,
+      "file": "6737.a82adce336c96a549dd2.js",
+      "bytes": 2353909,
+      "sha256": "D1E72517062DB2FD408A7E8E2B6A3FF0F8FD29DF7AF31B531F61AAF1970B285A",
+      "offsetUtf8": 1901338,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0314",
+      "usb": "1532:024C",
+      "vendorProductId": 588,
+      "file": "6737.486962f684c3054bcd0c.js",
+      "bytes": 2353651,
+      "sha256": "62AC7270B6927323605CDF45D699EA07E48C1063FC6F5642F2FC4ABC6CDD12FA",
+      "offsetUtf8": 1901128,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-03135",
+      "usb": "1532:024D",
+      "vendorProductId": 589,
+      "file": "6737.ac322f4982296e47aa97.js",
+      "bytes": 2353909,
+      "sha256": "CF8D8DA0684F32C9208E9AEBD9A5B610AA51DA95FC5E18721DDFE2778AE6C534",
+      "offsetUtf8": 1901338,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0330",
+      "usb": "1532:0253",
+      "vendorProductId": 595,
+      "file": "6737.6a4f810f43bf4dd7ea5d.js",
+      "bytes": 2353859,
+      "sha256": "AC6F2091BC3ABE952B1AA7D8F156F2C6859E3195112A06D15AA03BB41FA81F6A",
+      "offsetUtf8": 1901323,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0328",
+      "usb": "1532:0255",
+      "vendorProductId": 597,
+      "file": "6737.99203ded4878c7f19803.js",
+      "bytes": 2353899,
+      "sha256": "3DB93B265AEDCC7956F9D9E4A03F67602258EC0EE517873F2B0F0986D1F032C7",
+      "offsetUtf8": 1901328,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0329",
+      "usb": "1532:0256",
+      "vendorProductId": 598,
+      "file": "6737.6a021b45692ed1a3759c.js",
+      "bytes": 2353899,
+      "sha256": "7C52E9C79AFFE30193C8FFDFBEAB46086AA0264ECC4741D8DB35E27298B8F339",
+      "offsetUtf8": 1901328,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0367",
+      "usb": "1532:026D",
+      "vendorProductId": 621,
+      "file": "6737.6eaec2982e011c8275b0.js",
+      "bytes": 2353903,
+      "sha256": "E9BB15C7CC106B00A29E2B6B2C7C7C5B14AA3AC34C249DF880EF3D78E2E3FE81",
+      "offsetUtf8": 1901332,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0368",
+      "usb": "1532:026E",
+      "vendorProductId": 622,
+      "file": "6737.5651831bf82aeb7fe96e.js",
+      "bytes": 2353645,
+      "sha256": "245D4043C100EEF64150F4C2893AF497F5DED5D502FC4908B3581DB18ACE3BD7",
+      "offsetUtf8": 1901122,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0370",
+      "usb": "1532:0270",
+      "vendorProductId": 624,
+      "file": "6737.6b47e5cb8059a1bdacfb.js",
+      "bytes": 2353859,
+      "sha256": "C36EFB8BD1F15DC65F8C235895EFA5F20A59D71D45BC6D22BF92D88C9C8D79F7",
+      "offsetUtf8": 1901323,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0409",
+      "usb": "1532:0276",
+      "vendorProductId": 630,
+      "file": "6737.71d0d0b36aad77ffb446.js",
+      "bytes": 2353865,
+      "sha256": "80A872631CBD5E16F713467DA13B9B7D76889487E22A6CE3DB854A15E1631558",
+      "offsetUtf8": 1901329,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0406",
+      "usb": "1532:0279",
+      "vendorProductId": 633,
+      "file": "6737.41eb8b9f8987ef97d5bf.js",
+      "bytes": 2353861,
+      "sha256": "3D06553385941233BC09315438E33653B93154B7E31EA69E18C8B3CF1045B147",
+      "offsetUtf8": 1901325,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0421",
+      "usb": "1532:028A",
+      "vendorProductId": 650,
+      "file": "6737.1cc98c1e1650ffce7912.js",
+      "bytes": 2353649,
+      "sha256": "8B31CFB0033A9C75F5E6E69D914A3A36BAE0A4944886B5CC6D076329434D1DF9",
+      "offsetUtf8": 1901126,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0423",
+      "usb": "1532:028B",
+      "vendorProductId": 651,
+      "file": "6737.003892ae34f5de0292c0.js",
+      "bytes": 2345733,
+      "sha256": "E8A2CFF2F19A59B8F425E7EC70BFF5873551479560005435E1B04B34F9CC7454",
+      "offsetUtf8": 803648,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0427",
+      "usb": "1532:028C",
+      "vendorProductId": 652,
+      "file": "6737.4b526d5a88f50676de59.js",
+      "bytes": 2353694,
+      "sha256": "B1A181C2F4A95C1871A5AEEDC5F820DBC991A61A067CB060BAC9ABEBF04EE488",
+      "offsetUtf8": 1901158,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0482",
+      "usb": "1532:029D",
+      "vendorProductId": 669,
+      "file": "6737.439ff1a12463933a6346.js",
+      "bytes": 1957041,
+      "sha256": "D1AC2212AED5491D3EAB69ABAFA270B963A2336E859DF6BFBF9ED9A455E3791B",
+      "offsetUtf8": 1637959,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,G.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0485",
+      "usb": "1532:029E",
+      "vendorProductId": 670,
+      "file": "6737.f2a06cfc2e5de8e0406d.js",
+      "bytes": 2353696,
+      "sha256": "B3FC03270628BDD8ECF1CABD26750B5BBEEE93756675BFFCF9EC8F57D26C95E9",
+      "offsetUtf8": 1901160,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0483",
+      "usb": "1532:029F",
+      "vendorProductId": 671,
+      "file": "6737.e123a2b3f0516116025b.js",
+      "bytes": 1953339,
+      "sha256": "54D3A9BBEC83568B02342AA54FF47A94EE55A48ECA85B5D9F28D60D01A0B1A9A",
+      "offsetUtf8": 1477498,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,G.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0484",
+      "usb": "1532:02A0",
+      "vendorProductId": 672,
+      "file": "6737.e50bb836b878190315d7.js",
+      "bytes": 1957301,
+      "sha256": "651F63DCC0EFC92B0FD7496EE70751707B5F650F20AF5C01C3255B61817C1997",
+      "offsetUtf8": 1638217,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,G.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0508",
+      "usb": "1532:02B6",
+      "vendorProductId": 694,
+      "file": "6737.63910b6756fd6d249dc6.js",
+      "bytes": 2354604,
+      "sha256": "488D72368F0EBFB2A4DD80BE68E8C2BAB8020CBBCC65CA786757FEA79507B997",
+      "offsetUtf8": 807003,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,N.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0510",
+      "usb": "1532:02B7",
+      "vendorProductId": 695,
+      "file": "6737.7ec91e479ef65c194b6c.js",
+      "bytes": 2465050,
+      "sha256": "22D359EB7EDA08A9D2F4766EB6898A875A5F009EDB666BA4CD5A0425491AD1DA",
+      "offsetUtf8": 1985187,
+      "text": "yield e.setAdvFanMode(t,f.U08.CPU_Fan,v.kS),yield(0,p.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0509",
+      "usb": "1532:02B8",
+      "vendorProductId": 696,
+      "file": "6737.2463f7361e4d145671a2.js",
+      "bytes": 2344973,
+      "sha256": "4EF6AFB6402DD50CD6DE07CA96E191F475797903507C82CAE194F0AF63E32ECC",
+      "offsetUtf8": 1896948,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,s.kS),yield(0,L.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0530",
+      "usb": "1532:02C5",
+      "vendorProductId": 709,
+      "file": "6737.21cad53d45e02fea91d6.js",
+      "bytes": 2457103,
+      "sha256": "66D1C312E5504C5A1E238FAFB0F37F117EC6E889EC9B2C56EE77407ED4738336",
+      "offsetUtf8": 1977314,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS),yield(0,g.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0529",
+      "usb": "1532:02C7",
+      "vendorProductId": 711,
+      "file": "6737.c63928b0e4fd1b7673b4.js",
+      "bytes": 2457106,
+      "sha256": "3EF16C0BEB5E8399CDEE51E9995A717E029CDF2125324735440B68A34D2D7B88",
+      "offsetUtf8": 1977324,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS),yield(0,g.yy)(100*Math.pow(2"
+    },
+    {
+      "model": "RZ09-0582",
+      "usb": "1532:02E1",
+      "vendorProductId": 737,
+      "file": "6737.fd73d47a440529775da0.js",
+      "bytes": 2448469,
+      "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68",
+      "offsetUtf8": 1477914,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS),yield(0,g.yy)(100*Math.pow(2"
+    }
+  ],
+  "modelsWithoutCustom": [
+    "RZ09-0238",
+    "RZ09-0270",
+    "RZ09-0281",
+    "RZ09-0288",
+    "RZ09-0300",
+    "RZ09-0310",
+    "RZ09-03102",
+    "RZ09-0327",
+    "RZ09-0351",
+    "RZ09-0369",
+    "RZ09-0410"
+  ],
+  "notEstablished": [
+    "Which stored level the reporting laptop had.",
+    "Behavior of levels 3 and 4 on a physical RZ09-0529 or RZ09-0582."
+  ]
+}

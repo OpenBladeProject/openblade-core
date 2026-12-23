@@ -1,0 +1,69 @@
+name: Native role images
+
+# The release build of each native role image, its second build for
+# reproduction and the package reader's inspection of its .obid identity. The
+# Rust lanes build debug candidates only. It is not one of their entries: four
+# release builds would take too much of an entry's 45 minutes, so it runs for
+# main and for changes of what builds the images.
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    types: [opened, synchronize, reopened]
+    paths:
+      - '.github/workflows/native-roles.yml'
+      - 'build/Build-NativeRoles.ps1'
+      - 'build/NativePayload.ps1'
+      - 'build/NativeRoleFeatures.json'
+      - 'build/NativeRoles.ps1'
+      - 'build/Prepare-NativeToolchain.ps1'
+      - 'rust/rust-toolchain.toml'
+      - 'tests/OpenBlade.Deployment.Tests/NativeRoleBuildTests.cs'
+      - 'tools/openblade-windows-host/Cargo.lock'
+      - 'tools/openblade-windows-host/Cargo.toml'
+      - 'tools/openblade-windows-host/build.rs'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-roles-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  release:
+    name: Release role images
+    runs-on: windows-2025
+    timeout-minutes: 45
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+          submodules: false
+
+      - name: Install .NET 10 SDK
+        uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Prepare the native toolchain
+        shell: pwsh
+        run: ./build/Prepare-NativeToolchain.ps1
+
+      # The build script itself works offline, so both package sources are
+      # filled here. In rust/, Cargo is the pinned one that the script uses.
+      - name: Fetch the locked crates and test packages
+        shell: pwsh
+        working-directory: rust
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fetch --locked --manifest-path ../tools/openblade-windows-host/Cargo.toml
+          dotnet restore ../tests/OpenBlade.Deployment.Tests/OpenBlade.Deployment.Tests.csproj -p:NuGetAudit=false
+
+      - name: Build and inspect the release role images
+        shell: pwsh
+        run: ./build/Build-NativeRoles.ps1 -Output (Join-Path $env:RUNNER_TEMP 'native-roles')
