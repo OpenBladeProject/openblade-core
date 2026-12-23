@@ -64,13 +64,18 @@ use crate::installed::readiness::thermal_storage::Row;
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
 
-/// Whether `scope` may exit the HyperBoost the generation `entered` entered,
-/// from the generation `current`. A display-off and a pad that left exit only
-/// their own process's entry. An earlier generation that could still hand its
-/// ownership to this one ended in a completed drain, so HyperBoost on under its
-/// entry is one its Stop left on, which managed never adopts at an ordinary
-/// start, or one entered outside OpenBlade while the Service was down. Nothing
-/// durable tells those apart. The other scopes keep the journal's ownership.
+/// Whether a cleanup under `scope` may exit the HyperBoost entry the journal
+/// shows as owned. `entered` and `current` name Service processes (the digest
+/// of the origin proof's generation, not the low-power gate generation the
+/// scope carries): the one that journaled the entry and this one.
+///
+/// Stop, shutdown and suspend admit any entry the journal owns. A display-off
+/// and a pad that left admit only this process's own. An earlier process's
+/// ownership can reach this one only through a completed drain, so HyperBoost
+/// still on under it was left on by that Stop, which managed never adopts at an
+/// ordinary start, or was entered outside OpenBlade while the Service was down.
+/// Nothing durable tells those apart, so the exit could undo the user's own
+/// choice.
 fn admits_entry(scope: CleanupScope, entered: &str, current: &str) -> bool {
     !scope.exits_own_entry_only() || entered == current
 }

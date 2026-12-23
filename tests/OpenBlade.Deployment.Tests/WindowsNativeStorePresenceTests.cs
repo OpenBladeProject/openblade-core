@@ -4,6 +4,7 @@ using System.Security.AccessControl;
 using System.Security.Principal;
 using Microsoft.Win32.SafeHandles;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
@@ -13,6 +14,8 @@ namespace OpenBlade.Deployment.Tests;
 [SupportedOSPlatform("windows")]
 public sealed class WindowsNativeStorePresenceTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+
     private static readonly string WindowsOwned = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
     private static readonly string WindowsOwnedJunction = Path.GetPathRoot(WindowsOwned) + "Documents and Settings";
     private readonly WindowsNativeEpochFiles scratch = WindowsNativeEpochFiles.CreatePrivateFixture();
@@ -263,11 +266,7 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
         Assert.Equal(NativeStorePresence.Foreign, WindowsNativeEpochFiles.ObserveStore(entry.Path));
     }
 
-    public void Dispose()
-    {
-        scratch.Dispose();
-        Directory.Delete(scratch.Root, recursive: true);
-    }
+    public void Dispose() => fixtures.Dispose();
 
     private sealed class Entry(string path, Action? remove = null) : IDisposable
     {

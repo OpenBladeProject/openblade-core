@@ -2,12 +2,16 @@
 using System.Security.Cryptography;
 using OpenBlade.DeploymentBroker;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Setup.Tests;
 
 // Pure injected outcomes and in-memory streams; no process/token/pipe probes.
-public sealed class ScratchLaunchLifecycleOfflineTests
+public sealed class ScratchLaunchLifecycleOfflineTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     [Fact]
     public void NoninheritedChannelRoutingIsCanonicalAndContainsNoSecret()
     {

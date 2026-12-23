@@ -3,11 +3,16 @@ using System.Security.Cryptography;
 using System.Text;
 using System.Xml.Linq;
 using OpenBlade.NativeCustody;
+using OpenBlade.Testing;
 
 namespace OpenBlade.Deployment.Tests;
 
-public sealed class WindowsNativeInventoryBurnExtractorTests
+[System.Runtime.Versioning.SupportedOSPlatform("windows")]
+public sealed class WindowsNativeInventoryBurnExtractorTests : IDisposable
 {
+    private readonly NativeFixtureRoots fixtures = new();
+    public void Dispose() => fixtures.Dispose();
+
     private const string FixtureVariable = "OPENBLADE_PHASE_9P_BURN_FIXTURE";
     private const string SignedFixtureVariable = "OPENBLADE_PHASE_9U_SIGNED_BURN_FIXTURE";
     private const string ProductSizeFixtureVariable = "OPENBLADE_PHASE_9V_PRODUCT_SIZE_BURN_FIXTURE";
