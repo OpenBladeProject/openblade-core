@@ -229,11 +229,11 @@ fn the_rows_after_the_last_roll_decide() {
     let settled = first(&ends.rows("confirmed", &nonce, 2)[..], 6);
     let submitted = ends.rows("submitted", &nonce, 2).len();
     append(&store, &settled[submitted..]);
+    store.retire_active().unwrap();
+    drop(store);
     // Stop has no time to authenticate what is sealed. The next start does.
     let segment = root.path("thermal-history/segment-00000000000000000001.bin");
     std::fs::write(&segment, b"changed").unwrap();
-    store.retire_active().unwrap();
-    drop(store);
     assert_eq!(next_start(&root), Some(Unclean::ThermalHistory));
     std::fs::write(&segment, &rows).unwrap();
     assert_eq!(next_start(&root), None);
