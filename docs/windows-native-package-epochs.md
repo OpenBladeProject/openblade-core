@@ -229,7 +229,9 @@ write, and so may the next generation after Setup retired this one.
 
 Setup publishes the handback, a proof snapshot, the exits and the retirement in
 that order. A run that is interrupted after any of them goes on from there and
-finds the earlier records identical.
+finds the earlier records identical. A refusal comes before the first of
+them, so Setup then puts the installed version back as it was (see
+[After a refusal](#after-a-refusal)).
 
 ### Records
 
