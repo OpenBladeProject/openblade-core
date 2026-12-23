@@ -239,11 +239,12 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::thermal_observation::ReadCustomLevels;
     #[test]
     fn automatic_handback_needs_automatic_fans_not_a_plan() {
         use crate::thermal_observation::{CustomPerformanceLevel as L, CustomPerformanceLevels};
         let auto = FanIntent::checked(0, 3700).unwrap();
-        let levels = Some(CustomPerformanceLevels {
+        let levels = ReadCustomLevels::Offered(CustomPerformanceLevels {
             cpu: L::Medium,
             gpu: L::High,
         });
@@ -258,7 +259,7 @@ mod tests {
             O::HyperBoostObserved,
             O::Custom {
                 manual: false,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
             O::Custom {
                 manual: false,
@@ -277,7 +278,7 @@ mod tests {
             O::FixedMaximum,
             O::Custom {
                 manual: true,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
             O::Custom {
                 manual: true,
@@ -340,7 +341,7 @@ mod tests {
         O::BatteryBalancedManual,
         O::Custom {
             manual: true,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         },
     ];
     #[test]
@@ -396,7 +397,7 @@ mod tests {
                         4,
                         O::Custom {
                             manual: false,
-                            levels: Some(levels),
+                            levels: ReadCustomLevels::Offered(levels),
                         },
                     ),
                 ] {
@@ -423,18 +424,18 @@ mod tests {
                         for o in [
                             O::Custom {
                                 manual: false,
-                                levels: Some(CustomPerformanceLevels {
+                                levels: ReadCustomLevels::Offered(CustomPerformanceLevels {
                                     cpu: L::High,
                                     gpu: L::High,
                                 }),
                             },
                             O::Custom {
                                 manual: false,
-                                levels: None,
+                                levels: ReadCustomLevels::Unread,
                             },
                             O::Custom {
                                 manual: true,
-                                levels: Some(levels),
+                                levels: ReadCustomLevels::Offered(levels),
                             },
                         ] {
                             assert!(!p.confirms(o), "{o:?}");

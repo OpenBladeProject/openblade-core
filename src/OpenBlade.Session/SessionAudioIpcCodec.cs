@@ -1,7 +1,3 @@
-using System.Buffers.Binary;
-using System.Text.Json;
-using System.Text.Json.Serialization;
-
 namespace OpenBlade.Session;
 
 public static class SessionAudioIpcCodec
@@ -23,12 +19,9 @@ public static class SessionAudioIpcCodec
             "default",
         };
 
-    private static readonly JsonSerializerOptions SerializerOptions = new(
-        JsonSerializerDefaults.Web)
-    {
-        RespectRequiredConstructorParameters = true,
-        UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
-    };
+    private static readonly SessionIpcFraming Framing = new(
+        "audio",
+        SessionAudioIpc.MaximumMessageBytes);
 
     public static Task WriteRequestAsync(
         Stream stream,
@@ -36,14 +29,14 @@ public static class SessionAudioIpcCodec
         CancellationToken cancellationToken = default)
     {
         ValidateRequest(request);
-        return WriteFrameAsync(stream, request, cancellationToken);
+        return Framing.WriteAsync(stream, request, cancellationToken);
     }
 
     public static async Task<SessionAudioRequest> ReadRequestAsync(
         Stream stream,
         CancellationToken cancellationToken = default)
     {
-        SessionAudioRequest request = await ReadFrameAsync<SessionAudioRequest>(
+        SessionAudioRequest request = await Framing.ReadAsync<SessionAudioRequest>(
             stream,
             cancellationToken).ConfigureAwait(false);
         ValidateRequest(request);
@@ -56,77 +49,18 @@ public static class SessionAudioIpcCodec
         CancellationToken cancellationToken = default)
     {
         ValidateResponse(response);
-        return WriteFrameAsync(stream, response, cancellationToken);
+        return Framing.WriteAsync(stream, response, cancellationToken);
     }
 
     public static async Task<SessionAudioResponse> ReadResponseAsync(
         Stream stream,
         CancellationToken cancellationToken = default)
     {
-        SessionAudioResponse response = await ReadFrameAsync<SessionAudioResponse>(
+        SessionAudioResponse response = await Framing.ReadAsync<SessionAudioResponse>(
             stream,
             cancellationToken).ConfigureAwait(false);
         ValidateResponse(response);
         return response;
-    }
-
-    private static async Task WriteFrameAsync<T>(
-        Stream stream,
-        T value,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        byte[] payload;
-        try
-        {
-            payload = JsonSerializer.SerializeToUtf8Bytes(value, SerializerOptions);
-        }
-        catch (Exception exception) when (exception is JsonException or NotSupportedException)
-        {
-            throw new InvalidDataException("Session audio IPC body is invalid.", exception);
-        }
-
-        if (payload.Length is <= 0 or > SessionAudioIpc.MaximumMessageBytes)
-        {
-            throw new InvalidDataException("Session audio IPC message exceeds the 64 KiB limit.");
-        }
-
-        byte[] prefix = new byte[sizeof(int)];
-        BinaryPrimitives.WriteInt32LittleEndian(prefix, payload.Length);
-        await stream.WriteAsync(prefix, cancellationToken).ConfigureAwait(false);
-        await stream.WriteAsync(payload, cancellationToken).ConfigureAwait(false);
-        await stream.FlushAsync(cancellationToken).ConfigureAwait(false);
-    }
-
-    private static async Task<T> ReadFrameAsync<T>(
-        Stream stream,
-        CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(stream);
-        byte[] prefix = new byte[sizeof(int)];
-        await stream.ReadExactlyAsync(prefix, cancellationToken).ConfigureAwait(false);
-        int length = BinaryPrimitives.ReadInt32LittleEndian(prefix);
-        if (length is <= 0 or > SessionAudioIpc.MaximumMessageBytes)
-        {
-            throw new InvalidDataException("Session audio IPC message length is invalid.");
-        }
-
-        byte[] payload = new byte[length];
-        await stream.ReadExactlyAsync(payload, cancellationToken).ConfigureAwait(false);
-        try
-        {
-            return JsonSerializer.Deserialize<T>(payload, SerializerOptions)
-                ?? throw new InvalidDataException("Session audio IPC body is missing.");
-        }
-        catch (InvalidDataException)
-        {
-            throw;
-        }
-        catch (Exception exception) when (
-            exception is JsonException or NotSupportedException or ArgumentException)
-        {
-            throw new InvalidDataException("Session audio IPC body is invalid.", exception);
-        }
     }
 
     private static void ValidateRequest(SessionAudioRequest? request)

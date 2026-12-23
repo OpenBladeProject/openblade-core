@@ -45,7 +45,7 @@ async fn set_static_for(rig: &Rig, n: u8, lifetime: u8) -> (i64, String) {
     // `Value` would sort away.
     const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{STATIC},"lifetime":{lifetime}}}}}"#
+        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{STATIC},"lifetime":{lifetime}}}}}"#
     );
     let response = rig
         .request_payload("setLightingOverride", payload.into_bytes(), USER, SID)
@@ -195,7 +195,7 @@ async fn a_candidate_stored_in_low_power_is_kept_at_the_boundary() {
     suspend(&rig);
     rig.custody.current_session.store(3, Ordering::Release);
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
+        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000009","value":{{"value":{STATIC},"lifetime":1}}}}"#
     );
     let response = rig
         .request_payload("setLightingOverride", payload.into_bytes(), OTHER, SID)

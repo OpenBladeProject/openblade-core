@@ -37,7 +37,7 @@ use crate::{
     session_native::service_client::{StatusUpdate, tests::fixture_initial},
 };
 
-const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v93.frames");
+const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/get-status-v94.frames");
 
 async fn settle() {
     for _ in 0..64 {
@@ -45,7 +45,7 @@ async fn settle() {
     }
 }
 
-/// The managed v93 fixture status with the member under `capabilities`
+/// The managed v94 fixture status with the member under `capabilities`
 /// replaced, and the verified and blocked flags set.
 fn snapshot(verified: bool, blocked: bool, controls: Option<Value>) -> Snapshot {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;

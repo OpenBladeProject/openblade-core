@@ -32,6 +32,11 @@ closed exact-model scenario. Existing Battery Saver trials and the failed
 
 ## Bounded operations
 
+The trials below are complete. Their developer commands and the owner-handoff
+script `build/Invoke-SilentLowFanValidation.ps1` have been removed; commit
+`91ce3a12` is the last one that contains them. This section describes how the
+recorded trials ran.
+
 `validate-silent-fan-stop-1500` saves two matching Silent/Automatic mode reads,
 both restorable stored targets and actual fan speeds. It enters Silent/manual,
 independently confirms that mode before writing targets, then establishes both

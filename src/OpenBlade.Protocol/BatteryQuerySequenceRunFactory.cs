@@ -78,7 +78,7 @@ internal sealed class BatteryQuerySequenceRunFactory : IBatteryQuerySequenceRunF
         {
             if (opened.Value is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     opened.Value,
                     timeProvider,
                     cleanupDrainTimeout,
@@ -96,7 +96,7 @@ internal sealed class BatteryQuerySequenceRunFactory : IBatteryQuerySequenceRunF
 
         if (cancellationToken.IsCancellationRequested)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 actor,
                 timeProvider,
                 cleanupDrainTimeout,

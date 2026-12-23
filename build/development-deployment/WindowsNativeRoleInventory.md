@@ -33,18 +33,20 @@ The header names the version, and the version fixes the roles and their order.
 | Version | Digests, in order | Size | Use |
 | --- | --- | --- | --- |
 | `v1` | Service, Session Agent | 132 bytes | The only version production writes and reads |
-| `v2` | Service, Session Agent, Fan Stop guardian | 164 bytes | Codec and tests only |
+| `v2` | Service, Session Agent, Fan Stop guardian | 164 bytes | Three-role packages, which production refuses |
 
 A reader is told which version to accept and refuses every other one. It does
 not choose a version from the bytes, so an extra role cannot pass unnoticed.
-All digests in one inventory must differ. Admitting the guardian also needs
-the package record, the epoch and the Rust reader to change, so the bundle
-reader still refuses a `v2` inventory and a guardian image in `payload\native`.
+All digests in one inventory must differ. The package readers take the version
+from `NativePackageRecipe`. Its closed constant makes the bundle reader refuse a
+`v2` inventory and a guardian image in `payload\native`; see
+[three-role packages](../../docs/windows-native-package-epochs.md#three-role-packages).
 
 ## Payload layouts
 
 `WindowsNativePayloadPaths` holds the paths. New bundles use the separate
-layout:
+layout, which `build/Publish-NativePackage.ps1` writes; see
+[building a native package](../../docs/windows-native-package-build.md):
 
 | File | Path in the bundle |
 | --- | --- |
@@ -69,12 +71,18 @@ The reader then refuses:
 - any other file in the folder, a nested folder, or different letter case;
 - a path that is absolute, uses `/`, or contains `..`.
 
+WiX stores equal payload files once, and two managed runtime configurations are
+equal. In a bundle from the product authoring, the reader therefore accepts a cabinet
+member that names exactly the range of an earlier member, and more than one
+cabinet folder. Ranges may not overlap in another way, each name still has its own
+hash in the manifest, and shared bytes count toward the expanded limit each time.
+
 Reading the managed files of such a bundle checks the same declarations and
 leaves the native files out of the result. It does not decode the inventory or
 extract the role images.
 
-The Rust candidate-receipt reader (`candidate_receipt.rs`) does not know this
-layout yet and refuses a receipt with these role paths. A reader from before
+The Rust candidate-receipt reader (`candidate_receipt.rs`) takes the two role
+paths of this layout or of the shared one, never one of each. A reader from before
 this layout refuses the bundle, because the inventory is not at the path it
 knows.
 
@@ -127,7 +135,7 @@ its path-based `burn extract` command to expand the bootstrapper and payload
 containers, then checks the expanded files and manifest against the published
 build. A product adapter still needs evidence that it reads the verified
 snapshot, preserves physical member multiplicity, and bounds extraction
-before materializing data. The pinned product authoring has no inventory entry.
+before materializing data. `Publish.ps1` bundles have no inventory entry.
 Phase 9l exercises the reader in the offline deployment test project with an
 inert byte fixture and an injected adapter.
 

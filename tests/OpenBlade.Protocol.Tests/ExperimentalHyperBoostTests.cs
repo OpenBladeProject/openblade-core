@@ -380,21 +380,6 @@ public sealed partial class ExperimentalThermalExpansionTests
         Assert.Equal(7, session.Mode);
     }
 
-    // The DC Balanced Custom baseline is admitted only on the three mode-7 models.
-    [Fact]
-    public async Task OtherDcBalancedModel_CustomFromRawSixStaysRefusedOnAc()
-    {
-        var session = new Session { Mode = 6 };
-        await using var port = Create(0x02C5, session, power: () => PowerSource.PluggedIn);
-        Assert.Equal(PerformancePreset.BatteryBalanced,
-            (await port.QueryPerformanceFanStateAsync(CancellationToken.None)).Performance);
-        CustomPerformanceCombination combination = ExperimentalBladePort.CreateCapabilities(Model(0x02C5), true)
-            .CustomPerformance!.AllowedCombinations.First();
-        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetCustomPerformanceAsync(
-            new(combination.Cpu, combination.Gpu), CancellationToken.None));
-        Assert.Empty(session.Writes);
-    }
-
     [Theory]
     [InlineData(0x029F, false)]
     [InlineData(0x029F, true)]

@@ -29,11 +29,12 @@ use openblade_domain::{
         wire::Acknowledgement,
     },
     thermal_mutation::{self, Destination},
-    thermal_observation::{CustomPerformanceLevel, ObservedPerformance},
+    thermal_observation::{ReadCustomLevels, StoredCustomLevel},
 };
 use openblade_protocol::{RazerReport, battery, custom_performance, fan, lighting, thermal_preset};
 use openblade_types::{CustomPerformanceComponent, InstalledThermalPreset};
 use serde_json::{Map, Value, json};
+use std::collections::BTreeSet;
 
 const ROWS: &str =
     include_str!("../../../../tools/openblade-windows-host/tests/data/native-model-contracts.json");
@@ -78,6 +79,19 @@ const REQUESTS: [(EffectRequest, &str); 17] = [
     (EffectRequest::AudioMeter, "AudioMeter"),
     (EffectRequest::Fire, "Fire"),
     (EffectRequest::Sequence, "Sequence"),
+];
+/// Every preset, in managed order.
+const EVERY_PRESET: [Preset; 10] = [
+    Preset::Silent,
+    Preset::Balanced,
+    Preset::Performance,
+    Preset::BatterySaver,
+    Preset::BatteryBalanced,
+    Preset::Custom,
+    Preset::Turbo,
+    Preset::MaximumPower,
+    Preset::Gaming,
+    Preset::Creator,
 ];
 const AREAS: [Area; 10] = [
     Area::Performance,
@@ -328,6 +342,9 @@ fn device_capabilities(row: &ModelContract) -> Members {
         value.flag("supportsMaximumFans", custom.maximum_fans);
         members.set("customPerformance", value);
     }
+    if row.features.gpu_mode_readout {
+        members.set("gpuModeAccess", "ReadOnly");
+    }
     if let Some((name, value)) = cpu_power_limit(row) {
         members.set(name, value);
     }
@@ -554,6 +571,9 @@ fn paused_capabilities(row: &ModelContract) -> Members {
             ["Touchpad", "UnderGlass"].as_slice(),
         );
     }
+    if row.features.gpu_mode_readout {
+        members.set("gpuModeAccess", "ReadOnly");
+    }
     if let Some((name, value)) = cpu_power_limit(row) {
         members.set(name, value);
     }
@@ -627,10 +647,10 @@ fn thermal(row: &ModelContract, members: &mut Members) {
                 .collect();
             members.set(&format!("fans{mode}{name}"), text(admitted));
         }
-        let automatic = thermal
-            .presets
+        // Every preset the model can be in, offered or not.
+        let automatic = EVERY_PRESET
             .iter()
-            .filter_map(|(preset, _)| {
+            .filter_map(|preset| {
                 let selector = thermal.fan_selector(*preset, source)?;
                 Some(format!("{preset:?}={selector}"))
             })
@@ -652,6 +672,16 @@ fn thermal(row: &ModelContract, members: &mut Members) {
         .map(|(cpu, gpu)| format!("{}/{}", *cpu as u8, *gpu as u8))
         .collect();
     members.set("readableCustomLevels", text(readable));
+    let unoffered = (0..=5)
+        .flat_map(|cpu| (0..=5).map(move |gpu| (cpu, gpu)))
+        .filter(|(cpu, gpu)| {
+            thermal
+                .custom
+                .is_some_and(|custom| custom.reads_unoffered(*cpu, *gpu))
+        })
+        .map(|(cpu, gpu)| format!("{cpu}/{gpu}"))
+        .collect();
+    members.set("unofferedCustomLevels", text(unoffered));
     let queries = row.wire.query_profiles;
     members.set(
         "queryProfiles",
@@ -1126,11 +1156,15 @@ fn the_model_sets_agree() {
             .map(|row| (row.model.to_owned(), format!("0x{:04X}", row.product_id)))
             .collect(),
     );
-    let mut distinct = native.clone();
-    distinct.dedup_by(|a, b| a.0 == b.0);
-    assert_eq!(distinct.len(), ALL.len());
-    distinct.dedup_by(|a, b| a.1 == b.1);
-    assert_eq!(distinct.len(), ALL.len());
+    // The USB product is the identity. RZ09-0238 is the one number of two laptops.
+    let products: BTreeSet<_> = native.iter().map(|(_, product)| product).collect();
+    assert_eq!(products.len(), ALL.len());
+    let shared: Vec<_> = native
+        .windows(2)
+        .filter(|pair| pair[0].0 == pair[1].0)
+        .map(|pair| pair[0].0.as_str())
+        .collect();
+    assert_eq!(shared, ["RZ09-0238"]);
     let member = |row: &Value, name: &str| row[name].as_str().expect(name).to_owned();
     assert_eq!(
         native,
@@ -1173,9 +1207,9 @@ fn only_the_exact_model_and_product_id_find_a_row() {
     for row in &ALL {
         assert!(std::ptr::eq(find(row.model, row.product_id).unwrap(), row));
         for other in &ALL {
-            if other.model != row.model {
-                assert_eq!(find(row.model, other.product_id), None);
-            }
+            let found = find(row.model, other.product_id);
+            assert_eq!(found.is_some(), other.model == row.model);
+            assert!(found.is_none_or(|found| std::ptr::eq(found, other)));
         }
         assert_eq!(find(&row.model.to_lowercase(), row.product_id), None);
         assert_eq!(find(&format!("{} ", row.model), row.product_id), None);
@@ -1265,16 +1299,24 @@ fn the_rz09_0581_row_equals_the_native_thermal_constants() {
             );
         }
     }
-    let levels = [
-        CustomPerformanceLevel::Low,
-        CustomPerformanceLevel::Medium,
-        CustomPerformanceLevel::High,
+    let gpus = [
+        StoredCustomLevel::Low,
+        StoredCustomLevel::Medium,
+        StoredCustomLevel::High,
     ];
-    for cpu in levels {
-        for gpu in levels {
+    let cpus = gpus.into_iter().chain([
+        StoredCustomLevel::Boost,
+        StoredCustomLevel::SynapseCpuOverclock,
+    ]);
+    for cpu in cpus {
+        for gpu in gpus {
+            let levels = ReadCustomLevels::rz09_0581(cpu, gpu);
+            let offered = holds(custom.readable, cpu as u64, gpu as u64);
+            assert_eq!(levels.offered().is_some(), offered, "{cpu:?} {gpu:?}");
             assert_eq!(
-                ObservedPerformance::rz09_0581_custom(false, cpu, gpu).is_some(),
-                holds(custom.readable, cpu as u64, gpu as u64)
+                custom.reads_unoffered(cpu as u8, gpu as u8),
+                !offered,
+                "{cpu:?} {gpu:?}"
             );
         }
     }
@@ -1443,7 +1485,7 @@ fn temporary_full_charge_changes_only_over_an_enabled_limit() {
             }
         }
     }
-    assert_eq!(models, 5);
+    assert_eq!(models, 9);
 }
 
 /// The protocol crate holds the one decoder of the shared byte, and this crate

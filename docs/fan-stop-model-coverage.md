@@ -1,7 +1,7 @@
 # Fan Stop coverage across Blade models
 
-This table covers all 22 supported model families. The earlier 19 were screened
-for the guarded Stop/Auto feature. The three newly admitted profiles below have
+This table covers every supported model. The first 19 were screened
+for the guarded Stop/Auto feature. The later profiles below have
 no reviewed exact-model EC Stop contract; their ordinary thermal source review
 does not admit Stop commands. Ordinary fixed-RPM or Maximum Fans controls have
 separate contracts. A positive minimum RPM does not establish whether the EC
@@ -40,6 +40,20 @@ separately; the new models do not inherit RZ09-0581's physical results.
 | Blade 17 RZ09-0406 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-1048.md) only; no Stop commands admitted. |
 | Blade Pro 17 RZ09-0287 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-949.md) only; no Stop commands admitted. |
 | Blade Pro 17 RZ09-0314 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-blades-issue-949.md) only; no Stop commands admitted. |
+| Blade 18 RZ09-0582 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0582.md) only; no Stop commands admitted. |
+| Blade 15 RZ09-0485 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0485.md) only; no Stop commands admitted. |
+| Blade 15 Base RZ09-0410 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0410.md) only; no Stop commands admitted. |
+| Blade 15 Advanced RZ09-0367 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0367.md) only; no Stop commands admitted. |
+| Blade Pro 17 RZ09-0368 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0368.md) only; no Stop commands admitted. |
+| Blade Pro 17 RZ09-0329 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0329.md) only; no Stop commands admitted. |
+| Blade Stealth 13 RZ09-03102 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0310-0252.md) only; no Stop commands admitted. |
+| Blade Stealth 13 RZ09-0327 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0327.md) only; no Stop commands admitted. |
+| Blade 15 Advanced RZ09-0288 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0288.md) only; no Stop commands admitted. |
+| Blade 15 Studio Edition RZ09-03135 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0313-024d.md) only; no Stop commands admitted. |
+| Blade Stealth 13 RZ09-0281 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0281.md) only; no Stop commands admitted. EC 1.02 turns the fans off below the minimum in one mode only; OpenBlade does not use it. |
+| Blade Stealth 13 RZ09-0310 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0310-024a.md) only; no Stop commands admitted. |
+| Blade 15 Advanced RZ09-0238 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0238-0233.md) only; no Stop commands admitted. |
+| Blade 15 Base RZ09-0270 | Not established; exact EC Stop contract not reviewed | [Ordinary thermal support](source-reviewed-rz09-0270.md) only; no Stop commands admitted. |
 
 For the four models with additional channels, the [expanded scheduling model](fan-stop-it8320-trigger-investigation.md)
 finds no false read success from extra notifications alone under its writer and

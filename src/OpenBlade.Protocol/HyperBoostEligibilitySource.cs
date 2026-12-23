@@ -37,13 +37,6 @@ internal interface ICoolingPadPhysicalPresenceSource
     CoolingPadPhysicalPresenceObservation Observe();
 }
 
-internal sealed class UnavailableCoolingPadPhysicalPresenceSource
-    : ICoolingPadPhysicalPresenceSource
-{
-    public CoolingPadPhysicalPresenceObservation Observe() =>
-        CoolingPadPhysicalPresenceObservation.ObservationFailed;
-}
-
 internal sealed class WindowsCoolingPadPhysicalPresenceSource(IHidCandidateNative native)
     : ICoolingPadPhysicalPresenceSource
 {

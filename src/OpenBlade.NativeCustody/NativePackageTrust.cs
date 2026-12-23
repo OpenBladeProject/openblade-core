@@ -1,4 +1,5 @@
 using System.Collections.Immutable;
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Runtime.Versioning;
 
@@ -25,9 +26,28 @@ internal interface IAuthenticatedNativePackage : IDisposable
     byte[] VerificationProjection { get; }
     ImmutableArray<byte> ServiceImage { get; }
     ImmutableArray<byte> AgentImage { get; }
+    // Empty exactly when Guardian is null, which is every package production admits.
+    ImmutableArray<byte> GuardianImage { get; }
     NativeArtifact Service { get; }
     NativeArtifact Agent { get; }
+    NativeArtifact? Guardian { get; }
     void CopyPackageTo(Stream destination);
+}
+
+internal sealed record NativePackageRole(string Entry, NativeArtifact Artifact, ImmutableArray<byte> Image);
+
+[SupportedOSPlatform("windows")]
+internal static class AuthenticatedNativePackageRoles
+{
+    // The package's role images in the order its version lists them.
+    internal static ImmutableArray<NativePackageRole> Roles(this IAuthenticatedNativePackage package) =>
+        [.. NativePackageRecipe.For(package.Guardian is not null).Images.Select(image => image.Role switch
+        {
+            "service" => new NativePackageRole(image.Entry, package.Service, package.ServiceImage),
+            "agent" => new NativePackageRole(image.Entry, package.Agent, package.AgentImage),
+            NativePackageRecipe.GuardianRole => new NativePackageRole(image.Entry, package.Guardian!, package.GuardianImage),
+            _ => throw new UnreachableException(),
+        })];
 }
 
 internal sealed record ManagedServiceBuildIdentity(string Executable, string Closure, string Module);

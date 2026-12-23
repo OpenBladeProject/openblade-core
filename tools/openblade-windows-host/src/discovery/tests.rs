@@ -74,9 +74,18 @@ const EXACT: &[&str] = &[
 #[test]
 fn all_projected_models_require_both_exact_oem_registry_labels() {
     let inventory = Inventory::load().unwrap();
-    for model in inventory.models {
+    for model in &inventory.models {
         let mut fixture = fixture(model.windows_registry_product_name);
         let result = snapshot(&fixture);
+        if inventory
+            .shared_registry_product_names
+            .contains(&model.windows_registry_product_name)
+        {
+            assert_eq!(result["registryMatch"]["state"], "sharedName");
+            assert!(result["registryMatch"]["modelNumber"].is_null());
+            assert_eq!(result["hid"]["candidates"], "notEvaluated");
+            continue;
+        }
         assert_eq!(result["registryMatch"]["state"], "matched");
         assert_eq!(result["registryMatch"]["modelNumber"], model.model_number);
         assert_eq!(result["registryMatch"]["supportBasis"], model.support_basis);
@@ -94,44 +103,96 @@ fn all_projected_models_require_both_exact_oem_registry_labels() {
     }
 }
 
+/// Managed `ExperimentalBladeFactory`: a Windows product name that several
+/// laptops carry identifies none of them until exactly one of their USB
+/// products is present, and only a complete scan shows that no other is.
+#[test]
+fn a_shared_product_name_is_identified_by_one_present_usb_product() {
+    let device = |product: u16| {
+        let id = format!(r"HID\VID_1532&PID_{product:04X}&MI_02");
+        row(
+            &format!("opaque-device-{product:04X}"),
+            &[&id, "HID_DEVICE_UP:0001_U:0002"],
+        )
+    };
+    let inventory = Inventory::load().unwrap();
+    let identified = |name: &str, rows: Vec<Option<Interface>>, scan: ScanState| {
+        let mut fixture = fixture(name);
+        fixture.rows = rows;
+        fixture.scan = scan;
+        let (host_match, models) = fixture.host.resolve(&inventory);
+        assert!(matches!(host_match, HostMatch::SharedName { .. }), "{name}");
+        let (_, found) =
+            discover_hid(&fixture, &inventory, &models, &AtomicBool::new(false)).unwrap();
+        found.map(|found| (found.model.model_number.to_owned(), found.hint.is_some()))
+    };
+    use ScanState::Complete;
+    // Both RZ09-0238 products, late or not, are the number they share.
+    for (name, product, number) in [
+        ("Blade", 0x0233, "RZ09-0238"),
+        ("Blade", 0x0240, "RZ09-0238"),
+        ("Blade", 0x0245, "RZ09-0301"),
+        ("Blade Stealth", 0x0239, "RZ09-0281"),
+    ] {
+        assert_eq!(identified(name, Vec::new(), Complete), None);
+        assert_eq!(
+            identified(name, vec![device(product)], Complete),
+            Some((number.to_owned(), true)),
+            "{product:04X}"
+        );
+        // One interface of another vendor changes nothing; an unreadable one,
+        // or an unfinished scan, could be another of the name's products.
+        assert_eq!(
+            identified(name, vec![device(product), None], Complete),
+            None
+        );
+        assert_eq!(
+            identified(name, vec![device(product)], ScanState::Incomplete),
+            None
+        );
+    }
+    // A laptop with the name that has no row, and two of the rows at once.
+    assert_eq!(identified("Blade", vec![device(0x020F)], Complete), None);
+    assert_eq!(identified("Blade", vec![device(0x0239)], Complete), None);
+    assert_eq!(
+        identified("Blade", vec![device(0x0233), device(0x0240)], Complete),
+        None
+    );
+}
+
 /// The default Fn layer keeps its own copy of the catalog lookup, because the
-/// domain crate cannot read this inventory. Pin its model numbers and distinct
-/// product SKU prefixes to the inventory, and its `find` to `catalog_model`.
+/// domain crate cannot read this inventory. Pin its models to the inventory,
+/// and its `find` to `catalog_number` wherever that number is one product's.
 #[test]
 fn the_default_fn_layer_lookup_matches_the_inventory_catalog() {
     use openblade_domain::default_fn_layer::catalog;
     let inventory = Inventory::load().unwrap();
-    assert_eq!(
-        inventory.distinct_product_sku_prefixes,
-        catalog::DISTINCT_PRODUCT_SKU_PREFIXES
-    );
-    let mut numbers: Vec<_> = inventory
+    let mut models: Vec<_> = inventory
         .models
         .iter()
-        .map(|model| model.model_number)
+        .map(|model| (model.model_number, model.usb_product_id))
         .collect();
     let mut profiles: Vec<_> = catalog::PROFILES
         .iter()
-        .map(|profile| profile.model_number)
+        .map(|profile| (profile.model_number, profile.usb_product_id))
         .collect();
-    numbers.sort_unstable();
+    models.sort_unstable();
     profiles.sort_unstable();
-    assert_eq!(numbers, profiles);
-    let inputs = numbers
-        .iter()
-        .chain(&inventory.distinct_product_sku_prefixes)
-        .flat_map(|stem| {
-            ["", "5", "8", "X", "-01"]
-                .map(|suffix| format!(" {}{suffix} ", stem.to_ascii_lowercase()))
-        });
+    assert_eq!(models, profiles);
+    let inputs = models.iter().flat_map(|(number, _)| {
+        ["", "2", "5", "8", "X", "-01"]
+            .map(|suffix| format!(" {}{suffix} ", number.to_ascii_lowercase()))
+    });
     for input in inputs {
+        let number = catalog_number(&input).unwrap();
+        let rows = models.iter().filter(|(row, _)| Some(*row) == number);
         assert_eq!(
             catalog::find(Some(&input)).map(|profile| profile.model_number),
-            catalog_model(&input).unwrap(),
+            number.filter(|_| rows.count() == 1),
             "{input}"
         );
     }
-    assert_eq!(catalog::find(Some("RZ09-03135")), None);
+    assert_eq!(catalog::find(Some("RZ09-0238")), None);
     assert_eq!(
         catalog::find(Some("RZ09-03138")).map(|profile| profile.model_number),
         Some("RZ09-0313")
@@ -511,9 +572,9 @@ fn the_probed_rz09_0581_inventory_is_complete_with_one_control_candidate() {
     assert_eq!(result["hid"]["counts"]["missingUsageHint"], 0);
 
     let inventory = Inventory::load().unwrap();
-    let (_, model) = fixture.host.resolve(&inventory);
-    let (_, hint) = discover_hid(&fixture, &inventory, model, &AtomicBool::new(false)).unwrap();
-    assert_eq!(hint.unwrap().path, "02e0-mi02");
+    let (_, models) = fixture.host.resolve(&inventory);
+    let (_, found) = discover_hid(&fixture, &inventory, &models, &AtomicBool::new(false)).unwrap();
+    assert_eq!(found.unwrap().hint.unwrap().path, "02e0-mi02");
 }
 
 /// Common peripherals read in full, beside the probed host: another

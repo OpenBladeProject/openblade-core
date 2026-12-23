@@ -17,7 +17,7 @@ internal sealed class BurnFixtureCabinet
     private const int BlockHeaderSize = 8;
     private const int MaxBlockSize = 32 * 1024;
     private const int MaxCompressedBlockSize = MaxBlockSize + 6144;
-    private const int MaxMembers = 512;
+    internal const int MaxMembers = 512;
     private const int Lzx18 = 0x1203;
     private const int ArchiveAttribute = 0x20;
     private readonly Stream snapshot;
@@ -40,13 +40,15 @@ internal sealed class BurnFixtureCabinet
         ? size : throw Invalid("A declared Burn cabinet member is missing.");
 
     internal static BurnFixtureCabinet Open(Stream snapshot, int offset, int length, bool ux,
-        int maxExpandedBytes, int maxMemberBytes, CancellationToken cancellationToken, bool authoredUx = false)
+        int maxExpandedBytes, int maxMemberBytes, CancellationToken cancellationToken, bool authored = false)
     {
         var members = new Dictionary<string, int>(StringComparer.Ordinal);
         var cabinet = new BurnFixtureCabinet(snapshot, offset, length, members);
 
         // Authored WiX UX can use two folders and deduplicate identical UX files.
-        // Setup payloads retain the single-folder, disjoint-member contract.
+        // WiX stores equal payload files once and starts a new folder around them, so an
+        // authored payload can have several folders and members that name the same bytes.
+        // Every other cabinet keeps the single-folder, disjoint-member contract.
         if (length < CabinetHeaderSize + FolderHeaderSize)
         {
             throw Invalid("The Burn cabinet header is truncated.");
@@ -56,17 +58,19 @@ internal sealed class BurnFixtureCabinet
         cabinet.ReadAt(0, header, cancellationToken);
         int folderCount = U16(header, 26);
         int fileTableOffset = CabinetHeaderSize + folderCount * FolderHeaderSize;
+        int memberCount = U16(header, 28);
+        // Each folder holds the bytes of at least one member.
+        int maxFolders = !authored ? 1 : ux ? 2 : Math.Min(memberCount, MaxMembers);
         if (!header[..4].SequenceEqual("MSCF"u8)
             || U32(header, 4) != 0 || U32(header, 8) != length || U32(header, 12) != 0
             || U32(header, 16) != fileTableOffset || U32(header, 20) != 0
             || header[24] != 3 || header[25] != 1 || folderCount < 1
-            || folderCount > (ux && authoredUx ? 2 : 1) || fileTableOffset > length
+            || folderCount > maxFolders || fileTableOffset > length
             || U16(header, 30) != 0 || U16(header, 32) != 0 || U16(header, 34) != 0)
         {
             throw Invalid("The Burn cabinet header is outside the verified fixture layout.");
         }
 
-        int memberCount = U16(header, 28);
         var folders = new Folder[folderCount];
         Span<byte> folderHeader = stackalloc byte[FolderHeaderSize];
         for (int index = 0; index < folderCount; index++)
@@ -92,6 +96,7 @@ internal sealed class BurnFixtureCabinet
         int cursor = fileTableOffset;
         int currentFolder = 0;
         int previousOffset = -1, previousSize = 0;
+        var stored = new HashSet<(int Folder, uint Offset, uint Size)>();
         long totalDeclared = 0;
         long expanded = 0;
         Span<byte> file = stackalloc byte[FileHeaderSize + 6];
@@ -116,17 +121,21 @@ internal sealed class BurnFixtureCabinet
 
             uint memberOffset = U32(entry, 4);
             uint size = U32(entry, 0);
-            bool deduplicatedUx = ux && authoredUx && index > 1
-                && memberOffset == previousOffset && size == previousSize;
-            if (folder != currentFolder || (memberOffset != expanded && !deduplicatedUx)
+            bool deduplicatedUx = ux && authored && index > 1
+                && folder == currentFolder && memberOffset == previousOffset && size == previousSize;
+            // The manifest gives each member its own hash, so a shared range is still checked for each name.
+            bool deduplicatedPayload = !ux && authored && stored.Contains((folder, memberOffset, size));
+            bool deduplicated = deduplicatedUx || deduplicatedPayload;
+            if (!deduplicated && (folder != currentFolder || memberOffset != expanded)
                 || U16(entry, 14) != ArchiveAttribute)
             {
                 throw Invalid("Burn cabinet members overlap or use unsupported metadata.");
             }
 
             totalDeclared += size;
-            if (!deduplicatedUx)
+            if (!deduplicated)
             {
+                stored.Add((folder, memberOffset, size));
                 expanded += size;
             }
             ReadOnlySpan<byte> nameBytes = entry[FileHeaderSize..];

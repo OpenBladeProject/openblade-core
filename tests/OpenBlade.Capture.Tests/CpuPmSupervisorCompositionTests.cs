@@ -94,14 +94,14 @@ public sealed class CpuPmSupervisorCompositionTests
     {
         var child = new Child { State = CpuPmChildState.Terminal }; using var entered = new ManualResetEventSlim(); using var finish = new ManualResetEventSlim();
         int cleanups = 0, ownerThread = 0, cleanupThread = 0;
-        var pending = Task.Run(() =>
+        var pending = BlockingCall.Start(() =>
         {
             ownerThread = Environment.CurrentManagedThreadId; return CpuPmSupervisorCompletion.Finish(child, () => false, () => { }, () => { },
             () => { entered.Set(); finish.Wait(); }, () => { cleanupThread = Environment.CurrentManagedThreadId; Interlocked.Increment(ref cleanups); return CpuPmDriverCleanup.Complete; }, () => { });
         });
-        try { Assert.True(entered.Wait(TimeSpan.FromSeconds(5))); Assert.False(pending.IsCompleted); Assert.Equal(0, Volatile.Read(ref cleanups)); }
+        try { Assert.True(entered.Wait(BlockingCall.Limit)); Assert.False(pending.IsCompleted); Assert.Equal(0, Volatile.Read(ref cleanups)); }
         finally { finish.Set(); }
-        Assert.True(await pending.WaitAsync(TimeSpan.FromSeconds(5))); Assert.Equal(ownerThread, cleanupThread); Assert.Equal(1, cleanups);
+        Assert.True(await pending.WaitAsync(BlockingCall.Limit)); Assert.Equal(ownerThread, cleanupThread); Assert.Equal(1, cleanups);
     }
     [Fact]
     public void UncertaintyDuringDrainPreventsAllCleanupAndPendingStopIsBounded()

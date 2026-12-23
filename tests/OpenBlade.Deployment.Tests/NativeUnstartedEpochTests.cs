@@ -28,8 +28,10 @@ public sealed class NativeUnstartedEpochTests
     private static NativeEpochReservation Fail(WindowsNativeEpochFiles files, WindowsNativePackage package, Guid request, NativeEpochBoundary boundary)
     {
         var reservation = new NativeEpochReservation();
-        Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
-        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation));
+        // Only the injected stop counts: a publication that ran out of time on a
+        // busy computer also throws an IOException, and leaves fewer files.
+        Assert.Equal("prepare failed", Assert.Throws<IOException>(() => WindowsNativeEpochTransaction.Begin(files, package, request, testCrashBoundary: reached =>
+        { if (reached == boundary) { throw new IOException("prepare failed"); } }, reservation: reservation)).Message);
         return reservation;
     }
 
@@ -262,8 +264,10 @@ public sealed class NativeUnstartedEpochTests
         public byte[] VerificationProjection => package.VerificationProjection;
         public System.Collections.Immutable.ImmutableArray<byte> ServiceImage => package.ServiceImage;
         public System.Collections.Immutable.ImmutableArray<byte> AgentImage => package.AgentImage;
+        public System.Collections.Immutable.ImmutableArray<byte> GuardianImage => package.GuardianImage;
         public NativeArtifact Service => package.Service;
         public NativeArtifact Agent => package.Agent;
+        public NativeArtifact? Guardian => package.Guardian;
         public void CopyPackageTo(Stream destination) => package.CopyPackageTo(destination);
         public void Dispose() { }
     }

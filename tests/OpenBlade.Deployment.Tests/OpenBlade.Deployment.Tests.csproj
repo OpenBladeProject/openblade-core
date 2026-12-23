@@ -6,6 +6,7 @@
   <ItemGroup>
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwner.cs" Link="CurrentUserDefaultOwner.cs" />
     <Compile Include="../OpenBlade.Testing/CurrentUserDefaultOwnerTests.cs" Link="CurrentUserDefaultOwnerTests.cs" />
+    <Compile Include="../../build/tools/OpenBlade.NativeInventory.Tool/*.cs" Exclude="../../build/tools/OpenBlade.NativeInventory.Tool/Program.cs" LinkBase="NativeInventoryTool" />
   </ItemGroup>
   <ItemGroup>
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v2.json" Link="managed-mailbox-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
@@ -43,6 +44,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/native-origin-corrections-v1.json" Link="native-origin-corrections-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-verification-v1.json" Link="native-verification-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-package-v1.json" Link="native-package-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/native-package-v3.json" Link="native-package-v3.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-identity-bound-v1.json" Link="native-identity-bound-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>
