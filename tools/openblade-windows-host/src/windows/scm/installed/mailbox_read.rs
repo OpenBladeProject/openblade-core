@@ -1491,6 +1491,14 @@ impl MailboxSource {
             }
         }
     }
+    /// `ReadSource::rebase_mutation`; without a reader no later reading exists.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn rebase_mutation(&self, status: &Snapshot, latest: &Snapshot) -> Snapshot {
+        match self {
+            Self::Reader(reader) => reader.rebase_mutation(status, latest),
+            Self::NoReader { .. } => status.rebase_thermal_mutation(latest),
+        }
+    }
     pub(super) fn next_refresh(&self) -> Option<Instant> {
         match self {
             Self::Reader(reader) => reader.next_refresh(),
@@ -1624,58 +1632,6 @@ type AdvisoryFn = Rc<dyn Fn(Option<&str>) -> Option<openblade_domain::dynamic_li
 #[cfg(feature = "service-thermal-mutation-v1")]
 type MutationLane = (Worker<ReadAdmission>, PermitRef);
 
-/// The Service's own reads (the ones it owes itself, `ReadSource::own_read`,
-/// and the Fan Stop maintenance read): whether one holds the read lane
-/// (`ReadSource::operation`), for an ObserveState to wait on
-/// (`ReadSource::enter_observation`).
-#[cfg(feature = "service-thermal-mutation-v1")]
-#[derive(Clone, Default)]
-struct MaintenanceRead {
-    held: Rc<watch::Sender<bool>>,
-    /// The next job created is one.
-    asked: Rc<std::cell::Cell<bool>>,
-}
-
-#[cfg(feature = "service-thermal-mutation-v1")]
-impl MaintenanceRead {
-    /// Marks a maintenance read as holding the lane until the hold drops.
-    fn hold(&self) -> MaintenanceHold {
-        self.held.send_replace(true);
-        MaintenanceHold(self.held.clone())
-    }
-
-    /// Waits until the maintenance read no longer holds the lane, or returns
-    /// false at once when it does not.
-    async fn released(&self) -> bool {
-        let mut holds = self.held.subscribe();
-        if !*holds.borrow_and_update() {
-            return false;
-        }
-        // The hold owns a sender, so the channel outlives the wait.
-        let _ = holds.wait_for(|holds| !*holds).await;
-        true
-    }
-}
-
-/// The maintenance read's hold on the read lane; dropping it releases a
-/// waiting ObserveState.
-#[cfg(feature = "service-thermal-mutation-v1")]
-struct MaintenanceHold(Rc<watch::Sender<bool>>);
-
-#[cfg(feature = "service-thermal-mutation-v1")]
-impl Drop for MaintenanceHold {
-    fn drop(&mut self) {
-        self.0.send_replace(false);
-    }
-}
-
-/// One observation job's hold on the read lane (`enter_observation`).
-#[cfg(feature = "service-thermal-mutation-v1")]
-struct Lane<'a> {
-    _maintenance: Option<MaintenanceHold>,
-    _serial: tokio::sync::MutexGuard<'a, ()>,
-}
-
 #[derive(Clone)]
 pub(super) struct ReadSource {
     // One first-cause record spans reader admission and canceled mutation completion.
@@ -1700,11 +1656,9 @@ pub(super) struct ReadSource {
     // Retain original request/owner proof after uncertain settlement; never retry.
     #[cfg(feature = "service-thermal-mutation-v1")]
     unsettled: Rc<RefCell<Option<PermitRef>>>,
-    #[cfg(feature = "service-thermal-mutation-v1")]
+    // The read lane: one observation or mutation job at a time
+    // (`enter_observation`).
     operation: Rc<tokio::sync::Mutex<()>>,
-    // The Service's own reads of `operation`.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    maintenance_read: MaintenanceRead,
     #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
     registration_pause: Rc<std::cell::Cell<u8>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1743,10 +1697,6 @@ pub(super) struct ReadSource {
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_startup: super::fan_stop_startup::Startup,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
-    /// When the job behind `last` started. Observations finish out of job
-    /// order while one waits for its GPU sample, so a reading from an
-    /// earlier job is never stored over it.
-    newest_job: Rc<std::cell::Cell<Option<Instant>>>,
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
     verification: Rc<device_verification::Cadence>,
@@ -1898,10 +1848,7 @@ impl ReadSource {
             phase: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             unsettled: Rc::default(),
-            #[cfg(feature = "service-thermal-mutation-v1")]
             operation: Rc::default(),
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            maintenance_read: MaintenanceRead::default(),
             #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
             registration_pause: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1927,7 +1874,6 @@ impl ReadSource {
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_startup: Default::default(),
             last: Rc::default(),
-            newest_job: Rc::default(),
             verification: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: Arc::default(),
@@ -2248,15 +2194,13 @@ impl ReadSource {
         Some(self.own_read(publisher, now))
     }
     /// One read job the Service makes for itself at `now`, with its deadline.
-    /// It is marked, so an ObserveState that finds it on the read lane waits
-    /// for it (`enter_observation`).
+    /// An ObserveState that finds it on the read lane waits for it
+    /// (`enter_observation`).
     fn own_read(
         &self,
         publisher: &watch::Sender<Arc<Publication>>,
         now: Instant,
     ) -> (Instant, Observation) {
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        self.maintenance_read.asked.set(true);
         let deadline = now + device_verification::BUDGET;
         let current = publisher.borrow().active.clone();
         (deadline, self.observe(current, deadline, publisher.clone()))
@@ -2374,9 +2318,50 @@ impl ReadSource {
     ) -> Observation {
         self.observe_at(snapshot, deadline, publisher, Instant::now())
     }
+    /// Whether an observation may read now: reads are admitted, and no Fan
+    /// Stop guardian blocks ordinary hardware (`fan_stop_startup`), where
+    /// managed `ObserveAsync` returns without observing: while recovery is
+    /// required, and while the hardware is delegated.
+    fn admits_observation(&self) -> bool {
+        if self.lease.authorize().is_none() {
+            return false;
+        }
+        #[cfg(feature = "service-fan-stop-v1")]
+        if self.fan_stop_startup.blocks() {
+            return false;
+        }
+        true
+    }
+    /// The read lane for one observation job, or `None` when the job may not
+    /// read.
+    ///
+    /// An ObserveState (`observe_state`) takes its turn behind whichever job
+    /// holds the lane, as managed's observation waits for its operation gate:
+    /// the Service's own reads and steps hold it from its start and after each
+    /// lifecycle notice, and a held lane is no reason to refuse a client. The
+    /// holder never waits for an observation, and the request's deadline
+    /// bounds the wait (`serve_observation`). A boundary or a delegation may
+    /// pass meanwhile, so a wait ends with a fresh admission check.
+    ///
+    /// Every other observation is one of the Service's own reads. It never
+    /// queues: one that finds the lane held is refused, and its loop asks
+    /// again.
+    async fn enter_observation(
+        &self,
+        observe_state: bool,
+    ) -> Option<tokio::sync::MutexGuard<'_, ()>> {
+        if let Ok(lane) = self.operation.try_lock() {
+            return Some(lane);
+        }
+        if !observe_state {
+            return None;
+        }
+        let lane = self.operation.lock().await;
+        self.admits_observation().then_some(lane)
+    }
     /// One read job. With the Driver-mode read, `job` is the instant the job
-    /// starts: it decides the 00/84 query, dates its result and selects the
-    /// published value.
+    /// was asked for: it decides the 00/84 query, dates its result and selects
+    /// the published value.
     pub(super) fn observe_at(
         &self,
         _: Snapshot,
@@ -2393,44 +2378,23 @@ impl ReadSource {
         // for none.
         #[cfg(feature = "service-live-readings-v1")]
         let live = live_readings::requested();
-        // Only an ObserveState's observation carries the `canStop` supply
-        // query: the projection it refreshes is what the tray reads. So
-        // does the Fan Stop maintenance pass's read for it, which asks for
-        // no live reading. The convergence loop's own read carries none.
-        #[cfg(feature = "service-thermal-mutation-v1")]
+        // Only an ObserveState waits for the read lane (`enter_observation`),
+        // and only its observation carries the `canStop` supply query: the
+        // projection it refreshes is what the tray reads. So does the Fan
+        // Stop maintenance pass's read for it, which asks for no live
+        // reading. The convergence loop's own read carries none.
         let observe_state = crate::service_status::serving_observe_state();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         let refreshing = fan_stop_supply::refreshing();
-        // Set by `own_read` for the one job it creates.
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        let own = self.maintenance_read.asked.take();
-        #[cfg(feature = "service-fan-stop-guardian-client-v1")]
-        let own = own || refreshing;
         // Set by `power_class_read` for the one job it creates.
         #[cfg(feature = "service-power-observation-v1")]
         let sampling = self.power_observer.take();
         Box::pin(async move {
-            if source.lease.authorize().is_none() {
+            if !source.admits_observation() {
                 source.decorate(&publisher, None)?;
                 return Ok(None);
             }
-            // Managed `ObserveAsync` returns without observing while its
-            // guardian blocks ordinary hardware (`fan_stop_startup`): while
-            // recovery is required, and while the hardware is delegated.
-            #[cfg(feature = "service-fan-stop-v1")]
-            if source.fan_stop_startup.blocks() {
-                source.decorate(&publisher, None)?;
-                return Ok(None);
-            }
-            // Observation preserves the worker's no-queue occupancy contract:
-            // a job that finds the read lane held is refused, since waiting
-            // for it can deadlock a caller holding an earlier observation
-            // while asking whether another read can enter. Mutation still
-            // owns serialization and actual transport retirement. Only an
-            // ObserveState waits, and only for one of the Service's own reads,
-            // which waits on nothing an observation holds.
-            #[cfg(feature = "service-thermal-mutation-v1")]
-            let Some(_lane) = source.enter_observation(observe_state, own).await else {
+            let Some(_lane) = source.enter_observation(observe_state).await else {
                 return Ok(None);
             };
             // The maintenance read bounds the next one from here, whatever
@@ -2651,8 +2615,7 @@ impl ReadSource {
             if admission != Some(reading.admission) || Instant::now() >= deadline {
                 return Ok(None);
             }
-            // A later job finished first while this one waited for its GPU
-            // sample: this reading is older than the one already published.
+            // A reading taken after this one is never replaced by it.
             if source.superseded(started) {
                 return Ok(None);
             }
@@ -2685,7 +2648,7 @@ impl ReadSource {
             );
             let mut observed = current.with_mailbox_read(
                 reading.performance,
-                crate::service_status::ReadConfirmation::new(deadline, move || {
+                crate::service_status::ReadConfirmation::new(started, deadline, move || {
                     lease.authorize() == Some(proof)
                 }),
             );
@@ -2704,7 +2667,7 @@ impl ReadSource {
                     .with_live_readings(live, battery_power, fans, cpu, gpu)
                     .with_battery_health(source.live.battery_health());
             }
-            source.retain(&observed, started);
+            source.retain(&observed);
             source.decorate(&publisher, None)?;
             // The reply carries the firmware versions publication N carries.
             #[cfg(feature = "service-live-readings-v1")]
@@ -2758,18 +2721,23 @@ impl ReadSource {
     pub(super) fn confirm_drained(&self) -> io::Result<()> {
         self.lease.confirm_drained()
     }
-    /// Stores the reading of the job started at `job` as the last one.
-    fn retain(&self, snapshot: &Snapshot, job: Instant) {
-        self.newest_job.set(Some(job));
+    /// Stores the reading `snapshot` carries as the last one.
+    fn retain(&self, snapshot: &Snapshot) {
         *self.last.borrow_mut() = Some((snapshot.clone(), Instant::now()));
         // Every caller checked that the reading's admission is current.
         if let Some(admission) = self.lease.authorize() {
             self.verification.confirmed(admission);
         }
     }
-    /// Whether a job started after `job` already stored its reading.
-    fn superseded(&self, job: Instant) -> bool {
-        self.newest_job.get().is_some_and(|newest| newest > job)
+    /// Whether the last stored reading was taken after `taken`. The read lane
+    /// orders the readings, and each is dated while or as its job leaves it
+    /// (`ReadConfirmation`), not when its request stores it.
+    fn superseded(&self, taken: Instant) -> bool {
+        self.last
+            .borrow()
+            .as_ref()
+            .and_then(|(last, _)| last.mailbox_read_taken())
+            .is_some_and(|last| last > taken)
     }
 }
 
@@ -3016,10 +2984,29 @@ impl ReadSource {
             .external();
         Ok(value.with_external_changes(external))
     }
+    /// Stores a write's fresh reading, unless a later job's is stored already.
     pub(super) fn retain_mutation(&self, snapshot: &Snapshot) {
-        if snapshot.has_fresh_mailbox_read() {
-            self.retain(snapshot, Instant::now());
+        if snapshot.has_fresh_mailbox_read() && !self.reading_superseded(snapshot) {
+            self.retain(snapshot);
         }
+    }
+    fn reading_superseded(&self, snapshot: &Snapshot) -> bool {
+        snapshot
+            .mailbox_read_taken()
+            .is_some_and(|taken| self.superseded(taken))
+    }
+    /// A write's `status` on the `latest` publication. An observation queued
+    /// behind the write's job may finish before the write does, which still
+    /// awaits its GPU clocks or another step: the later reading then stays
+    /// published, and the write adds only its saved intent.
+    fn rebase_mutation(&self, status: &Snapshot, latest: &Snapshot) -> Snapshot {
+        if self.reading_superseded(status) {
+            return status
+                .clone()
+                .without_thermal_observation()
+                .rebase_thermal_mutation(latest);
+        }
+        status.rebase_thermal_mutation(latest)
     }
     pub(super) fn custody(&self) -> Arc<dyn ReadCustody> {
         self.lease.clone()
@@ -3073,27 +3060,6 @@ impl ReadSource {
     pub(super) fn fan_stop_supply(&self) -> Rc<fan_stop_supply::Supply> {
         self.fan_stop_supply.clone()
     }
-    /// The read lane for one observation job, or `None` while another job
-    /// holds it: an observation never queues for it (`observe_at`). An
-    /// ObserveState (`observe_state`) that finds one of the Service's own
-    /// reads holding it (`MaintenanceRead`) waits for that read, which waits
-    /// on nothing an observation holds and is bounded by its deadline
-    /// (`device_verification::BUDGET`, `fan_stop_supply::REFRESH_BUDGET`), and
-    /// tries once more. Such a read (`own`) marks its hold.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    async fn enter_observation(&self, observe_state: bool, own: bool) -> Option<Lane<'_>> {
-        let serial = match self.operation.try_lock() {
-            Ok(serial) => serial,
-            Err(_) if observe_state && self.maintenance_read.released().await => {
-                self.operation.try_lock().ok()?
-            }
-            Err(_) => return None,
-        };
-        Some(Lane {
-            _maintenance: own.then(|| self.maintenance_read.hold()),
-            _serial: serial,
-        })
-    }
     /// When the status's retained thermal read expires
     /// (`RETENTION_WINDOW`), passed or not; `None` before any read.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -3102,6 +3068,11 @@ impl ReadSource {
             .borrow()
             .as_ref()
             .map(|(_, completed)| *completed + RETENTION_WINDOW)
+    }
+    /// The read lane, for a test to hold.
+    #[cfg(test)]
+    pub(super) fn read_lane_for_tests(&self) -> Rc<tokio::sync::Mutex<()>> {
+        self.operation.clone()
     }
     /// The read worker observations run on now.
     #[cfg(test)]
@@ -3857,6 +3828,50 @@ mod tests {
         .0
     }
 
+    /// An ObserveState that finds one of the Service's own reads on the lane
+    /// waits, is released when that read ends, and then holds the lane itself.
+    /// An own read that finds the lane held is refused at once.
+    #[tokio::test]
+    async fn an_observe_state_waits_until_the_services_own_read_ends() {
+        let (source, _custody, _held) = compose(BlockAt::Verify);
+        let own = source.enter_observation(false).await.expect("a free lane");
+        assert!(source.enter_observation(false).await.is_none());
+        let entry = source.enter_observation(true);
+        tokio::pin!(entry);
+        std::future::poll_fn(|cx| {
+            assert!(entry.as_mut().poll(cx).is_pending(), "held");
+            std::task::Poll::Ready(())
+        })
+        .await;
+        drop(own);
+        let lane = entry.await.expect("released");
+        assert!(source.enter_observation(false).await.is_none());
+        drop(lane);
+        assert!(source.enter_observation(false).await.is_some());
+    }
+
+    /// The wait for the read lane may outlive the read admission. The lane
+    /// itself refuses then, so the observation asks for no sample and starts
+    /// no job.
+    #[tokio::test]
+    async fn an_observe_state_whose_admission_ended_in_the_wait_gets_no_lane() {
+        for ended in [false, true] {
+            let (source, custody, _held) = compose(BlockAt::Verify);
+            let lane = source.operation.clone();
+            let holder = lane.lock().await;
+            let entry = source.enter_observation(true);
+            tokio::pin!(entry);
+            std::future::poll_fn(|cx| {
+                assert!(entry.as_mut().poll(cx).is_pending(), "waits");
+                std::task::Poll::Ready(())
+            })
+            .await;
+            custody.live.store(!ended, Ordering::Release);
+            drop(holder);
+            assert_eq!(entry.await.is_none(), ended);
+        }
+    }
+
     #[tokio::test]
     async fn actual_composed_read_factory_observes_battery_without_full_power_or_mutation_authority()
      {
@@ -4515,24 +4530,5 @@ mod tests {
             );
         }
         assert_eq!(live.load(Ordering::Acquire), 0, "nothing latched");
-    }
-
-    /// An ObserveState waits only while one of the Service's own reads holds
-    /// the read lane, and is released when that hold drops.
-    #[cfg(feature = "service-thermal-mutation-v1")]
-    #[tokio::test]
-    async fn an_observe_state_waits_only_for_the_maintenance_read() {
-        let read = MaintenanceRead::default();
-        assert!(!read.released().await, "not held");
-        let hold = read.hold();
-        let released = read.released();
-        tokio::pin!(released);
-        std::future::poll_fn(|cx| {
-            assert!(released.as_mut().poll(cx).is_pending(), "held");
-            std::task::Poll::Ready(())
-        })
-        .await;
-        drop(hold);
-        assert!(released.await);
     }
 }

@@ -1559,7 +1559,7 @@ jobs:
               @("service-live-readings-v1,$client", 'fan_stop_temperatures'),
               @($classified, 'power_observation'),
               @($classified, 'power_class'),
-              @($classified, 'an_observe_state_waits_only_for_the_maintenance_read'),
+              @($classified, 'an_observe_state_waits_until_the_services_own_read_ends'),
               @("service-lighting-restore-v1,$classified", 'power_class'),
               @($automatic, 'fan_stop'),
               @($automatic, 'fan_stop_guardian::automatic::'),
