@@ -231,11 +231,10 @@ pub(super) trait ReadCustody: Send + Sync {
     /// an unclean end before it (`continuity::clean_end`), only recovers
     /// what earlier owners recorded and refuses mutation activation for its
     /// whole life (`ReadLease`). Every status carries the reason
-    /// (`ReadSource::derive_writes_blocked`).
+    /// (`ReadSource::derive_writes_blocked`). It has no default: a custody
+    /// that forgot it would refuse every write and report open controls.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    fn unclean_end(&self) -> Option<Unclean> {
-        None
-    }
+    fn unclean_end(&self) -> Option<Unclean>;
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_read(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
@@ -1305,8 +1304,9 @@ impl MailboxSource {
             Self::Reader(reader) => reader.decorate(publisher, Some(metadata)),
             Self::NoReader { .. } => {
                 let current = publisher.borrow().clone();
-                let reason =
-                    " Thermal reader unavailable before native I/O; diagnostic status only.";
+                // Every cause before the first device read ends here, an owner
+                // record that cannot be read included.
+                let reason = " OpenBlade could not start reading this laptop, so its settings and controls are unavailable. Restart the laptop. If this message stays, report it to the OpenBlade project.";
                 let mut next = Publication {
                     active: metadata.active.unavailable_mailbox(
                         current.active.revision(),
@@ -3421,6 +3421,10 @@ mod tests {
     }
     impl ReadCustody for InjectedCustody {
         #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(&self) -> Option<Unclean> {
+            None
+        }
+        #[cfg(feature = "service-thermal-mutation-v1")]
         fn journal_read_release(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
             Ok(None)
         }
@@ -4013,6 +4017,10 @@ mod tests {
             generation: [7; 32],
         };
         impl ReadCustody for Counting {
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fn unclean_end(&self) -> Option<Unclean> {
+                None
+            }
             fn authorize(&self) -> Option<ReadAdmission> {
                 self.full.fetch_add(1, Ordering::AcqRel);
                 Some(PROOF)

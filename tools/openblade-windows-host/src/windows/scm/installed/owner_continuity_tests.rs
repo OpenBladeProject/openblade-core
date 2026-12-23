@@ -199,10 +199,10 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
     assert_eq!(records(&root).len(), 4);
 }
 
-/// A launch without its drain record ends native control only while its own
-/// owner run is open. A process that opened no run sent no firmware setter,
-/// and one whose run is Retired had let go of the laptop: the next process
-/// writes.
+/// A launch without its drain record does not end native control. A process
+/// that opened no run sent no firmware setter, and one whose run is Retired
+/// had let go of the laptop: the next process writes. While its own run is
+/// open, which refuses the next process anyway, it names the reason.
 #[test]
 fn an_undrained_launch_counts_only_with_its_own_open_run() {
     // No run at all: a first start that ended before it took the laptop.
@@ -256,7 +256,7 @@ fn a_start_that_owned_the_laptop_is_not_taken_for_one_that_never_did() {
     for (kept, found) in [
         (3, open),
         (2, open),
-        (1, open),
+        (1, Some(Unclean::ThermalHistory)),
         (0, Some(Unclean::ThermalHistory)),
     ] {
         std::fs::remove_file(root.path(&records(&root)[kept])).unwrap();
@@ -566,6 +566,35 @@ fn a_journal_in_doubt_is_an_unclean_end() {
     }
 }
 
+/// What the journal holds in doubt is the reason, not the open run beside
+/// it, whether or not that run's process drained.
+#[test]
+fn the_journals_doubt_is_named_before_the_open_run() {
+    for (tag, steps, drained, undrained) in [
+        (
+            "settled",
+            CONFIRMED,
+            Unclean::UnretiredOwner,
+            Unclean::UndrainedLaunch,
+        ),
+        (
+            "unsettled",
+            &CONFIRMED[..3],
+            Unclean::ThermalUnsettled,
+            Unclean::ThermalUnsettled,
+        ),
+    ] {
+        let root = OwnerRoot::new(&format!("continuity-first-{tag}"));
+        let mut killed = root.store().unwrap();
+        killed.activate_injected(reservation(EPOCH, 1)).unwrap();
+        append(&killed, &request(&nonce(EPOCH, 1), 1, steps));
+        drop(killed);
+        let next = root.store().unwrap();
+        assert_eq!(left(&[], &next), Some(drained), "{tag}");
+        assert_eq!(left(&[1], &next), Some(undrained), "{tag}");
+    }
+}
+
 /// Manual fans a process never handed back to Automatic stay with its run.
 #[test]
 fn an_owned_fan_is_an_unclean_end() {
@@ -609,26 +638,51 @@ fn an_owned_fan_is_an_unclean_end() {
     assert_eq!(found(true, &root.store().unwrap()), None);
 }
 
-/// Each reason has its own text, which says what is off and what to do.
+/// Each reason says its own cause, that the controls are off and what to do.
+/// Only a cause that a failed read gives as well asks for a restart.
 #[test]
 fn every_reason_says_what_is_off_and_what_to_do() {
-    let reasons = [
-        Unclean::UndrainedLaunch,
-        Unclean::UnretiredOwner,
-        Unclean::OwnerBudget,
-        Unclean::ThermalStage,
-        Unclean::ThermalHistory,
-        Unclean::ThermalUnsettled,
-        Unclean::FanOwned,
-    ];
-    let said: std::collections::BTreeSet<&str> =
-        reasons.iter().map(|reason| reason.message()).collect();
-    assert_eq!(said.len(), reasons.len());
-    for text in said {
-        assert!(
-            text.starts_with("Laptop controls are off. ")
-                && text.ends_with(" diagnostics and report the problem."),
-            "{text}"
-        );
+    const LASTING: &str = " Restarting the laptop will not turn them back on. Report this message to the OpenBlade project.";
+    const READ: &str =
+        " Restart the laptop. If they stay off, report this message to the OpenBlade project.";
+    for (reason, why, action) in [
+        (Unclean::UndrainedLaunch, "closed unexpectedly", LASTING),
+        (
+            Unclean::UnretiredOwner,
+            "did not shut down completely",
+            LASTING,
+        ),
+        (
+            Unclean::OwnerBudget,
+            "record of earlier sessions on this laptop is full",
+            LASTING,
+        ),
+        (
+            Unclean::ThermalStage,
+            "interrupted while it saved a change",
+            READ,
+        ),
+        (
+            Unclean::ThermalHistory,
+            "could not read its record of earlier changes",
+            READ,
+        ),
+        (
+            Unclean::ThermalUnsettled,
+            "never confirmed whether an earlier change took effect",
+            LASTING,
+        ),
+        (
+            Unclean::FanOwned,
+            "without returning the fans to automatic control",
+            LASTING,
+        ),
+    ] {
+        let text = reason.message();
+        let cause = text
+            .strip_prefix("Laptop controls are off because ")
+            .and_then(|text| text.strip_suffix(action))
+            .unwrap_or_else(|| panic!("{reason:?}: {text}"));
+        assert!(cause.contains(why), "{reason:?}: {text}");
     }
 }

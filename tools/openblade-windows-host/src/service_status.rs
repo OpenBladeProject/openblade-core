@@ -3153,7 +3153,7 @@ impl Snapshot {
     }
     /// Why this process is recovery-only, `None` when it is not: it found an
     /// unclean end before it and never writes (`ReadCustody::unclean_end`).
-    /// The text joins the message, and the diagnostics export with it.
+    /// The text joins the message.
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn with_recovery_only(mut self, reason: Option<&'static str>) -> Self {
         if self.diagnostics.recovery_only != reason {
