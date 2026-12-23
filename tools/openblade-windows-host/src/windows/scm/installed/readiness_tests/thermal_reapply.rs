@@ -16,6 +16,18 @@ fn reapply_request(n: u8) -> Value {
 async fn reapply(rig: &Rig, n: u8) -> Value {
     let reply = rig.request(reapply_request(n)).await;
     assert_eq!(reply["success"], true, "{reply}");
+    // Managed records each reapply's result.
+    #[cfg(feature = "service-diagnostics-export-v1")]
+    {
+        let results = rig.runtime.diagnostic_history().snapshot().unwrap().results;
+        let message = reply["result"]["message"].as_str();
+        assert!(
+            results
+                .iter()
+                .any(|result| result.subsystem == "Service" && result.detail.as_deref() == message),
+            "{reply}"
+        );
+    }
     reply["result"].clone()
 }
 /// The ledger as the managed rows record it; no file is the empty ledger.
