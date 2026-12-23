@@ -8,9 +8,7 @@ type static class OpenBlade.Protocol.BatteryValidationFactory
   method static OpenBlade.Protocol.IFanRpmQueryRunFactory CreateWindowsFanRpmQuery()
   method static OpenBlade.Protocol.ILightingBrightnessQueryRunner CreateWindowsLightingBrightnessQuery()
   method static OpenBlade.Protocol.IPerformanceFanDiscriminatorQueryRunner CreateWindowsPerformanceFanDiscriminatorQuery()
-  method static OpenBlade.Protocol.IProtectionOffValidationRunFactory CreateWindowsProtectionOffValidation()
   method static OpenBlade.Protocol.ITemporaryFullChargeQueryRunFactory CreateWindowsTemporaryFullChargeQuery()
-  method static OpenBlade.Protocol.ITemporaryFullChargeValidationRunFactory CreateWindowsTemporaryFullChargeValidation()
 type enum OpenBlade.Protocol.BatteryValidationFirmwareCompatibility
   field System.Int32 value__
   field const OpenBlade.Protocol.BatteryValidationFirmwareCompatibility ModelScoped = 4
@@ -649,14 +647,6 @@ type interface OpenBlade.Protocol.IProductionLightingPortFactory
   method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.IProductionLightingPort>> OpenAsync(System.Threading.CancellationToken cancellationToken)
   method virtual System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.IProductionLightingPort>> OpenAsync(System.Func<System.Boolean> driverModeWriteAllowed, System.Threading.CancellationToken cancellationToken)
   property OpenBlade.Contracts.DeviceCapabilities Capabilities { get; }
-type interface OpenBlade.Protocol.IProtectionOffValidationPort
-  interface System.IAsyncDisposable
-  method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.BatteryValidationSetting>> QueryProtectionAsync(System.Threading.CancellationToken cancellationToken)
-  method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.HidUnit>> ApplyProtectionOffAsync(System.Threading.CancellationToken cancellationToken)
-  method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.HidUnit>> RestoreLimit80Async(System.Threading.CancellationToken cancellationToken)
-  method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<System.Boolean>> QueryTemporaryFullChargeAsync(System.Threading.CancellationToken cancellationToken)
-type interface OpenBlade.Protocol.IProtectionOffValidationRunFactory
-  method abstract System.Threading.Tasks.Task<OpenBlade.Protocol.HidSessionResult<OpenBlade.Protocol.IProtectionOffValidationPort>> OpenAsync(System.Threading.CancellationToken cancellationToken)
 type interface OpenBlade.Protocol.IRunningProcessSource
   method abstract System.Collections.Generic.IReadOnlyList<System.String> GetProcessNames()
 type interface OpenBlade.Protocol.ITemporaryFullChargeQueryPort

@@ -147,7 +147,7 @@ internal sealed class PerformanceFanDiscriminatorQueryRunner
         {
             if (actor is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     actor,
                     timeProvider,
                     cleanupDrainTimeout,

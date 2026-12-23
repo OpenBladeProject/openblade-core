@@ -157,7 +157,7 @@ public sealed class PublicProtocolSurfaceTests
         Dictionary<string, MethodInfo> methods = factoryType.GetMethods(
                 BindingFlags.Public | BindingFlags.Static | BindingFlags.DeclaredOnly)
             .ToDictionary(method => method.Name, StringComparer.Ordinal);
-        Assert.Equal(11, methods.Count);
+        Assert.Equal(9, methods.Count);
         Assert.Equal(typeof(IBatteryValidationRunFactory), methods["CreateWindows"].ReturnType);
         Assert.Equal(
             typeof(IBatteryQuerySequenceRunFactory),
@@ -174,12 +174,6 @@ public sealed class PublicProtocolSurfaceTests
         Assert.Equal(
             typeof(IPerformanceFanDiscriminatorQueryRunner),
             methods["CreateWindowsPerformanceFanDiscriminatorQuery"].ReturnType);
-        Assert.Equal(
-            typeof(IProtectionOffValidationRunFactory),
-            methods["CreateWindowsProtectionOffValidation"].ReturnType);
-        Assert.Equal(
-            typeof(ITemporaryFullChargeValidationRunFactory),
-            methods["CreateWindowsTemporaryFullChargeValidation"].ReturnType);
         Assert.Equal(typeof(BatteryValidationProbeResult), methods["ProbeWindows"].ReturnType);
         Assert.Equal(
             typeof(IBatteryQuerySequenceRunFactory),

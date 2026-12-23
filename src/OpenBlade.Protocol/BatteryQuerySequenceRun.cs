@@ -120,7 +120,7 @@ internal sealed class BatteryQuerySequenceRun : IAsyncDisposable
         actor = null;
         if (current is not null)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 current,
                 timeProvider,
                 cleanupDrainTimeout,

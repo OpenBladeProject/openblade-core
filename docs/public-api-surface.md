@@ -75,7 +75,7 @@ members are unchanged.
 The other apparent candidates were retained after the compiler trial showed
 that they close existing public signatures or after existing surface tests
 identified them as deliberate public API. This includes the temporary-charge
-ports, protection-off validation port, validation result and target types,
+ports, validation result and target types,
 lighting and fan readings, HID units, and Windows service snapshots. The
 explicit Protocol surface assertions remain authoritative; changing those
 decisions requires a separate API proposal outside this mechanical audit.
@@ -87,6 +87,14 @@ with the finished developer validation that was its only consumer:
 `PerformanceFanThermalPair`, `PerformanceFanValidationFailure` and
 `PerformanceFanValidationTarget`. Commit `91ce3a12` is the last one that
 contains them.
+
+The protection-off and generic temporary full-charge validation surface was
+removed later with its developer commands:
+`CreateWindowsProtectionOffValidation`,
+`CreateWindowsTemporaryFullChargeValidation`,
+`IProtectionOffValidationRunFactory` and `IProtectionOffValidationPort`.
+`CreateWindows` now returns a read-only battery port. Commit `64a2ce0a` is the
+last one that contains them.
 
 ## Maintaining the baselines
 
