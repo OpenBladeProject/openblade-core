@@ -98,7 +98,7 @@ struct Candidates {
 impl Candidates {
     fn fresh(source: &impl DiscoverySource, cancelled: &AtomicBool) -> Result<Self, Refusal> {
         // The host first: nothing is scanned for another product.
-        let inventory: Inventory<'static> = Inventory::load().map_err(|_| Refusal::Host)?;
+        let inventory = Inventory::load().map_err(|_| Refusal::Host)?;
         let host = source.read_host(cancelled).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 Refusal::Canceled
@@ -106,7 +106,7 @@ impl Candidates {
                 Refusal::Host
             }
         })?;
-        let (_, models) = host.resolve(&inventory);
+        let (_, models) = host.resolve(inventory);
         let functional = |row: &Model<'_>| {
             let device = row.device_id()?;
             let contract = model::find(row.model_number, device.1)?;
@@ -115,7 +115,7 @@ impl Candidates {
         if !models.rows.iter().any(|row| functional(row).is_some()) {
             return Err(Refusal::Host);
         }
-        let scan = scan(source, &inventory, cancelled).map_err(|error| {
+        let scan = scan(source, inventory, cancelled).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 Refusal::Canceled
             } else {
