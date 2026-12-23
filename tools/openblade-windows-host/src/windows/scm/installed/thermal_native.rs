@@ -291,11 +291,20 @@ struct Gates {
 }
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 impl Gates {
-    /// Every capture but the lighting ones.
+    /// Every capture but the lighting ones and a save's beside a controller.
     const STRICT: Self = Self {
         unlocked: true,
         beside_controller: false,
     };
+    /// A storage capture: the console session must be unlocked, and a save
+    /// that changes nothing on the device is admitted beside a competitor.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    const fn storage(beside_controller: bool) -> Self {
+        Self {
+            unlocked: true,
+            beside_controller,
+        }
+    }
     /// A lighting capture: the console session may be locked, and with the
     /// user's policy on a competitor is admitted.
     #[cfg(feature = "service-lighting-v1")]
@@ -466,15 +475,19 @@ impl WindowsGuard {
     /// gate is set or the lifecycle is exhausted. Its guard holds no epoch
     /// and authorizes no read or write: a write needs its own `capture` with
     /// the lifecycle active, and each write's `authorize` compares that
-    /// epoch again.
+    /// epoch again. With `beside_controller` a present competing controller
+    /// does not refuse it either, as managed stores a profile or a policy
+    /// whatever runs beside it.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn capture_storage(
         origin: Arc<Origin>,
         custody: Arc<dyn ReadCustody>,
         sid: String,
         session: u32,
+        beside_controller: bool,
     ) -> io::Result<Arc<StorageGuard>> {
-        let identity = Identity::new(origin, custody, sid, session)?;
+        let mut identity = Identity::new(origin, custody, sid, session)?;
+        identity.gates = Gates::storage(beside_controller);
         let admitted = identity.authorize_storage();
         identity.verify_health()?;
         if !admitted {
@@ -1331,9 +1344,28 @@ mod tests {
         );
     }
 
+    /// A save's capture beside a controller admits a named one and a
+    /// detection warning, and keeps the lock refusal of every storage capture.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    #[test]
+    fn a_save_beside_a_controller_still_needs_the_unlocked_console_session() {
+        use openblade_platform_windows::controller_presence::admission::Presence;
+        assert_eq!(Gates::storage(false), Gates::STRICT);
+        let beside = Gates::storage(true);
+        for present in [Presence::Controller, Presence::Warning] {
+            assert_eq!(beside.controllers(present), Ok(true));
+        }
+        assert_eq!(beside.session(2, Some(2), |_| true), Ok(()));
+        assert_eq!(
+            beside.session(2, Some(2), |_| false),
+            Err(Denial::LockedSession)
+        );
+        assert_eq!(beside.session(2, Some(3), |_| true), Err(Denial::Admission));
+    }
+
     /// Only a lighting capture with the user's override policy on admits a
     /// named controller or a detection warning, and it records that it did;
-    /// every other capture refuses each with its typed denial.
+    /// every other capture but a save's refuses each with its typed denial.
     #[cfg(feature = "service-lighting-v1")]
     #[test]
     fn only_a_policy_on_lighting_capture_admits_a_competitor() {

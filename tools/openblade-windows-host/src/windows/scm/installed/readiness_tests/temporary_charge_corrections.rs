@@ -55,13 +55,19 @@ fn identity_holds(custody: &Custody, session: u32, authentication: (u32, i32)) -
 pub(super) struct CapturedStorage {
     custody: Arc<Custody>,
     session: u32,
+    beside_controller: bool,
     authentication: (u32, i32),
 }
 #[cfg(feature = "service-profile-triggers-v1")]
 impl CapturedStorage {
-    pub(super) fn new(custody: Arc<Custody>, session: u32) -> io::Result<Self> {
+    pub(super) fn new(
+        custody: Arc<Custody>,
+        session: u32,
+        beside_controller: bool,
+    ) -> io::Result<Self> {
         let captured = Self {
             session,
+            beside_controller,
             authentication: Fresh::authentication(custody.as_ref()).unwrap(),
             custody,
         };
@@ -90,7 +96,7 @@ impl Fresh for CapturedStorage {
     }
     fn authorize_storage(&self) -> bool {
         identity_holds(&self.custody, self.session, self.authentication)
-            && Fresh::authorize_storage(self.custody.as_ref())
+            && self.custody.storage_admits(self.beside_controller)
     }
 }
 #[cfg(feature = "service-temporary-charge-v1")]

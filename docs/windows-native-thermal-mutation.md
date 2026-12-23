@@ -2434,6 +2434,17 @@ older schema that holds it is refused as invalid, by level or by name and in
 any letter case, as managed `CustomPerformanceSettings.ContainsGpuBoost` finds
 it. RZ09-0581 does not offer GPU Boost, so validation refuses to save it there.
 
+Managed stores profiles whatever else runs, so a save beside a competing
+controller is stored too, with the same reply. Nothing is sent to the laptop, and
+nothing is owed for after the controller leaves: the pair's earlier debt is
+dropped, as with every capture a controller refuses. The save takes a capture
+that keeps every other check of the write capture, the unlocked console session
+included, and that cannot authorize a device command (`Runtime::capture_save`,
+`Gates::storage`). The thermal policy, its acknowledgement, the Fan Stop
+settings and the Battery Saver switch use the same capture. Explicit
+performance, fan, lighting and battery requests are still refused beside a
+controller, and so is resuming automatic Stop.
+
 A request is handled in managed's order:
 
 1. The frame is decoded and admitted as `IpcMessageCodec` does. A frame it
@@ -3657,12 +3668,12 @@ Native differs from managed in these ways:
   cover fan-curve maintenance, fan recovery and convergence only. Native
   refuses every write while fresh controller absence is unconfirmed, which
   drops the cause and pauses the next power change as described above.
-  Managed also stores profiles without device, power or controller
-  admission, while a native save outside low power takes the write capture
-  and is refused under a competing controller, a locked session or an
-  unknown AC status. If saves are relaxed later, a controller refusal of a
-  step's own authorization inside `reconcile_locked` does not take
-  `Runtime::drop_for_controller`, so it needs its own handling.
+  Managed also stores profiles without device, power or session-lock
+  admission, while a native save is refused in a locked session or under an
+  unknown AC status. Beside a competing controller it is stored and
+  reconciles nothing. A controller that appears after the save's capture is
+  refused by the step's own authorization inside `reconcile_locked`, which
+  does not take `Runtime::drop_for_controller`.
 
 Offline evidence covers the tick's logic through injected probes only. The
 native wiring is compile-only, and no offline test reaches it:
@@ -3805,10 +3816,10 @@ Native differs from managed in these ways:
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from
   the confirmed state the status already carries.
-- Admission. A native change takes the request capture as a profile save
-  does, so a competing controller, a locked session or an unknown AC status
-  refuses it with the saved-configuration text, and in low power the
-  storage capture stores it; managed admits the active session and an
+- Admission. A native change takes the save's capture as a profile save
+  does, so a locked session or an unknown AC status refuses it with the
+  saved-configuration text, and beside a competing controller or in low power
+  a storage capture stores it; managed admits the active session and an
   admitted configuration only. A caller outside the control session is
   closed without a reply, where managed replies Blocked; a SYSTEM caller
   receives the session text. A store failure, including a store read
@@ -4276,9 +4287,10 @@ it is created, and nothing clears a disposition that was not Clear.
 - A caller outside the control session is closed without a reply, where
   managed answers its session refusal. A store failure replies `Failed` with
   the store's reason, where managed's exception ends the request without a
-  result. A refused request capture (competing controller, locked session,
-  unknown AC status) replies `Blocked` with the capture reason, where managed
-  stores the settings.
+  result. A refused request capture (locked session, unknown AC status)
+  replies `Blocked` with the capture reason, where managed stores the
+  settings. Beside a competing controller both settings saves are stored, and
+  a resume is refused.
 - A preserved aggregate found while serving answers both saves with
   managed's preserved-configuration replies, and a settings save pauses
   automatic Stop for a safety condition. Managed's first save over an

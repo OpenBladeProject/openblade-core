@@ -520,6 +520,9 @@ pub(super) struct Saving<'a> {
     pub(super) request: String,
     pub(super) storage: &'a Storage,
     pub(super) fresh: Arc<dyn Fresh>,
+    /// The save was admitted beside a competing controller
+    /// (`Saveable::beside_controller`), so it stores and applies nothing.
+    pub(super) beside_controller: bool,
     pub(super) profiles: &'a ProfileSet,
     pub(super) deadline: Instant,
     pub(super) status: Snapshot,
@@ -760,6 +763,7 @@ impl Runtime {
             request,
             storage,
             fresh,
+            beside_controller,
             profiles,
             deadline,
             status,
@@ -856,7 +860,9 @@ impl Runtime {
                 .filter(|(_, (prior, after))| prior.thermal_changed(after))
                 .map(|(&class, _)| class),
         );
-        if changed.is_empty() {
+        // Managed applies nothing while a controller blocks writes
+        // (`WritesBlocked`), and owes nothing for after it leaves.
+        if changed.is_empty() || beside_controller {
             return stored();
         }
         let key = (sid.clone(), caller.session);

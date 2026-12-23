@@ -645,33 +645,25 @@ async fn a_policy_request_behind_a_held_gate_is_answered() {
 }
 
 #[tokio::test]
-async fn a_competing_controller_or_another_session_refuses_the_change() {
+async fn another_session_refuses_the_change() {
     let files = files_with(0, 1);
     let rig = Rig::new(files.clone());
     rig.get().await;
     let prior = files.bytes.lock().unwrap().clone();
     assert_eq!(rig.runtime.owed_attempts(SID, 7), Some(0));
-    // The session refusal keeps the pair's debt; the controller refusal
-    // drops it and ends startup, as a refused save's capture does
-    // (`Runtime::drop_for_controller`).
-    for (n, refuse, owed) in [(1u8, 1u8, Some(0)), (2, 0, None)] {
-        match refuse {
-            0 => rig.custody.controller.store(true, Ordering::Release),
-            _ => rig.custody.current_session.store(8, Ordering::Release),
-        }
-        for request in [set_policy(n, json!(1)), acknowledge(n)] {
-            let response = rig.request(request).await;
-            assert_eq!(response["result"]["status"], 2, "{response}");
-            let message = response["result"]["message"].as_str().unwrap();
-            assert!(
-                message.starts_with("Saved configuration or the current session is unavailable: "),
-                "{message}"
-            );
-        }
-        rig.custody.controller.store(false, Ordering::Release);
-        rig.custody.current_session.store(7, Ordering::Release);
-        assert_eq!(rig.runtime.owed_attempts(SID, 7), owed, "{refuse}");
+    rig.custody.current_session.store(8, Ordering::Release);
+    for request in [set_policy(1, json!(1)), acknowledge(1)] {
+        let response = rig.request(request).await;
+        assert_eq!(response["result"]["status"], 2, "{response}");
+        let message = response["result"]["message"].as_str().unwrap();
+        assert!(
+            message.starts_with("Saved configuration or the current session is unavailable: "),
+            "{message}"
+        );
     }
+    rig.custody.current_session.store(7, Ordering::Release);
+    // The refusal keeps the pair's debt.
+    assert_eq!(rig.runtime.owed_attempts(SID, 7), Some(0));
     assert_eq!(*files.bytes.lock().unwrap(), prior);
     no_hardware(&rig);
     // Once admitted again, the change is stored.
@@ -680,6 +672,27 @@ async fn a_competing_controller_or_another_session_refuses_the_change() {
         0
     );
     assert_eq!(stored(&files), (1, 1));
+    rig.stop().await;
+}
+
+/// Managed stores the policy and the acknowledgement whatever controller
+/// runs, with the ordinary replies. Seeing the controller drops what the pair
+/// owed, as every save's capture does (`Runtime::drop_for_controller`).
+#[tokio::test]
+async fn both_changes_are_stored_beside_a_competing_controller() {
+    let files = files_with(0, 1);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    rig.custody.controller.store(true, Ordering::Release);
+    assert_eq!(
+        rig.request(set_policy(1, json!(1))).await,
+        result(0, STRICT_STORED, 1)
+    );
+    assert_eq!(rig.request(acknowledge(2)).await["result"]["status"], 0);
+    assert_eq!(stored(&files), (1, 2));
+    assert_eq!(convergence(&rig).await["policy"], 1);
+    assert_eq!(rig.runtime.owed_attempts(SID, 7), None);
+    no_hardware(&rig);
     rig.stop().await;
 }
 

@@ -1088,8 +1088,8 @@ impl Runtime {
             return Ok(Some(outcome(release)));
         }
         // The handback waited for the owner, so the session is asked again
-        // with the capture every native writer takes.
-        match self.capture_intent(sid, session, reader.custody()) {
+        // with the capture the save takes.
+        match self.capture_save(sid, session, reader.custody()) {
             Ok(_) => Ok(None),
             Err(error) if is_fatal_admission(&error) => Err(error),
             Err(_) => Ok(Some(Outcome::blocked(super::SETTINGS_SESSION))),

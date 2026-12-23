@@ -1014,6 +1014,22 @@ impl ReadCustody for Custody {
         }
     }
 }
+#[cfg(feature = "service-profile-triggers-v1")]
+impl Custody {
+    /// `authorize` without the lifecycle epoch: `fresh_refuse` stands for
+    /// every refused Windows supplier, a competing controller included, and
+    /// an unknown Windows AC line status refuses as `Identity::admits` does.
+    /// A save's capture `beside` a controller admits that one alone, and
+    /// keeps production's refusal of a locked console.
+    fn storage_admits(&self, beside: bool) -> bool {
+        !self.fresh_refuse.load(Ordering::Acquire)
+            && (beside || !self.controller.load(Ordering::Acquire))
+            && !(beside && self.console_locked.load(Ordering::Acquire))
+            && !self.fatal_health.load(Ordering::Acquire)
+            && Fresh::on_battery(self).is_some()
+            && ReadCustody::authorize_storage(self)
+    }
+}
 impl Fresh for Custody {
     fn on_battery(&self) -> Option<bool> {
         self.port.lock().unwrap().sample_windows()
@@ -1077,16 +1093,9 @@ impl Fresh for Custody {
     fn authorize_frame(&self) -> Option<ReadAdmission> {
         self.admit_frame(|| true)
     }
-    // `authorize` without the lifecycle epoch: `fresh_refuse` stands for
-    // every refused Windows supplier, a competing controller included, and
-    // an unknown Windows AC line status refuses as `Identity::admits` does.
     #[cfg(feature = "service-profile-triggers-v1")]
     fn authorize_storage(&self) -> bool {
-        !self.fresh_refuse.load(Ordering::Acquire)
-            && !self.controller.load(Ordering::Acquire)
-            && !self.fatal_health.load(Ordering::Acquire)
-            && Fresh::on_battery(self).is_some()
-            && ReadCustody::authorize_storage(self)
+        self.storage_admits(false)
     }
     fn capture_settle(
         &self,
@@ -1722,7 +1731,10 @@ impl Rig {
             // Production's storage capture pins no epoch; its model is the
             // same in either mode, as only a refused write capture takes it.
             #[cfg(feature = "service-profile-triggers-v1")]
-            if admission == crate::installed::readiness::thermal_mutation::Capture::Storage {
+            if let crate::installed::readiness::thermal_mutation::Capture::Storage {
+                beside_controller,
+            } = admission
+            {
                 if fresh.storage_fatal.load(Ordering::Acquire) {
                     return Err(
                         crate::installed::readiness::thermal_mutation::fatal_admission(
@@ -1730,7 +1742,11 @@ impl Rig {
                         ),
                     );
                 }
-                let proof = tfc_corrections::CapturedStorage::new(fresh.clone(), session)?;
+                let proof = tfc_corrections::CapturedStorage::new(
+                    fresh.clone(),
+                    session,
+                    beside_controller,
+                )?;
                 return Ok((storage.clone(), Arc::new(proof)));
             }
             // Production's preferences capture checks the session identity

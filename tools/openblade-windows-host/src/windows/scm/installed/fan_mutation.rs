@@ -1586,9 +1586,68 @@ impl Runtime {
             .is_err_and(|error| !is_fatal_admission(error))
             && self.in_low_power()
         {
-            return self.capture_scoped(sid, session, custody, false, Capture::Storage);
+            let capture = Capture::Storage {
+                beside_controller: false,
+            };
+            return self.capture_scoped(sid, session, custody, false, capture);
         }
         captured
+    }
+    /// The capture of a request that changes only what is saved: a profile
+    /// save, the thermal policy and the Fan Stop settings. Managed stores
+    /// each whatever controller runs and applies nothing beside one
+    /// (`UpdateProfilesAsync`, `SetThermalControlPolicyAsync`,
+    /// `SetFanStopSettingsAsync`). So where a controller refuses
+    /// `capture_intent`, this takes the storage capture that admits one, with
+    /// every other check, and says so: its `Fresh` authorizes no read or
+    /// write, and the caller then applies nothing and owes nothing. Any
+    /// other refusal, a locked session included, stands with its reason.
+    #[cfg(any(feature = "service-profiles-v1", feature = "service-fan-stop-v1"))]
+    pub(super) fn capture_save(
+        &self,
+        sid: &str,
+        session: u32,
+        custody: Arc<dyn ReadCustody>,
+    ) -> io::Result<Saveable> {
+        let captured = self.capture_intent(sid, session, custody.clone());
+        // In low power the storage capture's refusal names no controller.
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let captured = match captured {
+            Err(error)
+                if !is_fatal_admission(&error)
+                    && (is_competing_controller(&error) || self.in_low_power()) =>
+            {
+                let capture = Capture::Storage {
+                    beside_controller: true,
+                };
+                match self.capture_scoped(sid, session, custody, false, capture) {
+                    Ok((storage, fresh)) => {
+                        // As a report's refused capture: nothing is owed for
+                        // after the controller leaves, and startup ends.
+                        self.drop_for_controller(sid, session);
+                        return Ok(Saveable {
+                            storage,
+                            fresh,
+                            beside_controller: true,
+                        });
+                    }
+                    Err(refused) if is_fatal_admission(&refused) => return Err(refused),
+                    Err(_) => {
+                        if is_competing_controller(&error) {
+                            self.drop_for_controller(sid, session);
+                        }
+                        Err(error)
+                    }
+                }
+            }
+            captured => captured,
+        };
+        captured.map(|(storage, fresh)| Saveable {
+            storage,
+            fresh,
+            #[cfg(feature = "service-profile-triggers-v1")]
+            beside_controller: false,
+        })
     }
     /// The clean reading of an animated stream (`Capture::Frame`): the write
     /// capture, except that the console session may be locked (Q7). Its

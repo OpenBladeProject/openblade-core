@@ -6,10 +6,10 @@
 //! Each stores one preference in the user's configuration aggregate and
 //! applies no hardware; the policy changes no native write (see
 //! `thermal_convergence`). Managed admits the change with the active session
-//! and an admitted configuration only. A native change takes the request
-//! capture as a profile save does, so a competing controller, a locked
-//! session or an unknown AC status refuses it, and in low power the storage
-//! capture stores it (a documented deviation). A store failure replies
+//! and an admitted configuration only. A native change takes the save's
+//! capture as a profile save does, so a locked session or an unknown AC
+//! status refuses it, and beside a competing controller or in low power a
+//! storage capture stores it (a documented deviation). A store failure replies
 //! `Failed` with the store's reason, where managed's exception ends the
 //! request without a result.
 use super::*;
@@ -87,13 +87,10 @@ impl Runtime {
             return blocked("Authenticated thermal custody is unavailable.".into());
         };
         reader.custody().verify_integrity()?;
-        let (storage, _fresh) = match self.capture_intent(&sid, caller.session, reader.custody()) {
-            Ok(captured) => captured,
+        let storage = match self.capture_save(&sid, caller.session, reader.custody()) {
+            Ok(captured) => captured.storage,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {
-                if is_competing_controller(&error) {
-                    self.drop_for_controller(&sid, caller.session);
-                }
                 return blocked(format!(
                     "Saved configuration or the current session is unavailable: {error}"
                 ));

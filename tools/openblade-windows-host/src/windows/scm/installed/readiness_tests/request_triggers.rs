@@ -1887,6 +1887,8 @@ async fn an_explicit_no_op_readback_is_own_state() {
 }
 #[path = "request_triggers_low_power.rs"]
 mod low_power;
+#[path = "save_beside_controller.rs"]
+mod save_beside_controller;
 
 /// A report the pending laptop-control record's pause refuses writes
 /// nothing and keeps the reconciliation owed, with managed's pending message

@@ -626,6 +626,16 @@ impl Fresh for PreferencesGuard {
         None
     }
 }
+/// What a request that only saves was admitted with (`Runtime::capture_save`).
+#[cfg(any(feature = "service-profiles-v1", feature = "service-fan-stop-v1"))]
+pub(super) struct Saveable {
+    pub(super) storage: Arc<Storage>,
+    pub(super) fresh: Arc<dyn Fresh>,
+    /// A competing controller runs, or could not be ruled out: `fresh`
+    /// authorizes no read or write, and the request applies and owes nothing.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) beside_controller: bool,
+}
 /// What one request capture admits (`Runtime::capture_scoped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Capture {
@@ -636,7 +646,11 @@ pub(super) enum Capture {
     /// (`WindowsGuard::capture_storage`): its `Fresh` never authorizes a
     /// read or write.
     #[cfg(feature = "service-profile-triggers-v1")]
-    Storage,
+    Storage {
+        /// Whether a competing controller, or one that could not be ruled
+        /// out, is admitted beside the save (`Runtime::capture_save`).
+        beside_controller: bool,
+    },
     /// Saving the user's preferences and touching no device, in any
     /// lifecycle, power or controller state (`PreferencesGuard`); its `Fresh`
     /// never authorizes a read or write.
@@ -1541,11 +1555,12 @@ impl Runtime {
                         session,
                     )?,
                     #[cfg(feature = "service-profile-triggers-v1")]
-                    Capture::Storage => WindowsGuard::capture_storage(
+                    Capture::Storage { beside_controller } => WindowsGuard::capture_storage(
                         origin.clone(),
                         custody.clone(),
                         sid.to_owned(),
                         session,
+                        beside_controller,
                     )?,
                     #[cfg(any(
                         feature = "service-firmware-override-v1",

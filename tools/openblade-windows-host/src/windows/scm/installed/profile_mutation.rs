@@ -101,24 +101,20 @@ impl Runtime {
         reader.custody().verify_integrity()?;
         // The per-user store. Managed stores profiles without device, power
         // or controller admission. A native save takes the write capture, so
-        // a competing controller, a locked session or an unknown AC status
-        // refuses it (a documented deviation). With triggers, a save in low
-        // power takes the storage capture and its deferral instead.
-        let (storage, fresh) = match self.capture_intent(&sid, caller.session, reader.custody()) {
+        // a locked session or an unknown AC status refuses it (a documented
+        // deviation). With triggers, a save in low power takes the storage
+        // capture and its deferral, and one beside a competing controller is
+        // stored and applies nothing (`capture_save`).
+        let saveable = match self.capture_save(&sid, caller.session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {
-                // As a report's refused capture: nothing is owed for after
-                // the controller leaves, and startup ends.
-                #[cfg(feature = "service-profile-triggers-v1")]
-                if is_competing_controller(&error) {
-                    self.drop_for_controller(&sid, caller.session);
-                }
                 return blocked(format!(
                     "Saved configuration or the current session is unavailable: {error}"
                 ));
             }
         };
+        let Saveable { storage, fresh, .. } = saveable;
         if storage.pending() {
             return blocked(storage.pending_reason()?.into());
         }
@@ -137,6 +133,7 @@ impl Runtime {
                     request,
                     storage: &storage,
                     fresh,
+                    beside_controller: saveable.beside_controller,
                     profiles,
                     deadline,
                     status,

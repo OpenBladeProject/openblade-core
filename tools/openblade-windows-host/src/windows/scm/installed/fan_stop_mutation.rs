@@ -492,7 +492,7 @@ impl Runtime {
                 .await
             }
             FanStopRequest::BatterySaver(enabled) => {
-                let storage = match self.fan_stop_storage(&mailbox, &sid, caller.session)? {
+                let storage = match self.fan_stop_saves(&mailbox, &sid, caller.session)? {
                     Ok(storage) => storage,
                     Err(refusal) => return Ok((refusal, false)),
                 };
@@ -586,7 +586,7 @@ impl Runtime {
         deadline: Instant,
     ) -> io::Result<(Outcome, bool)> {
         let Ingress { changed, expected } = ingress;
-        let storage = match self.fan_stop_storage(mailbox, sid, session)? {
+        let storage = match self.fan_stop_saves(mailbox, sid, session)? {
             Ok(storage) => storage,
             Err(refusal) => return Ok((refusal, changed)),
         };
@@ -682,14 +682,47 @@ impl Runtime {
         })
     }
 
-    /// The caller's store under the request capture, with its projection
-    /// retained so the saved settings show in status. A refused capture, or
-    /// no authenticated Reader, is its reply.
+    /// The caller's store for a request that acts on the automation, under
+    /// the request capture: a competing controller refuses it.
     fn fan_stop_storage(
         &self,
         mailbox: &MailboxSource,
         sid: &str,
         session: u32,
+    ) -> io::Result<Result<Arc<Storage>, Outcome>> {
+        self.fan_stop_store(mailbox, sid, session, Self::capture_intent)
+    }
+
+    /// The caller's store for a request that only saves, which a competing
+    /// controller does not refuse (`capture_save`), as managed stores the
+    /// settings whatever runs beside it.
+    fn fan_stop_saves(
+        &self,
+        mailbox: &MailboxSource,
+        sid: &str,
+        session: u32,
+    ) -> io::Result<Result<Arc<Storage>, Outcome>> {
+        self.fan_stop_store(mailbox, sid, session, |runtime, sid, session, custody| {
+            runtime
+                .capture_save(sid, session, custody)
+                .map(|saveable| (saveable.storage, saveable.fresh))
+        })
+    }
+
+    /// The store `capture` admits, with its projection retained so the saved
+    /// settings show in status. A refused capture, or no authenticated
+    /// Reader, is its reply.
+    fn fan_stop_store(
+        &self,
+        mailbox: &MailboxSource,
+        sid: &str,
+        session: u32,
+        capture: impl FnOnce(
+            &Self,
+            &str,
+            u32,
+            Arc<dyn ReadCustody>,
+        ) -> io::Result<(Arc<Storage>, Arc<dyn Fresh>)>,
     ) -> io::Result<Result<Arc<Storage>, Outcome>> {
         let MailboxSource::Reader(reader) = mailbox else {
             return Ok(Err(Outcome::blocked(
@@ -697,7 +730,7 @@ impl Runtime {
             )));
         };
         reader.custody().verify_integrity()?;
-        let (storage, _fresh) = match self.capture_intent(sid, session, reader.custody()) {
+        let (storage, _fresh) = match capture(self, sid, session, reader.custody()) {
             Ok(captured) => captured,
             Err(error) if is_fatal_admission(&error) => return Err(error),
             Err(error) => {

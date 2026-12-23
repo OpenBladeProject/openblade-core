@@ -277,6 +277,28 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
     }
 }
 
+/// Managed stores the Fan Stop settings and the Battery Saver switch whatever
+/// controller runs. A resume acts on the automation and stays refused.
+#[cfg(feature = "service-profile-triggers-v1")]
+#[tokio::test]
+async fn settings_are_stored_beside_a_competing_controller() {
+    let rig = Rig::new(files_with(&json!({"stopFans": true})));
+    rig.get().await;
+    rig.custody.controller.store(true, Ordering::Release);
+    let reply = rig.request(settings(91, enabled())).await;
+    assert_eq!(reply["result"], json!({"status": 0, "message": SAVED}));
+    let reply = rig.request(battery_saver(92, json!(false))).await;
+    assert_eq!(reply["result"]["status"], 0, "{reply}");
+    let (saved, stop_fans) = stored(&rig.files);
+    assert_eq!(saved["automaticEnabled"], true, "{saved}");
+    assert_eq!(stop_fans, false);
+    assert_eq!(fan_stop(&rig).await["settings"], saved);
+    let reply = rig.request(resume(93)).await;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
 /// Where a status read's write capture admits nothing, and what puts the rig
 /// there. A locked session and a competing controller are cases of
 /// `saved_view`.
