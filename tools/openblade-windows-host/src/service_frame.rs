@@ -8,7 +8,7 @@ use tokio::time::timeout;
 /// The Service IPC protocol every native role and fixture speaks, matching
 /// managed `OpenBladeIpc.ProtocolVersion`.
 pub(crate) const PROTOCOL_VERSION: i32 = 94;
-const MAX_FRAME_BYTES: i32 = 65_536;
+pub(crate) const MAX_FRAME_BYTES: i32 = 65_536;
 pub(crate) const FRAME_TIMEOUT: Duration = Duration::from_secs(2);
 /// The deadline of a request that may reconcile saved intent
 /// (`reportApplicationContext`, `updateProfiles`): a performance step and a
@@ -80,7 +80,8 @@ pub(crate) async fn write_payload(
     .await?
 }
 
-fn frame_length(payload: &[u8]) -> io::Result<i32> {
+/// The length prefix of `payload`, refused past the frame limit.
+pub(crate) fn frame_length(payload: &[u8]) -> io::Result<i32> {
     i32::try_from(payload.len())
         .ok()
         .filter(|length| (1..=MAX_FRAME_BYTES).contains(length))

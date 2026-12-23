@@ -322,6 +322,160 @@ async fn installed_update_profiles_rejects_intent_with_the_managed_message_and_s
 }
 
 #[tokio::test]
+async fn installed_update_profiles_refuses_a_set_no_status_could_carry() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let rig = Rig::new(files.clone());
+    rig.get().await;
+    let prior = documents(&files);
+    let mut profiles = saved(&files);
+    // Managed's recorded application profile, repeated past the limit and
+    // still within one request frame.
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/data/profile-frame-limit-vectors.json"
+    ))
+    .unwrap();
+    profiles["applicationProfiles"] = (1..=53)
+        .map(|index| {
+            let mut application = vectors["application"].clone();
+            application["id"] = json!(format!("00000000-0000-0000-0000-{index:012}"));
+            application["name"] = json!(format!("Game {index:03}"));
+            application["executablePath"] = json!(format!("C:\\Games\\game-{index:03}.exe"));
+            application
+        })
+        .collect();
+    assert_eq!(
+        rig.request(update_request(1, &profiles)).await,
+        result(
+            3,
+            "The requested intent was rejected: The profiles are too large to save. Remove some settings, such as a lighting sequence or an application profile, then try again.",
+            1
+        )
+    );
+    assert_eq!(documents(&files), prior);
+    // The next status still reaches the client.
+    rig.get().await;
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
+/// The fixture aggregate holding `count` of managed's recorded application
+/// profile, as a set stored without the frame check.
+fn with_applications(files: &MemoryFiles, count: usize) {
+    let vectors: Value = serde_json::from_str(include_str!(
+        "../../../../../tests/data/profile-frame-limit-vectors.json"
+    ))
+    .unwrap();
+    let mut document = files.document("profiles.json");
+    document["profiles"]["applicationProfiles"] = (1..=count)
+        .map(|index| {
+            let mut application = vectors["application"].clone();
+            application["id"] = json!(format!("00000000-0000-0000-0000-{index:012}"));
+            application["name"] = json!(format!("Game {index:03}"));
+            application["executablePath"] = json!(format!("C:\\Games\\game-{index:03}.exe"));
+            application
+        })
+        .collect();
+    files.put("profiles.json", document);
+    files.commit_configuration();
+}
+
+/// One request on a connection of the running accept loop; the reply is
+/// empty when the Service closes without answering.
+async fn connection(
+    ingress: &tokio::sync::mpsc::UnboundedSender<Box<dyn Stream>>,
+    sid: &str,
+    request: &Value,
+) -> Vec<u8> {
+    let (mut client, server) = duplex(65536);
+    ingress
+        .send(Box::new(SidStream {
+            inner: test_stream(server, USER, Fault::None),
+            sid: sid.to_owned(),
+        }))
+        .unwrap();
+    crate::service_frame::write_payload(&mut client, &serde_json::to_vec(request).unwrap())
+        .await
+        .unwrap();
+    let mut reply = Vec::new();
+    tokio::io::AsyncReadExt::read_to_end(&mut client, &mut reply)
+        .await
+        .unwrap();
+    reply
+}
+
+/// A saved set no status frame holds answers its owner no status read or
+/// subscription and stops nothing: a smaller save through the same
+/// loop repairs it.
+#[tokio::test]
+async fn an_oversized_saved_set_ends_only_its_connections_until_a_smaller_save() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    with_applications(&files, 70);
+    let rig = Rig::new(files.clone());
+    let events = Events::default();
+    let (mut ports, ingress) = ports(Fault::None, &events);
+    ports.source = rig.source.clone();
+    let (stop, stopped) = tokio::sync::oneshot::channel();
+    let (failed, mut failure) = tokio::sync::oneshot::channel();
+    let (_, running) = prepare(PID, stopped, failed, Ok(ports)).await.unwrap();
+
+    let client = async {
+        let get = json!({"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000099"});
+        let subscribe = json!({"operation":"subscribeStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"});
+        // The status carries the stored set once a thermal request has
+        // retained it. That request's own reply has no status and arrives.
+        let observe = json!({"operation":"observeState","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000097","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        assert_ne!(connection(&ingress, SID, &observe).await, b"");
+        let set = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000005","value":value(1, 1)});
+        let applied = connection(&ingress, SID, &set).await;
+        let applied: Value = serde_json::from_slice(&applied[4..]).unwrap();
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        // One at a time: a read beside another may carry the view without the
+        // owner's profiles, which fits.
+        for _ in 0..3 {
+            assert_eq!(connection(&ingress, SID, &get).await, b"");
+        }
+        assert_eq!(connection(&ingress, SID, &subscribe).await, b"");
+        // Only the owner's view carries the set.
+        let other = connection(&ingress, "S-1-5-21-111-222-333-1002", &get).await;
+        assert_ne!(other, b"");
+        // Nor does it keep the repair waiting. A client that
+        // reconnects at once keeps reading.
+        let mut profiles = saved(&files);
+        profiles["applicationProfiles"]
+            .as_array_mut()
+            .unwrap()
+            .truncate(1);
+        let update = update_request(1, &profiles);
+        let reconnecting = async {
+            for _ in 0..20 {
+                connection(&ingress, SID, &get).await;
+            }
+        };
+        let ((), updated) = tokio::join!(reconnecting, connection(&ingress, SID, &update));
+        let updated: Value = serde_json::from_slice(&updated[4..]).unwrap();
+        assert_eq!(updated["result"]["message"], STORED, "{updated}");
+        let status = connection(&ingress, SID, &get).await;
+        let status: Value = serde_json::from_slice(&status[4..]).unwrap();
+        assert_eq!(
+            status["status"]["profiles"]["applicationProfiles"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        stop.send(()).unwrap();
+    };
+    // A loop that ends early reports it and waits for the stop, so fail here
+    // rather than leave a request waiting.
+    tokio::select! {
+        (running, ()) = async { tokio::join!(running, client) } => running.unwrap(),
+        Ok(failed) = &mut failure => panic!("the accept loop ended: {failed:?}"),
+    }
+}
+
+#[tokio::test]
 async fn installed_update_profiles_closes_on_a_frame_managed_refuses() {
     use crate::service_status::StatusRequest;
     let files = MemoryFiles::default();

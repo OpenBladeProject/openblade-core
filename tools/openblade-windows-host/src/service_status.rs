@@ -6,6 +6,12 @@ use std::io;
 #[path = "fan_request.rs"]
 mod fan_request;
 pub(crate) use fan_request::FanOverride;
+#[cfg(all(
+    feature = "installed-service-candidate",
+    feature = "service-profiles-v1"
+))]
+#[path = "service_status/profile_frame.rs"]
+pub(crate) mod profile_frame;
 #[path = "service_status/profiles.rs"]
 mod profiles;
 pub(crate) use profiles::ProfilesBody;
@@ -1438,7 +1444,7 @@ impl StatusResponse {
             error_code: None,
         }
     }
-    #[cfg(feature = "installed-service-candidate")]
+
     pub(crate) fn success(request: &StatusRequest, status: Snapshot) -> Self {
         Self {
             frame: Frame::Response,
@@ -1554,17 +1560,31 @@ impl StatusResponse {
 }
 
 #[cfg(feature = "installed-service-candidate")]
-pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
-    #[derive(Serialize)]
-    #[serde(tag = "frame", rename_all = "camelCase")]
-    enum Event<'a> {
-        StatusEvent { version: i32, status: &'a Snapshot },
-    }
+#[derive(Serialize)]
+#[serde(tag = "frame", rename_all = "camelCase")]
+enum Event<'a> {
+    StatusEvent { version: i32, status: &'a Snapshot },
+}
 
-    crate::service_frame::encode(&Event::StatusEvent {
-        version: PROTOCOL_VERSION,
-        status,
-    })
+#[cfg(feature = "installed-service-candidate")]
+impl<'a> Event<'a> {
+    fn of(status: &'a Snapshot) -> Self {
+        Self::StatusEvent {
+            version: PROTOCOL_VERSION,
+            status,
+        }
+    }
+}
+
+/// The subscription event that carries `status`.
+#[cfg(feature = "installed-service-candidate")]
+pub(crate) fn status_event(status: &Snapshot) -> impl Serialize + '_ {
+    Event::of(status)
+}
+
+#[cfg(all(test, feature = "installed-service-candidate"))]
+pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
+    crate::service_frame::encode(&status_event(status))
 }
 
 #[cfg(feature = "native-agent-entry-compile-check")]
