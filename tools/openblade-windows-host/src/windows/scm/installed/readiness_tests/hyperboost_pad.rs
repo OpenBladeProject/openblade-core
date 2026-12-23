@@ -11,7 +11,7 @@ use crate::{
     },
     installed::readiness::{
         cooling_pad::tests::{World, composed},
-        thermal_mutation::{HyperBoostCleanupExit as Exit, Pad},
+        thermal_mutation::{HyperBoostCleanupExit as Exit, Pad, PadSession as Session},
     },
 };
 use beside_the_keyboard::{keyboard_tick, prepared};
@@ -76,14 +76,13 @@ async fn pad_leaves(rig: &Rig, pad: &Handle) {
 }
 
 fn due(rig: &Rig) -> Option<Instant> {
-    rig.runtime.pad_exit_due_for_tests().get()
+    let session = rig.runtime.pad_session_for_tests().borrow();
+    session.as_ref().map(|session| session.due)
 }
 /// Ends the pause between two attempts, where there is a session to end.
 fn make_due(rig: &Rig) {
-    if due(rig).is_some() {
-        rig.runtime
-            .pad_exit_due_for_tests()
-            .set(Some(Instant::now()));
+    if let Some(session) = &mut *rig.runtime.pad_session_for_tests().borrow_mut() {
+        session.due = Instant::now();
     }
 }
 /// The next tick after the pause between two attempts.
@@ -320,9 +319,10 @@ async fn an_entry_of_an_earlier_process_is_left_on() {
     assert_eq!(due(&rig), None);
     tick(&rig).await;
     assert_left_owned(&rig, before, rows);
-    rig.runtime
-        .pad_exit_due_for_tests()
-        .set(Some(Instant::now()));
+    rig.runtime.pad_session_for_tests().replace(Some(Session {
+        entry: rig.storage.hyperboost_owner().unwrap().request,
+        due: Instant::now(),
+    }));
     tick(&rig).await;
     assert_eq!(due(&rig), None);
     assert_left_owned(&rig, before, rows);
@@ -429,6 +429,46 @@ async fn an_unplug_beside_the_pad_exits_once() {
         assert_done(&rig, &case).await;
         rig.stop().await;
     }
+}
+
+/// Active work that outlasts the exit's own deadline leaves nothing sent, so the
+/// exit is tried again as after a refusal.
+#[tokio::test]
+async fn an_exit_without_time_is_tried_again() {
+    let (rig, _pad) = owned_without_pad().await;
+    let (rows, before) = (journal(&rig).len(), writes(&rig));
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    let active = rig.reader.hold_operations();
+    tokio::time::pause();
+    assert!(!rig.runtime.leave_without_pad(&mailbox).await.unwrap());
+    assert!(due(&rig).is_some_and(|due| due > Instant::now()));
+    tokio::time::resume();
+    drop(active);
+    assert_left_owned(&rig, before, rows);
+    retried(&rig).await;
+    assert_eq!(rows_after(&rig, rows)[..6], EXIT_ROWS);
+    assert!(!owns(&rig));
+    rig.stop().await;
+}
+
+/// A request that holds the mutation gate defers the attempt: the session and
+/// its due time stay as they are, and the next tick exits.
+#[tokio::test]
+async fn a_busy_mutation_gate_defers_the_attempt() {
+    let (rig, _pad) = owned_without_pad().await;
+    let (rows, before) = (journal(&rig).len(), writes(&rig));
+    let session = rig.runtime.pad_session_for_tests().borrow().clone();
+    assert!(session.is_some());
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    let request = rig.runtime.hold_mutation_gate();
+    assert!(!rig.runtime.leave_without_pad(&mailbox).await.unwrap());
+    drop(request);
+    assert_eq!(*rig.runtime.pad_session_for_tests().borrow(), session);
+    assert_left_owned(&rig, before, rows);
+    tick(&rig).await;
+    assert_eq!(rows_after(&rig, rows)[..6], EXIT_ROWS);
+    assert!(!owns(&rig));
+    rig.stop().await;
 }
 
 /// Low power belongs to its own cleanup: no attempt is made or spent.
@@ -608,6 +648,26 @@ async fn an_ended_session_is_forgotten() {
     retried(&rig).await;
     assert_eq!(due(&rig), None);
     assert_eq!(writes(&rig), before);
+    rig.stop().await;
+}
+
+/// The session names its own entry. After an explicit exit, an entry without the
+/// pad whose caller went away before the reply reports no path of its own, and
+/// the pad's absence does not end it.
+#[tokio::test]
+async fn a_session_is_not_passed_on_to_a_later_entry() {
+    let (rig, pad) = owned_with_pad().await;
+    assert_eq!(hyperboost(&rig, 2, false).await["result"]["status"], 1);
+    let ended = rig.runtime.pad_session_for_tests().borrow().clone();
+    assert!(ended.is_some());
+    pad_leaves(&rig, &pad).await;
+    assert_eq!(hyperboost(&rig, 3, true).await["result"]["status"], 1);
+    // As when that request was dropped and its job finished on the worker.
+    rig.runtime.pad_session_for_tests().replace(ended);
+    let (rows, before) = (journal(&rig).len(), writes(&rig));
+    retried(&rig).await;
+    assert_left_owned(&rig, before, rows);
+    assert_eq!(due(&rig), None);
     rig.stop().await;
 }
 

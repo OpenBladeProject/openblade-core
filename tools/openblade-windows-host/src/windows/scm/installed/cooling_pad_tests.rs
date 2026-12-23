@@ -653,6 +653,22 @@ async fn another_user_gets_the_pad_restored_once_the_queue_has_room() {
     assert_eq!(shown(&bench.pad), before);
 }
 
+/// A request whose user's activation was refused ends there: it is answered
+/// with that refusal, and none of its own steps runs.
+#[tokio::test]
+async fn a_request_ends_with_its_refused_activation() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let release = bench.hold().await;
+    bench.fill();
+    bench.world.script().user = Some((OTHER.to_owned(), SESSION));
+    read_again();
+    // A user who is served would be told that this client is not running.
+    let reply = bench.ask_as(lease_request(1500), OTHER, PID + 1).await;
+    assert_eq!(reply.message, busy().message());
+    drop(release);
+}
+
 /// The new user's settings load later when only the handback found room.
 #[tokio::test]
 async fn another_users_settings_load_once_the_queue_has_room() {

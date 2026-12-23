@@ -1089,8 +1089,8 @@ impl ReadCustody for ReadLease {
             },
         )
     }
-    /// The low-power and display-off scopes are `authorize` at their own gate
-    /// generation's fence (`CleanupScope::fence`, through
+    /// The low-power, display-off and left-pad scopes are `authorize` at their
+    /// own gate generation's fence (`CleanupScope::fence`, through
     /// `low_power_admission`) instead of the ordinary epoch, so a lock or
     /// unlock leaves them admitted: the same live origin trust, original
     /// custody and generation. An exit in flight keeps them after Stop
@@ -3649,6 +3649,15 @@ impl ReadSource {
         tokio::time::timeout(share, self.drain_active())
             .await
             .unwrap_or(Ok(()))
+    }
+    /// Keeps `drain_active` waiting, as a job that does not end does.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
+    pub(super) fn hold_operations(&self) -> tokio::sync::MutexGuard<'_, ()> {
+        self.operation.try_lock().unwrap()
     }
     /// Joins active mutation work and stops the reader. The next read restarts
     /// it (`stop_reader`), so the caller may return without a mutation.

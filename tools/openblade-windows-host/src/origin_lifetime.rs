@@ -369,9 +369,9 @@ impl Lifecycle {
     /// generation it was captured at, or `None` once a suspend or a new
     /// resume moved it. A lock that arrives beside a display-off, as an idle
     /// timeout's does, moves only the epoch and leaves the exit admitted:
-    /// fencing on it would stop a submitted recipe between its two setters. A suspend sets the gate,
-    /// whose own cleanup exits then. The generation is even and a low-power
-    /// fence's is odd, so neither equals the other, and
+    /// fencing on it would stop a submitted recipe between its two setters. A
+    /// suspend sets the gate, whose own cleanup exits then. The generation is
+    /// even and a low-power fence's is odd, so neither equals the other, and
     /// `CLEANUP_GENERATION` keeps both apart from every epoch.
     #[cfg(all(
         feature = "service-hyperboost-v1",

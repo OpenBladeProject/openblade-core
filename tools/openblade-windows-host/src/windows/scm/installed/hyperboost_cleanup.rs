@@ -259,9 +259,9 @@ impl Permit for ExitPermit {
         }
         // Managed exits for a pad that left only on a fresh observation that
         // finds it absent (`ObserveAsync`): a pad that is back needs no exit,
-        // and a scan that failed is no disconnect. It is the last check, so
-        // nothing after it can refuse without a row, and it is not made again:
-        // once the exit is in flight it finishes whatever the pad does.
+        // and a scan that failed is no disconnect. It is the permit's last
+        // check and is not made again: once the exit is in flight it finishes
+        // whatever the pad does.
         #[cfg(feature = "service-cooling-pad-v1")]
         if matches!(self.cleanup.scope(), CleanupScope::PadLeft { .. })
             && self.probes.pad(cancelled) != Pad::Absent
@@ -459,6 +459,13 @@ impl Runtime {
             return self.settle_exited_cleanup(&permit, deadline);
         }
         if !admits_entry(scope, &entered.owner, &permit.owner) {
+            return Ok(CleanupExit::NotOwned);
+        }
+        // Read after the drain above: a session that needed the pad may have
+        // ended since, and another entry may own HyperBoost, also one whose
+        // caller went away before its reply.
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if matches!(scope, CleanupScope::PadLeft { .. }) && !self.needs_pad(&entered.request) {
             return Ok(CleanupExit::NotOwned);
         }
         let result = reader

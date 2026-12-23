@@ -309,6 +309,12 @@ pub(super) use hyperboost::Pad;
     feature = "service-keyboard-driver-mode-v1"
 ))]
 pub(super) use hyperboost::cleanup::CleanupExit as HyperBoostCleanupExit;
+#[cfg(all(
+    test,
+    feature = "service-hyperboost-v1",
+    feature = "service-cooling-pad-v1"
+))]
+pub(super) use hyperboost::pad::Session as PadSession;
 #[cfg(feature = "service-hyperboost-v1")]
 pub(super) use hyperboost::{MODEL as HYPERBOOST_MODEL, Probes};
 // The capability record admits HyperBoost writes exactly where the native
@@ -779,10 +785,11 @@ pub(super) struct Runtime {
     // no pad.
     #[cfg(feature = "service-cooling-pad-v1")]
     cooling_pad: Rc<std::cell::OnceCell<Rc<super::cooling_pad::Pad>>>,
-    // When the exit of the owned HyperBoost that entered with the pad may next
-    // be tried (`hyperboost::pad`). None without such a session.
+    // The last confirmed HyperBoost entry that took the pad's path, until its
+    // exit or the next confirmed entry (`hyperboost::pad`). It may outlive its
+    // ownership, so its exit compares it with the entry that owns.
     #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-    pad_exit_due: Rc<std::cell::Cell<Option<Instant>>>,
+    pad_session: Rc<std::cell::RefCell<Option<hyperboost::pad::Session>>>,
     // Confirmed thermal drift, shared with the reader that observes it
     // (`thermal_drift`).
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1179,7 +1186,7 @@ impl Runtime {
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad: Rc::default(),
             #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-            pad_exit_due: Rc::default(),
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1598,7 +1605,7 @@ impl Runtime {
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad: Rc::default(),
             #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-            pad_exit_due: Rc::default(),
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]

@@ -22,9 +22,10 @@
 //!   other end forgets the session, a possible submission included.
 //!
 //! Managed journals which path a session entered on. The native thermal
-//! history has no such field, so it is kept in memory: after a Service restart
-//! an owned session stays on without the pad, which is this model's other
-//! admitted path, until one of the ordinary exits.
+//! history has no such field, so it is kept in memory with the entry's own
+//! request (`Session`), and no other entry is ended for the pad. After a
+//! Service restart an owned session stays on without the pad, which is this
+//! model's other admitted path, until one of the ordinary exits.
 use super::{cleanup::CleanupExit, *};
 use crate::cooling_pad::runtime::Connection;
 use std::time::Duration;
@@ -53,13 +54,22 @@ pub(super) fn refusal(path: Option<Pad>) -> &'static str {
     }
 }
 
+/// The owned HyperBoost that entered with the pad.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in super::super::super) struct Session {
+    /// The request of its entry's Confirmed row.
+    pub(in super::super::super) entry: String,
+    /// When its exit may next be tried.
+    pub(in super::super::super) due: Instant,
+}
+
 impl Runtime {
-    /// `Runtime::pad_exit_due`, to read it or to move it.
+    /// `Runtime::pad_session`, to read it or to change it.
     #[cfg(test)]
-    pub(in super::super::super) fn pad_exit_due_for_tests(
+    pub(in super::super::super) fn pad_session_for_tests(
         &self,
-    ) -> &std::cell::Cell<Option<Instant>> {
-        &self.pad_exit_due
+    ) -> &std::cell::RefCell<Option<Session>> {
+        &self.pad_session
     }
 
     /// Keeps which path a confirmed entry took. A request that found
@@ -67,9 +77,21 @@ impl Runtime {
     pub(super) fn entered_with_pad(&self, status: u8, path: &Path) {
         let path = path.lock().ok().and_then(|path| *path);
         if let (1, Some(path)) = (status, path) {
-            self.pad_exit_due
-                .set((path == Pad::Present).then(Instant::now));
+            let entered = || self.captured.borrow().as_ref()?.hyperboost_owner();
+            let entered = (path == Pad::Present).then(entered).flatten();
+            self.pad_session.replace(entered.map(|entered| Session {
+                entry: entered.request,
+                due: Instant::now(),
+            }));
         }
+    }
+
+    /// Whether the entry of `request` is the one that took the pad's path.
+    pub(super) fn needs_pad(&self, request: &str) -> bool {
+        let session = self.pad_session.borrow();
+        session
+            .as_ref()
+            .is_some_and(|session| session.entry == request)
     }
 
     /// Managed's one exit of an owned session whose pad left. Returns whether
@@ -80,11 +102,12 @@ impl Runtime {
         &self,
         mailbox: &MailboxSource,
     ) -> io::Result<bool> {
-        if self
-            .pad_exit_due
-            .get()
-            .is_none_or(|due| Instant::now() < due)
-        {
+        let due = self
+            .pad_session
+            .borrow()
+            .as_ref()
+            .map(|session| session.due);
+        if due.is_none_or(|due| Instant::now() < due) {
             return Ok(false);
         }
         let absent = self
@@ -108,10 +131,13 @@ impl Runtime {
         let exit = self
             .exit_owned_hyperboost_held(mailbox, scope, deadline)
             .await?;
-        self.pad_exit_due.set(match exit {
-            CleanupExit::Refused | CleanupExit::Exhausted => Some(Instant::now() + RETRY),
-            _ => None,
-        });
+        if matches!(exit, CleanupExit::Refused | CleanupExit::Exhausted) {
+            if let Some(session) = self.pad_session.borrow_mut().as_mut() {
+                session.due = Instant::now() + RETRY;
+            }
+        } else {
+            self.pad_session.replace(None);
+        }
         match exit {
             CleanupExit::Exited => {
                 self.lifecycle_owes();

@@ -833,8 +833,8 @@ impl ReadCustody for Custody {
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
-    // `ReadLease`'s low-power and display-off scopes: `authorize` at the
-    // scope's own gate generation (`CleanupScope::fence`).
+    // `ReadLease`'s low-power, display-off and left-pad scopes: `authorize`
+    // at the scope's own gate generation (`CleanupScope::fence`).
     #[cfg(any(
         feature = "service-keyboard-driver-mode-v1",
         all(

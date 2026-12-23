@@ -953,6 +953,7 @@ impl Storage {
             caller_pid: owner.caller_pid,
             session: owner.session,
             owner: owner.owner,
+            request: owner.request,
         })
     }
     /// Settles native HyperBoost ownership with no firmware write, after an
@@ -2190,6 +2191,8 @@ pub(super) struct HyperBoostOwner {
     /// The generation that entered: its rows' `owner`, which no other
     /// process writes.
     pub(super) owner: String,
+    /// The request of that row, which no other entry has.
+    pub(super) request: String,
 }
 /// The journal fields of one performance row but its progress
 /// (`Storage::record`).
