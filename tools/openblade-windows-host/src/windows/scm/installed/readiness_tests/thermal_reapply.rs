@@ -471,6 +471,54 @@ async fn a_reapply_on_battery_writes_the_preset_that_a_reconciliation_leaves() {
     rig.stop().await;
 }
 
+/// The battery settings a start on battery under an AC preset left
+/// unapplied: the next application switch counts them as changed outside
+/// OpenBlade, as managed does, and a reapply then writes the saved battery
+/// preset and enters the fans under it.
+#[tokio::test]
+async fn a_reapply_applies_the_preset_an_unplug_left_under_an_ac_preset() {
+    let rig = battery_fixed(2).await;
+    run_loop(&rig);
+    select(&rig, 1).await;
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    let status = observe(&rig, 2).await;
+    let changed = &status["status"]["externalChanges"];
+    assert_eq!(*changed, json!([0, 1]), "{status}");
+    assert_eq!(writes(&rig), 0);
+    let result = reapply(&rig, 1).await;
+    assert_eq!(
+        result,
+        json!({"status":1,"message":"OpenBlade reapplied Power mode, Fans from the current settings."})
+    );
+    assert_eq!(writes(&rig), 6);
+    assert_eq!(device_state(&rig), ([3; 2], [1; 2]));
+    rig.stop().await;
+}
+
+/// The manual fans an explicit battery preset returned: a reapply enters them
+/// again under that preset.
+#[tokio::test]
+async fn a_reapply_enters_the_fans_a_battery_preset_returned() {
+    let rig = battery_fixed(0).await;
+    run_loop(&rig);
+    select(&rig, 1).await;
+    assert_eq!(device_state(&rig), ([0; 2], [1; 2]));
+    let reply = rig.set(1, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    let result = reapply(&rig, 1).await;
+    assert_eq!(
+        result,
+        json!({"status":1,"message":"OpenBlade reapplied Fans from the current settings."})
+    );
+    assert_eq!(device_state(&rig), ([6; 2], [1; 2]));
+    rig.stop().await;
+}
+
 /// Delta review F1 for `reapplyChangedSettings`: a pending GPU clock
 /// confirmation blocks with managed's pending-confirmation reply before the
 /// ledger is rearmed or any firmware is read, as an unsettled journal row

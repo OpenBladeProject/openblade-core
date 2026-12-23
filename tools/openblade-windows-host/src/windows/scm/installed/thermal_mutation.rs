@@ -1857,6 +1857,8 @@ impl Runtime {
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let projected = projected.naming_unapplied_battery_settings();
         let _ = (fresh, sid, session);
         Ok(projected.waiting_fan_override(store.waiting_curve(query)?))
     }
@@ -2164,8 +2166,6 @@ impl Runtime {
             Err(error) if is_fatal_admission(&error) => return Err(error),
             result => result,
         };
-        // A readback of this step is OpenBlade's own (managed
-        // `ConfirmIntentional`), whatever admission the reply keeps below.
         let result = match (result, permit.fan_return()?) {
             (Ok(None), Some(destination)) => {
                 let fan = FanRequest {
@@ -2187,6 +2187,8 @@ impl Runtime {
             }
             (result, _) => result,
         };
+        // A readback of this step is OpenBlade's own (managed
+        // `ConfirmIntentional`), whatever admission the reply keeps below.
         // The Reader returns one only for a destination it confirms: one it
         // wrote, which `record(Confirmed)` already recorded, or one firmware
         // already reported.
@@ -2807,14 +2809,14 @@ enum Cause {
     Deadline,
     AwaitingClassification,
     FanHandbackPending,
-    Gpu,
-    /// GPU clock tuning refused the step before any journal row or setter
     /// An explicit battery preset over a fan change OpenBlade still owns: the
     /// owner's return to Automatic writes the preset's pair next
     /// (`Runtime::return_owned_fans`).
     FanReturn,
     /// That return did not confirm the preset, with the fan step's reason.
     FanReturnRefused(String),
+    Gpu,
+    /// GPU clock tuning refused the step before any journal row or setter
     /// (`thermal_gpu::Lane::prepare`), or its second half failed after the
     /// firmware destination was confirmed (`thermal_gpu::Lane::complete`):
     /// managed's reply, which is never retried.
@@ -3161,8 +3163,6 @@ impl RequestPermit {
         boundary.source = Some(power);
         Ok(selected.map(|tuning| (tuning, *boundary)))
     }
-    /// Which managed path this step follows (`defer_manual_performance`).
-    fn step(&self) -> PerformanceStep {
     /// The preset this step hands to the owner's fan return
     /// (`Cause::FanReturn`), if it does.
     fn fan_return(&self) -> io::Result<Option<Destination>> {
@@ -3174,6 +3174,8 @@ impl RequestPermit {
         }
         Ok(*self.destination.lock().map_err(|_| io::ErrorKind::Other)?)
     }
+    /// Which managed path this step follows (`defer_manual_performance`).
+    fn step(&self) -> PerformanceStep {
         #[cfg(feature = "service-profile-triggers-v1")]
         if self.transition.as_ref().is_some_and(|t| t.reapplies()) {
             return PerformanceStep::Reapply;
@@ -3747,6 +3749,12 @@ impl Permit for RequestPermit {
                 {
                     self.set_cause(refused);
                     return Ok(None);
+                }
+                #[cfg(feature = "service-profile-triggers-v1")]
+                if matches!(cause, Cause::ManualLatent)
+                    && let (Some(transition), Some(destination)) = (&self.transition, desired)
+                {
+                    transition.left_waiting(baseline, destination)?;
                 }
                 self.set_cause(cause);
                 return Ok(None);

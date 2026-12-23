@@ -2221,6 +2221,29 @@ impl Snapshot {
         self.diagnostics.private = Some(message.into());
         self.render_message();
     }
+    /// Names saved battery settings that no reconciliation applies: on
+    /// battery, Automatic fans under Silent, Performance or Custom enter no
+    /// manual fans (`fan_recipe::Plan::refusal`), and the battery preset waits
+    /// for the return to Automatic. The desired state shows the saved values,
+    /// so without this line nothing says that the laptop does not run them.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(crate) fn naming_unapplied_battery_settings(mut self) -> Self {
+        use openblade_domain::{automation::BATTERY, fan_recipe::ORDINARY_ENTRY_ON_BATTERY};
+        let confirmed = self.confirmed_thermal();
+        if self.active_power_source == BATTERY
+            && matches!(self.desired_state.performance.value, 3 | 4)
+            && matches!(self.desired_state.fans.value, 1 | 3)
+            && matches!(confirmed.performance, Some(0 | 2 | 5))
+            && confirmed.fans == Some(0)
+            && let Some(private) = &mut self.diagnostics.private
+        {
+            private.push_str(&format!(
+                " The saved battery settings are not applied. {ORDINARY_ENTRY_ON_BATTERY} Select Automatic fans or a battery preset."
+            ));
+            self.render_message();
+        }
+        self
+    }
     /// Managed `ExternalChanges`: the confirmed subsystems that changed
     /// outside OpenBlade, as `DeviceSubsystem` values in their order.
     #[cfg(feature = "service-profile-triggers-v1")]

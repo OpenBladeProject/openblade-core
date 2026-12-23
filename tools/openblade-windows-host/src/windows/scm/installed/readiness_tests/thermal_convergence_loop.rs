@@ -511,6 +511,30 @@ async fn battery_fans_converge_with_their_preset_left_waiting() {
     rig.stop().await;
 }
 
+/// The loop enters the saved manual fans again after an explicit battery
+/// preset returned them, under that preset, as managed's Maintain policy does.
+#[tokio::test]
+async fn battery_fans_an_explicit_preset_returned_converge_under_it() {
+    let rig = battery_fixed(0).await;
+    let _journal = run_loop(&rig);
+    select(&rig, 0).await;
+    observe(&rig, 1).await;
+    let reply = rig.set(91, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    let status = observe(&rig, 2).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    assert_eq!(convergence(&status)["state"], CONVERGING, "{status}");
+    let written = writes(&rig);
+    tick(&rig).await;
+    assert_eq!(writes(&rig), written + 4);
+    assert_eq!(device_state(&rig), ([6; 2], [1; 2]));
+    let status = rig.get().await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+    assert_eq!(convergence(&status)["state"], MATCHED, "{status}");
+    rig.stop().await;
+}
+
 /// D9 still refuses a preset over an owned fan change that is not handed back
 /// where the attempt would write it: on external power, and on battery once
 /// the saved fans are Automatic. No claim is spent and nothing is written.

@@ -80,6 +80,16 @@ async fn battery_profile_fans_enter_on_unplug_and_return_on_replug() {
     tick(&rig).await;
     assert_eq!(setters(&rig, from), [pair(0, 1), target(37)].concat());
     assert_eq!(device(&rig), ([0; 2], [1; 2]));
+    // The performance step's own reply is Stored, not a refusal.
+    {
+        let replies = rig.runtime.step_replies.borrow();
+        let statuses: Vec<u8> = replies.iter().map(|reply| reply.status).collect();
+        assert_eq!(statuses, [0, 1]);
+        assert_eq!(
+            replies[0].message,
+            "Performance intent was stored and will be applied when fans return to Automatic."
+        );
+    }
     // The next ticks find nothing owed.
     tick(&rig).await;
     assert_eq!(setters(&rig, from).len(), 4);
@@ -122,27 +132,50 @@ async fn the_preset_an_unplug_left_waiting_applies_when_the_fans_return() {
     rig.stop().await;
 }
 
+/// The AC presets whose selector enters no manual fans on battery, each with
+/// that selector.
+fn ordinary() -> [(Value, u8); 3] {
+    let mut custom = value(5, 0);
+    custom["customPerformance"] =
+        json!({"cpu":1,"gpu":0,"maximumFans":false,"gpuClockOffsets":null});
+    [(value(2, 0), 2), (value(0, 0), 5), (custom, 4)]
+}
+/// A rig unplugged under the AC preset `preset`, whose `selector` enters no
+/// manual fans there: the reconciliation wrote nothing.
+async fn unplugged_under(preset: Value, selector: u8) -> Rig {
+    let rig = plugged_in(FIXED).await;
+    let reply = rig.set(6, preset).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device(&rig), ([selector; 2], [0; 2]));
+    let from = sent(&rig);
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from), [], "{selector}");
+    assert_eq!(device(&rig), ([selector; 2], [0; 2]));
+    assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
+    rig
+}
+fn message(status: &Value) -> &str {
+    status["status"]["message"].as_str().unwrap()
+}
+const UNAPPLIED: &str = "The saved battery settings are not applied. An AC performance selector cannot enter manual fans on battery. Select Automatic fans or a battery preset.";
+
 /// An AC selector other than Balanced enters no manual fans on battery, in
 /// managed as in native, and the reconciliation leaves the preset that would
 /// have replaced it: neither is written, and the fans stay in firmware
-/// Automatic until a preset or fan request changes them.
+/// Automatic. The status says so. An explicit battery preset is not deferred
+/// over Automatic fans, and the fans then enter under it.
 #[tokio::test]
 async fn an_unplug_from_an_ac_preset_enters_no_battery_fans() {
-    for (ordinary, selector) in [(2, 2), (0, 5)] {
-        let rig = plugged_in(FIXED).await;
-        let reply = rig.set(6, value(ordinary, 0)).await;
-        assert_eq!(reply["result"]["status"], 1, "{reply}");
-        assert_eq!(device(&rig), ([selector; 2], [0; 2]));
+    for (preset, selector) in ordinary() {
+        let rig = unplugged_under(preset, selector).await;
+        let status = observe(&rig, 1).await;
+        assert!(message(&status).contains(UNAPPLIED), "{selector}: {status}");
         let from = sent(&rig);
-        unplug(&rig);
-        tick(&rig).await;
-        assert_eq!(setters(&rig, from), [], "{selector}");
-        assert_eq!(device(&rig), ([selector; 2], [0; 2]));
-        assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
-        // An explicit preset is not deferred over Automatic fans, and the
-        // fans then enter under it.
         let reply = rig.set(7, value(3, 1)).await;
         assert_eq!(reply["result"]["status"], 1, "{reply}");
+        let status = observe(&rig, 2).await;
+        assert!(!message(&status).contains(UNAPPLIED), "{status}");
         let reply = rig.request(fan_request(8, Some(1), 3700)).await;
         assert_eq!(reply["result"]["status"], 1, "{reply}");
         assert_eq!(
@@ -151,6 +184,124 @@ async fn an_unplug_from_an_ac_preset_enters_no_battery_fans() {
         );
         rig.stop().await;
     }
+}
+
+/// The next application switch counts what such an unplug left as changed
+/// outside OpenBlade, as managed does, and writes nothing.
+#[tokio::test]
+async fn an_application_switch_names_what_an_unplug_left_under_an_ac_preset() {
+    for (preset, selector) in ordinary() {
+        let rig = unplugged_under(preset, selector).await;
+        let status = observe(&rig, 1).await;
+        assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+        let from = sent(&rig);
+        report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+        assert_eq!(setters(&rig, from), [], "{selector}");
+        let status = observe(&rig, 2).await;
+        let changed = &status["status"]["externalChanges"];
+        assert_eq!(*changed, json!([0, 1]), "{status}");
+        rig.stop().await;
+    }
+}
+
+/// Selecting Automatic fans there writes the preset that waits, from every
+/// one of those selectors.
+#[tokio::test]
+async fn automatic_fans_apply_the_preset_an_unplug_left_under_an_ac_preset() {
+    for (preset, selector) in ordinary() {
+        let rig = unplugged_under(preset, selector).await;
+        let from = sent(&rig);
+        let reply = rig.request(fan_request(5, Some(0), 3700)).await;
+        assert_eq!(
+            reply["result"],
+            json!({"status":1,"message":"Fans returned to Automatic with BatterySaver performance, confirmed by independent paired readback."}),
+            "{selector}"
+        );
+        assert_eq!(setters(&rig, from), pair(3, 0), "{selector}");
+        assert_eq!(device(&rig), ([3; 2], [0; 2]));
+        assert!(!rig.storage.outstanding_fan());
+        let status = observe(&rig, 1).await;
+        assert!(!message(&status).contains(UNAPPLIED), "{status}");
+        rig.stop().await;
+    }
+}
+
+/// The status names nothing where the battery settings run, or where the
+/// saved battery fans are Automatic.
+#[tokio::test]
+async fn an_unplug_that_applies_the_battery_settings_names_nothing_unapplied() {
+    for battery in [FIXED, 0] {
+        let rig = plugged_in(battery).await;
+        unplug(&rig);
+        tick(&rig).await;
+        let status = observe(&rig, 1).await;
+        assert!(!message(&status).contains(UNAPPLIED), "{battery}: {status}");
+        // On external power an AC preset with Automatic fans is no gap.
+        replug(&rig, 15);
+        tick(&rig).await;
+        let reply = rig.set(6, value(2, 0)).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        let status = observe(&rig, 2).await;
+        assert!(!message(&status).contains(UNAPPLIED), "{battery}: {status}");
+        rig.stop().await;
+    }
+}
+
+/// The preset waits under manual fans, and another program then sets exactly
+/// that preset with Automatic fans: a plug-in applies the AC settings, as
+/// managed's does, because the preset is one OpenBlade saved. The same preset
+/// with manual fans is another program's state, and pauses.
+#[tokio::test]
+async fn a_plug_in_applies_over_the_waiting_preset_another_program_set() {
+    for manual in [0, 1] {
+        let rig = plugged_in(FIXED).await;
+        let ac = rig.port.state.lock().unwrap().actual;
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!(device(&rig), ([0; 2], [1; 2]));
+        moved(&rig, 3, manual);
+        observe(&rig, 1).await;
+        let from = sent(&rig);
+        replug(&rig, ac);
+        tick(&rig).await;
+        let status = observe(&rig, 2).await;
+        if manual == 0 {
+            assert_eq!(device(&rig), ([0; 2], [0; 2]), "{status}");
+            assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
+        } else {
+            assert_eq!(setters(&rig, from), [], "{status}");
+            assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
+        }
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
+    }
+}
+
+/// Manual fans OpenBlade entered under Performance on AC keep running on
+/// battery, and an explicit battery preset returns them in its own pair. The
+/// saved fans stay manual, so the fans count as changed outside OpenBlade, as
+/// managed counts them, and an application switch leaves them alone.
+#[tokio::test]
+async fn a_battery_preset_ends_performance_fans_kept_over_an_unplug() {
+    let rig = plugged_in(0).await;
+    let reply = rig.set(2, value(2, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let reply = rig.request(fan_request(3, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(device(&rig), ([2; 2], [1; 2]));
+    let from = sent(&rig);
+    let reply = rig.set(4, value(3, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(setters(&rig, from), pair(3, 0));
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([1]), "{status}");
+    assert_eq!(status["status"]["desiredState"]["fans"]["value"], 1);
+    report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+    assert_eq!(setters(&rig, from).len(), 2);
+    assert_eq!(device(&rig), ([3; 2], [0; 2]));
+    rig.stop().await;
 }
 
 /// Manual fans on AC alone return on an unplug through the battery preset's
@@ -172,11 +323,10 @@ async fn a_temporary_fixed_override_ends_at_the_unplug_through_the_battery_prese
 }
 
 /// Between that unplug and its reconciliation the fans are still manual, but
-/// Automatic is what battery saves. A preset request writes nothing and names
-/// the open fan record: it does not wait for a return the user must ask for.
-/// The reconciliation returns the fans with that preset.
+/// Automatic is what battery saves. A preset request returns them at once in
+/// its own pair, and the reconciliation finds nothing left to write.
 #[tokio::test]
-async fn a_preset_before_the_unplug_is_reconciled_is_no_manual_fan_deferral() {
+async fn a_preset_before_the_unplug_is_reconciled_returns_the_owned_fans() {
     let rig = plugged_in(0).await;
     let mut request = fan_request(2, Some(1), 3700);
     request["value"]["lifetime"] = json!(0);
@@ -185,15 +335,12 @@ async fn a_preset_before_the_unplug_is_reconciled_is_no_manual_fan_deferral() {
     let from = sent(&rig);
     unplug(&rig);
     let reply = rig.set(3, value(4, 1)).await;
-    assert_eq!(reply["result"]["status"], 2, "{reply}");
-    let message = reply["result"]["message"].as_str().unwrap();
-    assert!(
-        message.contains("OpenBlade still owns a fan change"),
-        "{reply}"
-    );
-    assert_eq!(setters(&rig, from), []);
-    tick(&rig).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(setters(&rig, from), pair(6, 0));
+    tick(&rig).await;
+    assert_eq!(setters(&rig, from).len(), 2);
+    let status = observe(&rig, 1).await;
+    assert_eq!(status["status"]["externalChanges"], json!([]), "{status}");
     rig.stop().await;
 }
 

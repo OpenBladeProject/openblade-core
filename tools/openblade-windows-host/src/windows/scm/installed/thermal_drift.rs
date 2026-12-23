@@ -201,6 +201,9 @@ pub(super) struct Tracker {
     /// The next reading that reports the subsystem settles it; for the GPU
     /// offsets that reading is the lane's observation (`judge_gpu`).
     submitted: Own,
+    /// The battery preset a reconciliation left for the return to Automatic
+    /// (`leave_waiting`), until a preset is OpenBlade's own again.
+    waiting: Option<Destination>,
     /// A reading since the last entry OpenBlade confirmed showed firmware out
     /// of HyperBoost, so no HyperBoost seen from then on is that entry's
     /// (`Tracker::left_hyperboost`).
@@ -360,6 +363,7 @@ impl Tracker {
         self.custom = destination.custom_levels();
         self.performance = false;
         self.own.performance = Some(destination);
+        self.waiting = None;
         self.hold = None;
         self.submitted.performance = None;
         // An entry OpenBlade just confirmed starts a session nothing has
@@ -367,6 +371,27 @@ impl Tracker {
         #[cfg(feature = "service-hyperboost-v1")]
         if destination == Destination::HyperBoost {
             self.left_hyperboost = false;
+        }
+    }
+
+    /// A reconciliation left `destination` for the return to Automatic at
+    /// `reading`. Managed compares its next transition with that saved
+    /// preset, not with the one firmware keeps
+    /// (`ResolveAutomaticWriteExclusions`, the prior desired state). So
+    /// firmware that shows the destination with the Automatic fans its own
+    /// pair leaves is no change outside OpenBlade (`decide`).
+    ///
+    /// The preset kept under manual fans is the one those fans run under, and
+    /// stays OpenBlade's own beside it. Under Automatic fans no intent of
+    /// OpenBlade's names the kept preset any more, nor the Automatic fans,
+    /// since a preset waits only for saved manual ones. Unless the fan step
+    /// then enters them, the next reconciliation counts both as changes, and
+    /// a reapply then writes the destination and enters the fans under it.
+    pub(super) fn leave_waiting(&mut self, reading: ObservedPerformance, destination: Destination) {
+        self.waiting = Some(destination);
+        if manual(reading) == Some(false) {
+            self.own.performance = None;
+            self.own.manual = None;
         }
     }
 
@@ -578,7 +603,10 @@ impl Tracker {
             if let (Some(true), Some(desired)) = (shown, next.performance) {
                 self.own_performance(desired);
             } else if mode == Mode::WithPrior {
+                let returned = manual(reading) == Some(false);
                 let own = self.own.performance.map(|own| matches(reading, own));
+                let waiting = self.waiting.map(|own| returned && matches(reading, own));
+                let own = own.into_iter().chain(waiting).reduce(|a, b| a || b);
                 self.performance = changed(self.performance, shown, own);
             } else if next.performance.is_none()
                 && let Some(left) = destination(reading)
@@ -608,7 +636,8 @@ impl Tracker {
         // resume: keep writes paused until a fresh reading within the window
         // proves it (managed `pendingResumePerformanceDrift`, which needs a
         // prior intent the reading does not show).
-        if resume && !was && self.performance && self.own.performance.is_some() {
+        let prior = self.own.performance.or(self.waiting);
+        if resume && !was && self.performance && prior.is_some() {
             self.hold = Some(Hold {
                 desired: next.performance,
                 expires: now + RESUME_WINDOW,
@@ -811,6 +840,19 @@ impl Transition {
     pub(super) fn owned_manual_fans(&self) -> bool {
         self.owned_fans.load(std::sync::atomic::Ordering::Acquire)
     }
+    /// The performance step left `destination` for the return to Automatic
+    /// (`Tracker::leave_waiting`).
+    pub(super) fn left_waiting(
+        &self,
+        reading: ObservedPerformance,
+        destination: Destination,
+    ) -> std::io::Result<()> {
+        self.tracker
+            .lock()
+            .map_err(|_| std::io::ErrorKind::Other)?
+            .leave_waiting(reading, destination);
+        Ok(())
+    }
     /// The exclusion a step decided, `None` before any step decided.
     pub(super) fn exclusion(&self) -> Option<Exclusion> {
         self.decided
@@ -866,6 +908,70 @@ mod tests {
         // A latch stays until OpenBlade's own readback clears it.
         tracker.observe(O::SilentAutomatic);
         assert_eq!(tracker.external(), [PERFORMANCE, FANS]);
+    }
+
+    /// The preset a battery reconciliation leaves waiting is what the next one
+    /// compares with: in place of the preset firmware keeps under Automatic
+    /// fans, and beside it under manual ones until a preset is confirmed.
+    #[test]
+    fn a_waiting_preset_is_compared_as_openblades_own() {
+        const WAITING: Destination = Destination::Preset(Preset::BatterySaver);
+        let next = desired(Preset::Balanced, Fans::Automatic);
+        let decide = |tracker: &mut Tracker, reading| {
+            tracker.decide(reading, next, Mode::WithPrior, false, Instant::now())
+        };
+        let left = |reading, preset| {
+            let mut tracker = owned(reading, preset);
+            tracker.leave_waiting(reading, WAITING);
+            assert!(tracker.external().is_empty());
+            tracker
+        };
+        let mut tracker = left(O::PerformanceAutomatic, Preset::Performance);
+        assert_eq!(
+            decide(&mut tracker, O::PerformanceAutomatic),
+            Some(Exclusion::External)
+        );
+        assert_eq!(tracker.external(), [PERFORMANCE]);
+        assert_eq!(decide(&mut tracker, O::BatterySaverAutomatic), None);
+        // The saved fans are manual, so the kept Automatic ones are a change
+        // unless they are the next intent.
+        let mut tracker = left(O::PerformanceAutomatic, Preset::Performance);
+        let entered = desired(Preset::BatterySaver, Fans::Manual);
+        let now = Instant::now();
+        tracker.decide(
+            O::PerformanceAutomatic,
+            entered,
+            Mode::WithPrior,
+            false,
+            now,
+        );
+        assert_eq!(tracker.external(), [PERFORMANCE, FANS]);
+        // Manual fans under Balanced report no preset to compare.
+        let mut tracker = left(O::BalancedAutomatic, Preset::Balanced);
+        tracker.own_fans_read(O::FixedMaximum);
+        decide(&mut tracker, O::FixedMaximum);
+        assert!(tracker.external().is_empty());
+        // A resume over the kept preset is held like any other drift.
+        let mut tracker = left(O::PerformanceAutomatic, Preset::Performance);
+        let now = Instant::now();
+        tracker.decide(O::PerformanceAutomatic, next, Mode::WithPrior, true, now);
+        assert!(tracker.hold.is_some());
+
+        let mut tracker = left(O::PerformanceManual, Preset::Performance);
+        assert_eq!(decide(&mut tracker, O::PerformanceManual), None);
+        assert_eq!(decide(&mut tracker, O::BatterySaverAutomatic), None);
+        // Manual fans under that preset are another program's.
+        assert_eq!(
+            decide(&mut tracker, O::BatterySaverManual),
+            Some(Exclusion::External)
+        );
+        let mut tracker = left(O::PerformanceManual, Preset::Performance);
+        tracker.own_performance(Destination::Preset(Preset::Silent));
+        tracker.own_fans(false);
+        assert_eq!(
+            decide(&mut tracker, O::BatterySaverAutomatic),
+            Some(Exclusion::External)
+        );
     }
 
     #[test]
