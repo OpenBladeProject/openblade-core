@@ -2278,6 +2278,10 @@ impl Runtime {
             gpu_clock,
         });
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         permit.verify_failure()?;
         let result = match result {
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -2541,7 +2545,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 status.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 )
             } else {
                 status

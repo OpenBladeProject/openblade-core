@@ -1633,10 +1633,9 @@ It takes no sample in low power, on battery or unknown Windows power, while a
 request holds the operation gate or a job holds the read lane, while the Fan
 Stop guardian owns the hardware, while the device is unverified or while the
 console pair's write capture is refused. A dark display does not stop it, as in
-managed. It asks for no live reading, so it never touches the GPU. Its read, as
-every read the Service makes for itself, marks its hold on the read lane, so an
-ObserveState that arrives meanwhile waits for it instead of being refused
-(`ReadSource::own_read`, `ReadSource::enter_observation`).
+managed. It asks for no live reading, so it never touches the GPU. An
+ObserveState that arrives during its read waits for the read lane, as behind any
+other job (`ReadSource::own_read`, `ReadSource::enter_observation`).
 
 Managed's other periodic steps already have native counterparts: the keyboard
 Driver-mode step, the lighting restore and renderer recovery, and the
@@ -5263,10 +5262,9 @@ Deviations from managed:
     read is made, bounded by 5 s (`REFRESH_BUDGET`). It takes the reader's
     serialization with `try_lock`: a busy reader skips it until the next
     pass, and the holder's read renews the retention. An `observeState`
-    that finds this read holding the lane waits for it
-    (`ReadSource::enter_observation`) and then reads, instead of being
-    refused as for any other busy read; this read waits on nothing an
-    observation holds. It never stops the reader.
+    that finds this read holding the lane waits for it and then reads, as
+    it does for every job (`ReadSource::enter_observation`). It never stops
+    the reader.
   - Maintenance read side effects. The read is a full observation of the
     exact device, published as the convergence loop's is, and kept that
     way: its publication is what keeps the retained status from expiring,

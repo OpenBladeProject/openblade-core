@@ -340,7 +340,7 @@ async fn a_fresh_read_without_its_own_query_publishes_no_mode() {
         .unwrap();
     let reread = serde_json::to_value(verified.with_mailbox_read(
         reading.performance,
-        crate::service_status::ReadConfirmation::new(deadline, || true),
+        crate::service_status::ReadConfirmation::new(Instant::now(), deadline, || true),
     ))
     .unwrap();
     assert_eq!(reread["deviceVerified"], true);

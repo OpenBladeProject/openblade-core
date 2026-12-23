@@ -1958,6 +1958,10 @@ impl Runtime {
         *self.fan_pending.borrow_mut() = Some(permit.clone());
         let awaiting = FanAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         drop(awaiting);
         verify_retained_failure(&self.fatal)?;
         permit.fresh.verify_health()?;
@@ -2236,7 +2240,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 base = base.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 );
             }
             let perf_override = permit.storage.current_override(power)?;

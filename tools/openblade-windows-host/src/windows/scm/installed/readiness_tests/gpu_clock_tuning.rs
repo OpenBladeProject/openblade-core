@@ -985,3 +985,117 @@ pub(super) async fn observed(rig: &Rig) -> Value {
     assert_eq!(observed["success"], true, "{observed}");
     observed
 }
+
+/// Starts a paired preset and GPU clock write, holds its firmware job, and
+/// queues an ObserveState's observation behind it on the read lane; `then`
+/// releases the job. The write still awaits its GPU half when the observation
+/// gets the lane.
+async fn paired_write_and_observation<R>(
+    rig: &Rig,
+    then: impl AsyncFnOnce(Pin<&mut dyn Future<Output = Value>>, Observation, Arc<AtomicBool>) -> R,
+) -> R {
+    let held = Arc::new(AtomicBool::new(false));
+    let holding = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.held_write = Some((1, held.clone()));
+        state.holding.clone()
+    };
+    let write = rig.set(1, tuned(2, true, 125, 500));
+    tokio::pin!(write);
+    tokio::select! {
+        reply = &mut write => panic!("the held write completed: {reply}"),
+        entered = tokio::time::timeout(HANG_GUARD, holding.notified()) => entered.unwrap(),
+    }
+    let mut observation = read_lane::client_observation(rig).await;
+    read_lane::unanswered(&mut observation).await;
+    then(write, observation, held).await
+}
+
+/// An observation queued behind a paired write reads after it, so the write's
+/// reply, which stores the write's earlier reading, never discards it: with
+/// that read still in flight at the reply.
+#[tokio::test]
+async fn a_paired_write_s_reply_keeps_the_observation_queued_behind_it() {
+    let (rig, _, _) = rig_at(0, &Fake::new(0, 0));
+    let read = Arc::new(AtomicBool::new(false));
+    {
+        // The next thermal read after the write job is the observation's.
+        let mut state = rig.port.state.lock().unwrap();
+        let (port, read) = (rig.port.state.clone(), read.clone());
+        state.on_mutation_retired = Some(Arc::new(move || {
+            port.lock().unwrap().held_read = Some(read.clone());
+        }));
+    }
+    paired_write_and_observation(&rig, async |mut write, mut observation, held| {
+        held.store(true, Ordering::Release);
+        let reply = tokio::select! {
+            reply = &mut write => reply,
+            _ = &mut observation => panic!("the held observation completed first"),
+        };
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        rig.port.state.lock().unwrap().on_mutation_retired = None;
+        read_worker_restart::release_held_read(&rig, &read);
+        assert!(observation.await.unwrap().is_some(), "discarded");
+    })
+    .await;
+    rig.stop().await;
+}
+
+/// The same with nothing held after the write, in the order it falls.
+#[tokio::test]
+async fn an_observation_queued_behind_a_paired_write_is_never_discarded() {
+    for _ in 0..3 {
+        let (rig, _, _) = rig_at(0, &Fake::new(0, 0));
+        let (reply, observed) =
+            paired_write_and_observation(&rig, async |write, observation, held| {
+                held.store(true, Ordering::Release);
+                tokio::join!(write, observation)
+            })
+            .await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        assert!(observed.unwrap().is_some(), "discarded");
+        rig.stop().await;
+    }
+}
+
+/// An observation that finishes while the write still awaits its GPU half is
+/// the newer reading: the write's reply neither publishes nor retains its own
+/// earlier one over it.
+#[tokio::test]
+async fn a_paired_write_never_returns_the_status_to_its_earlier_reading() {
+    let fake = Fake::new(0, 0);
+    let (rig, _, _) = rig_at(0, &fake);
+    let (release, submission) = std::sync::mpsc::channel();
+    fake.with(|d| d.hold = Some(submission));
+    {
+        // Balanced again, changed outside OpenBlade once the job is over.
+        let mut state = rig.port.state.lock().unwrap();
+        let port = rig.port.state.clone();
+        state.on_mutation_retired = Some(Arc::new(move || {
+            port.lock().unwrap().selectors = [0; 2];
+        }));
+    }
+    paired_write_and_observation(&rig, async |mut write, mut observation, held| {
+        held.store(true, Ordering::Release);
+        let observed = tokio::select! {
+            reply = &mut write => panic!("the submission is held: {reply}"),
+            observed = &mut observation => observed,
+        };
+        let observed = serde_json::to_value(observed.unwrap().expect("a reading")).unwrap();
+        assert_eq!(observed["confirmedState"]["performance"], 1);
+        release.send(()).unwrap();
+        let reply = write.await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+    })
+    .await;
+    rig.port.state.lock().unwrap().on_mutation_retired = None;
+    let published = rig.source.lock().await.publications().unwrap();
+    let published = serde_json::to_value(&published.borrow().active).unwrap();
+    assert_eq!(published["confirmedState"]["performance"], 1, "published");
+    // The write's saved intent is published all the same.
+    assert_eq!(published["performanceOverride"]["value"], 2, "{published}");
+    let retained = rig.get().await;
+    let retained = &retained["status"]["confirmedState"]["performance"];
+    assert_eq!(retained, 1, "retained");
+    rig.stop().await;
+}

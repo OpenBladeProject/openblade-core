@@ -506,10 +506,7 @@ fn all_live_readings() -> u8 {
     ALL_LIVE_READINGS
 }
 
-#[cfg(any(
-    feature = "service-live-readings-v1",
-    feature = "service-thermal-mutation-v1"
-))]
+#[cfg(feature = "service-mailbox-observation-v1")]
 tokio::task_local! {
     /// Set while the observation for an ObserveState is created
     /// (`StatusRequest::scope_observe_state`): its effective live-reading
@@ -526,8 +523,8 @@ pub(crate) fn requested_live_readings() -> u8 {
 
 /// Whether the observation being created serves an ObserveState
 /// (`StatusRequest::scope_observe_state`), whatever live readings it asked
-/// for. The convergence loop's own read does not.
-#[cfg(feature = "service-thermal-mutation-v1")]
+/// for. The Service's own reads do not.
+#[cfg(feature = "service-mailbox-observation-v1")]
 pub(crate) fn serving_observe_state() -> bool {
     OBSERVE_STATE.try_with(|_| ()).is_ok()
 }
@@ -906,14 +903,11 @@ impl StatusRequest {
     /// effective live-reading mask as the current one
     /// (`requested_live_readings`, `serving_observe_state`). A read source
     /// reads both while its observation is created, so the scope need not
-    /// cover the returned future. Any other request, and a build with
-    /// neither reader, only runs `observe`.
+    /// cover the returned future. Any other request, and a build without
+    /// the mailbox reader, only runs `observe`.
     #[cfg(feature = "installed-service-candidate")]
     pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
-        #[cfg(any(
-            feature = "service-live-readings-v1",
-            feature = "service-thermal-mutation-v1"
-        ))]
+        #[cfg(feature = "service-mailbox-observation-v1")]
         if self.is_observation() {
             #[cfg(feature = "service-live-readings-v1")]
             let mask = self.live_reading_mask();
@@ -1870,15 +1864,21 @@ pub(crate) struct DisplayAutomationFields<'a> {
 // In-process evidence only. Never deserialized from a caller or retained status.
 #[derive(Clone)]
 pub(crate) struct ReadConfirmation {
+    // When its job held the device: the order of the readings.
+    taken: tokio::time::Instant,
     deadline: tokio::time::Instant,
     guard: std::sync::Arc<dyn Fn() -> bool + Send + Sync>,
 }
 impl ReadConfirmation {
+    /// The witness of a reading whose job held the device at `taken`, valid
+    /// until `deadline` while `guard` holds.
     pub(crate) fn new(
+        taken: tokio::time::Instant,
         deadline: tokio::time::Instant,
         guard: impl Fn() -> bool + Send + Sync + 'static,
     ) -> Self {
         Self {
+            taken,
             deadline,
             guard: std::sync::Arc::new(guard),
         }
@@ -2538,6 +2538,12 @@ impl Snapshot {
         self.read_confirmation
             .as_ref()
             .is_some_and(ReadConfirmation::valid)
+    }
+    /// When the job whose reading this status carries held the device, however
+    /// long ago; `None` without a reading.
+    #[cfg(all(windows, feature = "service-mailbox-observation-v1"))]
+    pub(crate) fn mailbox_read_taken(&self) -> Option<tokio::time::Instant> {
+        self.read_confirmation.as_ref().map(|read| read.taken)
     }
     /// The confirmed fans managed `DeviceSubsystemOrder.ForTransition` reads:
     /// the last confirmed fan mode, which managed retains between
