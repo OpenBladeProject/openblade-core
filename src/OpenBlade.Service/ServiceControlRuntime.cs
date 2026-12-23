@@ -638,6 +638,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     // transition and the next one only.
     private PerformancePreset? hyperBoostHandoffPerformance;
     private CustomPerformanceSettings? hyperBoostHandoffCustomPerformance;
+    private UnofferedCustomPerformance? hyperBoostHandoffUnofferedCustomPerformance;
     private long hyperBoostHandoffPowerGeneration;
     // Whether the last successful owned exit skipped its restore.
     private bool lastHyperBoostExitRestoreSkipped;
@@ -3986,7 +3987,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 journal.RecoveryBaseline;
             bool matchesRecordedRecoveryBaseline =
                 recoveryBaseline is not null
-                && ConfirmedStateMatchesHyperBoostRecoveryBaseline(
+                && ExplicitRetryMatchesHyperBoostRecoveryBaseline(
                     fresh,
                     recoveryBaseline);
             if (!matchesTransitionBaseline
@@ -4090,7 +4091,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     fresh.Fans ?? FanMode.Automatic,
                     fresh.HyperBoostActive == true,
                     fresh.CustomPerformance,
-                    fresh.GpuClockOffsets?.Current);
+                    fresh.GpuClockOffsets?.Current,
+                    fresh.UnofferedCustomPerformance);
                 if (!retryBaseline.IsWellFormed)
                 {
                     hyperBoostJournalSafetyBlock = true;
@@ -8332,7 +8334,25 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
         && confirmed.Fans == baseline.Fans
         && confirmed.HyperBoostActive == baseline.HyperBoostActive
         && confirmed.CustomPerformance == baseline.CustomPerformance
+        && confirmed.UnofferedCustomPerformance == baseline.UnofferedCustomPerformance
         && confirmed.GpuClockOffsets?.Current == baseline.GpuClockOffsets;
+
+    // Journals written before the unoffered pair was recorded hold Custom without
+    // any levels, which cannot show whether the pair changed. Refusing them would
+    // leave the restore pending forever, so only the user's own retry accepts one.
+    private static bool ExplicitRetryMatchesHyperBoostRecoveryBaseline(
+        ConfirmedDeviceState confirmed,
+        HyperBoostRecoveryBaseline baseline) =>
+        ConfirmedStateMatchesHyperBoostRecoveryBaseline(
+            confirmed,
+            baseline is
+            {
+                Performance: PerformancePreset.Custom,
+                CustomPerformance: null,
+                UnofferedCustomPerformance: null,
+            }
+                ? baseline with { UnofferedCustomPerformance = confirmed.UnofferedCustomPerformance }
+                : baseline);
 
     private static HyperBoostRecoveryBaseline?
         CreateExactHyperBoostRecoveryBaseline(
@@ -8376,13 +8396,18 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     private void RecordMaximumFansClearedForHyperBoost()
     {
         ServiceStatusSnapshot current = GetStatus();
-        if (current.ConfirmedState is not { CustomPerformance: { MaximumFans: true } custom } confirmed)
+        if (current.ConfirmedState is not { } confirmed
+            || confirmed.CustomPerformance is not { MaximumFans: true }
+                && confirmed.UnofferedCustomPerformance is not { MaximumFans: true })
         {
             return;
         }
         ConfirmedDeviceState cleared = confirmed with
         {
-            CustomPerformance = custom with { MaximumFans = false },
+            CustomPerformance = confirmed.CustomPerformance is { } custom
+                ? custom with { MaximumFans = false } : null,
+            UnofferedCustomPerformance = confirmed.UnofferedCustomPerformance is { } unoffered
+                ? unoffered with { MaximumFans = false } : null,
         };
         bool externalBefore = driftTracker.ExternalChanges.Contains(DeviceSubsystem.Performance);
         driftTracker.Observe(cleared);
@@ -8815,7 +8840,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     confirmedAfterFailure.Fans ?? FanMode.Automatic,
                     afterFailureHyperBoost,
                     confirmedAfterFailure.CustomPerformance,
-                    confirmedAfterFailure.GpuClockOffsets?.Current)
+                    confirmedAfterFailure.GpuClockOffsets?.Current,
+                    confirmedAfterFailure.UnofferedCustomPerformance)
                 : null;
         if (recoveryBaseline is not { IsWellFormed: true })
         {
@@ -9165,6 +9191,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             Fans = thermalState.Fans,
             HyperBoostActive = thermalState.HyperBoostActive,
             CustomPerformance = thermalState.CustomPerformance,
+            UnofferedCustomPerformance = thermalState.UnofferedCustomPerformance,
             GpuClockOffsets = thermalState.GpuClockOffsets,
         };
     }
@@ -10612,7 +10639,8 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
             confirmed.Fans ?? FanMode.Automatic,
             confirmed.HyperBoostActive == true,
             confirmed.CustomPerformance,
-            confirmed.GpuClockOffsets?.Current);
+            confirmed.GpuClockOffsets?.Current,
+            confirmed.UnofferedCustomPerformance);
         if (!retryBaseline.IsWellFormed)
         {
             hyperBoostJournalSafetyBlock = true;
@@ -17455,6 +17483,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                     Lighting = readback.Lighting ?? cached.Lighting,
                     HyperBoostActive = readback.HyperBoostActive,
                     CustomPerformance = readback.CustomPerformance,
+                    UnofferedCustomPerformance = readback.UnofferedCustomPerformance,
                     GpuClockOffsets = readback.GpuClockOffsets,
                     LogoLighting = readback.LogoLighting ?? cached.LogoLighting,
                     IndependentLighting = readback.IndependentLighting ?? cached.IndependentLighting,
@@ -19425,6 +19454,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
     {
         hyperBoostHandoffPerformance = landed?.Performance;
         hyperBoostHandoffCustomPerformance = landed?.CustomPerformance;
+        hyperBoostHandoffUnofferedCustomPerformance = landed?.UnofferedCustomPerformance;
         hyperBoostHandoffPowerGeneration = powerSourceGeneration;
     }
 
@@ -19440,6 +19470,7 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 && IsBalancedHandoffReading(handoff, performance))
         && (handoff == PerformancePreset.Custom
             ? confirmed.CustomPerformance == hyperBoostHandoffCustomPerformance
+                && confirmed.UnofferedCustomPerformance == hyperBoostHandoffUnofferedCustomPerformance
             : confirmed.CustomPerformance is null);
 
     // RZ09-0483 and RZ09-0482 read raw 6 (DC Balanced) as Balanced on battery and as

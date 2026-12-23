@@ -98,6 +98,7 @@ internal sealed partial class ExperimentalBladePort(
             {
                 HyperBoostActive = performance.HyperBoostActive,
                 CustomPerformance = performance.CustomPerformance,
+                UnofferedCustomPerformance = performance.UnofferedCustomPerformance,
                 LogoLighting = logo,
                 LocalDimmingActive = recoveredLocalDimming,
                 IndependentLighting = independentLighting,
@@ -564,7 +565,12 @@ internal sealed partial class ExperimentalBladePort(
         {
             RecordQuery("Performance", "Confirmed", confirmed: $"{(hyperBoost ? "HyperBoost" : performance?.ToString())}/{fans}");
         }
-        return (new(performance, fans) { HyperBoostActive = hyperBoost, CustomPerformance = custom?.Settings }, custom);
+        return (new(performance, fans)
+        {
+            HyperBoostActive = hyperBoost,
+            CustomPerformance = custom?.Settings,
+            UnofferedCustomPerformance = custom?.Unoffered,
+        }, custom);
     }
 
     private PerformancePreset? UnsupportedPerformanceMode(ReadOnlySpan<byte> payload)

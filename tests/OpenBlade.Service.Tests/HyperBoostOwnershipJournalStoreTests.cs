@@ -124,6 +124,28 @@ public sealed class HyperBoostOwnershipJournalStoreTests : IDisposable
         Assert.Equal(expected, loaded.Journal);
     }
 
+    // Level 4 is a stored Synapse level outside the named ones.
+    [Theory]
+    [InlineData(3)]
+    [InlineData(4)]
+    public async Task WriteAndLoad_KeepsTheUnofferedPairInTheRecoveryBaseline(int cpu)
+    {
+        var store = new HyperBoostOwnershipJournalStore(Path.Combine(directory, "unoffered.json"));
+        var expected = new HyperBoostOwnershipJournal(HyperBoostOwnershipJournalState.RestorePending,
+            PerformancePreset.Balanced, RequiresCoolingPad: false, DateTimeOffset.UtcNow)
+        {
+            RecoveryBaseline = new HyperBoostRecoveryBaseline(PerformancePreset.Custom, FanMode.Automatic,
+                HyperBoostActive: false,
+                UnofferedCustomPerformance: new((CustomPerformanceLevel)cpu, CustomPerformanceLevel.High)),
+        };
+
+        await store.WriteAsync(expected, CancellationToken.None);
+        HyperBoostOwnershipJournalLoadResult loaded = await store.LoadAsync(CancellationToken.None);
+
+        Assert.False(loaded.Invalid);
+        Assert.Equal(expected, loaded.Journal);
+    }
+
     [Fact]
     public async Task Load_SchemaSevenRetainsLegacyFullPowerOriginAndTransitionId()
     {
