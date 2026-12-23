@@ -258,6 +258,37 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
+    // Manual fans can still be set in a leftover battery mode. Presets then require
+    // Automatic first, so Automatic must work there and keep the mode it found.
+    [Theory]
+    [MemberData(nameof(UnofferedBatteryModes))]
+    public async Task UnofferedBatteryMode_ManualFansReturnToAutomatic(int product, byte mode, PerformancePreset reported)
+    {
+        foreach (PowerSource source in new[] { PowerSource.Battery, PowerSource.PluggedIn })
+        {
+            var session = new Session { Mode = mode, Manual = 1, EchoThermalAck = product == 0x029D };
+            if (source == PowerSource.Battery)
+            {
+                session.Adapter = [0, 0x11];
+            }
+            await using var port = Create(product, session, power: () => source);
+            await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanTargetsAsync(4000, 4000, default));
+            Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+
+            await port.SetFanModeAsync(FanMode.Automatic, default);
+            Assert.Equal(new byte[][] { [1, 1, mode, 0], [1, 2, mode, 0] }, session.Commands
+                .Where(command => command.CommandId < 0x80).Select(command => command.Arguments.ToArray()).ToArray());
+            ProductionPerformanceFanState state = await port.QueryPerformanceFanStateAsync(default);
+            Assert.Equal((reported, FanMode.Automatic), (state.Performance, state.Fans));
+
+            if (source == PowerSource.PluggedIn)
+            {
+                await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+                Assert.Equal((byte)0, session.Mode);
+            }
+        }
+    }
+
     public static TheoryData<int, byte> CustomFromBatteryModes()
     {
         var data = new TheoryData<int, byte>();
