@@ -324,6 +324,7 @@ impl Storage {
         {
             hook("before-prepared");
         }
+        let started = tokio::time::Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -415,6 +416,7 @@ impl Storage {
             return Err(e);
         }
         s.journal = Some(bytes);
+        s.appends.record(started.elapsed());
         if entry.progress == 0
             && entry.tfc.as_ref().is_some_and(|t| t.origin.is_some())
             && s.temporary_capacity_origin.as_ref()

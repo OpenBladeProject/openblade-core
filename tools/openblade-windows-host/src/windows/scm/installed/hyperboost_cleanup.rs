@@ -166,6 +166,9 @@ impl Permit for ExitPermit {
     fn cleanup(&self) -> bool {
         true
     }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.storage.append_pace()
+    }
     fn in_flight(&self) -> Option<&AtomicBool> {
         self.in_flight
             .load(Ordering::Acquire)

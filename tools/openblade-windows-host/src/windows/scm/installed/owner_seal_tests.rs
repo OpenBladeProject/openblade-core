@@ -315,6 +315,17 @@ impl Vectors {
     }
 }
 
+/// `runs` closed runs in record files.
+fn closed(runs: usize) -> Case {
+    Case {
+        runs,
+        ..serde_json::from_str(
+            r#"{"name":"closed","runs":0,"sealed":[],"loads":true,"retired":true}"#,
+        )
+        .unwrap()
+    }
+}
+
 fn write(root: &OwnerRoot, files: &Files) {
     for (name, bytes) in files {
         std::fs::write(root.path(name), bytes).unwrap();
@@ -458,14 +469,7 @@ fn a_record_that_changed_under_a_seal_is_kept_and_refuses() {
 fn a_history_that_lost_its_last_run_under_a_seal_refuses() {
     let vectors = vectors();
     let root = OwnerRoot::new("sealed-shorter");
-    let case = Case {
-        runs: 66,
-        ..serde_json::from_str(
-            r#"{"name":"shorter","runs":0,"sealed":[],"loads":true,"retired":true}"#,
-        )
-        .unwrap()
-    };
-    write(&root, &vectors.files(&case));
+    write(&root, &vectors.files(&closed(66)));
     let last: Vec<_> = (261..=264)
         .map(|sequence| root.path(&record_name(sequence)))
         .collect();
@@ -772,3 +776,6 @@ fn a_leftover_that_changed_is_kept_and_refuses() {
     assert_eq!(clean_end(&mut store).unwrap_err(), Unclean::OwnerSeal);
     assert_eq!(std::fs::read(&changed).unwrap(), b"changed");
 }
+
+#[path = "owner_seal_journal_tests.rs"]
+mod journal;

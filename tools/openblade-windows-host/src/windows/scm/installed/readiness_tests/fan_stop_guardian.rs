@@ -1821,11 +1821,16 @@ async fn history_records_each_transition_with_managed_s_wording() {
         .client
         .fail("Guardian channel failed (IOException).");
     guarded.maintain().await;
-    let recorded = guarded
+    let recorded: Vec<(String, Option<String>)> = guarded
         .rig
         .runtime
         .diagnostic_history()
-        .summaries_for_tests();
+        .snapshot()
+        .unwrap()
+        .results
+        .iter()
+        .map(|result| (result.status.clone(), result.detail.clone()))
+        .collect();
     let expected = [
         ("Applied", format!("Fan Stop/Auto Stopped: {STOPPED}")),
         (
@@ -1835,10 +1840,7 @@ async fn history_records_each_transition_with_managed_s_wording() {
     ];
     for (status, summary) in expected {
         assert!(
-            recorded.iter().any(
-                |(recorded_status, recorded_summary)| *recorded_status == status
-                    && *recorded_summary == summary
-            ),
+            recorded.contains(&(status.to_owned(), Some(summary.clone()))),
             "{summary}: {recorded:?}"
         );
     }

@@ -962,7 +962,7 @@ fn publish_reconciled(
     mailbox: &super::mailbox_read::MailboxSource,
     status: Snapshot,
 ) -> io::Result<Snapshot> {
-    let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
+    let mut status = mailbox.rebase_mutation(&status, &publisher.borrow().active);
     if let super::mailbox_read::MailboxSource::Reader(reader) = mailbox {
         status = reader.current_policy(status)?;
         reader.retain_mutation(&status);
@@ -1604,7 +1604,7 @@ impl StatusSource for GuardedStatus {
                         )
                         .await?;
                     if let Some(status) = status {
-                        let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
+                        let mut status = mailbox.rebase_mutation(&status, &publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                             // The fan step projected its own thermal policy; the
                             // rest, the saved Battery family and the drift its
@@ -1731,7 +1731,7 @@ impl StatusSource for GuardedStatus {
                     // Start from the latest status, rebased with any
                     // reconciliation result, and project this user again.
                     let mut status = match saved.snapshot {
-                        Some(status) => status.rebase_thermal_mutation(&publisher.borrow().active),
+                        Some(status) => mailbox.rebase_mutation(&status, &publisher.borrow().active),
                         None => publisher.borrow().active.clone(),
                     };
                     if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
@@ -2029,7 +2029,7 @@ impl StatusSource for GuardedStatus {
                         )
                         .await?;
                     if let Some(status) = status {
-                        let mut status = status.rebase_thermal_mutation(&publisher.borrow().active);
+                        let mut status = mailbox.rebase_mutation(&status, &publisher.borrow().active);
                         if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
                             status = reader.current_policy(status)?;
                             reader.retain_mutation(&status);
