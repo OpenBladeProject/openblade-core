@@ -78,6 +78,52 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.DoesNotContain(session.Commands, command => command.ClassId == 0x0D && command.CommandId < 0x80);
     }
 
+    // Synapse can store a pair this model does not offer in OpenBlade: Boost where OpenBlade
+    // does not offer it, or High/High on 029D and 02C5. No model may refuse Custom over that.
+    public static TheoryData<int, byte, byte> StorablePairs
+    {
+        get
+        {
+            var data = new TheoryData<int, byte, byte>();
+            foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
+            {
+                CustomPerformanceLevel[] gpuLevels = [.. ExperimentalBladePort.CreateCustomCapabilities(model)
+                    .AllowedCombinations.Select(pair => pair.Gpu).Distinct().Order()];
+                for (byte cpu = 0; cpu <= 4; cpu++)
+                {
+                    foreach (CustomPerformanceLevel gpu in gpuLevels) { data.Add(model.ProductId, cpu, (byte)gpu); }
+                }
+            }
+            return data;
+        }
+    }
+
+    [Theory]
+    [MemberData(nameof(StorablePairs))]
+    public async Task EveryPairSynapseCanStore_LeavesCustomUsable(int product, byte cpu, byte gpu)
+    {
+        CustomPerformanceCapabilities offered = ExperimentalBladePort.CreateCustomCapabilities(Model(product));
+        bool known = offered.AllowedCombinations.Contains(new((CustomPerformanceLevel)cpu, (CustomPerformanceLevel)gpu));
+        var session = new Session { Mode = 0, Cpu = cpu, Gpu = gpu, EchoThermalAck = product == 0x029D };
+        await using var port = Create(product, session);
+
+        await port.SetCustomPerformanceAsync(CustomPerformanceSettings.Default, default);
+        Assert.Equal((4, 1, 2), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu));
+
+        (session.Cpu, session.Gpu) = (cpu, gpu);
+        CustomPerformanceSettings? read = (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance;
+        Assert.Equal(known ? new((CustomPerformanceLevel)cpu, (CustomPerformanceLevel)gpu) : null, read);
+        await port.SetCustomPerformanceAsync(new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low), default);
+        Assert.Equal((4, 0, 0), ((int)session.Mode, (int)session.Cpu, (int)session.Gpu));
+
+        (session.Cpu, session.Gpu) = (cpu, gpu);
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+        Assert.Equal((byte)0, session.Mode);
+        Assert.All(session.Commands.Where(command => command.ClassId == 0x0D && command.CommandId == 0x07),
+            command => Assert.InRange(command.Arguments.Span[2], (byte)0, (byte)2));
+        AssertFreshAdapterBeforeSetters(session);
+    }
+
     // Synapse stores CPU level 4 while its overclocking option is on and replaces it with
     // the requested level directly. The first level write must replace it, on every model.
     [Theory]

@@ -106,7 +106,7 @@ internal static class SourceReviewedBladeModels
                 "mw/rzDevice25LedMatrixBladeWattage.8339706f4c96d35087e4.js;SHA256=BF2C42A139F3AC092A7DF913EBEC56684EE14C07241C6B56A0B276E54B3AD0F5"]),
         Row("RZ09-0509", "Blade 18 - RZ09-0509", 0x02B8,
             presets: [Fans(Balanced, 2200, 5300), Fans(Silent, 2200, 5300), Fans(Turbo, 2900, 5400), AutomaticFans(BatteryBalanced), AutomaticFans(Custom)],
-            batteryProtection: true, maximumFans: true, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,
+            batteryProtection: true, maximumFans: true, cpuBoost: true, gpuBoost: false, ordinaryExternalPower: true,
             lighting: KeyboardBrightnessAndLogo, keyboardEffects: null,
             gpuWattageSelector: false, hostGamingMode: false, observed: [new(IntelCpuPowerLimits, ObservedVendorWrite, ["mw/main", "ui/static/js/main"])],
             pins: [
@@ -276,6 +276,7 @@ internal static class SourceReviewedBladeModels
                 "ui/static/js/main.73fc8102.js;SHA256=9093F93C8801E56A78BD6FFF2CD98A48B11D73C0E5CDDE9A0AF988682EACD308",
                 "mw/rzDevice25LedMatrix.8c27f668c8c91e1ab774.js;SHA256=0998708CE00DD8671E361734CA9E62F1B6C3A7E466D54C808938F23D43E3B3C0"]),
         // CPU Boost requires an EC update; no readable exact-model EC admission is established.
+        // Synapse still lists it, so a stored level 3 reads as Custom with unknown levels.
         Row("RZ09-0330", "Blade 15 Advanced Model (Early 2020) - RZ09-033", 0x0253,
             presets: [Fans(Balanced, 3700, 5300), AutomaticFans(Custom)],
             batteryProtection: false, maximumFans: false, cpuBoost: false, gpuBoost: false, ordinaryExternalPower: true,

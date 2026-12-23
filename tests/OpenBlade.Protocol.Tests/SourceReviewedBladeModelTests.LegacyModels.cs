@@ -185,8 +185,12 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Equal((byte)4, session.Mode);
         Assert.All(session.Commands.Where(command => command.ClassId == 0x0D), command => Assert.Equal(1, command.Arguments.Span[0]));
         AssertFreshAdapterBeforeSetters(session);
+        await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetCustomPerformanceAsync(
+            new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High), default));
         session.Cpu = 3;
-        await Assert.ThrowsAsync<RazerProtocolException>(() => port.QueryPerformanceFanStateAsync(default));
+        ProductionPerformanceFanState stored = await port.QueryPerformanceFanStateAsync(default);
+        Assert.Equal(PerformancePreset.Custom, stored.Performance);
+        Assert.Null(stored.CustomPerformance);
     }
 
     [Theory]

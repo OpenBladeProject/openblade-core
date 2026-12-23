@@ -33,39 +33,34 @@ internal sealed partial class ExperimentalBladePort
     // pair restriction. All twelve 02A0 pairs are source-backed experimental;
     // Observer additionally corroborates Boost/Low and Boost/High. See
     // docs/blade18-observer-evidence.md. Other models retain their bounds. The
-    // exact 694/695 UI instances enable their thermal CPU Boost value 3 (UI bytes
-    // 6972774/6906371), separate from native overclocking. 696 has only reviewed
-    // levels 0..2. 711 passes both Max flags and lists value 3 for the CPU and the
+    // exact 694/695/696 UI instances enable their thermal CPU Boost value 3 (UI bytes
+    // 6972774/6906371/7176836), separate from native overclocking. 711 passes both Max flags and lists value 3 for the CPU and the
     // GPU, with no pair restriction (892.12b29c32.chunk.js bytes 165848, 83465 and
-    // 83702). See evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json.
-    /// <summary>
-    /// CPU level 4 is Synapse's CPU overclocking level, not a level OpenBlade offers. Every
-    /// Synapse module reviewed for this path stores it while its overclocking option is on
-    /// (711 mw/6737 byte 1890647). When the stored CPU level already equals the requested one,
-    /// its level setter also writes 4 first (byte 1977324). Synapse replaces it directly with
-    /// 0D/07, without a preset change first.
-    /// </summary>
-    private const CustomPerformanceLevel SynapseCpuOverclockLevel = (CustomPerformanceLevel)4;
+    // 83702). See evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json
+    // and evidence/source-reviewed-blades/2026-12-22-custom-levels-by-model.json.
 
     /// <summary>The CPU and GPU levels the firmware stores, whether or not Custom is active.</summary>
     private sealed record StoredCustomLevels(
-        CustomPerformanceLevel Cpu, CustomPerformanceLevel Gpu, bool MaximumFans)
+        CustomPerformanceLevel Cpu, CustomPerformanceLevel Gpu, bool Offered, bool MaximumFans)
     {
         /// <summary>
-        /// Null when the stored CPU level is <see cref="SynapseCpuOverclockLevel"/>: Custom is
-        /// confirmed, but its levels are not ones OpenBlade can report or restore.
+        /// Null when this model does not offer the stored pair: Custom is confirmed, but its
+        /// levels are not ones OpenBlade can report or restore.
         /// </summary>
-        internal CustomPerformanceSettings? Settings => Cpu == SynapseCpuOverclockLevel
-            ? null
-            : new(Cpu, Gpu) { MaximumFans = MaximumFans };
+        internal CustomPerformanceSettings? Settings => Offered
+            ? new(Cpu, Gpu) { MaximumFans = MaximumFans }
+            : null;
 
-        public override string ToString() => $"CPU={(Settings is null ? "SynapseOverclock" : Cpu)};GPU={Gpu}"
+        public override string ToString() =>
+            $"CPU={(Cpu == CustomPerformanceProtocol.SynapseCpuOverclockLevel ? "SynapseOverclock" : Cpu)};GPU={Gpu}"
             + (MaximumFans ? ";MaximumFans=True" : string.Empty);
     }
 
     // A level Synapse left behind is not a firmware prerequisite. Rejecting the whole
     // read would keep the laptop out of Custom, inside it, or in an unrecoverable write
-    // pause. Any other level outside this model's pairs still fails the read.
+    // pause. That covers every CPU level Synapse stores, with a GPU level this model offers:
+    // Boost where OpenBlade does not offer it (595 lists it, but Razer ties it to an EC
+    // update), overclocking, and High/High on 029D and 02C5. Any other value still fails.
     private async Task<StoredCustomLevels> ReadStoredCustomLevelsAsync(
         CancellationToken cancellationToken, bool includeMaximumFans = true)
     {
@@ -87,18 +82,18 @@ internal sealed partial class ExperimentalBladePort
         var combination = new CustomPerformanceCombination(
             (CustomPerformanceLevel)cpu.Span[2], (CustomPerformanceLevel)gpu.Span[2]);
         CustomPerformanceCapabilities capabilities = CreateCustomCapabilities(model);
-        bool overclock = combination.Cpu == SynapseCpuOverclockLevel
-            && capabilities.AllowedCombinations.Any(allowed => allowed.Gpu == combination.Gpu);
-        if (!overclock && !capabilities.AllowedCombinations.Contains(combination))
+        bool offered = capabilities.AllowedCombinations.Contains(combination);
+        if (!offered && (combination.Cpu > CustomPerformanceProtocol.SynapseCpuOverclockLevel
+            || !capabilities.AllowedCombinations.Any(allowed => allowed.Gpu == combination.Gpu)))
         {
             RecordQuery("CustomPerformance", "UnsupportedState", reported, "OutsideRepresentableCustomLevels");
             throw ContentRejected("Experimental custom performance levels are not representable.",
                 DeviceStateQuery.CustomPerformanceCombination, cpu.Span, gpu.Span);
         }
-        var result = new StoredCustomLevels(combination.Cpu, combination.Gpu,
+        var result = new StoredCustomLevels(combination.Cpu, combination.Gpu, offered,
             includeMaximumFans && capabilities.SupportsMaximumFans
                 && await ReadMaximumFansAsync(cancellationToken).ConfigureAwait(false));
-        RecordQuery("CustomPerformance", overclock ? "LevelsUnknown" : "Confirmed", result.ToString());
+        RecordQuery("CustomPerformance", offered ? "Confirmed" : "LevelsUnknown", result.ToString());
         return result;
     }
 
@@ -207,8 +202,8 @@ internal sealed partial class ExperimentalBladePort
             }
             // Each setter changes one cluster. Use the fewest admitted intermediate
             // combinations; only models with concrete pair restrictions need a bridge.
-            // A stored overclocking level is outside every admitted pair, so the first
-            // step always replaces it.
+            // A stored pair this model does not offer is outside them all, so the first step
+            // always moves to one that it does.
             CustomPerformanceCombination[] path = PlanCustomLevelChanges(
                 CreateCustomCapabilities(model), currentLevels, value);
             foreach (CustomPerformanceCombination next in path)
