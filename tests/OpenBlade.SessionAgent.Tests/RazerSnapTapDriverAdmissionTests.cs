@@ -367,7 +367,8 @@ public sealed class RazerSnapTapDriverAdmissionTests
         // contract. See evidence/source-reviewed-blades/2026-11-07-models{,-2021-2022,-2019-2020}.json
         // and evidence/source-reviewed-blades/2026-11-07-rz09-0301.json
         // plus evidence/source-reviewed-blades/2026-11-12-issue-949-models.json
-        // and evidence/source-reviewed-blades/2026-12-17-rz09-0313.json.
+        // and evidence/source-reviewed-blades/2026-12-17-rz09-0313.json
+        // and the 2026-12-22-rz09-*.json records.
         (string ModelNumber, string UsbProductId)[] notAdmitted =
         [
             ("RZ09-0508", "02B6"),
@@ -388,6 +389,21 @@ public sealed class RazerSnapTapDriverAdmissionTests
             ("RZ09-0287", "0234"),
             ("RZ09-0314", "024C"),
             ("RZ09-0313", "024B"),
+            ("RZ09-0582", "02E1"),
+            ("RZ09-0485", "029E"),
+            ("RZ09-0410", "027A"),
+            ("RZ09-0368", "026E"),
+            ("RZ09-0367", "026D"),
+            ("RZ09-0329", "0256"),
+            ("RZ09-03102", "0252"),
+            ("RZ09-0327", "0259"),
+            ("RZ09-0310", "024A"),
+            ("RZ09-03135", "024D"),
+            ("RZ09-0288", "023A"),
+            ("RZ09-0281", "0239"),
+            ("RZ09-0270", "023B"),
+            ("RZ09-0238", "0233"),
+            ("RZ09-0238", "0240"),
         ];
         var models = OpenBlade.Contracts.RazerBladeModelCatalog.All;
         foreach (var decision in notAdmitted)

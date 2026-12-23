@@ -1,9 +1,15 @@
-//! The EDID formats used by the managed refresh read: DisplayID Type 7
-//! detailed timings and the base-block vertical range descriptor.
+//! The EDID formats used by the managed refresh read: detailed timings from
+//! the base block, CTA-861 extensions and DisplayID Type 7 blocks, and the
+//! base-block vertical range descriptor.
 
 use super::{DISPLAYCONFIG_RATIONAL, DisplayReadError, VerticalRange};
 
 const BLOCK_LENGTH: usize = 128;
+const DESCRIPTOR_LENGTH: usize = 18;
+/// The four 18-byte descriptors of the base block.
+const BASE_DESCRIPTORS: std::ops::Range<usize> = 54..126;
+const CTA_EXTENSION_TAG: u8 = 0x02;
+const DISPLAY_ID_EXTENSION_TAG: u8 = 0x70;
 const HEADER: [u8; 8] = [0, 255, 255, 255, 255, 255, 255, 0];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -66,8 +72,8 @@ pub(in crate::display) fn vertical_range(edid: &[u8]) -> Option<VerticalRange> {
     if !base.starts_with(&HEADER) || !checksum(base) {
         return None;
     }
-    base[54..126]
-        .as_chunks::<18>()
+    base[BASE_DESCRIPTORS]
+        .as_chunks::<DESCRIPTOR_LENGTH>()
         .0
         .iter()
         .find_map(|descriptor| {
@@ -81,6 +87,9 @@ pub(in crate::display) fn vertical_range(edid: &[u8]) -> Option<VerticalRange> {
         })
 }
 
+/// Managed `EdidDetailedTimingParser.Parse`: every admitted timing once,
+/// ordered by rounded rate and otherwise as the EDID lists it. A base block
+/// with a bad checksum yields nothing; a bad extension is skipped alone.
 pub(in crate::display) fn detailed_timings(
     edid: &[u8],
 ) -> Result<Vec<DetailedTiming>, DisplayReadError> {
@@ -93,29 +102,103 @@ pub(in crate::display) fn detailed_timings(
         return Ok(Vec::new());
     };
     let mut timings = Vec::new();
+    for descriptor in base[BASE_DESCRIPTORS].as_chunks::<DESCRIPTOR_LENGTH>().0 {
+        timings.extend(descriptor_timing(descriptor)?);
+    }
     for extension in blocks.take(usize::from(base[126])) {
-        if extension[0] != 0x70 || !checksum(extension) {
+        if !checksum(extension) {
             continue;
         }
-        let mut payload = &extension[5..(5 + usize::from(extension[2])).min(127)];
-        while let [tag, _, length, remaining @ ..] = payload {
-            let length = usize::from(*length);
-            if length == 0 || length > remaining.len() {
-                break;
-            }
-            let (data, next) = remaining.split_at(length);
-            if *tag == 0x22 {
-                for bytes in data.as_chunks::<20>().0 {
-                    timings.extend(parse_timing(bytes)?);
-                }
-            }
-            payload = next;
+        match extension[0] {
+            CTA_EXTENSION_TAG => cta_timings(extension, &mut timings)?,
+            DISPLAY_ID_EXTENSION_TAG => display_id_timings(extension, &mut timings)?,
+            _ => {}
         }
     }
-    Ok(timings)
+    let mut distinct = Vec::with_capacity(timings.len());
+    for timing in timings {
+        if !distinct.contains(&timing) {
+            distinct.push(timing);
+        }
+    }
+    // Stable: the writer takes the first listed timing of the requested rate.
+    distinct.sort_by_key(|timing: &DetailedTiming| timing.hertz);
+    Ok(distinct)
 }
 
-fn parse_timing(bytes: &[u8; 20]) -> Result<Option<DetailedTiming>, DisplayReadError> {
+fn cta_timings(
+    extension: &[u8],
+    timings: &mut Vec<DetailedTiming>,
+) -> Result<(), DisplayReadError> {
+    // Byte 2 is the offset of the first detailed timing descriptor. A value
+    // inside the four header bytes means the block has none.
+    let offset = usize::from(extension[2]);
+    if offset < 4 {
+        return Ok(());
+    }
+    // The checksum byte is never part of a descriptor.
+    let Some(descriptors) = extension.get(offset..BLOCK_LENGTH - 1) else {
+        return Ok(());
+    };
+    for descriptor in descriptors.as_chunks::<DESCRIPTOR_LENGTH>().0 {
+        // A zero pixel clock ends the list; the rest is padding.
+        if descriptor[..2] == [0, 0] {
+            break;
+        }
+        timings.extend(descriptor_timing(descriptor)?);
+    }
+    Ok(())
+}
+
+/// An 18-byte detailed timing descriptor. Display descriptors (zero pixel
+/// clock) and interlaced timings are not timings the writer may use.
+fn descriptor_timing(
+    bytes: &[u8; DESCRIPTOR_LENGTH],
+) -> Result<Option<DetailedTiming>, DisplayReadError> {
+    let pixel_clock = u16::from_le_bytes([bytes[0], bytes[1]]);
+    if pixel_clock == 0 || bytes[17] & 0x80 != 0 {
+        return Ok(None);
+    }
+    // Active and blank are 12 bits: a low byte and a nibble of a shared byte.
+    let upper = |low: u8, high: u8| u32::from(low) | (u32::from(high) << 8);
+    let width = upper(bytes[2], bytes[4] >> 4);
+    let horizontal_blank = upper(bytes[3], bytes[4] & 0x0f);
+    let height = upper(bytes[5], bytes[7] >> 4);
+    let vertical_blank = upper(bytes[6], bytes[7] & 0x0f);
+    if width == 0 || height == 0 {
+        return Ok(None);
+    }
+    timing(
+        width,
+        height,
+        u64::from(pixel_clock) * 10_000,
+        width + horizontal_blank,
+        height + vertical_blank,
+    )
+}
+
+fn display_id_timings(
+    extension: &[u8],
+    timings: &mut Vec<DetailedTiming>,
+) -> Result<(), DisplayReadError> {
+    let mut payload = &extension[5..(5 + usize::from(extension[2])).min(BLOCK_LENGTH - 1)];
+    while let [tag, _, length, remaining @ ..] = payload {
+        let length = usize::from(*length);
+        if length == 0 || length > remaining.len() {
+            break;
+        }
+        let (data, next) = remaining.split_at(length);
+        if *tag == 0x22 {
+            for bytes in data.as_chunks::<20>().0 {
+                timings.extend(type7_timing(bytes)?);
+            }
+        }
+        payload = next;
+    }
+    Ok(())
+}
+
+fn type7_timing(bytes: &[u8; 20]) -> Result<Option<DetailedTiming>, DisplayReadError> {
     if bytes[3] & 0x10 != 0 {
         return Ok(None);
     }
@@ -123,8 +206,23 @@ fn parse_timing(bytes: &[u8; 20]) -> Result<Option<DetailedTiming>, DisplayReadE
     let pixel_rate = (u64::from(u32::from_le_bytes([bytes[0], bytes[1], bytes[2], 0])) + 1) * 1000;
     let width = word(4);
     let height = word(12);
-    let total_width = width + word(6);
-    let total_height = height + word(14);
+    timing(
+        width,
+        height,
+        pixel_rate,
+        width + word(6),
+        height + word(14),
+    )
+}
+
+/// Managed `AddTiming`: the rounded rate, admitted from 20 to 1000 Hz.
+fn timing(
+    width: u32,
+    height: u32,
+    pixel_rate: u64,
+    total_width: u32,
+    total_height: u32,
+) -> Result<Option<DetailedTiming>, DisplayReadError> {
     let total_pixels = u64::from(total_width) * u64::from(total_height);
     let hertz = (pixel_rate as f64 / total_pixels as f64).round();
     if hertz > f64::from(i32::MAX) {

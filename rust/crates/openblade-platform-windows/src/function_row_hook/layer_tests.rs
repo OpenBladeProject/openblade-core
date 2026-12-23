@@ -430,6 +430,7 @@ fn the_raw_input_sink_s_events_drive_the_feed() {
     let report = |bytes: &[u8]| {
         Event::Hid(Hid {
             device,
+            handle: 1,
             report: Report::new(bytes),
         })
     };
@@ -448,6 +449,7 @@ fn the_raw_input_sink_s_events_drive_the_feed() {
         feed.event(
             Event::Hid(Hid {
                 device: feed.classify(OTHER_KEYBOARD),
+                handle: 1,
                 report: Report::new(&FN_HELD),
             }),
             || true,
@@ -1609,5 +1611,36 @@ fn a_report_of_the_wrong_length_invalidates_only_its_bound_collection() {
             expected.push(Delivered::Reset);
         }
         assert_eq!(delivered(actions), expected, "{bound}");
+    }
+}
+
+/// The admission word keeps every profile apart, the two that share a model
+/// number included, and only that laptop's keyboard sends the layer's packets.
+#[test]
+fn the_admission_word_names_each_profile_by_its_usb_product() {
+    use crate::function_row_hook::layer::same_profile;
+    use openblade_domain::default_fn_layer::catalog::PROFILES;
+    for profile in &PROFILES {
+        let observation = LayerObservation {
+            profile: Some(profile),
+            admitted: true,
+            windows_hook: false,
+            performance: true,
+            refresh_rate: false,
+            touchpad: true,
+        };
+        let unpacked = LayerObservation::unpack(observation.pack());
+        assert_eq!(unpacked, observation);
+        let read = unpacked.profile.unwrap();
+        assert_eq!(read.usb_product_id, profile.usb_product_id);
+        for other in &PROFILES {
+            assert_eq!(
+                same_profile(Some(other), profile),
+                std::ptr::eq(other, profile),
+                "{} {}",
+                other.usb_product_id,
+                profile.usb_product_id
+            );
+        }
     }
 }

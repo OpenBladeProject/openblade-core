@@ -1,0 +1,377 @@
+{
+  "schemaVersion": 1,
+  "audit": "2026-12-22-custom-levels-by-model",
+  "base": "64a2ce0a",
+  "coordinates": "Zero-based UTF-8 byte offsets into the exact minified source text. SHA-256 is over the original file bytes.",
+  "physicalValidation": false,
+  "trigger": "Follow-up to 2026-12-22-custom-stored-levels.json: compare the CPU levels Synapse can leave stored with the ones OpenBlade accepts, on every model that offers Custom.",
+  "findings": {
+    "rz09-0509": "Product 696's own page offers Boost (3) for the CPU, separate from native overclocking, and sends it through 0D/07. Its Custom panel is identical to product 695's once minified names are normalised. This replaces the earlier note that only levels 0-2 were established.",
+    "rz09-0330": "Product 595's page offers Boost with no firmware condition, but Razer documents an EC update for it that OpenBlade cannot verify. Synapse can therefore leave level 3 stored on a model where OpenBlade does not offer it.",
+    "highHigh": "RZ09-0482, RZ09-0530 and RZ09-0328 do not offer High/High in OpenBlade. The CPU and GPU levels are separate commands, so the pair can be stored.",
+    "validatedModels": "The modules of RZ09-0528 (710) and RZ09-0581 (736) also store CPU level 4, on the same two routes as the other models."
+  },
+  "decisions": [
+    "OpenBlade offers CPU Boost on RZ09-0509. RZ09-0330 still offers CPU levels 0-2.",
+    "On every source-reviewed model with Custom, a stored CPU level 0-4 with a GPU level that the model offers no longer blocks Custom. A pair the model does not offer reads as Custom with unknown levels, and the first level write replaces it.",
+    "RZ09-0528 and RZ09-0581 read an active Custom at High/High or CPU level 3 or 4 as Custom with unknown levels. Before, that read failed and closed the connection.",
+    "Any other stored value still fails the read before a write."
+  ],
+  "sources": [
+    {
+      "id": "696-ui",
+      "url": "https://apps.razer.com/synapse/products/696/ui/static/js/main.cb24c0fc.js",
+      "bytes": 7402925,
+      "sha256": "C882F2130FC41DC73EDA31A141BA82F8786B84F45992C490CC0DC5AC3EC28DCD"
+    },
+    {
+      "id": "696-policy",
+      "url": "https://apps.razer.com/synapse/products/696/mw/6737.2463f7361e4d145671a2.js",
+      "bytes": 2344973,
+      "sha256": "4EF6AFB6402DD50CD6DE07CA96E191F475797903507C82CAE194F0AF63E32ECC"
+    },
+    {
+      "id": "696-device",
+      "url": "https://apps.razer.com/synapse/products/696/mw/rzDevice25.6339454cb5b2fe587300.js",
+      "bytes": 277032,
+      "sha256": "8780AA380D11665A2D551174D162C7278404465772219D0530A29B09E297BC81"
+    },
+    {
+      "id": "695-ui",
+      "url": "https://apps.razer.com/synapse/products/695/ui/static/js/main.65ed4ee5.js",
+      "bytes": 7227421,
+      "sha256": "74ECA71816B57B4C9BE3F83D3E5D894F95A2050D88FB2DF4B63A5AFFF5271612"
+    },
+    {
+      "id": "595-ui",
+      "url": "https://apps.razer.com/synapse/products/595/ui/static/js/main.cb0bb66b.js",
+      "bytes": 6450371,
+      "sha256": "F18BBCF3BB5A24FEC8272213DE8AA93E55FFA8E9952F90F5556C3DE62E79EE08"
+    },
+    {
+      "id": "709-policy",
+      "url": "https://apps.razer.com/synapse/products/709/mw/6737.21cad53d45e02fea91d6.js",
+      "bytes": 2457103,
+      "sha256": "66D1C312E5504C5A1E238FAFB0F37F117EC6E889EC9B2C56EE77407ED4738336"
+    },
+    {
+      "id": "710-policy",
+      "url": "https://apps.razer.com/synapse/products/710/mw/6737.0da91f387f48effdc863.js",
+      "bytes": 2457103,
+      "sha256": "D304005878AF3A17A93DF7B3748748E9F7CB8ABD5325024849E9C5C701110BBB"
+    },
+    {
+      "id": "736-policy",
+      "url": "https://apps.razer.com/synapse/products/736/mw/6737.7e93248f27de95b7bfd0.js",
+      "bytes": 2457103,
+      "sha256": "0B0DAAF59E92822C59522271FD08E3E77CA33EC7275284D0432A3B16552505F4"
+    }
+  ],
+  "snippets": [
+    {
+      "source": "696-ui",
+      "claim": "The performance page passes isCPUBoost and neither unsupportedCpuBoostOption nor a Max flag",
+      "offsetUtf8": 7176808,
+      "text": "supportedPerformanceModes:i,isCPUBoost:!0,supportsShortcut:!0,supportMaxFanSpeedModeEnabled:!0,supportCpuOverclocking:!0"
+    },
+    {
+      "source": "696-ui",
+      "claim": "The CPU list has Boost as value 3",
+      "offsetUtf8": 7144413,
+      "text": "NM=[{key:\"low\",name:_t.luF,value:0},{key:\"medium\",name:_t.wbE,value:1},{key:\"high\",name:_t.jT4,value:2},{key:\"boost\",name:_t.YyC,value:3}]"
+    },
+    {
+      "source": "696-ui",
+      "claim": "Without those flags the panel uses that list",
+      "offsetUtf8": 7148297,
+      "text": "se=(0,W.useMemo)(()=>U?cM:m?uM:NM,["
+    },
+    {
+      "source": "696-ui",
+      "claim": "A click sends the list value unchanged",
+      "offsetUtf8": 7149526,
+      "text": "le=e=>{x(e),G.setAdvFanMode(e)}"
+    },
+    {
+      "source": "696-policy",
+      "claim": "The CPU level setter writes the requested level",
+      "offsetUtf8": 1897153,
+      "text": "yield e.setAdvFanMode(t,r.U08.CPU_Fan,n)"
+    },
+    {
+      "source": "696-device",
+      "claim": "The level setter header: three argument bytes, class 0D, command 07",
+      "offsetUtf8": 65828,
+      "text": "new Uint8Array([3,13,7])"
+    },
+    {
+      "source": "695-ui",
+      "claim": "RZ09-0510, already admitted, passes the same flags",
+      "offsetUtf8": 6906343,
+      "text": "supportedPerformanceModes:i,isCPUBoost:!0,supportsShortcut:!0,supportMaxFanSpeedModeEnabled:!0,supportCpuOverclocking:!0"
+    },
+    {
+      "source": "595-ui",
+      "claim": "The performance page passes isCPUBoost without a firmware condition",
+      "offsetUtf8": 6238010,
+      "text": "supportedPerformanceModes:E,isCPUBoost:!0}"
+    },
+    {
+      "source": "595-ui",
+      "claim": "The CPU list has Boost as value 3",
+      "offsetUtf8": 6208683,
+      "text": "DR=[{key:\"low\",name:we.luF,value:0},{key:\"medium\",name:we.wbE,value:1},{key:\"high\",name:we.jT4,value:2},{key:\"boost\",name:we.YyC,value:3}]"
+    },
+    {
+      "source": "709-policy",
+      "claim": "CPU overclocking stores level kS when Custom starts",
+      "offsetUtf8": 1890637,
+      "text": "let t=a?m.kS:n.performanceSettings.cpu"
+    },
+    {
+      "source": "709-policy",
+      "claim": "The CPU level setter writes kS first while the stored level equals the requested one",
+      "offsetUtf8": 1977314,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS)"
+    },
+    {
+      "source": "710-policy",
+      "claim": "CPU overclocking stores level kS when Custom starts",
+      "offsetUtf8": 1890637,
+      "text": "let t=a?m.kS:n.performanceSettings.cpu"
+    },
+    {
+      "source": "710-policy",
+      "claim": "The CPU level setter writes kS first while the stored level equals the requested one",
+      "offsetUtf8": 1977314,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS)"
+    },
+    {
+      "source": "736-policy",
+      "claim": "CPU overclocking stores level kS when Custom starts",
+      "offsetUtf8": 1890637,
+      "text": "let t=a?m.kS:n.performanceSettings.cpu"
+    },
+    {
+      "source": "736-policy",
+      "claim": "The CPU level setter writes kS first while the stored level equals the requested one",
+      "offsetUtf8": 1977314,
+      "text": "yield e.setAdvFanMode(t,y.U08.CPU_Fan,m.kS)"
+    }
+  ],
+  "cpuLevelsByModel": [
+    {
+      "model": "RZ09-0508",
+      "usb": "1532:02B6",
+      "vendorProductId": 694,
+      "url": "https://apps.razer.com/synapse/products/694/ui/static/js/main.415cc878.js",
+      "bytes": 7289052,
+      "sha256": "C22750AAD6E54EE86E04B3D7F7D7DA520636293C209734358FC26A744D84F6B1",
+      "offsetUtf8": 6972745,
+      "text": "{supportedPerformanceModes:i,isCPUBoost:!0,isCPUPowerLimit:!0,supportsShortcut:!0,supportMaxFanSpeedModeEnabled:!0,supportCpuVoltageOptimizer:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0510",
+      "usb": "1532:02B7",
+      "vendorProductId": 695,
+      "url": "https://apps.razer.com/synapse/products/695/ui/static/js/main.65ed4ee5.js",
+      "bytes": 7227421,
+      "sha256": "74ECA71816B57B4C9BE3F83D3E5D894F95A2050D88FB2DF4B63A5AFFF5271612",
+      "offsetUtf8": 6906342,
+      "text": "{supportedPerformanceModes:i,isCPUBoost:!0,supportsShortcut:!0,supportMaxFanSpeedModeEnabled:!0,supportCpuOverclocking:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0509",
+      "usb": "1532:02B8",
+      "vendorProductId": 696,
+      "url": "https://apps.razer.com/synapse/products/696/ui/static/js/main.cb24c0fc.js",
+      "bytes": 7402925,
+      "sha256": "C882F2130FC41DC73EDA31A141BA82F8786B84F45992C490CC0DC5AC3EC28DCD",
+      "offsetUtf8": 7176807,
+      "text": "{supportedPerformanceModes:i,isCPUBoost:!0,supportsShortcut:!0,supportMaxFanSpeedModeEnabled:!0,supportCpuOverclocking:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0529",
+      "usb": "1532:02C7",
+      "vendorProductId": 711,
+      "url": "https://apps.razer.com/synapse/products/711/ui/static/js/892.12b29c32.chunk.js",
+      "bytes": 437192,
+      "sha256": "FE1298AD9FAAE66301E76B439311F19393E4A46E1F8C5EB42B65350DA88F9100",
+      "offsetUtf8": 165735,
+      "text": "{supportedPerformanceModes:u,isCPUBoost:!0,supportsShortcut:!0,supportCpuOverclocking:!0,supportFixedFanSpeed:!1,isMaxCpuSupported:!0,isMaxGpuSupported:!0,supportGpuOverclocking:!0,supportMaxFanSpeedModeEnabled:!1,includeCoreVoltageLock:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0582",
+      "usb": "1532:02E1",
+      "vendorProductId": 737,
+      "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js",
+      "bytes": 437472,
+      "sha256": "39443A44A291CE5C1C8D4FFDC93817BE22C67116F0A80A70032F1A15A0408B68",
+      "offsetUtf8": 175072,
+      "text": "{supportedPerformanceModes:u,isCPUBoost:!0,supportsShortcut:!0,supportCpuOverclocking:!0,supportFixedFanSpeed:!1,isMaxCpuSupported:!0,isMaxGpuSupported:!0,supportGpuOverclocking:!0,supportMaxFanSpeedModeEnabled:!1,includeCoreVoltageLock:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0370",
+      "usb": "1532:0270",
+      "vendorProductId": 624,
+      "url": "https://apps.razer.com/synapse/products/624/ui/static/js/main.2709843a.js",
+      "bytes": 6418878,
+      "sha256": "48359BAFE13C56156017A81A72E82CEDB3F44BAD5A52BB921D4FBE96E1F1A1FE",
+      "offsetUtf8": 6213429,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0427",
+      "usb": "1532:028C",
+      "vendorProductId": 652,
+      "url": "https://apps.razer.com/synapse/products/652/ui/static/js/main.ca1e43bb.js",
+      "bytes": 6517701,
+      "sha256": "9C640FF7F3359DFB8F8D7AA005DB01336F5C05A4EFB25C219550BA6D05A6C407",
+      "offsetUtf8": 6309436,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0,supportCpuBoostEnabled:!0,supportsShortcut:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0421",
+      "usb": "1532:028A",
+      "vendorProductId": 650,
+      "url": "https://apps.razer.com/synapse/products/650/ui/static/js/main.90e358d5.js",
+      "bytes": 6591004,
+      "sha256": "06C52972C023B65B11DDF1C379671526E96C68B46105FC3EDCC714F0EF4944B0",
+      "offsetUtf8": 6383997,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0,supportsShortcut:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0423",
+      "usb": "1532:028B",
+      "vendorProductId": 651,
+      "url": "https://apps.razer.com/synapse/products/651/ui/static/js/main.8fce5f78.js",
+      "bytes": 6589571,
+      "sha256": "FF4ACE62F536DAD8E14A674177638FAC74ED462C74FECC7A42D66B2F3616C254",
+      "offsetUtf8": 6382569,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0,supportsShortcut:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0367",
+      "usb": "1532:026D",
+      "vendorProductId": 621,
+      "url": "https://apps.razer.com/synapse/products/621/ui/static/js/main.51c2c213.js",
+      "bytes": 6583974,
+      "sha256": "66FFA58D4A289FD2C18A5CE598757FC4CBE69200E55EB8D1B8EFD8D259650E09",
+      "offsetUtf8": 6382583,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0368",
+      "usb": "1532:026E",
+      "vendorProductId": 622,
+      "url": "https://apps.razer.com/synapse/products/622/ui/static/js/main.02b887a8.js",
+      "bytes": 6401772,
+      "sha256": "9E91AE6797DA9D112D302415D72741A64AE02FE8BA50172CA6810D658C8D1A88",
+      "offsetUtf8": 6200446,
+      "text": "{supportedPerformanceModes:E,specificCustomModeValue:Ie.AVAILABLE_CUSTOM_MODE}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0485",
+      "usb": "1532:029E",
+      "vendorProductId": 670,
+      "url": "https://apps.razer.com/synapse/products/670/ui/static/js/main.cec3b0a0.js",
+      "bytes": 6603625,
+      "sha256": "DA5BDC9B229C9D30F58C470DD4F043ABC2A17277C8254196F4DE71F53B356A74",
+      "offsetUtf8": 6370122,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0,supportsShortcut:!0,supportMaxFanSpeedModeEnabled:!0,customPerformance:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 3
+    },
+    {
+      "model": "RZ09-0330",
+      "usb": "1532:0253",
+      "vendorProductId": 595,
+      "url": "https://apps.razer.com/synapse/products/595/ui/static/js/main.cb0bb66b.js",
+      "bytes": 6450371,
+      "sha256": "F18BBCF3BB5A24FEC8272213DE8AA93E55FFA8E9952F90F5556C3DE62E79EE08",
+      "offsetUtf8": 6238009,
+      "text": "{supportedPerformanceModes:E,isCPUBoost:!0}",
+      "synapseHighestCpuLevel": 3,
+      "openBladeHighestCpuLevel": 2
+    },
+    {
+      "model": "RZ09-0313",
+      "usb": "1532:024B",
+      "vendorProductId": 587,
+      "url": "https://apps.razer.com/synapse/products/587/ui/static/js/main.ae21ac62.js",
+      "bytes": 6520746,
+      "sha256": "702F526509BF9B213E537B9DC8DEC0933B43343A5E0A8DD037AECD4C443E88E2",
+      "offsetUtf8": 6319629,
+      "text": "{supportedPerformanceModes:E,isCpuGpuToggle:!0,specificCustomModeValue:re.AVAILABLE_CUSTOM_MODE}",
+      "synapseHighestCpuLevel": 2,
+      "openBladeHighestCpuLevel": 2
+    },
+    {
+      "model": "RZ09-0314",
+      "usb": "1532:024C",
+      "vendorProductId": 588,
+      "url": "https://apps.razer.com/synapse/products/588/ui/static/js/main.5ff20197.js",
+      "bytes": 6376629,
+      "sha256": "2FA82D9AC334FF3453E73676CEDBA0532093C90BDE0B0F9030EE57A47CC707A0",
+      "offsetUtf8": 6171431,
+      "text": "{isCpuGpuToggle:!0,supportedPerformanceModes:E}",
+      "synapseHighestCpuLevel": 2,
+      "openBladeHighestCpuLevel": 2
+    },
+    {
+      "model": "RZ09-03135",
+      "usb": "1532:024D",
+      "vendorProductId": 589,
+      "url": "https://apps.razer.com/synapse/products/589/ui/static/js/main.a3fcff28.js",
+      "bytes": 6286042,
+      "sha256": "B21B6E8298642B1B905CE20BC53211343098158755223DF53291068560668086",
+      "offsetUtf8": 6085094,
+      "text": "{supportedPerformanceModes:E,isCpuGpuToggle:!0,specificCustomModeValue:re.AVAILABLE_CUSTOM_MODE}",
+      "synapseHighestCpuLevel": 2,
+      "openBladeHighestCpuLevel": 2
+    },
+    {
+      "model": "RZ09-0329",
+      "usb": "1532:0256",
+      "vendorProductId": 598,
+      "url": "https://apps.razer.com/synapse/products/598/ui/static/js/main.bdbaccaa.js",
+      "bytes": 6433451,
+      "sha256": "706B2794219CCB47FD8B2209DBF1091D910D36AB1D040FFDA80B19C7050A82F4",
+      "offsetUtf8": 6232245,
+      "text": "{supportedPerformanceModes:E}",
+      "synapseHighestCpuLevel": 2,
+      "openBladeHighestCpuLevel": 2
+    }
+  ],
+  "pagesNotReread": [
+    "RZ09-0287 (564), RZ09-0301 (581), RZ09-0409 (630) and RZ09-0406 (633): the page files were not available for this comparison. Their recorded reviews stand, and the shared read rule does not depend on them.",
+    "RZ09-0328 (597), RZ09-0482 (669), RZ09-0483 (671), RZ09-0484 (672), RZ09-0530 (709), RZ09-0528 (710) and RZ09-0581 (736): the page files were not available."
+  ],
+  "notEstablished": [
+    "Behavior of these levels on a physical laptop.",
+    "A typed way to confirm the EC version Razer requires for Boost on RZ09-0330.",
+    "Whether Synapse offers GPU level 3 on RZ09-0528 or RZ09-0581. OpenBlade still rejects it there."
+  ]
+}

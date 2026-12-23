@@ -49,7 +49,7 @@ const FOREIGN: &str = "S-1-5-21-111-222-333-1002";
 pub(super) fn request(n: u8, operation: &str, body: Value) -> Value {
     let mut request = json!({
         "operation": operation,
-        "version": 92,
+        "version": 94,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
     });
     let members = request.as_object_mut().unwrap();
@@ -182,7 +182,7 @@ pub(super) fn reply(response: &Value) -> (i64, &str) {
 /// The status another user of the console session reads.
 pub(super) async fn foreign_status(rig: &Rig) -> Value {
     rig.request_as(
-        json!({"operation":"getStatus","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
+        json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000099"}),
         USER,
         FOREIGN,
     )
@@ -236,12 +236,11 @@ pub(super) async fn exchange_as(rig: &Rig, request: &Value, caller: Caller) -> V
     reply
 }
 
-/// Replays one scenario's reply rows on a fresh rig each. Native has no
-/// active-user SID apart from the caller's own token, so a report from
-/// another user of the control session, sent here with a foreign SID, reads
-/// as the active user's (`advisory/other-user`); and a caller that lost the
-/// control session is
-/// closed without a reply, as every native mutation is, where managed
+/// Replays one scenario's reply rows on a fresh rig each. Without
+/// `service-dynamic-lighting-v1` native reads no console user for a report, so
+/// one from another user of the control session, sent here with a foreign SID,
+/// reads as the active user's (`advisory/other-user`); and a caller that lost
+/// the control session is closed without a reply, as every native mutation is, where managed
 /// answers Blocked (`advisory/lost-session`). A verified native status is
 /// still write-blocked, so a uniform frame stops at the controls step where
 /// managed's unblocked cache reaches the capability (`uniform/color`); both
@@ -274,6 +273,9 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
         } else {
             verify(&rig).await;
         }
+        #[cfg(feature = "service-dynamic-lighting-v1")]
+        rig.runtime
+            .read_console(|| Some((SID.to_owned(), USER.session)));
         setup(&rig);
         let prior = files.bytes.lock().unwrap().clone();
         let before = written(&rig);
@@ -314,7 +316,7 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
             };
             let expected = match name {
                 _ if !expected.is_empty() => expected,
-                "advisory/other-user" => MISMATCH,
+                "advisory/other-user" if !cfg!(feature = "service-dynamic-lighting-v1") => MISMATCH,
                 "uniform/color" if scenario == "verified" => CONTROLS_UNAVAILABLE,
                 _ => row["message"].as_str().unwrap(),
             };

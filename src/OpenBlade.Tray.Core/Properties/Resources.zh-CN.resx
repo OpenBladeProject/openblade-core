@@ -18,20 +18,11 @@
   <data name=" (CPU {0}, GPU {1})" xml:space="preserve">
     <value> (CPU {0}, GPU {1})</value>
   </data>
-  <data name=" {0}" xml:space="preserve">
-    <value> {0}</value>
-  </data>
   <data name=" / " xml:space="preserve">
     <value> / </value>
   </data>
   <data name=" | " xml:space="preserve">
     <value> | </value>
-  </data>
-  <data name=", {0}{1} steps" xml:space="preserve">
-    <value>，{0}{1} 个级别</value>
-  </data>
-  <data name=", step not yet validated" xml:space="preserve">
-    <value>，该级别尚未验证</value>
   </data>
   <data name="{0:N0} RPM" xml:space="preserve">
     <value>{0:N0} RPM</value>
@@ -110,9 +101,6 @@
   </data>
   <data name="{0}-bit" xml:space="preserve">
     <value>{0} 位</value>
-  </data>
-  <data name="{0}–{1}{2}{3}" xml:space="preserve">
-    <value>{0}–{1}{2}{3}</value>
   </data>
   <data name="{0}, {1}" xml:space="preserve">
     <value>{0}, {1}</value>
@@ -197,9 +185,6 @@
   </data>
   <data name="Automatic" xml:space="preserve">
     <value>自动</value>
-  </data>
-  <data name="Available" xml:space="preserve">
-    <value>可用</value>
   </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>可用 · Windows 系统提示</value>
@@ -777,9 +762,6 @@
   <data name="Loaded" xml:space="preserve">
     <value>已加载</value>
   </data>
-  <data name="Long" xml:space="preserve">
-    <value>长</value>
-  </data>
   <data name="Low" xml:space="preserve">
     <value>低</value>
   </data>
@@ -996,9 +978,6 @@
   <data name="Reactive, {0}" xml:space="preserve">
     <value>响应，{0}</value>
   </data>
-  <data name="Read-only" xml:space="preserve">
-    <value>只读</value>
-  </data>
   <data name="Ready" xml:space="preserve">
     <value>就绪</value>
   </data>
@@ -1058,9 +1037,6 @@
   </data>
   <data name="Set function-key behavior and gaming mode." xml:space="preserve">
     <value>设置功能键行为和游戏模式。</value>
-  </data>
-  <data name="Short" xml:space="preserve">
-    <value>短</value>
   </data>
   <data name="Shortcut keys" xml:space="preserve">
     <value>快捷键</value>
@@ -1927,5 +1903,47 @@
   </data>
   <data name="Couldn't download the update. Check your connection and try again." xml:space="preserve">
     <value>无法下载更新。请检查连接，然后重试。</value>
+  </data>
+  <data name="Cooling pad" xml:space="preserve">
+    <value>散热底座</value>
+  </data>
+  <data name="Fan: {0}{2}Lighting: {1}" xml:space="preserve">
+    <value>风扇：{0}{2}灯光：{1}</value>
+  </data>
+  <data name="The active application profile sets the cooling pad." xml:space="preserve">
+    <value>散热底座当前使用应用配置中的设置。</value>
+  </data>
+  <data name="The settings shown here are saved in this power profile." xml:space="preserve">
+    <value>当前显示的设置已保存到此电源配置。</value>
+  </data>
+  <data name="This power profile has its own settings. Changes on this page last until the profile changes." xml:space="preserve">
+    <value>此电源配置有单独的设置。本页所做的更改在切换配置前有效。</value>
+  </data>
+  <data name="This power profile has its own settings. They apply while OpenBlade controls the pad." xml:space="preserve">
+    <value>此电源配置有单独的设置，在 OpenBlade 控制散热底座时生效。</value>
+  </data>
+  <data name="This power profile uses the settings saved on this page." xml:space="preserve">
+    <value>此电源配置使用本页保存的设置。</value>
+  </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>NVIDIA Optimus</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>仅独立 GPU</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>Advanced Optimus</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>{0} × {1}，{2} Hz</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>笔记本电脑报告的模式，可能与当前使用的模式不同。可在 NVIDIA 控制面板中更改。</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>笔记本电脑报告的模式，可能与当前使用的模式不同。OpenBlade 无法更改此设置。</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>OpenBlade 未读取到此设置的值。</value>
   </data>
 </root>

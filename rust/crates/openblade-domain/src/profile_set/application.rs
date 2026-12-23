@@ -198,6 +198,7 @@ fn observed_fallback(
         laptop_behavior: None,
         battery_protection_enabled: Some(battery_protection_enabled),
         thx_audio: None,
+        cooling_pad: None,
         windows_power_mode: None,
     }
 }

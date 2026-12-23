@@ -13,7 +13,7 @@ public sealed record ProfileLoadResult(
 
 public sealed class ProfileStore
 {
-    internal const int CurrentSchemaVersion = 27;
+    internal const int CurrentSchemaVersion = 29;
     internal const int KeyboardEffectControlSchemaVersion = 26;
     internal const int FanStopRollingAverageSchemaVersion = 25;
     internal const int FanStopSettingsSchemaVersion = 24;
@@ -26,13 +26,6 @@ public sealed class ProfileStore
     internal const int PreviousSchemaVersion = 12;
     internal const int FormerSchemaVersion = 11;
     internal const int OlderSchemaVersion = 10;
-    internal const int OldestSupportedSchemaVersion = 9;
-    internal const int EarlierSupportedSchemaVersion = 8;
-    internal const int EarliestSupportedSchemaVersion = 7;
-    internal const int AncientSupportedSchemaVersion = 6;
-    internal const int PrehistoricSupportedSchemaVersion = 5;
-    internal const int ArchaicSupportedSchemaVersion = 4;
-    internal const int AntiqueSupportedSchemaVersion = 3;
     internal const int ObsoleteSupportedSchemaVersion = 2;
     internal const int LegacySchemaVersion = 1;
     internal const int BatteryProtectionProfileSchemaVersion = 11;
@@ -209,6 +202,14 @@ public sealed class ProfileStore
         if (schemaVersion < 27 && LightingSettingsValidation.ContainsZoneControlIntent(parsed.RootElement))
         {
             throw new InvalidDataException("Lighting zone controls require profile schema 27.");
+        }
+        if (schemaVersion < 28 && CoolingPadSettings.ContainsProfileEntry(parsed.RootElement))
+        {
+            throw new InvalidDataException("Cooling pad profile settings require profile schema 28.");
+        }
+        if (schemaVersion < 29 && CustomPerformanceSettings.ContainsGpuBoost(parsed.RootElement))
+        {
+            throw new InvalidDataException("Custom GPU Boost requires profile schema 29.");
         }
         if (schemaVersion < KeyboardEffectControlSchemaVersion)
         {

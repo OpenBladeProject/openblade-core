@@ -149,17 +149,17 @@ public sealed class So6120InpOutBytePortTests
         var handle = new TrackingHandle();
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
-        var native = new FakeNative { Inside = () => { entered.Set(); Assert.True(release.Wait(TimeSpan.FromSeconds(5))); } };
+        var native = new FakeNative { Inside = () => { entered.Set(); Assert.True(release.Wait(BlockingCall.Limit)); } };
         using var port = new So6120InpOutBytePort(handle, native);
-        Task<So6120PortResult> operation = Task.Run(port.ReadData);
+        Task<So6120PortResult> operation = BlockingCall.Start(port.ReadData);
         try
         {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(entered.Wait(BlockingCall.Limit));
             handle.Dispose();
             Assert.Equal(0, handle.Releases);
         }
         finally { release.Set(); }
-        Assert.True((await operation.WaitAsync(TimeSpan.FromSeconds(5))).Succeeded);
+        Assert.True((await operation.WaitAsync(BlockingCall.Limit)).Succeeded);
         Assert.Equal(1, handle.Releases);
     }
 
@@ -170,21 +170,21 @@ public sealed class So6120InpOutBytePortTests
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         using var disposing = new ManualResetEventSlim();
-        var native = new FakeNative { Inside = () => { entered.Set(); Assert.True(release.Wait(TimeSpan.FromSeconds(5))); } };
+        var native = new FakeNative { Inside = () => { entered.Set(); Assert.True(release.Wait(BlockingCall.Limit)); } };
         var port = new So6120InpOutBytePort(handle, native);
-        Task<So6120PortResult> operation = Task.Run(port.ReadData);
+        Task<So6120PortResult> operation = BlockingCall.Start(port.ReadData);
         Task? disposal = null;
         try
         {
-            Assert.True(entered.Wait(TimeSpan.FromSeconds(5)));
-            disposal = Task.Run(() => { disposing.Set(); port.Dispose(); });
-            Assert.True(disposing.Wait(TimeSpan.FromSeconds(5)));
+            Assert.True(entered.Wait(BlockingCall.Limit));
+            disposal = BlockingCall.Start(() => { disposing.Set(); port.Dispose(); });
+            Assert.True(disposing.Wait(BlockingCall.Limit));
             Assert.Equal(0, handle.Releases);
             Assert.False(disposal.IsCompleted);
         }
         finally { release.Set(); }
-        await operation.WaitAsync(TimeSpan.FromSeconds(5));
-        await disposal!.WaitAsync(TimeSpan.FromSeconds(5));
+        await operation.WaitAsync(BlockingCall.Limit);
+        await disposal!.WaitAsync(BlockingCall.Limit);
         Assert.Equal(1, handle.Releases);
         Assert.Equal(So6120PortEffect.NotPerformed, port.ReadData().Effect);
         Assert.Single(native.Calls);

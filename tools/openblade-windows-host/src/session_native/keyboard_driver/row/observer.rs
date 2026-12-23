@@ -11,10 +11,11 @@
 //! - **Fn.** On the RZ09-0581 and RZ09-0528 the keyboard's report 4, decoded
 //!   by the shared `special_keys::fn_report` through `function_key`, from
 //!   one Raw Input subscription that names only this device's internal
-//!   keyboard. It starts released, as managed's does. The RZ09-0484's own Fn
-//!   source and its admission (`FunctionKeyPrimary` among the host-managed
-//!   controls, which the relay status does not carry) are not ported: its
-//!   context reads no Fn and is never ready.
+//!   keyboard. It starts released, as managed's does, and is assumed
+//!   released again as the relay delivers the Agent's Fn resets; a later
+//!   report wins (managed `ResetFunctionKeyKnowledge`). The RZ09-0484 has its
+//!   own source (`blade18`), which starts unknown, admitted by the row
+//!   admission the relay status carries instead of Driver mode.
 //! - **Feed.** A second subscription of the same sink hands every real
 //!   keyboard's packets to the delivery check, with the sink's caught-up
 //!   mark after them, so the worker keeps the process's one registration.
@@ -27,18 +28,24 @@ use std::{
     time::Instant,
 };
 
-use openblade_domain::function_row::{Device, PrimaryMode};
+use openblade_domain::{
+    default_fn_layer::catalog::Profile,
+    function_row::{Device, PrimaryMode},
+};
 use openblade_platform_windows::{
     reactive_input::{Event, Hid},
     snap_tap::driver::delivery::{Feed, FeedSender},
 };
 
-use super::super::{
-    context::{Cause, Observer, Outcome, STOP_STEP_BOUND},
-    relay::{
-        client::{End, Shared},
-        wire::{DriverMode, RowStatus},
+use super::{
+    super::{
+        context::{Cause, Observer, Outcome, STOP_STEP_BOUND},
+        relay::{
+            client::{End, Shared},
+            wire::{DriverMode, RowStatus},
+        },
     },
+    blade18::Blade18Fn,
 };
 use crate::session_native::function_key::FunctionKey;
 
@@ -80,6 +87,19 @@ impl Lease {
         self.any().filter(|status| status.device == self.expected)
     }
 
+    /// The last status pushed for this context's device, its lease held or
+    /// not: what the Agent last said.
+    pub(crate) fn last(&self) -> Option<RowStatus> {
+        self.shared
+            .latest()
+            .filter(|status| status.device == self.expected)
+    }
+
+    /// The Agent's Fn resets, as last pushed.
+    pub(crate) fn resets(&self) -> u32 {
+        self.shared.resets()
+    }
+
     /// How the relay ended, as the observation's fault. The context's own
     /// stop ends it as `Stopped`, which is no fault.
     fn fault(&self) -> Option<Cause> {
@@ -115,9 +135,49 @@ impl SourceEnd {
 /// A subscription that could not open: its Win32 error, as managed names it.
 const OPEN_FAILED: Cause = Cause::new("Win32Exception", None);
 
-/// Whether this device reads Fn from the shared report-4 observer.
-pub(crate) const fn reads_report_fn(device: Device) -> bool {
-    matches!(device, Device::Rz09_0581 | Device::Rz09_0528)
+/// Where a context's Fn comes from.
+#[derive(Clone)]
+pub(crate) enum FnKey {
+    /// The RZ09-0581's and RZ09-0528's shared report-4 observation.
+    Report(Arc<FunctionKey>),
+    /// The RZ09-0484's own source.
+    Blade18(Arc<Blade18Fn>),
+}
+
+impl FnKey {
+    fn gone(&self) {
+        match self {
+            Self::Report(key) => key.gone(),
+            Self::Blade18(key) => key.gone(),
+        }
+    }
+
+    fn report(&self) -> Option<&FunctionKey> {
+        match self {
+            Self::Report(key) => Some(key),
+            Self::Blade18(_) => None,
+        }
+    }
+
+    fn blade18(&self) -> Option<&Blade18Fn> {
+        match self {
+            Self::Report(_) => None,
+            Self::Blade18(key) => Some(key),
+        }
+    }
+}
+
+/// The report-4 observation of a new subscription, and its generation. The
+/// Agent's Fn resets release it from here on, off the stroke path: a stroke
+/// only loads it.
+pub(crate) fn report_key(lease: &Lease) -> (Arc<FunctionKey>, u64) {
+    let key = Arc::new(FunctionKey::default());
+    let generation = key.started();
+    let observed = Arc::clone(&key);
+    lease
+        .shared
+        .on_reset(Box::new(move || observed.assume_released()));
+    (key, generation)
 }
 
 /// The Fn subscription's callback, for the subscription `generation` of
@@ -131,6 +191,18 @@ pub(crate) fn fn_input(
         Event::Ended => source.end(None),
         Event::Key(_) => {}
         event @ (Event::Hid(Hid { .. }) | Event::Reset(_)) => key.observe(generation, &event),
+    }
+}
+
+/// The RZ09-0484's Fn subscription's callback: every profiled laptop
+/// keyboard's packets reach it.
+pub(crate) fn blade18_input(
+    key: Arc<Blade18Fn>,
+    source: Arc<SourceEnd>,
+) -> impl Fn(Event<&'static Profile>) + Send + 'static {
+    move |event| match event {
+        Event::Ended => source.end(None),
+        event => key.observe(&event),
     }
 }
 
@@ -158,8 +230,7 @@ pub(crate) fn opened(source: Arc<SourceEnd>) -> impl FnOnce(Result<(), u32>) + S
 /// The context's observer over its lease and its Raw Input subscriptions.
 pub(crate) struct RowObserver {
     lease: Lease,
-    /// The report-4 Fn, on the devices that read it.
-    key: Option<Arc<FunctionKey>>,
+    key: FnKey,
     source: Arc<SourceEnd>,
     feed: Option<Feed>,
     /// The sink subscriptions; dropping them leaves the sink.
@@ -169,7 +240,7 @@ pub(crate) struct RowObserver {
 impl RowObserver {
     pub(crate) fn new(
         lease: Lease,
-        key: Option<Arc<FunctionKey>>,
+        key: FnKey,
         source: Arc<SourceEnd>,
         feed: Feed,
         watches: Box<dyn Send>,
@@ -203,7 +274,7 @@ impl Observer for RowObserver {
     }
 
     fn blade18_admitted(&self) -> bool {
-        false
+        self.lease.current().is_some_and(|status| status.host_row)
     }
 
     fn observation_fault(&self) -> Option<Cause> {
@@ -215,19 +286,19 @@ impl Observer for RowObserver {
     }
 
     fn blade18_reset_requested(&self) -> bool {
-        false
+        self.key.blade18().is_some_and(Blade18Fn::reset_requested)
     }
 
     fn function_key(&self) -> Option<bool> {
-        self.key.as_ref().and_then(|key| key.read())
+        self.key.report().and_then(FunctionKey::read)
     }
 
     fn blade18_function_key(&self) -> Option<bool> {
-        None
+        self.key.blade18().and_then(Blade18Fn::read)
     }
 
     fn blade18_known(&self) -> bool {
-        false
+        self.key.blade18().and_then(Blade18Fn::snapshot).is_some()
     }
 
     fn take_delivery_feed(&mut self) -> Option<Feed> {
@@ -248,9 +319,7 @@ impl Observer for RowObserver {
         let Some(watches) = self.watches.take() else {
             return Outcome::Completed;
         };
-        if let Some(key) = &self.key {
-            key.gone();
-        }
+        self.key.gone();
         let (done, left) = sync_channel(1);
         let spawned = thread::Builder::new()
             .name("OpenBlade function-row observer stop".into())

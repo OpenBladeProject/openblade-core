@@ -212,7 +212,7 @@ async fn unbounded_answered_custom_reads_and_device_mode_jobs_never_exhaust_the_
             read(&device).await,
             Some(ObservedPerformance::Custom {
                 manual: false,
-                levels: Some(_),
+                levels: ReadCustomLevels::Offered(_),
             })
         ));
     }

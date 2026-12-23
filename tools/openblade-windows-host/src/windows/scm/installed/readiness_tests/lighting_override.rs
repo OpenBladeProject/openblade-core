@@ -19,7 +19,7 @@ fn request(n: u8, settings: Option<&str>, lifetime: u8) -> Vec<u8> {
         format!(r#"{{"value":{settings},"lifetime":{lifetime}}}"#)
     });
     format!(
-        r#"{{"operation":"setLightingOverride","version":92,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{value}}}"#
+        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{value}}}"#
     )
     .into_bytes()
 }
@@ -108,7 +108,8 @@ async fn keepalive(rig: &Rig, at: Instant) {
 /// arriving while the request's `held`th lighting setter is in flight (the
 /// tick loop and requests are separate local tasks). The tick must return at
 /// once, starting no job behind the request's; the setter is released after
-/// it.
+/// it. A request that ends without sending that setter fails the test. The
+/// clock is frozen, so a loaded host cannot refuse the request before it.
 async fn with_tick_during(
     rig: &Rig,
     held: usize,
@@ -117,11 +118,12 @@ async fn with_tick_during(
 ) -> (i64, String) {
     use std::task::Poll;
     let release = Arc::new(AtomicBool::new(false));
-    rig.port.state.lock().unwrap().lighting_held = Some((held, release.clone()));
+    let holding = {
+        let mut state = rig.port.state.lock().unwrap();
+        state.lighting_held = Some((held, release.clone()));
+        state.holding.clone()
+    };
     let tick = async {
-        while setters(rig) < held {
-            tokio::time::sleep(Duration::from_millis(5)).await;
-        }
         let maintain = rig.source.lock().await.maintain_lighting(at);
         let returned = match maintain {
             Some(mut maintain) => std::future::poll_fn(|cx| {
@@ -134,7 +136,18 @@ async fn with_tick_during(
         release.store(true, Ordering::Release);
         assert!(returned, "the tick waited behind the request's job");
     };
-    let (reply, ()) = tokio::join!(request, tick);
+    let reply = frozen(&rig.port, async {
+        let mut request = std::pin::pin!(request);
+        tokio::select! {
+            biased;
+            () = holding.notified() => {}
+            reply = &mut request => panic!("ended before setter {held}: {reply:?}"),
+        }
+        // Both run on: the tick takes the source lock beside the request.
+        let (reply, ()) = tokio::join!(request, tick);
+        reply
+    })
+    .await;
     rig.port.state.lock().unwrap().lighting_held = None;
     reply
 }
@@ -1091,7 +1104,7 @@ async fn status_publishes_only_what_the_last_job_confirmed() {
 async fn status_writes_lighting_parameters_kind_first() {
     let rig = Rig::new(MemoryFiles::default());
     assert_eq!(set(&rig, 1, Some(STATIC), 1).await.0, 1);
-    let request = br#"{"operation":"getStatus","version":92,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}"#;
+    let request = br#"{"operation":"getStatus","version":94,"requestId":"bbbbbbbb-cccc-dddd-eeee-000000000098"}"#;
     let bytes = rig
         .request_bytes("getStatus", request.to_vec(), USER, SID)
         .await;

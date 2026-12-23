@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace OpenBlade.Contracts;
 
 public enum PerformancePreset
@@ -187,8 +189,41 @@ public sealed record CustomPerformanceSettings
     private static bool IsWellFormed(
         CustomPerformanceLevel cpu,
         CustomPerformanceLevel gpu) =>
-        Enum.IsDefined(cpu)
-        && gpu is CustomPerformanceLevel.Low or CustomPerformanceLevel.Medium or CustomPerformanceLevel.High;
+        Enum.IsDefined(cpu) && Enum.IsDefined(gpu);
+
+    /// <summary>Whether a saved document holds GPU Boost, which profile schema 29, override schema 11 and export schema 20 add.</summary>
+    public static bool ContainsGpuBoost(JsonElement element)
+    {
+        try
+        {
+            return FindsGpuBoost(element);
+        }
+        catch (InvalidOperationException exception)
+        {
+            // JsonElement reports undecodable text, such as an unpaired surrogate, only when it
+            // is read. Callers recover from JsonException, as for any other malformed document.
+            throw new JsonException("The document contains undecodable text.", exception);
+        }
+    }
+
+    private static bool FindsGpuBoost(JsonElement element) => element.ValueKind switch
+    {
+        JsonValueKind.Object => element.EnumerateObject().Any(property =>
+            string.Equals(property.Name, "customPerformance", StringComparison.OrdinalIgnoreCase)
+                && property.Value.ValueKind == JsonValueKind.Object
+                && property.Value.EnumerateObject().Any(level =>
+                    string.Equals(level.Name, "gpu", StringComparison.OrdinalIgnoreCase) && IsBoost(level.Value))
+            || FindsGpuBoost(property.Value)),
+        JsonValueKind.Array => element.EnumerateArray().Any(FindsGpuBoost),
+        _ => false,
+    };
+
+    private static bool IsBoost(JsonElement value) => value.ValueKind switch
+    {
+        JsonValueKind.Number => value.TryGetInt32(out int number) && number == (int)CustomPerformanceLevel.Boost,
+        JsonValueKind.String => string.Equals(value.GetString(), nameof(CustomPerformanceLevel.Boost), StringComparison.OrdinalIgnoreCase),
+        _ => false,
+    };
 }
 
 public enum FanMode
@@ -563,6 +598,11 @@ public sealed record PowerProfile(
     // presets and gain vectors only; native profile identifiers are resolved
     // by the exact-model Session Agent backend.
     public ThxAudioProfileSettings? ThxAudio { get; init; }
+
+    // Null uses the settings saved on the cooling pad page. A profile changes a
+    // pad only while the user has OpenBlade controlling it.
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public CoolingPadSettings? CoolingPad { get; init; }
 
     // Retained only to deserialize profile schemas that stored Windows power
     // mode by power source. Current schemas clear this after migrating the

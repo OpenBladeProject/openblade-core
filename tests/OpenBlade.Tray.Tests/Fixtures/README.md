@@ -29,5 +29,7 @@ The fixtures contain no vendor binaries and tests make no network requests.
 [commit ddec8e2](https://github.com/OpenBladeProject/blade-driver-catalog/tree/ddec8e2d1381d22dd1dcc72913861a50d0457ab4)
 for RZ09-0406 (24 models, 168 artifact decisions). The RZ09-0313 profile and its seven
 NotEstablished decisions (25 models, 175 decisions) were added here for issue 1081
-ahead of the matching catalog update. Other snapshots
+ahead of the matching catalog update. The fifteen profiles reviewed on 2026-12-22 and
+their 105 NotEstablished decisions (40 models, 280 decisions) were added the same way.
+RZ09-0238 appears twice, for USB products 0233 and 0240. Other snapshots
 retain the original component pins above.

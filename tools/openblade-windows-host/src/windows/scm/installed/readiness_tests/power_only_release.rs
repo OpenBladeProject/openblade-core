@@ -219,7 +219,7 @@ async fn an_unresolved_destination_submission_is_never_replayed() {
     // The deviation is on the observation: a read carries the fence the saved row
     // holds, where the retained publication above is blocked for want of a read.
     let reply = rig
-        .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000903","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(reply["status"]["writesBlocked"], true, "{reply}");
     abandon(&rig).await;

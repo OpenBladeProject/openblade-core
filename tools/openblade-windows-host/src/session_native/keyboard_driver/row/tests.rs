@@ -25,13 +25,13 @@ use openblade_platform_windows::{
 use super::{
     actions::{Actions, Leased, Relay},
     observer::{
-        Clock, Lease, RowObserver, SourceEnd, feed_input, fn_input, opened, reads_report_fn,
+        Clock, FnKey, Lease, RowObserver, SourceEnd, blade18_input, feed_input, fn_input, opened,
+        report_key,
     },
     pump::ThreadPump,
     queue::{Queue, Work},
 };
 use crate::session_native::{
-    function_key::FunctionKey,
     function_row::media_sequence,
     keyboard_driver::{
         context::{ActionGuard, Context, Observer, Outcome, Pump, STOP_STEP_BOUND},
@@ -43,7 +43,11 @@ use crate::session_native::{
     },
 };
 
+mod blade18;
+
 const VECTORS: &str = include_str!("../../../../tests/data/function-row-driver-pump-vectors.txt");
+const CONTEXT_VECTORS: &str =
+    include_str!("../../../../tests/data/function-row-driver-context-vectors.txt");
 /// Every wait in these tests ends by this bound, so a regression fails.
 const WAIT: Duration = Duration::from_secs(10);
 const APPLIED: u8 = 1;
@@ -52,7 +56,14 @@ const BLOCKED: u8 = 2;
 const FAILED: u8 = 3;
 
 fn rows(kind: &str) -> impl Iterator<Item = Vec<&'static str>> + '_ {
-    VECTORS.lines().filter_map(move |line| {
+    rows_of(VECTORS, kind)
+}
+
+fn rows_of<'a>(
+    vectors: &'static str,
+    kind: &'a str,
+) -> impl Iterator<Item = Vec<&'static str>> + 'a {
+    vectors.lines().filter_map(move |line| {
         let fields: Vec<&str> = line.split(' ').collect();
         (fields[0] == kind).then(|| fields[1..].to_vec())
     })
@@ -851,6 +862,7 @@ fn status(device: Device, driver_mode: DriverMode) -> RowStatus {
         keyboard_brightness: true,
         display_usage: true,
         panel_step: true,
+        host_row: device == Device::Rz09_0484,
     }
 }
 
@@ -992,7 +1004,8 @@ impl Drop for Watches {
 
 struct Observed {
     relayed: Relayed,
-    key: Option<Arc<FunctionKey>>,
+    key: FnKey,
+    /// The report-4 observation's, none on a RZ09-0484.
     generation: u64,
     source: Arc<SourceEnd>,
     observer: RowObserver,
@@ -1001,8 +1014,13 @@ struct Observed {
 
 fn observed(device: Device, watches: Watches) -> Observed {
     let relayed = Relayed::new(device);
-    let key = reads_report_fn(device).then(|| Arc::new(FunctionKey::default()));
-    let generation = key.as_ref().map_or(0, |key| key.started());
+    let (key, generation) = match device {
+        Device::Rz09_0484 => (FnKey::Blade18(blade18::key(&relayed.lease).0), 0),
+        _ => {
+            let (key, generation) = report_key(&relayed.lease);
+            (FnKey::Report(key), generation)
+        }
+    };
     let source = Arc::new(SourceEnd::default());
     let (sender, delivery) = feed();
     let observer = RowObserver::new(
@@ -1025,6 +1043,7 @@ fn observed(device: Device, watches: Watches) -> Observed {
 fn fn_report(device: Device, held: bool) -> InputEvent<Device> {
     InputEvent::Hid(Hid {
         device,
+        handle: 1,
         report: Report::new(&[0x04, if held { 0x0A } else { 0x00 }, 0x00]),
     })
 }
@@ -1094,14 +1113,13 @@ fn a_relay_that_ended_on_its_own_faults_the_observation() {
 }
 
 #[test]
-fn fn_comes_from_each_model_s_own_report_and_never_on_the_rz09_0484() {
-    assert!(reads_report_fn(Device::Rz09_0581));
-    assert!(reads_report_fn(Device::Rz09_0528));
-    assert!(!reads_report_fn(Device::Rz09_0484));
+fn fn_comes_from_each_model_s_own_report() {
     for device in [Device::Rz09_0581, Device::Rz09_0528] {
         let row = observed(device, Watches(None));
-        let key = row.key.clone().unwrap();
-        let publish = fn_input(Arc::clone(&key), row.generation, Arc::clone(&row.source));
+        let FnKey::Report(key) = &row.key else {
+            panic!("{device:?}");
+        };
+        let publish = fn_input(Arc::clone(key), row.generation, Arc::clone(&row.source));
         // A new subscription starts released.
         assert_eq!(row.observer.function_key(), Some(false), "{device:?}");
         publish(fn_report(device, true));
@@ -1126,11 +1144,80 @@ fn fn_comes_from_each_model_s_own_report_and_never_on_the_rz09_0484() {
         publish(InputEvent::Ended);
         assert_eq!(row.observer.source_end(), Some(None), "{device:?}");
     }
+}
+
+/// The Agent's Fn reset, as the helper's own managed loop does it
+/// (`FunctionKeyObservation.AssumeReleased`): a missed release cannot stick.
+#[test]
+fn an_agent_s_reset_releases_the_shared_fn_until_the_next_report() {
+    for device in [Device::Rz09_0581, Device::Rz09_0528] {
+        let row = observed(device, Watches(None));
+        let FnKey::Report(key) = &row.key else {
+            panic!("{device:?}");
+        };
+        let publish = fn_input(Arc::clone(key), row.generation, Arc::clone(&row.source));
+        let read = || row.observer.function_key();
+        row.relayed.push(Some(status(device, DriverMode::Active)));
+        publish(fn_report(device, true));
+        // A status with the same count is no reset.
+        row.relayed.push(Some(status(device, DriverMode::Active)));
+        assert_eq!(read(), Some(true), "{device:?}");
+        row.relayed.shared.reset();
+        assert_eq!(read(), Some(false), "{device:?}");
+        // The next report wins, over the statuses that repeat the count too.
+        publish(fn_report(device, true));
+        assert_eq!(read(), Some(true), "{device:?}");
+        row.relayed.push(Some(status(device, DriverMode::Active)));
+        row.relayed.push(None);
+        assert_eq!(read(), Some(true), "{device:?}");
+        // An unreadable Fn is assumed released too, as managed's is.
+        publish(InputEvent::Reset(Reset::PacketFailed));
+        assert_eq!(read(), None, "{device:?}");
+        row.relayed.shared.reset();
+        assert_eq!(read(), Some(false), "{device:?}");
+        // The stopped observer stays unknown.
+        key.gone();
+        row.relayed.shared.reset();
+        assert_eq!(read(), None, "{device:?}");
+    }
+}
+
+#[test]
+fn the_rz09_0484_s_own_source_never_serves_as_the_shared_report() {
     let row = observed(Device::Rz09_0484, Watches(None));
-    assert!(row.key.is_none());
-    assert_eq!(row.observer.function_key(), None);
-    assert!(!row.observer.blade18_admitted());
-    assert!(!row.observer.blade18_known());
+    let observer = &row.observer;
+    let FnKey::Blade18(key) = &row.key else {
+        panic!("own source");
+    };
+    let publish = blade18_input(Arc::clone(key), Arc::clone(&row.source));
+    assert!(!observer.blade18_admitted() && !observer.blade18_known());
+    row.relayed
+        .push(Some(status(Device::Rz09_0484, DriverMode::Unknown)));
+    assert!(observer.blade18_admitted());
+    // Its Fn starts unknown.
+    assert_eq!(observer.blade18_function_key(), None);
+    publish(blade18::fn_report(blade18::COLLECTION, true));
+    assert_eq!(observer.blade18_function_key(), Some(true));
+    assert!(observer.blade18_known());
+    assert_eq!(observer.function_key(), None);
+    assert!(!observer.blade18_reset_requested());
+    row.relayed.shared.reset();
+    assert!(observer.blade18_reset_requested());
+    // Its row never waits on Driver mode, which this model does not have.
+    assert!(!observer.driver_mode_allows());
+    row.relayed.advance(Duration::from_secs(1));
+    assert!(!observer.blade18_admitted());
+    assert_eq!(observer.source_end(), None);
+    publish(InputEvent::Ended);
+    assert_eq!(observer.source_end(), Some(None));
+    // The other two models read nothing from such a source.
+    let row = observed(Device::Rz09_0581, Watches(None));
+    row.relayed
+        .push(Some(status(Device::Rz09_0581, DriverMode::Active)));
+    assert!(!row.observer.blade18_admitted() && !row.observer.blade18_known());
+    assert_eq!(row.observer.blade18_function_key(), None);
+    row.relayed.shared.reset();
+    assert!(!row.observer.blade18_reset_requested());
 }
 
 #[test]
@@ -1234,7 +1321,7 @@ fn row(device: Device, calls: &Calls, relay: &ScriptRelay) -> (Row, Observed) {
         &mut parts.observer,
         RowObserver::new(
             parts.relayed.lease.clone(),
-            None,
+            parts.key.clone(),
             Arc::default(),
             feed().1,
             Box::new(()),
@@ -1314,17 +1401,68 @@ fn a_relay_lost_mid_press_fails_the_row_and_leaves_its_stop_incomplete() {
 }
 
 #[test]
-fn every_device_s_row_needs_its_own_status_and_the_rz09_0484_stays_unready() {
+fn every_device_s_row_needs_its_own_status() {
     for device in [Device::Rz09_0581, Device::Rz09_0528, Device::Rz09_0484] {
         let calls = Calls::default();
         let relay = ScriptRelay::new(&calls);
         let (mut row, parts) = row(device, &calls, &relay);
+        for other in [Device::Rz09_0581, Device::Rz09_0528, Device::Rz09_0484] {
+            parts.relayed.push(Some(status(other, DriverMode::Active)));
+            assert_eq!(row.ready(), other == device, "{device:?} {other:?}");
+        }
         parts.relayed.push(Some(status(device, DriverMode::Active)));
-        // The RZ09-0484's admission is not carried by the relay status.
-        assert_eq!(row.ready(), device != Device::Rz09_0484, "{device:?}");
         parts.relayed.shared.close(End::Stopped);
         assert!(row.stop(), "{device:?}");
     }
+}
+
+/// Managed's RZ09-0484 row: ready by the host's admission and its primary
+/// mode, whatever Driver mode is, with Fn passing keys through until the
+/// laptop's own report names it, and again after a reset.
+#[test]
+fn the_rz09_0484_s_row_is_the_host_s_and_passes_keys_through_without_fn() {
+    let calls = Calls::default();
+    let relay = ScriptRelay::new(&calls);
+    let (mut row, parts) = row(Device::Rz09_0484, &calls, &relay);
+    let FnKey::Blade18(key) = &parts.key else {
+        panic!("own source");
+    };
+    let host = status(Device::Rz09_0484, DriverMode::Inactive);
+    for (host_row, primary, ready) in [
+        (true, Some(PrimaryMode::MultimediaKeys), true),
+        (true, Some(PrimaryMode::FunctionKeys), true),
+        // `FunctionKeyPrimary` is not the host's, or its mode is unknown.
+        (false, Some(PrimaryMode::MultimediaKeys), false),
+        (true, None, false),
+    ] {
+        parts.relayed.push(Some(RowStatus {
+            host_row,
+            primary,
+            ..host
+        }));
+        assert_eq!(row.ready(), ready, "{host_row} {primary:?}");
+        assert_eq!(row.primary_mode(), primary);
+    }
+    // No HID usage on this model: the panel step performs its display keys.
+    parts.relayed.push(Some(RowStatus {
+        display_usage: false,
+        ..host
+    }));
+    assert!(row.performable().contains(Action::DisplayBrightnessDown));
+    assert!(row.performable().contains(Action::DisplayBrightnessUp));
+    assert_eq!(row.function_key(), None);
+    assert!(!row.function_key_known());
+    key.observe(&blade18::fn_report(blade18::COLLECTION, true));
+    assert_eq!(row.function_key(), Some(true));
+    assert!(row.function_key_known());
+    parts.relayed.shared.reset();
+    assert_eq!(row.function_key(), None);
+    assert!(!row.function_key_known());
+    // The row itself stays ready: its keys pass through until Fn is known.
+    assert!(row.ready());
+    parts.relayed.shared.close(End::Stopped);
+    assert!(row.stop());
+    assert_eq!(key.snapshot(), None);
 }
 
 #[test]

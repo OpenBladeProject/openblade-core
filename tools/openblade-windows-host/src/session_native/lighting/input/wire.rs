@@ -1,4 +1,4 @@
-//! The managed v92 requests of the lighting input roles. Members are written
+//! The managed v94 requests of the lighting input roles. Members are written
 //! in managed order: the operation, the version and request id every request
 //! carries, then the body.
 use std::io;

@@ -4,6 +4,10 @@
 
 #[path = "../src/candidate_receipt.rs"]
 mod candidate_receipt;
+#[path = "../src/pipe_server_identity.rs"]
+mod pipe_server_identity;
+#[path = "../src/retained_process.rs"]
+mod retained_process;
 #[path = "../src/scratch_receipt_policy.rs"]
 mod scratch_receipt_policy;
 #[path = "../src/scratch_receiver_closure.rs"]
@@ -321,6 +325,63 @@ fn malformed_receipt_and_role_are_rejected_after_valid_path_admission() {
 }
 
 #[test]
+fn both_payload_layouts_are_read_and_no_mixture_of_them() {
+    const SHARED: [&str; 2] = [
+        r"payload\\OpenBlade.Service.exe",
+        r"payload\\OpenBlade.SessionAgent.exe",
+    ];
+    const SEPARATE: [&str; 2] = [
+        r"payload\\native\\openblade-windows-service-candidate.exe",
+        r"payload\\native\\openblade-windows-agent-candidate.exe",
+    ];
+    for (paths, accepted) in [
+        (SHARED, true),
+        (SEPARATE, true),
+        ([SHARED[0], SEPARATE[1]], false),
+        ([SEPARATE[0], SHARED[1]], false),
+        ([SEPARATE[1], SEPARATE[0]], false),
+        // The installed names do not exist in the native folder.
+        (
+            [
+                r"payload\\native\\OpenBlade.Service.exe",
+                r"payload\\native\\OpenBlade.SessionAgent.exe",
+            ],
+            false,
+        ),
+        // Nor do Cargo's names beside the managed files.
+        (
+            [
+                r"payload\\openblade-windows-service-candidate.exe",
+                r"payload\\openblade-windows-agent-candidate.exe",
+            ],
+            false,
+        ),
+        // The guardian is no role of a candidate receipt.
+        (
+            [
+                r"payload\\native\\openblade-fan-stop-guardian.exe",
+                SEPARATE[1],
+            ],
+            false,
+        ),
+    ] {
+        let mut tree = Tree::new();
+        let receipt = String::from_utf8(tree.receipt.clone())
+            .unwrap()
+            .replace(SHARED[0], paths[0])
+            .replace(SHARED[1], paths[1]);
+        tree.rebind_receipt(receipt.into_bytes());
+        match tree.read(REQUEST, tree.active_digest) {
+            Ok(_) => assert!(accepted, "{paths:?}"),
+            Err(error) => {
+                assert!(!accepted, "{paths:?}: {error}");
+                assert_eq!(error.to_string(), "invalid canonical candidate receipt");
+            }
+        }
+    }
+}
+
+#[test]
 fn changed_service_and_agent_reach_independent_image_digest_verification() {
     for (name, expected_error) in [
         (
@@ -388,7 +449,7 @@ fn changed_native_image_reaches_specific_authenticated_digest_refusal() {
     fs::write(path, image).unwrap();
     assert_eq!(
         tree.error().to_string(),
-        "native receiver differs from authenticated launch evidence"
+        "Setup issuer image verification failed: native receiver differs from authenticated launch evidence"
     );
 }
 #[test]

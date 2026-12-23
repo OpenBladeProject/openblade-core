@@ -597,10 +597,11 @@ mod tests {
     use super::*;
 
     // Managed ProfileStore and BatteryConfigurationStore read every schema from
-    // 24 to 27, derive Fan Stop cutoffs only below 25, and reject a non-false
-    // keyboard-effect member below 26 and a non-null zone control below 27.
+    // 24 to 29, derive Fan Stop cutoffs only below 25, and reject a non-false
+    // keyboard-effect member below 26, a non-null zone control below 27, a
+    // non-null cooling pad entry below 28 and Custom GPU Boost below 29.
     #[test]
-    fn older_schemas_decode_with_managed_lighting_rejections() {
+    fn older_schemas_decode_with_managed_member_rejections() {
         use serde_json::json;
 
         let documents: Documents = serde_json::from_str(FIXTURE).unwrap();
@@ -625,7 +626,7 @@ mod tests {
             let bytes = [profile.as_bytes(), docs[1].as_bytes(), marker.as_bytes()];
             template.decode_verified(bytes, inspect_bytes(bytes.map(Some)))
         };
-        for schema in [25, 26, CURRENT_SCHEMA] {
+        for schema in [25, 26, 27, 28, CURRENT_SCHEMA] {
             assert_eq!(decode(schema, &|_| {}).unwrap(), current, "{schema}");
         }
         let kind = |result: io::Result<ProfilePolicy>| result.unwrap_err().kind();
@@ -653,7 +654,35 @@ mod tests {
                 "{schema}"
             );
         }
+        let cooling_pad = |profile: &mut Value| {
+            profile["profiles"]["battery"]["CoolingPad"] = json!({"fanMode": 1});
+        };
+        let no_cooling_pad = |profile: &mut Value| {
+            profile["profiles"]["battery"]["coolingPad"] = Value::Null;
+        };
+        for schema in [24, 27] {
+            assert_eq!(
+                kind(decode(schema, &cooling_pad)),
+                io::ErrorKind::InvalidData,
+                "{schema}"
+            );
+        }
+        let gpu_boost = |profile: &mut Value| {
+            profile["profiles"]["battery"]["CustomPerformance"] = json!({"cpu": 0, "Gpu": 3});
+        };
+        for schema in [24, 28] {
+            assert_eq!(
+                kind(decode(schema, &gpu_boost)),
+                io::ErrorKind::InvalidData,
+                "{schema}"
+            );
+        }
         // Admitted members stay outside the scoped fixture rather than invalid.
+        assert_eq!(kind(decode(27, &zone)), io::ErrorKind::Other);
+        assert_eq!(kind(decode(27, &no_cooling_pad)), io::ErrorKind::Other);
+        for admitted in [&cooling_pad as &dyn Fn(&mut Value), &gpu_boost] {
+            assert_eq!(kind(decode(CURRENT_SCHEMA, admitted)), io::ErrorKind::Other);
+        }
         assert_eq!(kind(decode(26, &keyboard)), io::ErrorKind::Other);
         assert_eq!(kind(decode(CURRENT_SCHEMA, &zone)), io::ErrorKind::Other);
         assert_eq!(kind(decode(25, &keyboard_false)), io::ErrorKind::Other);

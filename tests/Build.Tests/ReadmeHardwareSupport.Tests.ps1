@@ -75,10 +75,25 @@ Assert-ModelNumber -Model 'RZ09-0406' -Expected '`RZ09-0406`'
 Assert-ModelNumber -Model 'RZ09-0409' -Expected '`RZ09-0409`'
 Assert-ModelNumber -Model 'RZ09-0287' -Expected '`RZ09-0287`'
 Assert-ModelNumber -Model 'RZ09-0314' -Expected '`RZ09-0314`'
+Assert-ModelNumber -Model 'RZ09-0582' -Expected '`RZ09-0582`'
+Assert-ModelNumber -Model 'RZ09-0485' -Expected '`RZ09-0485`'
+Assert-ModelNumber -Model 'RZ09-0410' -Expected '`RZ09-0410`'
+Assert-ModelNumber -Model 'RZ09-0368' -Expected '`RZ09-0368`'
+Assert-ModelNumber -Model 'RZ09-0367' -Expected '`RZ09-0367`'
+Assert-ModelNumber -Model 'RZ09-0329' -Expected '`RZ09-0329`'
+Assert-ModelNumber -Model 'RZ09-0327' -Expected '`RZ09-0327`'
+Assert-ModelNumber -Model 'RZ09-03102' -Expected '`RZ09-03102`'
+Assert-ModelNumber -Model 'RZ09-0310' -Expected '`RZ09-0310`'
+Assert-ModelNumber -Model 'RZ09-03135' -Expected '`RZ09-03135`'
+Assert-ModelNumber -Model 'RZ09-0288' -Expected '`RZ09-0288`'
+Assert-ModelNumber -Model 'RZ09-0281' -Expected '`RZ09-0281`'
+Assert-ModelNumber -Model 'RZ09-0238' -Expected '`RZ09-0238`'
+Assert-ModelNumber -Model 'RZ09-0270' -Expected '`RZ09-0270`'
 
-$supportedRows = @($readme | Where-Object { $_ -match '^\| .*`RZ09-\d{4}`.*\|$' })
-if ($supportedRows.Count -ne 25) {
-    throw 'README must list all twenty-five reviewed supported models.'
+$supportedRows = @($readme | Where-Object { $_ -match '^\| .*`RZ09-\d{4,5}`.*\|$' })
+# RZ09-0238 is one row for two laptops, so there are 39 rows for 40 profiles.
+if ($supportedRows.Count -ne 39) {
+    throw 'README must list all thirty-nine reviewed supported model numbers.'
 }
 $supportText = $readme -join "`n"
 # Keep the introduction brief; detailed evidence and validation status belong
@@ -88,7 +103,7 @@ if ($supportText -notmatch '\[[^\]]+\]\(docs/experimental-blade-support\.md\)') 
 }
 
 $previousYear = [int]::MaxValue
-foreach ($row in @($readme | Where-Object { $_ -match '^\| .*`RZ09-\d{4}`.*\|$' })) {
+foreach ($row in @($readme | Where-Object { $_ -match '^\| .*`RZ09-\d{4,5}`.*\|$' })) {
     $yearMatch = [regex]::Match($row.Split('|')[1], '20\d{2}')
     if (-not $yearMatch.Success) {
         throw 'README laptops must include their model year.'
@@ -132,5 +147,20 @@ Assert-UsbIdentity -Model 'RZ09-0406' -Expected '1532:0279'
 Assert-UsbIdentity -Model 'RZ09-0409' -Expected '1532:0276'
 Assert-UsbIdentity -Model 'RZ09-0287' -Expected '1532:0234'
 Assert-UsbIdentity -Model 'RZ09-0314' -Expected '1532:024C'
+Assert-UsbIdentity -Model 'RZ09-0582' -Expected '1532:02E1'
+Assert-UsbIdentity -Model 'RZ09-0485' -Expected '1532:029E'
+Assert-UsbIdentity -Model 'RZ09-0410' -Expected '1532:027A'
+Assert-UsbIdentity -Model 'RZ09-0368' -Expected '1532:026E'
+Assert-UsbIdentity -Model 'RZ09-0367' -Expected '1532:026D'
+Assert-UsbIdentity -Model 'RZ09-0329' -Expected '1532:0256'
+Assert-UsbIdentity -Model 'RZ09-0327' -Expected '1532:0259'
+Assert-UsbIdentity -Model 'RZ09-03102' -Expected '1532:0252'
+Assert-UsbIdentity -Model 'RZ09-0310' -Expected '1532:024A'
+Assert-UsbIdentity -Model 'RZ09-03135' -Expected '1532:024D'
+Assert-UsbIdentity -Model 'RZ09-0288' -Expected '1532:023A'
+Assert-UsbIdentity -Model 'RZ09-0281' -Expected '1532:0239'
+Assert-UsbIdentity -Model 'RZ09-0238' -Expected '1532:0233'
+Assert-UsbIdentity -Model 'RZ09-0238' -Expected '1532:0240'
+Assert-UsbIdentity -Model 'RZ09-0270' -Expected '1532:023B'
 
 Write-Host 'README hardware-support tests passed.'

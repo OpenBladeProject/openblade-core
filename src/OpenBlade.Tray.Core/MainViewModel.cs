@@ -288,6 +288,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private bool isFanControlVisible;
     private bool isGpuAppCleanupVisible;
     private PerformancePreset selectedPerformance = PerformancePreset.Balanced;
+    private bool customLevelsUnknown;
     private CustomPerformanceLevel selectedCustomCpuLevel = CustomPerformanceLevel.Medium;
     private CustomPerformanceLevel selectedCustomGpuLevel = CustomPerformanceLevel.High;
     private bool selectedCustomMaximumFans;
@@ -512,6 +513,19 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         SaveProfilesCommand = CreateCommand(
             SaveProfilesAsync,
             CanSaveProfiles);
+        SaveCoolingPadProfileCommand = CreateCommand(
+            SaveCoolingPadProfileAsync,
+            _ => CanSaveCoolingPadProfile);
+        ClearCoolingPadProfileCommand = CreateCommand(
+            ClearCoolingPadProfileAsync,
+            _ => CanClearCoolingPadProfile);
+        CoolingPad.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName is nameof(CoolingPadViewModel.HasPendingChange))
+            {
+                NotifyCoolingPadProfile();
+            }
+        };
         DiscardProfileDraftCommand = CreateCommand(
             DiscardProfileDraftAsync,
             _ => HasActiveProfileDraft
@@ -1090,6 +1104,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             Notify(nameof(ActiveSavedThxAudioProfile));
             Notify(nameof(CanSaveThxAudioProfile));
             Notify(nameof(SaveToActiveProfileLabel));
+            NotifyCoolingPadProfile();
             NotifyGamingModeKeyPolicy();
             NotifyActiveFanSelectionBinding();
             Notify(nameof(BatteryPowerFlowLabel));
@@ -2122,7 +2137,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             string? modelNumber = latestStatus?.Firmware?.ModelNumber;
             if (HasConcreteFirmwareValue(modelNumber))
             {
-                RazerBladeModelInfo? model = RazerBladeModelCatalog.Find(modelNumber);
+                RazerBladeModelInfo? model = RazerBladeModelCatalog.Describe(modelNumber);
                 return model is null
                     ? FirmwareValue(modelNumber)
                     : TrayText.Format("{0}, {1}", model.DisplayName, model.ModelNumber);
@@ -2142,9 +2157,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     {
         get
         {
-            RazerBladeModelInfo? model = RazerBladeModelCatalog.Find(
+            // Status carries no USB product, so laptops that share a number have none here.
+            RazerBladeModelInfo? model = RazerBladeModelCatalog.Describe(
                 latestStatus?.Firmware?.ModelNumber);
-            return model is null
+            return model is null || model.UsbProductId.Length == 0
                 ? UnavailableLabel
                 : TrayText.Format(
                     "VID {0} · PID {1}",
@@ -2289,7 +2305,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     FirmwareCompatibility: FirmwareCompatibilityStatus.ModelScoped,
                     UnsupportedLaptop: false,
                 }
-                && RazerBladeModelCatalog.Find(modelNumber)?.SupportBasis == BladeSupportBasis.SourceReviewed)
+                && RazerBladeModelCatalog.FindSupportBasis(modelNumber) == BladeSupportBasis.SourceReviewed)
             {
                 return new(false, []);
             }
@@ -2777,6 +2793,30 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         GpuCoreClockOffsetMegahertz,
         GpuMemoryClockOffsetMegahertz);
 
+    // Custom is active at levels OpenBlade does not offer, for example ones another
+    // app set. The pickers then show no level instead of the saved ones.
+    public bool AreCustomLevelsUnknown
+    {
+        get => customLevelsUnknown;
+        private set
+        {
+            if (customLevelsUnknown == value)
+            {
+                return;
+            }
+
+            SetField(ref customLevelsUnknown, value);
+            Notify(nameof(ShownCustomCpuLevel));
+            Notify(nameof(ShownCustomGpuLevel));
+        }
+    }
+
+    public CustomPerformanceLevel? ShownCustomCpuLevel =>
+        AreCustomLevelsUnknown ? null : SelectedCustomCpuLevel;
+
+    public CustomPerformanceLevel? ShownCustomGpuLevel =>
+        AreCustomLevelsUnknown ? null : SelectedCustomGpuLevel;
+
     public CustomPerformanceLevel SelectedCustomCpuLevel
     {
         get => selectedCustomCpuLevel;
@@ -2788,6 +2828,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             }
 
             SetField(ref selectedCustomCpuLevel, value);
+            Notify(nameof(ShownCustomCpuLevel));
             Notify(nameof(CurrentCustomPerformanceSettings));
             RefreshCustomPerformanceOptions();
         }
@@ -2804,6 +2845,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             }
 
             SetField(ref selectedCustomGpuLevel, value);
+            Notify(nameof(ShownCustomGpuLevel));
             Notify(nameof(CurrentCustomPerformanceSettings));
             RefreshCustomPerformanceOptions();
         }
@@ -5182,37 +5224,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         }
     }
 
-    private static string FormatObservedRange(DeviceNumericRange? range, string unit)
-    {
-        if (range?.IsWellFormed != true)
-        {
-            return UnavailableLabel;
-        }
-
-        string suffix = string.IsNullOrEmpty(unit)
-            ? string.Empty
-            : TrayText.Format(" {0}", unit);
-        string step = range.Step.HasValue
-            ? TrayText.Format(", {0}{1} steps", range.Step.Value, suffix)
-            : TrayText.Get(", step not yet validated");
-        return TrayText.Format(
-            "{0}–{1}{2}{3}",
-            range.Minimum,
-            range.Maximum,
-            suffix,
-            step);
-    }
-
-    private static string FormatFeatureAccess(
-        DeviceFeatureAccess? access,
-        string observedOnlyText) => access switch
-        {
-            DeviceFeatureAccess.ReadWrite => TrayText.Get("Available"),
-            DeviceFeatureAccess.ReadOnly => TrayText.Get("Read-only"),
-            DeviceFeatureAccess.ObservedOnly => observedOnlyText,
-            _ => UnavailableLabel,
-        };
-
     private bool CanSetFanMode(object? parameter)
     {
         if (parameter is not FanMode value
@@ -5864,6 +5875,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                         ? status.Profiles.UsbC.CustomPerformance
                         : status.Profiles.PluggedIn.CustomPerformance)
                     ?? CustomPerformanceSettings.Default;
+        AreCustomLevelsUnknown = pendingPerformance is null && HasUnknownCustomLevels(confirmed);
         SelectedCustomCpuLevel = customPerformance.Cpu;
         SelectedCustomGpuLevel = customPerformance.Gpu;
         SelectedCustomMaximumFans = customPerformance.MaximumFans;
@@ -6910,6 +6922,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 {
                     GpuClockTuning = previousGpuClockTuning,
                 });
+                // The saved levels go back into the editor, but the laptop may
+                // still be at levels OpenBlade does not offer.
+                AreCustomLevelsUnknown = HasUnknownCustomLevels(latestStatus?.ConfirmedState);
             }
             else
             {
@@ -6951,12 +6966,16 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         return true;
     }
 
+    private static bool HasUnknownCustomLevels(ConfirmedDeviceState? confirmed) =>
+        confirmed is { Performance: PerformancePreset.Custom, CustomPerformance: null };
+
     private void PresentPerformance(PerformanceOverride value)
     {
         SelectedPerformance = value.Value;
         if (value is
             { Value: PerformancePreset.Custom, CustomPerformance: { } custom })
         {
+            AreCustomLevelsUnknown = false;
             SelectedCustomCpuLevel = custom.Cpu;
             SelectedCustomGpuLevel = custom.Gpu;
             SelectedCustomMaximumFans = custom.MaximumFans;
@@ -8156,8 +8175,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                     && latestStatus is { PerformanceOverride: null } observed
                     && observed.Revision > revisionBeforeClear
                     && observed.ActivePowerSource == sourceBeforeClear
-                    && observed.ConfirmedState is { Performance: { } performance } confirmed
-                    && (performance != PerformancePreset.Custom || confirmed.CustomPerformance is not null))
+                    && observed.ConfirmedState?.Performance is not null)
                 {
                     // The final observation may precede the clear response.
                     // Re-present that actual readback, bypassing the metadata
@@ -8960,6 +8978,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(HasLaptopPageProfileSaveOpportunity), HasLaptopPageProfileSaveOpportunity);
         NotifyProfileDifferenceState();
         NotifySelectedProfilePresentation();
+        NotifyCoolingPadProfile();
     }
 
     private void NotifySelectedProfilePresentation()
@@ -9219,16 +9238,6 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private static string FormatTemperatureValue(int? celsius) => celsius is int value
         ? TrayText.Format("{0} °C", value)
         : TrayText.Get("Unavailable");
-
-    private string LiveReadingValue(LiveReadingItemKind kind) => kind switch
-    {
-        LiveReadingItemKind.BatteryPower => BatteryPowerFlowLabel,
-        LiveReadingItemKind.CpuTemperature => CpuTemperatureValue,
-        LiveReadingItemKind.GpuTemperature => GpuTemperatureValue,
-        LiveReadingItemKind.Fan1Speed => Fan1RpmValue,
-        LiveReadingItemKind.Fan2Speed => Fan2RpmValue,
-        _ => throw new ArgumentOutOfRangeException(nameof(kind)),
-    };
 
     private bool DashboardTelemetryEnabled(LiveReadingItemKind kind) =>
         DashboardTelemetryItems.Any(option => option.Kind == kind && option.IsEnabled);
@@ -9676,6 +9685,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(CanRecoverHyperBoostRestore), CanRecoverHyperBoostRestore);
         NotifyComputed(nameof(CanResumeExperimentalWrites), CanResumeExperimentalWrites);
         NotifyLocalDimmingPresentation();
+        NotifyDisplayModePresentation();
         NotifyComputed(nameof(CanCheckCurrentState), CanCheckCurrentState);
         NotifyComputed(nameof(ShowHardwareControlStateCheck), ShowHardwareControlStateCheck);
         NotifyComputed(nameof(ShowReapplyChangedSettings), ShowReapplyChangedSettings);

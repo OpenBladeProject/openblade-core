@@ -62,6 +62,10 @@ pub(super) struct Script {
 }
 
 impl Script {
+    pub(super) fn sent(&self) -> &[Frame] {
+        &self.sent
+    }
+
     pub(super) fn pair(selectors: [u8; 2]) -> Self {
         Self {
             identity: EXACT,
@@ -545,6 +549,8 @@ struct CustomExpected {
     hyper_boost_active: bool,
     #[serde(deserialize_with = "required_nullable")]
     custom_performance: Option<CustomLevelsExpected>,
+    #[serde(deserialize_with = "required_nullable")]
+    unoffered_custom_performance: Option<UnofferedLevelsExpected>,
 }
 #[derive(serde::Deserialize, serde::Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
@@ -552,6 +558,12 @@ struct CustomLevelsExpected {
     cpu: u8,
     gpu: u8,
     maximum_fans: bool,
+}
+#[derive(serde::Deserialize, serde::Serialize)]
+#[serde(deny_unknown_fields)]
+struct UnofferedLevelsExpected {
+    cpu: u8,
+    gpu: u8,
 }
 fn required_nullable<'de, D: serde::Deserializer<'de>, T: serde::Deserialize<'de>>(
     deserializer: D,
@@ -583,7 +595,7 @@ impl Script {
     }
 }
 #[tokio::test(start_paused = true)]
-async fn custom_shared_parity_is_complete_ordered_and_preserves_manual_unknown_health() {
+async fn custom_shared_parity_is_complete_ordered_and_keeps_unoffered_pairs_apart() {
     let text =
         include_str!("../../../../../../tests/Fixtures/Parity/rz09-0581-custom-observation.json");
     let fixture: CustomFixture = serde_json::from_str(text).unwrap();
@@ -602,8 +614,16 @@ async fn custom_shared_parity_is_complete_ordered_and_preserves_manual_unknown_h
         let result = reader.observe(&mut || Some(proof), limit(&cancelled)).await;
         let actual = result.map(|state| {
             let (performance,fans,hyper) = state.projection();
+            let unoffered = match state {
+                ObservedPerformance::Custom {
+                    levels: ReadCustomLevels::Unoffered { cpu, gpu },
+                    ..
+                } => serde_json::json!({"cpu": cpu as u8, "gpu": gpu as u8}),
+                _ => serde_json::Value::Null,
+            };
             serde_json::json!({"performance":performance,"fans":fans,"hyperBoostActive":hyper,
-                "customPerformance":state.custom_levels().map(|v| serde_json::json!({"cpu":v.cpu as u8,"gpu":v.gpu as u8,"maximumFans":false}))})
+                "customPerformance":state.custom_levels().map(|v| serde_json::json!({"cpu":v.cpu as u8,"gpu":v.gpu as u8,"maximumFans":false})),
+                "unofferedCustomPerformance":unoffered})
         });
         assert_eq!(
             serde_json::json!(actual),

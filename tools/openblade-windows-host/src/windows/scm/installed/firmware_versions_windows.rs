@@ -314,6 +314,8 @@ fn decode_value(kind: u32, data: &[u8]) -> Value {
     }
 }
 
+/// The whole UTF-16 units; managed `ReadStringListProperty` divides the
+/// property's size, which drops an odd last byte.
 fn units(data: &[u8]) -> Vec<u16> {
     data.as_chunks::<2>()
         .0
@@ -322,9 +324,22 @@ fn units(data: &[u8]) -> Vec<u16> {
         .collect()
 }
 
+/// `units` of a registry string as .NET counts them: it rounds an odd byte
+/// count up, so the last byte is one more unit with a zero high byte.
+/// `RegGetValueW` keeps that byte only after a terminator; the value it
+/// returns for unterminated text already ends where .NET's does, except for a
+/// value of one byte, which .NET reads as one character and this as empty.
+fn registry_units(data: &[u8]) -> Vec<u16> {
+    let mut text = units(data);
+    if let [last] = data.as_chunks::<2>().1 {
+        text.push(u16::from(*last));
+    }
+    text
+}
+
 /// .NET removes one trailing terminator from a REG_SZ.
 fn decode_registry_text(data: &[u8]) -> String {
-    let mut text = units(data);
+    let mut text = registry_units(data);
     if text.last() == Some(&0) {
         text.pop();
     }
@@ -333,7 +348,7 @@ fn decode_registry_text(data: &[u8]) -> String {
 
 /// REG_MULTI_SZ strings; trailing empty entries are dropped.
 fn decode_multi(data: &[u8]) -> Vec<String> {
-    let mut text = units(data);
+    let mut text = registry_units(data);
     while text.last() == Some(&0) {
         text.pop();
     }
@@ -547,6 +562,39 @@ mod tests {
         // REG_BINARY and REG_NONE.
         assert_eq!(decode_value(3, &[1, 2, 3]), Value::Other);
         assert_eq!(decode_value(0, &[]), Value::Other);
+    }
+
+    /// Each row is what `RegGetValueW` returned for a value stored with an odd
+    /// byte count in a private hive, and what `RegistryKey.GetValue` of
+    /// .NET 10.0.12 read from it.
+    #[test]
+    fn an_odd_registry_byte_is_one_more_unit_as_dotnet_reads_it() {
+        let value = |units: &[u16], odd: &[u8]| [bytes(units).as_slice(), odd].concat();
+        let mut text = utf16("3.01");
+        text.push(0);
+        // Stored without a terminator: `RegGetValueW` replaces the odd byte.
+        assert_eq!(
+            decode_value(REG_SZ, &value(&text, &[])),
+            Value::Text("3.01".into())
+        );
+        assert_eq!(
+            decode_value(REG_SZ, &value(&text, b"x")),
+            Value::Text("3.01\0x".into())
+        );
+        assert_eq!(
+            decode_value(REG_SZ, &value(&text, &[0])),
+            Value::Text("3.01\0".into())
+        );
+        let mut list = utf16("A");
+        list.push(0);
+        list.extend(utf16("B"));
+        list.extend([0, 0]);
+        assert_eq!(
+            decode_value(REG_MULTI_SZ, &value(&list, b"x")),
+            Value::Multi(vec!["A".into(), "B".into(), String::new(), "x".into()])
+        );
+        // A device property list drops it.
+        assert_eq!(decode_list_property(&value(&list, b"x")), ["A", "B"]);
     }
 
     #[test]

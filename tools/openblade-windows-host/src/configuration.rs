@@ -13,7 +13,11 @@ pub const PROFILE: &str = "profiles.json";
 pub const PREFERENCES: &str = "battery-preferences.json";
 pub const COMMIT: &str = "battery-configuration.commit.json";
 pub const RECOVERY_REQUIRED: &str = "battery-configuration.commit.json.recovery-required";
-pub const CURRENT_SCHEMA: i32 = 27;
+pub const CURRENT_SCHEMA: i32 = 29;
+/// Managed `ProfileStore`: the first schema whose profiles may set the cooling pad.
+pub(crate) const COOLING_PAD_SCHEMA: i32 = 28;
+/// Managed `ProfileStore`: the first schema whose profiles may select Custom GPU Boost.
+pub(crate) const GPU_BOOST_SCHEMA: i32 = 29;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum File<'a> {
@@ -180,15 +184,6 @@ pub(crate) fn legacy_lighting_intent(
     reject_keyboard: bool,
 ) -> bool {
     use serde_json::Value;
-    fn contains(value: &Value, rejects: &dyn Fn(&str, &Value) -> bool) -> bool {
-        match value {
-            Value::Object(fields) => fields
-                .iter()
-                .any(|(name, child)| rejects(name, child) || contains(child, rejects)),
-            Value::Array(items) => items.iter().any(|child| contains(child, rejects)),
-            _ => false,
-        }
-    }
     let zone = |name: &str, value: &Value| {
         (name.eq_ignore_ascii_case("vaporChamberLightingEnabled")
             || name.eq_ignore_ascii_case("touchpadStatusIndicatorEnabled"))
@@ -197,7 +192,50 @@ pub(crate) fn legacy_lighting_intent(
     let keyboard = |name: &str, value: &Value| {
         name.eq_ignore_ascii_case("controlsKeyboardEffect") && *value != Value::Bool(false)
     };
-    (reject_zone && contains(document, &zone)) || (reject_keyboard && contains(document, &keyboard))
+    (reject_zone && contains_member(document, &zone))
+        || (reject_keyboard && contains_member(document, &keyboard))
+}
+
+/// Managed `CoolingPadSettings.ContainsProfileEntry`: a profile document below
+/// `COOLING_PAD_SCHEMA` may not carry one. Managed asks this of profiles only.
+pub(crate) fn cooling_pad_entry(profile: &serde_json::Value) -> bool {
+    contains_member(profile, &|name, value| {
+        name.eq_ignore_ascii_case("coolingPad") && !value.is_null()
+    })
+}
+
+/// Managed `CustomPerformanceSettings.ContainsGpuBoost`: a profile document
+/// below `GPU_BOOST_SCHEMA`, or an override below its own schema, may not
+/// select the GPU Boost level by number or by name.
+pub(crate) fn gpu_boost(document: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    let boost = |level: &Value| match level {
+        Value::Number(number) => number.as_i64() == Some(3),
+        Value::String(name) => name.eq_ignore_ascii_case("Boost"),
+        _ => false,
+    };
+    contains_member(document, &|name, value| {
+        name.eq_ignore_ascii_case("customPerformance")
+            && value.as_object().is_some_and(|custom| {
+                custom
+                    .iter()
+                    .any(|(name, level)| name.eq_ignore_ascii_case("gpu") && boost(level))
+            })
+    })
+}
+
+fn contains_member(
+    value: &serde_json::Value,
+    matches: &dyn Fn(&str, &serde_json::Value) -> bool,
+) -> bool {
+    use serde_json::Value;
+    match value {
+        Value::Object(fields) => fields
+            .iter()
+            .any(|(name, child)| matches(name, child) || contains_member(child, matches)),
+        Value::Array(items) => items.iter().any(|child| contains_member(child, matches)),
+        _ => false,
+    }
 }
 
 pub(crate) fn digest_hex(bytes: &[u8]) -> String {

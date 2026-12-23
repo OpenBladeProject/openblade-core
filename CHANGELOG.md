@@ -5,8 +5,39 @@ All notable changes to OpenBlade are documented in this file. The project follow
 
 ## [Unreleased]
 
+### Added
+
+- OpenBlade now supports 15 more laptops: Blade 18 (2026), Blade 15 (2023), Blade 15 Base (2018 and Mid 2021), Blade 15 Advanced (2018 in black and Mercury White, Early 2019 and Early 2021), Blade 15 Studio Edition (Late 2019), Blade Pro 17 (Early 2020 and Early 2021), and Blade Stealth 13 (Early 2019, Late 2019, Early 2020 and Late 2020). They get performance modes, fixed fan speeds and curves, and keyboard lighting; see [controls by model](docs/experimental-blade-support.md#december-2026-models). These laptops still need testing by owners. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102))
+- The Display page now shows the GPU mode your laptop reports on Blade 14 (2022 and 2024), Blade 15 (2022), Blade 15 Advanced (Early 2020, RZ09-0330), Blade 16 (2024), Blade 17 (2022) and Blade 18 (2023, 2024 and 2025). Blade 18 (2025), and Blade 16 (2024) and Blade 18 (2023) with a mini-LED display, also show the panel resolution and refresh rate mode. OpenBlade can't change these settings. ([#1100](https://github.com/OpenBladeProject/openblade-core/pull/1100))
+- Blade 14 (2024, RZ09-0508), Blade 16 (2024, RZ09-0510) and Blade 18 (2024, RZ09-0509) now offer experimental temporary full charge, which charges past your charge limit once. Turn on a charge limit, connect the charger and turn off Maximum Fans first; on a mini-LED Blade 16 or Blade 18, also turn off local dimming on the Display page. ([#1098](https://github.com/OpenBladeProject/openblade-core/pull/1098))
+- Blade 18 (2025, RZ09-0529) and Blade 18 (2026, RZ09-0582) now offer Boost for both the CPU and the GPU in Custom mode. Synapse calls this level Max. ([#1103](https://github.com/OpenBladeProject/openblade-core/pull/1103))
+- Blade 18 (2024, RZ09-0509) now offers CPU Boost in Custom mode. ([#1106](https://github.com/OpenBladeProject/openblade-core/pull/1106))
+
 ### Fixed
 
+- Custom mode no longer fails to turn on when Synapse left behind CPU and GPU levels that OpenBlade does not offer on your laptop, such as Boost on Blade 15 Advanced (Early 2020, RZ09-0330), or left CPU overclocking on. OpenBlade replaces those levels with the ones you choose. On Blade 16 (2025, RZ09-0528) and Blade 16 (2026, RZ09-0581), OpenBlade also no longer loses performance and fan control when Synapse left Custom on at such levels. Choose CPU and GPU levels there before setting manual fan speeds. ([#1103](https://github.com/OpenBladeProject/openblade-core/pull/1103), [#1106](https://github.com/OpenBladeProject/openblade-core/pull/1106))
+- When Synapse leaves Custom mode at CPU and GPU levels that OpenBlade does not offer on your laptop, the app now shows "Unknown level" instead of the levels you last chose. Choose a level or reapply your settings to get yours back. With **Restore them** on, OpenBlade restores your levels by itself once Synapse is closed. It also no longer says nothing changed after a level change stops halfway. ([#1110](https://github.com/OpenBladeProject/openblade-core/pull/1110))
+- OpenBlade no longer keeps saying the cooling pad needs recovery after it has already restored the pad, which could happen when it stopped while still applying a change. ([#1104](https://github.com/OpenBladeProject/openblade-core/pull/1104))
+- Performance and fan controls no longer stop working on most supported laptops after you quit Synapse on battery. OpenBlade can now read the battery mode Synapse leaves behind and change it once the charger is connected. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102), [#1105](https://github.com/OpenBladeProject/openblade-core/pull/1105))
+- You can now switch from manual fans back to Automatic when Synapse left a battery mode behind. Before, OpenBlade refused, and some laptops then refused every performance mode too. This affects supported laptops from before 2025. ([#1108](https://github.com/OpenBladeProject/openblade-core/pull/1108))
+- Choosing Automatic fans now works while a battery mode is active and OpenBlade cannot read your charger's power. Before, the fans stayed in manual until you unplugged the charger. This affects every supported laptop. ([#1109](https://github.com/OpenBladeProject/openblade-core/pull/1109))
+- A saved Custom mode is now applied when you connect the charger after using a battery mode. Most laptops with Custom refused it until you chose another mode first. ([#1102](https://github.com/OpenBladeProject/openblade-core/pull/1102), [#1105](https://github.com/OpenBladeProject/openblade-core/pull/1105))
+- Older Blade laptops that OpenBlade does not support yet are no longer shown as a Blade 15 Advanced (Mid 2019, RZ09-0301) when Windows calls them only "Blade". ([#1097](https://github.com/OpenBladeProject/openblade-core/pull/1097))
+- A malformed message from another program on your laptop can no longer stop OpenBlade's background service, or the background app that runs display automation, special keys and interactive lighting. OpenBlade now refuses the message and keeps working. This affects every supported laptop. ([#1101](https://github.com/OpenBladeProject/openblade-core/pull/1101))
+
+## [0.88.1-nightly.125] - 2026-12-22
+
+### Added
+
+- Power profiles and application profiles can now include Razer Laptop Cooling Pad fan and lighting settings. Save them from the Cooling pad page, or copy them into an application under Applications. A profile without its own pad settings uses the ones saved on the Cooling pad page. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
+
+### Changed
+
+- OpenBlade now always applies your cooling pad settings when Windows starts, when the laptop wakes and when you reconnect the pad, instead of leaving the pad on its own settings. Before, this needed **Restore them** and did not happen after reconnecting. **Release control** still leaves the pad alone until you choose a setting again. If an earlier version had stopped controlling the pad, choose a pad setting once after updating. ([#1090](https://github.com/OpenBladeProject/openblade-core/pull/1090))
+
+### Fixed
+
+- Setup no longer fails with "PawnIO is not the expected demand-start kernel service" when another app has installed an older PawnIO 2.0 driver. OpenBlade now uses that driver to read CPU temperature. This affects every supported laptop. ([#1091](https://github.com/OpenBladeProject/openblade-core/pull/1091))
 - Manual fan speeds can now go lower on seven laptops, which used to stop at about 3300 to 4000 RPM. The new minimum is 2000 RPM on Blade 18 (2025, RZ09-0529) and Blade 16 (2024, RZ09-0510), 2200 RPM on Blade 18 (2024, RZ09-0509) or 2900 RPM in Turbo, and 2300 RPM on Blade 14 (2025, RZ09-0530). In Silent it is 3000 RPM on Blade 14 (2022, RZ09-0427), 2400 RPM on Blade 15 (2022, RZ09-0421) and 2200 RPM on Blade 18 (2023, RZ09-0484). Some modes on RZ09-0529, RZ09-0510 and RZ09-0530 also allow higher speeds, up to 5500 RPM on RZ09-0530. ([#1088](https://github.com/OpenBladeProject/openblade-core/pull/1088))
 
 ## [0.87.0] - 2026-12-19
@@ -1414,7 +1445,8 @@ Stable release of 0.87.0-nightly.124. It includes every change in the nightly se
 - Unrecognized external adapters are read-only. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 - Controls that aren't supported on your laptop are unavailable. ([0646f172](https://github.com/OSSBlade/openblade-core/commit/0646f172))
 
-[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...HEAD
+[Unreleased]: https://github.com/OpenBladeProject/openblade-core/compare/v0.88.1-nightly.125...HEAD
+[0.88.1-nightly.125]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0...v0.88.1-nightly.125
 [0.87.0]: https://github.com/OpenBladeProject/openblade-core/compare/v0.87.0-nightly.124...v0.87.0
 [0.87.0-nightly.124]: https://github.com/OpenBladeProject/openblade-core/compare/v0.85.0-nightly.123...v0.87.0-nightly.124
 [0.85.0-nightly.123]: https://github.com/OpenBladeProject/openblade-core/compare/v0.84.2-nightly.122...v0.85.0-nightly.123

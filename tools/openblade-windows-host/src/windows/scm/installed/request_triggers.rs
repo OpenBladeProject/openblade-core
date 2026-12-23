@@ -788,7 +788,9 @@ impl Runtime {
         } else {
             None
         };
-        match storage.save_profiles(profiles)? {
+        // Measured against this user's status, without anything another's
+        // projection left in it.
+        match storage.save_profiles(profiles, &status.project_private(Some(&sid)))? {
             ProfileSave::Stored => self.record_stored_profiles(),
             // Managed `Failed`.
             ProfileSave::Rejected(message) => {

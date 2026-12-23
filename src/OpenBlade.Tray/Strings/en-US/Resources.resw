@@ -288,8 +288,14 @@
   <data name="MainWindow_DashboardChargeLimitSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Charge limit</value>
   </data>
+  <data name="MainWindow_DashboardCustomCpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Unknown level</value>
+  </data>
   <data name="MainWindow_DashboardCustomCpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Custom CPU level</value>
+  </data>
+  <data name="MainWindow_DashboardCustomGpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>Unknown level</value>
   </data>
   <data name="MainWindow_DashboardCustomGpuSelectorText.AccessibleName" xml:space="preserve">
     <value>Custom GPU level</value>
@@ -943,9 +949,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockBatteryProtection2.Text" xml:space="preserve">
     <value>Battery protection</value>
   </data>
-  <data name="MainWindow_TextBlockBatteryProtection3.Text" xml:space="preserve">
-    <value>Battery protection</value>
-  </data>
   <data name="MainWindow_TextBlockBehavior.Text" xml:space="preserve">
     <value>Behavior</value>
   </data>
@@ -961,16 +964,10 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockBlockAltTab2.Text" xml:space="preserve">
     <value>Block Alt+Tab</value>
   </data>
-  <data name="MainWindow_TextBlockBlockAltTab3.Text" xml:space="preserve">
-    <value>Block Alt+Tab</value>
-  </data>
   <data name="MainWindow_TextBlockBlockTheWindowsKey.Text" xml:space="preserve">
     <value>Block the Windows key</value>
   </data>
   <data name="MainWindow_TextBlockBlockWindowsKey.Text" xml:space="preserve">
-    <value>Block Windows key</value>
-  </data>
-  <data name="MainWindow_TextBlockBlockWindowsKey2.Text" xml:space="preserve">
     <value>Block Windows key</value>
   </data>
   <data name="MainWindow_TextBlockBreathingColors.Text" xml:space="preserve">
@@ -1001,9 +998,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Charge limit</value>
   </data>
   <data name="MainWindow_TextBlockChargeLimit2.Text" xml:space="preserve">
-    <value>Charge limit</value>
-  </data>
-  <data name="MainWindow_TextBlockChargeLimit3.Text" xml:space="preserve">
     <value>Charge limit</value>
   </data>
   <data name="MainWindow_TextBlockCheckCurrentState.Text" xml:space="preserve">
@@ -1090,9 +1084,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockColorProfile2.Text" xml:space="preserve">
     <value>Color profile</value>
   </data>
-  <data name="MainWindow_TextBlockColorProfile3.Text" xml:space="preserve">
-    <value>Color profile</value>
-  </data>
   <data name="MainWindow_TextBlockConfirmedFnPResults.Text" xml:space="preserve">
     <value>Confirmed Fn+P results.</value>
   </data>
@@ -1132,9 +1123,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockDisplayTurnsOff.Text" xml:space="preserve">
     <value>Display turns off</value>
   </data>
-  <data name="MainWindow_TextBlockDisplayTurnsOff2.Text" xml:space="preserve">
-    <value>Display turns off</value>
-  </data>
   <data name="MainWindow_TextBlockDocumentation.Text" xml:space="preserve">
     <value>Documentation</value>
   </data>
@@ -1171,9 +1159,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockFans3.Text" xml:space="preserve">
     <value>Fans</value>
   </data>
-  <data name="MainWindow_TextBlockFans4.Text" xml:space="preserve">
-    <value>Fans</value>
-  </data>
   <data name="MainWindow_TextBlockFanSpeed.Text" xml:space="preserve">
     <value>Fan speed</value>
   </data>
@@ -1195,16 +1180,10 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockFunctionKeys.Text" xml:space="preserve">
     <value>Function keys</value>
   </data>
-  <data name="MainWindow_TextBlockFunctionKeys2.Text" xml:space="preserve">
-    <value>Function keys</value>
-  </data>
   <data name="MainWindow_TextBlockGamingMode.Text" xml:space="preserve">
     <value>Gaming mode</value>
   </data>
   <data name="MainWindow_TextBlockGamingMode2.Text" xml:space="preserve">
-    <value>Gaming mode</value>
-  </data>
-  <data name="MainWindow_TextBlockGamingMode3.Text" xml:space="preserve">
     <value>Gaming mode</value>
   </data>
   <data name="MainWindow_TextBlockGPU.Text" xml:space="preserve">
@@ -1222,13 +1201,7 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockGPUTuning2.Text" xml:space="preserve">
     <value>GPU tuning</value>
   </data>
-  <data name="MainWindow_TextBlockGPUTuning3.Text" xml:space="preserve">
-    <value>GPU tuning</value>
-  </data>
   <data name="MainWindow_TextBlockHDR.Text" xml:space="preserve">
-    <value>HDR</value>
-  </data>
-  <data name="MainWindow_TextBlockHDR2.Text" xml:space="preserve">
     <value>HDR</value>
   </data>
   <data name="MainWindow_TextBlockImportPreset.Text" xml:space="preserve">
@@ -1238,9 +1211,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Inactivity timeout</value>
   </data>
   <data name="MainWindow_TextBlockInactivityTimeout2.Text" xml:space="preserve">
-    <value>Inactivity timeout</value>
-  </data>
-  <data name="MainWindow_TextBlockInactivityTimeout3.Text" xml:space="preserve">
     <value>Inactivity timeout</value>
   </data>
   <data name="MainWindow_TextBlockIncreaseHowStronglyAudioLevelsDriveThe.Text" xml:space="preserve">
@@ -1294,9 +1264,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockLaptopLidLogo.Text" xml:space="preserve">
     <value>Laptop lid logo</value>
   </data>
-  <data name="MainWindow_TextBlockLaptopLidLogo2.Text" xml:space="preserve">
-    <value>Laptop lid logo</value>
-  </data>
   <data name="MainWindow_TextBlockLaptopLogo.Text" xml:space="preserve">
     <value>Laptop logo</value>
   </data>
@@ -1304,9 +1271,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Laptop performance</value>
   </data>
   <data name="MainWindow_TextBlockLaptopPerformance2.Text" xml:space="preserve">
-    <value>Laptop performance</value>
-  </data>
-  <data name="MainWindow_TextBlockLaptopPerformance3.Text" xml:space="preserve">
     <value>Laptop performance</value>
   </data>
   <data name="MainWindow_TextBlockLatestRelease.Text" xml:space="preserve">
@@ -1465,9 +1429,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_TextBlockRefreshRate2.Text" xml:space="preserve">
     <value>Refresh rate</value>
   </data>
-  <data name="MainWindow_TextBlockRefreshRate3.Text" xml:space="preserve">
-    <value>Refresh rate</value>
-  </data>
   <data name="MainWindow_TextBlockReleaseNotes.Text" xml:space="preserve">
     <value>Release notes</value>
   </data>
@@ -1559,9 +1520,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Startup animation</value>
   </data>
   <data name="MainWindow_TextBlockStartupAnimation2.Text" xml:space="preserve">
-    <value>Startup animation</value>
-  </data>
-  <data name="MainWindow_TextBlockStartupAnimation3.Text" xml:space="preserve">
     <value>Startup animation</value>
   </data>
   <data name="MainWindow_TextBlockStatusRow.Text" xml:space="preserve">
@@ -1679,9 +1637,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
     <value>Windows power mode</value>
   </data>
   <data name="MainWindow_TextBlockWindowsPowerMode2.Text" xml:space="preserve">
-    <value>Windows power mode</value>
-  </data>
-  <data name="MainWindow_TextBlockWindowsPowerMode3.Text" xml:space="preserve">
     <value>Windows power mode</value>
   </data>
   <data name="MainWindow_TextBlockYourDashboardIsEmpty.Text" xml:space="preserve">
@@ -2473,9 +2428,6 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   <data name="MainWindow_DisplayBrightnessTitle.Text" xml:space="preserve">
     <value>Display brightness</value>
   </data>
-  <data name="MainWindow_ProfileDisplayBrightnessCompactTitle.Text" xml:space="preserve">
-    <value>Display brightness</value>
-  </data>
   <data name="MainWindow_ProfileDisplayBrightnessTitle.Text" xml:space="preserve">
     <value>Display brightness</value>
   </data>
@@ -3204,5 +3156,32 @@ OpenBlade will recheck and stop running Razer controller services and end the li
   </data>
   <data name="MainWindow_ProgressRingDownloadingUpdate.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>Downloading the OpenBlade update</value>
+  </data>
+  <data name="Applications_CoolingPad" xml:space="preserve">
+    <value>Cooling pad</value>
+  </data>
+  <data name="Applications_CopyCoolingPad" xml:space="preserve">
+    <value>Copy the current cooling pad settings</value>
+  </data>
+  <data name="Applications_KeepCoolingPad" xml:space="preserve">
+    <value>Keep this application's saved cooling pad settings</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileClearText.Content" xml:space="preserve">
+    <value>Remove from profile</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileComparisonTitle.Text" xml:space="preserve">
+    <value>Cooling pad</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileSectionText.Text" xml:space="preserve">
+    <value>Profiles</value>
+  </data>
+  <data name="MainWindow_CoolingPadProfileTitleText.Text" xml:space="preserve">
+    <value>Active power profile</value>
+  </data>
+  <data name="MainWindow_DisplayGpuModeTitle.Text" xml:space="preserve">
+    <value>GPU mode</value>
+  </data>
+  <data name="MainWindow_DisplayPanelModeTitle.Text" xml:space="preserve">
+    <value>Panel mode</value>
   </data>
 </root>

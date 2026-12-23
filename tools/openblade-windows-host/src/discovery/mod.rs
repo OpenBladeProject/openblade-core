@@ -35,7 +35,7 @@ const INVENTORY: &str = include_str!(
 struct Inventory<'a> {
     schema_version: u8,
     #[serde(borrow)]
-    distinct_product_sku_prefixes: Vec<&'a str>,
+    shared_registry_product_names: Vec<&'a str>,
     #[serde(borrow)]
     models: Vec<Model<'a>>,
 }
@@ -54,18 +54,20 @@ struct Model<'a> {
 impl Inventory<'_> {
     fn load() -> io::Result<Self> {
         let inventory: Self = serde_json::from_str(INVENTORY)?;
+        // The USB product is a model's only identity of its own: Razer gave
+        // one model number and some Windows product names to several laptops.
         let mut names = HashSet::new();
-        let mut numbers = HashSet::new();
-        let valid = inventory.schema_version == 3
-            && inventory
-                .distinct_product_sku_prefixes
-                .iter()
-                .all(|prefix| !prefix.is_empty())
+        let mut devices = HashSet::new();
+        let shared = |name: &str| inventory.shared_registry_product_names.contains(&name);
+        let valid = inventory.schema_version == 4
             && !inventory.models.is_empty()
             && inventory.models.iter().all(|model| {
-                names.insert(model.windows_registry_product_name)
-                    && numbers.insert(model.model_number)
-                    && model.device_id().is_some()
+                !model.model_number.is_empty()
+                    && (names.insert(model.windows_registry_product_name)
+                        || shared(model.windows_registry_product_name))
+                    && model
+                        .device_id()
+                        .is_some_and(|device| devices.insert(device))
                     && match model.support_basis {
                         "PhysicallyValidated" => model.windows_control_usage.is_some(),
                         "SourceReviewed" => model.windows_control_usage.is_none(),
@@ -104,31 +106,25 @@ impl Model<'_> {
     }
 }
 
-/// Managed `RazerBladeModelCatalog.Find`: the catalog model number that the
-/// trimmed `text` starts with, ignoring ASCII case, unless it starts with a
-/// distinct product SKU prefix, a different product that shares a model's
-/// number. The catalog is the model inventory; an invalid inventory is an
-/// error rather than an unknown model.
-#[allow(dead_code)] // The standalone discovery binary does not look a model up by text.
-pub(crate) fn catalog_model(text: &str) -> io::Result<Option<&'static str>> {
+/// Managed `RazerBladeModelCatalog.Describe(text, null)?.ModelNumber`: the
+/// longest catalog model number that the trimmed `text` starts with, ignoring
+/// ASCII case. The longest wins because a SKU such as RZ09-03135 is a model of
+/// its own beside RZ09-0313. The number may still name several USB products, so
+/// it never selects a device. The catalog is the model inventory; an invalid
+/// inventory is an error rather than an unknown model.
+#[allow(dead_code)] // The standalone discovery binary does not look a number up by text.
+pub(crate) fn catalog_number(text: &str) -> io::Result<Option<&'static str>> {
     let text = text.trim();
-    let starts_with = |prefix: &str| {
-        text.get(..prefix.len())
-            .is_some_and(|head| head.eq_ignore_ascii_case(prefix))
+    let starts_with = |number: &str| {
+        text.get(..number.len())
+            .is_some_and(|head| head.eq_ignore_ascii_case(number))
     };
-    let inventory = Inventory::load()?;
-    if inventory
-        .distinct_product_sku_prefixes
-        .iter()
-        .any(|prefix| starts_with(prefix))
-    {
-        return Ok(None);
-    }
-    Ok(inventory
+    Ok(Inventory::load()?
         .models
         .into_iter()
         .map(|model| model.model_number)
-        .find(|number| starts_with(number)))
+        .filter(|number| starts_with(number))
+        .max_by_key(|number| number.len()))
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -220,6 +216,12 @@ enum HostMatch<'a> {
     },
     Contradictory,
     Unknown,
+    /// Several laptops carry this product name. Only an exact USB product in a
+    /// complete scan identifies one.
+    SharedName {
+        sku: &'a RegistryText,
+        bios_version: &'a RegistryText,
+    },
     Matched {
         model_number: &'a str,
         support_basis: &'a str,
@@ -228,11 +230,38 @@ enum HostMatch<'a> {
     },
 }
 
+/// The catalog rows with a supported host's exact Windows product name.
+#[derive(Default)]
+struct HostModels<'a> {
+    rows: Vec<&'a Model<'a>>,
+    /// The name is the only row's own, so it identifies the model by itself.
+    named: bool,
+}
+
+impl<'a> HostModels<'a> {
+    /// Managed `ExperimentalBladeFactory`: a name that several laptops carry
+    /// identifies none until exactly one of the rows' USB products is present.
+    /// Here only a complete scan can show that the others are absent. A caller
+    /// that identified a model before compares it, so it must stay the same.
+    fn identify(&self, scan: &Scan) -> Option<&'a Model<'a>> {
+        if self.named {
+            return self.rows.first().copied();
+        }
+        if scan.state != ScanState::Complete {
+            return None;
+        }
+        let mut present = self.rows.iter().copied().filter(|model| {
+            let device = model.device_id();
+            scan.interfaces
+                .values()
+                .any(|(_, _, facts)| facts.as_ref().and_then(pnp::Facts::device) == device)
+        });
+        present.next().filter(|_| present.next().is_none())
+    }
+}
+
 impl HostObservation {
-    fn resolve<'a>(
-        &'a self,
-        inventory: &'a Inventory<'a>,
-    ) -> (HostMatch<'a>, Option<&'a Model<'a>>) {
+    fn resolve<'a>(&'a self, inventory: &'a Inventory<'a>) -> (HostMatch<'a>, HostModels<'a>) {
         let (
             Some(bios_manufacturer),
             Some(bios_product),
@@ -252,27 +281,41 @@ impl HostObservation {
                     system_manufacturer: self.system_information.manufacturer.state(),
                     system_product_name: self.system_information.product_name.state(),
                 },
-                None,
+                HostModels::default(),
             );
         };
         if bios_manufacturer != system_manufacturer || bios_product != system_product {
-            return (HostMatch::Contradictory, None);
+            return (HostMatch::Contradictory, HostModels::default());
         }
-        let model = inventory.models.iter().find(|model| {
-            bios_manufacturer == "Razer" && bios_product == model.windows_registry_product_name
-        });
-        match model {
-            Some(model) => (
-                HostMatch::Matched {
-                    model_number: model.model_number,
-                    support_basis: model.support_basis,
-                    sku: &self.sku,
-                    bios_version: &self.bios_version,
-                },
-                (self.platform == Platform::Supported).then_some(model),
-            ),
-            None => (HostMatch::Unknown, None),
-        }
+        let rows: Vec<&Model<'_>> = inventory
+            .models
+            .iter()
+            .filter(|model| {
+                bios_manufacturer == "Razer" && bios_product == model.windows_registry_product_name
+            })
+            .collect();
+        let named = !inventory
+            .shared_registry_product_names
+            .contains(&bios_product);
+        let host_match = match rows.first() {
+            Some(model) if named => HostMatch::Matched {
+                model_number: model.model_number,
+                support_basis: model.support_basis,
+                sku: &self.sku,
+                bios_version: &self.bios_version,
+            },
+            Some(_) => HostMatch::SharedName {
+                sku: &self.sku,
+                bios_version: &self.bios_version,
+            },
+            None => HostMatch::Unknown,
+        };
+        let models = if self.platform == Platform::Supported {
+            HostModels { rows, named }
+        } else {
+            HostModels::default()
+        };
+        (host_match, models)
     }
 }
 
@@ -357,8 +400,8 @@ fn discover(source: &impl DiscoverySource, cancelled: &AtomicBool) -> io::Result
     let inventory = Inventory::load()?;
     let host = source.read_host(cancelled)?;
     check_cancelled(cancelled)?;
-    let (registry_match, model) = host.resolve(&inventory);
-    let (hid, _) = discover_hid(source, &inventory, model, cancelled)?;
+    let (registry_match, models) = host.resolve(&inventory);
+    let (hid, _) = discover_hid(source, &inventory, &models, cancelled)?;
     let snapshot = serde_json::to_string(&Snapshot {
         schema_version: 1,
         platform: host.platform,
@@ -423,15 +466,22 @@ mod status_metadata {
     pub(crate) fn observe_status_metadata(cancel: &AtomicBool) -> io::Result<StatusMetadata> {
         let inventory = Inventory::load()?;
         let host = windows::WindowsMetadata.read_host(cancel)?;
-        let (host_match, model) = host.resolve(&inventory);
-        let Some(model) = model else {
+        let (host_match, models) = host.resolve(&inventory);
+        if models.rows.is_empty() {
             return Ok(match (host.platform, host_match) {
                 (Platform::Supported, HostMatch::Unknown) => StatusMetadata::Unsupported,
                 _ => StatusMetadata::Unavailable,
             });
-        };
+        }
         // A SetupAPI/PnP hint does not open a device or verify a lease.
-        let hid = match discover_hid(&windows::WindowsMetadata, &inventory, Some(model), cancel) {
+        let found = discover_hid(&windows::WindowsMetadata, &inventory, &models, cancel);
+        let named = models.rows.first().filter(|_| models.named).copied();
+        let model = match &found {
+            Ok((_, selected)) => selected.as_ref().map(|selected| selected.model),
+            // A host its name identifies stays known when its devices do not.
+            Err(_) => named,
+        };
+        let hid = match found {
             Ok((evidence, _)) => match evidence.candidates {
                 CandidateState::None => StatusHid::NoCandidate,
                 CandidateState::SingleUnresolved => StatusHid::Candidate,
@@ -441,9 +491,12 @@ mod status_metadata {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => return Err(error),
             Err(_) => StatusHid::Unavailable,
         };
-        Ok(StatusMetadata::MatchedHost {
-            model: model.model_number.to_owned(),
-            hid,
+        Ok(match model {
+            Some(model) => StatusMetadata::MatchedHost {
+                model: model.model_number.to_owned(),
+                hid,
+            },
+            None => StatusMetadata::Unavailable,
         })
     }
 }
@@ -458,13 +511,14 @@ struct CandidateHint {
 }
 
 /// One bounded HID scan: every interface by its case-folded path, with its
-/// PnP facts, or none when unreadable or contradicted by a duplicate.
+/// PnP facts, or none when unreadable or contradicted by a duplicate, and its
+/// position in the order Windows lists them.
 struct Scan {
     state: ScanState,
     interface_count: usize,
     unreadable_interfaces: usize,
     duplicate_interfaces: usize,
-    interfaces: HashMap<String, (String, Option<pnp::Facts>)>,
+    interfaces: HashMap<String, (usize, String, Option<pnp::Facts>)>,
 }
 
 fn scan(
@@ -499,12 +553,12 @@ fn scan(
         }
         match interfaces.entry(interface.path.to_ascii_uppercase()) {
             std::collections::hash_map::Entry::Vacant(entry) => {
-                entry.insert((interface.path, facts));
+                entry.insert((interface_count, interface.path, facts));
             }
             std::collections::hash_map::Entry::Occupied(mut entry) => {
                 duplicate_interfaces += 1;
-                if entry.get().1 != facts {
-                    entry.get_mut().1 = None;
+                if entry.get().2 != facts {
+                    entry.get_mut().2 = None;
                 }
             }
         }
@@ -528,12 +582,28 @@ fn scan(
     })
 }
 
-fn discover_hid(
+/// The model one scan identifies, and its only control candidate, if any.
+struct Discovered<'a> {
+    #[cfg_attr(
+        not(any(test, feature = "hid-identity-compile-check")),
+        allow(dead_code)
+    )]
+    model: &'a Model<'a>,
+    #[cfg_attr(
+        not(any(test, feature = "hid-identity-compile-check")),
+        allow(dead_code)
+    )]
+    hint: Option<CandidateHint>,
+}
+
+fn discover_hid<'a>(
     source: &impl DiscoverySource,
     inventory: &Inventory<'_>,
-    model: Option<&Model<'_>>,
+    models: &HostModels<'a>,
     cancelled: &AtomicBool,
-) -> io::Result<(HidEvidence, Option<CandidateHint>)> {
+) -> io::Result<(HidEvidence, Option<Discovered<'a>>)> {
+    let scan = scan(source, inventory, cancelled)?;
+    let model = models.identify(&scan);
     let expected_id = model.and_then(Model::device_id);
     let Scan {
         state,
@@ -541,7 +611,7 @@ fn discover_hid(
         unreadable_interfaces,
         duplicate_interfaces,
         interfaces,
-    } = scan(source, inventory, cancelled)?;
+    } = scan;
     let mut hint = None;
     let counts = model.zip(expected_id).map(|(model, expected_id)| {
         let mut counts = CandidateCounts {
@@ -549,7 +619,7 @@ fn discover_hid(
             missing_usage_hint: 0,
             wrong_usage_hint: 0,
         };
-        for (path, facts) in interfaces.into_values() {
+        for (_, path, facts) in interfaces.into_values() {
             let Some(facts) = facts.filter(|facts| facts.device() == Some(expected_id)) else {
                 continue;
             };
@@ -583,32 +653,35 @@ fn discover_hid(
             candidates,
             counts,
         },
-        hint,
+        model.map(|model| Discovered { model, hint }),
     ))
 }
 
-/// Every HID interface of `model`'s exact device whose PnP usage hint is
-/// `usage`, sorted by path, from one complete scan. An incomplete scan, or
+/// The one model of `models` and every HID interface of its exact device
+/// whose PnP usage hint is `usage`, sorted by path, from one complete scan. An incomplete scan, or
 /// an interface of the device without a usage hint, fails closed, as it
 /// leaves the control candidate `Incomplete`; the caller selects among the
 /// candidates by their opened metadata.
 #[cfg_attr(not(feature = "service-lighting-v1"), allow(dead_code))]
-fn discover_role(
+fn discover_role<'a>(
     source: &impl DiscoverySource,
     inventory: &Inventory<'_>,
-    model: &Model<'_>,
+    models: &HostModels<'a>,
     usage: (u16, u16),
     cancelled: &AtomicBool,
-) -> io::Result<Vec<CandidateHint>> {
-    let expected_id = model
-        .device_id()
-        .ok_or_else(|| role_refused("no exact HID device ID"))?;
+) -> io::Result<(&'a Model<'a>, Vec<CandidateHint>)> {
     let scan = scan(source, inventory, cancelled)?;
     if scan.state != ScanState::Complete {
         return Err(role_refused("HID inventory is incomplete"));
     }
+    let model = models
+        .identify(&scan)
+        .ok_or_else(|| role_refused("no exact USB product identifies the host model"))?;
+    let expected_id = model
+        .device_id()
+        .ok_or_else(|| role_refused("no exact HID device ID"))?;
     let mut hints = Vec::new();
-    for (path, facts) in scan.interfaces.into_values() {
+    for (_, path, facts) in scan.interfaces.into_values() {
         let Some(facts) = facts.filter(|facts| facts.device() == Some(expected_id)) else {
             continue;
         };
@@ -619,7 +692,7 @@ fn discover_role(
         }
     }
     hints.sort_by_cached_key(|hint| hint.path.to_ascii_uppercase());
-    Ok(hints)
+    Ok((model, hints))
 }
 
 fn role_refused(message: &'static str) -> io::Error {

@@ -1,8 +1,8 @@
 use openblade_protocol::{
     RazerReport, calculate_checksum,
     custom_performance::{
-        CustomPerformanceComponent as Component, CustomPerformanceLevel as Level,
-        CustomPerformanceQuery,
+        CustomPerformanceComponent as Component, CustomPerformanceLevel, CustomPerformanceQuery,
+        StoredCustomLevel as Level,
     },
 };
 use openblade_types::ProtocolValidationFailure as Failure;
@@ -16,7 +16,7 @@ fn reply(component: Component, payload: &[u8]) -> [u8; 90] {
     report
 }
 #[test]
-fn typed_custom_requests_and_all_exact_levels_decode_without_boost() {
+fn typed_custom_requests_decode_every_level_the_firmware_can_store() {
     for component in [Component::Cpu, Component::Gpu] {
         let query = CustomPerformanceQuery::new(3, component);
         let encoded = query.request().encode();
@@ -33,7 +33,9 @@ fn typed_custom_requests_and_all_exact_levels_decode_without_boost() {
             vec![1, component as u8, 0, 0],
             vec![0, component as u8, 0],
             vec![1, 3 - component as u8, 0],
-            vec![1, component as u8, 3],
+            vec![1, component as u8, 5],
+            vec![1, Component::Gpu as u8, 3],
+            vec![1, Component::Gpu as u8, 4],
         ] {
             let expected = if payload.len() != 3 {
                 Failure::PayloadLength
@@ -44,11 +46,26 @@ fn typed_custom_requests_and_all_exact_levels_decode_without_boost() {
         }
     }
 }
+/// Only the CPU stores Boost and Synapse's overclocking level, and neither is
+/// one a setter can be given.
+#[test]
+fn stored_cpu_levels_beyond_high_are_read_but_not_offered() {
+    let query = CustomPerformanceQuery::new(3, Component::Cpu);
+    for (byte, level) in [(3, Level::Boost), (4, Level::SynapseCpuOverclock)] {
+        assert_eq!(
+            query.decode(&reply(Component::Cpu, &[1, 1, byte])),
+            Ok(level)
+        );
+        assert_eq!(level.offered(), None);
+    }
+    assert_eq!(Level::High.offered(), Some(CustomPerformanceLevel::High));
+}
+
 #[test]
 fn custom_decoder_preserves_envelope_fault_precedence_before_semantics() {
     let query = CustomPerformanceQuery::new(3, Component::Cpu);
     assert_eq!(query.decode(&[]), Err(Failure::EnvelopeLength));
-    let mut response = reply(Component::Cpu, &[0, 2, 3]);
+    let mut response = reply(Component::Cpu, &[0, 2, 5]);
     response[0] = 3;
     response[1] = 4;
     response[6] = 0;

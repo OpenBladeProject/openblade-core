@@ -86,7 +86,7 @@ pub(super) async fn fan_owner_rig() -> Rig {
 async fn observe(rig: &Rig) {
     assert_eq!(rig.get().await["success"], true);
     let observed = rig
-        .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     assert_eq!(observed["success"], true, "{observed}");
     assert!(rig.reader.driver_mode_verified());
@@ -128,7 +128,7 @@ async fn later(rig: &Rig) {
 /// query of its own, so only the owner records a mode here.
 async fn published(rig: &Rig) -> Option<bool> {
     let observed = rig
-        .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+        .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await;
     observed["status"]["keyboardDriverModeActive"].as_bool()
 }
@@ -1648,7 +1648,7 @@ async fn a_shutdown_while_suspended_refuses_the_release() {
 /// read; its reply.
 #[cfg(feature = "service-profile-triggers-v1")]
 async fn observed(rig: &Rig, n: u32) -> Value {
-    rig.request(json!({"operation":"observeState","version":92,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+    rig.request(json!({"operation":"observeState","version":94,"requestId":format!("dddddddd-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
         .await
 }
 /// One lifecycle tick and the reconciliation it starts.
@@ -1805,7 +1805,9 @@ async fn a_late_suspend_notice_still_releases_the_keyboard() {
         rig.runtime
             .read_notice_age(move |_| Some(Duration::from_millis(1500 - left)));
         suspend(&rig);
-        tick(&rig).await;
+        // Frozen: `left` is spent by the Service's own waits only, not by
+        // what a loaded host keeps the test thread waiting.
+        frozen(&rig.port, tick(&rig)).await;
         assert_eq!(prepared(&rig), Some(Release::Restored), "{left}");
         assert_eq!((sets(&rig), mode(&rig)), (2, NORMAL), "{left}");
         rig.custody.lifecycle.ingress(POWER, RESUME);
@@ -2837,7 +2839,7 @@ mod display_brightness {
         let response = rig
             .request(json!({
                 "operation": "setDisplayBrightnessHidUsage",
-                "version": 92,
+                "version": 94,
                 "requestId": format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),
                 "usage": usage,
             }))
@@ -2926,7 +2928,7 @@ mod display_brightness {
     fn request(n: u8, usage: u16) -> Value {
         json!({
             "operation": "setDisplayBrightnessHidUsage",
-            "version": 92,
+            "version": 94,
             "requestId": format!("aaaaaaaa-bbbb-cccc-eeee-{n:012}"),
             "usage": usage,
         })

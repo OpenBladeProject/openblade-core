@@ -138,17 +138,91 @@ pub(super) enum CleanupScope {
     /// DisplayOn or suspend.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     LowPower { generation: u64 },
+    /// The exit of HyperBoost this process entered at one console
+    /// display-off (`hyperboost::display_off`), and nothing else: live origin
+    /// trust while the low-power gate stays clear at that even generation
+    /// (`Lifecycle::display_off_fence`). It is no gate signal and no
+    /// `WriteScope`. A suspend ends it until the exit is `InFlight`; a lock or
+    /// unlock never does.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    DisplayOff { generation: u64 },
+    /// The rest of one HyperBoost exit that a `LowPower` or `DisplayOff`
+    /// scope admitted at `generation`, once its first setter's intent is
+    /// journaled (`in_flight`): the boundary that overtakes it, a suspend
+    /// within its window (`Lifecycle::in_flight_fence`) or Stop, whose
+    /// owned-Stop origin trust it then takes (`through_stop`), waits for it
+    /// instead of ending it between its setters. No job starts under it
+    /// (`ReadSource::mutate_cleanup_in`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[cfg_attr(
+        not(any(
+            feature = "service-keyboard-driver-mode-v1",
+            feature = "service-lighting-policy-v1"
+        )),
+        allow(dead_code)
+    )]
+    InFlight { generation: u64 },
 }
 
 #[cfg(feature = "service-fan-mutation-v2")]
 impl CleanupScope {
-    /// The lifecycle write scope this cleanup pins its epoch under.
-    pub(super) fn write_scope(self) -> openblade_domain::low_power_gate::WriteScope {
+    /// This scope once its exit is in flight. Owned Stop's own exit stays
+    /// what it is: no later boundary waits for it.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn in_flight(self) -> Self {
+        #[cfg(feature = "service-keyboard-driver-mode-v1")]
+        if let Self::LowPower { generation } = self {
+            return Self::InFlight { generation };
+        }
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if let Self::DisplayOff { generation } = self {
+            return Self::InFlight { generation };
+        }
+        self
+    }
+    pub(super) const fn is_in_flight(self) -> bool {
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if matches!(self, Self::InFlight { .. }) {
+            return true;
+        }
+        false
+    }
+    /// The lifecycle fence this cleanup pins at its capture and compares at
+    /// each authorization, or `None` while `lifecycle` refuses the scope.
+    pub(super) fn fence(self, lifecycle: &crate::origin_lifetime::Lifecycle) -> Option<u64> {
         use openblade_domain::low_power_gate::WriteScope;
         match self {
-            Self::OwnedStop => WriteScope::Ordinary,
+            Self::OwnedStop => lifecycle.fence_for(WriteScope::Ordinary),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
-            Self::LowPower { generation } => WriteScope::LowPowerCleanup { generation },
+            Self::LowPower { generation } => {
+                lifecycle.fence_for(WriteScope::LowPowerCleanup { generation })
+            }
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-lighting-policy-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            Self::DisplayOff { generation } => lifecycle.display_off_fence(generation),
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            Self::InFlight { generation } => {
+                lifecycle.in_flight_fence(generation, super::drain_plan::LOW_POWER_WINDOW)
+            }
         }
     }
 }
@@ -170,14 +244,25 @@ pub(super) trait ReadCustody: Send + Sync {
     fn authorize_frame(&self) -> Option<ReadAdmission> {
         None
     }
-    /// The owned cleanup admission of `scope`: the owned-Stop one, and the
-    /// low-power one only where a custody admits it itself.
+    /// The owned cleanup admission of `scope`: the owned-Stop one, and any
+    /// other only where a custody admits it itself.
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
         match scope {
             CleanupScope::OwnedStop => self.authorize_owned_stop(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             CleanupScope::LowPower { .. } => None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-lighting-policy-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            CleanupScope::DisplayOff { .. } => None,
+            #[cfg(all(
+                feature = "service-hyperboost-v1",
+                feature = "service-profile-triggers-v1"
+            ))]
+            CleanupScope::InFlight { .. } => None,
         }
     }
     /// The low-power gate's generation (`Lifecycle::resume_generation`). It
@@ -601,12 +686,19 @@ pub(super) fn authorize_original_frame(
         ..proof
     })
 }
-/// `ReadLease`'s low-power cleanup admission: `authorize_original` at the
-/// suspend generation's lifecycle fence (`Lifecycle::fence_for`) instead of
-/// the ordinary epoch, with the same live origin trust, original custody and
-/// generation. No fence refuses before origin trust is read, so a resumed
-/// generation never latches the custody unavailable.
-#[cfg(feature = "service-keyboard-driver-mode-v1")]
+/// `ReadLease`'s low-power and display-off cleanup admission:
+/// `authorize_original` at the scope's gate generation (`CleanupScope::fence`)
+/// instead of the ordinary epoch, with the same live origin trust, original
+/// custody and generation. No fence refuses before origin trust is read, so an
+/// ended generation never latches the custody unavailable.
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    )
+))]
 fn low_power_admission(
     state: &AtomicU8,
     committed: io::Result<bool>,
@@ -963,22 +1055,47 @@ impl ReadCustody for ReadLease {
             },
         )
     }
-    /// The low-power scope is `authorize` at that suspend generation's own
-    /// fence (`Lifecycle::fence_for`, through `low_power_admission`) instead
-    /// of the ordinary epoch, so a lock or unlock during the suspend leaves
-    /// it admitted: the same live origin trust, original custody and
-    /// generation.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    /// The low-power and display-off scopes are `authorize` at their own gate
+    /// generation's fence (`CleanupScope::fence`, through
+    /// `low_power_admission`) instead of the ordinary epoch, so a lock or
+    /// unlock leaves them admitted: the same live origin trust, original
+    /// custody and generation. An exit in flight keeps them after Stop
+    /// revoked the origin, on the owned-Stop trust that `authorize_owned_stop`
+    /// reads (`CleanupScope::InFlight`).
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        let CleanupScope::LowPower { generation } = scope else {
+        if scope == CleanupScope::OwnedStop {
             return self.authorize_owned_stop();
-        };
-        let write = openblade_domain::low_power_gate::WriteScope::LowPowerCleanup { generation };
+        }
+        if scope.is_in_flight() {
+            use crate::loaded_origin::lifetime::through_stop;
+            return low_power_admission(
+                &self.state,
+                through_stop(self.origin.committed(), || {
+                    self.origin.owned_stop_committed()
+                }),
+                || {
+                    through_stop(self.origin.mailbox_mapping(), || {
+                        self.origin.owned_stop_mapping()
+                    })
+                    .map(drop)
+                },
+                scope.fence(&self.origin.lifecycle),
+                self.proof,
+            );
+        }
         low_power_admission(
             &self.state,
             self.origin.committed(),
             || self.origin.mailbox_mapping().map(drop),
-            self.origin.lifecycle.fence_for(write),
+            scope.fence(&self.origin.lifecycle),
             self.proof,
         )
     }
@@ -1453,6 +1570,10 @@ type FenceFn = Rc<dyn Fn() -> Option<WriteFence>>;
 /// The public machine facts the runtime decides at each status (`retain_public`).
 #[cfg(feature = "service-lighting-policy-v1")]
 type PublicFn = Rc<dyn Fn(Snapshot) -> Snapshot>;
+/// The Windows Dynamic Lighting advisory for the model a status verifies
+/// (`retain_advisory`).
+#[cfg(feature = "service-dynamic-lighting-v1")]
+type AdvisoryFn = Rc<dyn Fn(Option<&str>) -> Option<openblade_domain::dynamic_lighting::Advisory>>;
 #[cfg(feature = "service-thermal-mutation-v1")]
 type MutationLane = (Worker<ReadAdmission>, PermitRef);
 
@@ -1545,6 +1666,9 @@ pub(super) struct ReadSource {
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
     public: Rc<std::cell::OnceCell<PublicFn>>,
+    // The Agent's Dynamic Lighting observation (`with_advisory`).
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    advisory: Rc<std::cell::OnceCell<AdvisoryFn>>,
     // Managed `PerformanceShortcutPreview`, published with every active
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
@@ -1645,6 +1769,11 @@ impl ReadSource {
             ..self
         }
     }
+    /// Names the laptop `model` in the firmware versions, as the capture does.
+    #[cfg(all(test, feature = "service-dynamic-lighting-v1"))]
+    pub(super) fn identify_laptop_for_tests(&self, model: &str) {
+        self.firmware.identify_for_tests(model);
+    }
     #[cfg(all(test, feature = "service-live-readings-v1"))]
     fn with_gpu_for_tests(self, factory: gpu_temperature::Factory) -> Self {
         Self {
@@ -1704,6 +1833,8 @@ impl ReadSource {
             journal_verdict: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            advisory: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
             shortcut_preview: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1933,6 +2064,12 @@ impl ReadSource {
             let firmware = self.firmware.poll(now);
             next.active = next.active.with_firmware_versions(firmware.clone());
             next.inactive = next.inactive.with_firmware_versions(firmware);
+            // The advisory is for the model those versions name.
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            {
+                next.active = self.with_advisory(next.active);
+                next.inactive = self.with_advisory(next.inactive);
+            }
         }
         if serde_json::to_vec(&next.active)? == serde_json::to_vec(&current.active)?
             && serde_json::to_vec(&next.inactive)? == serde_json::to_vec(&current.inactive)?
@@ -1957,6 +2094,8 @@ impl ReadSource {
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
+    /// - The Windows Dynamic Lighting advisory of the verified model
+    ///   (`with_advisory`).
     ///
     /// A publication that derives `writesBlocked` derives it before this
     /// step, which can only add a block.
@@ -1964,7 +2103,19 @@ impl ReadSource {
         let value = value.with_device_verification(self.retained_verified());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        #[cfg(feature = "service-dynamic-lighting-v1")]
+        let value = self.with_advisory(value);
         value
+    }
+    /// `value` with the advisory its verified model has now, Unknown without
+    /// one or for an unverified laptop.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    fn with_advisory(&self, value: Snapshot) -> Snapshot {
+        let advisory = self
+            .advisory
+            .get()
+            .and_then(|advisory| advisory(value.verified_model_number()));
+        value.with_dynamic_lighting_advisory(advisory)
     }
     /// Whether this source's confirmed read verifies the exact device now
     /// (`device_verification`): reads are admitted, under the device proof
@@ -2674,6 +2825,15 @@ impl ReadSource {
             "the public projection is installed once"
         );
     }
+    /// The runtime's Windows Dynamic Lighting advisory, installed once as it is
+    /// composed (`Runtime::retain_public_status`).
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    pub(super) fn retain_advisory(&self, advisory: AdvisoryFn) {
+        assert!(
+            self.advisory.set(advisory).is_ok(),
+            "the advisory is installed once"
+        );
+    }
     /// `value` with the public machine facts the runtime decides now. Every
     /// status `current_policy` or `project_beside_thermal` projects carries
     /// them, as does a publication that rebases another family's result on
@@ -3180,7 +3340,9 @@ impl ReadSource {
     }
     /// One owned cleanup job under `scope`: the permit's admission must be
     /// the custody's cleanup admission of that scope, so a low-power job
-    /// runs only while its suspend generation is current.
+    /// runs only while its suspend generation is current. The display-off
+    /// scope admits only the HyperBoost exit, which writes managed's Balanced
+    /// restore and nothing else (`Permit::restores_only`).
     pub(super) async fn mutate_cleanup_in(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3204,6 +3366,23 @@ impl ReadSource {
         // fan write in this process makes the fans owned, and the fence
         // refuses that write.
         if self.fan_stop_fenced() && !permit.is_fan() {
+            return Err(deny());
+        }
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if matches!(scope, CleanupScope::DisplayOff { .. }) && !permit.restores_only() {
+            return Err(deny());
+        }
+        // An exit in flight is the rest of a job already running: it admits
+        // no job of its own.
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        if scope.is_in_flight() {
             return Err(deny());
         }
         #[cfg(any(
@@ -3267,6 +3446,37 @@ impl ReadSource {
         self.live.mutating();
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
         self.fan_stop_supply.clear();
+    }
+    /// Joins an owned HyperBoost exit that Stop overtook, for at most
+    /// `share`, and then ends it (`Permit::in_flight`), whatever ended the
+    /// join. An exit not in flight is cancelled as any other job is. Returns
+    /// at once when the last registered job is not such an exit.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) async fn join_owned_exit(&self, share: std::time::Duration) -> io::Result<()> {
+        use crate::discovery::performance::mutation::Permit;
+        struct End(Arc<dyn Permit>);
+        impl Drop for End {
+            fn drop(&mut self) {
+                if let Some(ended) = self.0.in_flight() {
+                    ended.store(true, Ordering::Release);
+                }
+            }
+        }
+        let exit = self
+            .mutation
+            .borrow()
+            .as_ref()
+            .map(|(_, exit)| exit.clone());
+        let Some(exit) = exit.filter(|exit| exit.cleanup() && exit.restores_only()) else {
+            return Ok(());
+        };
+        let _end = End(exit);
+        tokio::time::timeout(share, self.drain_active())
+            .await
+            .unwrap_or(Ok(()))
     }
     /// Joins active mutation work and stops the reader. The next read restarts
     /// it (`stop_reader`), so the caller may return without a mutation.
@@ -3615,10 +3825,17 @@ mod tests {
         assert!(authorize_original(&state, Ok(true), || Ok(()), proof).is_none());
     }
 
-    /// The low-power admission carries the generation's fence, not the
+    /// A generation cleanup's admission carries its own fence, not the
     /// proof's epoch; without a fence it refuses before origin trust, so a
     /// lost origin is not latched; with one it is `authorize_original`.
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    #[cfg(any(
+        feature = "service-keyboard-driver-mode-v1",
+        all(
+            feature = "service-hyperboost-v1",
+            feature = "service-lighting-policy-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     #[test]
     fn the_low_power_admission_carries_the_generation_fence() {
         let state = AtomicU8::new(0);
@@ -3850,7 +4067,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installed_custom_manual_high_high_replaces_old_levels_automatic_rejects() {
+    async fn installed_custom_unoffered_pairs_replace_old_levels_under_manual_and_automatic_fans() {
         use crate::discovery::performance::worker_tests::{CustomIo, custom_io_worker};
         let io = CustomIo::new();
         let custody = Arc::new(InjectedCustody {
@@ -3886,17 +4103,28 @@ mod tests {
         assert_eq!(json["confirmedState"]["fans"], 3);
         assert!(json["confirmedState"]["customPerformance"].is_null());
         assert!(serde_json::to_value(publisher.borrow().active.clone()).unwrap()["confirmedState"]["customPerformance"].is_null());
-        let completed = source.last.borrow().as_ref().unwrap().1;
+        // With Automatic fans, and at a level Synapse alone sets, the reading
+        // stays confirmed: only its levels are unknown.
         io.fan.store(0, Ordering::Release);
-        assert!(
-            source
+        for cpu in [2, 4] {
+            io.cpu.store(cpu, Ordering::Release);
+            let observed = source
                 .observe(status(0), deadline(), publisher.clone())
                 .await
                 .unwrap()
-                .is_none()
-        );
-        assert_eq!(source.last.borrow().as_ref().unwrap().1, completed);
-        assert!(serde_json::to_value(publisher.borrow().active.clone()).unwrap()["confirmedState"]["customPerformance"].is_null());
+                .unwrap();
+            // The convergence rule still tells it from levels not read, also
+            // in a status that only retains this one's confirmed state.
+            #[cfg(feature = "service-profile-triggers-v1")]
+            for status in [&observed, &status(0).retained_mailbox(&observed, 9)] {
+                assert!(status.confirmed_thermal().unoffered_custom);
+            }
+            let json = serde_json::to_value(observed).unwrap();
+            assert_eq!(json["confirmedState"]["performance"], 5);
+            assert_eq!(json["confirmedState"]["fans"], 0);
+            assert!(json["confirmedState"]["customPerformance"].is_null());
+        }
+        let completed = source.last.borrow().as_ref().unwrap().1;
         source
             .decorate_at(&publisher, None, completed + RETENTION_WINDOW)
             .unwrap();

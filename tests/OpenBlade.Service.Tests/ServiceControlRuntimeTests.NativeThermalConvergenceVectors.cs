@@ -9,7 +9,7 @@ namespace OpenBlade.Service.Tests;
 // policy requests from its own derivation. These rows pin what managed publishes
 // and replies for the same inputs: each status row drives the managed runtime from
 // the row's saved policy, saved intent and confirmed state through one observation,
-// and records the thermalConvergence member as the v92 status codec writes it. Each
+// and records the thermalConvergence member as the v94 status codec writes it. Each
 // reply row runs one policy request from the row's saved preferences and records
 // the result and the stored preferences. The Rust tests replay both.
 public sealed partial class ServiceControlRuntimeTests
@@ -142,6 +142,8 @@ public sealed partial class ServiceControlRuntimeTests
             Fans = (FanMode?)(int?)confirmed["fans"],
             HyperBoostActive = (bool?)confirmed["hyperBoost"],
             CustomPerformance = CustomLevels(confirmed["custom"]),
+            UnofferedCustomPerformance = CustomLevels(confirmed["unoffered"]) is { } unoffered
+                ? new(unoffered.Cpu, unoffered.Gpu) : null,
         };
         if ((bool?)row["unsettled"] == true)
         {

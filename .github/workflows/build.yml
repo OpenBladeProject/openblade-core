@@ -261,6 +261,11 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Solution tests failed with exit code $LASTEXITCODE." }
           }
 
+      - name: Test the native Setup lifecycle
+        if: matrix.shard == 'solution'
+        shell: pwsh
+        run: ./build/Test-NativeSetupLifecycle.ps1
+
       - name: Test Capture
         if: matrix.shard == 'capture'
         run: >-

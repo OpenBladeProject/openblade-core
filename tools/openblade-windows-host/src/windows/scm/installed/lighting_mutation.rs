@@ -287,6 +287,10 @@ pub(super) struct Session {
     /// public `lightingSuppressions` member.
     #[cfg(feature = "service-lighting-policy-v1")]
     suppressions: Cell<Suppressions>,
+    /// The Agent's last accepted Windows Dynamic Lighting observation
+    /// (`lighting_advisory.rs`): never saved, and read by status alone.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    advisory: RefCell<Option<advisory::Observation>>,
     /// Managed's explicit ownership, pause message and restore cadence
     /// (`lighting_restore.rs`).
     #[cfg(feature = "service-lighting-restore-v1")]
@@ -297,6 +301,10 @@ pub(super) struct Session {
         feature = "service-profile-triggers-v1"
     ))]
     display: Cell<Option<u32>>,
+    /// A display transition was refused before any submission and recorded:
+    /// the Service owes its write one attempt (`apply_owed_display`).
+    #[cfg(feature = "service-lighting-restore-v1")]
+    display_owed: Cell<bool>,
     /// A test's palette selector in place of `SystemRandom`.
     #[cfg(test)]
     random: RefCell<Option<RandomSource>>,
@@ -1830,6 +1838,9 @@ impl Runtime {
         #[cfg(feature = "service-lighting-restore-v1")]
         if restore_due {
             self.lighting.ownership.ran();
+            // A held suppression stops the restore, so a display report whose
+            // write is still owed goes first, as managed's does (14462).
+            self.apply_owed_display(mailbox).await?;
             self.restore_lighting(mailbox).await?;
         }
         Ok(())
@@ -2140,6 +2151,9 @@ fn store_deferred(
 mod controls;
 #[cfg(feature = "service-profiles-v1")]
 pub(in super::super) use controls::{StepRequest, lifetime as step_lifetime};
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[path = "lighting_advisory.rs"]
+mod advisory;
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "lighting_policy.rs"]
 mod policy;

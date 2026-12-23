@@ -50,6 +50,33 @@ fn thermal_sent(rig: &Rig, from: usize) -> usize {
         .filter(|(class, ..)| !matches!(*class, 0 | LIGHTING))
         .count()
 }
+/// Runs `act` inside the exit, at its `at`th adapter reading from now.
+fn at_power_read(rig: &Rig, at: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
+    let custody = Arc::downgrade(&rig.custody);
+    let mut state = rig.port.state.lock().unwrap();
+    let read = state.power_reads + at;
+    state.on_power = Some(Arc::new(move |reads| {
+        if reads == read {
+            act(&custody.upgrade().unwrap());
+        }
+    }));
+}
+/// Runs `act` as the exit's `nth` setter is sent, after its intent row and
+/// before its acknowledgement.
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    feature = "service-lighting-policy-v1"
+))]
+fn at_setter(rig: &Rig, nth: usize, act: impl Fn(&Custody) + Send + Sync + 'static) {
+    let custody = Arc::downgrade(&rig.custody);
+    let mut state = rig.port.state.lock().unwrap();
+    let setter = state.writes + nth;
+    state.before_write = Some(Arc::new(move |number| {
+        if number == setter {
+            act(&custody.upgrade().unwrap());
+        }
+    }));
+}
 /// What a Stop that exited nothing left: no setter, no row, HyperBoost on
 /// and still owned.
 fn assert_left_owned(rig: &Rig, writes_before: usize, rows_before: usize) {
@@ -255,6 +282,123 @@ async fn a_fenced_startup_exits_nothing_at_stop() {
     }
 }
 
+/// Managed's exit at Stop is Blocked while a one-shot laptop-control write
+/// is unconfirmed (ServiceControlRuntime.cs 6932), after the guardian's
+/// check: nothing is read or sent, no row is written, the journal keeps the
+/// ownership and the Stop reports it. The exit refuses before it captures
+/// the Service's cleanup admission.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+#[tokio::test]
+async fn a_pending_one_shot_record_exits_nothing_at_stop() {
+    use crate::installed::readiness::tests::mutation::one_shot::pend;
+    let rig = owned().await;
+    let (custody, captures) = (rig.custody.clone(), Arc::new(AtomicUsize::new(0)));
+    let counted = captures.clone();
+    rig.runtime.read_cleanup(move |passed, scope| {
+        counted.fetch_add(1, Ordering::AcqRel);
+        CleanupFresh::capture(custody.clone(), passed, scope)
+    });
+    pend(&rig).await;
+    let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+    let error = stop(&rig).await.unwrap_err().to_string();
+    assert!(
+        error.contains(NOT_EXITED) && !error.contains("unresolved"),
+        "{error}"
+    );
+    assert_eq!(sent(&rig), from);
+    assert_eq!(captures.load(Ordering::Acquire), 0);
+    assert_left_owned(&rig, before, rows);
+}
+
+/// A refusal of the exit itself, and how it is arranged.
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[derive(Clone, Copy, Debug)]
+enum Refusal {
+    #[cfg(feature = "service-fan-stop-v1")]
+    Guardian,
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    OneShot,
+}
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+impl Refusal {
+    const ALL: &[Self] = &[
+        #[cfg(feature = "service-fan-stop-v1")]
+        Self::Guardian,
+        #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+        Self::OneShot,
+    ];
+    async fn arrange(self, rig: &Rig) {
+        match self {
+            #[cfg(feature = "service-fan-stop-v1")]
+            Self::Guardian => crate::installed::readiness::tests::mutation::fan_stop::fence(
+                rig,
+                openblade_domain::fan_stop::reservation::StartupDisposition::Unresolved,
+            ),
+            #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+            Self::OneShot => {
+                crate::installed::readiness::tests::mutation::one_shot::pend(rig).await;
+            }
+        }
+    }
+}
+/// Takes a reading that shows firmware out of owned HyperBoost.
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+async fn seen_out(rig: &Rig) {
+    rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
+    observed(rig, 1).await;
+}
+
+/// Managed decides whether HyperBoost is still owned
+/// (ServiceControlRuntime.cs 13257-13290) before the guardian's recovery
+/// (6909) or an unconfirmed one-shot write (6932) can block the exit. A
+/// reading that ended the ownership therefore leaves the Stop nothing to
+/// report, whether firmware stayed out or a HyperBoost was entered outside
+/// OpenBlade since. Nothing is read or sent. The journal is settled under
+/// the cleanup admission and left as it was without one. The same refusals
+/// still hold an owned HyperBoost
+/// (`a_fenced_startup_exits_nothing_at_stop`,
+/// `a_pending_one_shot_record_exits_nothing_at_stop`).
+#[cfg(any(
+    feature = "service-fan-stop-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[tokio::test]
+async fn an_ended_ownership_precedes_the_exits_refusals_at_stop() {
+    for refusal in Refusal::ALL {
+        for (composed, selector) in [
+            (true, SELECTOR_BALANCED),
+            (true, SELECTOR_HYPERBOOST),
+            (false, SELECTOR_HYPERBOOST),
+        ] {
+            let case = format!("{refusal:?} {composed} {selector}");
+            let rig = owned().await;
+            if composed {
+                cleanup(&rig);
+            }
+            seen_out(&rig).await;
+            rig.port.state.lock().unwrap().selectors = [selector; 2];
+            refusal.arrange(&rig).await;
+            let (rows, from) = (journal(&rig).len(), sent(&rig));
+            stop(&rig).await.unwrap();
+            assert_eq!(thermal_sent(&rig, from), 0, "{case}");
+            assert_eq!(selectors(&rig), [selector; 2], "{case}");
+            let settled: &[(i64, u64)] = if composed { &[(100, 0), (100, 6)] } else { &[] };
+            assert_eq!(rows_after(&rig, rows), settled, "{case}");
+            assert_eq!(owns(&rig), !composed, "{case}");
+            assert!(!pending(&rig), "{case}");
+        }
+    }
+}
+
 /// A competing controller that appears once the exit's job is running ends
 /// it at its next authorization: every row and exchange is admitted afresh
 /// under the cleanup admission, so nothing follows the lost admission. At
@@ -273,17 +417,9 @@ async fn a_cleanup_admission_lost_inside_the_exit_stops_before_the_next_setter()
     for (at, expected, submitted) in cases {
         let rig = owned_with_cleanup().await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
-        let custody = Arc::downgrade(&rig.custody);
-        {
-            let mut state = rig.port.state.lock().unwrap();
-            let read = state.power_reads + at;
-            state.on_power = Some(Arc::new(move |reads| {
-                if reads == read {
-                    let custody = custody.upgrade().unwrap();
-                    custody.controller.store(true, Ordering::Release);
-                }
-            }));
-        }
+        at_power_read(&rig, at, |custody| {
+            custody.controller.store(true, Ordering::Release);
+        });
         let error = stop(&rig).await.unwrap_err().to_string();
         assert!(error.contains(NOT_EXITED), "{at}: {error}");
         assert_eq!(error.contains("unresolved"), submitted > 0, "{at}: {error}");
@@ -593,26 +729,26 @@ mod beside_the_keyboard {
 
     /// The serving loop's keyboard step, which prepares a new suspend
     /// generation first (`GuardedStatus::maintain_driver_mode`).
-    async fn keyboard_tick(rig: &Rig) {
-        rig.held(
-            HeldClock::CatchUp,
-            Box::pin(async {
-                let maintain = rig.source.lock().await.maintain_driver_mode();
-                if let Some(maintain) = maintain {
-                    maintain.await.unwrap();
-                }
-            }),
-        )
-        .await
+    pub(super) async fn keyboard_tick(rig: &Rig) {
+        let work = Box::pin(async {
+            let maintain = rig.source.lock().await.maintain_driver_mode();
+            if let Some(maintain) = maintain {
+                maintain.await.unwrap();
+            }
+        });
+        // The suspend's window is on this clock, and only the tick's own job
+        // threads move it: a loaded host spends none of it.
+        crate::installed::readiness::tests::mutation::frozen(&rig.port, work).await;
+        rig.port.arrive(None, None);
     }
-    fn keyboard(rig: &Rig) -> u8 {
+    pub(super) fn keyboard(rig: &Rig) -> u8 {
         rig.port.state.lock().unwrap().device_mode
     }
     /// `owned_with_cleanup` whose keyboard the owner then claimed.
-    async fn owned_with_keyboard() -> Rig {
+    pub(super) async fn owned_with_keyboard() -> Rig {
         let rig = owned_with_cleanup().await;
         let observed = rig
-            .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{observed}");
         keyboard_tick(&rig).await;
@@ -632,7 +768,7 @@ mod beside_the_keyboard {
                 .position(|(class, command, ..)| (*class, *command) == (13, 2)),
         )
     }
-    fn prepared(rig: &Rig) -> (Option<Release>, Option<Exit>) {
+    pub(super) fn prepared(rig: &Rig) -> (Option<Release>, Option<Exit>) {
         (
             rig.runtime.low_power_outcome_for_tests(),
             rig.runtime.low_power_hyperboost_for_tests(),
@@ -656,23 +792,16 @@ mod beside_the_keyboard {
 
     /// A pending one-shot record holds the keyboard in Driver mode at Stop,
     /// as managed's release refuses (ServiceControlRuntime.cs 13859), while
-    /// the fan handback and HyperBoost's exit still reach firmware's own
-    /// state: native's declared difference from managed, which pauses both
-    /// (`one_shot_mutation`), since those writes touch none of the one-shot
-    /// controls and the handoff is reached directly.
+    /// the fan handback still reaches firmware's own state: native's
+    /// declared difference from managed, which pauses it
+    /// (`one_shot_mutation`), since its writes touch none of the one-shot
+    /// controls and the handoff is reached directly. The fan request read
+    /// firmware out of HyperBoost, which ended that ownership, so the record
+    /// leaves the Stop no exit to refuse.
     #[cfg(feature = "service-one-shot-laptop-controls-v1")]
     #[tokio::test]
-    async fn a_pending_one_shot_record_holds_the_keyboard_but_not_the_handoff_at_stop() {
+    async fn a_pending_one_shot_record_holds_the_keyboard_but_not_the_fans_at_stop() {
         use crate::installed::readiness::tests::mutation::one_shot::pend;
-        // Owned HyperBoost is exited to Balanced.
-        let rig = owned_with_keyboard().await;
-        pend(&rig).await;
-        stop(&rig).await.unwrap();
-        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
-        assert!(!owns(&rig) && !pending(&rig));
-        assert_eq!(keyboard(&rig), DRIVER);
-        assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
-        // Owned manual fans are handed back to Automatic.
         let rig = owned_with_keyboard().await;
         rig.port.state.lock().unwrap().selectors = [SELECTOR_BALANCED; 2];
         let fan = rig.request(fan_request(182, Some(1), 3700)).await;
@@ -681,8 +810,88 @@ mod beside_the_keyboard {
         stop(&rig).await.unwrap();
         assert_eq!(rig.port.state.lock().unwrap().fans, [0; 2]);
         assert!(!rig.storage.outstanding_fan());
+        assert!(!owns(&rig));
         assert_eq!(keyboard(&rig), DRIVER);
         assert_eq!(rig.runtime.driver_mode_release(), Some(Release::Unsettled));
+    }
+
+    /// Stops the origin the custody reads (`owned_for_stop`).
+    fn stop_origin(custody: &Custody) {
+        let origin = custody.origin_for_fan.lock().unwrap();
+        origin.as_ref().unwrap().stop();
+    }
+    /// `owned_with_keyboard`, whose custody reads the origin's lifetime as
+    /// `ReadLease` does.
+    async fn owned_for_stop() -> Rig {
+        let rig = owned_with_keyboard().await;
+        *rig.custody.origin_for_fan.lock().unwrap() = Some(rig.origin.clone());
+        rig
+    }
+
+    /// A suspend's own exit that Stop overtakes finishes too, on the
+    /// revoked origin's owned-Stop trust: as setter 1 is sent, at setter 2's
+    /// own adapter reading, and as setter 2 is sent. Each setter is sent once
+    /// and the Stop succeeds. The keyboard was released before the exit
+    /// began. The Stop that also drops the exit's caller is the same path for
+    /// both scopes (`a_stop_that_drops_the_tick_still_waits_for_the_exit`).
+    #[tokio::test]
+    async fn a_stop_waits_for_a_suspend_exit_in_flight() {
+        let points: [(&str, Arrange); 3] = [
+            ("setter 1", |rig| at_setter(rig, 1, stop_origin)),
+            ("between the setters", |rig| {
+                at_power_read(rig, 3, stop_origin);
+            }),
+            ("setter 2", |rig| at_setter(rig, 2, stop_origin)),
+        ];
+        for (point, arrange) in points {
+            let rig = owned_for_stop().await;
+            let (rows, from) = (journal(&rig).len(), sent(&rig));
+            arrange(&rig);
+            suspend(&rig);
+            keyboard_tick(&rig).await;
+            assert!(rig.origin.verify().is_err(), "{point}");
+            assert_eq!(keyboard(&rig), NORMAL, "{point}");
+            rig.drain().await.unwrap();
+            assert_eq!(
+                mode_setters(&rig, from),
+                BALANCED_PAIR.map(|p| p.to_vec()),
+                "{point}"
+            );
+            assert_eq!(
+                rows_after(&rig, rows),
+                [0, 1, 2, 3, 4, 5].map(|progress| (BALANCED, progress)),
+                "{point}"
+            );
+            assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2], "{point}");
+            assert!(!owns(&rig) && !pending(&rig), "{point}");
+        }
+    }
+
+    /// A Stop that overtakes a suspend's exit before its first setter's
+    /// intent ends it with nothing submitted, and cannot make its own: the
+    /// low-power gate refuses `CleanupScope::OwnedStop`. HyperBoost stays on
+    /// and owned, and the Stop reports it.
+    #[tokio::test]
+    async fn a_stop_before_a_suspend_exits_first_setter_leaves_hyperboost_on() {
+        let points: [(usize, &[(i64, u64)]); 2] = [(1, &[]), (2, &[(BALANCED, 0), (BALANCED, 6)])];
+        for (at, expected) in points {
+            let rig = owned_for_stop().await;
+            let (rows, before) = (journal(&rig).len(), writes(&rig));
+            at_power_read(&rig, at, stop_origin);
+            suspend(&rig);
+            keyboard_tick(&rig).await;
+            assert!(rig.origin.verify().is_err(), "{at}");
+            let error = rig.drain().await.unwrap_err().to_string();
+            assert!(
+                error.contains(NOT_EXITED) && !error.contains("unresolved"),
+                "{at}: {error}"
+            );
+            assert_eq!(writes(&rig), before, "{at}");
+            assert_eq!(rows_after(&rig, rows), expected, "{at}");
+            assert_eq!(selectors(&rig), [SELECTOR_HYPERBOOST; 2], "{at}");
+            assert!(owns(&rig) && !pending(&rig), "{at}");
+            assert_eq!(keyboard(&rig), NORMAL, "{at}");
+        }
     }
 
     /// No HyperBoost failure skips the keyboard release at Stop: an exit
@@ -863,6 +1072,60 @@ mod beside_the_keyboard {
             (DRIVER, [SELECTOR_HYPERBOOST; 2])
         );
         assert_left_owned(&rig, before, rows);
+    }
+
+    /// A low-power boundary's exit is Blocked while a one-shot
+    /// laptop-control write is unconfirmed (ServiceControlRuntime.cs 6932),
+    /// as the keyboard release is (13859): both are refused before anything
+    /// is sent. Once the record is read back, the next suspend exits.
+    #[cfg(feature = "service-one-shot-laptop-controls-v1")]
+    #[tokio::test]
+    async fn a_pending_one_shot_record_exits_nothing_at_a_suspend() {
+        use crate::installed::readiness::tests::mutation::one_shot::{pend, reconcile};
+        let rig = owned_with_keyboard().await;
+        pend(&rig).await;
+        let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
+        suspend(&rig);
+        keyboard_tick(&rig).await;
+        assert_eq!(
+            prepared(&rig),
+            (Some(Release::Unsettled), Some(Exit::Refused))
+        );
+        assert_eq!(thermal_sent(&rig, from), 0);
+        assert_eq!(keyboard(&rig), DRIVER);
+        assert_left_owned(&rig, before, rows);
+        resume(&rig);
+        reconcile(&rig).await;
+        suspend(&rig);
+        keyboard_tick(&rig).await;
+        assert_eq!(
+            prepared(&rig),
+            (Some(Release::Restored), Some(Exit::Exited))
+        );
+        assert_eq!(selectors(&rig), [SELECTOR_BALANCED; 2]);
+    }
+
+    /// An ended ownership precedes the exit's refusals at a suspend too: the
+    /// journal is settled, while the keyboard's release keeps its own.
+    #[cfg(any(
+        feature = "service-fan-stop-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    #[tokio::test]
+    async fn an_ended_ownership_precedes_the_exits_refusals_at_a_suspend() {
+        for refusal in Refusal::ALL {
+            let rig = owned_with_keyboard().await;
+            seen_out(&rig).await;
+            refusal.arrange(&rig).await;
+            let (rows, from) = (journal(&rig).len(), sent(&rig));
+            suspend(&rig);
+            keyboard_tick(&rig).await;
+            assert_eq!(prepared(&rig).1, Some(Exit::Settled), "{refusal:?}");
+            assert_eq!(keyboard(&rig), DRIVER, "{refusal:?}");
+            assert_eq!(thermal_sent(&rig, from), 0, "{refusal:?}");
+            assert_eq!(rows_after(&rig, rows), [(100, 0), (100, 6)], "{refusal:?}");
+            assert!(!owns(&rig) && !pending(&rig), "{refusal:?}");
+        }
     }
 
     /// A HyperBoost entered after a reading showed firmware out of the
@@ -1072,7 +1335,7 @@ mod under_a_stalled_observer {
         let rig = applied_game().await;
         cleanup(&rig);
         let observed = rig
-            .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000073","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+            .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000073","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
         assert_eq!(observed["success"], true, "{observed}");
         rig.held(
@@ -1171,7 +1434,7 @@ mod under_a_stalled_observer {
         for stall in [UNTIL_CANCELLED, THROUGH_CANCEL] {
             let rig = owned_with_cleanup().await;
             let observed = rig
-                .request(json!({"operation":"observeState","version":92,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
+                .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000072","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
                 .await;
             assert_eq!(observed["success"], true, "{observed}");
             rig.held(
@@ -1194,3 +1457,7 @@ mod under_a_stalled_observer {
         }
     }
 }
+
+#[cfg(feature = "service-lighting-policy-v1")]
+#[path = "hyperboost_display_off.rs"]
+mod display_off;

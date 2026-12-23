@@ -24,7 +24,7 @@ use tokio::{
 };
 
 #[cfg(feature = "cpu-worker-fixture")]
-use super::{Diagnostics, Readiness, STOP_TIMEOUT, Sample, Supervisor};
+use super::{Diagnostics, STOP_TIMEOUT, Sample, Supervisor};
 use super::{Exit, PrivateChild};
 
 mod native;
@@ -310,13 +310,7 @@ impl FixtureSupervisor {
     }
 
     pub async fn prepare(&mut self) -> bool {
-        self.prepare_readiness().await.is_some()
-    }
-
-    pub async fn prepare_readiness(&mut self) -> Option<Readiness> {
-        self.supervisor
-            .prepare_readiness(|| self.launcher.attach())
-            .await
+        self.supervisor.prepare(|| self.launcher.attach()).await
     }
 
     pub async fn sample(&mut self) -> Option<Sample> {

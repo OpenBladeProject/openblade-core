@@ -638,7 +638,7 @@ Four are served:
 | `pushUniformLightingFrame` | Blocked: standby, then the delegation, then unavailable controls, then "Uniform host-rendered lighting is unavailable for this laptop." No gate. |
 | `setKeyboardLightingControlMode(WindowsDynamicLighting)` | Blocked, "Windows Dynamic Lighting is not available for this keyboard.", before the saved mode is compared |
 | `setKeyboardLightingControlMode(OpenBlade)` | under the gate and the device-free preferences capture (the session's exact identity, with no lifecycle, power or competing-controller admission, as managed admits it): Stored "already" unless the saved mode delegates; otherwise the mode is saved, the other preferences kept, and the status published with managed's message, "OpenBlade keyboard lighting control is enabled. No lighting change was applied.", which the diagnostic history records as a Stored summary |
-| `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model |
+| `reportWindowsDynamicLightingAdvisory` | under the gate: the control session, then Blocked "does not match the verified laptop", since the exact model is not a listed LampArray model; [recorded](#windows-dynamic-lighting-advisory) for a listed one with `service-dynamic-lighting-v1` |
 
 `setExternalLightingOverridePolicy` and `setLightingSuppression` are served by
 slice L4b (below). `pulseReactiveKey`, `pushAmbientLightingFrame` and
@@ -664,11 +664,12 @@ replayed by `service_status/lighting_ops_tests.rs` and
 - Native reads member names in camelCase and numbers as JSON numbers only,
   where managed's web defaults read any case and quoted numbers
   (`mode/pascal-case`, `uniform/quoted-red`).
-- Native has no active-user SID apart from the caller's token: a report from
-  another user of the control session is answered as the active user's
-  (`advisory/other-user`), where managed refuses it with the session text. A
-  caller outside the control session is closed without a reply, as every
-  native mutation is (`advisory/lost-session`).
+- Without `service-dynamic-lighting-v1`, native has no active-user SID apart
+  from the caller's token: a report from another user of the control session
+  is answered as the active user's (`advisory/other-user`), where managed
+  refuses it with the session text. A caller outside the control session is
+  closed without a reply, as every native mutation is
+  (`advisory/lost-session`).
 - The uniform ladder reads the delegation and the controls from the latest
   published status, as managed reads its cached status. Native publishes
   `deviceVerified` while a retained read and its admission hold, and every
@@ -740,7 +741,9 @@ Off. `LastKnownLighting` remembers the unsuppressed lighting.
 The console display is read by the origin tick (`observe_console_display`,
 with `service-profile-triggers-v1`): each off or on transition is recorded
 whatever the policy, and outside the low-power gate it requests the
-display-off reason for the console user, as managed's lifecycle loop does. A
+display-off reason for the console user, as managed's lifecycle loop does. Owned
+HyperBoost exits first at a display-off
+([Owned HyperBoost](windows-native-thermal-mutation.md#owned-hyperboost-service-hyperboost-v1)). A
 user activation on the lifecycle tick clears the reasons and what they owe,
 and a saved profile removes the reasons its policy at the last classified power
 no longer enables.
@@ -781,10 +784,29 @@ controller.
   enables applies it; one that names a reason it does not enable is refused
   first and applies nothing. The display tick asks only on a transition, so it does not retry
   the owed write, and a user activation clears it. The Service's display
-  tick records a display-off the same way. Any other refusal of the write
-  capture is the request's own refusal (Blocked): nothing is recorded or owed,
-  so the Agent that retries finds the table as it was. Slice L4e writes the
-  locked console session's change at once and retires this fallback.
+  tick records a display-off the same way. Slice L4e writes the locked console
+  session's change at once and retires this fallback.
+- Any other refusal of the write capture, and an adapter that cannot be
+  classified, submit nothing (`refuse_unsent`). What follows depends on who
+  asked:
+  - The Session Agent gets its refusal (Blocked), and nothing is recorded or
+    owed, so the Agent that retries finds the table as it was. Managed records
+    an unclassified refusal for the Agent too.
+  - The Service's own display report is recorded and its write owed, as
+    managed's `RecordLightingSuppressionBlockedByPowerClassification` does
+    (20562): the origin tick consumed the transition, and a display-on lost
+    here would leave the display-off reason held, at which every restore stops,
+    so the keyboard stayed dark until the display went off and on again. With
+    L4e the restore pass makes one attempt before it restores
+    (`apply_owed_display`, managed 14462 and 20588), every 15 seconds or at a
+    lifecycle boundary. It goes through the report's own ladder with a fresh
+    capture and classification, at the state the table holds then. Another
+    refusal before any submission owes it again. A pause, the low-power gate
+    and a latched doubt keep it owed without a read. It is spent when a write
+    is made, by the pass or by a request, so a write that may have been
+    submitted is not repeated. Without L4e the next policy request writes it.
+    Managed owes only the unclassified refusal; native also owes a refused
+    capture, which managed's display report does not meet.
 - A profile save that removes the last held reason restores the lighting
   through the full admission and the gate. When the restore is not Applied
   the save replies Stored (a Failed reconciliation stays Failed): a save that
@@ -1310,6 +1332,98 @@ warning, and a Static request in low power. The replays
 `the_managed_standby_request_row_replays`) match every status and text and
 assert the renderer deviation above.
 
+## RZ09-0528 host-rendered effects (slice K8a)
+
+`lighting_effects/rz09_0528.rs` and the files beside it port the keyboard
+effects managed renders for the RZ09-0528 (`1532:02C6`) as pure functions.
+Settings, the random seed, key pulses, session frames and the elapsed time go
+in; the 6x17 canvas and its six 55-byte payload rows come out. The reference is
+`Rz090528SynapseEffects.cs`, `Rz090528MatrixLighting.cs`,
+`Rz090528RegionalFrameProjection.cs` and `CreateEffect` in
+`Rz090528BrightnessLightingFactory.cs`.
+
+No Service or Agent build contains this code. Only a test build with
+`service-lighting-effects-v2` compiles the module, so there is no new feature,
+marker, manifest entry or CI lane, and no dead-code allowance.
+`only_tests_build_the_rz09_0528_renderers` fails when the module leaves its
+test gate or another source names it, and
+`the_host_rendered_effects_build_no_command` covers its files. The slice that
+adds this model's frame writer lifts the gate.
+
+### Requests
+
+`settings::request` refuses what managed refuses: settings that fail
+`is_well_formed`, an effect the model's contract row does not list, a Sequence
+for another keyboard, and Breathing or Reactive without parameters. Those last
+two are well formed, but `CreateEffect` has no case for them on this model; the
+RZ09-0581 accepts them. Off is a request without a renderer.
+
+### What is shared with the RZ09-0581
+
+The two models share what managed defines identically for both: interpolation
+between captured frames, color scaling, the random color pair, the Starlight
+timing, the pulse ages, the Ripple bands and the Sequence timeline. The layout,
+projection and oracle readers are shared too, and take each model's values as
+one argument. The RZ09-0581 vectors are unchanged and still pass.
+
+These belong to the RZ09-0528 and are never read from the other model:
+
+| Item | RZ09-0528 |
+| --- | --- |
+| Rounding | Half to even. The RZ09-0581 rounds half away from zero. |
+| Palette | 24 colors in the model's own order |
+| Spectrum | 34,034 ms, in six sectors |
+| Breathing | 7 s: a 2 s fade in, 1.5 s full, a 2 s fade out, 1.5 s black |
+| Reactive | 0.5, 1.5 or 2 s fade |
+| Tidal | 100 captured frames in 5 s |
+| Wave and Wheel | 25 captured frames in 1 s |
+| Fire | 171 captured frames in 8.55 s, faded in over the first 3.5 s |
+| Frame interval | 33.3333 ms for every animated effect; there is no 60 Hz choice |
+| Layout | `Blade16AmdKeyboardLightingLayout.json`, its six tables and its holes |
+| Right Alt | Canvas slot 91. Slot 94 has no key and takes no pulse. |
+| Frame | Six rows of `FF row 00 10` and 17 RGB colors, instead of one report |
+
+The layout and the three oracle fixtures are embedded byte for byte. Each must
+match its approved SHA-256 and every reviewed member, or its effects are
+unsupported.
+
+### Vectors
+
+`WindowsNativeRz090528LightingVectorTests` records
+`tests/data/rz09-0528-lighting-effect-vectors.json` from the managed classes.
+Set `OPENBLADE_REGENERATE_NATIVE_RZ09_0528_LIGHTING_VECTORS` to 1 to rewrite it.
+The native tests replay:
+
+- 67 requests, of which managed refuses 39;
+- 1,127 single frames with their delays, over every effect, color mode,
+  direction and duration: both sides of each period end and phase change, late
+  frames, uptimes up to the largest `TimeSpan`, two seeds, a pulse offered to
+  every slot, and session frames that light a hole. Each digest covers the
+  canvas and its rows in all six physical layouts;
+- 58 runs of 250 or 750 consecutive frames, one digest each;
+- managed's own fingerprint of all 256 layout bytes.
+
+In a release build the most expensive frame is Ripple with every key pulsed at
+once, at about 29 microseconds with its projection and rows. Every other effect
+takes about 2 microseconds or less. A frame allocates nothing.
+
+### Differences from managed
+
+- The seed is drawn only for random Breathing and random Tidal. Managed draws
+  one for every Breathing and Tidal effect.
+- An effect that holds its frame has no next delay. Managed returns an infinite
+  wait for Static, Ambient Awareness and Audio Meter, and null for a Sequence of
+  one frame or one that ended.
+- A refused pulse, session frame or negative time returns `false` or `None`
+  where managed throws. A pulse for slot 94 is refused, which managed's port
+  ignores before it reaches the effect.
+
+### Still to do
+
+The writer slice needs the row and latch commands, their transaction IDs, the
+frame deadlines, activation, brightness steps, restoration and the served mask,
+each from this model's managed port. Nothing here has run on a laptop.
+
 ## Guards
 
 `lighting_guard_tests.rs` fails when non-test source names a lighting setter,
@@ -1375,9 +1489,65 @@ writes these commands in Driver mode; a Service without
 which no physical run has observed for the setters. When the keyboard feature
 is composed, run the checks in both modes.
 
+## Windows Dynamic Lighting advisory
+
+`service-dynamic-lighting-v1` keeps what the Session Agent reports with
+`reportWindowsDynamicLightingAdvisory` and publishes it as
+`windowsDynamicLightingAdvisory` (Unknown 0, Off 1, May control 2), as managed's
+`ServiceControlRuntime.WindowsDynamicLighting.cs` does. It is off by default,
+its marker is the feature's name, and both package readers refuse both. The
+Agent half is
+[Native Agent Windows Dynamic Lighting observation](windows-native-agent-dynamic-lighting.md).
+Without the feature the member is absent, which decodes as Unknown.
+
+The feature needs `service-lighting-policy-v1`, which serves the request,
+`service-live-readings-v1`, whose `firmware.modelNumber` the report must match,
+and `service-profile-triggers-v1`, which knows the console user and its
+activation.
+
+- A report is recorded (Stored, "The Windows Dynamic Lighting observation was
+  recorded. No lighting change was applied.") when its caller is the console
+  session's signed-in user and it names the verified, listed laptop. Otherwise
+  it is Blocked with managed's reason and nothing changes. A recorded report
+  publishes a status only when the advisory changes, and leaves the status
+  message alone.
+- The observation is held in memory, bound to the reporting user, session and
+  model. Every view publishes it while all three hold. An unverified laptop, a
+  console user Windows does not name, or another session makes it Unknown, and
+  it returns when they do. Another user's activation drops it for good; the same
+  user's keeps it.
+- Nothing else reads it. No lighting request, frame, renderer, suppression,
+  ownership or restore depends on it, and the lighting ownership policy stays
+  the only thing that restores lighting.
+  Two tests compare the same lighting under each advisory: the requests
+  (`readiness_tests/lighting_advisory.rs`), and the origin tick's keepalive,
+  suppression, yield, restore and correction with the animated stream
+  (`readiness_tests/lighting_restore.rs`).
+
+Managed's replies, publications and advisories over reports, user switches,
+lost sessions and a lost laptop are recorded by
+`ServiceControlRuntimeTests.NativeDynamicLightingVectors` in
+`dynamic-lighting-service-vectors.json` and replayed there.
+
+Differences from managed:
+
+- Native admits only RZ09-0581, which has no listed LampArray, so no report is
+  recorded on a laptop native serves today. The replay names a listed laptop in
+  the rig's firmware versions.
+- Managed compares the user its Service last activated and asks whether the
+  reporting connection still controls the session. Native reads the console
+  session's signed-in user when a report arrives and at each publication while
+  an observation of the verified laptop is held.
+- A caller outside the control session is closed without a reply, as for every
+  native mutation. Managed's `ServiceRequestAccessPolicy` refuses it before the
+  runtime with a failure response, "Session automation reports require the
+  active local interactive Windows session." Managed answers Blocked only when
+  the session is lost after that check.
+
+Nothing here is physically validated.
+
 ## Follow-ups
 
-- The Dynamic Lighting advisory observation.
 - The Agent side of lighting suppression is built behind
   `agent-lighting-policy-v1` and refused by both package readers; see
   [Native Agent lighting policy](windows-native-agent-lighting-policy.md).

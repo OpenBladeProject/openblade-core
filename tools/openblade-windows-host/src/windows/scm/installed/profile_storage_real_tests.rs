@@ -111,7 +111,7 @@ fn a_save_writes_the_aggregate_managed_writes_and_leaves_nothing_else() {
 
     assert_eq!(
         storage
-            .save_profiles(&requested(&Model::committed()))
+            .save_profiles(&requested(&Model::committed()), &published())
             .unwrap(),
         ProfileSave::Stored
     );
@@ -132,7 +132,7 @@ fn a_refused_rename_leaves_no_stage_and_the_next_save_stores() {
         // document fails for as long as it is open.
         let reader = hold(&root.path(held));
 
-        let first = storage.save_profiles(&request).unwrap();
+        let first = storage.save_profiles(&request, &published()).unwrap();
 
         drop(reader);
         assert_eq!(first, ProfileSave::Rejected(RESTORED.into()), "{held}");
@@ -141,7 +141,7 @@ fn a_refused_rename_leaves_no_stage_and_the_next_save_stores() {
         assert!(!storage.pending(), "{held}");
 
         assert_eq!(
-            storage.save_profiles(&request).unwrap(),
+            storage.save_profiles(&request, &published()).unwrap(),
             ProfileSave::Stored,
             "{held}"
         );
@@ -150,7 +150,9 @@ fn a_refused_rename_leaves_no_stage_and_the_next_save_stores() {
         // A restart opens the store and saves again.
         drop(storage);
         assert_eq!(
-            root.storage().save_profiles(&request).unwrap(),
+            root.storage()
+                .save_profiles(&request, &published())
+                .unwrap(),
             ProfileSave::Stored,
             "{held}"
         );
@@ -168,7 +170,7 @@ fn a_stage_a_crash_left_is_removed_by_the_next_save() {
 
         assert_eq!(
             storage
-                .save_profiles(&requested(&Model::committed()))
+                .save_profiles(&requested(&Model::committed()), &published())
                 .unwrap(),
             ProfileSave::Stored,
             "{name}"
@@ -190,7 +192,7 @@ fn a_stage_another_handle_holds_refuses_the_save_until_it_is_released() {
     let request = requested(&Model::committed());
 
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Rejected(STAGE_BLOCKED.into())
     );
 
@@ -201,7 +203,7 @@ fn a_stage_another_handle_holds_refuses_the_save_until_it_is_released() {
 
     drop(holder);
     assert_eq!(
-        storage.save_profiles(&request).unwrap(),
+        storage.save_profiles(&request, &published()).unwrap(),
         ProfileSave::Stored
     );
     root.assert_only_documents();
@@ -444,7 +446,7 @@ fn a_refused_rename_at_open_keeps_the_original_until_the_next_open() {
 #[test]
 fn a_future_or_corrupt_aggregate_on_real_files_is_left_untouched() {
     for name in [
-        "schema 28 is a future schema",
+        "schema 30 is a future schema",
         "legacy with a future schema version",
         "schema 24 profile that is not JSON",
     ] {
@@ -471,4 +473,87 @@ fn a_stage_a_crash_left_beside_a_legacy_profile_is_removed_by_the_open() {
 
         assert_eq!(root.contents(), migrated(&source.files), "{name}");
     }
+}
+
+/// The user's whole folder from managed to native and back
+/// (`NativeSharedUserData_ReturnsFromTheNativeServiceUnchanged` is the managed
+/// half, and says how to regenerate the vector). Opening what managed wrote
+/// changes nothing, and one change to each document writes the pinned bytes.
+/// Only a Service with keyboard lighting opens a saved lighting override.
+#[cfg(all(
+    feature = "service-lighting-v1",
+    feature = "service-thermal-convergence-v1"
+))]
+#[test]
+fn shared_user_data_and_its_thermal_convergence_ledger_go_to_native_and_back() {
+    use openblade_domain::thermal_convergence::{Power, Refresh};
+    const VECTOR: &str = "tests/data/shared-user-data-vectors.json";
+    const LEDGER_VECTORS: &str =
+        include_str!("../../../../tests/data/thermal-convergence-ledger-vectors.json");
+    const USER: &str = "S-1-5-21-1-2-3-1001";
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(VECTOR);
+    let mut vector: Value = serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    let files = |step: &str| -> BTreeMap<String, Vec<u8>> {
+        let files = vector[step].as_object().unwrap().iter();
+        files
+            .map(|(name, text)| (name.clone(), text.as_str().unwrap().as_bytes().to_vec()))
+            .collect()
+    };
+    let managed = files("managed");
+    let root = Root::holding("shared", &managed);
+    let open = || Storage::open(Box::new(root.files()), USER).unwrap();
+
+    let storage = open();
+    assert!(!storage.pending());
+    let ledger = storage.convergence_ledger().expect("admitted");
+    drop(storage);
+    assert_eq!(root.contents(), managed);
+
+    let storage = open();
+    assert_eq!(
+        storage
+            .save_profiles(&at_75_percent(&managed["profiles.json"]), &published())
+            .unwrap(),
+        ProfileSave::Stored
+    );
+    let balanced = serde_json::json!({
+        "value": 1, "lifetime": 1, "customPerformance": null, "gpuClockTuning": null,
+    });
+    storage
+        .save(Some(serde_json::from_value(balanced).unwrap()), 0)
+        .unwrap();
+    let vectors: Value = serde_json::from_str(LEDGER_VECTORS).unwrap();
+    let rows = vectors["transitions"].as_array().unwrap();
+    let row = rows
+        .iter()
+        .find(|row| row["name"] == "intent-change-elsewhere-keeps-evidence")
+        .unwrap();
+    let refresh = Refresh {
+        desired: serde_json::from_value(row["steps"][3]["intent"].clone()).unwrap(),
+        policy: 0,
+        disclosure: 0,
+        destination: Some(Power::PLUGGED_IN),
+        fingerprint: "OpenBlade:RZ09-0581",
+        device_invalidated: false,
+        policy_changed: false,
+    };
+    let refreshed = ledger.refresh_intent(refresh, || unreachable!("the epoch is kept"));
+    storage
+        .replace_convergence_ledger(&ledger, &refreshed)
+        .unwrap();
+    drop(storage);
+
+    let native = root.contents();
+    if std::env::var_os("OPENBLADE_REGENERATE_NATIVE_SHARED_USER_DATA").is_some() {
+        vector["native"] = native
+            .into_iter()
+            .map(|(name, bytes)| (name, Value::from(String::from_utf8(bytes).unwrap())))
+            .collect::<serde_json::Map<_, _>>()
+            .into();
+        let text = serde_json::to_string_pretty(&vector).unwrap();
+        return std::fs::write(path, text + "\n").unwrap();
+    }
+    assert_eq!(native, files("native"));
+    assert!(!open().pending());
+    assert_eq!(root.contents(), native);
 }

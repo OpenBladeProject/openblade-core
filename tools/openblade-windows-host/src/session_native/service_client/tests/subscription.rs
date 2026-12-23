@@ -3,7 +3,7 @@ use std::{cell::RefCell, collections::VecDeque};
 
 mod generations;
 
-const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/subscribe-status-v92.frames");
+const FRAMES: &[u8] = include_bytes!("../../../../tests/fixtures/subscribe-status-v94.frames");
 const NEXT_ID: &str = "11111111-2222-4333-8444-555555555556";
 const REPLACEMENT_ID: &str = "11111111-2222-4333-8444-555555555563";
 
@@ -483,6 +483,27 @@ pub(in crate::session_native) struct FnInputResetUpdate {
     pub(in crate::session_native) reset: bool,
 }
 
+/// A recorded step as the watcher delivers it, with whether its origin check
+/// holds.
+#[cfg(any(
+    feature = "agent-function-row-v1",
+    feature = "agent-performance-shortcut-v1"
+))]
+pub(in crate::session_native) fn recorded_update(
+    step: crate::service_status::FnInputResetStep,
+) -> (StatusUpdate, bool) {
+    use crate::service_status::FnInputResetStep as Step;
+    match step {
+        Step::Status(snapshot) => {
+            let mut observation = fixture_initial().unwrap().1.into_observation();
+            observation.snapshot = *snapshot;
+            (StatusUpdate::Event(observation), true)
+        }
+        Step::Reconnect => (StatusUpdate::Reconnecting, true),
+        Step::Fail => (StatusUpdate::Opened(fixture_initial().unwrap().1), false),
+    }
+}
+
 /// The recorded managed Fn-input reset rows (`fn-input-reset-vectors.json`),
 /// by name, as the watcher delivers them.
 #[cfg(any(
@@ -491,23 +512,14 @@ pub(in crate::session_native) struct FnInputResetUpdate {
 ))]
 pub(in crate::session_native) fn fn_input_reset_updates() -> Vec<(String, Vec<FnInputResetUpdate>)>
 {
-    use crate::service_status::{FnInputResetStep as Step, fn_input_reset_vectors};
-    fn_input_reset_vectors()
+    crate::service_status::fn_input_reset_vectors()
         .into_iter()
         .map(|row| {
             let steps = row
                 .steps
                 .into_iter()
                 .map(|(step, reset)| {
-                    let (update, verified) = match step {
-                        Step::Status(snapshot) => {
-                            let mut observation = fixture_initial().unwrap().1.into_observation();
-                            observation.snapshot = *snapshot;
-                            (StatusUpdate::Event(observation), true)
-                        }
-                        Step::Reconnect => (StatusUpdate::Reconnecting, true),
-                        Step::Fail => (StatusUpdate::Opened(fixture_initial().unwrap().1), false),
-                    };
+                    let (update, verified) = recorded_update(step);
                     FnInputResetUpdate {
                         update,
                         verified,

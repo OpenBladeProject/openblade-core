@@ -2,7 +2,10 @@
 //! preferences fields must match the managed default fixture as JSON values.
 
 use super::{CURRENT_SCHEMA, Inspection, inspect_bytes};
-use crate::configuration::{digest_hex, legacy_lighting_intent, web_integer};
+use crate::configuration::{
+    COOLING_PAD_SCHEMA, GPU_BOOST_SCHEMA, cooling_pad_entry, digest_hex, gpu_boost,
+    legacy_lighting_intent, web_integer,
+};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json, value::RawValue};
 use std::io;
@@ -224,6 +227,18 @@ impl ProfileTemplate {
         let mut preferences: Value = serde_json::from_slice(docs[1])?;
         reject_legacy_lighting(&profile, schema)?;
         reject_legacy_lighting(&preferences, schema)?;
+        if schema < COOLING_PAD_SCHEMA && cooling_pad_entry(&profile) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "cooling pad settings require a newer profile schema",
+            ));
+        }
+        if schema < GPU_BOOST_SCHEMA && gpu_boost(&profile) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Custom GPU Boost requires a newer profile schema",
+            ));
+        }
         let (policy, fan_stop) = take_fields(&mut profile, &mut preferences)?;
         // The schema 26 independent-intent preservation rewrites only non-null
         // lighting, which the scoped template never contains.

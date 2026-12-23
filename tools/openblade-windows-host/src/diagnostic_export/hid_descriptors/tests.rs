@@ -522,6 +522,8 @@ fn status_of(model: Option<&str>) -> Value {
 fn an_unrecognized_model_reads_no_descriptor() {
     for status in [
         status_of(Some("RZ09-9999")),
+        // Two USB products share this number, so it asks for neither.
+        status_of(Some("RZ09-0238")),
         status_of(Some("Unavailable")),
         status_of(None),
         json!({}),

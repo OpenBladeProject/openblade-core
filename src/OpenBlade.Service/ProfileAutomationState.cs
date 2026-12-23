@@ -154,15 +154,6 @@ public sealed class ProfileAutomationState
         }
     }
 
-    public void SetBatteryPolicy(BatteryPolicy value)
-    {
-        ArgumentNullException.ThrowIfNull(value);
-        CommitBatteryState(new DesiredBatteryState(
-            value,
-            DesiredBattery.ProtectionEnabled,
-            DesiredBattery.TemporaryFullCharge));
-    }
-
     public void CommitBatteryState(DesiredBatteryState value)
     {
         ArgumentNullException.ThrowIfNull(value);

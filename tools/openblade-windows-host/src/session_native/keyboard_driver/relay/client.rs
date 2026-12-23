@@ -13,6 +13,7 @@
 //! - **Status.** Each `Status` the Agent pushes is admitted for `LEASE` from
 //!   its arrival (`Shared`), so an Agent that stops pushing ages out. Its
 //!   numbers must rise and every frame must carry the connection's nonce.
+//!   The Agent's count of Fn resets has no lease: the last one stands.
 //! - **End.** Any frame outside the protocol, a stale nonce, an out-of-order
 //!   number, a reply nobody asked for, a failed stream and a missed hello
 //!   end the connection; the status is then unknown and the end is the
@@ -21,7 +22,7 @@ use std::{
     io,
     sync::{
         OnceLock,
-        atomic::{AtomicU64, Ordering::SeqCst},
+        atomic::{AtomicU32, AtomicU64, Ordering::SeqCst},
     },
     time::{Duration, Instant},
 };
@@ -33,7 +34,9 @@ use tokio::{
     time::timeout,
 };
 
-use super::wire::{DriverMode, Nonce, Operation, Outcome, Reader, Request, RowStatus, ToWorker};
+use super::wire::{
+    DriverMode, Nonce, Operation, Outcome, Published, Reader, Request, RowStatus, ToWorker,
+};
 
 /// How long one pushed status stays admitted: two of the Agent's pushes.
 pub(crate) const LEASE: Duration = Duration::from_secs(1);
@@ -98,6 +101,7 @@ pub(super) fn pack(status: RowStatus) -> u64 {
         | u64::from(status.keyboard_brightness) << 6
         | u64::from(status.display_usage) << 7
         | u64::from(status.panel_step) << 9
+        | u64::from(status.host_row) << 10
 }
 
 pub(super) fn unpack(word: u64) -> Option<RowStatus> {
@@ -124,17 +128,25 @@ pub(super) fn unpack(word: u64) -> Option<RowStatus> {
         keyboard_brightness: word >> 6 & 1 != 0,
         display_usage: word >> 7 & 1 != 0,
         panel_step: word >> 9 & 1 != 0,
+        host_row: word >> 10 & 1 != 0,
     })
 }
 
+/// Called as each moved count of Fn resets arrives.
+type ResetListener = Box<dyn Fn() + Send + Sync>;
+
 /// What the function-row observer reads: the last pushed status with its
-/// lease, as one word, and how the connection ended.
-#[derive(Debug)]
+/// lease, as one word, the Agent's Fn resets, and how the connection ended.
 pub(crate) struct Shared {
     epoch: Instant,
     /// The status in the low `STATUS_BITS`, the lease's end in milliseconds
     /// after `epoch` above them.
     status: AtomicU64,
+    /// The Agent's count of Fn resets, stored before the status it came
+    /// with: a reader that loads the status first never pairs a status with
+    /// an older count.
+    resets: AtomicU32,
+    on_reset: OnceLock<ResetListener>,
     end: OnceLock<End>,
 }
 
@@ -143,6 +155,8 @@ impl Shared {
         Self {
             epoch,
             status: AtomicU64::new(0),
+            resets: AtomicU32::new(0),
+            on_reset: OnceLock::new(),
             end: OnceLock::new(),
         }
     }
@@ -167,8 +181,32 @@ impl Shared {
         unpack(self.status.load(SeqCst))
     }
 
-    fn publish(&self, status: Option<RowStatus>, until: Instant) {
-        let word = status.map_or(0, pack) | self.millis(until) << STATUS_BITS;
+    /// The Agent's Fn resets, as last pushed.
+    pub(crate) fn resets(&self) -> u32 {
+        self.resets.load(SeqCst)
+    }
+
+    /// Calls `listener` as each later count that moved arrives, on the
+    /// connection's thread and before the status it came with is readable.
+    /// It must not wait. One connection has one listener.
+    pub(crate) fn on_reset(&self, listener: ResetListener) {
+        let set = self.on_reset.set(listener).is_ok();
+        debug_assert!(set, "a second Fn reset listener");
+    }
+
+    /// The Agent's count of Fn resets. Any other count is a reset, or a run
+    /// of them, so it may wrap.
+    fn count(&self, resets: u32) {
+        if self.resets.swap(resets, SeqCst) != resets
+            && let Some(listener) = self.on_reset.get()
+        {
+            listener();
+        }
+    }
+
+    pub(super) fn publish(&self, published: Published, until: Instant) {
+        let word = published.status.map_or(0, pack) | self.millis(until) << STATUS_BITS;
+        self.count(published.resets);
         self.status.store(word, SeqCst);
     }
 
@@ -182,10 +220,18 @@ impl Shared {
         let _ = self.end.set(end);
     }
 
-    /// A pushed `status` leased until `until`, for the function row's tests.
+    /// A pushed `status` leased until `until`, with the last resets, for the
+    /// function row's tests.
     #[cfg(test)]
     pub(crate) fn lease(&self, status: Option<RowStatus>, until: Instant) {
-        self.publish(status, until);
+        let resets = self.resets();
+        self.publish(Published { resets, status }, until);
+    }
+
+    /// The Agent reset its Fn input, for the function row's tests.
+    #[cfg(test)]
+    pub(crate) fn reset(&self) {
+        self.count(self.resets().wrapping_add(1));
     }
 
     /// The connection ended with `end`, for the function row's tests.
@@ -325,13 +371,19 @@ impl Connection<'_> {
         match decoded {
             Err(_) | Ok((ToWorker::Hello | ToWorker::Reply { .. }, _)) => Some(End::Malformed),
             Ok((_, nonce)) if nonce != self.nonce => Some(End::StaleNonce),
-            Ok((ToWorker::Status { sequence, status }, _)) => {
+            Ok((
+                ToWorker::Status {
+                    sequence,
+                    published,
+                },
+                _,
+            )) => {
                 if sequence <= self.published {
                     return Some(End::OutOfSequence);
                 }
                 self.published = sequence;
                 let now = tokio::time::Instant::now().into_std();
-                self.shared.publish(status, now + LEASE);
+                self.shared.publish(published, now + LEASE);
                 None
             }
         }

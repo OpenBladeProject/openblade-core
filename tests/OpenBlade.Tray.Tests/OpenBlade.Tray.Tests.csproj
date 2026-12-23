@@ -63,6 +63,10 @@
              Link="ElevatedServiceControlLauncher.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\RazerDriverInstallLauncher.cs" Link="RazerDriverInstallLauncher.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\ThxAudioInstallLauncher.cs" Link="ThxAudioInstallLauncher.cs" />
+    <Compile Include="..\..\src\OpenBlade.Tray\ActiveSessionAgent.cs" Link="ActiveSessionAgent.cs" />
+    <Compile Include="..\..\src\OpenBlade.Tray\InstalledComponentVersion.cs" Link="InstalledComponentVersion.cs" />
+    <Compile Include="..\..\src\OpenBlade.Tray\SessionAgentLauncher.cs" Link="SessionAgentLauncher.cs" />
+    <Compile Include="..\..\src\OpenBlade.Tray\WindowsRegistryReader.cs" Link="WindowsRegistryReader.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\GpuAppCleanupCoordinator.cs" Link="GpuAppCleanupCoordinator.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\GpuAppForceCloseOutcomeTracker.cs"
              Link="GpuAppForceCloseOutcomeTracker.cs" />
@@ -86,6 +90,7 @@
              Link="WindowsServiceStartOperation.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\TrayCompleteShutdownCoordinator.cs"
              Link="TrayCompleteShutdownCoordinator.cs" />
+    <Compile Include="..\..\src\OpenBlade.Tray\ProfileSettingRow.cs" Link="ProfileSettingRow.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\TrayServiceStartupCoordinator.cs"
              Link="TrayServiceStartupCoordinator.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\TrayServiceStartCoordinator.cs"
@@ -93,6 +98,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\src\OpenBlade.NativeCustody\OpenBlade.NativeCustody.csproj" />
     <ProjectReference Include="..\..\src\OpenBlade.Platform\OpenBlade.Platform.csproj" />
     <ProjectReference Include="..\..\src\OpenBlade.Session\OpenBlade.Session.csproj" />
     <ProjectReference Include="..\..\src\OpenBlade.Service\OpenBlade.Service.csproj" />

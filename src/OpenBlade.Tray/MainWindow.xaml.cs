@@ -177,6 +177,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         IThxAudioAdapter thxAudioAdapter = CreateThxAudioAdapter(localizationSnapshotMode);
         string uiVersion = ReadPresentedProductVersion(localizationSnapshotMode);
         whatsNewRelease = WhatsNewRelease.Load(uiVersion);
+        (string sessionAgentVersion, string serviceVersion) =
+            InstalledComponentVersion.ReadBackend(siblingsOnly: localizationSnapshotMode);
         ViewModel = new MainViewModel(
             serviceClient,
             new WinUiDispatcher(dispatcherQueue),
@@ -185,10 +187,8 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
                 new ThxAudioDiagnosticProvider(thxAudioAdapter)),
             startupRegistration,
             uiVersion: uiVersion,
-            sessionAgentVersion: InstalledComponentVersion.ReadSibling(
-                "OpenBlade.SessionAgent.exe"),
-            installedServiceVersion: InstalledComponentVersion.ReadSibling(
-                "OpenBlade.Service.exe"),
+            sessionAgentVersion: sessionAgentVersion,
+            installedServiceVersion: serviceVersion,
             externalUriLauncher: new WinUiExternalUriLauncher());
         UpdateViewModel = new UpdateCheckViewModel(
             new GitHubReleaseUpdateClient(),
@@ -243,6 +243,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         displayRefreshTimer.Tick += OnDisplayRefreshTimerTick;
         InitializeComponent();
         ViewModel.CoolingPad.PropertyChanged += OnCoolingPadPropertyChanged;
+        InitializeProfileSettingRows();
         InitializeKeyboardBackendSelectors();
         InitializeApplicationProfilePages();
         BatteryHistoryViewModel.PropertyChanged += OnBatteryHistoryPropertyChanged;
@@ -717,10 +718,6 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         ? Visibility.Visible
         : Visibility.Collapsed;
 
-    public PerformancePreset SilentPreset { get; } = PerformancePreset.Silent;
-
-    public PerformancePreset BalancedPreset { get; } = PerformancePreset.Balanced;
-
     public PerformancePreset PerformancePreset { get; } =
         OpenBlade.Contracts.PerformancePreset.Performance;
 
@@ -922,6 +919,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
         }
 
         ViewModel.PropertyChanged -= OnViewModelPropertyChanged;
+        ViewModel.PropertyChanged -= OnProfilePresentationChanged;
         ViewModel.CoolingPad.PropertyChanged -= OnCoolingPadPropertyChanged;
         UpdateViewModel.PreferencesChanged -= OnUpdatePreferencesChanged;
         UpdateViewModel.UpdateAvailable -= OnAppUpdateAvailable;
@@ -2381,7 +2379,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             || Volatile.Read(ref disposed) != 0
             || sender is not ResponsiveChoiceSelector selector
             || args.SelectedItem is not CustomPerformanceLevel selected
-            || selected == ViewModel.SelectedCustomCpuLevel)
+            || selected == ViewModel.ShownCustomCpuLevel)
         {
             return;
         }
@@ -2400,7 +2398,7 @@ public sealed partial class MainWindow : Microsoft.UI.Xaml.Controls.UserControl,
             || Volatile.Read(ref disposed) != 0
             || sender is not ResponsiveChoiceSelector selector
             || args.SelectedItem is not CustomPerformanceLevel selected
-            || selected == ViewModel.SelectedCustomGpuLevel)
+            || selected == ViewModel.ShownCustomGpuLevel)
         {
             return;
         }

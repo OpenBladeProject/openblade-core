@@ -22,20 +22,26 @@
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v2.json" Link="managed-mailbox-handoff-v2.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../Fixtures/Parity/managed-mailbox-handoff-v1.json" Link="managed-mailbox-handoff-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Update="WindowsReplay\v1\*.json" CopyToOutputDirectory="PreserveNewest" />
-    <None Include="../../tools/openblade-windows-host/tests/data/profile-set-vectors-v27.json" Link="profile-set-vectors-v27.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/profile-set-vectors-v29.json" Link="profile-set-vectors-v29.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0581.json" Link="profile-capabilities-rz09-0581.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0528.json" Link="profile-capabilities-rz09-0528.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-aggregate-vectors.json" Link="profile-aggregate-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-migration-vectors.json" Link="profile-migration-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/profile-frame-limit-vectors.json" Link="profile-frame-limit-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-ordinal-ignore-case.json" Link="profile-ordinal-ignore-case.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/profile-resolution-vectors.json" Link="profile-resolution-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/low-power-gate-vectors.json" Link="low-power-gate-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/local-dimming-vectors.json" Link="local-dimming-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/temporary-full-charge-refusal-vectors.json" Link="temporary-full-charge-refusal-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/session-lifecycle-vectors.json" Link="session-lifecycle-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/dynamic-lighting-service-vectors.json" Link="dynamic-lighting-service-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/lighting-policy-vectors.json" Link="lighting-policy-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/keyboard-driver-mode-vectors.json" Link="keyboard-driver-mode-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/live-reading-vectors.json" Link="live-reading-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/live-reading-native-frames.json" Link="live-reading-native-frames.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-contract.json" Link="diagnostic-export-contract.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-vectors.json" Link="diagnostic-export-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/firmware-query-vectors.json" Link="firmware-query-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-native.json" Link="diagnostic-export-native.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/diagnostic-export-native-private.json" Link="diagnostic-export-native-private.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/gpu-clock-offset-vectors.json" Link="gpu-clock-offset-vectors.json" CopyToOutputDirectory="PreserveNewest" />
@@ -71,6 +77,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/power-only-release-vectors.json" Link="power-only-release-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/lifecycle-reconcile-vectors.json" Link="lifecycle-reconcile-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-curve-vectors.json" Link="fan-curve-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/shared-user-data-vectors.json" Link="shared-user-data-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
   <ItemGroup>

@@ -3,7 +3,10 @@ use std::{env, sync::mpsc};
 
 const MODE: &str = "OPENBLADE_BATTERY_INERT_CHILD";
 const OUTPUT: &str = "OPENBLADE_BATTERY_INERT_OUTPUT";
-const LIMIT: Duration = Duration::from_secs(5);
+/// How long the inert child and the tests wait for one another where no test
+/// asserts a deadline: `acquire`'s own ceiling, since starting a copy of the
+/// test binary can take seconds on a loaded host.
+const LIMIT: Duration = MAX_TIMEOUT;
 
 #[test]
 fn inert_child() {
@@ -100,6 +103,7 @@ fn deadline_stops_the_child_before_cleaning_its_attempt() {
         Duration::from_millis(500),
     );
     assert_eq!(result.err(), Some(Failure::Timeout));
+    // Left alone, the stalled child ends only after `LIMIT`.
     assert!(started.elapsed() < LIMIT);
     assert!(fs::read_dir(&root.path).unwrap().next().is_none());
 }

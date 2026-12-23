@@ -32,7 +32,7 @@ fn tuned_game() -> MemoryFiles {
 #[cfg(feature = "service-thermal-convergence-v1")]
 async fn reapply(rig: &Rig, n: u8) -> Value {
     let reply = rig
-        .request(json!({"operation":"reapplyChangedSettings","version":92,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")}))
+        .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":format!("ffffffff-bbbb-cccc-dddd-{n:012}")}))
         .await;
     assert_eq!(reply["success"], true, "{reply}");
     reply["result"].clone()
@@ -1308,7 +1308,7 @@ async fn an_explicit_tuning_ends_the_pause_over_offsets_another_tool_changed() {
     let status = observed(&rig, 2).await;
     assert_eq!(status["status"]["externalChanges"], json!([0]), "{status}");
     let reply = rig
-        .request(json!({"operation":"setGpuClockTuning","version":92,"requestId":"aaaaaaaa-bbbb-cccc-eeee-000000000077","value":{"enabled":true,"offsets":{"coreMegahertz":100,"memoryMegahertz":400}},"lifetime":0}))
+        .request(json!({"operation":"setGpuClockTuning","version":94,"requestId":"aaaaaaaa-bbbb-cccc-eeee-000000000077","value":{"enabled":true,"offsets":{"coreMegahertz":100,"memoryMegahertz":400}},"lifetime":0}))
         .await;
     assert_eq!(reply["result"]["status"], 1, "{reply}");
     let left = watch.left().await;

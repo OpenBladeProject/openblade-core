@@ -658,14 +658,7 @@ public sealed partial class NativeHandbackTests : IDisposable
         NativeEpochRecord record;
         using (var tx = WindowsNativeEpochTransaction.Begin(epochs.RetainFixtureView(), packages.Native, Guid.ParseExact(new string('6', 32), "N"), managedTransfer: transfer, storage: storage))
         { record = tx.Record; tx.MarkStartupSubmitted(); NativeRecoveryTests.AddAttempt(epochs, record, 17, 1, false); tx.CommitAfterBoundReadiness(new string('e', 64)); }
-        string nonce = new('4', 64); string? previous = null; ulong sequence = 1;
-        foreach (string phase in terminal == "Active" ? new[] { "Reserved", "Active" } : ["Reserved", "Active", "Retiring"])
-        {
-            byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, sequence.ToString(CultureInfo.InvariantCulture), previous ?? new string('0', 64), record.Installation, record.Epoch, record.ServiceId, "17:1", nonce);
-            epochs.Publish(Path.Combine(epochs.Root, "owner", $"owner-{sequence:D20}.bin"), bytes);
-            sequence++; previous = NativeCanonical.Digest(bytes);
-        }
-        Thermal(epochs, Performance(nonce, progress));
+        AddUnsettledOwner(epochs, record, "17:1", progress, terminal);
         return new Crash
         {
             Epochs = epochs,
@@ -675,6 +668,20 @@ public sealed partial class NativeHandbackTests : IDisposable
             Record = record,
             Writer = new WindowsNativeHandbackWriter(null),
         };
+    }
+
+    // What the owning native process leaves when it dies during a performance
+    // change: its owner chain up to the terminal phase and its thermal rows.
+    internal static void AddUnsettledOwner(WindowsNativeEpochFiles epochs, NativeEpochRecord record, string process, int progress, string terminal = "Active")
+    {
+        string nonce = new('4', 64); string? previous = null; ulong sequence = 1;
+        foreach (string phase in terminal == "Active" ? new[] { "Reserved", "Active" } : ["Reserved", "Active", "Retiring"])
+        {
+            byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, sequence.ToString(CultureInfo.InvariantCulture), previous ?? new string('0', 64), record.Installation, record.Epoch, record.ServiceId, process, nonce);
+            epochs.Publish(Path.Combine(epochs.Root, "owner", $"owner-{sequence:D20}.bin"), bytes);
+            sequence++; previous = NativeCanonical.Digest(bytes);
+        }
+        Thermal(epochs, Performance(nonce, progress));
     }
 
     private static void TransportDrain(Crash crash, uint pid, long created)

@@ -1,7 +1,7 @@
 //! Portable direct-transition policy and durable submission chronology.
 //! Fresh Windows admission, persistence and native retirement are host obligations.
 use crate::thermal_observation::{
-    CustomPerformanceLevel, CustomPerformanceLevels, ObservedPerformance,
+    CustomPerformanceLevel, CustomPerformanceLevels, ObservedPerformance, ReadCustomLevels,
 };
 pub use openblade_types::InstalledThermalPreset as Preset;
 
@@ -149,7 +149,7 @@ impl Plan {
 /// The independent paired read that settles a recipe: the destination's own
 /// selector with Automatic fans, and for Custom the requested levels read by
 /// the 0D/87 getters (managed `state.CustomPerformance == value`). Unreadable
-/// levels (manual High/High) confirm nothing.
+/// levels, or a pair the model does not offer, confirm nothing.
 pub fn confirms(current: ObservedPerformance, destination: Destination) -> bool {
     let preset = match destination {
         // Managed's entry readback: `HyperBoostActive` with Automatic fans
@@ -161,7 +161,7 @@ pub fn confirms(current: ObservedPerformance, destination: Destination) -> bool 
             return current
                 == ObservedPerformance::Custom {
                     manual: false,
-                    levels: Some(levels),
+                    levels: ReadCustomLevels::Offered(levels),
                 };
         }
         Destination::Preset(preset) => preset,
@@ -505,7 +505,7 @@ mod tests {
     fn direct_presets_keep_custom_unknown_and_need_independent_pair() {
         let unknown = ObservedPerformance::Custom {
             manual: true,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         };
         for destination in [Preset::Balanced, Preset::Performance].map(Destination::from) {
             assert_eq!(
@@ -536,8 +536,9 @@ mod tests {
         Preset::BatteryBalanced,
     ];
     /// Every confirmed starting state the exact getter decodes.
-    fn starting_states() -> [O; 13] {
-        use crate::thermal_observation::{CustomPerformanceLevel as L, CustomPerformanceLevels};
+    fn starting_states() -> [O; 15] {
+        use crate::thermal_observation::{CustomPerformanceLevel as L, StoredCustomLevel as S};
+        let boost = ReadCustomLevels::rz09_0581(S::Boost, S::Medium);
         [
             O::SilentAutomatic,
             O::BalancedAutomatic,
@@ -552,14 +553,24 @@ mod tests {
             O::HyperBoostObserved,
             O::Custom {
                 manual: false,
-                levels: Some(CustomPerformanceLevels {
+                levels: ReadCustomLevels::Offered(CustomPerformanceLevels {
                     cpu: L::Medium,
                     gpu: L::Low,
                 }),
             },
             O::Custom {
                 manual: true,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
+            },
+            // Synapse can leave a pair this model does not offer, which is
+            // left like any other.
+            O::Custom {
+                manual: false,
+                levels: boost,
+            },
+            O::Custom {
+                manual: true,
+                levels: boost,
             },
         ]
     }
@@ -709,7 +720,7 @@ mod tests {
             let own = current
                 == O::Custom {
                     manual: false,
-                    levels: Some(levels),
+                    levels: ReadCustomLevels::Offered(levels),
                 };
             // Managed admits a direct HyperBoost exit to Custom
             // (`CanExitHyperBoostDirectlyTo`), so no state has no path.
@@ -735,18 +746,18 @@ mod tests {
         for current in [
             O::Custom {
                 manual: false,
-                levels: Some(CustomPerformanceLevels {
+                levels: ReadCustomLevels::Offered(CustomPerformanceLevels {
                     cpu: L::Medium,
                     gpu: L::Medium,
                 }),
             },
             O::Custom {
                 manual: true,
-                levels: Some(levels),
+                levels: ReadCustomLevels::Offered(levels),
             },
             O::Custom {
                 manual: false,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
         ] {
             assert!(!confirms(current, requested), "{current:?}");
