@@ -1976,7 +1976,7 @@ async fn a_lock_notice_during_the_low_power_release_keeps_its_admission() {
 }
 
 /// The cleanup admission's order (`thermal_native::admit_cleanup`), which
-/// `CleanupGuard` and its test model share: origin trust, the pinned fence,
+/// `CleanupGuard` runs over its suppliers: origin trust, the pinned fence,
 /// origin commitment, power and controllers, origin trust and the fence
 /// again, then the custody. Each refusal stops the checks after it, an
 /// unreadable commitment refuses, and only a competing controller is typed.

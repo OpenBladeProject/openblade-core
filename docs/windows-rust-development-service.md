@@ -490,7 +490,8 @@ renderer access), and never a user (`ServiceControlRuntime.cs:13398-13520`,
 checks the package's service artifact, whose capabilities must be exactly
 those of the composition (`origin_trust::MUTATION_CAPABILITIES`), and then
 authorizes once. That list ends at temporary charge, so an image with a later
-marker, such as the keyboard owner's or HyperBoost's, admits no capture yet. Each authorization checks, fresh, in this order
+marker, such as the keyboard owner's or HyperBoost's, admits no capture yet.
+Each authorization checks, fresh, in this order
 (`thermal_native::admit_cleanup`):
 
 - origin and package trust in its scope's form (`CleanupScope::trust`), which
