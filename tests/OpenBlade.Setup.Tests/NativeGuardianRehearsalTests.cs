@@ -317,6 +317,38 @@ public sealed class NativeGuardianRehearsalTests
         Assert.All(computer.Windows.ExitBudgets, budget => Assert.InRange(budget, TimeSpan.FromSeconds(27.5), TimeSpan.FromSeconds(30)));
     }
 
+    // The graphical installer's Setup refuses, and Burn rolls the package back
+    // while the guardian still runs. The version that was there stays, and the
+    // next run installs over it.
+    [Theory]
+    [InlineData("command line", false)]
+    [InlineData("command line", true)]
+    [InlineData("installer", false)]
+    [InlineData("installer", true)]
+    public async Task ABurnRollbackAfterARefusalKeepsTheInstalledVersion(string installedBy, bool serviceRuns)
+    {
+        using var computer = new RehearsedComputer { GuardianExitTimeout = TimeSpan.Zero };
+        string earlier = Guid.NewGuid().ToString("D"), refused = Guid.NewGuid().ToString("D");
+        Assert.Equal(0, installedBy == "installer" ? await computer.InstallBundleAsync("managed 1", earlier) : await computer.InstallManagedAsync("managed 1"));
+        if (!serviceRuns) { computer.Windows.Stop(); }
+        computer.Windows.Guardians.Add(new(() => Path.Combine(computer.InstallDirectory, Guardian)));
+        var files = computer.InstalledFiles();
+        var refusal = await Assert.ThrowsAnyAsync<Exception>(() => computer.InstallBundleAsync("managed 2", refused));
+        Assert.Contains(StillRunning, refusal.ToString(), StringComparison.Ordinal);
+
+        Assert.Equal(0, await computer.UninstallBundleAsync(refused));
+
+        Assert.Equal(files, computer.InstalledFiles());
+        // The copy that a running guardian protects waits for the next run.
+        computer.RequireOwner(LaptopOwner.Managed, running: serviceRuns, leftovers: serviceRuns ? 1 : 0);
+        Assert.Equal((installedBy != "installer", installedBy == "installer" ? earlier : null), (computer.Windows.Exists(), computer.Windows.BundleMarker));
+        Assert.Equal(0, computer.Windows.GuardiansHeld);
+        computer.Windows.Guardians.Clear();
+        Assert.Equal(0, await computer.InstallBundleAsync("managed 2", refused));
+        computer.RequireOwner(LaptopOwner.Managed);
+        Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
+    }
+
     // Setup asks again before every change that follows. The Service is never
     // started and no file is removed once a guardian runs.
     [Theory]
