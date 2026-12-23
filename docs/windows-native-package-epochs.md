@@ -144,8 +144,11 @@ authenticate. When all owner records and all journal rows of a run are lost,
 nothing here notices it, although its launch may still have no drain. A
 journal in doubt is reported before an open run, because it says more.
 
-A read that fails counts as an unclean end. The rule is the same for the
-first process of a generation and for every later one. The decision writes
+A read that fails counts as an unclean end, also when another program only had
+the file open at that moment. Such a process stays recovery-only until the
+Service starts again, and the next start reads the same history afresh. The
+rule is the same for the first process of a generation and for every later
+one. The decision writes
 nothing, and only a clean end is followed by sealing. A recovery-only process
 adds its own launch, drain and read-run records. It also finishes a roll of
 the journal whose files are all written, when the first status reads the
@@ -251,24 +254,39 @@ directory, flushed, read back, renamed without replacing anything, confirmed
 under the new name by the same handle, and flushed again. A name therefore
 never holds part of a record. The stages are `owner-record.pending` and
 `attempt.pending`; no reader takes either as evidence, whatever it holds, and
-the next publication replaces it. When the publication of Active, Retiring or
-Retired fails, the record may still be in place. That process then neither
-retires nor drains.
+the next publication replaces it.
+
+A publication that fails before its rename took effect left the history as it
+was. When Active, Retiring or Retired fails later than that, the record may be
+in place (`Unpublished::in_doubt`), and the process publishes no other owner
+record. Its Stop reads the history again. If that ends in exactly the record
+in question, the Stop goes on from there: an Active record of this process is
+retired, although the process never wrote after an activation that failed. If
+it does not, the record could still appear, so the run stays open and the
+process does not drain.
 
 A publication waits for whoever holds its stage as a fold does (`held_file`,
-Sealed runs below): one second for a holder, and three seconds for the whole
-publication (`sealed_files::RECORD_TIME`). While its stage is held, the record
-goes through the stage of the sealed files beside it instead,
+Sealed runs below), one second for each holder. While its stage is held, the
+record goes through the stage of the sealed files beside it instead,
 `owner-runs.pending` or `launches.pending`, which no reader takes as evidence
-either and which nothing else uses at that moment. A held stage therefore
-costs a Stop a second and not its drain. A record is never written in place:
-a cut there would leave part of it under its own name, which both readers
-refuse for good. Somebody who holds both stages, or a disk that takes longer
-than three seconds, still ends a publication. A Stop then fails without its
-drain. If its run is Retired, the next process may write all the same;
-otherwise it is an unclean end, which Setup resolves. Users can hold neither
-stage where the folder is private, as `owner` and the `attempts` folder of
-every new generation are.
+either and which nothing else uses at that moment. While both are held it
+tries them in turn. A record has three seconds for all of that
+(`sealed_files::RECORD_TIME`). A record is never written in place: a cut there
+would leave part of it under its own name, which both readers refuse for good.
+
+The records of a Stop share one end instead (`Origin::records_end`): Retiring,
+Retired, the read-run retirement and the drain, and the look at the journal
+before them, which is tried again while another program has the journal or the
+last owner record open. They come after the keyboard release and the fan
+handback and get what those left of the source drain's 2.9 seconds, or of its
+2 seconds without the keyboard, and 0.1 seconds more
+(`drain_plan::STOP_RECORDS`). Without a holder they take a few
+hundredths of a second. A stage that is held costs a second for each record
+that meets the holder, so somebody who keeps the owner stage costs a Stop two
+seconds. A Stop whose time ends first fails without its drain. If its run is
+Retired, the next process may write all the same; otherwise it is an unclean
+end, which Setup resolves. Users can hold neither stage where the folder is
+private, as `owner` and the `attempts` folder of every new generation are.
 
 The journal stage `thermal-mutation.journal.pending` is the exception. It says
 that a row was being published, so it counts as doubt and is handed back. Its
@@ -529,7 +547,10 @@ sealed histories (`native-owner-runs-v1.json`) with its own encoder and
 requires the same references, commitments and proofs with and without the
 sealed files. No test reaches `ReadLease::acquire`, `ReadLease::unclean_end`,
 `Origin::undrained_launches` or `Store::activate_first`: they need the
-installed origin and its protected roots. The private-root tests use an
+installed origin and its protected roots. What `ReadLease::retire` and
+`ReadLease::confirm_drained` do with their custody is tested through
+`retire_original` and `confirm_original`, over a real owner store. The
+private-root tests use an
 injected store and a custody double. The status tests take the reason from a
 custody double (`writes_blocked_says_why_in_a_recovery_only_process`, in the
 `writes_blocked` lanes).
