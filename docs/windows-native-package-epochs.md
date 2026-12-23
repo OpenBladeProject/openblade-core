@@ -129,22 +129,34 @@ decision. The end before a process is clean when all of these hold:
   rollover does not authenticate here, as managed's retirement refuses it.
 
 A launch without its drain record (`require_launch_budget`) is not an unclean
-end by itself. A process that opened no owner run sent no firmware setter,
-because Active is published first, and one whose run is Retired had let go of
-the laptop, so the next process writes after either. An undrained launch
-counts only while its own run is still open. `clean_end` then reports
-`Unclean::UndrainedLaunch` in place of `Unclean::UnretiredOwner`, which
-refuses the same history. Losing the owner records of a run that wrote a
-journal row does not make its process look like one that opened none: the row
-names its owner, and a journal with a row of an unknown owner does not
-authenticate.
+end. A process that opened no owner run sent no setter to the laptop's
+control device, because Active is published first, and one whose run is
+Retired had let go of the laptop, so the next process writes after either. An
+undrained launch decides nothing. While its own run is open, `clean_end`
+reports `Unclean::UndrainedLaunch` in place of `Unclean::UnretiredOwner`,
+which refuses the same history. Losing the owner records of a run that wrote
+a journal row does not make its process look like one that opened none: the
+row names its owner, and a journal with a row of an unknown owner does not
+authenticate. When all owner records and all journal rows of a run are lost,
+nothing here notices it, although its launch may still have no drain. A
+journal in doubt is reported before an open run, because it says more.
 
 A read that fails counts as an unclean end. The rule is the same for the
 first process of a generation and for every later one. The decision writes
 nothing, so a recovery-only process leaves the history exactly as it found it.
 Every status of a recovery-only process reports `writesBlocked` and adds to
 `message` that the controls are off, why, and what to do
-(`Unclean::message`). The diagnostics export carries both.
+(`Unclean::message`). A process that cannot read an owner record gets no
+reader (`MailboxSource::NoReader`). Its status reports `writesBlocked` too
+and says that OpenBlade could not start reading the laptop.
+
+The laptop's owner does not see these texts yet. The Tray turns its controls
+off for `writesBlocked`, but shows its own general sentence, which advises
+Check current state and a diagnostics export. The check cannot help in such a
+process, and no admitted package serves the export
+(`service-diagnostics-export-v1`), so the texts ask for a report of the
+message instead. Before cutover the Tray has to show the message, and a
+package has to serve the export.
 
 The journal is part of the rule because its rows belong to the run that
 wrote them. Setup's exit classification
@@ -162,7 +174,9 @@ native generation finds that.
 Setup cannot yet resolve every unclean end: it refuses to upgrade, roll back
 or uninstall a generation that has an undrained launch other than its last
 unretired owner's, a Retired owner over an unsettled row or an owned fan
-change, or an owner history that ends Reserved or in a torn record.
+change, or an owner history that ends Reserved or in a torn record. The
+Service writes on after an undrained launch, so no package may offer a
+restarted Service its controls before Setup resolves that history.
 
 The Driver-mode record and the one-shot pending record are not part of the
 rule. They name no owner run, each pauses its own writer in every process,
@@ -268,9 +282,12 @@ clash. `rust.yml` runs both in the `ownership::durable` and
 `mailbox_read::read_run` lanes. `NativeThermalHistoryTests.cs` reads the
 shared histories and retires a restarted generation through retirement, the
 generation proof and managed resolution. No test reaches
-`ReadLease::acquire`, `Origin::undrained_launches` or
-`Store::activate_first`: they need the installed origin and its protected
-roots. The private-root tests use an injected store and a custody double.
+`ReadLease::acquire`, `ReadLease::unclean_end`, `Origin::undrained_launches`
+or `Store::activate_first`: they need the installed origin and its protected
+roots. The private-root tests use an injected store and a custody double. The
+status tests take the reason from a custody double
+(`writes_blocked_says_why_in_a_recovery_only_process`, in the
+`writes_blocked` lanes).
 
 ## The Tray and the installed Session Agent
 
