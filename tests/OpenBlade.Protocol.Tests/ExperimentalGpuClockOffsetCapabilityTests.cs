@@ -8,6 +8,7 @@ public sealed class ExperimentalGpuClockOffsetCapabilityTests
     [Theory]
     [InlineData((ushort)0x02C7, "RZ09-0529")]
     [InlineData((ushort)0x02C5, "RZ09-0530")]
+    [InlineData((ushort)0x02E1, "RZ09-0582")]
     public void ExactModel_AdmitsStepOneNvmlEnvelopeWhenWritesAreAllowed(ushort product, string modelNumber)
     {
         ExperimentalBladeModel model = Model(product);
@@ -35,6 +36,7 @@ public sealed class ExperimentalGpuClockOffsetCapabilityTests
     [Theory]
     [InlineData((ushort)0x02C7)]
     [InlineData((ushort)0x02C5)]
+    [InlineData((ushort)0x02E1)]
     public void PausedOrDisabledWrites_DoNotAdvertiseGpuTuning(ushort product) =>
         Assert.Null(ExperimentalBladePort.CreateCapabilities(Model(product), enabled: false).GpuOverclock);
 
@@ -42,7 +44,7 @@ public sealed class ExperimentalGpuClockOffsetCapabilityTests
     public void OtherSourceReviewedModels_RemainWithoutGpuTuning()
     {
         foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All.Where(
-            model => model.ProductId is not (0x02C7 or 0x02C5)))
+            model => model.ProductId is not (0x02C7 or 0x02C5 or 0x02E1)))
         {
             Assert.False(ExperimentalBladePort.SupportsExperimentalGpuClockOffsets(model), model.ModelNumber);
             Assert.Null(ExperimentalBladePort.CreateCapabilities(model, enabled: true).GpuOverclock);
@@ -54,6 +56,7 @@ public sealed class ExperimentalGpuClockOffsetCapabilityTests
     [Theory]
     [InlineData((ushort)0x02C7)]
     [InlineData((ushort)0x02C5)]
+    [InlineData((ushort)0x02E1)]
     public void Evidence_RecordsSourceBackedNotPhysicallyValidated(ushort product)
     {
         DiagnosticExperimentalSupport snapshot = new ExperimentalFeaturesPolicy(Model(product)).Snapshot();

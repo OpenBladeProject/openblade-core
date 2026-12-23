@@ -481,10 +481,13 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.InRange(command.Arguments.Span[1], (byte)0, (byte)5));
     }
 
-    private static async Task WaitForOwnershipAsync(ExperimentalBladePort port, LightingRendererOwnershipState expected)
+    private static Task WaitForOwnershipAsync(ExperimentalBladePort port, LightingRendererOwnershipState expected) =>
+        WaitUntilAsync(() => port.OwnershipState == expected);
+
+    private static async Task WaitUntilAsync(Func<bool> condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (port.OwnershipState != expected)
+        while (!condition())
         {
             await Task.Delay(1, timeout.Token);
         }

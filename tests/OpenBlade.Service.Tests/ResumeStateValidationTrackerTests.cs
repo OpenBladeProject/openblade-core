@@ -615,6 +615,26 @@ public sealed class ResumeStateValidationTrackerTests
     }
 
     [Fact]
+    public void CustomLevelsThatBecameUnofferedAreReportedAsChanged()
+    {
+        var tracker = new ResumeStateValidationTracker(TimeProvider.System);
+        ConfirmedDeviceState baseline = Confirmed() with
+        {
+            Performance = PerformancePreset.Custom,
+            CustomPerformance = CustomPerformanceSettings.Default,
+        };
+        tracker.Capture(PowerSource.PluggedIn, baseline);
+        tracker.Begin(gpuClockOffsetConfirmationInvalidated: false);
+        tracker.Observe(PowerSource.PluggedIn, baseline with
+        {
+            CustomPerformance = null,
+            UnofferedCustomPerformance = new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High),
+        });
+        ResumeStateValidationResult result = Assert.IsType<ResumeStateValidationResult>(tracker.Complete());
+        Assert.DoesNotContain("retained control state", result.Message);
+    }
+
+    [Fact]
     public void ComparatorAllowlist_CoversConfirmedState()
     {
         string[] expected = typeof(ConfirmedDeviceState)

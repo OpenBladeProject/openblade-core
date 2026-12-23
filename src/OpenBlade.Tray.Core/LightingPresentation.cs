@@ -53,14 +53,6 @@ public static class LightingPresentation
             _ => region.ToString(),
         };
 
-    private static string LightingDirectionLabel(LightingDirection direction) =>
-        direction switch
-        {
-            LightingDirection.Leftward => TrayText.Get("Leftward"),
-            LightingDirection.Rightward => TrayText.Get("Rightward"),
-            _ => direction.ToString(),
-        };
-
     private static string LightingDirectionFragment(LightingDirection direction) =>
         direction switch
         {
@@ -69,30 +61,12 @@ public static class LightingPresentation
             _ => direction.ToString(),
         };
 
-    private static string ReactiveLightingDurationLabel(
-        ReactiveLightingDuration duration) => duration switch
-        {
-            ReactiveLightingDuration.Short => TrayText.Get("Short"),
-            ReactiveLightingDuration.Medium => TrayText.Get("Medium"),
-            ReactiveLightingDuration.Long => TrayText.Get("Long"),
-            _ => duration.ToString(),
-        };
-
     private static string ReactiveLightingDurationFragment(
         ReactiveLightingDuration duration) => duration switch
         {
             ReactiveLightingDuration.Short => TrayText.Get("Fragment.Short", "short"),
             ReactiveLightingDuration.Medium => TrayText.Get("Fragment.Medium", "medium"),
             ReactiveLightingDuration.Long => TrayText.Get("Fragment.Long", "long"),
-            _ => duration.ToString(),
-        };
-
-    private static string StarlightLightingDurationLabel(
-        StarlightLightingDuration duration) => duration switch
-        {
-            StarlightLightingDuration.Short => TrayText.Get("Short"),
-            StarlightLightingDuration.Medium => TrayText.Get("Medium"),
-            StarlightLightingDuration.Long => TrayText.Get("Long"),
             _ => duration.ToString(),
         };
 

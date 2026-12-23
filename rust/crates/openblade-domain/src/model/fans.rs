@@ -230,3 +230,43 @@ pub(super) const RZ09_0300: Fans = external(&[
     (Gaming, rpm(3900, 5500)),
     (Creator, rpm(3900, 5500)),
 ]);
+pub(super) const RZ09_03135: Fans = external(&[(Balanced, rpm(3700, 5300))]);
+pub(super) const RZ09_0329: Fans = external(&[(Balanced, rpm(2300, 4300))]);
+pub(super) const RZ09_0368: Fans = external(&[(Balanced, rpm(2300, 4300))]);
+pub(super) const RZ09_0367: Fans = external(&[(Balanced, rpm(3700, 5300))]);
+pub(super) const RZ09_0410: Fans = external(&[
+    (Balanced, rpm(4200, 5400)),
+    (Gaming, rpm(4800, 5400)),
+    (Creator, rpm(4800, 5400)),
+]);
+pub(super) const RZ09_0485: Fans =
+    external(&[(Balanced, rpm(3400, 5200)), (Silent, rpm(3400, 5200))]);
+pub(super) const RZ09_0288: Fans = external(&[
+    (Balanced, rpm(3700, 5300)),
+    (Gaming, rpm(4000, 5300)),
+    (Creator, rpm(4000, 5300)),
+]);
+pub(super) const RZ09_0270: Fans =
+    external(&[(Balanced, rpm(3700, 5300)), (Gaming, rpm(4000, 5300))]);
+pub(super) const RZ09_0238_0233: Fans =
+    external(&[(Balanced, rpm(4000, 5000)), (Gaming, rpm(4500, 5000))]);
+pub(super) const RZ09_0238_0240: Fans = RZ09_0238_0233;
+pub(super) const RZ09_0281: Fans =
+    external(&[(Balanced, rpm(2200, 5300)), (Gaming, rpm(2200, 5300))]);
+pub(super) const RZ09_0310: Fans =
+    external(&[(Balanced, rpm(2500, 5500)), (Gaming, rpm(2500, 5500))]);
+pub(super) const RZ09_03102: Fans =
+    external(&[(Balanced, rpm(2500, 5500)), (Gaming, rpm(2500, 5500))]);
+pub(super) const RZ09_0327: Fans =
+    external(&[(Balanced, rpm(2500, 5500)), (Gaming, rpm(2500, 5500))]);
+pub(super) const RZ09_0582: Fans = metadata(
+    &[
+        (Balanced, rpm(3400, 5200)),
+        (Silent, rpm(3400, 3800)),
+        (Turbo, rpm(3300, 5400)),
+        (MaximumPower, rpm(3300, 5400)),
+        (Custom, rpm(4000, 5300)),
+        (BatteryBalanced, rpm(3400, 5200)),
+    ],
+    OnBattery::Fixed(&[BatteryBalanced]),
+);

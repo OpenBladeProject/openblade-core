@@ -30,7 +30,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
         ServiceComposition.CreateProductionLightingFactory;
 
     private readonly Func<BatteryValidationProbeResult> probe;
-    private readonly ExperimentalBladeFactory? experimentalFactory;
+    private readonly IProductionBatteryPortFactory batteryFactory;
     private readonly FirmwareCompatibilityPolicy compatibilityPolicy;
     private readonly SerializedBladeDevice device;
     private readonly object providerLifecycleSync = new();
@@ -77,17 +77,11 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
 
         this.probe = probe ?? throw new ArgumentNullException(nameof(probe));
         MailboxLifetime = mailboxLifetime;
-        experimentalFactory = batteryFactory as ExperimentalBladeFactory;
-        LaptopControlRecoveryIdentity = batteryFactory switch
-        {
-            ProductionBatteryFactory production => production.LaptopControlRecoveryIdentity,
-            ExperimentalBladeFactory experimental => experimental.LaptopControlRecoveryIdentity,
-            _ => null,
-        };
+        this.batteryFactory = batteryFactory ?? throw new ArgumentNullException(nameof(batteryFactory));
         this.compatibilityPolicy = compatibilityPolicy
             ?? new FirmwareCompatibilityPolicy();
         device = new SerializedBladeDevice(
-            batteryFactory ?? throw new ArgumentNullException(nameof(batteryFactory)),
+            batteryFactory,
             fanRpmFactory ?? throw new ArgumentNullException(nameof(fanRpmFactory)),
             lightingFactory ?? UnavailableProductionLightingFactory.Instance,
             gpuClockOffsets ?? UnavailableGpuClockOffsetController.Instance,
@@ -113,9 +107,15 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
         }
     }
 
-    public bool IsExperimentalDevice => experimentalFactory is not null;
+    // Models sharing a Windows product name have no experimental device until a
+    // probe selects the exact USB product, possibly after the service started.
+    private ExperimentalBladeFactory? ExperimentalFactory =>
+        batteryFactory is ExperimentalBladeFactory { IsModelSelected: true } factory ? factory : null;
 
-    public string? LaptopControlRecoveryIdentity { get; }
+    public bool IsExperimentalDevice => ExperimentalFactory is not null;
+
+    public string? LaptopControlRecoveryIdentity => batteryFactory is ProductionBatteryFactory production
+        ? production.LaptopControlRecoveryIdentity : ExperimentalFactory?.LaptopControlRecoveryIdentity;
 
     public void SetRecoveryWriteAdmission(Func<bool> admission) =>
         device.SetRecoveryWriteAdmission(admission);
@@ -123,11 +123,11 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
     public Task<IDisposable> AcquireFanStopHardwareLeaseAsync(CancellationToken cancellationToken) =>
         device.AcquireFanStopHardwareLeaseAsync(cancellationToken);
 
-    public string? ExperimentalSupportSource => experimentalFactory?.EvidenceSource;
+    public string? ExperimentalSupportSource => ExperimentalFactory?.EvidenceSource;
 
-    public bool IsExperimentalWritesPaused => experimentalFactory?.IsWritesPaused == true;
+    public bool IsExperimentalWritesPaused => ExperimentalFactory?.IsWritesPaused == true;
 
-    public DeviceCapabilities? ExperimentalCapabilities => experimentalFactory?.Capabilities;
+    public DeviceCapabilities? ExperimentalCapabilities => ExperimentalFactory?.Capabilities;
 
     public Task<ConfirmedDeviceState> ResumeExperimentalWritesAsync(
         Func<ConfirmedDeviceState, bool> acceptObservedState,
@@ -136,7 +136,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
         device.ResumeExperimentalWritesAsync(acceptObservedState, stillAuthorized, cancellationToken);
 
     public DiagnosticExperimentalSupport GetExperimentalSupportDiagnostics() =>
-        experimentalFactory?.GetDiagnostics() ?? DiagnosticExperimentalSupport.NotDetected;
+        ExperimentalFactory?.GetDiagnostics() ?? DiagnosticExperimentalSupport.NotDetected;
 
     public void SetLightingRefreshRate(LightingRefreshRate refreshRate) =>
         device.SetDesiredLightingRefreshRate(refreshRate);
@@ -1150,8 +1150,8 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                 // queried. The bit is optional display metadata: a failed read
                 // retires the session and leaves only this field unknown, never
                 // the confirmed thermal, battery or lighting state. The port
-                // remembers the failure, so later reads skip 07/8F until a Clear
-                // or recovery reads it again.
+                // remembers the failure, including one from the temporary full
+                // charge query above, and skips this one until 07/8F reads again.
                 bool? localDimming = null;
                 if (batteryFactory.Capabilities.LocalDimming is { Access: DeviceFeatureAccess.ReadOnly })
                 {
@@ -1175,6 +1175,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                     // Null marks HyperBoost activity unknown, never off.
                     HyperBoostActive = performanceFan?.HyperBoostActive,
                     CustomPerformance = performanceFan?.CustomPerformance,
+                    UnofferedCustomPerformance = performanceFan?.UnofferedCustomPerformance,
                     GpuClockOffsets = gpuOffsets,
                     LogoLighting = logo,
                     LocalDimmingActive = localDimming,
@@ -1361,6 +1362,7 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
                 {
                     HyperBoostActive = performanceFan.HyperBoostActive,
                     CustomPerformance = performanceFan.CustomPerformance,
+                    UnofferedCustomPerformance = performanceFan.UnofferedCustomPerformance,
                     GpuClockOffsets = managedGpuClockOffsets,
                 };
             }
@@ -1573,6 +1575,22 @@ public sealed class WindowsVerifiedBladeDeviceProvider :
             catch
             {
                 return null;
+            }
+            finally
+            {
+                hardwareOperationGate.Release();
+            }
+        }
+
+        public async Task<DisplayModeReadout> ReadDisplayModesAsync(
+            Func<bool> mayContinue, CancellationToken cancellationToken)
+        {
+            await EnterHardwareOperationAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                return batteryFactory is ExperimentalBladeFactory experimental
+                    ? await experimental.ReadDisplayModesAsync(mayContinue, cancellationToken).ConfigureAwait(false)
+                    : default;
             }
             finally
             {

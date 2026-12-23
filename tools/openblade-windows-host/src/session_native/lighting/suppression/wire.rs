@@ -1,4 +1,4 @@
-//! The managed v93 `setLightingSuppression` request and its reply. Members
+//! The managed v94 `setLightingSuppression` request and its reply. Members
 //! are written in managed order: the operation, the version and request id
 //! every request carries, then the reason and the flag.
 use std::io;

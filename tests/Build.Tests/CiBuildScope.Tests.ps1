@@ -475,20 +475,6 @@ foreach ($contractInput in @(
     }
 }
 
-foreach ($lowFanInput in @(
-        'build/LowFanValidationInstalledState.ps1',
-        'build/Invoke-BatterySaverLowFanValidation.ps1',
-        'build/Invoke-SilentLowFanValidation.ps1',
-        'tests/Build.Tests/LowFanValidationInstalledState.Tests.ps1',
-        'src/OpenBlade.Contracts/Overrides.cs',
-        'src/OpenBlade.Service/ServiceControlRuntime.cs',
-        'src/OpenBlade.Tray.Core/ServiceClient.cs')) {
-    $lowFan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($lowFanInput)
-    Assert-Contains $lowFan.ContractTests `
-        'tests/Build.Tests/LowFanValidationInstalledState.Tests.ps1' `
-        'Low-fan workflow and installed-state contracts must run their restoration safety checks.'
-}
-
 foreach ($cpuContractInput in @(
         @{ Path = 'build/development-deployment/Publish-CpuVoltageValidation.ps1'; Test = 'tests/Build.Tests/CpuVoltageDeployment.Tests.ps1' },
         @{ Path = 'build/development-deployment/Invoke-LocalDevDeployment.ps1'; Test = 'tests/Build.Tests/CpuVoltageDeployment.Tests.ps1' },

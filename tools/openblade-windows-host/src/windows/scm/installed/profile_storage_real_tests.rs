@@ -444,7 +444,7 @@ fn a_refused_rename_at_open_keeps_the_original_until_the_next_open() {
 #[test]
 fn a_future_or_corrupt_aggregate_on_real_files_is_left_untouched() {
     for name in [
-        "schema 29 is a future schema",
+        "schema 30 is a future schema",
         "legacy with a future schema version",
         "schema 24 profile that is not JSON",
     ] {

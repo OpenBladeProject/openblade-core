@@ -31,7 +31,7 @@
 //! the call returns.
 use crate::{
     discovery::{
-        catalog_model,
+        catalog_number,
         performance::{McuQuerySends, McuVersionRead},
     },
     service_status::FirmwareVersions,
@@ -414,7 +414,7 @@ pub(super) fn capture(capture: &dyn Capture, mut report: impl FnMut(Part) -> boo
     let catalog = if sku == UNAVAILABLE {
         None
     } else {
-        catalog_model(&sku).ok().flatten()
+        catalog_number(&sku).ok().flatten()
     };
     let model = catalog.map_or(sku, str::to_owned);
     let target = catalog == Some(TARGET_MODEL);

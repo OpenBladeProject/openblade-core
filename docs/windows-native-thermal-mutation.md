@@ -16,7 +16,7 @@ selection and Setup handoff consumers retain the same authenticated mailbox
 handoff requirement. A correctly authenticated role inventory can carry this
 composition. There is no new default native publishing or installation path.
 
-The installed v93 dispatcher accepts typed `setPerformanceOverride` and
+The installed v94 dispatcher accepts typed `setPerformanceOverride` and
 `reportApplicationContext` requests only in this composition. The SID comes
 from the actual named-pipe peer token, with active interactive session continuity
 checked before and after the operation. The real supplier independently matches
@@ -326,11 +326,11 @@ profile materialization occurs. The native writer retains its own exclusive
 configuration writer handle, protected relative paths, atomic replacement and
 independent byte readback.
 
-Manual overrides at schemas 8, 9 and the current 10 support Silent, Balanced,
+Manual overrides at schemas 8 to 10 and the current 11 support Silent, Balanced,
 Performance, Battery Saver, Battery Balanced and Custom (see
 [preset recipes](#preset-recipes)),
 Persistent and UntilPowerSourceChange lifetimes, and explicit nullable clear.
-Every save writes schema 10, as managed does. Each setter clears
+Every save writes schema 11, as managed does. Each setter clears
 the other performance slot as managed setters do. Temporary state saved on
 a classified source expires when a fresh classified power source differs.
 Unclassified external power expires only battery intent and never establishes
@@ -340,7 +340,7 @@ A status read expires nothing unless fresh Windows power agrees with its base.
 Existing manual fan detail/custom/GPU fields
 are preserved when unrelated; schema 1-7 requires managed migration. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
-control below schema 10 makes the document invalid. Stored fan speeds admit
+control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
 so a larger saved target is refused when selected. A fan request above 5400
 RPM fails closed at decode: the native Service closes the connection without a
@@ -1038,7 +1038,7 @@ Native differs from managed here in these ways:
 ##### Status members and the recovery request
 
 The managed contract carries the three HyperBoost status members and
-`recoverHyperBoostRestore` at protocol 93, so native fills and serves them
+`recoverHyperBoostRestore` at protocol 94, so native fills and serves them
 with no protocol change. The metadata observer reads the members with each
 status, on its own thread and for every caller
 (`status_source::observe_hyperboost`):
@@ -1193,7 +1193,7 @@ The admitted range is the RZ09-0581 capability
 (`tests/data/profile-capabilities-rz09-0581.json`): CPU and GPU Low, Medium or
 High except High/High, and no maximum fans
 (`thermal_mutation::Destination::custom`). Request validation follows managed
-`CustomPerformanceSettings.IsWellFormed`: CPU 0 to 3 and GPU 0 to 2 as canonical
+`CustomPerformanceSettings.IsWellFormed`: CPU and GPU 0 to 3 as canonical
 integers, an optional `maximumFans` flag, and optional legacy
 `gpuClockOffsets`, which exclude `gpuClockTuning`. A well-formed request
 outside the range is stored and replies Blocked with the no-eligible-destination
@@ -1550,7 +1550,7 @@ ineligible saved request also replies Blocked with that prefix, even when the
 policy-selected preset is confirmed; the hardware result then says that the
 policy selects another destination. Requested override, effective
 selected value/provenance, and observed state remain distinct. Mutation success
-frames contain only the operation result, as required by the unchanged v93
+frames contain only the operation result, as required by the unchanged v94
 single-body response contract. Status travels separately through GetStatus,
 ObserveState and subscriptions.
 
@@ -1699,8 +1699,7 @@ performance request to apply it.` Owned Stop cleanup writes, when it must,
 only through the owner's selector: shutdown reaches the firmware handoff
 without applying saved settings. When fans already read Automatic, under any
 selector, Custom or HyperBoost, Stop writes nothing and closes the owner with
-51 (see [native fans](windows-rust-native-fans.md); managed instead rejects a
-Custom High/High read and keeps ownership). Native has no automatic
+51 (see [native fans](windows-rust-native-fans.md)). Native has no automatic
 reconciliation, so fans returned to Automatic by firmware or another
 controller do not apply it.
 
@@ -2210,7 +2209,7 @@ The typed model, codec and validator are in
   `Capabilities::rz09_0581()`, the capabilities the managed battery and
   lighting factories admit for that model.
 - `document`, `preferences`: `ProfileStore.ReadDocument` and
-  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 28, and the
+  `BatteryConfigurationStore.ReadPreferences` for schemas 1 to 29, and the
   documents managed writes back.
 - `migrate`: the rewrite `BatteryConfigurationStore.LoadCoreAsync` makes when
   the store opens, for a committed aggregate and for the schema-less legacy
@@ -2225,6 +2224,11 @@ entry replace the baseline's whole. The native Service controls no pad yet: it
 reads, keeps, publishes and writes back these settings, and nothing applies
 them. The lanes without `service-profiles-v1` keep a schema 28 entry verbatim
 without checking its values, as they do for `thxAudio`.
+
+Profile schema 29 and override schema 11 add Custom GPU Boost. A document of an
+older schema that holds it is refused as invalid, by level or by name and in
+any letter case, as managed `CustomPerformanceSettings.ContainsGpuBoost` finds
+it. RZ09-0581 does not offer GPU Boost, so validation refuses to save it there.
 
 A request is handled in managed's order:
 
@@ -2272,7 +2276,7 @@ store refuses to discard either.
 
 Managed is the reference, and five shared vector files under
 `tools/openblade-windows-host/tests/data` pin it:
-`profile-set-vectors-v28.json` (decode, validation, reply and stored bytes),
+`profile-set-vectors-v29.json` (decode, validation, reply and stored bytes),
 `profile-aggregate-vectors.json` (loading and migrating schemas 1 to 28),
 `profile-migration-vectors.json` (what opening the store leaves on disk),
 `profile-ordinal-ignore-case.json` (the comparison that finds duplicates) and
@@ -2402,8 +2406,8 @@ pin the placement.
 
 Two sources migrate, through `profile_set::migrate`:
 
-- A committed aggregate at schemas 1 to 28 that `read_aggregate` reports as
-  migrated: every schema below 28, and a schema 28 aggregate that
+- A committed aggregate at schemas 1 to 29 that `read_aggregate` reports as
+  migrated: every schema below 29, and a schema 29 aggregate that
   normalisation changes. This is managed's chain. `ProfileStore.ReadDocument`
   (`ProfileStore.cs:182-310`) rejects lighting and cooling pad members newer than the document
   (`:205-216`) and normalises the battery profile
@@ -2507,10 +2511,10 @@ another file under one of the change's backup names, fails every attempt the
 same way until it is removed. The only failure managed holds, the
 verification failure, is held as described above.
 
-`profile-migration-vectors.json` holds 125 cases recorded from
+`profile-migration-vectors.json` holds 128 cases recorded from
 `BatteryConfigurationStore.LoadAsync` by
 `ServiceControlRuntimeTests.NativeProfileMigrationVectors`: every schema from 1
-to 27, schema 28 left alone and schema 28 rewritten, boundary values, 54
+to 28, schema 29 left alone and schema 29 rewritten, boundary values, 54
 legacy profiles and the envelopes managed preserves, each with the files left
 on disk and their digests. Ten rows carry `nativeDifference`: managed's
 outcome is still their expectation, and the native readers pin their own
@@ -3698,7 +3702,7 @@ A tombstone or a spent budget suppresses its contradiction, and the status
 publishes Suppressed with its components, `Tombstoned` or `BudgetExhausted`
 and `explicitReapplyRequired`, as managed does. With
 `service-thermal-convergence-v1`, native serves managed's
-`reapplyChangedSettings` at protocol 93 (`thermal_reapply.rs`), its only
+`reapplyChangedSettings` at protocol 94 (`thermal_reapply.rs`), its only
 exit. It needs no wire change: the request carries only its version and
 request ID, and the reply is an ordinary operation result with the status
 the request published.
@@ -3820,7 +3824,7 @@ message, and the capability record of an identified status carries
 without the feature keeps the no-evidence status and both flags false.
 
 `ServiceControlRuntimeTests.NativeFanStopVectors` records managed's replies
-and statuses for each case through the real runtime and the v93 codec into
+and statuses for each case through the real runtime and the v94 codec into
 `tests/data/fan-stop-vectors.json`, and the evidence flags from the
 production factory's own predicates. The native readiness tests replay every
 row through the framed dispatcher (`readiness_tests/fan_stop.rs`) and the
@@ -5826,9 +5830,9 @@ reads the aggregate once and decodes its profiles into the typed set
 in memory).
 An unexpected Custom final selector rejects confirmation without allocating
 unreserved Custom component queries. Ordinary full observation still reads both
-Custom components. CustomManual High/High confirms the Custom performance and
-Maximum fan selectors while CPU/GPU levels and the full
-CustomPerformanceSettings remain unknown. The shared managed codec admits absent
+Custom components. A pair the model does not offer, such as High/High or a CPU
+level only Synapse sets, confirms the Custom performance and the fan selector
+while the CustomPerformanceSettings remain unknown. The shared managed codec admits absent
 settings only for confirmed Custom observation; desired and requested Custom
 intent remains strict, and malformed present settings are rejected.
 
@@ -5903,7 +5907,7 @@ ProtectedFiles, with only the security verifier injected, in a private directory
 under the temporary directory, through a refused rename, leftover and held staging files, a recorded transaction
 and exact-byte deletion. Constructors take those inputs before any default
 root resolution. Real controller/token/session/SCM/HID suppliers are compiled,
-not executed. Managed tests parse emitted native replies with the actual v93 codec
+not executed. Managed tests parse emitted native replies with the actual v94 codec
 and inspect explicit artifact capabilities and conservative recovery refusal.
 The native test marker emits the original received UTF-8 payload, preserving
 property order and the leading polymorphic discriminator. Extraction retains

@@ -3,7 +3,8 @@
 
 use super::{CURRENT_SCHEMA, Inspection, inspect_bytes};
 use crate::configuration::{
-    COOLING_PAD_SCHEMA, cooling_pad_entry, digest_hex, legacy_lighting_intent, web_integer,
+    COOLING_PAD_SCHEMA, GPU_BOOST_SCHEMA, cooling_pad_entry, digest_hex, gpu_boost,
+    legacy_lighting_intent, web_integer,
 };
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::{Value, json, value::RawValue};
@@ -230,6 +231,12 @@ impl ProfileTemplate {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidData,
                 "cooling pad settings require a newer profile schema",
+            ));
+        }
+        if schema < GPU_BOOST_SCHEMA && gpu_boost(&profile) {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "Custom GPU Boost requires a newer profile schema",
             ));
         }
         let (policy, fan_stop) = take_fields(&mut profile, &mut preferences)?;

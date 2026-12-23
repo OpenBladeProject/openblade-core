@@ -1,4 +1,4 @@
-//! Installed v93 status. Ports must own their resources and acknowledge retirement.
+//! Installed v94 status. Ports must own their resources and acknowledge retirement.
 
 use std::{future::Future, io, pin::Pin, rc::Rc, sync::Arc, time::Duration};
 

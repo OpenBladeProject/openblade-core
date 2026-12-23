@@ -488,7 +488,7 @@ fn a_preserved_aggregate_is_blocked_untouched() {
         |files| {
             let newer = String::from_utf8(files[NAMES[2]].clone())
                 .unwrap()
-                .replacen("28", "29", 1);
+                .replacen("29", "30", 1);
             files.insert(NAMES[2].into(), newer.into_bytes());
         },
     ];
@@ -518,7 +518,7 @@ fn an_older_schema_is_migrated_by_the_save() {
     let older = |bytes: &[u8]| {
         String::from_utf8(bytes.to_vec())
             .unwrap()
-            .replacen("\"schemaVersion\": 28", "\"schemaVersion\": 26", 1)
+            .replacen("\"schemaVersion\": 29", "\"schemaVersion\": 26", 1)
             .into_bytes()
     };
     let (profile, preferences) = (older(&profile), older(&preferences));
@@ -838,7 +838,7 @@ fn the_reader_check_admits_what_the_service_reads_and_nothing_else() {
     assert!(!reopens(&torn, same));
 }
 
-const VECTORS: &str = include_str!("../../../../tests/data/profile-set-vectors-v28.json");
+const VECTORS: &str = include_str!("../../../../tests/data/profile-set-vectors-v29.json");
 
 #[test]
 fn the_store_finds_duplicate_paths_as_managed_does_whatever_its_reader_compares() {

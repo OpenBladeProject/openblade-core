@@ -283,7 +283,8 @@ catalogued models:
   cancels a pending Fn+P (`CancelPendingPerformanceShortcut`).
 
 `tools/openblade-windows-host/tests/data/default-fn-layer-vectors.json` is
-recorded by `DefaultFnLayerNativeVectorTests`. The domain tests replay it, the
+recorded by `DefaultFnLayerNativeVectorTests`. Its catalog rows are keyed by
+USB product, because RZ09-0238 names two profiles. The domain tests replay it, the
 platform test `the_recorded_latch_vectors_replay_through_the_hook` replays the
 latch rows through the hook, and the Agent test
 `the_recorded_layer_catalog_reaches_the_hook_through_the_status` replays the

@@ -814,6 +814,7 @@ mod tests {
     use super::*;
     use ObservedPerformance as O;
     use openblade_domain::thermal_observation::CustomPerformanceLevel::{Low, Medium};
+    use openblade_domain::thermal_observation::ReadCustomLevels;
 
     fn desired(preset: Preset, fans: Fans) -> Desired {
         Desired {
@@ -865,16 +866,16 @@ mod tests {
     fn custom_levels_are_compared_while_custom_is_read() {
         let custom = |gpu| O::Custom {
             manual: false,
-            levels: Some(CustomPerformanceLevels { cpu: Low, gpu }),
+            levels: ReadCustomLevels::Offered(CustomPerformanceLevels { cpu: Low, gpu }),
         };
         let mut tracker = baselined(custom(Low));
         tracker.observe(custom(Medium));
         assert_eq!(tracker.external(), [PERFORMANCE]);
-        // Manual High/High reads no levels: no performance evidence.
+        // Levels that were not read are no performance evidence.
         let mut tracker = baselined(custom(Low));
         tracker.observe(O::Custom {
             manual: true,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         });
         tracker.observe(custom(Low));
         assert_eq!(tracker.external(), [FANS]);
@@ -1291,7 +1292,7 @@ mod tests {
         };
         let custom = O::Custom {
             manual: false,
-            levels: Some(levels),
+            levels: ReadCustomLevels::Offered(levels),
         };
         let mut tracker = Tracker::default();
         tracker.decide(custom, unresolved, Mode::Overwrite, false, now);
@@ -1299,7 +1300,7 @@ mod tests {
         for reading in [
             O::Custom {
                 manual: true,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
             O::FixedMaximum,
         ] {

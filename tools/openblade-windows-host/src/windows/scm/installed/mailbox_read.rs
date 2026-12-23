@@ -4067,7 +4067,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installed_custom_manual_high_high_replaces_old_levels_automatic_rejects() {
+    async fn installed_custom_unoffered_pairs_replace_old_levels_under_manual_and_automatic_fans() {
         use crate::discovery::performance::worker_tests::{CustomIo, custom_io_worker};
         let io = CustomIo::new();
         let custody = Arc::new(InjectedCustody {
@@ -4103,17 +4103,22 @@ mod tests {
         assert_eq!(json["confirmedState"]["fans"], 3);
         assert!(json["confirmedState"]["customPerformance"].is_null());
         assert!(serde_json::to_value(publisher.borrow().active.clone()).unwrap()["confirmedState"]["customPerformance"].is_null());
-        let completed = source.last.borrow().as_ref().unwrap().1;
+        // With Automatic fans, and at a level Synapse alone sets, the reading
+        // stays confirmed: only its levels are unknown.
         io.fan.store(0, Ordering::Release);
-        assert!(
-            source
+        for cpu in [2, 4] {
+            io.cpu.store(cpu, Ordering::Release);
+            let observed = source
                 .observe(status(0), deadline(), publisher.clone())
                 .await
                 .unwrap()
-                .is_none()
-        );
-        assert_eq!(source.last.borrow().as_ref().unwrap().1, completed);
-        assert!(serde_json::to_value(publisher.borrow().active.clone()).unwrap()["confirmedState"]["customPerformance"].is_null());
+                .unwrap();
+            let json = serde_json::to_value(observed).unwrap();
+            assert_eq!(json["confirmedState"]["performance"], 5);
+            assert_eq!(json["confirmedState"]["fans"], 0);
+            assert!(json["confirmedState"]["customPerformance"].is_null());
+        }
+        let completed = source.last.borrow().as_ref().unwrap().1;
         source
             .decorate_at(&publisher, None, completed + RETENTION_WINDOW)
             .unwrap();

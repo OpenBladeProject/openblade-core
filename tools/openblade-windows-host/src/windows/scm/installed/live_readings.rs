@@ -56,7 +56,7 @@ mod windows;
 #[cfg(windows)]
 pub(super) use windows::Windows;
 
-/// The managed v93 codec refuses a fan speed above this.
+/// The managed v94 codec refuses a fan speed above this.
 const MAXIMUM_RPM: u16 = 20_000;
 /// Consecutive unconfirmed fan reads that still publish the last pair.
 const RETAINED_MISSES: u8 = 2;

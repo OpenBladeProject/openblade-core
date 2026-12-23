@@ -12,7 +12,8 @@ use std::{
     time::UNIX_EPOCH,
 };
 
-use openblade_protocol::custom_performance::CustomPerformanceLevel;
+use openblade_domain::thermal_observation::ReadCustomLevels;
+use openblade_protocol::custom_performance::StoredCustomLevel;
 use serde_json::Value;
 
 use super::super::{
@@ -232,10 +233,14 @@ async fn replay_script(script: &Value) -> Replayed {
         for step in session.as_array().unwrap() {
             match step["reject"].as_str() {
                 Some("ThermalPair") => reader.queries.reject_thermal_pair(),
-                Some("CustomLevels") => reader.queries.check_custom_levels(
-                    CustomPerformanceLevel::High,
-                    CustomPerformanceLevel::High,
-                ),
+                Some("CustomLevels") => {
+                    reader
+                        .queries
+                        .check_custom_levels(ReadCustomLevels::rz09_0581(
+                            StoredCustomLevel::High,
+                            StoredCustomLevel::High,
+                        ))
+                }
                 Some("Logo") => reader.queries.reject_logo(),
                 Some(other) => panic!("{name}: unknown rejection {other}"),
                 None => {
@@ -454,7 +459,7 @@ fn outcomes(record: &Record) -> Vec<(u8, u64, u64, Outcome)> {
 }
 
 #[tokio::test(start_paused = true)]
-async fn an_observation_rejects_a_pair_that_disagrees_and_custom_levels_outside_the_model() {
+async fn an_observation_rejects_a_pair_that_disagrees_and_records_unoffered_custom_levels() {
     let record = record();
     let (observed, ..) = observe(Script::pair([0, 2]), record, &mut || Some(ADMITTED)).await;
     assert_eq!(observed, None);
@@ -467,21 +472,27 @@ async fn an_observation_rejects_a_pair_that_disagrees_and_custom_levels_outside_
     assert_eq!(observed, None);
     assert_eq!(outcomes(record), [(0x82, 1, 1, Outcome::ExchangeFailed); 2]);
 
-    let mut admitted = Vec::new();
-    for (cpu, gpu) in (0..=2).flat_map(|cpu| (0..=2).map(move |gpu| (cpu, gpu))) {
+    // Every stored pair is confirmed; the record names those the model does
+    // not offer, as managed `RetainQueryFailure` does.
+    for (cpu, gpu) in (0..=4).flat_map(|cpu| (0..=2).map(move |gpu| (cpu, gpu))) {
         let record = self::record();
         let port = Script::custom(0, &[1, 1, cpu], &[1, 2, gpu], 1);
         let (observed, ..) = observe(port, record, &mut || Some(ADMITTED)).await;
-        let (failures, outcome) = match observed {
-            Some(_) => (0, Outcome::Succeeded),
-            None => (1, Outcome::ModelAdmissionRejected),
+        let unoffered = cpu > 2 || (cpu, gpu) == (2, 2);
+        assert_eq!(
+            observed.unwrap().holds_unoffered_custom(),
+            unoffered,
+            "{cpu} {gpu}"
+        );
+        let (failures, outcome) = if unoffered {
+            (1, Outcome::ModelAdmissionRejected)
+        } else {
+            (0, Outcome::Succeeded)
         };
-        admitted.extend(observed.is_some().then_some((cpu, gpu)));
         let pair = (0x82, 1, 0, Outcome::Succeeded);
         let level = (0x87, 1, failures, outcome);
         assert_eq!(outcomes(record), [pair, pair, level, level]);
     }
-    assert_eq!(admitted.len(), 8);
 }
 
 // Losing the record changes no exchange, and a failure still seals.
