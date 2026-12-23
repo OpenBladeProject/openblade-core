@@ -521,6 +521,53 @@ async fn a_reapply_over_an_open_fan_record_writes_no_preset() {
     rig.stop().await;
 }
 
+/// With the profile's fans Automatic by now, the reapply's fan step closes
+/// the open record and its performance step then writes the preset. If that
+/// fan step is refused, here by one Windows sample on AC, the performance step
+/// returns no owned fans in its place: it names the open record and writes
+/// nothing.
+#[tokio::test]
+async fn a_reapply_leaves_owned_fans_to_its_fan_step() {
+    for refused in [false, true] {
+        let rig = battery_fixed(0).await;
+        run_loop(&rig);
+        select(&rig, 1).await;
+        observe(&rig, 1).await;
+        let mut document = rig.files.document("profiles.json");
+        document["profiles"]["battery"]["fans"] = json!(0);
+        rig.files.put("profiles.json", document);
+        rig.files.commit_configuration();
+        moved(&rig, 2, 0);
+        observe(&rig, 2).await;
+        let written = writes(&rig);
+        if refused {
+            let mut state = rig.port.state.lock().unwrap();
+            let sample = (state.power_reads + 1, 2);
+            state.windows_samples.insert(sample, Some(false));
+        }
+        let result = reapply(&rig, 1).await;
+        let message = result["message"].as_str().unwrap();
+        if refused {
+            assert_eq!(result["status"], 2, "{result}");
+            assert!(
+                message.contains("OpenBlade still owns a fan change"),
+                "{message}"
+            );
+            assert_eq!(writes(&rig), written);
+            assert!(rig.storage.outstanding_fan());
+        } else {
+            assert_eq!(result["status"], 1, "{result}");
+            assert_eq!(device_state(&rig), ([3; 2], [0; 2]));
+            assert_eq!(writes(&rig), written + 2);
+            assert!(!rig.storage.outstanding_fan());
+        }
+        let reply = rig.set(1, value(4, 1)).await;
+        assert_eq!(reply["result"]["status"], 1, "{refused}: {reply}");
+        assert!(!rig.storage.outstanding_fan());
+        rig.stop().await;
+    }
+}
+
 /// The manual fans an explicit battery preset returned: a reapply enters them
 /// again under that preset.
 #[tokio::test]
