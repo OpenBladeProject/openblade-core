@@ -2720,9 +2720,9 @@ impl ReadSource {
                 source.live.settle(read, Instant::now());
             }
             #[cfg(feature = "service-live-readings-v1")]
-            if fan_speeds && !matches!(result, Ok(Some(_))) {
-                source.live.missed(None, Instant::now());
-            }
+            let retained_fans = (fan_speeds && !matches!(result, Ok(Some(_))))
+                .then(|| source.live.missed(admitted, Instant::now()))
+                .flatten();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;
             let reading = match result {
@@ -2733,35 +2733,64 @@ impl ReadSource {
                     return Ok(None);
                 }
             };
-            let Some(reading) = reading else {
-                // Managed `PublishObservationReadFailure`: a started job that
-                // brought back nothing is a read failure. One whose admission
-                // is gone is not, as managed's canceled observation is none.
-                if source.lease.authorize() == admitted && admitted.is_some() {
-                    source.verification.failed();
-                    source.decorate(&publisher, None)?;
-                }
-                return Ok(None);
-            };
             // The samples are waited for together, each at most
             // `gpu_temperature::AFTER_READING` and never past `RESERVE`
             // before the deadline, ahead of the admission and deadline
             // checks below.
             #[cfg(feature = "service-live-readings-v1")]
-            let (cpu, gpu) = tokio::join!(
-                async {
-                    match cpu {
-                        Some(pending) => pending.temperature().await,
-                        None => None,
+            let samples = async {
+                tokio::join!(
+                    async {
+                        match cpu {
+                            Some(pending) => pending.temperature().await,
+                            None => None,
+                        }
+                    },
+                    async {
+                        match gpu {
+                            Some(pending) => pending.temperature().await,
+                            None => None,
+                        }
+                    },
+                )
+            };
+            let Some(reading) = reading else {
+                // Managed `PublishObservationReadFailure`: a started job that
+                // brought back nothing is a read failure. One whose admission
+                // is gone is not, as managed's canceled observation is none.
+                if source.lease.authorize() != admitted || admitted.is_none() {
+                    return Ok(None);
+                }
+                source.verification.failed();
+                source.decorate(&publisher, None)?;
+                // Managed keeps a partial read's reply and still reads its
+                // live sensors (`ReadObservedStateWithPartialAsync`, then
+                // `ReadOptionalLiveSensorsAsync`), so what did succeed is
+                // answered over the published status.
+                #[cfg(feature = "service-live-readings-v1")]
+                {
+                    let (cpu, gpu) = samples.await;
+                    let any = battery_power.is_some()
+                        || retained_fans.is_some()
+                        || cpu.is_some()
+                        || gpu.is_some();
+                    if any
+                        && source.lease.authorize() == admitted
+                        && Instant::now() < deadline
+                        && !source.superseded(started)
+                    {
+                        let observed = publisher.borrow().active.clone();
+                        return Ok(Some(
+                            observed
+                                .with_live_readings(live, battery_power, retained_fans, cpu, gpu)
+                                .with_battery_health(source.live.battery_health()),
+                        ));
                     }
-                },
-                async {
-                    match gpu {
-                        Some(pending) => pending.temperature().await,
-                        None => None,
-                    }
-                },
-            );
+                }
+                return Ok(None);
+            };
+            #[cfg(feature = "service-live-readings-v1")]
+            let (cpu, gpu) = samples.await;
             let admission = source.lease.authorize();
             #[cfg(feature = "service-thermal-mutation-v1")]
             source.lease.verify_integrity()?;

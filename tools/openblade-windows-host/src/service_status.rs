@@ -2245,6 +2245,15 @@ impl Snapshot {
         self.read_confirmation = Some(confirmation);
         self
     }
+    /// Whether this reply read any live sensor.
+    pub(crate) fn has_live_reading(&self) -> bool {
+        self.live_readings.as_ref().is_some_and(|readings| {
+            readings.battery_power_flow_milliwatts.is_some()
+                || readings.fan1_rpm.is_some()
+                || readings.cpu_temperature_celsius.is_some()
+                || readings.gpu_temperature_celsius.is_some()
+        })
+    }
     /// Managed `LiveReadings` for an observation that asked for `mask`: null
     /// when it asked for none, otherwise each asked sensor. Battery power is
     /// this observation's read. `fans` is this job's confirmed pair or the

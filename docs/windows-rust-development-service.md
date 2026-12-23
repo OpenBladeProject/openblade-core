@@ -866,6 +866,10 @@ for live readings instead of refusing it. The feature implies
 marker by name. A build without the feature still refuses the request with
 "Live readings are unavailable."
 
+- **Failed thermal read.** A job whose thermal read confirms nothing still
+  answers the battery power, fan speeds and temperatures that were read, as
+  managed's partial read does (`ReadObservedStateWithPartialAsync`). The
+  reply confirms no performance state. With no reading, the request fails.
 - **Fan speeds.** The read job sends the two 0D/88 getters of the exact
   RZ09-0581 capture (`rz09-0581-pid-02e0-bios-3.01-fan-rpm-fixture.json`,
   `productionWired`) after the thermal getters, only for an ObserveState that
