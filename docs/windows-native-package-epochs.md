@@ -518,8 +518,9 @@ which one that is, and ActiveSessionAgent (OpenBlade.Tray) asks it for the Tray.
 The local-development deployment client links that file, so it expects the Agent
 the Tray starts (see [the deployment broker](unattended-deployment-broker.md)).
 The local-development broker uses the same class for its health and payload
-checks. It also calls VerifyImages, which checks and holds every image of the
-package, because it answers for the Service too.
+checks, and FirmwareSmoke for the versions it reports. Both also call
+VerifyImages, which checks and holds every image of the package, because they
+answer for the Service too.
 In the Tray it runs with the signed-in user's token. It reads only what the
 public root lets Users read, takes no writer or custody lock, and writes nothing.
 

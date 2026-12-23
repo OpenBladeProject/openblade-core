@@ -188,7 +188,10 @@
     },
     {
       "patterns": ["tests/OpenBlade.Testing/CommittedNativeStore.cs"],
-      "testProjects": ["tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj"],
+      "testProjects": [
+        "tests/OpenBlade.DeploymentBroker.Tests/OpenBlade.DeploymentBroker.Tests.csproj",
+        "tests/OpenBlade.FirmwareSmoke.Tests/OpenBlade.FirmwareSmoke.Tests.csproj"
+      ],
       "reason": "These test projects link the committed native store fixture directly."
     },
     {

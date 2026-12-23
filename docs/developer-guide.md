@@ -475,6 +475,12 @@ The installed-product firmware workflow starts with a read-only baseline:
 .\scripts\Test-FirmwareUpdate.ps1 -Phase Baseline
 ```
 
+The snapshot lists the version and size of the installed Service, Session Agent
+and Tray. While a native installation is selected, the Service and Session Agent
+are its verified images, not the managed files beside the Tray. They show no
+version when the selection cannot be verified, and HyperBoost validation then
+refuses to start.
+
 New protocol semantics come from the exact model's Synapse files, MCU firmware
 and BIOS images, pinned by version and SHA-256. Keep vendor binaries, serial
 numbers, user paths, and unsanitized payloads out of the repository. Preserve
