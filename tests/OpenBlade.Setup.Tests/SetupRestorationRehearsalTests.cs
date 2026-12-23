@@ -11,6 +11,8 @@ public sealed class SetupRestorationRehearsalTests
 {
     private const string Incomplete = "Setup did not finish and could not put everything back. Restart the computer, then run Setup again.";
 
+    private const string FirstRetirementRecord = "a retirement proof";
+
     // Up to the first record of the epoch's retirement. A stopped Service has
     // no stop, guardian or exit to wait for.
     private static readonly (string At, bool Running)[] RefusalsBeforeRetirement =
@@ -89,6 +91,49 @@ public sealed class SetupRestorationRehearsalTests
         computer.RequireOwner(command == "update" ? LaptopOwner.Managed : LaptopOwner.None, running: command == "update");
     }
 
+    // Windows starts a crashed Service again by itself, so Setup may find it
+    // starting or running. It is back then, once it passed the same check.
+    [Theory]
+    [InlineData("update", "reading the state")]
+    [InlineData("update", "the start")]
+    [InlineData("uninstall", "the start")]
+    [InlineData("managed update", "reading the state")]
+    [InlineData("managed update", "the start")]
+    public async Task AServiceThatWindowsStartedFirstIsBackToo(string command, string before)
+    {
+        bool native = command != "managed update";
+        if (native) { NativePackageRecipe.AdmitGuardianForTest(); }
+        using var computer = new RehearsedComputer();
+        if (native) { await PrepareAsync(computer, command); } else { await computer.InstallManagedAsync("managed 1"); }
+        List<string> steps = [];
+        computer.Windows.Reaching = steps.Add;
+        computer.Windows.StartsByItselfBefore = before;
+
+        var reported = await RefuseAsync(computer, command, "guardian");
+
+        Assert.IsNotType<SetupRestoreIncompleteException>(reported);
+        Assert.Null(computer.Windows.StartsByItselfBefore);
+        Assert.Equal(native ? "readiness" : "health", steps[^1]);
+        Assert.Equal(before == "the start", steps.Contains("service-start"));
+        computer.RequireOwner(native ? LaptopOwner.Native : LaptopOwner.Managed, leftovers: computer.PayloadLeftovers().Length);
+    }
+
+    [Theory]
+    [InlineData("update")]
+    [InlineData("managed update")]
+    public async Task AServiceThatDoesNotAnswerIsReportedInPlainWords(string command)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = new RehearsedComputer();
+        if (command == "update") { await PrepareAsync(computer, command); } else { await computer.InstallManagedAsync("managed 1"); }
+        computer.Windows.NeverAnswers = true;
+
+        var reported = Assert.IsType<SetupRestoreIncompleteException>(await RefuseAsync(computer, command, "guardian"));
+
+        Assert.Contains("The OpenBlade service did not respond to its health check within 30 seconds.", reported.InnerExceptions.Select(failure => failure.Message));
+        Assert.DoesNotContain("canceled", reported.Message, StringComparison.Ordinal);
+    }
+
     // Windows was asked to delete the Service. Setup cannot tell whether it did,
     // so it registers and starts nothing.
     [Fact]
@@ -128,7 +173,7 @@ public sealed class SetupRestorationRehearsalTests
         var before = Installed(computer);
         computer.Windows.NextFailingStep = step;
 
-        var reported = Assert.IsType<AggregateException>(await RefuseAsync(computer, command, "service-exit"));
+        var reported = Assert.IsType<SetupRestoreIncompleteException>(await RefuseAsync(computer, command, "service-exit"));
 
         Assert.StartsWith(Incomplete, reported.Message, StringComparison.Ordinal);
         Assert.Equal(["injected failure at service-exit", "injected failure at " + step], reported.InnerExceptions.Select(failure => failure.Message));
@@ -145,28 +190,79 @@ public sealed class SetupRestorationRehearsalTests
     // From the first record of the retirement on, nothing proves that the epoch
     // may run again. It stays stopped with its records, and nothing starts it.
     [Theory]
-    [InlineData("update")]
-    [InlineData("return to managed")]
-    [InlineData("uninstall")]
-    public async Task ARefusalAfterTheRetirementBeganRestoresNothing(string command)
+    [InlineData("update", FirstRetirementRecord)]
+    [InlineData("update", "Retired.bin")]
+    [InlineData("return to managed", FirstRetirementRecord)]
+    [InlineData("return to managed", "Retired.bin")]
+    [InlineData("uninstall", FirstRetirementRecord)]
+    [InlineData("uninstall", "Retired.bin")]
+    public async Task ARefusalAfterTheRetirementBeganRestoresNothing(string command, string record)
     {
         NativePackageRecipe.AdmitGuardianForTest();
         using var computer = new RehearsedComputer();
         await PrepareAsync(computer, command);
         var files = computer.InstalledFiles();
         string epoch = Path.Combine(computer.Epochs.Root, computer.Selected!.Epoch);
-        computer.Interruption = new SetupInterruption { UnconfirmedRecord = "Retired.bin" };
+        computer.Interruption = new SetupInterruption { UnconfirmedRecord = record };
 
         var reported = await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(computer, command));
 
         Assert.StartsWith(command == "uninstall" ? "Setup did not finish removing OpenBlade, and OpenBlade may be stopped. Restart the computer, then remove OpenBlade again. Reason: "
             : "Setup did not finish, and OpenBlade may be stopped. ", reported.Message, StringComparison.Ordinal);
         Assert.Equal(files, computer.InstalledFiles());
-        Assert.True(File.Exists(Path.Combine(epoch, "Retired.bin")));
+        Assert.Single(Directory.EnumerateFiles(Path.Combine(epoch, "retirement-proofs")));
+        Assert.Equal(record == "Retired.bin", File.Exists(Path.Combine(epoch, "Retired.bin")));
         Assert.Equal((null, null, false), (computer.Windows.RunningImage, computer.Windows.SignInAgent, computer.Windows.TrayStartsAtSignIn));
         computer.Interruption = null;
         Assert.Equal(0, await RunAsync(computer, command));
         RequireDone(computer, command);
+    }
+
+    // Setup ended inside the retirement. The epoch is still selected, but its
+    // Service cannot start any more, so a refused run after that must not say
+    // that this version was put back.
+    [Theory]
+    [InlineData("update", "Retired.bin")]
+    [InlineData("return to managed", "Retired.bin")]
+    [InlineData("return to managed", "exited-")]
+    [InlineData("uninstall", "Retired.bin")]
+    [InlineData("uninstall", "exited-")]
+    public async Task ARefusalAfterARunThatEndedInTheRetirementSaysThatTheVersionCannotStart(string command, string record)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        var complete = new SetupInterruption();
+        using (var whole = new RehearsedComputer())
+        {
+            await PrepareRetirementAsync(whole);
+            whole.Interruption = complete;
+            Assert.Equal(0, await RunAsync(whole, command));
+        }
+        int next = complete.Writes.ToList().FindIndex(write => write.StartsWith(record, StringComparison.Ordinal)) + 1;
+        Assert.NotEqual(0, next);
+        using var computer = new RehearsedComputer();
+        await PrepareRetirementAsync(computer);
+        computer.Interruption = new SetupInterruption(next);
+        await Assert.ThrowsAnyAsync<Exception>(() => RunAsync(computer, command));
+        computer.Interruption = null;
+        Assert.Equal(NativeEpochPhase.Committed, computer.Selected!.Phase);
+        computer.Windows.Restart();
+        Assert.Null(computer.Windows.RunningImage);
+
+        var reported = await RefuseAsync(computer, command, "custody held");
+
+        Assert.StartsWith(command == "uninstall" ? "Setup did not finish removing OpenBlade, and OpenBlade can no longer start. Restart the computer, then remove OpenBlade again. Reason: "
+            : "Setup did not finish, and the installed version of OpenBlade can no longer start. Restart the computer, then run this installer again. Reason: ",
+            reported.Message, StringComparison.Ordinal);
+        Assert.Equal((null, null), (computer.Windows.RunningImage, computer.Windows.SignInAgent));
+        Assert.Equal(0, await RunAsync(computer, command));
+        RequireDone(computer, command);
+
+        // Only the exit of a crashed Service leaves the other record.
+        async Task PrepareRetirementAsync(RehearsedComputer computer)
+        {
+            if (record == "Retired.bin") { await PrepareAsync(computer, command); return; }
+            await PrepareCrashedServiceAsync(computer);
+        }
     }
 
     // An earlier install left its epoch open. Its Service ran only for that
@@ -212,7 +308,7 @@ public sealed class SetupRestorationRehearsalTests
             else { File.WriteAllBytes(Path.Combine(computer.Epochs.Root, "selection-99999999999999999999-2.bin"), computer.Epochs.ReadCurrent()!); }
         };
 
-        var reported = Assert.IsType<AggregateException>(await RefuseAsync(computer, "update", "service-exit"));
+        var reported = Assert.IsType<SetupRestoreIncompleteException>(await RefuseAsync(computer, "update", "service-exit"));
 
         Assert.Equal(reason, reported.InnerExceptions[^1].Message);
         Assert.DoesNotContain("service-start", steps);
@@ -229,10 +325,7 @@ public sealed class SetupRestorationRehearsalTests
     public async Task ARefusalAfterTheHandbackBeganRestoresNothing(string command)
     {
         using var computer = new RehearsedComputer();
-        await computer.InstallManagedAsync("managed 1");
-        computer.Windows.Stop();
-        Assert.Equal(0, await computer.InstallNativeAfterHandoffAsync());
-        computer.Windows.CrashDuringPerformanceChange();
+        await PrepareCrashedServiceAsync(computer);
         string epoch = Path.Combine(computer.Epochs.Root, computer.Selected!.Epoch);
         computer.Interruption = new SetupInterruption { UnconfirmedRecord = "handback.json" };
 
@@ -318,6 +411,14 @@ public sealed class SetupRestorationRehearsalTests
             computer.Interruption = null;
             computer.Windows.Guardians.Clear();
         }
+    }
+
+    private static async Task PrepareCrashedServiceAsync(RehearsedComputer computer)
+    {
+        await computer.InstallManagedAsync("managed 1");
+        computer.Windows.Stop();
+        Assert.Equal(0, await computer.InstallNativeAfterHandoffAsync());
+        computer.Windows.CrashDuringPerformanceChange();
     }
 
     private static async Task<Exception> RefuseAsync(RehearsedComputer computer, string command, string refusal)

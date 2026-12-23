@@ -116,7 +116,7 @@ public sealed class SetupCommandRunnerTests
             RecoveryRemovalFailure = deletionFailure,
         };
 
-        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(() =>
+        SetupRestoreIncompleteException failure = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(() =>
             new SetupCommandRunner(platform).RunAsync(
                 bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
 
@@ -297,7 +297,7 @@ public sealed class SetupCommandRunnerTests
             Transaction = new RecordingPayloadTransaction(
                 hadExistingInstall: true, rollbackFailure: cleanupFailure),
         };
-        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(() =>
+        SetupRestoreIncompleteException failure = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(() =>
             new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
         Assert.Contains(cleanupFailure, failure.InnerExceptions);
         Assert.False(platform.Transaction.IsActivated);
@@ -893,12 +893,81 @@ public sealed class SetupCommandRunnerTests
                 rollbackFailure: new IOException("rollback failed")),
         };
 
-        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(
+        SetupRestoreIncompleteException failure = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(
             () => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
 
         Assert.Equal("service-health failed", failure.InnerExceptions[0].Message);
         Assert.Contains(failure.InnerExceptions, exception => exception.Message == "rollback failed");
         Assert.DoesNotContain("data-remove", platform.Operations);
+    }
+
+    // The Service gets its own time, however long the steps before it took, and
+    // a step that runs out of time says so.
+    [Theory]
+    [InlineData("install", false)]
+    [InlineData("install", true)]
+    [InlineData("uninstall", false)]
+    [InlineData("uninstall", true)]
+    public async Task ARestoredServiceDoesNotDependOnTheTimeOfEarlierSteps(string command, bool startHangs)
+    {
+        var clock = new ManualClock();
+        CancellationToken service = default;
+        RecordingSetupPlatform platform = null!;
+        platform = new()
+        {
+            ServiceExists = true,
+            FailurePoint = command == "install" ? "service-health" : "service-remove",
+            Transaction = new RecordingPayloadTransaction(hadExistingInstall: true),
+            ObserveOperation = operation =>
+            {
+                if (operation == "start-menu-install") { clock.Advance(TimeSpan.FromSeconds(60)); }
+                if (operation != "service-restore") { return; }
+                service = platform.ServiceRestoreToken;
+                Assert.False(service.IsCancellationRequested);
+                // Four waits of 30 seconds each fit.
+                clock.Advance(TimeSpan.FromSeconds(121));
+                Assert.False(service.IsCancellationRequested);
+                if (!startHangs) { return; }
+                clock.Advance(TimeSpan.FromSeconds(60));
+                service.ThrowIfCancellationRequested();
+            },
+        };
+
+        var reported = await Record.ExceptionAsync(() => new SetupCommandRunner(platform, clock: clock).RunAsync([command], CancellationToken.None));
+
+        Assert.True(platform.ServiceRestoreToken.CanBeCanceled);
+        if (startHangs)
+        {
+            Assert.Equal("Setup ran out of time while it put OpenBlade back.",
+                Assert.IsType<SetupRestoreIncompleteException>(reported).InnerExceptions[^1].Message);
+        }
+        else { Assert.IsType(command == "install" ? typeof(InvalidOperationException) : typeof(SetupUninstallRefusedException), reported); }
+    }
+
+    private sealed class ManualClock : TimeProvider
+    {
+        private readonly List<Timer> timers = [];
+        private TimeSpan now;
+        public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period)
+        {
+            var timer = new Timer(() => callback(state)) { Due = now + dueTime };
+            timers.Add(timer);
+            return timer;
+        }
+        internal void Advance(TimeSpan time)
+        {
+            now += time;
+            foreach (var timer in timers.Where(timer => timer.Due <= now).ToArray()) { timers.Remove(timer); timer.Fire(); }
+        }
+        private sealed class Timer(Action fire) : ITimer
+        {
+            private bool disposed;
+            internal TimeSpan Due { get; init; }
+            internal void Fire() { if (!disposed) { fire(); } }
+            public bool Change(TimeSpan dueTime, TimeSpan period) => throw new NotSupportedException();
+            public void Dispose() => disposed = true;
+            public ValueTask DisposeAsync() { Dispose(); return ValueTask.CompletedTask; }
+        }
     }
 
     [Fact]
@@ -914,7 +983,7 @@ public sealed class SetupCommandRunnerTests
             Transaction = transaction,
         };
 
-        AggregateException failure = await Assert.ThrowsAsync<AggregateException>(
+        SetupRestoreIncompleteException failure = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(
             () => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
 
         Assert.Equal("lifecycle-capture failed", failure.InnerExceptions[0].Message);
@@ -1408,6 +1477,7 @@ public sealed class SetupCommandRunnerTests
 
         public bool ServiceRegistered => serviceRegistered;
         public bool ServiceRunning => serviceRunning;
+        public CancellationToken ServiceRestoreToken { get; private set; }
         public bool TrayStartupPresent => trayStartup != SetupStartupRegistration.None;
         public SetupStartupRegistration TrayStartupKind => trayStartup;
         public bool SessionAgentStartupPresent => sessionAgentStartup != SetupStartupRegistration.None;
@@ -1507,6 +1577,7 @@ public sealed class SetupCommandRunnerTests
         {
             serviceRegistered = priorState.Existed;
             serviceRunning = priorState.Existed && priorState.WasRunning;
+            ServiceRestoreToken = cancellationToken;
             return AddAsync("service-restore", cancellationToken);
         }
 

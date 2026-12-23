@@ -2325,7 +2325,7 @@ public sealed class WindowsNativeEpochTests
     }
 
     [Fact]
-    public async Task ActualSignedCleanupNeedsOriginalStatusDrainAndCannotClearFirmwareOwnerHistory()
+    public async Task ActualSignedCleanupNeedsItsLaunchHistoryAndCannotClearFirmwareOwnerHistory()
     {
         using var files = WindowsNativeEpochFiles.CreatePrivateFixture();
         using var package = await Package(files);
@@ -2334,12 +2334,11 @@ public sealed class WindowsNativeEpochTests
         { epoch = tx.Record.Epoch; tx.CommitAfterBoundReadiness(new string('e', 64)); }
         using var cleanup = await WindowsNativeInstalledSelection.OpenAsync(LocalDevNativePackageTrust.Default, files, CancellationToken.None);
         Assert.Equal(Path.Combine(files.Root, epoch, "app", "OpenBlade.Service.exe"), cleanup.ServicePath);
-        Assert.Throws<NativeRecoveryException>(() => cleanup.RetireAfterStatusDrain(17, 1));
-        files.Publish(Path.Combine(files.Root, epoch, "status-drain-17-1.bin"), NativeCanonical.Lines("OpenBlade.NativeStatusDrain.v1", epoch, "17", "1"));
+        Assert.Equal(NativeRecoveryReason.UnknownAttemptHistory, Assert.Throws<NativeRecoveryException>(() => cleanup.RetireRecoverableSelection(17, 1)).Reason);
         string owner = Path.Combine(files.Root, "owner");
         files.Publish(Path.Combine(owner, "owner-00000000000000000001.bin"), NativeCanonical.Lines("OpenBlade.NativeOwner.v1", "Active", "1", new string('0', 64), cleanup.Record.Installation, epoch,
             package.Service.Id, "17:1", new string('f', 64)));
-        Assert.Throws<NativeRecoveryException>(() => cleanup.RetireAfterStatusDrain(17, 1));
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, Assert.Throws<NativeRecoveryException>(() => cleanup.RetireRecoverableSelection(17, 1)).Reason);
         Assert.Equal(NativeEpochPhase.Committed, NativeEpochRecord.Parse(files.ReadCurrent()!).Phase);
     }
 

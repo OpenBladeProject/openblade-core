@@ -49,9 +49,11 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private const string ServiceName = OpenBladeWindowsService.Name;
     private const int ServiceNotActive = 1062;
     private const int ServiceDoesNotExist = 1060;
+    private const int ServiceAlreadyRunning = 1056;
     private static readonly TimeSpan ServiceHealthTimeout = TimeSpan.FromSeconds(30);
     private static readonly TimeSpan CandidateServiceHealthTimeout = TimeSpan.FromSeconds(10);
     private static readonly TimeSpan GuardianExitPoll = TimeSpan.FromMilliseconds(100);
+    private static readonly TimeSpan ServiceStatePoll = TimeSpan.FromMilliseconds(200);
     private readonly SetupPaths paths;
     private readonly string payloadDirectory;
     private readonly ISetupPayloadFileSystem payloadFileSystem;
@@ -99,8 +101,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         priorNativeSelection = selection;
         ServiceTransition = selection?.Record.Phase switch
         {
-            null or NativeEpochPhase.Committed => SetupServiceTransition.Unchanged,
-            NativeEpochPhase.Retired => SetupServiceTransition.NativeRetired,
+            null => SetupServiceTransition.Unchanged,
+            NativeEpochPhase.Committed when !selection.CanNoLongerStart => SetupServiceTransition.Unchanged,
+            NativeEpochPhase.Committed or NativeEpochPhase.Retired => SetupServiceTransition.NativeRetired,
             // An earlier run left this epoch open. No Service may run from it.
             _ => SetupServiceTransition.NativeRetirementPossible,
         };
@@ -132,11 +135,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         // Until here nothing changed the epoch, and its Service may run again.
         var before = ServiceTransition;
         ServiceTransition = SetupServiceTransition.NativeRetirementPossible;
-        try
-        {
-            if (original is null) { priorNativeSelection.RetireRecoverableSelection(handback: handback); }
-            else { priorNativeSelection.RetireAfterStatusDrain(original.Launch.ProcessId, original.Launch.CreationFileTimeUtc, handback); }
-        }
+        try { priorNativeSelection.RetireRecoverableSelection(original?.Launch.ProcessId, original?.Launch.CreationFileTimeUtc, handback); }
         catch when (!priorNativeSelection.RetirementMayHaveBegun) { ServiceTransition = before; throw; }
         ServiceTransition = SetupServiceTransition.NativeRetired;
     }
@@ -550,25 +549,28 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private async Task RestoreNativeServiceAsync(WindowsNativeInstalledSelection selection, bool wasRunning, CancellationToken cancellationToken)
     {
         selection.RequireCurrent();
-        if (!wasRunning || await ReadSettledServiceStateAsync(cancellationToken) == SetupServiceState.Running) { return; }
+        if (!wasRunning) { return; }
+        bool running = await ReadSettledServiceStateAsync(cancellationToken) == SetupServiceState.Running;
         var (image, digest) = (selection.ServicePath, selection.ServiceSha256);
         if ((await ReadPredecessorService(cancellationToken)).CommandLine != $"\"{image}\"")
         { throw new InvalidDataException("Windows names another file for the OpenBlade service, so Setup did not start it."); }
         // The Service starts as it does with Windows, when no Setup holds its files.
         selection.Dispose();
-        await StartInstalledServiceAgainAsync(Path.GetDirectoryName(image)!, cancellationToken);
-        await NativeReadiness.VerifyRunningAsync(image, digest, cancellationToken);
+        if (!running) { await StartInstalledServiceAgainAsync(Path.GetDirectoryName(image)!, cancellationToken); }
+        await VerifyServiceHealthAsync("rollback", cancellationToken,
+            (token, _) => NativeReadiness.VerifyRunningAsync(image, digest, token), ServiceHealthTimeout);
     }
 
-    // A Service that took longer to stop than Setup waits is still stopping.
+    // A Service that took longer to stop than Setup waits is still stopping, and
+    // Windows starts one again by itself after a crash.
     private async Task<SetupServiceState?> ReadSettledServiceStateAsync(CancellationToken cancellationToken)
     {
-        try { return await serviceControl.GetStateAsync(ServiceName, cancellationToken); }
-        catch (InvalidOperationException unsettled)
+        long started = Stopwatch.GetTimestamp();
+        while (true)
         {
-            DiagnosticTrace.TraceException(nameof(WindowsSetupPlatform), nameof(ReadSettledServiceStateAsync), unsettled);
-            await serviceControl.WaitForStateAsync(ServiceName, SetupServiceState.Stopped, TimeSpan.FromSeconds(30), cancellationToken);
-            return SetupServiceState.Stopped;
+            try { return await serviceControl.GetStateAsync(ServiceName, cancellationToken); }
+            catch (InvalidOperationException) when (Stopwatch.GetElapsedTime(started) < TimeSpan.FromSeconds(30)) { }
+            await Task.Delay(ServiceStatePoll, cancellationToken);
         }
     }
 
@@ -582,8 +584,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         await SetupServiceQuiescence.StopAsync(serviceControl, processOperations, directory, TimeSpan.FromSeconds(30), cancellationToken);
         try { guardianQuiescenceGuard.EnsureNoFanOwner(); }
         catch (InvalidOperationException refusal)
-        { throw new InvalidOperationException("OpenBlade was not started again, because Fan Stop may still control the fans. It starts with Windows.", refusal); }
-        await StartServiceAsync(cancellationToken);
+        { throw new InvalidOperationException("OpenBlade was not started again, because Fan Stop may still control the fans. It starts when the computer restarts.", refusal); }
+        // Windows may have started it since Setup read its state.
+        await StartServiceAsync(cancellationToken, ServiceAlreadyRunning);
     }
 
     private string RestoreManagedPath(SetupServiceInstallState priorState)
@@ -677,9 +680,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         }
     }
 
-    private async Task StartServiceAsync(CancellationToken cancellationToken)
+    private async Task StartServiceAsync(CancellationToken cancellationToken, params int[] acceptedStartErrors)
     {
-        await serviceControl.RunAsync(["start", ServiceName], Array.Empty<int>(), cancellationToken);
+        await serviceControl.RunAsync(["start", ServiceName], acceptedStartErrors, cancellationToken);
         await serviceControl.WaitForStateAsync(
             ServiceName,
             SetupServiceState.Running,
@@ -712,9 +715,10 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     private async Task VerifyServiceHealthAsync(
         string purpose,
         CancellationToken cancellationToken,
-        Func<CancellationToken, SetupServiceHealthTiming, Task>? verifyCandidate = null)
+        Func<CancellationToken, SetupServiceHealthTiming, Task>? verifyCandidate = null,
+        TimeSpan? limit = null)
     {
-        TimeSpan budget = verifyCandidate is null ? ServiceHealthTimeout : CandidateServiceHealthTimeout;
+        TimeSpan budget = limit ?? (verifyCandidate is null ? ServiceHealthTimeout : CandidateServiceHealthTimeout);
         using CancellationTokenSource timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         long deadlineArmedQpc = Stopwatch.GetTimestamp();
         timeout.CancelAfter(budget);

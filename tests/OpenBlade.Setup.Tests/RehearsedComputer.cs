@@ -298,7 +298,7 @@ internal sealed class RehearsedComputer : IDisposable
     {
         var selected = Selected;
         // The native launcher starts only a committed epoch once Setup is gone.
-        bool managedAdmitted = AdmitsManaged(), nativeAdmitted = selected?.Phase == NativeEpochPhase.Committed;
+        bool managedAdmitted = AdmitsManaged(), nativeAdmitted = selected?.Phase == NativeEpochPhase.Committed && !HasRetirementRecord(epochs, selected);
         Assert.False(managedAdmitted && nativeAdmitted, "both backends may take control");
         string epoch = selected is null ? "none" : Path.Combine(epochs.Root, selected.Epoch, "app");
         return Windows.ServicePath is not { } path || !File.Exists(path) ? LaptopOwner.None
@@ -306,6 +306,11 @@ internal sealed class RehearsedComputer : IDisposable
             : nativeAdmitted && path == Path.Combine(epoch, "OpenBlade.Service.exe") ? LaptopOwner.Native
             : LaptopOwner.None;
     }
+
+    // The native launcher refuses such an epoch, whatever is selected.
+    internal static bool HasRetirementRecord(WindowsNativeEpochFiles epochs, NativeEpochRecord selected) =>
+        File.Exists(Path.Combine(epochs.Root, selected.Epoch, "Retired.bin"))
+        || Directory.EnumerateFiles(Path.Combine(epochs.Root, selected.Epoch, "attempts"), "exited-*").Any();
 
     // The Tray and the sign-in tasks must agree with the owner.
     internal void RequireOwner(LaptopOwner owner, bool running = true, bool agentTaskLeft = false, int leftovers = 0)
@@ -435,6 +440,13 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal bool ProcessOutlivesItsStop { get; set; }
     private ServiceExitProcess? lingering;
 
+    // Windows starts the next stopped Service again by itself, as it does after
+    // a crash: before Setup reads its state, or before Setup asks for a start.
+    internal string? StartsByItselfBefore { get; set; }
+
+    // The readiness and health checks get no answer in time.
+    internal bool NeverAnswers { get; set; }
+
     // A Service that finds a reservation at its start leaves the laptop alone
     // until it is started again. That does not end a guardian that still runs.
     internal bool IsFenced { get; private set; }
@@ -470,6 +482,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         async (candidate, token) =>
         {
             Step("readiness");
+            if (NeverAnswers) { throw new TaskCanceledException(); }
             await candidate.VerifyLaunchAsync(token);
         });
 
@@ -510,7 +523,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     // Windows starts whatever the service names. The managed Service then asks
     // custody and stops when it is refused; the native one records its launch
     // before it runs, and only for the epoch that is selected.
-    internal void Start()
+    internal void Start(bool bySetup = false)
     {
         Assert.Null(process);
         Assert.Null(lingering);
@@ -526,10 +539,11 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         }
         var selected = NativeEpochRecord.Parse(epochs.ReadCurrent()!);
         Assert.Equal(Path.Combine(epochs.Root, selected.Epoch, "app", "OpenBlade.Service.exe"), ServicePath);
-        if (selected.Phase != NativeEpochPhase.Committed && !(SetupIsRunning && selected.Phase == NativeEpochPhase.Provisional)) { return; }
+        if (selected.Phase != NativeEpochPhase.Committed && !(SetupIsRunning && selected.Phase == NativeEpochPhase.Provisional)
+            || RehearsedComputer.HasRetirementRecord(epochs, selected)) { return; }
         // Setup starts a finished epoch only to put it back. That Service gets
         // what it has at a Windows start: a store that no Setup holds.
-        if (SetupIsRunning && selected.Phase == NativeEpochPhase.Committed) { epochs.AcquireWriter().Dispose(); }
+        if (bySetup && selected.Phase == NativeEpochPhase.Committed) { epochs.AcquireWriter().Dispose(); }
         NativeRecoveryTests.AddAttempt(epochs, selected, started.Id, started.Created, drain: false);
         process = started;
     }
@@ -566,8 +580,24 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     }
 
     public Task<bool> ExistsAsync(string serviceName, CancellationToken cancellationToken) => Task.FromResult(ServicePath is not null);
-    public Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken) =>
-        isStopping ? throw Transitional() : Task.FromResult<SetupServiceState?>(ServicePath is null ? null : process is null ? SetupServiceState.Stopped : SetupServiceState.Running);
+    public Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken)
+    {
+        // A state that changes is seen once.
+        if (isStopping)
+        {
+            if (!StopOutlastsSetup) { Stop(); }
+            throw Transitional();
+        }
+        if (process is null && StartsByItself("reading the state")) { throw Transitional(); }
+        return Task.FromResult<SetupServiceState?>(ServicePath is null ? null : process is null ? SetupServiceState.Stopped : SetupServiceState.Running);
+    }
+    private bool StartsByItself(string before)
+    {
+        if (StartsByItselfBefore != before) { return false; }
+        StartsByItselfBefore = null;
+        Start();
+        return true;
+    }
     public Task<SetupServiceStatus?> GetStatusAsync(string serviceName, CancellationToken cancellationToken) =>
         isStopping ? throw Transitional() : Task.FromResult(ServicePath is null ? null : new SetupServiceStatus(process is null ? SetupServiceState.Stopped : SetupServiceState.Running, (int?)process?.Id));
     private static InvalidOperationException Transitional() => new("The service is in a transitional state.");
@@ -583,7 +613,11 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
                 break;
             case "description": Step("service-description"); break;
             case "failure" or "failureflag": break;
-            case "start": Step("service-start"); Start(); break;
+            case "start":
+                Step("service-start");
+                if (!StartsByItself("the start")) { Start(bySetup: true); }
+                else if (!toleratedExitCodes.Contains(1056)) { throw new InvalidOperationException("Service Control failed (1056)"); }
+                break;
             case "stop":
                 Step("service-stop");
                 if (StopOutlastsSetup) { isStopping = true; } else { Stop(); }
@@ -595,7 +629,6 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     }
     public Task WaitForStateAsync(string serviceName, SetupServiceState state, TimeSpan timeout, CancellationToken cancellationToken)
     {
-        if (isStopping && !StopOutlastsSetup) { Stop(); }
         StopOutlastsSetup = false;
         return state == SetupServiceState.Running == process is not null ? Task.CompletedTask
             : Task.FromException(new TimeoutException($"The service did not become {state}."));
@@ -623,7 +656,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public bool TrySignalEvent(string eventName) => throw new InvalidOperationException("No process may be signaled.");
 
     Task ISetupServiceHealthProbe.VerifyAsync(CancellationToken cancellationToken)
-    { Step("health"); return process is not null ? Task.CompletedTask : Task.FromException(new TimeoutException("The Service did not answer.")); }
+    { Step("health"); return NeverAnswers ? Task.FromCanceled(new(canceled: true)) : process is not null ? Task.CompletedTask : Task.FromException(new TimeoutException("The Service did not answer.")); }
 
     public SignInTaskState GetState(string taskName) => tasks.ContainsKey(taskName) ? SignInTaskState.Enabled : SignInTaskState.Missing;
     public void Register(SignInTaskDefinition definition) { Step(definition.TaskName); tasks[definition.TaskName] = definition; }
