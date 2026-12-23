@@ -1054,8 +1054,6 @@ impl Runtime {
                     deadline,
                     bound,
                     status: status.clone(),
-                    #[cfg(feature = "service-cooling-pad-v1")]
-                    pad_left: None,
                 },
             )
             .await?

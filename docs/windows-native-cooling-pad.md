@@ -183,12 +183,11 @@ the pad connected and ends once when the pad leaves
 ([thermal mutations](windows-native-thermal-mutation.md)). It observes the pad
 itself and sends it nothing.
 
-The exit after the pad left is a request path exit
-(`Runtime::exit_owned_hyperboost_locked`), so a suspend or Stop that arrives
-between its two setters ends its admission. One setter was sent, the thermal
-history keeps the unsettled row, and it refuses every later thermal write until
-it is reconciled. No setter is replayed. The window is one exit, within about 4 s
-of the pad leaving. A Stop inside the exit at a suspend has the same gap.
+The exit after the pad left is the Service's own, as at a display-off
+(`CleanupScope::PadLeft`). It runs in a locked session too. It writes Balanced,
+and the tick then applies the saved settings. While the session is locked the
+laptop stays in Balanced until the unlock. A suspend or Stop that arrives between
+its two setters waits for it.
 
 ## Deviations from the managed Service
 

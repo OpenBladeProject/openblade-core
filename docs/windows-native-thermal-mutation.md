@@ -673,14 +673,12 @@ appears before either enable setter of a pad-less entry refuses. HyperBoost
 never writes an accessory command or assumes a pad.
 
 While native owns a session that entered with the pad, a confirmed absence of
-the pad runs one exit to the saved intent, as managed's observation does
-(`hyperboost::pad`). The pad's own loop reports the absence, and the exit
-observes it once more before it writes; a failed observation is no absence. An
-exit that was refused before that observation is tried again every 2 s. Managed
-journals the path a session entered on. The native thermal history has no such
-field, so native keeps it in memory: after a Service restart an owned session
-stays on without the pad, on this model's other admitted path, until an ordinary
-exit ends it.
+the pad runs one exit, as managed's observation does (`hyperboost::pad`). It is
+[the Service's own cleanup exit](#exit-after-the-pad-left), so it also runs in a
+locked session. Managed journals the path a session entered on. The native
+thermal history has no such field, so native keeps it in memory: after a Service
+restart an owned session stays on without the pad, on this model's other
+admitted path, until an ordinary exit ends it.
 
 Journal decision. Native keeps its own row family and hands back to managed
 through the existing handback (option b), rather than writing managed's
@@ -916,8 +914,8 @@ Native differs from managed here in these ways:
   - A setter that may have been submitted leaves its row unsettled, which
     fences every write. Nothing is replayed, by this exit, a later suspend or
     the next process.
-  - A suspend or Stop that reaches a suspend or display-off exit once its
-    first setter's intent is being written waits for it, as managed's running
+  - A suspend or Stop that reaches a suspend, display-off or left-pad exit once
+    its first setter's intent is being written waits for it, as managed's running
     exit keeps its admission across the low-power gate
     (`ownedLifecycleRestore`, ServiceControlRuntime.cs 6458 and 6967-6971).
     One that arrives earlier ends the exit with nothing submitted, and the
@@ -980,7 +978,7 @@ Native differs from managed here in these ways:
     check of the cleanup admission (live origin and package trust, a known
     Windows power kind, competing-controller absence, the original custody).
     It is admitted only while the low-power gate stays clear at the generation
-    the exit was captured at (`Lifecycle::display_off_fence`), up to its first
+    the exit was captured at (`Lifecycle::clear_gate_fence`), up to its first
     setter (`CleanupScope::InFlight` above). It is not a gate
     signal and not a `WriteScope`, and the cleanup lane refuses every permit
     under it but this exit's fixed restore, so no keyboard, fan or lighting
@@ -1018,6 +1016,30 @@ Native differs from managed here in these ways:
   - It is composed where the display is read, `service-lighting-policy-v1`
     beside the lifecycle triggers. A composition without the lighting policy
     has no display-off exit.
+- <a id="exit-after-the-pad-left"></a>When the cooling pad leaves a session that
+  entered with it, native ends owned HyperBoost with the same cleanup exit
+  (`hyperboost_pad.rs`, `service-cooling-pad-v1`), as managed's `ObserveAsync`
+  does (`coolingPadExitAttemptGeneration`, ServiceControlRuntime.cs 11480).
+  Its scope is `CleanupScope::PadLeft`. The admission, the fence, the
+  ownership rule and the owed reconciliation are the display-off's above. It
+  differs in these points:
+  - The pad's own loop reports the absence, and the exit observes the pad once
+    more as its last check before its first row (`ExitPermit::resolve`). Only a
+    confirmed absence admits it: a pad that is back needs no exit, and a scan
+    that failed is no disconnect. The scan is not made again before a setter,
+    since an exit in flight finishes. The job's cancellation ends it, so it
+    takes no time from a Stop.
+  - A refused exit, or one its window has no time for, sent nothing and is
+    tried again after 2 s. Managed makes one attempt for each session, but only
+    once its own observation admits it. After any other end, a possible
+    submission included, there is no other attempt.
+  - The Balanced step comes first for the display-off's reason: the exit names
+    no console user, so it can resolve no saved intent. The reconciliation
+    follows in the same origin tick, or at the unlock. The exit's result is
+    read and published at once either way.
+  - Low power starts no such exit. The suspend's own preparation makes it.
+  - An unplug that reaches the laptop and the pad together exits once: the
+    exit that runs second finds nothing owned.
 - After a native Stop, managed adopts no native ownership, and the handback
   record carries no ownership item (option b). Managed's own shutdown exits
   its HyperBoost before handing back, its crash recovery exits at its next

@@ -298,10 +298,6 @@ pub(super) struct Step {
     exited: Exited,
     /// The pad an entry was admitted with: Absent or Present.
     path: Path,
-    /// Set for managed's exit after the pad of an owned session left: it needs
-    /// a fresh confirmed absence, and marks it here.
-    #[cfg(feature = "service-cooling-pad-v1")]
-    pad_left: Option<Arc<AtomicBool>>,
 }
 /// Where an entry leaves the pad path it was admitted on (managed
 /// `journalRequiresCoolingPad`).
@@ -320,8 +316,6 @@ impl Step {
             skipped: Mutex::new(None),
             exited: Exited::default(),
             path: Path::default(),
-            #[cfg(feature = "service-cooling-pad-v1")]
-            pad_left: None,
         }
     }
     /// The pad the entry was admitted with.
@@ -425,15 +419,6 @@ impl RequestPermit {
                 *step.exited.lock().map_err(|_| io::ErrorKind::Other)? = Some(baseline);
             }
             return refuse(if active { ALREADY_ACTIVE } else { ALREADY_OFF }, 1);
-        }
-        // Managed observes the pad once more before its one exit for a pad that
-        // left: a failed enumeration is no disconnect.
-        #[cfg(feature = "service-cooling-pad-v1")]
-        if let Some(left) = &step.pad_left {
-            if step.probes.pad(cancelled) != Pad::Absent {
-                return refuse(pad::NOT_LEFT, 2);
-            }
-            left.store(true, Ordering::Release);
         }
         let layer = self.storage.profile_layer(&self.application)?;
         let profile = layer.at(power)?;
@@ -689,9 +674,6 @@ pub(super) struct Exit<'a> {
     /// The exit is dropped here, as a reconciliation step is at its bound.
     pub(super) bound: Instant,
     pub(super) status: Snapshot,
-    /// `Step::pad_left`.
-    #[cfg(feature = "service-cooling-pad-v1")]
-    pub(super) pad_left: Option<Arc<AtomicBool>>,
 }
 /// What one lifecycle exit did.
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -746,8 +728,6 @@ impl Runtime {
             deadline,
             bound,
             status,
-            #[cfg(feature = "service-cooling-pad-v1")]
-            pad_left,
         } = exit;
         let Some(probes) = self.hyperboost.get().cloned() else {
             return Ok(None);
@@ -765,8 +745,6 @@ impl Runtime {
             return Ok(None);
         }
         let (step, exited) = Step::lifecycle(probes);
-        #[cfg(feature = "service-cooling-pad-v1")]
-        let step = Step { pad_left, ..step };
         let run = self.apply_locked(
             mailbox.clone(),
             ThermalStep {
@@ -933,7 +911,7 @@ impl Runtime {
         let _serial = self.gate.lock().await;
         let step = Step::new(enabled, probes);
         #[cfg(feature = "service-cooling-pad-v1")]
-        let entry = (step.path.clone(), sid.clone(), caller.session);
+        let path = step.path.clone();
         #[cfg(feature = "service-profile-triggers-v1")]
         let (exited, settle) = (
             step.exited.clone(),
@@ -961,7 +939,7 @@ impl Runtime {
             )
             .await?;
         #[cfg(feature = "service-cooling-pad-v1")]
-        self.entered_with_pad(stepped.outcome.status, entry);
+        self.entered_with_pad(stepped.outcome.status, &path);
         // An explicit exit that found HyperBoost already off ends native
         // ownership, as managed's clears `ownsHyperBoost` and retires its
         // journal there (6965-6994): a HyperBoost entered outside OpenBlade

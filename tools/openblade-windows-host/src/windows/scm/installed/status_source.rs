@@ -833,6 +833,35 @@ fn rebased_battery_status(
     );
     Ok(status)
 }
+/// How long a read no client asked for may take: the convergence loop's
+/// periodic one (D5), and the one after the exit of a pad that left.
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+const OBSERVE_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// Reads the device outside any ObserveState, so it requests no live reading.
+/// As an ObserveState's read it is bounded by its deadline, and a failed or
+/// late one is no reading, so the tick goes on carrying low-power and
+/// lifecycle work. Only fatal admission evidence ends the Service.
+#[cfg(any(
+    feature = "service-thermal-convergence-v1",
+    all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1")
+))]
+async fn observe_now(
+    mailbox: &super::mailbox_read::MailboxSource,
+    publisher: &watch::Sender<Arc<Publication>>,
+) -> io::Result<()> {
+    let deadline = Instant::now() + OBSERVE_BUDGET;
+    let current = publisher.borrow().active.clone();
+    let observe = mailbox.observe(current, deadline, publisher.clone());
+    match timeout_at(deadline, observe).await {
+        Ok(Err(error)) if super::thermal_mutation::is_fatal_admission(&error) => Err(error),
+        _ => Ok(()),
+    }
+}
+
 /// Publishes the status a reconciliation of saved intent returned, as a
 /// performance request's is: rebased on the latest publication, projected
 /// with this user's policy, retained by the Reader and given the next
@@ -1023,18 +1052,20 @@ impl StatusSource for GuardedStatus {
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
+            // Owned HyperBoost whose cooling pad left, before the
+            // reconciliation, which applies the saved intent its exit owes.
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            let exited = runtime.leave_without_pad(&mailbox).await?;
             // The latest status is cloned only for an attempt that runs.
             let status = || publisher.borrow().active.clone();
             if let Some(status) = runtime.reconcile_lifecycle(&mailbox, status).await? {
                 publish_reconciled(&publisher, &mailbox, status)?;
             }
-            // Owned HyperBoost whose cooling pad left.
+            // The exit published nothing, and a locked session's
+            // reconciliation waits for the unlock.
             #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-            {
-                let status = || publisher.borrow().active.clone();
-                if let Some(status) = runtime.leave_without_pad(&mailbox, status).await? {
-                    publish_reconciled(&publisher, &mailbox, status)?;
-                }
+            if exited {
+                observe_now(&mailbox, &publisher).await?;
             }
             // Then the convergence loop, which may ask for its own periodic
             // read (D5): outside any ObserveState, so it requests no live
@@ -1047,19 +1078,7 @@ impl StatusSource for GuardedStatus {
                     publish_reconciled(&publisher, &mailbox, status)?;
                 }
                 if converged.observe {
-                    let deadline =
-                        Instant::now() + super::thermal_mutation::CONVERGENCE_OBSERVE_BUDGET;
-                    let current = publisher.borrow().active.clone();
-                    let observe = mailbox.observe(current, deadline, publisher.clone());
-                    // As an ObserveState's read: bounded by its deadline, and
-                    // a failed or late read is no reading, so the tick goes on
-                    // carrying low-power and lifecycle work. Only fatal
-                    // admission evidence ends the Service.
-                    if let Ok(Err(error)) = timeout_at(deadline, observe).await
-                        && super::thermal_mutation::is_fatal_admission(&error)
-                    {
-                        return Err(error);
-                    }
+                    observe_now(&mailbox, &publisher).await?;
                 }
             }
             Ok(())

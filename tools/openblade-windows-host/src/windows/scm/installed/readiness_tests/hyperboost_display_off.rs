@@ -4,22 +4,9 @@
 //! step reads the edge, and its lifecycle step follows. No hardware or
 //! operating-system supplier is reached.
 use super::*;
-use crate::discovery::performance::mutation::Permit;
 
 #[path = "hyperboost_in_flight.rs"]
 mod in_flight;
-
-/// `WTS_SESSION_LOCK`.
-const LOCK: u32 = 7;
-/// What the exit's own rows are once it settled.
-const EXIT_ROWS: [(i64, u64); 6] = [
-    (BALANCED, 0),
-    (BALANCED, 1),
-    (BALANCED, 2),
-    (BALANCED, 3),
-    (BALANCED, 4),
-    (BALANCED, 5),
-];
 
 /// Every power class turns the keyboard off with the display.
 fn suppress_with_the_display(files: &MemoryFiles) {
@@ -79,12 +66,6 @@ fn suppressed(rig: &Rig) -> bool {
 }
 fn keyboard_off(rig: &Rig) -> bool {
     rig.port.state.lock().unwrap().lighting[0] == 0
-}
-fn session(rig: &Rig, change: u32) {
-    rig.custody
-        .console_locked
-        .store(change == LOCK, Ordering::Release);
-    rig.custody.lifecycle.ingress(SESSION_CHANGE, change);
 }
 /// Later ticks, each after a notice that would run a waiting reconciliation,
 /// send no thermal frame of the exit's kind and no setter.
@@ -642,65 +623,21 @@ async fn a_recovery_only_service_ends_hyperboost_at_no_boundary() {
     assert_left_owned(&rig, 0, rows);
 }
 
-/// The display-off scope admits the HyperBoost exit and nothing else: the
-/// owned cleanup lane refuses any other permit under it before it reads that
-/// permit's admission.
+/// The display-off scope admits the HyperBoost exit and nothing else.
 #[tokio::test]
 async fn the_display_off_scope_admits_only_the_restore() {
-    /// A cleanup permit that counts how often the lane reads its admission.
-    struct Probe {
-        restores: bool,
-        reached: AtomicUsize,
-    }
-    impl Permit for Probe {
-        fn authorize(&self) -> Option<ReadAdmission> {
-            None
-        }
-        fn cleanup(&self) -> bool {
-            self.reached.fetch_add(1, Ordering::AcqRel);
-            true
-        }
-        fn restores_only(&self) -> bool {
-            self.restores
-        }
-        fn resolve(
-            &self,
-            _: i32,
-            _: crate::discovery::performance::ObservedPerformance,
-            _: &AtomicBool,
-        ) -> io::Result<Option<openblade_domain::thermal_mutation::Destination>> {
-            Err(io::ErrorKind::PermissionDenied.into())
-        }
-        fn record(&self, _: openblade_domain::thermal_mutation::Progress) -> io::Result<()> {
-            Err(io::ErrorKind::PermissionDenied.into())
-        }
-    }
     let rig = owned_with_display().await;
     let generation = rig.custody.lifecycle.low_power().unwrap().generation;
     let from = sent(&rig);
     for (scope, restores, reached) in [
-        (CleanupScope::DisplayOff { generation }, false, 0),
-        (CleanupScope::DisplayOff { generation }, true, 1),
+        (CleanupScope::DisplayOff { generation }, false, false),
+        (CleanupScope::DisplayOff { generation }, true, true),
         // What an exit in flight holds starts no job, not even its own kind.
-        (CleanupScope::InFlight { generation }, true, 0),
-        (CleanupScope::OwnedStop, false, 1),
+        (CleanupScope::InFlight { generation }, true, false),
+        (CleanupScope::OwnedStop, false, true),
     ] {
-        let probe = Arc::new(Probe {
-            restores,
-            reached: AtomicUsize::new(0),
-        });
-        let deadline = Instant::now() + Duration::from_secs(2);
-        assert!(
-            rig.reader
-                .mutate_cleanup_in(probe.clone(), scope, deadline)
-                .await
-                .is_err()
-        );
-        assert_eq!(
-            probe.reached.load(Ordering::Acquire),
-            reached,
-            "{scope:?} {restores}"
-        );
+        let lane = reaches_the_lane(&rig, scope, restores).await;
+        assert_eq!(lane, reached, "{scope:?} {restores}");
     }
     assert_eq!(sent(&rig), from);
 }

@@ -198,8 +198,6 @@ pub(super) fn remember_failure(fatal: &Mutex<Option<&'static str>>, error: &io::
 mod battery;
 #[cfg(feature = "service-temporary-charge-v1")]
 pub(super) use battery::BatteryUpdate;
-#[cfg(feature = "service-thermal-convergence-v1")]
-pub(super) use triggers::convergence_loop::OBSERVE_BUDGET as CONVERGENCE_OBSERVE_BUDGET;
 #[cfg(feature = "service-fan-curve-v1")]
 pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
@@ -781,9 +779,10 @@ pub(super) struct Runtime {
     // no pad.
     #[cfg(feature = "service-cooling-pad-v1")]
     cooling_pad: Rc<std::cell::OnceCell<Rc<super::cooling_pad::Pad>>>,
-    // The owned HyperBoost session that entered with the pad.
+    // When the exit of the owned HyperBoost that entered with the pad may next
+    // be tried (`hyperboost::pad`). None without such a session.
     #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-    pad_session: Rc<RefCell<Option<hyperboost::pad::Session>>>,
+    pad_exit_due: Rc<std::cell::Cell<Option<Instant>>>,
     // Confirmed thermal drift, shared with the reader that observes it
     // (`thermal_drift`).
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1180,7 +1179,7 @@ impl Runtime {
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad: Rc::default(),
             #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-            pad_session: Rc::default(),
+            pad_exit_due: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1595,7 +1594,7 @@ impl Runtime {
             #[cfg(feature = "service-cooling-pad-v1")]
             cooling_pad: Rc::default(),
             #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
-            pad_session: Rc::default(),
+            pad_exit_due: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]

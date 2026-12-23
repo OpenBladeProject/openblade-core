@@ -1459,12 +1459,16 @@ struct HyperBoostProbes {
     /// until their job cancels them, as the native scan stops between its
     /// enumeration calls. 0 holds none.
     gate_stall_from: Arc<AtomicUsize>,
+    /// Runs inside each request gate's or exit's pad scan, before its result.
+    on_gate_scan: Arc<StdMutex<Option<ScanHook>>>,
     /// The gate scans that ended at their job's cancellation.
     gate_cancellations: Arc<AtomicUsize>,
     /// `None`: a read that fails.
     journal: Arc<std::sync::Mutex<Option<Option<Vec<u8>>>>>,
     journal_reads: Arc<AtomicUsize>,
 }
+#[cfg(feature = "service-hyperboost-v1")]
+type ScanHook = Arc<dyn Fn() + Send + Sync>;
 #[cfg(feature = "service-hyperboost-v1")]
 impl HyperBoostProbes {
     const STALL_UNTIL_CANCELLED: u8 = 1;
@@ -1480,6 +1484,7 @@ impl HyperBoostProbes {
             status_stall: Arc::default(),
             status_reads: Arc::default(),
             gate_stall_from: Arc::default(),
+            on_gate_scan: Arc::default(),
             gate_cancellations: Arc::default(),
             journal: Arc::new(std::sync::Mutex::new(Some(None))),
             journal_reads: Arc::default(),
@@ -1525,8 +1530,9 @@ impl HyperBoostProbes {
             self.observations.clone(),
         );
         let (journal, reads) = (self.journal.clone(), self.journal_reads.clone());
-        let (stall, cancellations) = (
+        let (stall, inside, cancellations) = (
             self.gate_stall_from.clone(),
+            self.on_gate_scan.clone(),
             self.gate_cancellations.clone(),
         );
         Probes::new(
@@ -1548,6 +1554,10 @@ impl HyperBoostProbes {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(1));
+                }
+                let inside = inside.lock().unwrap().clone();
+                if let Some(inside) = inside {
+                    inside();
                 }
                 let next = script.lock().unwrap().pop_front();
                 next.unwrap_or(*pad.lock().unwrap())

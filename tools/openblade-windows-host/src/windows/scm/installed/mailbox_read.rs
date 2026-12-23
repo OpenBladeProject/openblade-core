@@ -141,7 +141,7 @@ pub(super) enum CleanupScope {
     /// The exit of HyperBoost this process entered at one console
     /// display-off (`hyperboost::display_off`), and nothing else: live origin
     /// trust while the low-power gate stays clear at that even generation
-    /// (`Lifecycle::display_off_fence`). It is no gate signal and no
+    /// (`Lifecycle::clear_gate_fence`). It is no gate signal and no
     /// `WriteScope`. A suspend ends it until the exit is `InFlight`; a lock or
     /// unlock never does.
     #[cfg(all(
@@ -150,8 +150,13 @@ pub(super) enum CleanupScope {
         feature = "service-profile-triggers-v1"
     ))]
     DisplayOff { generation: u64 },
-    /// The rest of one HyperBoost exit that a `LowPower` or `DisplayOff`
-    /// scope admitted at `generation`, once its first setter's intent is
+    /// The exit of HyperBoost this process entered with the cooling pad, once
+    /// the pad left (`hyperboost::pad`), and nothing else: admitted and ended
+    /// as `DisplayOff` is.
+    #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+    PadLeft { generation: u64 },
+    /// The rest of one HyperBoost exit that a `LowPower`, `DisplayOff` or
+    /// `PadLeft` scope admitted at `generation`, once its first setter's intent is
     /// journaled (`in_flight`): the boundary that overtakes it, a suspend
     /// within its window (`Lifecycle::in_flight_fence`) or Stop, whose
     /// owned-Stop origin trust it then takes (`through_stop`), waits for it
@@ -188,7 +193,29 @@ impl CleanupScope {
         if let Self::DisplayOff { generation } = self {
             return Self::InFlight { generation };
         }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if let Self::PadLeft { generation } = self {
+            return Self::InFlight { generation };
+        }
         self
+    }
+    /// Whether this scope admits one exit and nothing else: the fixed restore
+    /// (`ReadSource::mutate_cleanup_in`) of the HyperBoost this process itself
+    /// entered (`hyperboost::cleanup::admits_entry`).
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) const fn exits_own_entry_only(self) -> bool {
+        #[cfg(feature = "service-lighting-policy-v1")]
+        if matches!(self, Self::DisplayOff { .. }) {
+            return true;
+        }
+        #[cfg(feature = "service-cooling-pad-v1")]
+        if matches!(self, Self::PadLeft { .. }) {
+            return true;
+        }
+        false
     }
     pub(super) const fn is_in_flight(self) -> bool {
         #[cfg(all(
@@ -215,7 +242,9 @@ impl CleanupScope {
                 feature = "service-lighting-policy-v1",
                 feature = "service-profile-triggers-v1"
             ))]
-            Self::DisplayOff { generation } => lifecycle.display_off_fence(generation),
+            Self::DisplayOff { generation } => lifecycle.clear_gate_fence(generation),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            Self::PadLeft { generation } => lifecycle.clear_gate_fence(generation),
             #[cfg(all(
                 feature = "service-hyperboost-v1",
                 feature = "service-profile-triggers-v1"
@@ -258,6 +287,8 @@ pub(super) trait ReadCustody: Send + Sync {
                 feature = "service-profile-triggers-v1"
             ))]
             CleanupScope::DisplayOff { .. } => None,
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            CleanupScope::PadLeft { .. } => None,
             #[cfg(all(
                 feature = "service-hyperboost-v1",
                 feature = "service-profile-triggers-v1"
@@ -3439,8 +3470,8 @@ impl ReadSource {
     /// One owned cleanup job under `scope`: the permit's admission must be
     /// the custody's cleanup admission of that scope, so a low-power job
     /// runs only while its suspend generation is current. The display-off
-    /// scope admits only the HyperBoost exit, which writes managed's Balanced
-    /// restore and nothing else (`Permit::restores_only`).
+    /// and left-pad scopes admit only the HyperBoost exit, which writes
+    /// managed's Balanced restore and nothing else (`Permit::restores_only`).
     pub(super) async fn mutate_cleanup_in(
         &self,
         permit: Arc<dyn crate::discovery::performance::mutation::Permit>,
@@ -3468,10 +3499,9 @@ impl ReadSource {
         }
         #[cfg(all(
             feature = "service-hyperboost-v1",
-            feature = "service-lighting-policy-v1",
             feature = "service-profile-triggers-v1"
         ))]
-        if matches!(scope, CleanupScope::DisplayOff { .. }) && !permit.restores_only() {
+        if scope.exits_own_entry_only() && !permit.restores_only() {
             return Err(deny());
         }
         // An exit in flight is the rest of a job already running: it admits

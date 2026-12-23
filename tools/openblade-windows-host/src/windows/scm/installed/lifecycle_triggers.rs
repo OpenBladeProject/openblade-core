@@ -161,7 +161,10 @@ impl Pending {
     /// next tick, whatever its last attempt waited for.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     fn renewed(prior: Option<Self>) -> Self {
         prior.map_or(Self::new(false), |prior| Self {
@@ -459,14 +462,18 @@ impl Runtime {
         Ok(snapshot)
     }
 
-    /// A display-off exit of owned HyperBoost left the pair a debt
+    /// An exit of owned HyperBoost outside low power, at a display-off or for
+    /// a pad that left, left the pair a debt
     /// (`owe_stored_intent`), and neither the gate nor the power kind moves
     /// with it: the debt is a cause of its own for the next tick, under the
     /// held mutation gate. Before the first tick there is nothing to renew,
     /// since that tick activates the console user, which owes every class.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     pub(in super::super) fn lifecycle_owes(&self) {
         if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
@@ -905,7 +912,10 @@ mod tests {
     /// drift.
     #[cfg(all(
         feature = "service-hyperboost-v1",
-        feature = "service-lighting-policy-v1"
+        any(
+            feature = "service-lighting-policy-v1",
+            feature = "service-cooling-pad-v1"
+        )
     ))]
     #[test]
     fn a_hyperboost_exit_renews_the_cause_and_keeps_what_it_owed() {
