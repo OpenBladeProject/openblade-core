@@ -88,7 +88,12 @@ internal sealed class SetupPayloadLeftovers : IDisposable
             // of the two stops before it creates a folder.
             string? other = leftovers.Journals().Except(known, StringComparer.OrdinalIgnoreCase)
                 .FirstOrDefault(path => SetupPayloadJournal.ReadTransactionId(path) != leftovers.TransactionId);
-            if (other is not null) { throw AnotherSetup(other); }
+            // The other one may have stopped as well, and then a second run works.
+            if (other is not null)
+            {
+                throw new InvalidOperationException("Another OpenBlade Setup started at the same moment, so this one stopped. "
+                    + $"Run Setup again. (Found: '{other}')");
+            }
             return leftovers;
         }
         catch
@@ -100,7 +105,9 @@ internal sealed class SetupPayloadLeftovers : IDisposable
     }
 
     // Whether an interrupted run still holds the version it replaced. A journal
-    // that cannot be opened may stand for one.
+    // that cannot be opened, for example one that a running Setup holds, may
+    // stand for one and counts. One that opens but is damaged explains no
+    // folder and does not count: an uninstall leaves its folders in place.
     internal static bool AnyHoldsReplacedVersion(SetupPaths paths, ISetupPayloadFileSystem files)
     {
         if (!files.DirectoryExists(paths.ProgramFilesRoot)) { return false; }
@@ -161,7 +168,7 @@ internal sealed class SetupPayloadLeftovers : IDisposable
         catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { throw CannotWrite(failure); }
     }
 
-    private static InvalidOperationException AnotherSetup(string journal, Exception? failure = null) => new(
+    private static InvalidOperationException AnotherSetup(string journal, Exception failure) => new(
         "Another OpenBlade Setup is running. Wait until it has finished, then run Setup again. "
         + $"If none is running, restart the computer first. (In use: '{journal}')", failure);
 

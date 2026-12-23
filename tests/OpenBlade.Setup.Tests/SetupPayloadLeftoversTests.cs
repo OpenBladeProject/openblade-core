@@ -361,7 +361,7 @@ public sealed class SetupPayloadLeftoversTests
         }
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
             () => tree.CreatePlatform(new Files { BeforeChange = StartAnother }).StagePayloadAsync(CancellationToken.None));
-        Assert.StartsWith("Another OpenBlade Setup is running.", refusal.Message, StringComparison.Ordinal);
+        Assert.StartsWith("Another OpenBlade Setup started at the same moment, so this one stopped. Run Setup again.", refusal.Message, StringComparison.Ordinal);
         Assert.Equal(3, Entries(tree).Length);
         await other!.ActivateAsync(CancellationToken.None);
         await other.CommitAsync(CancellationToken.None);
