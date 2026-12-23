@@ -45,10 +45,11 @@ use super::{
 use crate::{
     cooling_pad::{
         Cancel, Fault,
+        documents::status_value,
         mirror::Tap,
         runtime::{
             Authority, Demand, OutsidePolicy, ProfileIntent, Provider, Reply, Runtime, Shared,
-            Status, Temperature,
+            Temperature,
         },
         store::Store,
         worker::{Ended, Follow, Operation, Pending, Worker, busy},
@@ -508,7 +509,6 @@ impl Port {
         let mut ticks = interval(TICK);
         ticks.set_missed_tick_behavior(MissedTickBehavior::Delay);
         let mut seen = None;
-        let mut published = None;
         loop {
             ticks.tick().await;
             self.pad.see_suspend();
@@ -519,7 +519,7 @@ impl Port {
                 }
                 self.maintain(&mut seen).await;
             }
-            self.publish(&mut published)?;
+            self.publish()?;
         }
     }
 
@@ -582,18 +582,19 @@ impl Port {
         latest
     }
 
-    /// Managed `PublishCoolingPadStatus`: the latest status with the pad's.
-    fn publish(&self, published: &mut Option<Status>) -> io::Result<()> {
-        let status = self.pad.shared.status();
-        if published.as_ref() == Some(&status) {
+    /// Managed `PublishCoolingPadStatus`: the latest status with the pad's,
+    /// unless it shows that already. The published status is compared, not the
+    /// last one sent from here: every other publication carries the pad too, so
+    /// one of those can show a state that began and ended between two ticks.
+    fn publish(&self) -> io::Result<()> {
+        let latest = self.publisher.borrow().active.clone();
+        if latest.shows_cooling_pad(&status_value(&self.pad.shared.status())) {
             return Ok(());
         }
-        let latest = self.publisher.borrow().active.clone();
         super::status_source::publish_next(
             &self.publisher,
             self.mailbox.project_cooling_pad(latest),
         )?;
-        *published = Some(status);
         Ok(())
     }
 
@@ -748,7 +749,7 @@ pub(super) async fn serve(
                 let reply = port
                     .answer(request, &(sid, caller.session), caller.pid)
                     .await;
-                port.publish(&mut None).map_err(Runtime)?;
+                port.publish().map_err(Runtime)?;
                 source.lock().await.verify_origin().map_err(Runtime)?;
                 if matches!(request, StatusRequest::ReadCoolingPadStatus { .. }) {
                     if let Err(fault) = &reply {

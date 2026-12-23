@@ -197,6 +197,11 @@ impl Snapshot {
         self.feature_fields.insert("coolingPad".into(), status);
         self
     }
+
+    /// Whether this status carries `status` as the pad's.
+    pub(crate) fn shows_cooling_pad(&self, status: &Value) -> bool {
+        self.feature_fields.get("coolingPad") == Some(status)
+    }
 }
 
 /// Managed `CoolingPadProfileIntent`: the classified power source, and the pad

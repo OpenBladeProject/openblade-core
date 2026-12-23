@@ -99,7 +99,10 @@ The loop runs every 50 ms while Windows is awake, as
    again;
 3. runs managed `MaintainAsync`, then `FollowProfileAsync` with the profile of
    the user's status. The loop waits for them for at most 2 s, so a pad that
-   does not answer holds up neither the published status nor the next suspend.
+   does not answer holds up neither the published status nor the next suspend;
+4. publishes the pad's status when the published one differs from it, whoever
+   published that one. Another publication can carry a state that began and
+   ended between two ticks, and this replaces it.
 
 The user's status carries what the pad follows: the class and pad settings of
 the effective profile, the "If settings change outside OpenBlade" choice, whose

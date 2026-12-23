@@ -7,7 +7,7 @@ use crate::{
     cooling_pad::{
         documents::status_value,
         pad_model::{Disk, Handle, OTHER, USER},
-        runtime::Outcome,
+        runtime::{Outcome, Status},
     },
     origin_lifetime::Lifetime,
     service_status::{
@@ -441,7 +441,7 @@ async fn the_five_operations_reach_the_pad_and_the_status() {
     assert!(bench.pad.pad().writes.is_empty());
     bench.apply(900).await;
     assert_eq!(speed(&bench.pad), 900);
-    bench.port.publish(&mut None).unwrap();
+    bench.port.publish().unwrap();
     let published = serde_json::to_value(&bench.port.publisher.borrow().active).unwrap();
     assert_eq!(published["coolingPad"], status_value(&bench.pad_status()));
     assert_eq!(published["coolingPad"]["active"], true);
@@ -472,6 +472,31 @@ async fn the_five_operations_reach_the_pad_and_the_status() {
     bench
         .run_until(|bench| bench.pad_status().confirmed_target_rpm == Some(900))
         .await;
+}
+
+/// Another publication can carry a pad state that began and ended between two
+/// ticks. The loop compares what is published, so it replaces that one though
+/// the pad is as the loop left it, and publishes nothing while they agree.
+#[tokio::test]
+async fn a_passing_state_another_publication_carried_is_replaced() {
+    let bench = Bench::new();
+    bench.apply(900).await;
+    let shows = |bench: &Bench| {
+        let latest = bench.port.publisher.borrow();
+        let now = status_value(&bench.pad_status());
+        latest.active.shows_cooling_pad(&now)
+    };
+    bench.run_until(shows).await;
+    let mut passing = bench.pad_status();
+    passing.recovery_required = !passing.recovery_required;
+    let passing = status_value(&passing);
+    bench.show(status(USER, None).with_cooling_pad(passing));
+    assert!(!shows(&bench));
+    bench.run_until(shows).await;
+    let revision = || bench.port.publisher.borrow().active.revision();
+    let replaced = revision();
+    bench.port.publish().unwrap();
+    assert_eq!(revision(), replaced);
 }
 
 #[tokio::test]
