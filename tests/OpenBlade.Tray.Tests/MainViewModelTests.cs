@@ -2296,11 +2296,13 @@ public sealed partial class MainViewModelTests
         client.Publish(status with
         {
             Revision = 3,
+            Message = "Lighting changed",
             ExternalChanges = [DeviceSubsystem.Lighting],
             KeyboardLightingControlMode =
                 KeyboardLightingControlMode.WindowsDynamicLighting,
         });
-        await WaitUntilAsync(() => viewModel.HasExternalChanges);
+        await WaitUntilAsync(() => viewModel.ConnectionStatus == "Lighting changed");
+        Assert.True(viewModel.HasExternalChanges);
         Assert.False(viewModel.CanReapplyChangedSettings);
 
         client.Publish(status with
@@ -3702,10 +3704,12 @@ public sealed partial class MainViewModelTests
         client.Publish(status with
         {
             Revision = status.Revision + 1,
+            Message = "Readback pending",
             FunctionKeyPrimary = null,
         });
-        await WaitUntilAsync(() => viewModel.IsFunctionKeyFieldLoading);
+        await WaitUntilAsync(() => viewModel.ConnectionStatus == "Readback pending");
 
+        Assert.True(viewModel.IsFunctionKeyFieldLoading);
         Assert.Equal("Media keys", viewModel.FunctionKeyPrimaryStateLabel);
 
         client.CompleteMutation();
