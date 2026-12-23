@@ -5,6 +5,7 @@
 //! one in flight goes on when nothing it depends on changed
 //! (`origin_lifetime::InFlight`), and stops before its next setter otherwise.
 use super::*;
+use crate::service_status::PROTOCOL_VERSION;
 use windows_sys::Win32::System::Services::{
     SERVICE_CONTROL_POWEREVENT as POWER, SERVICE_CONTROL_SESSIONCHANGE as SESSION,
 };
@@ -28,7 +29,7 @@ const FULL: u8 = 15;
 const KIND_BATTERY: u8 = 1;
 const KIND_AC: u8 = 2;
 
-/// A thermal request, what it sends and the rows it ends with.
+/// A thermal or battery request, what it sends and the rows it ends with.
 #[derive(Clone, Copy, Debug)]
 enum Recipe {
     #[cfg(feature = "service-fan-mutation-v2")]
@@ -40,6 +41,10 @@ enum Recipe {
     /// The restore pair and the battery preset's pair.
     #[cfg(feature = "service-hyperboost-v1")]
     HyperBoostExit,
+    #[cfg(feature = "service-battery-policy-v1")]
+    BatteryPolicy,
+    #[cfg(feature = "service-temporary-charge-v1")]
+    FullCharge,
 }
 impl Recipe {
     /// Each recipe with the adapter readings it runs on.
@@ -56,6 +61,12 @@ impl Recipe {
             (Self::HyperBoostEntry, FULL),
             #[cfg(feature = "service-hyperboost-v1")]
             (Self::HyperBoostExit, ON_BATTERY),
+            #[cfg(feature = "service-battery-policy-v1")]
+            (Self::BatteryPolicy, ON_BATTERY),
+            #[cfg(feature = "service-battery-policy-v1")]
+            (Self::BatteryPolicy, FULL),
+            #[cfg(feature = "service-temporary-charge-v1")]
+            (Self::FullCharge, FULL),
         ]
     }
     fn setters(self) -> usize {
@@ -68,13 +79,17 @@ impl Recipe {
             Self::HyperBoostEntry => 2,
             #[cfg(feature = "service-hyperboost-v1")]
             Self::HyperBoostExit => 4,
+            #[cfg(feature = "service-battery-policy-v1")]
+            Self::BatteryPolicy => 1,
+            #[cfg(feature = "service-temporary-charge-v1")]
+            Self::FullCharge => 1,
         }
     }
     fn request(self, n: u32, adapter: u8) -> Value {
         let id = format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}");
-        let performance = |value: Value| json!({"operation":"setPerformanceOverride","version":92,"requestId":id,"value":value});
+        let performance = |value: Value| json!({"operation":"setPerformanceOverride","version":PROTOCOL_VERSION,"requestId":id,"value":value});
         #[cfg(feature = "service-hyperboost-v1")]
-        let hyperboost = |enabled| json!({"operation":"setHyperBoost","version":92,"requestId":id.replace("dddd", "eeee"),"enabled":enabled});
+        let hyperboost = |enabled| json!({"operation":"setHyperBoost","version":PROTOCOL_VERSION,"requestId":id.replace("dddd", "eeee"),"enabled":enabled});
         match self {
             #[cfg(feature = "service-fan-mutation-v2")]
             Self::Fixed => fan_request(n, Some(1), 3700),
@@ -86,6 +101,12 @@ impl Recipe {
             Self::HyperBoostEntry => hyperboost(true),
             #[cfg(feature = "service-hyperboost-v1")]
             Self::HyperBoostExit => hyperboost(false),
+            #[cfg(feature = "service-battery-policy-v1")]
+            Self::BatteryPolicy => {
+                battery_request(n, "setBatteryPolicy", json!({"chargeLimitPercent":70}))
+            }
+            #[cfg(feature = "service-temporary-charge-v1")]
+            Self::FullCharge => battery_request(n, "setFullChargeOverride", json!(true)),
         }
     }
     /// A rig whose captures pin the epoch, in the state the recipe leaves.
@@ -256,8 +277,40 @@ async fn a_recipe_in_flight_passes_the_second_notice_of_one_resume() {
     }
 }
 
+/// A resume that lands inside an admission, after its lifecycle check, is
+/// refused by its result (`in_flight_proof`): wherever it lands once the
+/// first setter is sent, no further setter follows it.
+#[tokio::test]
+async fn a_resume_inside_an_admission_sends_no_further_setter() {
+    let mut between = 0;
+    for skipped in 0.. {
+        let rig = Recipe::Performance.rig(FULL).await;
+        at_setter(&rig, 1, move |custody| {
+            custody.notice_skip.store(skipped, Ordering::Release);
+            *custody.notice_during_authorize.lock().unwrap() =
+                Some((POWER, RESUME_AUTOMATIC, None));
+        });
+        let landed = |custody: &Custody| custody.notice_during_authorize.lock().unwrap().is_none();
+        let late = Arc::new(AtomicBool::new(false));
+        let seen = late.clone();
+        at_setter(&rig, 2, move |custody| {
+            seen.store(landed(custody), Ordering::Release);
+        });
+        let reply = rig.request(Recipe::Performance.request(1, FULL)).await;
+        assert!(!late.load(Ordering::Acquire), "{skipped}: {reply}");
+        if writes(&rig) == 2 {
+            break;
+        }
+        assert!(landed(&rig.custody), "{skipped}: {reply}");
+        assert_eq!(writes(&rig), 1, "{skipped}: {reply}");
+        assert!(pending(&rig), "{skipped}: {reply}");
+        between += 1;
+    }
+    assert!(between > 1, "{between}");
+}
+
 /// What still ends a recipe in flight. The first runs at every setter but
-/// the last, the others at the first.
+/// the last, and at the only one, the others at the first.
 type Change = (&'static str, fn(&Custody, u8));
 const CHANGES: [Change; 11] = [
     ("a suspend and its resume", |custody, adapter| {
@@ -312,7 +365,11 @@ const CHANGES: [Change; 11] = [
 async fn a_recipe_in_flight_stops_before_the_next_setter_at_a_change() {
     for (recipe, adapter) in Recipe::all() {
         for (index, (name, change)) in CHANGES.into_iter().enumerate() {
-            let last = if index == 0 { recipe.setters() } else { 2 };
+            let last = if index == 0 {
+                recipe.setters().max(2)
+            } else {
+                2
+            };
             for setter in 1..last {
                 let case = format!("{recipe:?} at {adapter}: {name} at setter {setter}");
                 let rig = recipe.rig(adapter).await;

@@ -225,8 +225,9 @@ the next setter admits the recipe while:
 
 - the low-power gate is clear;
 - no suspend, no resume and no unknown power event was delivered since the
-  capture. The second notice of one resume (PBT_APMRESUMESUSPEND after
-  PBT_APMRESUMEAUTOMATIC) is part of the first;
+  capture. PBT_APMRESUMESUSPEND, which Windows sends when the user returns, is
+  part of the resume PBT_APMRESUMEAUTOMATIC announced, however much later it
+  comes;
 - no power notice sampled another Windows power kind since the capture, one
   that changed and came back included.
 
@@ -239,12 +240,15 @@ Stop still ends the recipe before its next setter.
 
 This covers every fan request, curve step and reconciliation, the performance
 pair, Custom, both HyperBoost recipes, and owned Stop's fan and HyperBoost
-handback. Nothing else changed: a job still starts only at the captured epoch,
-and the epoch still fences battery policy, keyboard Driver mode and lighting
+handback. It also covers a battery policy or temporary-charge write between its
+one setter and the readback that confirms it, because its unsettled row would
+fence the same store. Nothing else changed: a job still starts only at the
+captured epoch, and the epoch still fences keyboard Driver mode and lighting
 writes, whose own owners take them again at the new epoch.
 
-Managed's `ScopedThermalWriteBlockReason` compares no notice count for these
-recipes, so it also continues. It checks the low-power gate only as it stands,
+Managed's `ScopedThermalWriteBlockReason` compares no notice count for the
+thermal recipes, and `ExecuteBatteryIntentAsync` none for a battery write, so it
+also continues. It checks the low-power gate only as it stands,
 so it writes on after a suspend and resume between two setters, and it does not
 look at the lock state, so it writes on after a lock. Native stops at both. Its
 HyperBoost transition also stops at a changed power source

@@ -360,9 +360,9 @@ pub(super) trait Fresh: Send + Sync {
         Ok(())
     }
     fn authorize(&self) -> Option<ReadAdmission>;
-    /// A thermal recipe has journaled a setter's intent under this admission,
-    /// so a notice that changes nothing no longer refuses it (`InFlight`).
-    /// No other write calls it.
+    /// A thermal recipe or battery write has journaled a setter's intent under
+    /// this admission, so a notice that changes nothing no longer refuses it
+    /// (`InFlight`). No other write calls it.
     fn enter_flight(&self) {}
     /// One animated stream frame's admission (`Runtime::stream_frame`):
     /// the checks a frame repeats between two origin ticks
