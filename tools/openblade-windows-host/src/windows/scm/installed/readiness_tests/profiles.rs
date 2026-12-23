@@ -467,9 +467,12 @@ async fn an_oversized_saved_set_ends_only_its_connections_until_a_smaller_save()
         );
         stop.send(()).unwrap();
     };
-    // A loop that ends early fails here, and leaves no request waiting.
-    tokio::join!(async { running.await.unwrap() }, client);
-    assert!(failure.try_recv().is_err());
+    // A loop that ends early reports it and waits for the stop, so fail here
+    // rather than leave a request waiting.
+    tokio::select! {
+        (running, ()) = async { tokio::join!(running, client) } => running.unwrap(),
+        Ok(failed) = &mut failure => panic!("the accept loop ended: {failed:?}"),
+    }
 }
 
 #[tokio::test]
