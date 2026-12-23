@@ -29,6 +29,9 @@ pub(super) struct Files {
 
 /// Where an owner record is written before it is renamed into place.
 pub(super) const RECORD_STAGE: &str = "owner-record.pending";
+/// The stages of an owner record. The second one, a sealed file's, is taken
+/// while somebody holds the first; no process seals while it publishes.
+pub(super) const RECORD_STAGES: [&str; 2] = [RECORD_STAGE, sealed::STAGE];
 
 /// The file name of owner record `sequence`.
 pub(super) fn record_name(sequence: u64) -> String {

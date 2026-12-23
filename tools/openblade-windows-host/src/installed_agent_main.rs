@@ -109,8 +109,10 @@ fn main() -> std::process::ExitCode {
                 // failure record, so a genuine claim failure stays visible.
                 #[cfg(openblade_agent_endpoint)]
                 openblade_platform_windows::agent_diagnostics::record(match owned {
-                    session_native::exit::Owned::Pipe(code) => {
-                        openblade_platform_windows::agent_diagnostics::Event::PipeAlreadyOwned(code)
+                    session_native::exit::Owned::Pipe(pipe, code) => {
+                        openblade_platform_windows::agent_diagnostics::Event::PipeAlreadyOwned(
+                            pipe, code,
+                        )
                     }
                     session_native::exit::Owned::StopEndpoint(code) => {
                         openblade_platform_windows::agent_diagnostics::Event::StopEndpointAlreadyOwned(

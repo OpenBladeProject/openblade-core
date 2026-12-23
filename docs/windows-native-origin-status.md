@@ -211,7 +211,9 @@ are opens that meet no holder's oplock or do not wait for one:
 `File.Exists` and `Directory.Exists` existence probes, which request
 attributes only; directory enumerations, which follow a successful
 share-accounted pin of the same directory; and Publish's rename and cleanup
-delete by handle, which are bounded separately (see below). With the flag:
+delete by handle, which are bounded separately (see below), as the native
+Service's renames and deletes of its sealed files are (`held_file`). With the
+flag:
 
 - an open that conflicts with the holder's share mode fails at once as a
   sharing violation (32);
@@ -258,7 +260,10 @@ and keeps its fence, because its hardware-write history is real.
 
 The Tray can accept an unreadable entry because Setup lets Users read the store
 it creates, and only administrators can point the Service into it. An entry that
-its owner hides from other users therefore does not stop the managed Agent.
+its owner hides from other users therefore does not stop the managed Agent. A
+Setup without native support does not open the store and uses the Tray's rule: it
+refuses only when the installed Service runs from it (see
+[an ordinary Setup over a native version](windows-native-package-epochs.md#an-ordinary-setup-over-a-native-version)).
 
 The owner of an entry can deny everyone, SYSTEM included, the right to read its
 descriptor. For that case only, the managed Service's admission reads the owner
@@ -307,7 +312,7 @@ means neither, because the entry's folder is private too.
 | `<epoch>\app\OpenBlade.Service.exe` | MS, SE, NS, NA | R, read | yes |
 | `<epoch>\app\OpenBlade.SessionAgent.exe` | MS, SE, NS, NA; executed by the sign-in task | R, read | yes, and must stay so |
 | `<epoch>\{startup-owner,startup-policy,submission,managed-handoff,preparation}.bin` | MS, SE, NS | R, read | yes |
-| `<epoch>\attempts` and its launch, drain and exit records | MS, SE, NS | L, read+write (directory) / R, read (records) | no (private); yes in an epoch of an earlier build |
+| `<epoch>\attempts` and its launch, drain, exit and sealed-launch records | MS, SE, NS | L, read+write (directory) / R, read (records); NS also renames its records and deletes sealed ones, waiting one second at most for a holder, and three seconds in all for a record or for each fold at a start | no (private); yes in an epoch of an earlier build |
 | `<epoch>\attempts\custody.lock` | MS, SE, NS | R, none | no (private); oplock in an epoch of an earlier build |
 | `writer.lock` | MS, SE | R, none | oplock (private DACL, listable folder); yes while legacy, until Setup migrates it |
 | `owner\` and its records and `writer.lock` | MS, SE, NS | L / R | no (private) |
@@ -349,13 +354,13 @@ old one, which keeps the exposure. It is to be revisited with the
 private-records layout at the cutover (#1014).
 
 The entries of `<epoch>\attempts` had a worse effect. The native Service opens
-or renames them at every start and Stop, and its renames wait for an oplock
-break without a bound, so one oplock could hold up both. Only the two Services
-and Setup open that folder, never the Agent, so Setup makes it private. A user
+or renames them at every start and Stop, so one oplock could hold up both. Its
+renames and deletes now wait one second at most for a holder (`held_file`), and
+a held stage sends a record through the second one. Only the two Services and
+Setup open that folder, never the Agent, so Setup also makes it private. A user
 can still open the folder itself for its attributes, but an oplock on it holds
 up nothing in it (`NobodyElseCanHoldAnEntryOfThePrivateAttemptsFolder`). An
-epoch of an earlier build keeps its listable folder and this exposure until it
-is replaced.
+epoch of an earlier build keeps its listable folder until it is replaced.
 
 This bounded failure is an accepted known limit for now. Removing it needs
 the records and the public root to become unreadable by Users, and that is

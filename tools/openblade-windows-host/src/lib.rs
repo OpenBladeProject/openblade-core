@@ -134,10 +134,10 @@ mod native_package;
 mod service_install_identity;
 
 #[cfg(windows)]
+#[allow(dead_code)] // The Service alone changes held records and folds them.
+mod held_file;
+#[cfg(windows)]
 mod native_owner_record;
 #[cfg(windows)]
-#[cfg_attr(
-    not(feature = "service-thermal-mutation-v1"),
-    allow(dead_code) // Only the mutation composition folds records.
-)]
+#[allow(dead_code)] // Only the mutation Service folds records.
 mod sealed_files;

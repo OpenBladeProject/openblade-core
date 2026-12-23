@@ -10,6 +10,8 @@
 //! 1. The `PawnIO` service. When it does not exist, an uninstall
 //!    registration or a present `ROOT\PawnIO` device is a partial
 //!    installation, refused; otherwise PawnIO is absent.
+//!    An existing service with the layout of PawnIO setups before 2.1.0 is
+//!    admitted by `legacy` instead of the steps below.
 //! 2. Its configuration: a demand-start kernel driver whose image resolves
 //!    to `PawnIO.sys` in a `pawnio.inf_amd64_*` package directly under
 //!    `%windir%\System32\DriverStore\FileRepository`.
@@ -42,6 +44,7 @@ use openblade_domain::ordinal_case::{
 };
 use std::io;
 
+mod legacy;
 #[cfg(windows)]
 mod registry;
 // Tests reach the admission through their own `Machine`: the Windows one
@@ -102,6 +105,8 @@ pub(crate) trait Machine {
     type Service: Service;
     /// `%windir%`.
     fn windows(&self) -> io::Result<String>;
+    /// `%ProgramFiles%`.
+    fn program_files(&self) -> io::Result<String>;
     /// The `PawnIO` service, or None when it does not exist
     /// (`ERROR_SERVICE_DOES_NOT_EXIST`).
     fn service(&self) -> io::Result<Option<Self::Service>>;
@@ -121,6 +126,12 @@ pub(crate) trait Machine {
     /// [driver], [Microsoft Windows Hardware Compatibility Publisher])`:
     /// the observed content identity.
     fn verify_catalog(&self, catalog: &str, driver: &str) -> io::Result<String>;
+    /// Managed `File.Exists`: a file, not a directory; any failure is false.
+    fn file_exists(&self, path: &str) -> bool;
+    /// Managed `WindowsDriverApiTrust.VerifyEmbeddedSignature(driver,
+    /// [Microsoft Windows Hardware Compatibility Publisher])`: the observed
+    /// content identity.
+    fn verify_embedded_signature(&self, driver: &str) -> io::Result<String>;
 }
 
 /// An admitted installation (managed `PawnIoInstallation`, without its
@@ -168,12 +179,18 @@ pub(crate) fn inspect(machine: &impl Machine) -> io::Result<Option<Installation>
         return Ok(None);
     };
     let configuration = service.configuration()?;
+    let windows = machine.windows()?;
+    // Managed reads an unavailable folder as empty, which no layout matches.
+    let program_files = machine.program_files().unwrap_or_default();
+    if let Some(driver) = legacy::driver_path(&configuration, &windows, &program_files)? {
+        return legacy::inspect(machine, &service, &driver).map(Some);
+    }
     if configuration.service_type != KERNEL_DRIVER || configuration.start_type != DEMAND_START {
         return Err(invalid_data(
             "PawnIO is not the expected demand-start kernel service.",
         ));
     }
-    let driver = normalize_driver_path(&configuration.image_path, &machine.windows()?)?;
+    let driver = normalize_driver_path(&configuration.image_path, &windows)?;
     let catalog = combine(
         parent(&driver).expect("a DriverStore package file has a parent"),
         "PawnIO.cat",

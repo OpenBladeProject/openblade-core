@@ -488,7 +488,11 @@ mod cases {
                     sid,
                 )
                 .await;
-            assert_eq!(response["result"]["status"], 2, "fault {fault}: {response}");
+            let status = if fault == 4 { 3 } else { 2 };
+            assert_eq!(
+                response["result"]["status"], status,
+                "fault {fault}: {response}"
+            );
             assert_eq!(r.port.state.lock().unwrap().writes, writes, "fault {fault}");
             if fault == 6 {
                 assert!(

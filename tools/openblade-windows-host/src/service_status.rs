@@ -79,6 +79,12 @@ pub(crate) use fn_input_reset::driver_row_vectors;
     )
 ))]
 pub(crate) use fn_input_reset::{Step as FnInputResetStep, fn_input_reset_vectors};
+#[cfg(any(
+    feature = "agent-dynamic-lighting-v1",
+    feature = "service-dynamic-lighting-v1"
+))]
+#[path = "service_status/dynamic_lighting.rs"]
+mod dynamic_lighting;
 #[cfg(feature = "agent-microphone-mute-v1")]
 #[path = "service_status/microphone_mute.rs"]
 mod microphone_mute;
@@ -91,6 +97,8 @@ mod special_keys;
 #[cfg(feature = "agent-thx-audio-v1")]
 #[path = "service_status/thx_audio.rs"]
 mod thx_audio;
+#[cfg(feature = "agent-dynamic-lighting-v1")]
+pub(crate) use dynamic_lighting::DynamicLightingFields;
 #[cfg(feature = "agent-lighting-input-v1")]
 pub(crate) use lighting_ops::AMBIENT_HOLES;
 #[cfg(feature = "agent-lighting-reactive-v1")]
@@ -1648,6 +1656,9 @@ struct BatteryDiagnostic {
 #[derive(Clone, Default)]
 struct Diagnostics {
     public: String,
+    /// Why this process never writes, while it is recovery-only
+    /// (`Snapshot::with_recovery_only`).
+    recovery_only: Option<&'static str>,
     private: Option<String>,
     battery: Option<BatteryDiagnostic>,
     caller_denied: bool,
@@ -2190,6 +2201,9 @@ impl Snapshot {
     fn render_message(&mut self) {
         let d = &self.diagnostics;
         let mut parts = vec![d.public.as_str()];
+        if let Some(reason) = d.recovery_only {
+            parts.push(reason);
+        }
         if d.caller_denied {
             parts.push(
                 "Public hardware observation; private configuration is unavailable to this caller.",
@@ -2559,10 +2573,12 @@ impl Snapshot {
     /// `ServiceReactiveLightingLoop` classifies the input device from this
     /// field, and only while `deviceVerified`; an unverified status has none.
     #[cfg(any(
+        feature = "agent-dynamic-lighting-v1",
         feature = "agent-function-row-v1",
         feature = "agent-lighting-reactive-v1",
         feature = "agent-performance-shortcut-v1",
         feature = "agent-special-keys-v1",
+        feature = "service-dynamic-lighting-v1",
         feature = "service-thermal-convergence-v1"
     ))]
     pub(crate) fn verified_model_number(&self) -> Option<&str> {
@@ -3112,7 +3128,8 @@ impl Snapshot {
     ///   or native owns HyperBoost on that power (18513-18515,
     ///   UnclassifiedExternalPower.cs 180-183);
     /// - the status is redacted for another caller or a private family is
-    ///   unavailable.
+    ///   unavailable;
+    /// - the process is recovery-only (`with_recovery_only`).
     ///
     /// A pending one-shot and Fan Stop recovery add their own blocks after it.
     #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3123,6 +3140,7 @@ impl Snapshot {
             || !self.has_fresh_mailbox_read()
             || unsettled
             || self.write_pending
+            || self.diagnostics.recovery_only.is_some()
             || self.hyperboost_journal_blocked
             || (external && (self.hyperboost_owned || !self.external_power_present))
             || self.diagnostics.caller_denied
@@ -3131,6 +3149,17 @@ impl Snapshot {
                 .private_unavailable
                 .iter()
                 .any(|down| *down);
+        self
+    }
+    /// Why this process is recovery-only, `None` when it is not: it found an
+    /// unclean end before it and never writes (`ReadCustody::unclean_end`).
+    /// The text joins the message.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn with_recovery_only(mut self, reason: Option<&'static str>) -> Self {
+        if self.diagnostics.recovery_only != reason {
+            self.diagnostics.recovery_only = reason;
+            self.render_message();
+        }
         self
     }
     /// The write fence the saved store holds for this status: an unsettled

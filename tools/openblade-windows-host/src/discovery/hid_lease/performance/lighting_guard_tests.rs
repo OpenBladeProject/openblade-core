@@ -353,26 +353,32 @@ fn force_is_read_only_by_the_recipes_and_set_only_by_the_job_owner() {
 /// The host-rendered effects (slice L4c) only draw frames for the 03/0B
 /// matrix writer the Static renderer already uses: their renderer, their
 /// sequence and key-triggered state, and their request mapping name no
-/// report, command ID, setter, job, frame encoder, handle or write permit,
-/// so no new command is built. The two allowlists above still list the only
-/// files that build a setter, a matrix frame or a job, and the reviewed
-/// command IDs stay the codec's own.
+/// report, command ID, query, setter, job, frame encoder, handle or write
+/// permit and take no report from one, so no new command is built. The two
+/// allowlists above still list the only files that build a setter, a matrix
+/// frame or a job, and the reviewed command IDs stay the codec's own.
 #[test]
 fn the_host_rendered_effects_build_no_command() {
-    const EFFECT_FILES: [&str; 4] = [
+    const EFFECT_FILES: [&str; 8] = [
         "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects.rs",
         "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/host.rs",
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/rz09_0528.rs",
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/rz09_0528/matrix.rs",
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/rz09_0528/oracle.rs",
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/rz09_0528/settings.rs",
         "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects/sequence.rs",
         "tools/openblade-windows-host/src/windows/scm/installed/lighting_hosted.rs",
     ];
+    // `names` matches the end of an identifier, so `Query` and `Set` are every
+    // query and setter type of the protocol crate.
     const DEVICE: [&str; 13] = [
         "RazerReport",
-        "LightingSet",
+        "Query",
+        "Set",
         "LightingJob",
         "LightingTarget",
         "MatrixStream",
         "MatrixReport",
-        "TransitionSet",
         "encode_feature_report",
         "stream_report",
         "Permit",
@@ -389,15 +395,55 @@ fn the_host_rendered_effects_build_no_command() {
         for ident in DEVICE {
             assert!(!names(production, ident), "{file} names {ident}");
         }
-        assert!(!production.contains(".mutate("), "{file} mutates");
+        for call in [".mutate(", ".request(", ".encode("] {
+            assert!(!production.contains(call), "{file} calls {call}");
+        }
         scanned.push_str(production);
     }
     // The scan reaches code defined late in the largest file.
-    assert!(scanned.contains("fn starlight("), "the scan is truncated");
+    assert!(scanned.contains("fn twinkle("), "the scan is truncated");
     // The set of lighting job and setter users is unchanged by the effects.
     assert_eq!(JOB_USERS.len(), 2);
     assert_eq!(SETTER_USERS.len(), 3);
     assert_eq!(MATRIX_SETTER_USERS.len(), 3);
+}
+
+/// No running host contains the RZ09-0528 renderers (slice K8a): only a test
+/// build compiles their module, no other source of this crate names it, and it
+/// keeps no public item. It is private to `lighting_effects`, so no other crate
+/// can reach it; the domain's `model::rz09_0528` is that model's capability
+/// record. The slice that adds that model's frame writer lifts this together
+/// with the writer's own admission.
+#[test]
+fn only_tests_build_the_rz09_0528_renderers() {
+    const MODULE: &str = "rz09_0528";
+    const PARENT: &str =
+        "tools/openblade-windows-host/src/discovery/hid_lease/performance/lighting_effects.rs";
+    let root = root();
+    let parent = fs::read_to_string(root.join(PARENT)).unwrap();
+    let declaration =
+        "\n#[cfg(all(test, feature = \"service-lighting-effects-v2\"))]\nmod rz09_0528;\n";
+    assert_eq!(parent.matches(declaration).count(), 1);
+    let mut files = Vec::new();
+    sources(&root.join("tools/openblade-windows-host/src"), &mut files);
+    let mut own = 0;
+    for file in files {
+        let text = fs::read_to_string(&file).unwrap();
+        if file
+            .components()
+            .any(|part| Path::new(part.as_os_str()).file_stem().unwrap_or_default() == MODULE)
+        {
+            own += 1;
+            assert!(!text.contains("pub(crate)"), "{}", file.display());
+            continue;
+        }
+        let code = text.replace(declaration, "\n");
+        let named = code
+            .lines()
+            .any(|line| !line.trim_start().starts_with("//") && names(line, MODULE));
+        assert!(!named, "{} names {MODULE}", file.display());
+    }
+    assert_eq!(own, 4);
 }
 
 /// The host lighting input (slice L4d) writes only through the admitted 03/0B

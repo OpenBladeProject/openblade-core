@@ -1,4 +1,5 @@
 using System.Security.Principal;
+using OpenBlade.NativeCustody;
 
 namespace OpenBlade.Setup;
 
@@ -51,6 +52,8 @@ public sealed record SetupPaths
     public string LegacyStartupFile { get; }
     public string StartMenuFile { get; }
     public string UninstallStartMenuFile { get; }
+    // Native images run from <store>\<epoch>\app under the machine data root.
+    internal string NativeStoreDirectory => Path.Combine(MachineDataRoot, Path.GetFileName(WindowsNativeEpochFiles.ProductRoot));
 
     public static SetupPaths Create(
         string programFilesRoot,

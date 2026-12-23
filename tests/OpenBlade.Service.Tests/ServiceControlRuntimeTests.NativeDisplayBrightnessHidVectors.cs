@@ -7,7 +7,8 @@ namespace OpenBlade.Service.Tests;
 // The native Service serves setDisplayBrightnessHidUsage on exact RZ09-0581 as
 // managed's runtime serves it through DisplayBrightnessHidController. These
 // rows pin what managed replies, and which usages reach the transport, for the
-// same transport results. The Rust tests replay both sections.
+// same transport results. The stack rows are the driver identities managed
+// searches for on each model. The Rust tests replay every section.
 public sealed partial class ServiceControlRuntimeTests
 {
     private const string NativeDisplayBrightnessHidVectors = "display-brightness-hid-vectors.json";
@@ -23,9 +24,11 @@ public sealed partial class ServiceControlRuntimeTests
         + "(Applied once they run out), creates the runtime with the device provider available "
         + "when verified is true and observes once, or leaves it unobserved and unavailable "
         + "otherwise, then runs each request and records its status (ControlOperationStatus as a "
-        + "number) and message, and every usage the transport was asked for.";
+        + "number) and message, and every usage the transport was asked for. A stack row is the "
+        + "RazerDisplayBrightnessDriverStack of the model it names, with ControlServiceName.";
 
-    private static readonly string[] NativeDisplayBrightnessHidSections = ["buffers", "sequences"];
+    private static readonly string[] NativeDisplayBrightnessHidSections =
+        ["buffers", "sequences", "stacks"];
 
     [Fact]
     public async Task NativeDisplayBrightnessHidVectors_MatchManagedRuntime()
@@ -69,6 +72,43 @@ public sealed partial class ServiceControlRuntimeTests
             Record(row, "steps", steps);
             Record(row, "usages", usages);
         }
+
+        (string Model, RazerDisplayBrightnessDriverStack Stack)[] models =
+        [
+            ("RZ09-0581", WindowsRazerDisplayBrightnessHidTransport.Rz09_0581Stack),
+            ("RZ09-0528", WindowsRazerDisplayBrightnessHidTransport.Rz09_0528Stack),
+        ];
+        Assert.Equal(
+            WindowsRazerDisplayBrightnessHidTransport.AdmittedStacks,
+            models.Select(model => model.Stack));
+        JsonArray stacks = root["stacks"]!.AsArray();
+        Assert.Equal(models.Select(model => model.Model), stacks.Select(row => (string)row!["name"]!));
+        foreach (((_, RazerDisplayBrightnessDriverStack stack), JsonNode? entry) in models.Zip(stacks))
+        {
+            JsonObject row = entry!.AsObject();
+            Record(row, "productId", stack.ProductId);
+            Record(row, "controlService", WindowsRazerDisplayBrightnessHidTransport.ControlServiceName);
+            Record(row, "controlInstancePrefix", stack.ControlInstanceIdPrefix);
+            Record(row, "controlAncestorPrefix", stack.PhysicalInterfaceAncestorPrefix);
+            Record(row, "consumerInstancePrefix", stack.VirtualConsumerInstanceIdPrefix);
+            Record(row, "consumerAncestorPrefix", stack.VirtualConsumerAncestorPrefix);
+            Record(row, "consumerService", stack.VirtualConsumerServiceName);
+        }
+
+        // Managed forms the two package hardware IDs inline.
+        string source = File.ReadAllText(Path.Combine(
+            FindDisplayBrightnessRepositoryRoot(),
+            "src",
+            "OpenBlade.Service",
+            "WindowsRazerDisplayBrightnessHidTransport.cs"));
+        Assert.Contains(
+            "instanceId, ControlServiceName, @\"RAZER\\DeviceContol\");",
+            source,
+            StringComparison.Ordinal);
+        Assert.Contains(
+            "$@\"RZVIRTUAL\\VID_1532&PID_{stack.ProductId}&MI_00&COL03\");",
+            source,
+            StringComparison.Ordinal);
 
         if (!string.IsNullOrEmpty(output))
         {
@@ -131,6 +171,22 @@ public sealed partial class ServiceControlRuntimeTests
         }
 
         return (steps, new JsonArray([.. transport.Usages.Select(usage => JsonValue.Create((int)usage))]));
+    }
+
+    private static string FindDisplayBrightnessRepositoryRoot()
+    {
+        DirectoryInfo? directory = new(AppContext.BaseDirectory);
+        while (directory is not null)
+        {
+            if (File.Exists(Path.Combine(directory.FullName, "OpenBlade.slnx")))
+            {
+                return directory.FullName;
+            }
+
+            directory = directory.Parent;
+        }
+
+        throw new DirectoryNotFoundException("Could not locate the OpenBlade repository root.");
     }
 
     private sealed class ScriptedDisplayBrightnessHidTransport(

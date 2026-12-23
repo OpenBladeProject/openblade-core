@@ -109,6 +109,7 @@ version = "0.0.0"
 name = "openblade-domain"
 version = "0.0.0"
 dependencies = [
+ "openblade-protocol",
  "openblade-types",
  "serde",
  "serde_json",

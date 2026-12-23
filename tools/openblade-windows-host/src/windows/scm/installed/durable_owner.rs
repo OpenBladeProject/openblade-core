@@ -70,7 +70,7 @@ mod laptop_pending_store;
 mod driver_mode_record_absent_tests;
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 #[path = "durable_owner_fixture.rs"]
-mod fixture;
+pub(in crate::installed) mod fixture;
 
 #[cfg(all(test, feature = "service-thermal-mutation-v1"))]
 type OwnerCheck =
@@ -97,6 +97,12 @@ pub(in crate::installed) struct Store {
     last: Option<Record>,
     runs: Runs,
     files: history::Files,
+    /// Why this process could not finish sealing old runs (`owner_seal`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    seal_failure: Option<io::Error>,
+    /// How long a start seals them (`sealed_files::FOLD_TIME`).
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(in crate::installed) fold_time: std::time::Duration,
     activated_here: bool,
     activation_started: bool,
     /// Whether an owner record later than a reservation failed to publish, so
@@ -145,6 +151,10 @@ impl Store {
             last: None,
             runs: Runs::default(),
             files: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            seal_failure: None,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fold_time: crate::sealed_files::FOLD_TIME,
             activated_here: false,
             activation_started: false,
             phase_unknown: false,
@@ -185,6 +195,10 @@ impl Store {
             last: None,
             runs: Runs::default(),
             files: Default::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            seal_failure: None,
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fold_time: std::time::Duration::from_secs(60),
             activated_here: false,
             activation_started: false,
             phase_unknown: false,
@@ -525,10 +539,11 @@ impl Store {
         crate::sealed_files::Folder {
             directory: &self.root,
             check: &|file| self.check_record(file),
+            until: std::time::Instant::now() + crate::sealed_files::RECORD_TIME,
             boundary: &|stage| self.boundary("owner", stage),
         }
-        .publish(
-            history::RECORD_STAGE,
+        .publish_record(
+            history::RECORD_STAGES,
             &history::record_name(next.sequence),
             &next.bytes(),
         )?;

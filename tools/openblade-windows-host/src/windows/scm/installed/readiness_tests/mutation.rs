@@ -18,6 +18,9 @@ mod gpu_clock_tuning;
 ))]
 #[path = "lifecycle_ops.rs"]
 mod lifecycle_ops;
+#[cfg(feature = "service-dynamic-lighting-v1")]
+#[path = "lighting_advisory.rs"]
+mod lighting_advisory;
 #[cfg(feature = "service-lighting-v1")]
 #[path = "lighting_override.rs"]
 mod lighting_override;
@@ -45,6 +48,9 @@ mod pool_seed;
 mod profile_layer_lighting;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[cfg(feature = "service-temporary-charge-v1")]
+#[path = "temporary_charge_blockers.rs"]
+mod temporary_charge_blockers;
 #[path = "temporary_charge_corrections.rs"]
 mod tfc_corrections;
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -57,6 +63,7 @@ mod unclassified_external;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
+use crate::installed::readiness::ownership::durable::continuity::Unclean;
 #[cfg(feature = "service-fan-mutation-v2")]
 use crate::installed::readiness::thermal_mutation::Cleanup;
 #[cfg(feature = "service-hyperboost-v1")]
@@ -716,7 +723,7 @@ impl Custody {
     /// mutation and is not recovery-only, as the owner Store requires.
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn writable(&self) -> bool {
-        self.activations.load(Ordering::Acquire) > 0 && !ReadCustody::recovery_only(self)
+        self.activations.load(Ordering::Acquire) > 0 && ReadCustody::unclean_end(self).is_none()
     }
 }
 impl ReadCustody for Custody {
@@ -936,9 +943,8 @@ impl ReadCustody for Custody {
         assert_eq!(self.activations.fetch_add(1, Ordering::AcqRel), 0);
         Ok(())
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.activation_refusal.load(Ordering::Acquire) == 3
+    fn unclean_end(&self) -> Option<Unclean> {
+        (self.activation_refusal.load(Ordering::Acquire) == 3).then_some(Unclean::UnretiredOwner)
     }
     fn revoke(&self) {
         self.live.store(false, Ordering::Release);
@@ -3124,6 +3130,31 @@ async fn correction_transient_fresh_refusal_keeps_endpoint_and_reader_available(
     );
     rig.custody.fresh_refuse.store(false, Ordering::Release);
     assert_eq!(rig.set(92, value(1, 1)).await["result"]["status"], 1);
+    rig.stop().await;
+}
+/// A recovery-only custody says so in every status: `writesBlocked`, and one
+/// sentence in the message that says why. A write it refuses sends nothing,
+/// and the sentence leaves the status with the condition.
+#[tokio::test]
+async fn writes_blocked_says_why_in_a_recovery_only_process() {
+    let why = Unclean::UnretiredOwner.message();
+    let said = |reply: &Value| reply["status"]["message"].as_str().unwrap().contains(why);
+    let rig = Rig::new(MemoryFiles::default());
+    let healthy = fresh_observe(&rig).await;
+    assert_eq!(healthy["status"]["writesBlocked"], false, "{healthy}");
+    assert!(!said(&healthy), "{healthy}");
+    rig.custody.activation_refusal.store(3, Ordering::Release);
+    for _ in 0..2 {
+        let blocked = fresh_observe(&rig).await;
+        assert_eq!(blocked["status"]["writesBlocked"], true, "{blocked}");
+        assert!(said(&blocked), "{blocked}");
+        assert_eq!(rig.set(91, value(1, 1)).await["result"]["status"], 2);
+        assert_eq!(rig.port.state.lock().unwrap().writes, 0);
+    }
+    rig.custody.activation_refusal.store(0, Ordering::Release);
+    let cleared = fresh_observe(&rig).await;
+    assert_eq!(cleared["status"]["writesBlocked"], false, "{cleared}");
+    assert!(!said(&cleared), "{cleared}");
     rig.stop().await;
 }
 #[tokio::test]
@@ -10369,7 +10400,10 @@ async fn tfc_v1_full_byte_guard_unknown_flags_and_noop_budget_are_fail_closed() 
         let response = r
             .request(battery_request(720, "setFullChargeOverride", json!(true)))
             .await;
-        assert_eq!(response["result"]["status"], 2, "{response}");
+        // A defined setting is named (managed's Failed); an undefined bit is
+        // not a readable byte.
+        let status = if flags < 16 { 3 } else { 2 };
+        assert_eq!(response["result"]["status"], status, "{response}");
         assert_eq!(r.port.state.lock().unwrap().writes, 0);
         r.stop().await;
     }

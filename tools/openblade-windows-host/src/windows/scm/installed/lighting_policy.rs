@@ -35,7 +35,11 @@ pub(in super::super::super) enum PolicyRequest {
     Independent,
     Uniform,
     ControlMode(ControlMode),
-    Advisory { model: String },
+    Advisory {
+        model: String,
+        #[cfg_attr(not(feature = "service-dynamic-lighting-v1"), allow(dead_code))]
+        advisory: i32,
+    },
 }
 
 impl PolicyRequest {
@@ -48,11 +52,14 @@ impl PolicyRequest {
             StatusRequest::SetKeyboardLightingControlMode { .. } => {
                 Self::ControlMode(request.lighting_control_mode()?)
             }
-            StatusRequest::ReportWindowsDynamicLightingAdvisory { model_number, .. } => {
-                Self::Advisory {
-                    model: model_number.clone(),
-                }
-            }
+            StatusRequest::ReportWindowsDynamicLightingAdvisory {
+                model_number,
+                advisory,
+                ..
+            } => Self::Advisory {
+                model: model_number.clone(),
+                advisory: *advisory,
+            },
             _ => return None,
         })
     }
@@ -125,6 +132,8 @@ impl Runtime {
                 .with_lighting_ownership(runtime.lighting_ownership(custody.as_ref()))
                 .with_lighting_suppressions(runtime.lighting.suppressions.get().reasons())
         }));
+        #[cfg(feature = "service-dynamic-lighting-v1")]
+        self.retain_advisory(reader);
     }
 
     /// The renderer this process owns, as managed publishes it: none once a
@@ -205,7 +214,26 @@ impl Runtime {
                     ControlMode::WindowsDynamicLighting => refused(no_backend()),
                 }
             }
-            PolicyRequest::Advisory { model } => {
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            PolicyRequest::Advisory { model, advisory } => {
+                let _serial = self.gate.lock().await;
+                verify_retained_failure(&self.fatal)?;
+                let controls = self.reports_for_console(caller, sid);
+                let verified = status().verified_model;
+                if let Some(refusal) =
+                    policy::advisory_report(controls, verified.as_deref(), &model)
+                {
+                    return refused(reply(refusal));
+                }
+                // The codec admits the two advisories alone.
+                let advisory =
+                    openblade_domain::dynamic_lighting::Advisory::from_wire(advisory.into())
+                        .ok_or(io::ErrorKind::InvalidData)?;
+                self.record_advisory(sid, caller.session, model, advisory);
+                Ok((reply(policy::ADVISORY_RECORDED), true))
+            }
+            #[cfg(not(feature = "service-dynamic-lighting-v1"))]
+            PolicyRequest::Advisory { model, .. } => {
                 let _serial = self.gate.lock().await;
                 verify_retained_failure(&self.fatal)?;
                 let controls = caller.logon == Logon::Interactive
@@ -213,8 +241,7 @@ impl Runtime {
                 let verified = status().verified_model;
                 refused(
                     policy::advisory_report(controls, verified.as_deref(), &model)
-                        // Native records no observation: no listed model is
-                        // admitted natively.
+                        // This composition records no observation.
                         .map_or_else(no_backend, reply),
                 )
             }

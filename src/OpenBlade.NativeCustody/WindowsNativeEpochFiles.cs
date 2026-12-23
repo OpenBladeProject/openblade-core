@@ -212,8 +212,11 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     internal static AsyncLocal<Func<WindowsNativeEpochFiles>?> FixtureFactoryForTests { get; } = new();
     internal static WindowsNativeEpochFiles CreateSuppliedPrivateFixture(string root, string sid)
     {
-        if (!Path.IsPathFullyQualified(root) || !Path.GetFileName(root).StartsWith(RootPrefix, StringComparison.Ordinal)
-            || !sid.StartsWith("S-1-5-21-", StringComparison.Ordinal)) { throw new InvalidOperationException("Explicit private fixture required."); }
+        // A private computer has its store under the product's name.
+        bool named = Path.GetFileName(root).StartsWith(RootPrefix, StringComparison.Ordinal)
+            || (Path.GetFileName(root) == Path.GetFileName(ProductRoot) && !root.Equals(ProductRoot, StringComparison.OrdinalIgnoreCase));
+        if (!Path.IsPathFullyQualified(root) || !named || !sid.StartsWith("S-1-5-21-", StringComparison.Ordinal))
+        { throw new InvalidOperationException("Explicit private fixture required."); }
         var user = new SecurityIdentifier(sid);
         var security = new DirectorySecurity(); security.SetOwner(user); security.SetAccessRuleProtection(true, false);
         security.AddAccessRule(new FileSystemAccessRule(user, FileSystemRights.FullControl, InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit, PropagationFlags.None, AccessControlType.Allow));
@@ -268,6 +271,13 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         { Trace.TraceWarning("{0} was not created by OpenBlade Setup and is not used.", root); }
         return presence;
     }
+
+    // Whether a service's configured command line names an image in the store
+    // at root. Setup puts native images nowhere else, so this alone tells a
+    // native Service from every managed one. A store named in an argument
+    // counts too: the Tray then starts no Agent.
+    internal static bool RunsFromStore(string root, string? serviceCommand) =>
+        serviceCommand?.Contains(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true;
 
     internal static NativeStorePresence ClassifyStore(RawSecurityDescriptor descriptor) =>
         ClassifyOwner(descriptor.Owner);

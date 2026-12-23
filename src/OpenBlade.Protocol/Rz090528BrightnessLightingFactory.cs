@@ -137,7 +137,7 @@ internal sealed class Rz090528BrightnessLightingPort : IProductionLightingPort, 
     public void SetRecoveryWriteAdmission(Func<bool> admission) => recoveryWriteGate.Set(admission);
 
     private const byte StepPercent = 10;
-    private const byte LogoStorageSelector = 0x00;
+    internal const byte LogoStorageSelector = 0x00;
     private readonly ValidationActor actor;
     private readonly IRazerCommandSession session;
     private readonly TimeSpan exchangeTimeout;

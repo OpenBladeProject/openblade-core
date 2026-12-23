@@ -4,10 +4,10 @@
 use super::super::{
     continuity::{Unclean, clean_end},
     fixture::{Ends, OwnerRoot, reservation},
-    history::{RECORD_STAGE, record_name},
+    history::{RECORD_STAGE, RECORD_STAGES, record_name},
 };
 use super::*;
-use crate::native_owner_record::RUN;
+use crate::{native_owner_record::RUN, native_package::Undrained};
 use std::collections::BTreeMap;
 
 const JOURNAL: &str = "thermal-mutation.journal";
@@ -36,7 +36,7 @@ fn append(store: &Store, rows: &[u8]) {
 
 /// What a later process of a generation whose launches drained finds.
 fn next_start(root: &OwnerRoot) -> Option<Unclean> {
-    clean_end(true, &mut root.store().unwrap()).err()
+    clean_end(&Undrained::of(&[]), &mut root.store().unwrap()).err()
 }
 
 /// The first `count` lines of `rows`.
@@ -251,6 +251,23 @@ fn a_process_without_a_run_retires_nothing() {
     assert!(on_disk(&root) == before);
 }
 
+/// Somebody holds the stage of an owner record: each record is published
+/// through the second stage, so a Stop still retires its run.
+#[test]
+fn a_held_stage_does_not_keep_a_run_from_retiring() {
+    use crate::windows_protected_path::oplock_tests::Oplock;
+    let root = OwnerRoot::new("retire-held");
+    let mut store = root.active('4');
+    std::fs::write(root.path(RECORD_STAGE), b"left").unwrap();
+    let holder = Oplock::attributes(&root.path(RECORD_STAGE));
+    store.retire_active().unwrap();
+    assert!(holder.break_requested());
+    assert_eq!(store.last.as_ref().unwrap().phase, Phase::Retired);
+    drop(store);
+    assert!(!root.path(RECORD_STAGES[1]).exists());
+    assert_eq!(next_start(&root), None);
+}
+
 /// The process ends at every step of every owner record. The history reads,
 /// the record is there or it is not, and a process that does not know
 /// whether it is never says that its run is over.
@@ -302,7 +319,7 @@ fn a_cut_at_any_step_of_an_owner_record_leaves_a_readable_history() {
         );
         let clean = matches!(published, 0 | 1 | 4);
         assert_eq!(
-            clean_end(true, &mut later).err(),
+            clean_end(&Undrained::of(&[]), &mut later).err(),
             (!clean).then_some(Unclean::UnretiredOwner),
             "{case}"
         );

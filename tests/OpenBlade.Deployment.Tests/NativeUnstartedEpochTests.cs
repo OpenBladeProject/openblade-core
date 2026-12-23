@@ -221,6 +221,68 @@ public sealed class NativeUnstartedEpochTests
         await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
     }
 
+    // A thermal row names its generation only through that generation's owner
+    // record. Without one the whole history refuses, before any retirement.
+    [Fact]
+    public async Task AThermalRowWithoutItsOwnerKeepsTheFence()
+    {
+        using var vectors = System.Text.Json.JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "thermal-history-v1.json")));
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = Fail(files, package, request, NativeEpochBoundary.EvidenceRetained);
+        // The whole segment is one settled change, so that only its unknown
+        // owner is wrong.
+        File.WriteAllText(Path.Combine(files.Root, "owner", "thermal-mutation.journal"), vectors.RootElement.GetProperty("segment").GetString());
+        byte[] selected = files.ReadCurrent()!;
+        var refusal = await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, refusal.Reason);
+        Assert.Equal(selected, files.ReadCurrent());
+        Fenced(files);
+    }
+
+    // Two Setup runs of one commitment share its request. Between this run's
+    // own check and its retirement the other one can close this epoch and
+    // publish its own, which this run must not retire.
+    [Fact]
+    public async Task AnotherRunsEpochOfTheSameRequestIsLeftAlone()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        using var package = await WindowsNativeEpochTests.Package(files, schema: 2);
+        var request = Guid.NewGuid();
+        var reservation = Fail(files, package, request, NativeEpochBoundary.EvidenceRetained);
+        using var raced = new RacedPackage(package, () =>
+        {
+            using (var selection = WindowsNativeInstalledSelection.OpenForSetupAsync(Trust, files.RetainFixtureView(), default).GetAwaiter().GetResult())
+            { selection!.RetireNeverStarted(); }
+            using (WindowsNativeEpochTransaction.Begin(files, package, request)) { }
+        });
+        var refusal = await Assert.ThrowsAsync<NativeRecoveryException>(() => WindowsNativeUnstartedEpoch.RetireAsync(files, raced, request, reservation, null, default));
+        Assert.Equal(NativeRecoveryReason.UnknownAttemptHistory, refusal.Reason);
+        Assert.NotEqual(reservation.Epoch, Current(files).Epoch);
+        Assert.Equal((NativeEpochPhase.Provisional, request.ToString("N")), (Current(files).Phase, Current(files).Request));
+    }
+
+    // Runs once when the caller first asks which domain authenticates it.
+    private sealed class RacedPackage(IAuthenticatedNativePackage package, Action race) : IAuthenticatedNativePackage
+    {
+        private Action? pending = race;
+        public INativePackageAuthenticator Authenticator { get { var once = pending; pending = null; once?.Invoke(); return package.Authenticator; } }
+        public string Installation => package.Installation;
+        public string SourceRevision => package.SourceRevision;
+        public byte[] Manifest => package.Manifest;
+        public byte[] Signature => package.Signature;
+        public byte[] Record => package.Record;
+        public byte[] Inventory => package.Inventory;
+        public byte[] VerificationProjection => package.VerificationProjection;
+        public System.Collections.Immutable.ImmutableArray<byte> ServiceImage => package.ServiceImage;
+        public System.Collections.Immutable.ImmutableArray<byte> AgentImage => package.AgentImage;
+        public NativeArtifact Service => package.Service;
+        public NativeArtifact Agent => package.Agent;
+        public void CopyPackageTo(Stream destination) => package.CopyPackageTo(destination);
+        public void Dispose() { }
+    }
+
     [Fact]
     public async Task ASelectionThatChangedSinceTheFailureIsLeftAlone()
     {

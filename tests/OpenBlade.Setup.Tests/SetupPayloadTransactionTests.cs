@@ -776,6 +776,50 @@ public sealed class SetupPayloadTransactionTests
         Assert.Equal(before, ReadManifest(tree.Install));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rollback_StagingCleanupFailureKeepsUnreplacedTreeTerminalAndRetriesOnDispose(bool movedAndBack)
+    {
+        using TestTree tree = new();
+        tree.CreateCompletePayload();
+        tree.WriteInstall("old.bin", [6, 2, 8]);
+        SortedDictionary<string, string> before = ReadManifest(tree.Install);
+        bool stagingInUse = true;
+        DelegatingPayloadFileSystem files = new()
+        {
+            MoveFailure = (source, _) => movedAndBack == source.Contains(".installing.", StringComparison.OrdinalIgnoreCase)
+                && !source.Contains(".rollback.", StringComparison.OrdinalIgnoreCase)
+                    ? new InvalidOperationException("injected activation failure")
+                    : null,
+            DeleteFailure = path => stagingInUse && path.Contains(".installing.", StringComparison.OrdinalIgnoreCase)
+                ? new IOException("injected staging cleanup failure")
+                : null,
+        };
+
+        await using (ISetupPayloadTransaction transaction =
+            await tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => transaction.ActivateAsync(CancellationToken.None));
+
+            IOException failure = await Assert.ThrowsAsync<IOException>(
+                () => transaction.RollbackAsync(CancellationToken.None));
+
+            Assert.Equal("injected staging cleanup failure", failure.Message);
+            Assert.Equal(before, ReadManifest(tree.Install));
+            Assert.False(transaction.IsActivated);
+            Assert.True(transaction.IsRolledBack);
+            Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+            await transaction.RollbackAsync(CancellationToken.None);
+            stagingInUse = false;
+        }
+
+        // Whatever holds the folder may be gone by now, and it would stop the next run.
+        Assert.Empty(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+        Assert.Equal(before, ReadManifest(tree.Install));
+    }
+
     [Fact]
     public async Task Rollback_StrandedBackupCleanupFailureKeepsRestoredTreeTerminal()
     {
@@ -871,6 +915,57 @@ public sealed class SetupPayloadTransactionTests
         await transaction.DisposeAsync();
 
         Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+    }
+
+    // While the previous files are not confirmed to be back, a staging folder
+    // is recovery evidence, not a leftover.
+    [Theory]
+    [InlineData("BackupMoved")]
+    [InlineData("Active")]
+    [InlineData("RestoreFailed")]
+    public async Task Dispose_UnconfirmedPayloadKeepsStaging(string state)
+    {
+        using TestTree tree = new();
+        tree.CreateCompletePayload();
+        tree.WriteInstall("old.bin", [3, 1, 4]);
+        ISetupPayloadTransaction? transaction = null;
+        string? disposedIn = null;
+        bool kept = false;
+        void DisposeWithStaging()
+        {
+            string evidence = Path.Combine(transaction!.StagedPayloadDirectory, "evidence.txt");
+            Directory.CreateDirectory(transaction.StagedPayloadDirectory);
+            File.WriteAllText(evidence, "preserve");
+            disposedIn = transaction.RecoveryDetails!.State;
+            Assert.True(transaction.DisposeAsync().IsCompletedSuccessfully);
+            kept = File.Exists(evidence);
+        }
+
+        DelegatingPayloadFileSystem files = new()
+        {
+            MoveFailure = (source, destination) =>
+            {
+                // The transaction leaves this state before the call returns.
+                if (state == "BackupMoved" && source == transaction!.StagedPayloadDirectory)
+                {
+                    DisposeWithStaging();
+                }
+
+                return state == "RestoreFailed" && destination == tree.Install
+                    ? new InvalidOperationException("injected activation and restore failure")
+                    : null;
+            },
+        };
+        transaction = await tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None);
+        Exception? failure = await Record.ExceptionAsync(() => transaction.ActivateAsync(CancellationToken.None));
+        Assert.Equal(state == "RestoreFailed" ? typeof(AggregateException) : null, failure?.GetType());
+        if (state != "BackupMoved")
+        {
+            DisposeWithStaging();
+        }
+
+        Assert.Equal(state, disposedIn);
+        Assert.True(kept);
     }
 
     [Fact]
@@ -1148,7 +1243,7 @@ public sealed class SetupPayloadTransactionTests
         }
     }
 
-    private sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
+    internal sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
     {
         private readonly WindowsSetupPayloadFileSystem inner = new();
 

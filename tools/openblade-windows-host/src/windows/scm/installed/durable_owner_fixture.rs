@@ -5,10 +5,10 @@ use super::*;
 use std::os::windows::fs::OpenOptionsExt;
 use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
 
-pub(super) struct OwnerRoot(PathBuf);
+pub(in crate::installed) struct OwnerRoot(PathBuf);
 
 impl OwnerRoot {
-    pub(super) fn new(tag: &str) -> Self {
+    pub(in crate::installed) fn new(tag: &str) -> Self {
         let name = format!("openblade-owner-store-{tag}-{}", std::process::id());
         let root = Self(std::env::temp_dir().join(name));
         let _ = std::fs::remove_dir_all(&root.0);
@@ -17,16 +17,16 @@ impl OwnerRoot {
         root
     }
 
-    pub(super) fn path(&self, name: &str) -> PathBuf {
+    pub(in crate::installed) fn path(&self, name: &str) -> PathBuf {
         self.0.join(name)
     }
 
     /// The Store over this directory, as a process that has not activated.
-    pub(super) fn store(&self) -> io::Result<Store> {
+    pub(in crate::installed) fn store(&self) -> io::Result<Store> {
         self.store_verified(Arc::new(|_| Ok(())))
     }
 
-    pub(super) fn store_verified(
+    pub(in crate::installed) fn store_verified(
         &self,
         verify: crate::installed::FileVerifier,
     ) -> io::Result<Store> {
@@ -38,7 +38,7 @@ impl OwnerRoot {
     }
 
     /// The Store of a process that activated as owner `nonce`.
-    pub(super) fn active(&self, nonce: char) -> Store {
+    pub(in crate::installed) fn active(&self, nonce: char) -> Store {
         let mut store = self.store().unwrap();
         store.activate_injected(reservation(nonce)).unwrap();
         store
@@ -52,7 +52,7 @@ impl Drop for OwnerRoot {
 }
 
 /// A first or later reservation whose epoch and nonce repeat `nonce`.
-pub(super) fn reservation(nonce: char) -> Record {
+pub(in crate::installed) fn reservation(nonce: char) -> Record {
     Record {
         phase: Phase::Reserved,
         sequence: 1,
