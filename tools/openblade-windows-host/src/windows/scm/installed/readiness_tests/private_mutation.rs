@@ -158,6 +158,9 @@ impl crate::installed::readiness::mailbox_read::ReadCustody for JournalCustody {
     fn journal_replace(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
         self.0.lock().unwrap().journal_replace(expected, bytes)
     }
+    fn journal_retire_prepared(&self, expected: Option<&[u8]>, bytes: &[u8]) -> io::Result<()> {
+        self.0.lock().unwrap().journal_replace(expected, bytes)
+    }
 }
 fn reservation(epoch: char) -> Record {
     Record {
