@@ -28,28 +28,38 @@ fn retired_writes(rig: &Rig) -> usize {
     state.writes
 }
 
-/// Starts an observation whose read job is held on the port, then drops the
-/// observation: the job stays abandoned on the reader until it is released.
-pub(super) async fn abandon_held_read(rig: &Rig, held: &Arc<AtomicBool>) {
-    rig.reader.expire_for_tests();
+/// Runs `pass` until the read job it starts is held on the port, by `held`. A
+/// pass that ends without one fails the test.
+pub(super) async fn hold_read<T>(
+    rig: &Rig,
+    held: &Arc<AtomicBool>,
+    pass: &mut (impl std::future::Future<Output = T> + Unpin),
+) {
     let holding = {
         let mut state = rig.port.state.lock().unwrap();
         state.held_read = Some(held.clone());
         state.holding.clone()
     };
+    // The port opening does not show the job reached the hold: under load it
+    // can still fail at its deadline first. The fixture notifies once the read
+    // is parked, so wait for that.
+    tokio::select! {
+        _ = pass => panic!("the pass ended without a held read"),
+        () = holding.notified() => {}
+    }
+}
+
+/// Starts an observation whose read job is held on the port, then drops the
+/// observation: the job stays abandoned on the reader until it is released.
+pub(super) async fn abandon_held_read(rig: &Rig, held: &Arc<AtomicBool>) {
+    rig.reader.expire_for_tests();
     let observation = rig
         .source
         .lock()
         .await
         .observe_performance(USER, Instant::now() + Duration::from_secs(3));
     tokio::pin!(observation);
-    // The port opening does not show the job reached the hold: under load it
-    // can still fail at its deadline first. The fixture notifies once the read
-    // is parked, so wait for that.
-    tokio::select! {
-        _ = &mut observation => panic!("the held read returned"),
-        () = holding.notified() => {}
-    }
+    hold_read(rig, held, &mut observation).await;
 }
 
 /// Lets the abandoned read job finish.
@@ -440,17 +450,9 @@ pub(super) async fn observed_behind(
     rig: &Rig,
     pass: impl std::future::Future<Output = ()>,
 ) -> Value {
-    let held = Arc::new(AtomicBool::new(false));
-    let holding = {
-        let mut state = rig.port.state.lock().unwrap();
-        state.held_read = Some(held.clone());
-        state.holding.clone()
-    };
     tokio::pin!(pass);
-    tokio::select! {
-        () = &mut pass => panic!("the held read returned"),
-        () = holding.notified() => {}
-    }
+    let held = Arc::new(AtomicBool::new(false));
+    hold_read(rig, &held, &mut pass).await;
     let request = fresh_observe(rig);
     tokio::pin!(request);
     tokio::select! {

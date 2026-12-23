@@ -664,27 +664,22 @@ async fn fatal_admission_evidence_ends_a_pass() {
             source.publications().unwrap().borrow().clone()
         };
         let publisher = tokio::sync::watch::channel(publication).0;
-        let release = Arc::new(AtomicBool::new(false));
         match case {
             "retained" => {
                 let evidence = MailboxSource::Reader(rig.reader.clone()).fatal_evidence();
                 *evidence.lock().unwrap() = Some("injected retained failure");
             }
             "capture" => rig.fatal_capture.store(true, Ordering::Release),
-            _ => rig.port.state.lock().unwrap().held_read = Some(release.clone()),
+            _ => {}
         }
-        let holding = rig.port.state.lock().unwrap().holding.clone();
-        let fail = async {
-            if case == "read" {
-                holding.notified().await;
-                rig.custody.integrity_lost.store(true, Ordering::Release);
-                release.store(true, Ordering::Release);
-            }
-        };
-        let (ended, ()) = tokio::join!(
-            rig.runtime.observe_power_class(&rig.reader, &publisher),
-            fail
-        );
+        let mut pass = Box::pin(rig.runtime.observe_power_class(&rig.reader, &publisher));
+        if case == "read" {
+            let held = Arc::new(AtomicBool::new(false));
+            read_worker_restart::hold_read(&rig, &held, &mut pass).await;
+            rig.custody.integrity_lost.store(true, Ordering::Release);
+            read_worker_restart::release_held_read(&rig, &held);
+        }
+        let ended = pass.await;
         assert_eq!(ended.is_err(), fails, "{case}");
         if let Err(error) = ended {
             assert!(
@@ -732,19 +727,15 @@ async fn a_slow_sample_is_no_sleep() {
     observer(&rig).age_for_tests(INTERVAL, false);
     age(&rig, short);
     rig.runtime.expire_application_lease();
-    let release = Arc::new(AtomicBool::new(false));
-    let holding = {
-        let mut port = rig.port.state.lock().unwrap();
-        port.held_read = Some(release.clone());
-        port.holding.clone()
-    };
-    let slow = async {
-        holding.notified().await;
-        age(&rig, short);
-        rig.port.state.lock().unwrap().held_read = None;
-        release.store(true, Ordering::Release);
-    };
-    tokio::join!(super::tick(&rig), slow);
+    let sampled = samples(&rig);
+    let mut pass = Box::pin(super::tick(&rig));
+    let held = Arc::new(AtomicBool::new(false));
+    read_worker_restart::hold_read(&rig, &held, &mut pass).await;
+    age(&rig, short);
+    read_worker_restart::release_held_read(&rig, &held);
+    pass.await;
+    // A tick that skipped its sample would hold the reconciliation's read.
+    assert!(samples(&rig) > sampled);
     assert_eq!(performance(&rig.get().await), 1);
     rig.stop().await;
 }
