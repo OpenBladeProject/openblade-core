@@ -9,10 +9,19 @@ fn observe_state(n: u32) -> Value {
     json!({"operation":"observeState","version":93,"requestId":format!("eeeeeeee-bbbb-cccc-dddd-{n:012}"),"includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})
 }
 
+/// The observation readiness creates for an ObserveState, with a deadline the
+/// host's delays do not reach.
+async fn client_observation(rig: &Rig) -> Observation {
+    let request: crate::service_status::StatusRequest =
+        serde_json::from_value(observe_state(9)).unwrap();
+    let mut source = rig.source.lock().await;
+    request.scope_observe_state(|| source.observe_performance(USER, Instant::now() + HANG_GUARD))
+}
+
 /// Polls `reply` for long enough that a refusal would have arrived.
-async fn unanswered(reply: impl std::future::Future<Output = Value>) {
+async fn unanswered(reply: impl std::future::Future) {
     tokio::select! {
-        reply = reply => panic!("answered while the lane is held: {reply}"),
+        _ = reply => panic!("answered while the lane is held"),
         () = tokio::time::sleep(Duration::from_millis(50)) => {}
     }
 }
@@ -78,14 +87,13 @@ async fn an_observation_behind_a_write_reads_what_it_left() {
         reply = &mut write => panic!("the held write completed: {reply}"),
         entered = tokio::time::timeout(HANG_GUARD, holding.notified()) => entered.unwrap(),
     }
-    let observation = rig.request(observe_state(2));
-    tokio::pin!(observation);
+    let mut observation = client_observation(&rig).await;
     unanswered(&mut observation).await;
     held.store(true, Ordering::Release);
     let (write, observation) = tokio::join!(write, observation);
     assert_eq!(write["result"]["status"], 1, "{write}");
-    assert_eq!(observation["success"], true, "{observation}");
-    assert_eq!(observation["status"]["confirmedState"]["performance"], 1);
+    let status = serde_json::to_value(observation.unwrap().expect("a fresh read")).unwrap();
+    assert_eq!(status["confirmedState"]["performance"], 1);
     rig.stop().await;
 }
 
@@ -112,8 +120,7 @@ async fn a_suspend_during_the_wait_refuses_the_observation_unread() {
         _ = &mut own => panic!("the held read returned"),
         () = holding.notified() => {}
     }
-    let observation = rig.request(observe_state(3));
-    tokio::pin!(observation);
+    let mut observation = client_observation(&rig).await;
     unanswered(&mut observation).await;
     let opened = rig.port.state.lock().unwrap().opened;
     rig.custody.lifecycle.ingress(
@@ -123,7 +130,7 @@ async fn a_suspend_during_the_wait_refuses_the_observation_unread() {
     release_held_read(&rig, &held);
     let (own, observation) = tokio::join!(own, observation);
     assert!(own.unwrap().is_none(), "lost its admission");
-    assert_eq!(observation["success"], false, "{observation}");
+    assert!(observation.unwrap().is_none(), "refused");
     assert_eq!(rig.port.state.lock().unwrap().opened, opened);
 }
 

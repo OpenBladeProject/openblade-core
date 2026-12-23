@@ -827,11 +827,13 @@ async fn an_observe_state_waits_for_an_earlier_one_and_its_gpu_sample() {
     let sent = rig.io.sent.lock().unwrap().len();
     let later = rig.observe(0);
     tokio::pin!(later);
-    tokio::select! {
-        reply = &mut later => panic!("answered while the read lane is held: {reply:?}"),
-        _ = &mut earlier => panic!("the held observation completed"),
-        () = tokio::time::sleep(Duration::from_millis(20)) => {}
-    }
+    // One poll reaches the lane, which the earlier one holds until it is
+    // polled again, however long its wait for the sample has left.
+    std::future::poll_fn(|cx| {
+        assert!(later.as_mut().poll(cx).is_pending(), "waits for the lane");
+        std::task::Poll::Ready(())
+    })
+    .await;
     assert_eq!(rig.io.sent.lock().unwrap().len(), sent);
     drop(release);
     let (earlier, later) = tokio::join!(earlier, later);
