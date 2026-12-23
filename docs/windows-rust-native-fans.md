@@ -322,8 +322,9 @@ Deviations from managed:
   owned is stored and writes nothing, as every fan command is then refused.
 - `reapplyChangedSettings` and the Maintain policy write no preset while
   OpenBlade's fan record is open, also when another program already returned
-  those fans to Automatic. They name the open record. Managed keeps no such
-  record and writes the preset. An explicit preset or fan request closes it.
+  those fans to Automatic. The reapply then asks for Automatic fans, and the
+  policy pauses. Managed keeps no such record and writes the preset. An
+  explicit preset or fan request closes it.
 - On external power, a reconciliation of saved manual fans that finds
   Automatic fans writes the external preset first and then enters the fans, so
   a replug writes the preset before the curve. Managed enters the fans first

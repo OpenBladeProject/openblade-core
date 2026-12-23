@@ -1707,6 +1707,36 @@ async fn a_settled_submission_the_gate_overtakes_before_its_final_authorization_
     let _ = rig.source.lock().await.drain().await;
 }
 
+/// The same for a preset whose return of owned fans was submitted and
+/// settled: it keeps its own result, and the preset it wrote is OpenBlade's.
+#[tokio::test]
+async fn a_settled_return_of_owned_fans_the_gate_overtakes_keeps_its_result() {
+    let rig = battery_rig(gated).await;
+    let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    rig.custody.scoped_fresh.store(true, Ordering::Release);
+    let custody = rig.custody.clone();
+    // The performance step's worker retires first, then the return's.
+    let retired = std::sync::atomic::AtomicUsize::new(0);
+    rig.port.state.lock().unwrap().on_mutation_retired = Some(Arc::new(move || {
+        if retired.fetch_add(1, Ordering::AcqRel) == 1 {
+            custody.lifecycle.ingress(POWER, SUSPEND);
+        }
+    }));
+    let reply = rig.set(3, value(4, 1)).await;
+    rig.port.state.lock().unwrap().on_mutation_retired = None;
+    assert_eq!(
+        reply["result"],
+        json!({"status":2,"message":"Thermal result lost caller or owner admission; submission evidence is retained."})
+    );
+    assert_eq!(rig.port.state.lock().unwrap().selectors, [6; 2]);
+    assert_eq!(fan_rows(&rig).last().unwrap()["progress"], 50);
+    assert!(!rig.storage.pending() && !rig.storage.outstanding_fan());
+    assert_eq!(owed(&rig), None, "{reply}");
+    rig.origin.stop();
+    let _ = rig.source.lock().await.drain().await;
+}
+
 /// A fan clear whose resulting profile fan settings the domain decoder
 /// refuses (a fixed speed above the 5400 RPM bound) stores nothing and owes
 /// nothing, in low power and awake: everything the save leaves is read before

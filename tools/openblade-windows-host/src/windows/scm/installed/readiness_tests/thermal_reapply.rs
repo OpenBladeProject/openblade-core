@@ -497,6 +497,30 @@ async fn a_reapply_applies_the_preset_an_unplug_left_under_an_ac_preset() {
     rig.stop().await;
 }
 
+/// Another program returned the fans OpenBlade owns to Automatic under its
+/// own preset. A reapply writes no preset over the open fan record; an
+/// explicit battery preset closes it.
+#[tokio::test]
+async fn a_reapply_over_an_open_fan_record_writes_no_preset() {
+    let rig = battery_fixed(0).await;
+    run_loop(&rig);
+    select(&rig, 1).await;
+    observe(&rig, 1).await;
+    moved(&rig, 2, 0);
+    observe(&rig, 2).await;
+    let written = writes(&rig);
+    let result = reapply(&rig, 1).await;
+    assert_eq!(result["status"], 2, "{result}");
+    let message = result["message"].as_str().unwrap();
+    assert!(message.contains(PERFORMANCE_BRIDGE), "{message}");
+    assert_eq!(writes(&rig), written);
+    let reply = rig.set(1, value(4, 1)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device_state(&rig), ([6; 2], [0; 2]));
+    assert!(!rig.storage.outstanding_fan());
+    rig.stop().await;
+}
+
 /// The manual fans an explicit battery preset returned: a reapply enters them
 /// again under that preset.
 #[tokio::test]

@@ -245,6 +245,23 @@ async fn an_unplug_that_applies_the_battery_settings_names_nothing_unapplied() {
         assert!(!message(&status).contains(UNAPPLIED), "{battery}: {status}");
         rig.stop().await;
     }
+    // Another program's AC preset is a change outside OpenBlade, not that
+    // gap: under Automatic battery fans, and on external power under manual
+    // ones.
+    let rig = plugged_in(0).await;
+    unplug(&rig);
+    tick(&rig).await;
+    moved(&rig, 2, 0);
+    let status = observe(&rig, 3).await;
+    assert!(!message(&status).contains(UNAPPLIED), "{status}");
+    rig.stop().await;
+    let rig = plugged_in(FIXED).await;
+    let reply = rig.request(fan_request(9, Some(1), 3700)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    moved(&rig, 2, 0);
+    let status = observe(&rig, 4).await;
+    assert!(!message(&status).contains(UNAPPLIED), "{status}");
+    rig.stop().await;
 }
 
 /// The preset waits under manual fans, and another program then sets exactly
@@ -291,6 +308,8 @@ async fn a_battery_preset_ends_performance_fans_kept_over_an_unplug() {
     unplug(&rig);
     tick(&rig).await;
     assert_eq!(device(&rig), ([2; 2], [1; 2]));
+    let status = observe(&rig, 3).await;
+    assert!(!message(&status).contains(UNAPPLIED), "{status}");
     let from = sent(&rig);
     let reply = rig.set(4, value(3, 1)).await;
     assert_eq!(reply["result"]["status"], 1, "{reply}");

@@ -250,10 +250,10 @@ impl FanPermit {
         Ok(desired.map(|(p, _)| p))
     }
     /// `resolve_fan` for a hand-over (`FanStep::Return`): Automatic fans with
-    /// `destination`, while it is still the saved preset. The saved fans stay
-    /// as they are, and every setter needs both unchanged, as a request's
-    /// setters do. Nothing is stored, so the override document is checked as
-    /// a save would check it.
+    /// `destination`. The saved fans stay as they are, and every admission from
+    /// here on needs both still saved, as a request's do (`authorize`,
+    /// `destination_holds`). Nothing is stored, so the override document is
+    /// checked as a save would check it.
     fn resolve_return(
         &self,
         power: i32,
@@ -262,9 +262,6 @@ impl FanPermit {
     ) -> io::Result<Option<(FanIntent, Option<Destination>)>> {
         self.storage.verify_overrides()?;
         self.accepted.store(true, Ordering::Release);
-        if self.saved_preset(power, profile)? != Some(destination) {
-            return Ok(None);
-        }
         let settings = self.storage.desired_fan(power, profile)?;
         self.returning.store(true, Ordering::Release);
         *self.performance.lock().map_err(|_| io::ErrorKind::Other)? = Some(destination);
@@ -1893,7 +1890,7 @@ impl Runtime {
         let mark = reconcile.is_none().then(|| self.gate_mark());
         let application = self.foreground(&sid, caller.session);
         #[cfg(feature = "service-profile-triggers-v1")]
-        if let FanStep::Reconcile(classes) = step
+        if let Some(classes) = reconcile
             && let Some(refused) =
                 refused_by_saved_intent(&storage, &application, classes, fresh.as_ref())?
         {
@@ -2149,11 +2146,12 @@ impl Runtime {
             .lock()
             .map_err(|_| io::ErrorKind::Other)?;
         let observed = result.as_ref().ok().copied().flatten();
-        // A hand-over replies through its performance step, which confirms the
-        // preset as its own and projects the status.
+        // A hand-over replies through its performance step, which owns the
+        // readback whatever admission it still has, as its own readback, and
+        // projects the status.
         if permit.returned.is_some() {
             return Ok(Stepped {
-                readback: observed.filter(|_| status == 1),
+                readback: observed,
                 class,
                 ..Stepped::new(
                     Outcome {

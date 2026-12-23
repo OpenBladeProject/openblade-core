@@ -2231,7 +2231,6 @@ impl Snapshot {
         use openblade_domain::{automation::BATTERY, fan_recipe::ORDINARY_ENTRY_ON_BATTERY};
         let confirmed = self.confirmed_thermal();
         if self.active_power_source == BATTERY
-            && matches!(self.desired_state.performance.value, 3 | 4)
             && matches!(self.desired_state.fans.value, 1 | 3)
             && matches!(confirmed.performance, Some(0 | 2 | 5))
             && confirmed.fans == Some(0)

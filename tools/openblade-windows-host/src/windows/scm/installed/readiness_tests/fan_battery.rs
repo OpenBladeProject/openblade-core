@@ -823,6 +823,59 @@ async fn a_plug_in_stops_a_preset_over_owned_battery_fans() {
     }
 }
 
+/// The profile's battery preset changes on disk after a clear resolved it and
+/// before the return's first setter: nothing is sent.
+#[tokio::test]
+async fn a_preset_changed_during_the_return_of_owned_fans_sends_nothing() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    r.request(fan_request(335, Some(1), 3700)).await;
+    let from = sent(&r);
+    {
+        let files = r.files.clone();
+        let mut state = r.port.state.lock().unwrap();
+        let target = state.power_reads + 3;
+        state.on_power = Some(Arc::new(move |read| {
+            if read == target {
+                let mut document = files.document("profiles.json");
+                document["profiles"]["battery"]["performance"] = json!(4);
+                files.put("profiles.json", document);
+                files.commit_configuration();
+            }
+        }));
+    }
+    let out = r.set(231, Value::Null).await;
+    r.port.state.lock().unwrap().on_power = None;
+    assert_eq!(out["result"]["status"], 2, "{out}");
+    assert_eq!(progress(&r, 231).first(), Some(&0));
+    assert_eq!(setters(&r, from), []);
+    r.origin.stop();
+    let _ = r.source.lock().await.drain().await;
+}
+
+/// Firmware shows HyperBoost over fans OpenBlade still owns: no fan return is
+/// admitted there, so the preset is stored and the reply names the open
+/// record.
+#[tokio::test]
+async fn a_preset_over_owned_fans_under_hyperboost_writes_nothing() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    r.request(fan_request(336, Some(1), 3700)).await;
+    {
+        let mut state = r.port.state.lock().unwrap();
+        state.selectors = [7; 2];
+        state.fans = [0; 2];
+    }
+    let from = sent(&r);
+    let out = r.set(232, value(4, 1)).await;
+    assert_eq!(
+        out["result"],
+        json!({"status":2,"message":"Performance override intent was stored. Hardware result: OpenBlade still owns a fan change that has not been handed back to firmware Automatic; no thermal setter was submitted."})
+    );
+    assert_eq!(setters(&r, from), []);
+    assert!(r.storage.outstanding_fan());
+    r.origin.stop();
+    let _ = r.source.lock().await.drain().await;
+}
+
 /// Fans an earlier Service process left owned are not this one's to return:
 /// the preset is stored and the reply names the ownership.
 #[tokio::test]
