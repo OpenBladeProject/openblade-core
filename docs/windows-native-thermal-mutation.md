@@ -1580,10 +1580,9 @@ It takes no sample in low power, on battery or unknown Windows power, while a
 request holds the operation gate or a job holds the read lane, while the Fan
 Stop guardian owns the hardware, while the device is unverified or while the
 console pair's write capture is refused. A dark display does not stop it, as in
-managed. It asks for no live reading, so it never touches the GPU. Its read, as
-every read the Service makes for itself, marks its hold on the read lane, so an
-ObserveState that arrives meanwhile waits for it instead of being refused
-(`ReadSource::own_read`, `ReadSource::enter_observation`).
+managed. It asks for no live reading, so it never touches the GPU. An
+ObserveState that arrives during its read waits for the read lane, as behind any
+other job (`ReadSource::own_read`, `ReadSource::enter_observation`).
 
 Managed's other periodic steps already have native counterparts: the keyboard
 Driver-mode step, the lighting restore and renderer recovery, and the
