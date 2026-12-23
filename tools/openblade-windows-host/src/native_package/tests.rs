@@ -57,6 +57,10 @@ fn vector() -> serde_json::Value {
 fn bytes(v: &serde_json::Value, name: &str) -> Vec<u8> {
     decode64(v[name].as_str().unwrap()).unwrap()
 }
+/// The package record as production parses it.
+fn package_record(bytes: &[u8]) -> io::Result<PackageRecord<'_>> {
+    package_record_admitting(bytes, GUARDIAN_ADMITTED)
+}
 
 #[test]
 fn canonical_epoch_matches_csharp_bytes_and_digest() {
@@ -588,22 +592,35 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
             false,
         )
     };
-    // The caller learns whether every earlier launch drained: an undrained
-    // one stays undrained whatever a later process does.
+    // The caller learns which earlier launches never drained, each as an
+    // owner record names its process: an undrained one stays undrained
+    // whatever a later process does.
+    let none = Undrained::of(&[]);
     let mut early = records.clone();
-    assert!(check(&early).unwrap());
+    assert_eq!(check(&early).unwrap(), none);
     let first = add_launch(&mut early, 5001);
-    assert!(!check(&early).unwrap());
+    assert_eq!(check(&early).unwrap(), Undrained::of(&["5001:5001"]));
     let second = add_launch(&mut early, 5002);
+    assert_eq!(
+        check(&early).unwrap(),
+        Undrained::of(&["5001:5001", "5002:5002"])
+    );
     drain(&mut early, &second, 5002);
-    assert!(!check(&early).unwrap());
+    let left = check(&early).unwrap();
+    assert_eq!(left, Undrained::of(&["5001:5001"]));
+    assert!(left.holds("5001:5001"));
+    assert!(!left.holds("5002:5002") && !left.holds("5001:5002") && !left.holds("5001"));
+    // A process is its ID and then its creation time.
+    let mut named = Undrained::of(&[]);
+    named.add(17, 100);
+    assert_eq!(named, Undrained::of(&["17:100"]));
     drain(&mut early, &first, 5001);
-    assert!(check(&early).unwrap());
+    assert_eq!(check(&early).unwrap(), none);
     for pid in 1..MAXIMUM_ATTEMPTS {
         let launch = add_launch(&mut records, pid);
         drain(&mut records, &launch, pid);
     }
-    assert!(check(&records).unwrap());
+    assert_eq!(check(&records).unwrap(), none);
     let last = add_launch(&mut records, MAXIMUM_ATTEMPTS);
     let error = check(&records).unwrap_err();
     assert_eq!(
@@ -1141,6 +1158,40 @@ fn a_lighting_restore_service_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_dynamic_lighting_service_is_not_admitted_by_feature_or_marker() {
+    // The same shape as the restore test: the reader refuses the Dynamic
+    // Lighting advisory by name, with its own message, whether the build
+    // carries the feature, a forged marker, or both. The list leaves the
+    // implied lighting features out, so the refusal can only come from this
+    // feature or marker.
+    const MARKER: &str = "service-dynamic-lighting-v1";
+    let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", features, admitted).is_ok());
+    let mut built: Vec<&str> = features.split(',').chain([MARKER]).collect();
+    built.sort_unstable();
+    let built = built.join(",");
+    let marked = format!("{admitted},{MARKER}");
+    let refusal = |version, role, features: &str, claimed: &str| {
+        capabilities(version, role, features, claimed)
+            .expect_err("refused")
+            .to_string()
+    };
+    for claimed in [marked.as_str(), admitted, "none"] {
+        for role in ["service", "agent"] {
+            for version in [1, 2] {
+                assert!(
+                    refusal(version, role, &built, claimed)
+                        .contains("Windows Dynamic Lighting advisory"),
+                    "{version} {role} {claimed}"
+                );
+            }
+        }
+    }
+    assert!(refusal(2, "service", features, &marked).contains("Windows Dynamic Lighting advisory"));
+}
+
+#[test]
 fn a_special_key_binding_service_is_not_admitted_by_feature_or_marker() {
     // The same shape as the restore test: the reader refuses the special-key
     // binding capability by name, with its own message, whether the build
@@ -1501,6 +1552,12 @@ fn a_lighting_reactive_agent_is_not_admitted_by_feature_or_marker() {
 fn a_microphone_mute_agent_is_not_admitted_by_feature_or_marker() {
     // No stage selects the microphone mute indicator yet.
     assert_unadmitted_agent_role("agent-microphone-mute-v1", "session-microphone-mute-v1");
+}
+
+#[test]
+fn a_dynamic_lighting_agent_is_not_admitted_by_feature_or_marker() {
+    // No stage selects the Windows Dynamic Lighting observation yet.
+    assert_unadmitted_agent_role("agent-dynamic-lighting-v1", "session-dynamic-lighting-v1");
 }
 
 #[test]
@@ -2263,25 +2320,28 @@ fn real_agent_imports_are_reviewed_system_contracts_and_others_are_not() {
     }
 }
 
-/// The vector's Agent image with its import section grown to 0x400 bytes:
+/// An inert image with its import section, the last one, grown to 0x400 bytes:
 /// one descriptor per name, the terminator, then the names, like the managed
 /// `WindowsNativeEpochTests.Image(imports:)`.
 fn with_imports(mut image: Vec<u8>, imports: &[&str]) -> Vec<u8> {
-    const IDATA: usize = 0x800;
+    let get = |image: &[u8], at: usize| {
+        u32::from_le_bytes(image[at..at + 4].try_into().unwrap()) as usize
+    };
     let put = |image: &mut Vec<u8>, at: usize, value: usize| {
         image[at..at + 4].copy_from_slice(&u32::try_from(value).unwrap().to_le_bytes());
     };
-    let pe = u32::from_le_bytes(image[60..64].try_into().unwrap()) as usize;
+    let pe = get(&image, 60);
     let section = pe + 24 + 240 + 40;
     assert_eq!(&image[section..section + 8], b".idata\0\0");
-    image.truncate(IDATA);
-    image.resize(IDATA + 0x400, 0);
+    let (address, idata) = (get(&image, section + 12), get(&image, section + 20));
+    image.truncate(idata);
+    image.resize(idata + 0x400, 0);
     put(&mut image, section + 8, 0x400);
     put(&mut image, section + 16, 0x400);
     put(&mut image, pe + 24 + 124, 20 * (imports.len() + 1));
-    let mut name = IDATA + 20 * (imports.len() + 1);
+    let mut name = idata + 20 * (imports.len() + 1);
     for (index, import) in imports.iter().enumerate() {
-        put(&mut image, IDATA + 20 * index + 12, 0x2000 + name - IDATA);
+        put(&mut image, idata + 20 * index + 12, address + name - idata);
         image[name..name + import.len()].copy_from_slice(import.as_bytes());
         name += import.len() + 1;
     }
@@ -2657,7 +2717,7 @@ fn package_carries_both_roles_at_the_identity_bound() {
     );
     let parsed = package_record(&package).unwrap();
     assert_eq!(parsed.fields.len(), 12);
-    for (record, case) in [(&parsed.service, service), (&parsed.agent, agent)] {
+    for (record, case) in parsed.artifacts.iter().zip([service, agent]) {
         // Each record is beyond decode64's 3072-byte reach.
         assert!(record.len() > 3072);
         assert_eq!(*record, large(case, "record"));
@@ -2679,14 +2739,9 @@ fn package_artifact_fields_are_bounded_at_the_shared_base64_bound() {
     let package = package_with(&at, "AAAA");
     let parsed = package_record(&package).unwrap();
     // The managed NativeArtifact.MaximumRecordBytes: the encoder's limit.
-    assert_eq!(parsed.service.len(), 8193);
-    assert_eq!(
-        package_record(&package_with("AAAA", &at))
-            .unwrap()
-            .agent
-            .len(),
-        8193
-    );
+    assert_eq!(parsed.artifacts[0].len(), 8193);
+    let package = package_with("AAAA", &at);
+    assert_eq!(package_record(&package).unwrap().artifacts[1].len(), 8193);
     assert!(package_record(&package_with(&over, "AAAA")).is_err());
     assert!(package_record(&package_with("AAAA", &over)).is_err());
 }
@@ -2868,22 +2923,79 @@ fn the_fan_stop_guardian_client_is_never_admitted_by_feature_or_marker() {
 
 #[test]
 fn the_fan_stop_guardian_is_never_admitted_by_feature_or_marker() {
-    // The guardian process's owner feature cannot build beside either entry;
-    // a record that claims it anyway is refused by name in either role or
+    // Neither feature of the guardian process can build beside either entry;
+    // a record that claims one anyway is refused by name in either role or
     // schema, before the Fan Stop service feature.
-    const MARKER: &str = "service-fan-stop-guardian-v1";
     let profiles = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
     let temporary = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
     assert!(capabilities(2, "service", profiles, temporary).is_ok());
-    let feature = profiles.replace(
-        "service-fan-mutation-v2,",
-        "service-fan-mutation-v2,service-fan-stop-guardian-v1,",
-    );
-    let marked = format!("{temporary},{MARKER}");
-    for role in ["service", "agent"] {
-        for schema in [1, 2] {
-            assert!(capabilities(schema, role, &feature, temporary).is_err());
-            assert!(capabilities(schema, role, profiles, &marked).is_err());
+    // An Agent record is refused by the name alone as well.
+    let agent = "native-agent-entry-compile-check";
+    assert!(capabilities(2, "agent", agent, "none").is_ok());
+    for name in [
+        "service-fan-stop-guardian-v1",
+        "service-fan-stop-guardian-host-v1",
+    ] {
+        let feature = profiles.replace(
+            "service-fan-mutation-v2,",
+            &format!("service-fan-mutation-v2,{name},"),
+        );
+        let marked = format!("{temporary},{name}");
+        for role in ["service", "agent"] {
+            for schema in [1, 2] {
+                assert!(capabilities(schema, role, &feature, temporary).is_err());
+                assert!(capabilities(schema, role, profiles, &marked).is_err());
+            }
         }
+        assert!(capabilities(2, "agent", &format!("{agent},{name}"), "none").is_err());
     }
 }
+
+/// The identity build.rs generates for the guardian binary, in the build that
+/// compiles the guardian.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+mod guardian_identity {
+    use super::*;
+
+    include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));
+
+    #[test]
+    fn the_guardian_identity_fits_its_own_role_and_neither_of_the_others() {
+        let include = r#"include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));"#;
+        assert!(include_str!("../fan_stop_guardian_main.rs").contains(include));
+        let image = bound_image(&NATIVE_ARTIFACT_IDENTITY);
+        assert_eq!(compiled_record(&image).unwrap(), NATIVE_ARTIFACT_IDENTITY);
+        let f = lines(&NATIVE_ARTIFACT_IDENTITY, "OpenBlade.NativeArtifact.v2", 8).unwrap();
+        let id = match option_env!("OPENBLADE_NATIVE_BUILD_NONCE") {
+            Some(nonce) if !nonce.is_empty() => format!("{nonce}-guardian"),
+            _ => "unbound".into(),
+        };
+        assert_eq!((f[0], f[1]), (id.as_str(), "guardian"));
+        assert_eq!(f[7], "service-fan-stop-guardian-host-v1");
+        assert!(f[4].split(',').any(|feature| feature == f[7]));
+        assert!(startup_policy(&NATIVE_ARTIFACT_IDENTITY).is_err());
+        for role in ["service", "agent"] {
+            assert!(capabilities(2, role, f[4], f[7]).is_err(), "{role}");
+        }
+        // Cargo adds this crate's own dev-only features to a test build, and
+        // with them the image is not the one build the role takes.
+        assert!(capabilities(2, GUARDIAN, f[4], f[7]).is_err());
+        let features: Vec<_> = f[4]
+            .split(',')
+            .filter(|&f| !["fan-stop-client-test-support", "session-test-support"].contains(&f))
+            .collect();
+        let features = features.join(",");
+        assert_eq!(features, GUARDIAN_FEATURES);
+        assert!(capabilities(2, GUARDIAN, &features, f[7]).is_ok());
+    }
+}
+
+/// Packages that carry the Fan Stop guardian: the readers with the guardian
+/// admitted, and production, which refuses every one of them.
+#[path = "guardian_role_tests.rs"]
+mod guardian_role;
+
+/// The epoch that the managed custody published from a built package, read by
+/// this reader.
+#[path = "built_package_tests.rs"]
+mod built_package;

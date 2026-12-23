@@ -776,6 +776,50 @@ public sealed class SetupPayloadTransactionTests
         Assert.Equal(before, ReadManifest(tree.Install));
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Rollback_StagingCleanupFailureKeepsUnreplacedTreeTerminalAndRetriesOnDispose(bool movedAndBack)
+    {
+        using TestTree tree = new();
+        tree.CreateCompletePayload();
+        tree.WriteInstall("old.bin", [6, 2, 8]);
+        SortedDictionary<string, string> before = ReadManifest(tree.Install);
+        bool stagingInUse = true;
+        DelegatingPayloadFileSystem files = new()
+        {
+            MoveFailure = (source, _) => movedAndBack == source.Contains(".installing.", StringComparison.OrdinalIgnoreCase)
+                && !source.Contains(".rollback.", StringComparison.OrdinalIgnoreCase)
+                    ? new InvalidOperationException("injected activation failure")
+                    : null,
+            DeleteFailure = path => stagingInUse && path.Contains(".installing.", StringComparison.OrdinalIgnoreCase)
+                ? new IOException("injected staging cleanup failure")
+                : null,
+        };
+
+        await using (ISetupPayloadTransaction transaction =
+            await tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None))
+        {
+            await Assert.ThrowsAsync<InvalidOperationException>(
+                () => transaction.ActivateAsync(CancellationToken.None));
+
+            IOException failure = await Assert.ThrowsAsync<IOException>(
+                () => transaction.RollbackAsync(CancellationToken.None));
+
+            Assert.Equal("injected staging cleanup failure", failure.Message);
+            Assert.Equal(before, ReadManifest(tree.Install));
+            Assert.False(transaction.IsActivated);
+            Assert.True(transaction.IsRolledBack);
+            Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+            await transaction.RollbackAsync(CancellationToken.None);
+            stagingInUse = false;
+        }
+
+        // Whatever holds the folder may be gone by now, and it would stop the next run.
+        Assert.Empty(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+        Assert.Equal(before, ReadManifest(tree.Install));
+    }
+
     [Fact]
     public async Task Rollback_StrandedBackupCleanupFailureKeepsRestoredTreeTerminal()
     {
@@ -871,6 +915,57 @@ public sealed class SetupPayloadTransactionTests
         await transaction.DisposeAsync();
 
         Assert.Single(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.installing.*"));
+    }
+
+    // While the previous files are not confirmed to be back, a staging folder
+    // is recovery evidence, not a leftover.
+    [Theory]
+    [InlineData("BackupMoved")]
+    [InlineData("Active")]
+    [InlineData("RestoreFailed")]
+    public async Task Dispose_UnconfirmedPayloadKeepsStaging(string state)
+    {
+        using TestTree tree = new();
+        tree.CreateCompletePayload();
+        tree.WriteInstall("old.bin", [3, 1, 4]);
+        ISetupPayloadTransaction? transaction = null;
+        string? disposedIn = null;
+        bool kept = false;
+        void DisposeWithStaging()
+        {
+            string evidence = Path.Combine(transaction!.StagedPayloadDirectory, "evidence.txt");
+            Directory.CreateDirectory(transaction.StagedPayloadDirectory);
+            File.WriteAllText(evidence, "preserve");
+            disposedIn = transaction.RecoveryDetails!.State;
+            Assert.True(transaction.DisposeAsync().IsCompletedSuccessfully);
+            kept = File.Exists(evidence);
+        }
+
+        DelegatingPayloadFileSystem files = new()
+        {
+            MoveFailure = (source, destination) =>
+            {
+                // The transaction leaves this state before the call returns.
+                if (state == "BackupMoved" && source == transaction!.StagedPayloadDirectory)
+                {
+                    DisposeWithStaging();
+                }
+
+                return state == "RestoreFailed" && destination == tree.Install
+                    ? new InvalidOperationException("injected activation and restore failure")
+                    : null;
+            },
+        };
+        transaction = await tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None);
+        Exception? failure = await Record.ExceptionAsync(() => transaction.ActivateAsync(CancellationToken.None));
+        Assert.Equal(state == "RestoreFailed" ? typeof(AggregateException) : null, failure?.GetType());
+        if (state != "BackupMoved")
+        {
+            DisposeWithStaging();
+        }
+
+        Assert.Equal(state, disposedIn);
+        Assert.True(kept);
     }
 
     [Fact]
@@ -1028,7 +1123,9 @@ public sealed class SetupPayloadTransactionTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => tree.CreatePlatform().StagePayloadAsync(CancellationToken.None));
 
-        Assert.Contains("transaction", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("Uninstall OpenBlade, then move these folders out of Program Files and run Setup again. "
+            + "Setup cannot tell if they are needed: " + Path.GetFileName(ambiguous), failure.Message);
+        Assert.Equal([ambiguous], Directory.EnumerateFileSystemEntries(tree.ProgramFiles));
         Assert.True(File.Exists(Path.Combine(ambiguous, "evidence.txt")));
     }
 
@@ -1148,7 +1245,7 @@ public sealed class SetupPayloadTransactionTests
         }
     }
 
-    private sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
+    internal sealed class DelegatingPayloadFileSystem : ISetupPayloadFileSystem
     {
         private readonly WindowsSetupPayloadFileSystem inner = new();
 
@@ -1162,9 +1259,33 @@ public sealed class SetupPayloadTransactionTests
         public FileAttributes GetAttributes(string path) => inner.GetAttributes(path);
         public IEnumerable<string> EnumerateFiles(string path) => inner.EnumerateFiles(path);
         public IEnumerable<string> EnumerateDirectories(string path) => inner.EnumerateDirectories(path);
-        public void CreateDirectory(string path) => inner.CreateDirectory(path);
+        public void CreateDirectory(string path) { if (!Directory.Exists(path)) { Change("create", path); } inner.CreateDirectory(path); }
         public long GetFileLength(string path) => inner.GetFileLength(path);
         public Stream OpenRead(string path) => inner.OpenRead(path);
+
+        // Asked before each change with its kind ("create", "journal", "move",
+        // "delete" or "delete-journal") and path. A result is thrown instead.
+        public Func<string, string, Exception?>? BeforeChange { get; init; }
+        private void Change(string kind, string path) { if (BeforeChange?.Invoke(kind, path) is { } failure) { throw failure; } }
+        public FileStream OpenJournal(string path, FileMode mode) { Change("journal", path); return new Journal(inner.OpenJournal(path, mode), JournalWriteFailure); }
+
+        // Asked before each line is written, as a full disk would refuse it.
+        public Func<Exception?>? JournalWriteFailure { get; init; }
+        private sealed class Journal(FileStream inner, Func<Exception?>? failure) : FileStream(inner.SafeFileHandle, FileAccess.ReadWrite, bufferSize: 0)
+        {
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                if (failure?.Invoke() is { } refused) { throw refused; }
+                base.Write(buffer);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing) { inner.Dispose(); }
+            }
+        }
+        public void DeleteFile(string path) { Change("delete-journal", path); inner.DeleteFile(path); }
 
         public void CopyFile(string source, string destination)
         {
@@ -1186,6 +1307,7 @@ public sealed class SetupPayloadTransactionTests
                 throw failure;
             }
 
+            Change("move", source);
             inner.MoveDirectory(source, destination);
             AfterMove?.Invoke(source, destination);
         }
@@ -1198,6 +1320,7 @@ public sealed class SetupPayloadTransactionTests
                 throw failure;
             }
 
+            Change("delete", path);
             inner.DeleteDirectory(path);
         }
     }
@@ -1242,6 +1365,7 @@ public sealed class SetupPayloadTransactionTests
         public Task RemoveUninstallShortcutAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task InstallUninstallRegistrationAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RemoveUninstallRegistrationAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public bool HoldsReplacedVersion() => throw new NotSupportedException();
         public Task InstallBundleOwnershipAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RestoreBundleOwnershipAsync(
             BundleOwnershipIdentity ownership,

@@ -243,7 +243,7 @@ impl CustomPerformance {
     /// Managed `CustomPerformanceSettings.IsWellFormed`.
     fn well_formed(self) -> bool {
         (0..=3).contains(&self.cpu)
-            && (0..=2).contains(&self.gpu)
+            && (0..=3).contains(&self.gpu)
             && self.gpu_clock_offsets.is_none_or(GpuOffsets::well_formed)
     }
 }

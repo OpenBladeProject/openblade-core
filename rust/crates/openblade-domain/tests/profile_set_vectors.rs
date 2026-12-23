@@ -3,8 +3,9 @@
 //! `ServiceControlRuntimeTests.NativeProfileVectors` records every
 //! expectation from the managed IPC codec, the production RZ09-0581
 //! validator and the real `UpdateProfilesAsync` path, and verifies the same
-//! file. A case marked `nativeDifference` is one where native refuses a frame
-//! managed accepts; the note says why.
+//! file. `NativeRz090528ProfileVectors` does the same for RZ09-0528. A case
+//! marked `nativeDifference` is one where native refuses a frame managed
+//! accepts; the note says why.
 //!
 //! The stored documents are compared by SHA-256, which `thermal-history`
 //! brings; run with both features.
@@ -12,7 +13,8 @@
 
 mod common;
 
-use common::{apply, member, validator};
+use common::{apply, member, validator, validator_for};
+use openblade_domain::model::rz09_0528;
 use openblade_domain::profile_set::json::{self, Json};
 use openblade_domain::profile_set::{
     CURRENT_SCHEMA, Capabilities, Dialect, ProfileSet, Validator, encode, normalize,
@@ -21,10 +23,13 @@ use openblade_domain::profile_set::{
 use sha2::{Digest, Sha256};
 
 const VECTORS: &str = include_str!(
-    "../../../../tools/openblade-windows-host/tests/data/profile-set-vectors-v28.json"
+    "../../../../tools/openblade-windows-host/tests/data/profile-set-vectors-v29.json"
 );
 const CAPABILITIES: &str = include_str!(
     "../../../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0581.json"
+);
+const RZ09_0528: &str = include_str!(
+    "../../../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0528.json"
 );
 const ORDINAL_CASE: &str = include_str!(
     "../../../../tools/openblade-windows-host/tests/data/profile-ordinal-ignore-case.json"
@@ -43,7 +48,7 @@ fn frame(profiles: Json) -> Vec<u8> {
     json::write(
         &Json::Object(vec![
             ("operation".into(), Json::string("updateProfiles")),
-            ("version".into(), Json::int(93)),
+            ("version".into(), Json::int(94)),
             (
                 "requestId".into(),
                 Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),
@@ -54,9 +59,8 @@ fn frame(profiles: Json) -> Vec<u8> {
     )
 }
 
-#[test]
-fn capabilities_are_the_managed_rz09_0581_composition() {
-    let capabilities = Capabilities::rz09_0581();
+/// The members as the managed recorder projects them, sets in numeric order.
+fn profile_members(capabilities: &Capabilities) -> Json {
     let sorted = |mut values: Vec<i32>| {
         values.sort_unstable();
         Json::Array(
@@ -79,7 +83,7 @@ fn capabilities_are_the_managed_rz09_0581_composition() {
         .map(|custom| custom.allowed_combinations.clone())
         .unwrap_or_default();
     combinations.sort();
-    let observed = Json::Object(vec![
+    Json::Object(vec![
         (
             "performancePresets".into(),
             sorted(
@@ -198,24 +202,45 @@ fn capabilities_are_the_managed_rz09_0581_composition() {
             "supportsBatterySaverFanStop".into(),
             Json::Bool(capabilities.supports_battery_saver_fan_stop),
         ),
-    ]);
-    assert_eq!(json::parse(CAPABILITIES.as_bytes()).unwrap(), observed);
+    ])
 }
 
 #[test]
-fn every_managed_vector_decodes_validates_and_stores_alike() {
-    let root = json::parse(VECTORS.as_bytes()).unwrap();
-    let base = member(&root, "base");
-    let Json::Array(cases) = member(&root, "cases") else {
-        panic!("the vectors hold cases");
+fn capabilities_are_the_managed_rz09_0581_composition() {
+    assert_eq!(
+        json::parse(CAPABILITIES.as_bytes()).unwrap(),
+        profile_members(&Capabilities::rz09_0581())
+    );
+}
+
+fn items<'a>(root: &'a Json, name: &str) -> &'a [Json] {
+    let Json::Array(items) = member(root, name) else {
+        panic!("the vectors hold {name}");
     };
-    let validator = validator();
-    let capabilities = Capabilities::rz09_0581();
+    items
+}
+
+/// How many cases ended each way.
+#[derive(Default)]
+struct Outcomes {
+    stored: usize,
+    rejected: usize,
+    refused: usize,
+    differences: usize,
+}
+
+/// Runs each case, with managed's recorded answer, for a model that admits
+/// `capabilities`.
+fn replay<'a>(
+    capabilities: &Capabilities,
+    base: &Json,
+    cases: impl Iterator<Item = (&'a Json, &'a Json)>,
+) -> Outcomes {
+    let validator = validator_for(capabilities);
     let mut failures = Vec::new();
-    let (mut stored, mut rejected, mut refused, mut differences) = (0, 0, 0, 0);
-    for case in cases {
+    let mut outcomes = Outcomes::default();
+    for (case, expect) in cases {
         let name = text(member(case, "name")).unwrap();
-        let expect = member(case, "expect");
         let update = member(expect, "update");
         let decoded = update::decode_request(&frame(apply(base, member(case, "edit"))), same_path);
         let mut check = |what: &str, observed: String, expected: String| {
@@ -230,8 +255,8 @@ fn every_managed_vector_decodes_validates_and_stores_alike() {
         let native_refuses =
             case.member("nativeDifference").is_some() || update.member("throws").is_some();
         if member(expect, "decode") == &Json::Bool(false) || native_refuses {
-            refused += 1;
-            differences += usize::from(native_refuses);
+            outcomes.refused += 1;
+            outcomes.differences += usize::from(native_refuses);
             check("decode", format!("{}", decoded.is_ok()), "false".into());
             continue;
         }
@@ -267,7 +292,7 @@ fn every_managed_vector_decodes_validates_and_stores_alike() {
             &saved,
             &validator,
             &validator,
-            Some(&capabilities),
+            Some(capabilities),
         ) {
             Ok(admitted) => {
                 let document = encode::profile_document(CURRENT_SCHEMA, &admitted);
@@ -275,7 +300,7 @@ fn every_managed_vector_decodes_validates_and_stores_alike() {
                 let reread = read_profile_document(&document, true, &validator).unwrap();
                 assert_eq!(reread.profiles, admitted, "{name}");
                 assert!(!reread.migrated, "{name}");
-                stored += 1;
+                outcomes.stored += 1;
                 (
                     "0",
                     update::STORED_MESSAGE.to_owned(),
@@ -284,7 +309,7 @@ fn every_managed_vector_decodes_validates_and_stores_alike() {
                 )
             }
             Err(reason) => {
-                rejected += 1;
+                outcomes.rejected += 1;
                 ("3", update::rejection_message(&reason), None, None)
             }
         };
@@ -316,8 +341,67 @@ fn every_managed_vector_decodes_validates_and_stores_alike() {
         failures.len(),
         failures.join("\n")
     );
+    outcomes
+}
+
+#[test]
+fn every_managed_vector_decodes_validates_and_stores_alike() {
+    let root = json::parse(VECTORS.as_bytes()).unwrap();
+    let outcomes = replay(
+        &Capabilities::rz09_0581(),
+        member(&root, "base"),
+        items(&root, "cases")
+            .iter()
+            .map(|case| (case, member(case, "expect"))),
+    );
     // The corpus keeps exercising each outcome.
-    assert!(stored >= 60 && rejected >= 80 && refused >= 90 && differences >= 2);
+    assert!(outcomes.stored >= 60 && outcomes.rejected >= 80);
+    assert!(outcomes.refused >= 90 && outcomes.differences >= 2);
+}
+
+#[test]
+fn rz09_0528_capabilities_and_record_are_the_managed_composition() {
+    let root = json::parse(RZ09_0528.as_bytes()).unwrap();
+    assert_eq!(
+        member(&root, "profile"),
+        &profile_members(&Capabilities::rz09_0528())
+    );
+    assert_eq!(member(&root, "record"), &rz09_0528::capability_record());
+}
+
+/// RZ09-0528 answers the RZ09-0581 corpus as managed does for it, and its own
+/// cases, which hold both models' limits against each other.
+#[test]
+fn rz09_0528_profiles_validate_and_store_as_managed() {
+    let shared = json::parse(VECTORS.as_bytes()).unwrap();
+    let own = json::parse(RZ09_0528.as_bytes()).unwrap();
+    let base = member(&shared, "base");
+    let capabilities = Capabilities::rz09_0528();
+    let differences = items(&own, "differences");
+    let mut applied = 0;
+    let outcomes = replay(
+        &capabilities,
+        base,
+        items(&shared, "cases").iter().map(|case| {
+            let difference = differences
+                .iter()
+                .find(|difference| member(difference, "name") == member(case, "name"));
+            applied += usize::from(difference.is_some());
+            (case, member(difference.unwrap_or(case), "expect"))
+        }),
+    );
+    // Every recorded difference names a case of the corpus.
+    assert!(!differences.is_empty() && applied == differences.len());
+    assert!(outcomes.stored >= 60 && outcomes.rejected >= 80);
+
+    let outcomes = replay(
+        &capabilities,
+        base,
+        items(&own, "cases")
+            .iter()
+            .map(|case| (case, member(case, "expect"))),
+    );
+    assert!(outcomes.stored >= 20 && outcomes.rejected >= 10);
 }
 
 const AGGREGATES: &str = include_str!(
@@ -345,7 +429,7 @@ fn every_managed_aggregate_loads_and_migrates_alike() {
     for case in cases {
         let name = text(member(case, "name")).unwrap();
         let expect = member(case, "expect");
-        let schema = member(case, "schema").integer(1, 28).unwrap() as i32;
+        let schema = member(case, "schema").integer(1, 29).unwrap() as i32;
         let observed = read_aggregate(
             schema,
             &json::write(member(case, "profile"), false),

@@ -49,6 +49,33 @@ public sealed class ConfirmedStateDriftTrackerTests
             tracker.ExternalChanges);
     }
 
+    [Theory]
+    [InlineData("offered", "boost", true)]
+    [InlineData("boost", "high", true)]
+    [InlineData("boost", "offered", true)]
+    [InlineData("boost", "boost", false)]
+    [InlineData("offered", "unread", false)]
+    [InlineData("unread", "boost", false)]
+    public void UnofferedCustomLevels_AreComparedWithTheLastObservedLevels(string before, string after, bool changed)
+    {
+        static ConfirmedDeviceState Custom(string levels) => State(PerformancePreset.Custom) with
+        {
+            CustomPerformance = levels == "offered" ? CustomPerformanceSettings.Default : null,
+            UnofferedCustomPerformance = levels switch
+            {
+                "boost" => new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High),
+                "high" => new(CustomPerformanceLevel.High, CustomPerformanceLevel.High),
+                _ => null,
+            },
+        };
+        var tracker = new ConfirmedStateDriftTracker();
+        tracker.Observe(Custom(before));
+        tracker.Observe(Custom("unread"));
+        tracker.Observe(Custom(after));
+
+        Assert.Equal(changed, tracker.ExternalChanges.Contains(DeviceSubsystem.Performance));
+    }
+
     [Fact]
     public void EqualRepeat_KeepsExistingLatch()
     {

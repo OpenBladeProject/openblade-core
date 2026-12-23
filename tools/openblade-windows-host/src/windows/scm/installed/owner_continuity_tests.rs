@@ -5,6 +5,7 @@
 use super::super::fixture::OwnerRoot;
 use super::*;
 use crate::native_owner_record::digest;
+use crate::native_package::Undrained;
 
 const EPOCH: char = '2';
 
@@ -24,9 +25,25 @@ fn reservation(epoch: char, pid: u64) -> Record {
 }
 
 /// Why the process holding `store` stays recovery-only, `None` when it may
-/// open the next run.
+/// open the next run. Without `launches_drained`, none of the first nine
+/// processes left its drain record.
 fn found(launches_drained: bool, store: &Store) -> Option<Unclean> {
-    clean_end(launches_drained, store).err()
+    let undrained: &[u64] = if launches_drained {
+        &[]
+    } else {
+        &[1, 2, 3, 4, 5, 6, 7, 8, 9]
+    };
+    left(undrained, store)
+}
+
+/// `found` after the processes `undrained` left no drain record.
+fn left(undrained: &[u64], store: &Store) -> Option<Unclean> {
+    let processes: Vec<String> = undrained
+        .iter()
+        .map(|pid| reservation(EPOCH, *pid).process)
+        .collect();
+    let processes: Vec<&str> = processes.iter().map(String::as_str).collect();
+    clean_end(&Undrained::of(&processes), store).err()
 }
 
 fn nonce(epoch: char, pid: u64) -> String {
@@ -182,20 +199,69 @@ fn a_process_that_never_wrote_leaves_a_clean_end() {
     assert_eq!(records(&root).len(), 4);
 }
 
-/// An earlier launch without its drain record is an unclean end whatever
-/// the owner history holds: that process may have been killed after it
-/// retired, or may never have opened a run.
+/// A launch without its drain record does not end native control. A process
+/// that opened no run sent no firmware setter, and one whose run is Retired
+/// had let go of the laptop: the next process writes. While its own run is
+/// open, which refuses the next process anyway, it names the reason.
 #[test]
-fn an_undrained_launch_is_an_unclean_end_over_any_history() {
+fn an_undrained_launch_counts_only_with_its_own_open_run() {
+    // No run at all: a first start that ended before it took the laptop.
     let root = OwnerRoot::new("continuity-undrained");
-    assert_eq!(
-        found(false, &root.store().unwrap()),
-        Some(Unclean::UndrainedLaunch)
-    );
+    assert_eq!(found(false, &root.store().unwrap()), None);
+    // Its run is Retired, and the next process opens the next one.
     history(&root, &[(EPOCH, 1, RUN)]);
-    let store = root.store().unwrap();
-    assert_eq!(found(true, &store), None);
-    assert_eq!(found(false, &store), Some(Unclean::UndrainedLaunch));
+    let mut second = root.store().unwrap();
+    assert_eq!(found(false, &second), None);
+    second.activate_injected(reservation(EPOCH, 2)).unwrap();
+    drop(second);
+    // Its run is open: the launch is why the next process never writes.
+    for (tag, phases) in [
+        ("reserved", &RUN[..1]),
+        ("active", &RUN[..2]),
+        ("retiring", &RUN[..3]),
+    ] {
+        let root = OwnerRoot::new(&format!("continuity-undrained-{tag}"));
+        history(&root, &[(EPOCH, 1, RUN), (EPOCH, 2, phases)]);
+        let store = root.store().unwrap();
+        assert_eq!(left(&[2], &store), Some(Unclean::UndrainedLaunch), "{tag}");
+        assert_eq!(found(false, &store), Some(Unclean::UndrainedLaunch));
+        // Another process's undrained launch is not: the history's end is.
+        assert_eq!(left(&[1], &store), Some(Unclean::UnretiredOwner), "{tag}");
+        assert_eq!(found(true, &store), Some(Unclean::UnretiredOwner));
+    }
+}
+
+/// A start that never owned the laptop cannot be taken for one that did,
+/// although neither drained: activation returns only with Active on disk, so
+/// a record that refuses the next process comes before every setter. Losing
+/// that record does not turn the one into the other either, because the
+/// journal's rows name the owner that is gone.
+#[test]
+fn a_start_that_owned_the_laptop_is_not_taken_for_one_that_never_did() {
+    let root = OwnerRoot::new("continuity-owned");
+    let next = || left(&[1], &root.store().unwrap());
+    // It opened the history and ended.
+    drop(root.store().unwrap());
+    assert_eq!(next(), None);
+    // It owned the laptop, wrote and let go.
+    let mut owned = root.store().unwrap();
+    owned.activate_injected(reservation(EPOCH, 1)).unwrap();
+    assert_eq!(records(&root).len(), 2);
+    append(&owned, &request(&nonce(EPOCH, 1), 1, CONFIRMED));
+    owned.retire_active().unwrap();
+    drop(owned);
+    assert_eq!(next(), None);
+    // The same process with its records gone from the last one back.
+    let open = Some(Unclean::UndrainedLaunch);
+    for (kept, found) in [
+        (3, open),
+        (2, open),
+        (1, Some(Unclean::ThermalHistory)),
+        (0, Some(Unclean::ThermalHistory)),
+    ] {
+        std::fs::remove_file(root.path(&records(&root)[kept])).unwrap();
+        assert_eq!(next(), found, "{kept} records left");
+    }
 }
 
 /// A run that did not reach Retired is never continued: not by the next
@@ -427,7 +493,7 @@ fn both_readers_judge_the_shared_owner_histories_alike() {
         let store = root.store();
         assert_eq!(store.is_ok(), case.loads, "{}", case.name);
         assert_eq!(
-            store.is_ok_and(|store| clean_end(true, &store).is_ok()),
+            store.is_ok_and(|store| found(true, &store).is_none()),
             case.retired,
             "{}",
             case.name
@@ -500,6 +566,35 @@ fn a_journal_in_doubt_is_an_unclean_end() {
     }
 }
 
+/// What the journal holds in doubt is the reason, not the open run beside
+/// it, whether or not that run's process drained.
+#[test]
+fn the_journals_doubt_is_named_before_the_open_run() {
+    for (tag, steps, drained, undrained) in [
+        (
+            "settled",
+            CONFIRMED,
+            Unclean::UnretiredOwner,
+            Unclean::UndrainedLaunch,
+        ),
+        (
+            "unsettled",
+            &CONFIRMED[..3],
+            Unclean::ThermalUnsettled,
+            Unclean::ThermalUnsettled,
+        ),
+    ] {
+        let root = OwnerRoot::new(&format!("continuity-first-{tag}"));
+        let mut killed = root.store().unwrap();
+        killed.activate_injected(reservation(EPOCH, 1)).unwrap();
+        append(&killed, &request(&nonce(EPOCH, 1), 1, steps));
+        drop(killed);
+        let next = root.store().unwrap();
+        assert_eq!(left(&[], &next), Some(drained), "{tag}");
+        assert_eq!(left(&[1], &next), Some(undrained), "{tag}");
+    }
+}
+
 /// Manual fans a process never handed back to Automatic stay with its run.
 #[test]
 fn an_owned_fan_is_an_unclean_end() {
@@ -541,4 +636,53 @@ fn an_owned_fan_is_an_unclean_end() {
     first.retire_active().unwrap();
     drop(first);
     assert_eq!(found(true, &root.store().unwrap()), None);
+}
+
+/// Each reason says its own cause, that the controls are off and what to do.
+/// Only a cause that a failed read gives as well asks for a restart.
+#[test]
+fn every_reason_says_what_is_off_and_what_to_do() {
+    const LASTING: &str = " Restarting the laptop will not turn them back on. Report this message to the OpenBlade project.";
+    const READ: &str =
+        " Restart the laptop. If they stay off, report this message to the OpenBlade project.";
+    for (reason, why, action) in [
+        (Unclean::UndrainedLaunch, "closed unexpectedly", LASTING),
+        (
+            Unclean::UnretiredOwner,
+            "did not shut down completely",
+            LASTING,
+        ),
+        (
+            Unclean::OwnerBudget,
+            "record of earlier sessions on this laptop is full",
+            LASTING,
+        ),
+        (
+            Unclean::ThermalStage,
+            "interrupted while it saved a change",
+            READ,
+        ),
+        (
+            Unclean::ThermalHistory,
+            "could not read its record of earlier changes",
+            READ,
+        ),
+        (
+            Unclean::ThermalUnsettled,
+            "never confirmed whether an earlier change took effect",
+            LASTING,
+        ),
+        (
+            Unclean::FanOwned,
+            "without returning the fans to automatic control",
+            LASTING,
+        ),
+    ] {
+        let text = reason.message();
+        let cause = text
+            .strip_prefix("Laptop controls are off because ")
+            .and_then(|text| text.strip_suffix(action))
+            .unwrap_or_else(|| panic!("{reason:?}: {text}"));
+        assert!(cause.contains(why), "{reason:?}: {text}");
+    }
 }

@@ -51,6 +51,7 @@ public sealed class NativeDiagnosticExportVectorTests
         typeof(DeviceSubsystem),
         typeof(FanMode),
         typeof(FirmwareCompatibilityStatus),
+        typeof(FirmwareGpuMode),
         typeof(FunctionKeyPrimaryMode),
         typeof(HyperBoostEntryRestriction),
         typeof(LightingEffect),

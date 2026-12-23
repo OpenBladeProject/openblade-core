@@ -178,7 +178,7 @@ async fn only_a_pair_in_scope_is_followed_by_the_query() {
             [0, 0],
             ObservedPerformance::Custom {
                 manual: false,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
         ),
     ] {

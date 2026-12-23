@@ -15,10 +15,9 @@ namespace OpenBlade.NativeCustody;
 [SupportedOSPlatform("windows")]
 internal sealed class WindowsNativeSelectedAgent : IDisposable
 {
-    // WindowsNativeRoleInventory's resource: this header, the 20-byte source
-    // revision, four version words, then the two role digests.
-    private static ReadOnlySpan<byte> RolesHeader => "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8;
-    private const int RevisionBytes = 20, VersionBytes = 4 * sizeof(ushort), DigestBytes = 2 * SHA256.HashSizeInBytes;
+    // WindowsNativeRoleInventory's resource: a header, the 20-byte source
+    // revision, four version words, then one digest for each role image.
+    private const int RevisionBytes = 20, VersionBytes = 4 * sizeof(ushort);
 
     private readonly WindowsNativeEpochFiles files;
     private readonly List<IDisposable> held = [];
@@ -53,7 +52,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
             // others, so neither may stop the managed Agent. Setup lets Users
             // read the store it creates, and only administrators can point the
             // service into it, so the service decides whether it is in use.
-            case NativeStorePresence.Foreign or NativeStorePresence.Unreadable:
+            case NativeStorePresence.Foreign or NativeStorePresence.DeletePending or NativeStorePresence.Unreadable:
                 RequireServiceOutside(productRoot, readServiceCommand());
                 return null;
             case NativeStorePresence.Present: return Open(WindowsNativeEpochFiles.OpenProductForReading(productRoot), readServiceCommand);
@@ -101,7 +100,7 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
     // A service that still names the store has no usable Agent.
     private static void RequireServiceOutside(string root, string? service)
     {
-        if (service?.Contains(root + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) == true)
+        if (WindowsNativeEpochFiles.RunsFromStore(root, service))
         { throw new IOException("The OpenBlade service is configured for a native installation that is not selected."); }
     }
 
@@ -130,16 +129,15 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         if (origin.Phase != NativeEpochPhase.Provisional || origin with { Phase = record.Phase, Readiness = record.Readiness } != record)
         { throw new InvalidDataException("Native origin differs from its selection."); }
         byte[] package = Read("package.bin");
-        string[] fields = NativeCanonical.ParseLines(package, "OpenBlade.NativePackage.v2", 13);
+        var (recipe, fields) = NativePackageRecipe.ReadPackageRecord(package);
         string[] agent = NativeArtifact.RecordFields(NativeCanonical.Base64(fields[9], "OpenBlade.NativePackage"));
         byte[] roles = Read("roles.bin");
-        if (NativeCanonical.Digest(package) != record.Package || fields[1] != record.Installation
+        if (NativeCanonical.Digest(package) != record.Package || recipe != record.Recipe || fields[1] != record.Installation
             || agent[0] != record.AgentId || agent[1] != "agent" || NativeCanonical.Digest(roles) != fields[7])
         { throw new InvalidDataException("Native package differs from its selection."); }
-        Version = ReadVersion(roles);
-        // The package recipe is exactly these two images.
+        Version = ReadVersion(roles, recipe);
         if (!Directory.EnumerateFileSystemEntries(AppDirectory).Select(Path.GetFileName).Order(StringComparer.Ordinal)
-                .SequenceEqual(new[] { "OpenBlade.Service.exe", "OpenBlade.SessionAgent.exe" }))
+                .SequenceEqual(recipe.Images.Select(image => image.File).Order(StringComparer.Ordinal)))
         { throw new InvalidDataException("Native installation contents differ."); }
         var image = files.OpenFile(AgentPath);
         held.Add(image);
@@ -147,12 +145,13 @@ internal sealed class WindowsNativeSelectedAgent : IDisposable
         { throw new InvalidDataException("Native Session Agent image differs."); }
     }
 
-    private static string ReadVersion(ReadOnlySpan<byte> roles)
+    private static string ReadVersion(ReadOnlySpan<byte> roles, NativePackageRecipe recipe)
     {
-        if (roles.Length != RolesHeader.Length + RevisionBytes + VersionBytes + DigestBytes || !roles.StartsWith(RolesHeader))
+        ReadOnlySpan<byte> header = recipe.InventoryHeader.AsSpan();
+        if (roles.Length != header.Length + RevisionBytes + VersionBytes + recipe.Images.Length * SHA256.HashSizeInBytes || !roles.StartsWith(header))
         { throw new InvalidDataException("Native role inventory differs."); }
-        ReadOnlySpan<byte> source = roles.Slice(RolesHeader.Length, RevisionBytes);
-        ReadOnlySpan<byte> words = roles.Slice(RolesHeader.Length + RevisionBytes, VersionBytes);
+        ReadOnlySpan<byte> source = roles.Slice(header.Length, RevisionBytes);
+        ReadOnlySpan<byte> words = roles.Slice(header.Length + RevisionBytes, VersionBytes);
         var version = new Version(BinaryPrimitives.ReadUInt16LittleEndian(words), BinaryPrimitives.ReadUInt16LittleEndian(words[2..]),
             BinaryPrimitives.ReadUInt16LittleEndian(words[4..]), BinaryPrimitives.ReadUInt16LittleEndian(words[6..]));
         return $"{version.ToString(version.Revision == 0 ? 3 : 4)}+{Convert.ToHexStringLower(source)}";

@@ -12,6 +12,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     // limiter stays untouched until the override reads Off again.
     [Theory]
     [InlineData(0x02A0)]
+    [InlineData(0x02B6)]
+    [InlineData(0x02B7)]
+    [InlineData(0x02B8)]
     [InlineData(0x02C5)]
     [InlineData(0x02C7)]
     public async Task LastSeenActiveOverride_BlocksLimiterWritesWhileUnreadable(int product)
@@ -57,7 +60,13 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     [Theory]
     [InlineData(0x02A0, 0)]
     [InlineData(0x02A0, 3)]
+    [InlineData(0x02B6, 0)]
+    [InlineData(0x02B7, 0)]
+    [InlineData(0x02B8, 0)]
     [InlineData(0x02C5, 0)]
+    [InlineData(0x02B6, 3)]
+    [InlineData(0x02B7, 3)]
+    [InlineData(0x02B8, 3)]
     [InlineData(0x02C5, 3)]
     [InlineData(0x02C7, 0)]
     [InlineData(0x02C7, 3)]
@@ -93,6 +102,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     // A laptop can already be in that state before OpenBlade writes anything.
     [Theory]
     [InlineData(0x02A0)]
+    [InlineData(0x02B6)]
+    [InlineData(0x02B7)]
+    [InlineData(0x02B8)]
     [InlineData(0x02C5)]
     [InlineData(0x02C7)]
     public async Task ExistingProtectionOffWithOverrideBit_ReadsOverrideAsUnknown(int product)
@@ -115,6 +127,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
     // override is unreadable, exactly as its plan admitted it.
     [Theory]
     [InlineData(0x02A0)]
+    [InlineData(0x02B6)]
+    [InlineData(0x02B7)]
+    [InlineData(0x02B8)]
     [InlineData(0x02C5)]
     [InlineData(0x02C7)]
     public async Task FullTransition_UnreadableOverrideConfirmsIndependentLimiter(int product)

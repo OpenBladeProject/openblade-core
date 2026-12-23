@@ -2957,13 +2957,6 @@ mod publication_order {
         events.lock().unwrap().push(event);
     }
 
-    struct Claim(Events);
-    impl Drop for Claim {
-        fn drop(&mut self) {
-            push(&self.0, "release");
-        }
-    }
-
     struct Ordered {
         events: Events,
         port: Arc<BrightnessPort<u8>>,
@@ -2991,18 +2984,12 @@ mod publication_order {
     }
 
     async fn run(
-        claim: io::Result<()>,
         build: io::Result<()>,
         served: io::Result<()>,
     ) -> (io::Result<()>, Vec<&'static str>) {
         let events = Events::default();
         let port = Arc::new(BrightnessPort::<u8>::default());
         let result = lifetime(
-            || {
-                claim?;
-                push(&events, "claim");
-                Ok(Claim(events.clone()))
-            },
             async || {
                 build?;
                 push(&events, "build");
@@ -3032,31 +3019,21 @@ mod publication_order {
     }
 
     #[tokio::test]
-    async fn the_route_is_published_under_the_claim_and_withdrawn_before_the_drain() {
-        let (result, events) = run(Ok(()), Ok(()), Ok(())).await;
+    async fn the_route_is_withdrawn_before_the_drain() {
+        let (result, events) = run(Ok(()), Ok(())).await;
         result.unwrap();
-        assert_eq!(
-            events,
-            ["claim", "build", "publish", "serve", "drain", "release"]
-        );
+        assert_eq!(events, ["build", "publish", "serve", "drain"]);
         // A serving failure still withdraws, drains and keeps its error.
-        let (result, events) = run(Ok(()), Ok(()), Err(io::Error::other("served"))).await;
+        let (result, events) = run(Ok(()), Err(io::Error::other("served"))).await;
         assert_eq!(result.unwrap_err().to_string(), "served");
-        assert_eq!(
-            events,
-            ["claim", "build", "publish", "serve", "drain", "release"]
-        );
+        assert_eq!(events, ["build", "publish", "serve", "drain"]);
     }
 
     #[tokio::test]
-    async fn nothing_is_published_without_the_claim_or_a_supplier() {
-        // A managed Agent holds the Display pipe.
-        let (result, events) = run(Err(io::Error::other("claimed")), Ok(()), Ok(())).await;
-        assert_eq!(result.unwrap_err().to_string(), "claimed");
-        assert!(events.is_empty());
-        let (result, events) = run(Ok(()), Err(io::Error::other("load")), Ok(())).await;
+    async fn nothing_is_published_without_a_supplier() {
+        let (result, events) = run(Err(io::Error::other("load")), Ok(())).await;
         assert_eq!(result.unwrap_err().to_string(), "load");
-        assert_eq!(events, ["claim", "release"]);
+        assert!(events.is_empty());
     }
 }
 

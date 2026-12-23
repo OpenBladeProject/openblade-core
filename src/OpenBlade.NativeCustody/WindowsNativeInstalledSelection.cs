@@ -15,6 +15,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     internal NativeArtifact ServiceArtifact => package?.Service ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal byte[] ManagedVerificationProjection => package?.VerificationProjection ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
     internal string SourceRevision => package?.SourceRevision ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
+    internal string StoreRoot => files.Root;
     internal string ServicePath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.Service.exe");
     internal string AgentPath => Path.Combine(files.Root, Record.Epoch, "app", "OpenBlade.SessionAgent.exe");
     internal string ServiceSha256 => package?.Service.Sha256 ?? throw new ObjectDisposedException(nameof(WindowsNativeInstalledSelection));
@@ -31,12 +32,21 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         switch (WindowsNativeEpochFiles.ObserveStore(productRoot))
         {
             case NativeStorePresence.Absent or NativeStorePresence.Foreign: return null;
+            case NativeStorePresence.DeletePending: throw WindowsNativeEpochFiles.StoreIsBeingDeleted(productRoot);
             case NativeStorePresence.Present or NativeStorePresence.Unreadable: break;
             default: throw new UnreachableException();
         }
         var files = WindowsNativeEpochFiles.OpenProductForSetup(productRoot);
-        try { return await OpenForSetupAsync(trust, files, token, incoming: incoming); }
+        try { return await RecoverAndOpenForSetupAsync(trust, files, token, incoming); }
         catch { files.Dispose(); throw; }
+    }
+    // Setup's own first step on a store: what earlier runs left unfinished
+    // before they selected anything is out of the way before it is judged.
+    internal static Task<WindowsNativeInstalledSelection?> RecoverAndOpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
+    {
+        files.CompleteInterruptedBootstrap();
+        _ = WindowsNativeAbandonedPreparation.MoveAside(files);
+        return OpenForSetupAsync(trust, files, token, incoming, storage);
     }
     internal static async Task<WindowsNativeInstalledSelection?> OpenForSetupAsync(INativePackageAuthenticator trust, WindowsNativeEpochFiles files, CancellationToken token, IAuthenticatedNativePackage? incoming = null, ManagedMailboxStorage? storage = null)
     {
@@ -104,7 +114,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             if (!phase.AsSpan().SequenceEqual(selected)) { throw new InvalidDataException("Native phase differs."); }
             byte[] projection = Read("verification.bin", 2048);
             byte[] record = Read("package.bin");
-            string[] fields = NativeCanonical.ParseLines(record, "OpenBlade.NativePackage.v2", 13);
+            var (_, fields) = NativePackageRecipe.ReadPackageRecord(record);
             if (NativeCanonical.Digest(record) != value.Record.Package || fields[11] != NativeCanonical.Digest(projection))
             { throw new InvalidDataException("Native cleanup package commitment differs."); }
             var original = files.OpenFile(Path.Combine(directory, "package.exe"));
@@ -113,11 +123,12 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
             var origin = NativeEpochRecord.Parse(Read("origin.bin"));
             if (origin.Phase != NativeEpochPhase.Provisional || origin with { Phase = value.Record.Phase, Readiness = value.Record.Readiness } != value.Record
                 || value.Record.ServiceId != value.package.Service.Id || value.Record.AgentId != value.package.Agent.Id
+                || value.Record.GuardianId != value.package.Guardian?.Id
                 || !roles.AsSpan().SequenceEqual(value.package.Inventory) || !value.package.Record.AsSpan().SequenceEqual(record)) { throw new InvalidDataException("Native cleanup original signed package differs."); }
-            foreach (var role in new[] { ("OpenBlade.Service.exe", value.package.Service), ("OpenBlade.SessionAgent.exe", value.package.Agent) })
+            foreach (var role in value.package.Roles())
             {
-                var stream = files.OpenFile(Path.Combine(directory, "app", role.Item1)); value.held.Add(stream);
-                if (stream.Length != role.Item2.Size || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)) != role.Item2.Sha256)
+                var stream = files.OpenFile(Path.Combine(directory, role.Entry)); value.held.Add(stream);
+                if (stream.Length != role.Artifact.Size || Convert.ToHexStringLower(System.Security.Cryptography.SHA256.HashData(stream)) != role.Artifact.Sha256)
                 { throw new InvalidDataException("Native cleanup executable differs."); }
             }
             if (interrupted)
@@ -178,6 +189,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     // from. That is read again from disk under the held writer and attempt
     // custody, so no caller's own flag can stand in for it.
     internal void RetireNeverStarted() => Retire(neverStarted: true, null, null, null);
+    internal bool ProvedNeverStarted { get; private set; }
     private void Retire(bool neverStarted, uint? expectedPid, long? expectedCreated, WindowsNativeHandbackWriter? handback)
     {
         RequireCurrent();
@@ -207,8 +219,9 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Its keyboard 00/04 writes are journaled by the Driver-mode record,
         // which has no handback item: an intent refuses even this exit.
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files, exitedUnderCustody: package.Service.ThermalMutation && !neverStarted ? Record.Epoch : null);
-        if (neverStarted && (owner.References.Any(reference => reference.Epoch == Record.Epoch) || owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)))
-        { throw StartedOrUnknown(); }
+        // Thermal and Driver-mode rows name an epoch only through a reference;
+        // the lease above refuses a row that has none.
+        if (neverStarted && owner.References.Any(reference => reference.Epoch == Record.Epoch)) { throw StartedOrUnknown(); }
         originals.RequireDrained(files, owner, Record.Epoch);
         byte[] proof = Recover(NativeRecoveryReason.UnknownAttemptHistory,
             () => WindowsNativeAttemptHistory.RequireDrained(files, Record, directory, package.Service, owner, expectedPid, expectedCreated));
@@ -221,6 +234,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         // Every refusal check has passed. The native launcher refuses an epoch
         // with an exit marker, so the marker is published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
+        ProvedNeverStarted = neverStarted;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
             PublishProofSnapshot(directory, proof);

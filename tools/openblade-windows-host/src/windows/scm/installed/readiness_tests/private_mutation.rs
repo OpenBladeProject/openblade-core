@@ -123,6 +123,11 @@ fn private_acl(bytes: &[u8], owner: &[u8]) -> Option<bool> {
 }
 struct JournalCustody(std::sync::Mutex<Store>);
 impl crate::installed::readiness::mailbox_read::ReadCustody for JournalCustody {
+    fn unclean_end(
+        &self,
+    ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+        None
+    }
     fn authorize(&self) -> Option<crate::discovery::performance::ReadAdmission> {
         Some(crate::discovery::performance::ReadAdmission {
             lifecycle: 1,

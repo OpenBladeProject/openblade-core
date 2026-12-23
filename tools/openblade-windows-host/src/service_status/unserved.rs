@@ -1,4 +1,4 @@
-//! Typed refusal for a well-formed v93 request that names a managed
+//! Typed refusal for a well-formed v94 request that names a managed
 //! ServiceMessages operation this composition does not serve.
 //!
 //! Managed `ControlRequestHandler.HandleUserRequestAsync` replies to an
@@ -412,9 +412,9 @@ mod tests {
         );
         for broken in [
             previous.as_str(),
-            r#"{"protocol":{"version":93},"operationFamilies":{"a":["x"],"b":["x"]}}"#,
-            r#"{"protocol":{"version":93},"operationFamilies":{"a":[""]}}"#,
-            r#"{"protocol":{"version":93}}"#,
+            r#"{"protocol":{"version":94},"operationFamilies":{"a":["x"],"b":["x"]}}"#,
+            r#"{"protocol":{"version":94},"operationFamilies":{"a":[""]}}"#,
+            r#"{"protocol":{"version":94}}"#,
             "[]",
         ] {
             assert_eq!(parse(broken), None, "{broken}");
@@ -449,7 +449,7 @@ mod tests {
             );
             // The typed refusal answers it, whatever the body.
             let request =
-                json!({"operation": operation, "version": 93, "requestId": ID, "enabled": true});
+                json!({"operation": operation, "version": 94, "requestId": ID, "enabled": true});
             let decoded = UnservedRequest::decode(&frame(&request)).unwrap();
             let reply = serde_json::to_value(StatusResponse::unsupported(&decoded)).unwrap();
             assert_eq!(reply["success"], false, "{operation}");
@@ -490,6 +490,54 @@ mod tests {
         }
     }
 
+    /// Test support stays out of every non-test build: no normal dependency
+    /// selects it, and only a `-test-support` or `-fixture` feature of this
+    /// crate may turn one on, or a platform crate's scripted or replay supplier.
+    #[test]
+    fn no_test_support_feature_reaches_a_normal_dependency() {
+        let manifest = include_str!("../../Cargo.toml");
+        let test_only = |name: &str| name.ends_with("-test-support") || name.ends_with("-fixture");
+        let mut section = "";
+        let mut feature = "";
+        let mut normal_lines = 0;
+        let mut suppliers = BTreeSet::new();
+        for line in manifest.lines().filter(|line| !line.starts_with('#')) {
+            if line.starts_with('[') {
+                section = line;
+                continue;
+            }
+            let normal =
+                section.ends_with("dependencies]") && !section.ends_with("dev-dependencies]");
+            let test_support = ["scripted", "replay", "test-support", "test-util"]
+                .iter()
+                .any(|marker| line.contains(marker));
+            if normal {
+                normal_lines += 1;
+                assert!(!test_support && !line.contains("fixture"), "{line}");
+            } else if section == "[features]" {
+                if !line.starts_with([' ', ']']) {
+                    feature = line.split_once('=').map_or("", |(name, _)| name.trim());
+                }
+                // A definition names its own feature, so judge only the values.
+                let values = line.strip_prefix(feature).unwrap_or(line);
+                let supplier = values.contains("/scripted") || values.contains("-replay");
+                let selects_test_only =
+                    values.contains("-test-support\"") || values.contains("-fixture\"");
+                if supplier || selects_test_only {
+                    assert!(test_only(feature), "{feature}: {line}");
+                }
+                if supplier {
+                    suppliers.insert(feature);
+                }
+            }
+        }
+        assert!(normal_lines > 30, "the dependency tables were not read");
+        assert!(
+            suppliers.contains("session-test-support"),
+            "the feature table was not read"
+        );
+    }
+
     #[test]
     fn every_unserved_operation_decodes_its_header_and_any_body() {
         let operations: Vec<_> = managed_operations()
@@ -502,7 +550,7 @@ mod tests {
                 json!({}),
                 json!({"profiles": {"pluggedIn": null}, "enabled": true}),
             ] {
-                let mut request = json!({"operation": operation, "version": 93, "requestId": ID});
+                let mut request = json!({"operation": operation, "version": 94, "requestId": ID});
                 request
                     .as_object_mut()
                     .unwrap()
@@ -512,7 +560,7 @@ mod tests {
                 assert_eq!(
                     reply,
                     json!({
-                        "frame": "response", "version": 93,
+                        "frame": "response", "version": 94,
                         "requestId": ID.to_ascii_lowercase(), "success": false,
                         "error": UNSUPPORTED, "status": null, "result": null,
                         "archive": null, "errorCode": null,
@@ -528,11 +576,11 @@ mod tests {
             frame(&json!({"operation": operation, "version": version, "requestId": id}))
         };
         let mut rejected = vec![
-            header(json!("notAManagedOperation"), json!(93), json!(ID)),
-            header(json!("UpdateProfiles"), json!(93), json!(ID)),
-            header(json!(""), json!(93), json!(ID)),
-            header(json!(7), json!(93), json!(ID)),
-            header(Value::Null, json!(93), json!(ID)),
+            header(json!("notAManagedOperation"), json!(94), json!(ID)),
+            header(json!("UpdateProfiles"), json!(94), json!(ID)),
+            header(json!(""), json!(94), json!(ID)),
+            header(json!(7), json!(94), json!(ID)),
+            header(Value::Null, json!(94), json!(ID)),
             header(json!("updateProfiles"), json!(51), json!(ID)),
             // The neighbouring protocols, then the current one as a string, a
             // float and an Int64 that wraps to it as an Int32.
@@ -545,27 +593,27 @@ mod tests {
                 json!((1_i64 << 32) + i64::from(PROTOCOL_VERSION)),
                 json!(ID),
             ),
-            header(json!("updateProfiles"), json!(93), json!("not-a-guid")),
+            header(json!("updateProfiles"), json!(94), json!("not-a-guid")),
             header(
                 json!("updateProfiles"),
-                json!(93),
+                json!(94),
                 json!("00000000-0000-0000-0000-000000000000"),
             ),
-            header(json!("updateProfiles"), json!(93), json!(1)),
-            frame(&json!({"operation": "updateProfiles", "version": 93})),
-            frame(&json!({"version": 93, "requestId": ID})),
-            frame(&json!(["updateProfiles", 93, ID])),
+            header(json!("updateProfiles"), json!(94), json!(1)),
+            frame(&json!({"operation": "updateProfiles", "version": 94})),
+            frame(&json!({"version": 94, "requestId": ID})),
+            frame(&json!(["updateProfiles", 94, ID])),
             frame(&json!("updateProfiles")),
             format!(
-                r#"{{"operation":"updateProfiles","operation":"setHyperBoost","version":93,"requestId":"{ID}"}}"#
+                r#"{{"operation":"updateProfiles","operation":"setHyperBoost","version":94,"requestId":"{ID}"}}"#
             )
             .into_bytes(),
             format!(
-                r#"{{"operation":"updateProfiles","version":93,"requestId":"{ID}","profiles":{{"a":1,"a":2}}}}"#
+                r#"{{"operation":"updateProfiles","version":94,"requestId":"{ID}","profiles":{{"a":1,"a":2}}}}"#
             )
             .into_bytes(),
             format!(
-                r#"{{"operation":"updateProfiles","version":93,"requestId":"{ID}","$serde_json::private::Number":"1"}}"#
+                r#"{{"operation":"updateProfiles","version":94,"requestId":"{ID}","$serde_json::private::Number":"1"}}"#
             )
             .into_bytes(),
             b"{\"operation\":\"updateProfiles\"".to_vec(),
@@ -575,7 +623,7 @@ mod tests {
             .into_iter()
             .filter(|served| StatusRequest::serves(served))
         {
-            rejected.push(header(json!(served), json!(93), json!(ID)));
+            rejected.push(header(json!(served), json!(94), json!(ID)));
         }
         for payload in rejected {
             let error = UnservedRequest::decode(&payload).unwrap_err();

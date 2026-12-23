@@ -18,13 +18,11 @@ managed Session Agent and its GPU endpoint are unchanged.
   - Pipe `OpenBlade.Session.Gpu.v2.<16 hex>`, the managed hash of
     `<user SID>|<session>`, and the managed one-SID protected ACL. Three
     instances: managed's two (the connection being served and the next
-    listener) and the one the native claim holds.
+    listener) and the one the
+    [sign-in lease](windows-native-agent-sign-in-lease.md) holds.
   - The managed v2 request and response format, 64 KiB frames, 2 s frame
     deadlines and a 20 s dispatch deadline.
   - The managed status and error strings, and the 128-app and 128-target caps.
-- `Readiness::native_endpoints` sets only `gpu` for this build. Nothing in
-  the installed Agent reads it yet; it records which role this endpoint
-  completes for the later readiness gate.
 - The GPU endpoint runs beside the Battery and Display endpoints under one
   feature lifetime. Stop signals every endpoint and waits for each to finish.
   Stop during a close leaves the remaining targets unattempted and writes no

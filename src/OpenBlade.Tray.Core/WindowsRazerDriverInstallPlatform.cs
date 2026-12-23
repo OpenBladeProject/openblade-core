@@ -194,21 +194,6 @@ internal sealed partial class WindowsRazerDriverInstallPlatform : IRazerDriverIn
         return Equal(commonHash, recipe.CommonHash) && Equal(deviceHash, recipe.DeviceHash);
     }
 
-    private static bool ServiceBindingsAdmitted(RegistryKey registry, RazerKeyboardDriverRecipe recipe)
-    {
-        foreach (string name in new[] { "RzCommon", recipe.DeviceService })
-        {
-            using RegistryKey? service = registry.OpenSubKey(@"SYSTEM\CurrentControlSet\Services\" + name);
-            int? type = service?.GetValue("Type") is int value ? value : null;
-            string? path = service?.GetValue("ImagePath", null, RegistryValueOptions.DoNotExpandEnvironmentNames) as string;
-            if (!AdmitServiceBinding(service is not null, type, path, name))
-            {
-                return false;
-            }
-        }
-        return true;
-    }
-
     internal static bool AdmitServiceBinding(bool present, int? type, string? imagePath, string expectedService) =>
         !present || type == 1 && Equal(imagePath, @"\SystemRoot\System32\drivers\" + expectedService + ".sys");
 

@@ -822,6 +822,36 @@ public sealed class NativeThermalHistoryTests : IDisposable
         Assert.Equal(33, cases);
         Assert.Equal(4096, NativeOwnerCustody.MaximumRecords);
     }
+    // The bound is a comparison, not only a number: a history of exactly
+    // MaximumRecords loads and retires, and one record more is refused for
+    // its length, as durable_owner.rs refuses it.
+    [Fact]
+    public void AnOwnerHistoryLoadsAtItsBoundAndNotPastIt()
+    {
+        using var files = ManagedMailboxCorrectionTests.Bootstrap();
+        string artifact = new string('3', 64) + "-service";
+        string[] whole = ["Reserved", "Active", "Retiring", "Retired"];
+        byte[]? previous = null;
+        int sequence = 0;
+        void Append(string phase, int run)
+        {
+            byte[] bytes = NativeCanonical.Lines("OpenBlade.NativeOwner.v1", phase, (++sequence).ToString(CultureInfo.InvariantCulture), previous is null ? new string('0', 64) : NativeCanonical.Digest(previous),
+                new string('1', 32), new string('2', 32), artifact, $"{run}:1", run.ToString("x64", CultureInfo.InvariantCulture));
+            // Written directly: the reader checks each file as it finds it, and
+            // 4,097 guarded publications would take most of the run.
+            File.WriteAllBytes(Path.Combine(files.Root, "owner", $"owner-{sequence:D20}.bin"), bytes);
+            previous = bytes;
+        }
+        // Successive processes of one generation, each a whole run.
+        int runs = NativeOwnerCustody.MaximumRecords / whole.Length;
+        for (int run = 1; run <= runs; run++) { foreach (string phase in whole) { Append(phase, run); } }
+        Assert.Equal(NativeOwnerCustody.MaximumRecords, sequence);
+        using (var owner = NativeOwnerCustody.AcquireRetiredOwner(files)) { Assert.Equal(runs, owner.References.Length); }
+        Append("Reserved", runs + 1);
+        var error = Assert.Throws<NativeRecoveryException>(() => NativeOwnerCustody.AcquireRetiredOwner(files));
+        Assert.Equal(NativeRecoveryReason.FirmwareOwnerUnresolved, error.Reason);
+        Assert.Equal("Native owner history exceeds its bound.", error.InnerException?.Message);
+    }
     // A Service that stopped cleanly and started again in the same generation
     // leaves two launches and two owner runs of one epoch. Retirement, the
     // generation proof, managed resolution and the next epoch take them as one

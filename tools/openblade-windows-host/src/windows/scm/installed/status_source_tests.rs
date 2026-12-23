@@ -535,7 +535,7 @@ async fn guarded_no_reader_opens_metadata_but_certifies_only_own_transport_attem
         status["message"]
             .as_str()
             .unwrap()
-            .contains("before native I/O")
+            .contains("could not start reading this laptop")
     );
     assert!(
         source
@@ -578,6 +578,12 @@ async fn guarded_sticky_read_loss_retains_current_metadata_and_expires_both_proj
         state: AtomicU8,
     }
     impl ReadCustody for Custody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             if !self.mapping.load(Ordering::Acquire) {
                 self.revoke();
@@ -1161,6 +1167,12 @@ async fn each_metadata_observation_is_one_presence_probe() {
     use std::sync::atomic::AtomicUsize;
     struct Custody;
     impl ReadCustody for Custody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             Some(ReadAdmission {
                 lifecycle: 1,
@@ -1254,6 +1266,12 @@ async fn a_stalled_metadata_observation_is_no_presence_probe() {
     use std::sync::atomic::AtomicUsize;
     struct Custody;
     impl ReadCustody for Custody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(
+            &self,
+        ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+            None
+        }
         fn authorize(&self) -> Option<ReadAdmission> {
             Some(ReadAdmission {
                 lifecycle: 1,

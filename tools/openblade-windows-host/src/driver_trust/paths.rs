@@ -26,12 +26,12 @@ pub(crate) fn is_rooted(path: &str) -> bool {
     path.starts_with(separator) || drive(path)
 }
 
-/// `Path.IsPathFullyQualified`: a drive with a separator, or a UNC or
-/// device prefix.
+/// `Path.IsPathFullyQualified`: a drive with a separator, or a separator
+/// followed by another (a UNC or device path) or by `?` (`\??\`, `/?/`).
 pub(crate) fn is_fully_qualified(path: &str) -> bool {
     let mut characters = path.chars();
     match (characters.next(), characters.next()) {
-        (Some(first), Some(second)) if separator(first) && separator(second) => true,
+        (Some(first), Some(second)) if separator(first) => second == '?' || separator(second),
         _ => drive(path) && path[2..].starts_with(separator),
     }
 }
@@ -51,6 +51,12 @@ pub(crate) fn combine(root: &str, child: &str) -> String {
 /// `Path.GetFullPath` of a fully qualified drive path: separators become
 /// `\`, repeats collapse, `.` and `..` resolve (never above the root), and
 /// the root keeps its trailing separator. Anything else is None.
+///
+/// `GetFullPath` also drops some periods and spaces that end a segment, as
+/// every Win32 open does. The kernel reads a service's `ImagePath` as it is
+/// written, so such a spelling can name another file there than the one
+/// opened here: it is None too, never the shortened path. Windows itself
+/// decides, by its own lexical normalization, which spellings those are.
 pub(crate) fn full_path(path: &str) -> Option<String> {
     if !drive(path) || !path[2..].starts_with(separator) {
         return None;
@@ -65,13 +71,13 @@ pub(crate) fn full_path(path: &str) -> Option<String> {
             other => segments.push(other),
         }
     }
-    let root = format!("{}:\\", path[..1].to_ascii_uppercase());
-    let mut full = root;
-    full.push_str(&segments.join("\\"));
+    let mut full = format!("{}\\{}", &path[..2], segments.join("\\"));
     if path.ends_with(separator) && !segments.is_empty() {
         full.push('\\');
     }
-    Some(full)
+    std::path::absolute(path)
+        .is_ok_and(|windows| windows.as_os_str() == full.as_str())
+        .then_some(full)
 }
 
 /// `Path.GetFileName`.

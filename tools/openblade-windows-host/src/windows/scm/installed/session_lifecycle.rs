@@ -16,8 +16,8 @@ use std::{io, rc::Rc, sync::Arc};
 use tokio::sync::Mutex;
 
 use super::windows::{Caller, Stream};
-use super::{ExchangeError, StatusSource, refresh_caller};
-use crate::service_frame::{encode, write_payload};
+use super::{ExchangeError, StatusSource, encode_frame, refresh_caller};
+use crate::service_frame::write_payload;
 use crate::service_status::{StatusRequest, StatusResponse};
 
 #[cfg(feature = "service-session-power-relay-v1")]
@@ -58,7 +58,7 @@ fn outcome(status: u8, message: &str) -> io::Result<serde_json::Value> {
 }
 
 async fn reply(stream: &mut dyn Stream, response: &StatusResponse) -> Result<(), ExchangeError> {
-    let payload = encode(response).map_err(ExchangeError::Runtime)?;
+    let payload = encode_frame(response)?;
     write_payload(stream, &payload)
         .await
         .map_err(ExchangeError::Client)

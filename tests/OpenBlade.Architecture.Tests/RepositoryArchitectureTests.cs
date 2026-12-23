@@ -33,8 +33,6 @@ public sealed class RepositoryArchitectureTests
                 && pair.Key != Path.Combine(sourceDirectory, "OpenBlade.Protocol", "FanStopAdapterPowerReader.cs")
                 && pair.Key != Path.Combine(sourceDirectory, "OpenBlade.Protocol", "ExperimentalBladeFactory.cs")
                 && !pair.Key.EndsWith("GetterCandidateProbeRunner.cs")
-                && pair.Key != Path.Combine(sourceDirectory, "OpenBlade.Protocol", "Rz090528HyperBoostValidation.cs")
-                && pair.Key != Path.Combine(sourceDirectory, "OpenBlade.Protocol", "Rz090528PadlessHyperBoostValidation.cs")
                 // The attended Capture runner uses only candidate identity metadata;
                 // this does not admit another feature-report composition point.
                 && pair.Key != Path.Combine(sourceDirectory, "OpenBlade.FanStop.Core", "So6120WindowsSupervisedMetadata.cs")
@@ -56,8 +54,6 @@ public sealed class RepositoryArchitectureTests
                 "GetterCandidateProbeRunner.cs",
                 "ProductionBatteryFactory.cs",
                 "ProductionLightingFactory.cs",
-                "Rz090528HyperBoostValidation.cs",
-                "Rz090528PadlessHyperBoostValidation.cs",
                 "WindowsCoolingPadDeviceProvider.cs",
             ],
             composition);

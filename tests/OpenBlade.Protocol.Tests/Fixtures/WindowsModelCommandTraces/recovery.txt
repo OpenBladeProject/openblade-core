@@ -33,7 +33,7 @@ for 02C5 02C7 = protocol-failed PayloadValidator paused @02 #c146806518
   G 0D/82 01020000 > 01020500
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020500
-for 0255 028C 028A 028B = protocol-failed PayloadValidator paused @01 #c146806518
+for 0255 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator paused @01 #c146806518
 for 02A0 = protocol-failed PayloadValidator paused @02 #5990416b4f
 for 02B6 = protocol-failed PayloadValidator paused @01 #4320ce54bb
   G 0D/82 01010000 > 01010500
@@ -121,7 +121,7 @@ for 02C5 02C7 = ok Balanced/Automatic @02 #bc22c8a40c
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0255 028C 028A 028B = ok Balanced/Automatic @01 #bc22c8a40c
+for 0255 028C 028A 028B 029E 02E1 = ok Balanced/Automatic @01 #bc22c8a40c
 for 02A0 = ok Balanced/Automatic @02 #8d0ff8a036
 for 02B6 = ok Balanced/Automatic @01 #c99ebe7ac0
   G 0D/82 01010000 > 01010500
@@ -211,7 +211,7 @@ for 02C5 02C7 = ok Silent/Automatic @02 #3daec458b2
   G 0D/82 01020000 > 01020500
   G@01 0D/82 01010000 > 01010500
   G 0D/82 01020000 > 01020500
-for 0255 028C 028A 028B = ok Silent/Automatic @01 #3daec458b2
+for 0255 028C 028A 028B 029E 02E1 = ok Silent/Automatic @01 #3daec458b2
 for 02A0 = ok Silent/Automatic @02 #ef2ba30c78
 for 02B6 = ok Silent/Automatic @01 #6b3f1c8cb1
   G 0D/82 01010000 > 01010500
@@ -301,7 +301,7 @@ for 02C5 02C7 = protocol-failed PayloadValidator paused @02 #0eb25fd1db
   G 0D/82 01020000 > 01020500
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020500
-for 0255 028C 028A 028B = protocol-failed PayloadValidator paused @01 #0eb25fd1db
+for 0255 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator paused @01 #0eb25fd1db
 for 02A0 = protocol-failed PayloadValidator paused @02 #409588be89
 for 02B6 = protocol-failed PayloadValidator paused @01 #6212d1a5b9
   G 0D/82 01010000 > 01010500
@@ -383,7 +383,7 @@ for 029F 029D = ok Custom/Automatic cpu=Medium gpu=Medium @01 #894a079b1b
   G 0D/87 000200 > 000201
   G 07/8F 00 > 00
 for 02C5 02C7 = protocol-failed PayloadValidator paused @02 #c77a127ae5
-for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = protocol-failed PayloadValidator paused @01 #c77a127ae5
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = protocol-failed PayloadValidator paused @01 #c77a127ae5
 for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #bb7940d540
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -454,7 +454,7 @@ for 029F 029D = protocol-failed PayloadValidator paused @01 #bbbceb700c
   G@01 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020400
 for 02C5 02C7 = ok Balanced/Automatic @02 #91a7e45e00
-for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = ok Balanced/Automatic @01 #91a7e45e00
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Balanced/Automatic @01 #91a7e45e00
 for 02A0 = protocol-failed PayloadValidator paused @02 #51ef86cf53
   G 0D/82 00010000 > 00010400
   G 0D/82 00020000 > 00020400
@@ -537,7 +537,7 @@ for 02C5 02C7 = protocol-failed PayloadValidator paused @02 #e31193ba95
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010400
   G 0D/82 01020000 > 01020000
-for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = protocol-failed PayloadValidator paused @01 #e31193ba95
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = protocol-failed PayloadValidator paused @01 #e31193ba95
 for 02A0 = protocol-failed PayloadValidator paused @02 #ce433ff8ff
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -621,7 +621,7 @@ for 02C5 02C7 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #ff416ba66a
   G 0D/82 01020000 > 01020400
   G 0D/87 010100 > 010101
   G 0D/87 010200 > 010201
-for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #ff416ba66a
+for 0255 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0245 024D 0256 026E 026D 029E 02E1 = ok Custom/Automatic cpu=Medium gpu=Medium @01 #ff416ba66a
 for 02A0 = ok Custom/Automatic cpu=Medium gpu=Medium @02 #1489e88c39
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -775,7 +775,7 @@ for 02C5 02B7 02B8 02C7 = protocol-failed PayloadValidator paused @02 #e3436c212
   G 0D/82 01020000 > 01020001
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020001
-for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = protocol-failed PayloadValidator paused @01 #e3436c2125
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = protocol-failed PayloadValidator paused @01 #e3436c2125
 for 02A0 = protocol-failed PayloadValidator paused @02 #22ada7bc9c
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
@@ -833,7 +833,7 @@ for 02C5 02B7 02B8 02C7 = ok Balanced/Automatic @02 #8013fec73b
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 = ok Balanced/Automatic @01 #8013fec73b
+for 0255 02B6 0270 028C 028A 028B 0234 024B 024C 0276 0279 0253 0268 026F 0245 0246 024D 0256 026E 026D 027A 029E 023A 023B 0233 0240 0239 024A 0252 0259 02E1 = ok Balanced/Automatic @01 #8013fec73b
 for 02A0 = ok Balanced/Automatic @02 #035fe6227a
   G 0D/82 00010000 > 00010001
   G 0D/82 00020000 > 00020001
@@ -1090,7 +1090,7 @@ for 0270 028C = protocol-failed PayloadValidator paused @01 #278ee0a306
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020000
-for 028A 0276 = protocol-failed PayloadValidator paused @01 #1b829b1bb6
+for 028A 0276 029E 02E1 = protocol-failed PayloadValidator paused @01 #1b829b1bb6
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1119,7 +1119,7 @@ for 028A 0276 = protocol-failed PayloadValidator paused @01 #1b829b1bb6
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020000
-for 028B = protocol-failed PayloadValidator paused @01 #86777f99ca
+for 028B 0239 = protocol-failed PayloadValidator paused @01 #86777f99ca
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1148,7 +1148,7 @@ for 028B = protocol-failed PayloadValidator paused @01 #86777f99ca
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020000
-for 0234 024B 024C 0253 0245 = protocol-failed PayloadValidator paused @01 #80d5c49ce8
+for 0234 024B 024C 0253 0245 024D 026D 023A 023B = protocol-failed PayloadValidator paused @01 #80d5c49ce8
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1177,7 +1177,7 @@ for 0234 024B 024C 0253 0245 = protocol-failed PayloadValidator paused @01 #80d5
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020000
-for 0279 = protocol-failed PayloadValidator paused @01 #1debf8f64f
+for 0279 0256 026E = protocol-failed PayloadValidator paused @01 #1debf8f64f
 for 0268 = protocol-failed PayloadValidator paused @01 #a97b965391
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -1207,7 +1207,7 @@ for 0268 = protocol-failed PayloadValidator paused @01 #a97b965391
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010001
   G 0D/82 01020000 > 01020000
-for 026F = protocol-failed PayloadValidator paused @01 #4993657127
+for 026F 027A = protocol-failed PayloadValidator paused @01 #4993657127
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1246,6 +1246,64 @@ for 0246 = protocol-failed PayloadValidator paused @01 #22ce00d9cb
   G 0D/82 01020000 > 01020000
   G 0D/81 010100 > 010123
   G 0D/81 010200 > 010223
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/02 01010001 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+for 0233 0240 = protocol-failed PayloadValidator paused @01 #edac72ddb7
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/81 010100 > 010128
+  G 0D/81 010200 > 010228
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/02 01010001 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+for 024A 0252 0259 = protocol-failed PayloadValidator paused @01 #96f73721b2
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/81 010100 > 010119
+  G 0D/81 010200 > 010219
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/83 000000000000000000000000 > 000000000000140023003700
@@ -1610,7 +1668,7 @@ for 0270 028C = ok Balanced/Fixed @01 #df71a5c681
   G 0D/82 01020000 > 01020001
   G 0D/81 010100 > 010121
   G 0D/81 010200 > 010221
-for 028A 0276 = ok Balanced/Fixed @01 #f52591b6f0
+for 028A 0276 029E 02E1 = ok Balanced/Fixed @01 #f52591b6f0
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1655,7 +1713,7 @@ for 028A 0276 = ok Balanced/Fixed @01 #f52591b6f0
   G 0D/82 01020000 > 01020001
   G 0D/81 010100 > 010122
   G 0D/81 010200 > 010222
-for 028B = ok Balanced/Fixed @01 #0d981adab1
+for 028B 0239 = ok Balanced/Fixed @01 #0d981adab1
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1700,7 +1758,7 @@ for 028B = ok Balanced/Fixed @01 #0d981adab1
   G 0D/82 01020000 > 01020001
   G 0D/81 010100 > 010116
   G 0D/81 010200 > 010216
-for 0234 024B 024C 0253 0245 = ok Balanced/Fixed @01 #9ecbadbbb9
+for 0234 024B 024C 0253 0245 024D 026D 023A 023B = ok Balanced/Fixed @01 #9ecbadbbb9
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1745,7 +1803,7 @@ for 0234 024B 024C 0253 0245 = ok Balanced/Fixed @01 #9ecbadbbb9
   G 0D/82 01020000 > 01020001
   G 0D/81 010100 > 010125
   G 0D/81 010200 > 010225
-for 0279 = ok Balanced/Fixed @01 #78d043298e
+for 0279 0256 026E = ok Balanced/Fixed @01 #78d043298e
 for 0268 = ok Balanced/Fixed @01 #a8af15ded6
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -1791,7 +1849,7 @@ for 0268 = ok Balanced/Fixed @01 #a8af15ded6
   G 0D/82 01020000 > 01020001
   G 0D/81 010100 > 010124
   G 0D/81 010200 > 010224
-for 026F = ok Balanced/Fixed @01 #1cd4d45adf
+for 026F 027A = ok Balanced/Fixed @01 #1cd4d45adf
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -1881,6 +1939,96 @@ for 0246 = ok Balanced/Fixed @01 #ec91f3a6c9
   G 0D/82 01020000 > 01020001
   G 0D/81 010100 > 010123
   G 0D/81 010200 > 010223
+for 0233 0240 = ok Balanced/Fixed @01 #b977ea2c75
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/81 010100 > 010128
+  G 0D/81 010200 > 010228
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/02 01010001 > =
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/02 01020001 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G 0D/81 010100 > 010128
+  G 0D/81 010200 > 010228
+for 024A 0252 0259 = ok Balanced/Fixed @01 #e92063575e
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/81 010100 > 010119
+  G 0D/81 010200 > 010219
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/02 01010001 > =
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/02 01020001 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G@01 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010001
+  G 0D/82 01020000 > 01020001
+  G 0D/81 010100 > 010119
+  G 0D/81 010200 > 010219
 
 case fan-fixed-targets-first first reply lost
 for 029F 029D = ok Balanced/Automatic @01 #256a261b45
@@ -1930,7 +2078,7 @@ for 02C5 = ok Balanced/Automatic @02 #cbaa52103a
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0255 0246 = ok Balanced/Automatic @01 #cbaa52103a
+for 0255 0246 024A 0252 0259 = ok Balanced/Automatic @01 #cbaa52103a
 for 02A0 = ok Balanced/Automatic @02 #9a1f00be8f
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -2070,7 +2218,7 @@ for 02C7 = ok Balanced/Automatic @02 #eb422f1d0a
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0270 028C 026F = ok Balanced/Automatic @01 #374a4bec03
+for 0270 028C 026F 027A = ok Balanced/Automatic @01 #374a4bec03
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -2099,7 +2247,7 @@ for 0270 028C 026F = ok Balanced/Automatic @01 #374a4bec03
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 028A 0234 024C 0276 0268 = ok Balanced/Automatic @01 #eb422f1d0a
+for 028A 0234 024C 0276 0268 029E 02E1 = ok Balanced/Automatic @01 #eb422f1d0a
 for 028B = ok Balanced/Automatic @01 #8038886139
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -2129,7 +2277,7 @@ for 028B = ok Balanced/Automatic @01 #8038886139
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 024B 0253 0245 = ok Balanced/Automatic @01 #749fd9eab0
+for 024B 0253 0245 024D 026D 023A 023B 0239 = ok Balanced/Automatic @01 #749fd9eab0
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -2158,7 +2306,7 @@ for 024B 0253 0245 = ok Balanced/Automatic @01 #749fd9eab0
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0279 = ok Balanced/Automatic @01 #a4f3d39ed7
+for 0279 0256 026E = ok Balanced/Automatic @01 #a4f3d39ed7
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -2177,6 +2325,35 @@ for 0279 = ok Balanced/Automatic @01 #a4f3d39ed7
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
   S 0D/01 01012B > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+for 0233 0240 = ok Balanced/Automatic @01 #a4d39358f9
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/81 010100 > 01010A
+  G 0D/81 010200 > 01020A
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/01 010132 > lost
   got indeterminate paused
   do repeat on a new session
   G@01 0D/82 01010000 > 01010000
@@ -2251,7 +2428,7 @@ for 02C5 = ok Balanced/Automatic @02 #b0117e4545
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0255 0246 = ok Balanced/Automatic @01 #b0117e4545
+for 0255 0246 024A 0252 0259 = ok Balanced/Automatic @01 #b0117e4545
 for 02A0 = ok Balanced/Automatic @02 #89d932f02a
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
@@ -2441,7 +2618,7 @@ for 02C7 = ok Balanced/Automatic @02 #3dc396e0c6
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0270 028C 026F = ok Balanced/Automatic @01 #54d296f451
+for 0270 028C 026F 027A = ok Balanced/Automatic @01 #54d296f451
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -2481,7 +2658,7 @@ for 0270 028C 026F = ok Balanced/Automatic @01 #54d296f451
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 028A 0234 024C 0276 0268 = ok Balanced/Automatic @01 #3dc396e0c6
+for 028A 0234 024C 0276 0268 029E 02E1 = ok Balanced/Automatic @01 #3dc396e0c6
 for 028B = ok Balanced/Automatic @01 #925434ead5
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
@@ -2522,7 +2699,7 @@ for 028B = ok Balanced/Automatic @01 #925434ead5
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 024B 0253 0245 = ok Balanced/Automatic @01 #49d858182f
+for 024B 0253 0245 024D 026D 023A 023B 0239 = ok Balanced/Automatic @01 #49d858182f
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -2562,7 +2739,7 @@ for 024B 0253 0245 = ok Balanced/Automatic @01 #49d858182f
   G 0D/82 01020000 > 01020000
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
-for 0279 = ok Balanced/Automatic @01 #bad9b248cd
+for 0279 0256 026E = ok Balanced/Automatic @01 #bad9b248cd
   G 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 0D/82 01010000 > 01010000
@@ -2592,6 +2769,46 @@ for 0279 = ok Balanced/Automatic @01 #bad9b248cd
   G 0D/82 01020000 > 01020000
   G 07/8C 0000 > 1111
   S 0D/01 01022B > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+for 0233 0240 = ok Balanced/Automatic @01 #dd17987dcf
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/81 010100 > 01010A
+  G 0D/81 010200 > 01020A
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/01 010132 > =
+  G 0D/81 010100 > 010132
+  G 0D/81 010200 > 01020A
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/83 000000000000000000000000 > 000000000000140023003700
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/8C 0000 > 1111
+  S 0D/01 010232 > lost
   got indeterminate paused
   do repeat on a new session
   G@01 0D/82 01010000 > 01010000
@@ -2653,8 +2870,9 @@ for 02A0 = ok Balanced/Automatic limit=80 full-charge=off logo=Off @02 #6ae1e7fa
   G 07/92 00 > D0
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B6 = ok Balanced/Automatic limit=80 independent[brightness=100 logo=Off] @01 #26705cd27e
+for 02B6 = ok Balanced/Automatic limit=80 full-charge=off independent[brightness=100 logo=Off] @01 #ee7083af94
   G 07/92 00 > 50
+  G 07/8F 00 > 00
   S 07/12 D0 > lost
   got indeterminate paused
   do repeat on a new session
@@ -2669,8 +2887,10 @@ for 02B6 = ok Balanced/Automatic limit=80 independent[brightness=100 logo=Off] @
   G 07/92 00 > D0
   G 03/83 010500 > 0105FF
   G 03/80 000400 > 000400
-for 02B7 02B8 = ok Balanced/Automatic limit=80 lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @02 #0e183ad2dd
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Balanced/Automatic limit=80 full-charge=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @02 #c06ae39a67
   G 07/92 00 > 50
+  G 07/8F 00 > 00
   S 07/12 D0 > lost
   got indeterminate paused
   do repeat on a new session
@@ -2688,6 +2908,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=80 lighting=Off 0% logo=Off independ
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=80 full-charge=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off vapor-chamber=on touchpad=on] @02 #580d042f48
   G 07/92 00 > 50
   G 07/8F 00 > 00
@@ -2712,6 +2933,24 @@ for 02C7 = ok Balanced/Automatic limit=80 full-charge=off lighting=Off 0% logo=O
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
 for 028C 028B = ok Balanced/Automatic limit=80 lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @01 #0e183ad2dd
+  G 07/92 00 > 50
+  S 07/12 D0 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > D0
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000500000000000000000000
+  G 03/80 000400 > 000400
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > 000400
 for 028A = ok Balanced/Automatic limit=80 lighting=Off 0% independent[brightness=100 logo=unknown] @01 #8a1b806159
   G 07/92 00 > 50
   S 07/12 D0 > lost
@@ -2729,6 +2968,39 @@ for 028A = ok Balanced/Automatic limit=80 lighting=Off 0% independent[brightness
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/83 000500 > 0005FF
+for 029E = ok Balanced/Automatic limit=80 independent[brightness=100 logo=unknown] @01 #b9e201b8e6
+  G 07/92 00 > 50
+  S 07/12 D0 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > D0
+  G 03/83 010500 > 0105FF
+for 02E1 = ok Balanced/Automatic limit=80 full-charge=off independent[brightness=100 logo=Off] @01 #051b368404
+  G 07/92 00 > 50
+  G 07/8F 00 > 00
+  S 07/12 D0 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > D0
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case charge-limit-off first reply lost
 for 029F 029D = ok Balanced/Automatic limit=off logo=Off @01 #df15b7e870
@@ -2780,8 +3052,9 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #fe8314a
   G 07/92 00 > 50
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B6 = ok Balanced/Automatic limit=off independent[brightness=100 logo=Off] @01 #91f2fd3069
+for 02B6 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=100 logo=Off] @01 #11587bb33d
   G 07/92 00 > D0
+  G 07/8F 00 > 00
   S 07/12 50 > lost
   got indeterminate paused
   do repeat on a new session
@@ -2796,8 +3069,10 @@ for 02B6 = ok Balanced/Automatic limit=off independent[brightness=100 logo=Off] 
   G 07/92 00 > 50
   G 03/83 010500 > 0105FF
   G 03/80 000400 > 000400
-for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @02 #5a9a70453f
+  G 07/8F 00 > 00
+for 02B7 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @02 #059d0bdab5
   G 07/92 00 > D0
+  G 07/8F 00 > 00
   S 07/12 50 > lost
   got indeterminate paused
   do repeat on a new session
@@ -2815,6 +3090,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off indepen
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off vapor-chamber=on touchpad=on] @02 #cb13ddb6ee
   G 07/92 00 > D0
   G 07/8F 00 > 00
@@ -2839,6 +3115,24 @@ for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
 for 028C 028B = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @01 #5a9a70453f
+  G 07/92 00 > D0
+  S 07/12 50 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000500000000000000000000
+  G 03/80 000400 > 000400
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > 000400
 for 028A = ok Balanced/Automatic limit=off lighting=Off 0% independent[brightness=100 logo=unknown] @01 #7e1f33ddee
   G 07/92 00 > D0
   S 07/12 50 > lost
@@ -2856,6 +3150,39 @@ for 028A = ok Balanced/Automatic limit=off lighting=Off 0% independent[brightnes
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/83 000500 > 0005FF
+for 029E = ok Balanced/Automatic limit=off independent[brightness=100 logo=unknown] @01 #742ae05d84
+  G 07/92 00 > D0
+  S 07/12 50 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 0105FF
+for 02E1 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=100 logo=Off] @01 #9eb19f846c
+  G 07/92 00 > D0
+  G 07/8F 00 > 00
+  S 07/12 50 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case hyperboost-enter first reply lost
 for 029F 029D = protocol-failed PayloadValidator paused @01 #e9dc13a471
@@ -3084,7 +3411,7 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #d460c5e
   G 07/92 00 > 50
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off independent[brightness=40 logo=Off] @02 #2a7d63940a
+for 02B7 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=Off independent[brightness=40 logo=Off] @02 #3f864a89f5
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/03 000566 > lost
@@ -3104,6 +3431,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off indepen
   G 03/80 000400 > 000400
   G 03/83 000500 > 000566
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=Off independent[brightness=40 logo=Off vapor-chamber=on touchpad=on] @02 #1b7071fee7
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
@@ -3127,7 +3455,7 @@ for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
-for 0270 024B 0276 0279 = ok Balanced/Automatic independent[brightness=40 logo=Off] @01 #4a88c925db
+for 0270 024B 0276 0279 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=40 logo=Off] @01 #4a88c925db
   G 03/83 010500 > 0105FF
   S 03/03 010566 > lost
   got indeterminate paused
@@ -3199,6 +3527,52 @@ for 0245 = ok Balanced/Automatic lighting=Breathing Random 50% logo=Off independ
   G 03/80 000400 > 000400
   G 03/83 000500 > 000580
   G 03/80 000400 > 000400
+for 024D 027A 023B 0240 0239 024A 0252 0259 = ok Balanced/Automatic independent[brightness=40 logo=unknown] @01 #fef00b1c1f
+  G 03/83 010500 > 0105FF
+  S 03/03 010566 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 010566
+for 029E = ok Balanced/Automatic limit=off independent[brightness=40 logo=unknown] @01 #2bf76e1498
+  G 03/83 010500 > 0105FF
+  S 03/03 010566 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 010566
+for 02E1 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=40 logo=Off] @01 #5b2316e01b
+  G 03/83 010500 > 0105FF
+  S 03/03 010566 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 010566
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case effect second reply lost
 for 029F = ok Balanced/Automatic limit=off logo=Off @01 #ae6a6588fa
@@ -3294,7 +3668,7 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #7e29075
   G 07/92 00 > 50
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Breathing Random 40% logo=Off independent[brightness=40 logo=Off] @02 #13d20ef95d
+for 02B7 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Random 40% logo=Off independent[brightness=40 logo=Off] @02 #7d80ef0974
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 03/03 000566 > =
@@ -3316,6 +3690,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Breathing Random 40% lo
   G 03/80 000400 > 000400
   G 03/83 000500 > 000566
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Random 40% logo=Off independent[brightness=40 logo=Off vapor-chamber=on touchpad=on] @02 #911b72c2e9
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
@@ -3341,7 +3716,7 @@ for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Ra
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
-for 0270 024B 0276 0279 = ok Balanced/Automatic independent[brightness=40 logo=Off] @01 #86864bd9ef
+for 0270 024B 0276 0279 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=40 logo=Off] @01 #86864bd9ef
   G 03/83 010500 > 0105FF
   S 03/03 010566 > =
   G 03/83 010500 > 010566
@@ -3424,6 +3799,58 @@ for 0245 = ok Balanced/Automatic lighting=Breathing Random 40% logo=Off independ
   G 03/80 000400 > 000400
   G 03/83 000500 > 000566
   G 03/80 000400 > 000400
+for 024D 027A 023B 0240 0239 024A 0252 0259 = ok Balanced/Automatic independent[brightness=40 logo=unknown] @01 #2d3e2378b6
+  G 03/83 010500 > 0105FF
+  S 03/03 010566 > =
+  G 03/83 010500 > 010566
+  S 03/0A 0303 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 010566
+for 029E = ok Balanced/Automatic limit=off independent[brightness=40 logo=unknown] @01 #59df4e9863
+  G 03/83 010500 > 0105FF
+  S 03/03 010566 > =
+  G 03/83 010500 > 010566
+  S 03/0A 0303 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 010566
+for 02E1 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=40 logo=Off] @01 #b5ddb6231f
+  G 03/83 010500 > 0105FF
+  S 03/03 010566 > =
+  G 03/83 010500 > 010566
+  S 03/0A 0303 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 010566
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case effect-static-color first reply lost
 for 029F = ok Balanced/Automatic limit=off logo=Off @01 #e0bedb7848
@@ -3509,7 +3936,7 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #4cd0f8c
   G 07/92 00 > 50
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B8 = ok Balanced/Automatic limit=off lighting=Static 801020 100% logo=Off independent[brightness=100 logo=Off] @02 #101f240900
+for 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Static 801020 100% logo=Off independent[brightness=100 logo=Off] @02 #e032e76625
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   S 0F/02 000501000001801020 > lost
@@ -3529,6 +3956,7 @@ for 02B8 = ok Balanced/Automatic limit=off lighting=Static 801020 100% logo=Off 
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Static 801020 100% logo=Off independent[brightness=100 logo=Off vapor-chamber=on touchpad=on] @02 #4d220703d6
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
@@ -3552,7 +3980,7 @@ for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Static 80102
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
-for 0270 024B 0276 0279 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #6fe2dfbf07
+for 0270 024B 0276 0279 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #6fe2dfbf07
   G 03/83 010500 > 0105FF
   S 03/0A 06801020 > lost
   got indeterminate paused
@@ -3606,6 +4034,52 @@ for 0245 = ok Balanced/Automatic lighting=Static 801020 50% logo=Off independent
   G 03/80 000400 > 000400
   G 03/83 000500 > 000580
   G 03/80 000400 > 000400
+for 024D 027A 023B 0240 0239 024A 0252 0259 = ok Balanced/Automatic independent[brightness=100 logo=unknown] @01 #315fd63bbd
+  G 03/83 010500 > 0105FF
+  S 03/0A 06801020 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 0105FF
+for 029E = ok Balanced/Automatic limit=off independent[brightness=100 logo=unknown] @01 #9f1f93c80b
+  G 03/83 010500 > 0105FF
+  S 03/0A 06801020 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 0105FF
+for 02E1 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=100 logo=Off] @01 #135d445d34
+  G 03/83 010500 > 0105FF
+  S 03/0A 06801020 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case effect-static-color second reply lost
 for 029F = ok Balanced/Automatic limit=off logo=Off @01 #2ca8a6ebae
@@ -3795,7 +4269,7 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #03e2dee
   G 07/92 00 > 50
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Breathing Random 100% logo=Off independent[brightness=100 logo=Off] @02 #e1c184a888
+for 02B7 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Random 100% logo=Off independent[brightness=100 logo=Off] @02 #4c2d25ad90
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/80 000400 > 000400
@@ -3816,6 +4290,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Breathing Random 100% l
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Random 100% logo=Off independent[brightness=100 logo=Off vapor-chamber=on touchpad=on] @02 #d44b4f0fc7
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
@@ -3840,7 +4315,7 @@ for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Ra
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
-for 0270 024B 0276 0279 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #90699453d0
+for 0270 024B 0276 0279 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #90699453d0
   G 03/83 010500 > 0105FF
   G 03/80 000400 > 000400
   S 03/0A 0303 > lost
@@ -3897,6 +4372,24 @@ for 0245 = ok Balanced/Automatic lighting=Breathing Random 50% logo=Off independ
   G 03/80 000400 > 000400
   G 03/83 000500 > 000580
   G 03/80 000400 > 000400
+for 02E1 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=100 logo=Off] @01 #b1d46eff4b
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  S 03/0A 0303 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case effect-with-logo second reply lost
 for 029F = ok Balanced/Automatic limit=off logo=Off @01 #a480b800e5
@@ -3977,7 +4470,7 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #32e92a5
   G 07/92 00 > 50
   G 03/80 000400 > 000400
   G 07/8F 00 > 00
-for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Breathing Random 100% logo=Off independent[brightness=100 logo=Off] @02 #84889d2c13
+for 02B7 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Random 100% logo=Off independent[brightness=100 logo=Off] @02 #336939666d
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
   G 03/80 000400 > 000400
@@ -4000,6 +4493,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Breathing Random 100% l
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Random 100% logo=Off independent[brightness=100 logo=Off vapor-chamber=on touchpad=on] @02 #09f35dad3e
   G 03/83 000500 > 0005FF
   G 0F/82 000500000000000000000000 > 000500000000000000000000
@@ -4026,7 +4520,7 @@ for 02C7 = ok Balanced/Automatic limit=off full-charge=off lighting=Breathing Ra
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
   G 07/8F 00 > 00
-for 0270 024B 0276 0279 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #b7f42dfdd2
+for 0270 024B 0276 0279 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #b7f42dfdd2
   G 03/83 010500 > 0105FF
   G 03/80 000400 > 000400
   S 03/0A 0303 > =
@@ -4090,6 +4584,25 @@ for 0245 = ok Balanced/Automatic lighting=Breathing Random 100% logo=Off indepen
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+for 02E1 = ok Balanced/Automatic limit=off full-charge=off independent[brightness=100 logo=Off] @01 #eed333d16d
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  S 03/0A 0303 > =
+  S 03/02 010402 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 07/92 00 > 50
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
+  G 07/8F 00 > 00
 
 case frame-animation first reply lost
 for 029F = ok Balanced/Automatic limit=off logo=Off @01 #8f16318b2d
@@ -5330,7 +5843,7 @@ for 0245 = ok Balanced/Automatic lighting=Off 0% logo=Off independent[brightness
 case preset second reply lost, resume declined
 for 029F 029D = unavailable paused @01 #8d0ff8a036
 for 02C5 02C7 = unavailable paused @02 #bc22c8a40c
-for 0255 028C 028A 028B = unavailable paused @01 #bc22c8a40c
+for 0255 028C 028A 028B 029E 02E1 = unavailable paused @01 #bc22c8a40c
 for 02A0 = unavailable paused @02 #8d0ff8a036
 for 02B6 = unavailable paused @01 #c99ebe7ac0
 for 02B7 02B8 = unavailable paused @02 #c99ebe7ac0
@@ -5365,7 +5878,7 @@ for 02C5 02C7 = unavailable paused @02 #b80247a6df
   G 0D/82 01020000 > 01020000
   got not-applied paused
   do resume
-for 0255 028C 028A 028B = unavailable paused @01 #b80247a6df
+for 0255 028C 028A 028B 029E 02E1 = unavailable paused @01 #b80247a6df
 for 02A0 = unavailable paused @02 #4ec489dcad
 for 02B6 = unavailable paused @01 #9b22508e21
   G 0D/82 01010000 > 01010500
@@ -5441,7 +5954,7 @@ for 02C5 02C7 = read-failed content paused @02 #ab06730ec5
   got not-applied paused
   do resume
   G@01 0D/82 01010000 > !05
-for 0255 028C 028A 028B = read-failed content paused @01 #ab06730ec5
+for 0255 028C 028A 028B 029E 02E1 = read-failed content paused @01 #ab06730ec5
 for 02A0 = read-failed content paused @02 #a105781873
 for 02B6 = read-failed content paused @01 #b829590916
   G 0D/82 01010000 > 01010500
@@ -5526,7 +6039,7 @@ for 02C5 02C7 = protocol-failed PayloadValidator paused @02 #27b4170891
   G 0D/82 01020000 > 01020800
   G@01 0D/82 01010000 > 01010800
   G 0D/82 01020000 > 01020800
-for 0255 028C 028A 028B = protocol-failed PayloadValidator paused @01 #27b4170891
+for 0255 028C 028A 028B 029E 02E1 = protocol-failed PayloadValidator paused @01 #27b4170891
 for 02A0 = protocol-failed PayloadValidator paused @02 #fdfa4d4ac7
 for 02B6 = protocol-failed PayloadValidator paused @01 #2c0f8219b7
   G 0D/82 01010000 > 01010500
@@ -5619,6 +6132,45 @@ for 02A0 = ok Balanced/Automatic limit=80 full-charge=on logo=Off @02 #92c497081
   G 0D/82 00010000 > 00010000
   G 0D/82 00020000 > 00020000
   G 03/80 000400 > 000400
+for 02B6 = ok Balanced/Automatic limit=80 full-charge=on independent[brightness=100 logo=Off] @01 #96701d4562
+  G 07/92 00 > D0
+  G 07/8F 00 > 00
+  S 07/0F 04 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 07/92 00 > D0
+  G 07/8F 00 > 04
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 0105FF
+  G 03/80 000400 > 000400
+for 02B7 02B8 = ok Balanced/Automatic limit=80 full-charge=on lighting=Off 0% logo=Off independent[brightness=100 logo=Off] @02 #d34599261c
+  G 07/92 00 > D0
+  G 07/8F 00 > 00
+  S 07/0F 04 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 07/92 00 > D0
+  G 07/8F 00 > 04
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 000500 > 0005FF
+  G 0F/82 000500000000000000000000 > 000500000000000000000000
+  G 03/80 000400 > 000400
+  G 03/83 000500 > 0005FF
+  G 03/80 000400 > 000400
 for 02C7 = ok Balanced/Automatic limit=80 full-charge=on lighting=Off 0% logo=Off independent[brightness=100 logo=Off vapor-chamber=on touchpad=on] @02 #6d79618bbf
   G 07/92 00 > D0
   G 07/8F 00 > 00
@@ -5642,6 +6194,24 @@ for 02C7 = ok Balanced/Automatic limit=80 full-charge=on lighting=Off 0% logo=Of
   G 03/80 000400 > 000400
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
+for 02E1 = ok Balanced/Automatic limit=80 full-charge=on independent[brightness=100 logo=Off] @01 #b066d6e7cc
+  G 07/92 00 > D0
+  G 07/8F 00 > 00
+  S 07/0F 04 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 07/92 00 > D0
+  G 07/8F 00 > 04
+  G 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
 
 case startup-animation first reply lost
 for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #1a377a8c1f
@@ -5662,7 +6232,7 @@ for 02A0 = ok Balanced/Automatic limit=off full-charge=off logo=Off @02 #1a377a8
   G 07/8F 00 > 00
 
 case independent-brightness first reply lost
-for 02B6 0270 0234 024B 024C 0276 0279 0253 = ok Balanced/Automatic independent[brightness=50 logo=Off] @01 #7dfef8cdf6
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=50 logo=Off] @01 #7dfef8cdf6
   G 03/83 010500 > 0105FF
   S 03/03 010580 > lost
   got indeterminate paused
@@ -5724,7 +6294,7 @@ for 028A = ok Balanced/Automatic independent[brightness=50 logo=unknown] @01 #1d
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 03/83 000500 > 000580
-for 0268 026F 0246 = ok Balanced/Automatic independent[brightness=50 logo=unknown] @01 #a76588eaf2
+for 0268 026F 0246 024D 027A 029E 023B 0240 0239 024A 0252 0259 = ok Balanced/Automatic independent[brightness=50 logo=unknown] @01 #a76588eaf2
   G 03/83 010500 > 0105FF
   S 03/03 010580 > lost
   got indeterminate paused
@@ -5738,9 +6308,24 @@ for 0268 026F 0246 = ok Balanced/Automatic independent[brightness=50 logo=unknow
   G@01 0D/82 01010000 > 01010000
   G 0D/82 01020000 > 01020000
   G 03/83 010500 > 010580
+for 02E1 = ok Balanced/Automatic independent[brightness=50 logo=Off] @01 #a5f7c95448
+  G 03/83 010500 > 0105FF
+  S 03/03 010580 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 010580
+  G 03/80 010400 > 010400
 
 case independent-logo first reply lost
-for 02B6 0270 0234 024B 024C 0276 0279 0253 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #a8d3d9debc
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #a8d3d9debc
   G 03/80 000400 > 000400
   S 03/02 000402 > lost
   got indeterminate paused
@@ -5788,9 +6373,24 @@ for 02C7 = ok Balanced/Automatic independent[brightness=100 logo=Off vapor-chamb
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
 for 028C 028B 0245 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #9a04cd8c6b
+for 02E1 = ok Balanced/Automatic independent[brightness=100 logo=Off] @01 #8b6274275a
+  G 03/80 010400 > 010400
+  S 03/02 010402 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010400
 
 case independent-logo second reply lost
-for 02B6 0270 0234 024B 024C 0276 0279 0253 = ok Balanced/Automatic independent[brightness=100 logo=Breathing] @01 #9592c07659
+for 02B6 0270 0234 024B 024C 0276 0279 0253 0256 026E 026D 023A 0233 = ok Balanced/Automatic independent[brightness=100 logo=Breathing] @01 #9592c07659
   G 03/80 000400 > 000400
   S 03/02 000402 > =
   G 03/82 000400 > 000402
@@ -5847,9 +6447,27 @@ for 02C7 = ok Balanced/Automatic independent[brightness=100 logo=Breathing vapor
   G 03/80 002600 > 002601
   G 00/D9 000100 > 000101
 for 028C 028B 0245 = ok Balanced/Automatic independent[brightness=100 logo=Breathing] @01 #a010d140c8
+for 02E1 = ok Balanced/Automatic independent[brightness=100 logo=Breathing] @01 #d96ab5a7ac
+  G 03/80 010400 > 010400
+  S 03/02 010402 > =
+  G 03/82 010400 > 010402
+  S 03/00 010401 > lost
+  got indeterminate paused
+  do repeat on a new session
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  got not-applied paused
+  do resume
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G@01 0D/82 01010000 > 01010000
+  G 0D/82 01020000 > 01020000
+  G 03/83 010500 > 0105FF
+  G 03/80 010400 > 010401
+  G 03/82 010400 > 010402
 
 case local-dimming first reply lost
-for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off] local-dimming=off @02 #2c8743c637
+for 02B7 02B8 = ok Balanced/Automatic limit=off full-charge=off lighting=Off 0% logo=Off independent[brightness=100 logo=Off] local-dimming=off @02 #d273bb4d61
   G 0D/8F 00 > 02
   G 07/8F 00 > 08
   S 07/0F 00 > lost
@@ -5870,6 +6488,7 @@ for 02B7 02B8 = ok Balanced/Automatic limit=off lighting=Off 0% logo=Off indepen
   G 03/80 000400 > 000400
   G 03/83 000500 > 0005FF
   G 03/80 000400 > 000400
+  G 07/8F 00 > 00
 
 case independent-vapor-chamber first reply lost
 for 02C7 = ok Balanced/Automatic independent[brightness=100 logo=Off vapor-chamber=off touchpad=on] @02 #ed799b32dc

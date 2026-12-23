@@ -15,6 +15,7 @@ public sealed partial class DiagnosticArchiveProviderTests
     [Theory]
     [InlineData("RZ09-0528", "Supported", "PhysicallyValidated", "Validated")]
     [InlineData("RZ09-0509", "Supported", "SourceReviewed", "Pending")]
+    [InlineData("RZ09-02386EN2", "Supported", "SourceReviewed", "Pending")]
     [InlineData("RZ09-9999", "NotEstablished", "NotEstablished", "NotEstablished")]
     public async Task CreateAsync_ExportsModelSupportSeparatelyFromPhysicalEvidence(
         string modelNumber, string status, string basis, string physicalValidation)
@@ -34,6 +35,42 @@ public sealed partial class DiagnosticArchiveProviderTests
         Assert.Equal(status, json.RootElement.GetProperty("support.status").GetString());
         Assert.Equal(basis, json.RootElement.GetProperty("support.basis").GetString());
         Assert.Equal(physicalValidation, json.RootElement.GetProperty("support.physicalValidation").GetString());
+    }
+
+    // 1532:0233 and 1532:0240 share the number RZ09-0238.
+    [Theory]
+    [InlineData("0233", "0233", "NoMatchingCollections")]
+    [InlineData("0240", "0240", "NoMatchingCollections")]
+    [InlineData("02E0", "Unavailable", "ModelNotRecognized")]
+    [InlineData(null, "Unavailable", "ModelNotRecognized")]
+    public async Task CreateAsync_TheSelectedUsbProductNamesALaptopWithASharedNumber(
+        string? selectedProduct, string exportedProduct, string hidStatus)
+    {
+        ServiceStatusSnapshot snapshot = CreateStatus();
+        var runtime = new SnapshotOnlyRuntime(snapshot with
+        {
+            Firmware = snapshot.Firmware! with { ModelNumber = "RZ09-02386EN2" },
+        })
+        {
+            SelectedUsbProductId = selectedProduct,
+        };
+        var source = new RecordingHidDescriptorSource((vendorId, productId) => new HidDescriptorDiagnosticReport(
+            HidDescriptorDiagnosticStatus.NoMatchingCollections, $"{vendorId:X4}", $"{productId:X4}", []));
+        var provider = CreateProvider(runtime, new DiagnosticHistory(), new FixedMetadataSource(),
+            new FirmwareQueryDiagnostics(), source);
+
+        DiagnosticArchive result = await provider.CreateAsync(false, default);
+
+        Assert.Equal(0, runtime.HardwareOrMutationCalls);
+        Assert.Equal(exportedProduct == "Unavailable" ? [] : [((ushort)0x1532, Convert.ToUInt16(exportedProduct, 16))],
+            source.Calls);
+        using var archive = new ZipArchive(new MemoryStream(result.ZipBytes), ZipArchiveMode.Read);
+        using JsonDocument device = JsonDocument.Parse(await ReadEntryAsync(archive, "device.json"));
+        Assert.Equal("RZ09-0238", device.RootElement.GetProperty("model").GetString());
+        Assert.Equal("1532", device.RootElement.GetProperty("vendorId").GetString());
+        Assert.Equal(exportedProduct, device.RootElement.GetProperty("productId").GetString());
+        using JsonDocument hid = JsonDocument.Parse(await ReadEntryAsync(archive, "hid-descriptors.json"));
+        Assert.Equal(hidStatus, hid.RootElement.GetProperty("status").GetString());
     }
 
     [Fact]
@@ -740,6 +777,7 @@ public sealed partial class DiagnosticArchiveProviderTests
         public int JournalDiagnosticReads { get; private set; }
         public int VerificationDiagnosticReads { get; private set; }
         public int HardwareOrMutationCalls { get; private set; }
+        public string? SelectedUsbProductId { get; init; }
 
         public ServiceStatusSnapshot GetStatus()
         {

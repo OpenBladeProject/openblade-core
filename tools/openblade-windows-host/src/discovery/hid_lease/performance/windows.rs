@@ -26,6 +26,8 @@ impl<const N: usize> FeatureReport<N> for Encoded<N> {
 
 type Operation<const N: usize> = FeatureOperation<N>;
 
+mod functional;
+
 static OCCUPIED: AtomicBool = AtomicBool::new(false);
 // Matrix feature I/O in this process, one report at a time: held from a
 // report's issue until its terminal completion, by a render job's matrix
@@ -455,6 +457,8 @@ fn only_the_control_lease_falls_back_to_zero_access() {
     // This test names it twice more.
     assert_eq!(fallbacks(source), 3);
     assert_eq!(fallbacks(include_str!("windows/stream.rs")), 0);
+    // Functional discovery opens its candidates as the control collection.
+    assert_eq!(fallbacks(include_str!("windows/functional.rs")), 1);
     assert_eq!(
         include_str!("windows/stream.rs")
             .matches("HidAccess::ReadWrite)")

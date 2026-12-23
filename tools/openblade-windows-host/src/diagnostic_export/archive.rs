@@ -5,8 +5,6 @@
 //! Gaps, each written as managed writes the section when its source is empty:
 //! - `device-verification.json` is `NotObserved`: native keeps no cached
 //!   advisory probe (`DiagnosticDeviceVerification`).
-//! - `firmware-queries.json` is `[]`: native records no firmware query log
-//!   (`FirmwareQueryDiagnostics`).
 //! - `hid-descriptors.json` is native's own capture: zero-access descriptor
 //!   reads of the recognized model's collections (`hid_descriptors`).
 //! - `hyperboost-ownership.json` is `Missing`: native keeps no HyperBoost
@@ -19,8 +17,10 @@
 
 use serde_json::Value;
 
+use crate::discovery::performance::firmware_queries::Entry as FirmwareQuery;
+
 use super::{
-    Cancel, Failure, HostMetadata, Timestamp,
+    Cancel, Failure, HostMetadata, Timestamp, firmware_queries,
     hid_descriptors::Report as HidDescriptorReport,
     history::{CommandResult, Snapshot},
     json::{Json, timestamp},
@@ -30,12 +30,13 @@ use super::{
 };
 
 /// What one export reads: the caller-projected status, the history, the host
-/// metadata and the HID descriptor report, all captured before the build
-/// starts.
+/// metadata, the firmware getter record and the HID descriptor report, all
+/// captured before the build starts.
 pub(crate) struct Request {
     pub(crate) status: Value,
     pub(crate) history: Snapshot,
     pub(crate) metadata: HostMetadata,
+    pub(crate) firmware_queries: Vec<FirmwareQuery>,
     pub(crate) hid_descriptors: HidDescriptorReport,
     pub(crate) live_readings_enabled: bool,
 }
@@ -55,6 +56,7 @@ pub(crate) struct Bundle {
     pub(crate) configuration: Vec<(String, String)>,
     pub(crate) history: Snapshot,
     pub(crate) tokens: Vec<String>,
+    pub(crate) firmware_queries: Vec<FirmwareQuery>,
     /// Managed writes `hid-descriptors.json` only when the bundle has one.
     pub(crate) hid_descriptors: Option<HidDescriptorReport>,
 }
@@ -79,6 +81,7 @@ pub(crate) fn build_bounded(
             .collect(),
         history: request.history,
         tokens: request.metadata.tokens,
+        firmware_queries: request.firmware_queries,
         hid_descriptors: Some(request.hid_descriptors),
     };
     let mut writer = Writer::bounded(request.metadata.local_time.dos(), limit);
@@ -169,7 +172,11 @@ pub(crate) fn entries(
         ])
         .write(true),
     ));
-    entries.push(("firmware-queries.json", Json::Array(Vec::new()).write(true)));
+    // Not redacted, as `hid-descriptors.json` below.
+    entries.push((
+        "firmware-queries.json",
+        firmware_queries::to_json(&bundle.firmware_queries).write(true),
+    ));
     // Closed typed descriptor metadata: hex usages, byte lengths and
     // `MI_xx`/`Colxx` tokens only. Managed skips substring redaction here,
     // which would corrupt short hex values.

@@ -301,6 +301,9 @@ fn the_installed_reader_is_admitted_by_pawnio() {
         fn windows(&self) -> io::Result<String> {
             Ok(r"C:\Windows".into())
         }
+        fn program_files(&self) -> io::Result<String> {
+            Ok(r"C:\Program Files".into())
+        }
         fn service(&self) -> io::Result<Option<NoService>> {
             self.0.fetch_add(1, Ordering::SeqCst);
             Ok(None)
@@ -321,6 +324,12 @@ fn the_installed_reader_is_admitted_by_pawnio() {
             0
         }
         fn verify_catalog(&self, _: &str, _: &str) -> io::Result<String> {
+            unreachable!("no service")
+        }
+        fn file_exists(&self, _: &str) -> bool {
+            unreachable!("no service")
+        }
+        fn verify_embedded_signature(&self, _: &str) -> io::Result<String> {
             unreachable!("no service")
         }
     }

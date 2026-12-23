@@ -1,0 +1,291 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-22",
+  "model": {
+    "modelNumber": "RZ09-0485",
+    "productName": "Blade 15 - RZ09-0485",
+    "usb": "1532:029E",
+    "synapseProduct": 670,
+    "synapseCodename": "Charlotte9",
+    "board": "CH590 (from file names only)"
+  },
+  "supportBasis": "FirmwareReviewOnly",
+  "physicalValidation": "Pending",
+  "handling": "Static review of extracted, inert data. No updater, flash tool, batch or nsh file, EFI module, driver, EC code or ACPI method was run, and no device was accessed. Vendor bytes stay outside Git; this record holds hashes, offsets, sizes, identity strings and short reviewed facts.",
+  "tools": [
+    {
+      "name": "7-Zip",
+      "version": "26.02 (x64)",
+      "sha256": "83967f1b02b43c4efeda302795722c809e0e81b8307de73558d10484d5676a7d",
+      "use": "static NSIS listing and extraction"
+    },
+    {
+      "name": "review-local node scripts",
+      "use": "hashing, flash descriptor, ACPI carving, AML offset search, string search, HII/IFR and NVAR parsing"
+    }
+  ],
+  "sources": {
+    "pdCarrier": {
+      "file": "RazerUpdater_v1.1.1.3_CH590_PD_00.09v2.exe",
+      "url": "https://dl.razerzone.com/drivers/Razer%20Blade%2015%22%20%E2%80%93%20RZ09-0485/RazerUpdater_v1.1.1.3_CH590_PD_00.09v2.exe",
+      "bytes": 678056,
+      "sha256": "dfd3c27b9f50a25501cf3fd899989026c98f8fb53d6131e8b83c336829110073",
+      "authenticode": "Valid, CN=Razer USA Ltd., thumbprint 39B818FD58E5287EAB2F9371F7E6A6B8B1A0E8D8",
+      "container": "NSIS",
+      "role": "USB-C power-delivery controller update 00.09"
+    },
+    "pdMembers": [
+      {
+        "file": "config.ini",
+        "bytes": 76,
+        "sha256": "0f2e1d551caf376e89cc6a44ab099054ca4a829113d9eaffc95b42d5120f558b",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "devcon.exe",
+        "bytes": 1135616,
+        "sha256": "99e5ab2ed0adaf69b876ece37ab6eb2a65c4d93d0cc8b39c6855b0dfe843c072",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "devDis.bat",
+        "bytes": 26,
+        "sha256": "9067b582f43bce36c6e398a85191000283c3ac3fda2f10d783b5a2a302b5af05",
+        "role": "flash script; read as text, not executed"
+      },
+      {
+        "file": "devEn.bat",
+        "bytes": 26,
+        "sha256": "9067b582f43bce36c6e398a85191000283c3ac3fda2f10d783b5a2a302b5af05",
+        "role": "flash script; read as text, not executed"
+      },
+      {
+        "file": "FwUpdateAPI.dll",
+        "bytes": 47104,
+        "sha256": "97ba884738e79ab354b46f0a9b51a5df1804a8ce92aedea99e115437f753843d",
+        "role": "helper library; not loaded"
+      },
+      {
+        "file": "FwUpdateAPI.pdb",
+        "bytes": 110080,
+        "sha256": "f9ed55cff754301739253ce3e2fa85134b179c7f22e77e295444c9e46e757fe5",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "inpout32.dll",
+        "bytes": 98304,
+        "sha256": "01bcec6ddb4964e1f5b69ba1bd3876221d8de7ae17cacfac66f095013434a78f",
+        "role": "helper library; not loaded"
+      },
+      {
+        "file": "inpoutx64.dll",
+        "bytes": 98304,
+        "sha256": "5f27ed4d5cd58a1ee23deeb802e09e73f3a1d884ce2135f6e827f67b171269e7",
+        "role": "helper library; not loaded"
+      },
+      {
+        "file": "Razer Updater.exe",
+        "bytes": 377608,
+        "sha256": "26a2eba89f4e371c43aeea7746752714e5797f0f6cfa59ba779e9c57b7fd31b0",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "Razer Updater.exe.config",
+        "bytes": 184,
+        "sha256": "16286566d54d81c3721f7ecf7f426d965de364e9be2f9e628d7363b684b6fe6a",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "Razer Updater.pdb",
+        "bytes": 83456,
+        "sha256": "8b2cfc5263fb079a2af7c10938ad83f64c24a5112cee495d1ebaae94e0b38706",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "RazerPD1.bin",
+        "bytes": 131072,
+        "sha256": "1d725ee10f3fef1c29bd470bdd60facb4a8d10e1788759829b1af0363eaa38f1",
+        "role": "PD controller image"
+      },
+      {
+        "file": "RazerPD2.bin",
+        "bytes": 131072,
+        "sha256": "1d725ee10f3fef1c29bd470bdd60facb4a8d10e1788759829b1af0363eaa38f1",
+        "role": "PD controller image; same bytes as RazerPD1.bin"
+      },
+      {
+        "file": "RazerStart.exe",
+        "bytes": 5120,
+        "sha256": "97094749e965966b381278538ca47edfcf1325cf1b7be910c76b448161510320",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "Read_Version.exe",
+        "bytes": 109056,
+        "sha256": "5bd57908e5206737632d5ad612227f294113f5aa2ab84b3fbeb3a24580b70eb4",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "RealTek_PD_Update_Tool_PD1.exe",
+        "bytes": 107520,
+        "sha256": "83d7bf38ca76e27da078e41725d7a982b95e998e8d09cd0323bb9c2859a33321",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "RealTek_PD_Update_Tool_PD2.exe",
+        "bytes": 110080,
+        "sha256": "1101c651b3aa4dfa9706cf55f748d031fd8069ffcd7152f44757bc32cd2127ce",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "torden.ini",
+        "bytes": 483,
+        "sha256": "34dfea7027cb23c8d4b48569b0b9c84da3a487adda8b7186d732a0567a6f04b2",
+        "role": "updater settings (SSID, SKU, version, script); see applicability"
+      },
+      {
+        "file": "torden1.ini",
+        "bytes": 483,
+        "sha256": "34dfea7027cb23c8d4b48569b0b9c84da3a487adda8b7186d732a0567a6f04b2",
+        "role": "updater settings (SSID, SKU, version, script); see applicability"
+      }
+    ],
+    "retimerCarrier": {
+      "file": "RazerUpdater_v1.1.1.3_CH590_TbtRetimer_16.4v2.exe",
+      "url": "https://dl.razerzone.com/drivers/Razer%20Blade%2015%22%20%E2%80%93%20RZ09-0485/RazerUpdater_v1.1.1.3_CH590_TbtRetimer_16.4v2.exe",
+      "bytes": 871960,
+      "sha256": "67e0293cf9a601036014521a86f190ba2cdee3dbf3c743c0dca406649deca3f8",
+      "authenticode": "Valid, CN=Razer USA Ltd., thumbprint 39B818FD58E5287EAB2F9371F7E6A6B8B1A0E8D8",
+      "container": "NSIS",
+      "role": "Thunderbolt retimer update 16.4"
+    },
+    "retimerMembers": [
+      {
+        "file": "CopyFileSystemPartitionV4.exe",
+        "bytes": 10240,
+        "sha256": "ad8965109792b0e39bf7461b370dadd567edf745e13a9952671b744127f1e9d8",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "devcon.exe",
+        "bytes": 1135616,
+        "sha256": "99e5ab2ed0adaf69b876ece37ab6eb2a65c4d93d0cc8b39c6855b0dfe843c072",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "devcon64.exe",
+        "bytes": 99504,
+        "sha256": "35aa07efe5f8c535106419eaea44438260029dee83026cf617afd33f4ebe4afe",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "FwUpdateAPI.dll",
+        "bytes": 47104,
+        "sha256": "62169156d8d6c10edafb226155b432c002890956c979e556109ef49e7dfe2f30",
+        "role": "helper library; not loaded"
+      },
+      {
+        "file": "FwUpdateAPI.pdb",
+        "bytes": 110080,
+        "sha256": "5b6f6f6f15158faf4c605aa09432c33b3c11fa632417dd263c843ae22b504217",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "Razer Updater.exe",
+        "bytes": 357128,
+        "sha256": "4ec9821540cf7a63914fe2cadb3532e95a1de988a77b55d7fb739b8ac35519b1",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "Razer Updater.exe.config",
+        "bytes": 184,
+        "sha256": "16286566d54d81c3721f7ecf7f426d965de364e9be2f9e628d7363b684b6fe6a",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "Razer Updater.pdb",
+        "bytes": 73216,
+        "sha256": "c0b80c969efe37be0cd59088769d4ed11e991698be587cd4966ee2c9ee73da71",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "Run.bat",
+        "bytes": 212,
+        "sha256": "6a126f08200d9ad103f6774a7624ee0ca5976dadc90acf8f17c3e587673ed3aa",
+        "role": "flash script; read as text, not executed"
+      },
+      {
+        "file": "TglTbtRetimer_1_port0_1_SOC.cap",
+        "bytes": 240461,
+        "sha256": "8949bbb259402f64b2d4f09b5655a5b2415dab38b6e8063bf367362b9f323b20",
+        "role": "retimer capsule"
+      },
+      {
+        "file": "TglTbtRetimer_2_port0_2_CON.cap",
+        "bytes": 240461,
+        "sha256": "85e9328bd2ea8833fe63817eb5ae275951169e4ae6b5405a9ee85ca7bd6c0655",
+        "role": "retimer capsule"
+      },
+      {
+        "file": "TglTbtRetimer_3.cap",
+        "bytes": 240461,
+        "sha256": "10c3d0a87b5cb1d0939c7c3d0237e6b68f790e7bc0626d859d0e2a4758fba6bc",
+        "role": "retimer capsule"
+      },
+      {
+        "file": "torden.ini",
+        "bytes": 242,
+        "sha256": "30efb3fa9b34ae617e6198ba6e015f46f41b71e0c0dfc9177cffefb0a935f7ec",
+        "role": "updater settings (SSID, SKU, version, script); see applicability"
+      }
+    ]
+  },
+  "applicability": {
+    "ssids": [
+      "1A58:2021"
+    ],
+    "pd": "SKU RZ09-0485, name \"Razer Blade\", PD1VER and PD2VER 00.09; EC, MCU, BIOS and ME version fields empty",
+    "retimer": "SKU \"*\", version 16.4",
+    "usbLink": "No file names USB 1532:029E."
+  },
+  "identity": {
+    "windowsProductName": "Not in these files. The name above comes from the main RZ09-0485 record."
+  },
+  "images": {
+    "pd": {
+      "fact": "Realtek USB-PD controller firmware. Strings include \"Realtek\" and \"RAZOR CH590.\". It is not EC or keyboard firmware."
+    },
+    "retimer": {
+      "fact": "UEFI capsules for the Intel TCSS retimer (payload type 2FE2CBFC-B9AA-4A93-AB5B-40173B581C42)."
+    }
+  },
+  "ecFirmware": {
+    "present": false
+  },
+  "keyboardMcuFirmware": {
+    "present": false
+  },
+  "biosImage": {
+    "present": false
+  },
+  "features": [
+    {
+      "feature": "All OpenBlade features",
+      "biosEcStatus": "Not established",
+      "fact": "These two updaters hold no BIOS, ACPI, EC or keyboard controller content, so they neither support nor contradict any OpenBlade control."
+    },
+    {
+      "feature": "USB-C charging",
+      "biosEcStatus": "Not established",
+      "fact": "The PD image was identified and hashed only. It is no evidence for charge limits or adapter classes."
+    }
+  ],
+  "synapseImpact": "None.",
+  "gaps": [
+    "No BIOS, EC or keyboard controller image for RZ09-0485 is in the reviewed set, so fan limits, thermal modes, ACPI and the SMBIOS name are unreviewed.",
+    "The PD and retimer payloads were not disassembled."
+  ],
+  "warnings": [
+    "The PD updater carries InpOut port-access libraries. They were not loaded and are unrelated to OpenBlade's own InpOut use."
+  ]
+}

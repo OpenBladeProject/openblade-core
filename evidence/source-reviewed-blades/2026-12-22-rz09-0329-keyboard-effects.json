@@ -1,0 +1,139 @@
+{
+  "schemaVersion": 1,
+  "reviewDate": "2026-12-22",
+  "model": "RZ09-0329",
+  "usbIdentity": "1532:0256",
+  "synapseProduct": 598,
+  "interface": 2,
+  "physicalValidationPerformed": false,
+  "sources": [
+    {
+      "role": "Exact product effect catalog and left/right Wave options",
+      "url": "https://apps.razer.com/synapse/products/598/mw/main.d8f95cef75fd6288058a.js",
+      "sha256": "0A4DA521E8076B8ECE8B42E99D02A97BC6A2F1E47160185FCE9F91AC9F63DE14"
+    },
+    {
+      "role": "Exact product's shared quick-effect settings and Wave direction flags",
+      "url": "https://apps.razer.com/synapse/products/598/mw/6737.6a021b45692ed1a3759c.js",
+      "sha256": "7C52E9C79AFFE30193C8FFDFBEAB46086AA0264ECC4741D8DB35E27298B8F339"
+    },
+    {
+      "role": "Matrix effect command encoder",
+      "url": "https://apps.razer.com/synapse/products/598/mw/rzDevice25.2eca3f873a9ba3ab187e.js",
+      "sha256": "2716D33DC086D32C9BC2B51311823A04FD362A60D4CDF8EE2E99721EAECE36B4"
+    },
+    {
+      "role": "Effect selection, argument mapping and payload lengths",
+      "url": "https://apps.razer.com/synapse/products/598/mw/rzDevice25LedMatrix.ebaa5bde2ef79443538b.js",
+      "sha256": "1ACABC4DEF324C03BDAC785AB2A11816830E6D493729764DD1292103CA53BB9B"
+    },
+    {
+      "role": "Brightness setter and absence of an effect getter",
+      "url": "https://apps.razer.com/synapse/products/598/mw/rzDevice25LedMatrixBlade.a8dabaddd1f246a1dc7d.js",
+      "sha256": "1BE3E8B36F02D4106B592A89B62F42EE7649435ADDD0C98CF7593869757057C2"
+    },
+    {
+      "role": "Wired lighting-engine interface selection",
+      "url": "https://apps.razer.com/synapse/lighting-engine/manifest/DeviceManifest_598_0.json",
+      "sha256": "AC884E4B34DB6A606A42013528ACF2C0E3E122373B23F7DD730E48444A5DE91C",
+      "bytes": 1026560
+    }
+  ],
+  "productExcerpts": [
+    {
+      "file": "main.d8f95cef75fd6288058a.js",
+      "utf16Offset": 144849,
+      "utf8Offset": 144849,
+      "text": "WAVE_DIRECTION:\"LeftRight\",category:\"SYSTEM\",claimInterface:2"
+    },
+    {
+      "file": "main.d8f95cef75fd6288058a.js",
+      "utf16Offset": 146371,
+      "utf8Offset": 146371,
+      "text": "O=[{name:n.Rb7,id:r.AoV.Ambient_Effect}",
+      "note": "QUICK_EFFECTS: twelve entries, including Breathing, Spectrum, Static and Wave."
+    },
+    {
+      "file": "main.d8f95cef75fd6288058a.js",
+      "utf16Offset": 149132,
+      "utf8Offset": 149132,
+      "text": "C=[{name:n.DU0,id:r.AoV.Static_Effect},{name:n.xkP,id:r.AoV.Breathing_Effect},{name:n.KFn,id:0}],L={",
+      "note": "LOGO_EFFECTS: Static, Breathing and Off."
+    },
+    {
+      "file": "rzDevice25.2eca3f873a9ba3ab187e.js",
+      "utf16Offset": 39285,
+      "utf8Offset": 39285,
+      "text": "const r={Off:0,Wave:1,Afterglow:2,Breathing:3,SpectrumCycling:4,CustomFrame:5,Static:6",
+      "note": "Effect numbers sent as the first argument."
+    },
+    {
+      "file": "rzDevice25.2eca3f873a9ba3ab187e.js",
+      "utf16Offset": 37057,
+      "utf8Offset": 37057,
+      "text": "x=new Uint8Array([80,3,10]),F=\"Set LED Matrix RGB Effect\"",
+      "note": "The effect setter is 03/0A."
+    },
+    {
+      "file": "rzDevice25.2eca3f873a9ba3ab187e.js",
+      "utf16Offset": 26250,
+      "utf8Offset": 26250,
+      "text": "case r.UE.Breathing:switch(m[1]=e,e){case 1:s=5,u.length>=3&&(m[2]=u[0],m[3]=u[1],m[4]=u[2]);break;case 2:s=8",
+      "note": "Breathing: one colour uses 5 bytes, two colours 8 bytes, random 2 bytes."
+    },
+    {
+      "file": "rzDevice25.2eca3f873a9ba3ab187e.js",
+      "utf16Offset": 26494,
+      "utf8Offset": 26494,
+      "text": "case r.UE.Static:s=4,u.length>=3&&(m[1]=u[0],m[2]=u[1],m[3]=u[2]);break",
+      "note": "Static: 4 bytes."
+    },
+    {
+      "file": "6737.6a021b45692ed1a3759c.js",
+      "utf16Offset": 548871,
+      "utf8Offset": 549757,
+      "text": "ft={LeftRight:[1,2]",
+      "note": "Wave direction arguments for a LeftRight product: 1 and 2."
+    },
+    {
+      "file": "rzDevice25LedMatrix.ebaa5bde2ef79443538b.js",
+      "utf16Offset": 4203,
+      "utf8Offset": 4203,
+      "text": "case c.Kw.Spectrum:e=o.UE.SpectrumCycling;break;case c.Kw.Wave:e=o.UE.Wave;break",
+      "note": "Synapse effect IDs map to those effect numbers."
+    },
+    {
+      "file": "DeviceManifest_598_0.json",
+      "path": "rzDeviceConfig",
+      "text": "{\"claimInterface\":2,\"rzDeviceName\":\"rzDevice25LedMatrixSkipSetEffect\"}",
+      "note": "Wired lighting uses interface 2. The first LED layout reports MatrixMaxRow 7 and MatrixMaxCol 15; frame geometry is not reviewed."
+    }
+  ],
+  "equivalence": "Identical except build identifiers (rzDevice25) and identical after also normalizing minified identifiers of three characters or fewer (rzDevice25LedMatrix) against pinned product 595. The payloads below are read from this product's own encoder.",
+  "effectSetter": "03/0A",
+  "writableEffects": [
+    "Off",
+    "Static",
+    "Breathing",
+    "Spectrum",
+    "Wave"
+  ],
+  "payloads": {
+    "Off": "00",
+    "Static": "06 R G B",
+    "BreathingRandom": "03 03",
+    "BreathingSingle": "03 01 R G B",
+    "BreathingDual": "03 02 R1 G1 B1 R2 G2 B2",
+    "Spectrum": "04",
+    "WaveLeftward": "01 01",
+    "WaveRightward": "01 02"
+  },
+  "upstream": "No upstream project was pinned for this model. The basis is the exact Synapse files alone.",
+  "firmwareSources": "No keyboard MCU image was reviewed for this model.",
+  "confirmation": "A matched response acknowledges the submitted command. No wired source has an effect getter, so the active keyboard effect stays OpenBlade intent, as in Synapse.",
+  "brightness": "03/83 baseline, one guarded 03/03 write only when the target differs, and 03/83 readback.",
+  "notAdmitted": [
+    "Host-drawn effects and custom frames (03/0B): no effect getter to restore from, and frame geometry is not reviewed.",
+    "Reactive, Ripple and Starlight."
+  ]
+}

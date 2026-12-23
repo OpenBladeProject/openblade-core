@@ -199,7 +199,7 @@ fn the_record_admits_what_this_composition_serves() {
 #[test]
 fn the_fan_ranges_are_the_presets_native_plans_manual_fans_from() {
     use openblade_domain::fan_recipe::{FanIntent, Plan};
-    use openblade_domain::thermal_observation::ObservedPerformance as O;
+    use openblade_domain::thermal_observation::{ObservedPerformance as O, ReadCustomLevels};
     let record = Value::from(identified());
     let ranges = record["fanSpeedRangesByPerformancePreset"]
         .as_object()
@@ -214,7 +214,7 @@ fn the_fan_ranges_are_the_presets_native_plans_manual_fans_from() {
             "Custom",
             O::Custom {
                 manual: false,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
         ),
     ];

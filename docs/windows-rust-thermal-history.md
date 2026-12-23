@@ -160,11 +160,13 @@ holds the live set. The journal format is unchanged.
 The seed reads the journal as release does (`journal_read_release`). That
 authenticates the active tail and, unless this process already did, every
 archived segment, opening the historical package files that prove each battery
-and temporary-charge row's producer, but never recovers. So an interrupted roll makes the seed find
-nothing instead of completing the roll when the source is composed; the first
-mutation's own read completes it, as before. The seed searches only the active
-tail, so a request in an archived segment adds nothing. A failed read is
-retried once. A read that fails fatal admission is not retried; the source
+and temporary-charge row's producer, but never recovers. So an interrupted roll
+makes the seed find nothing instead of completing the roll when the source is
+composed. No later mutation completes it either: a process that starts over an
+interrupted roll does not follow a clean end and never writes
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+The seed searches only the active tail, so a request in an archived segment adds
+nothing. A failed read is retried once. A read that fails fatal admission is not retried; the source
 keeps that failure, as its own reads keep it. So an owner store inconsistent
 with the journal, which `join_row`'s original owner binding rejects, stops
 the Service at start, including the provisional start of a new package: the
@@ -216,8 +218,8 @@ A row (`journal_replace`) then does this, whatever the number of segments:
 Each read first proves the owner custody. The new rows must start with the rows
 on disk, so the ones on disk are checked as part of the new ones: a replacement
 that is no append is refused, and so is one that would complete a torn last row.
-A read (`journal_read`) is the first two steps
-and a check of the tail. A reservation adds nothing unless it rolls.
+A read (`journal_read`) is the first two steps and a check of the tail. A
+reservation adds nothing unless it rolls.
 
 What finds a sealed file that changed while the process runs:
 
@@ -243,7 +245,7 @@ reads the journal, and puts them back only when all of it succeeded. A roll puts
 back the head of the exact bytes it sealed and read back. A failed read, a
 failed or uncertain write at any point of a row or a roll, or a panic drops
 them: the next operation authenticates everything again, finishing a completely
-recorded roll as a new process would, or refuses. A capacity refusal is decided
+recorded roll of its own process, or refuses. A capacity refusal is decided
 before anything is written and keeps them. An orderly end closes the files
 before it releases the writer lock. After a kill Windows closes them in any
 order, for some milliseconds, which Setup and the next start do not meet because
