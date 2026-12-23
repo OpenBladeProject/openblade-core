@@ -1041,6 +1041,12 @@ jobs:
           # Beside the display-off exit, the other scope that ends only its own
           # process's HyperBoost entry, and the GPU clock fence.
           $coolingPadExits = @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-lighting-policy-v1,service-gpu-clock-tuning-v1')
+          # Every feature the finished native Service ships, together; those
+          # not named here are implied. It leaves out the metadata-only
+          # composition, which excludes the hardware one, and the Fan Stop
+          # guardian's own process, which never builds into the Service. Add a
+          # new Service feature here and to the same set in the lint lanes.
+          $complete = @('openblade-windows-service-candidate', 'service-thermal-convergence-v1,service-power-observation-v1,service-gpu-clock-tuning-v1,service-fan-stop-automatic-v1,service-fan-curve-v1,service-hyperboost-v1,service-lighting-restore-v1,service-dynamic-lighting-v1,service-special-key-bindings-v1,service-brightness-hid-usage-v1,service-lifecycle-shutdown-v1,service-session-power-relay-v1,service-firmware-override-v1,service-diagnostics-export-v1,service-cooling-pad-v1')
           # One run per filter, so a filter that matches no test fails the step.
           foreach ($run in @(
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'service_status::object_tests'),
@@ -1517,7 +1523,20 @@ jobs:
               ($specialKeysRecorded + 'native_subscription_frames'),
               ($coolingPadExits + 'hyperboost'),
               # The status frame limit with the pad's largest status in it.
-              ($coolingPad + 'frame::'))) {
+              ($coolingPad + 'frame::'),
+              # Where the features meet in the finished Service: the lifecycle
+              # and its reconciliations, owned HyperBoost, the Fan Stop
+              # guardian's hardware delegation, external power without a class,
+              # the export of the projected status, its capability record and
+              # blocked flag, and what the Service still leaves unserved.
+              ($complete + 'mutation::request_triggers'),
+              ($complete + 'hyperboost_owned'),
+              ($complete + 'mutation::fan_stop_guardian'),
+              ($complete + 'unclassified_external'),
+              ($complete + 'readiness::tests::export'),
+              ($complete + 'capability_tests'),
+              ($complete + 'writes_blocked'),
+              ($complete + 'unserved'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
@@ -1811,7 +1830,10 @@ jobs:
               @('openblade-windows-agent-candidate', 'agent-application-reporter-v1,agent-gpu-v1,agent-battery-report-v1,agent-display-profile-apply-v1,agent-function-row-v1,agent-display-automation-v1,agent-power-mode-automation-v1,agent-session-power-relay-v1,agent-lighting-policy-v1,agent-lighting-input-v1,agent-lighting-reactive-v1,agent-microphone-mute-v1,agent-special-keys-v1,agent-performance-shortcut-v1,agent-thx-audio-v1,agent-snap-tap-windows-v1'),
               @('openblade-windows-service-candidate', 'service-diagnostics-export-v1,service-fan-stop-guardian-client-v1'),
               @('openblade-windows-service-candidate', 'service-special-key-bindings-v1,service-lighting-restore-v1,service-fan-stop-v1,service-one-shot-laptop-controls-v1,service-keyboard-driver-mode-v1,service-brightness-hid-usage-v1,service-hyperboost-v1,service-gpu-clock-tuning-v1,service-thermal-convergence-v1,service-performance-shortcut-v1,service-fan-curve-v1,service-diagnostics-export-v1'),
-              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-lighting-policy-v1,service-gpu-clock-tuning-v1'))) {
+              @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-lighting-policy-v1,service-gpu-clock-tuning-v1'),
+              # Every feature the finished native Service ships, as in the test
+              # lanes.
+              @('openblade-windows-service-candidate', 'service-thermal-convergence-v1,service-power-observation-v1,service-gpu-clock-tuning-v1,service-fan-stop-automatic-v1,service-fan-curve-v1,service-hyperboost-v1,service-lighting-restore-v1,service-dynamic-lighting-v1,service-special-key-bindings-v1,service-brightness-hid-usage-v1,service-lifecycle-shutdown-v1,service-session-power-relay-v1,service-firmware-override-v1,service-diagnostics-export-v1,service-cooling-pad-v1'))) {
             if ($lanes++ % $slices -ne $slice) { continue }
             $ran++
             cargo clippy --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $lane[0] --features $lane[1] --all-targets -- -D warnings
