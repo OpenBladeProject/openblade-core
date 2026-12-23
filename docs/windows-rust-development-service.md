@@ -457,7 +457,9 @@ replace returned `Ok`, so memory never runs ahead of the file.
 - An intent is resolved read-only, never replayed. An intent a later process
   loads is resolved by that process's first due step with one `00/84` read
   and no `00/04` (`resolve_indeterminate`), and that job also activates the
-  write lease the record write needs. Driver records `Owned` for an acquire
+  write lease the record write needs. Only a process that follows a clean end
+  can do that ([restart continuity](windows-native-package-epochs.md#restart-continuity));
+  a recovery-only process leaves the intent. Driver records `Owned` for an acquire
   intent and the prior for a release intent; Normal records `Clear`, and any
   acquire waits for the next tick, on fresh IDs. A release doubt this process
   left is resolved from the read cadence, as below. While a release intent
@@ -595,7 +597,7 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
   and any other mode records `Clear`; the next due step then acquires through
   the normal cadence. Until then later releases report `Uncertain` and send
   nothing, in this process and in a later one, which resolves the intent with
-  its own read-only step. The uncertain write is never replayed.
+  its own read-only step if it follows a clean end. The uncertain write is never replayed.
 - A release job whose caller was dropped, as by a Stop during the low-power
   release, stays registered. The next release joins it with the active work
   and reads how far it got before it decides anything.
@@ -808,7 +810,8 @@ Known limits, pinned by tests and left for the attended checks below:
   (`a_fast_startup_release_intent_waits_for_a_client_read`). Until then
   every release reports `Uncertain` and sends nothing, Setup refuses
   retirement and handback, and a full shutdown leaves the intent for the
-  next process, whose first console-captured step resolves it read-only.
+  next process, whose first console-captured step resolves it read-only if
+  that process follows a clean end.
 
 Packaging blocker 2, the Driver-mode release at shutdown and Fast Startup
 with no console user, is code-complete: the cleanup admission resolves the
@@ -1733,7 +1736,10 @@ submission until a read-only reconciliation. As managed's, an observation runs
 it and then reports whether the record was resolved; with no client
 observing, the Service runs it for the console user at its first tick and
 after a lifecycle notice, at most every 15 seconds and never in low power,
-each run bounded by an observation's budget. A client that disconnects
+each run bounded by an observation's budget. The reconciliation needs the
+write lease, so a process that does not follow a clean end leaves the record
+as it is ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+A client that disconnects
 does not cancel its request, so the request saves its own completion. A Stop
 ends a running request with the Service, and its entry stays for the next
 start. The write-only indicator has no getter, so, as managed's, its entry is

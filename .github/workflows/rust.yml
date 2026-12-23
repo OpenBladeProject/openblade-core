@@ -1012,6 +1012,10 @@ jobs:
               @('openblade-windows-service-candidate', 'service-profile-triggers-v1', 'profiles::tests::policy::'),
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'unserved'),
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'unserved'),
+              # Restart continuity: the owner history over successive processes
+              # with the shared chain vectors, and how a read run begins.
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'ownership::durable'),
+              @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'mailbox_read::read_run'),
               # The RZ09-0581 NVML clock-offset backend, which no request
               # reaches yet, with the managed controller vector replay.
               @('openblade-windows-service-candidate', 'service-thermal-mutation-v1', 'gpu_clock_offsets'),

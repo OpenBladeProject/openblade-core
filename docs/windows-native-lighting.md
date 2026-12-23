@@ -1302,9 +1302,12 @@ Auto, as a slow owner's does. Stop runs no lighting Off.
 
 - A candidate resolves the saved desired lighting, not managed's
   `lastOwnedLightingSettings`, so a restore never reapplies a transient
-  renderer (Q5). There is no exit marker, so the startup candidate restores
-  the desired lighting after an unexpected exit too; managed restores
-  `LastKnownLighting` then.
+  renderer (Q5).
+- After an unexpected exit managed restores `LastKnownLighting`. A native
+  process that ended while it owned the laptop leaves its owner run open, so
+  the next process never writes and restores nothing
+  ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+  The startup candidate restores the desired lighting only after a clean end.
 - On an unclassified power class managed restores a lifecycle candidate;
   native keeps every candidate for the next pass, since `apply_target`
   resolves the desired lighting at a classified class only.

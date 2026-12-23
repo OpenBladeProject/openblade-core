@@ -59,6 +59,10 @@ internal static class NativeOwnerCustody
         }
         public void Dispose() { try { writer.Dispose(); } finally { directory.Dispose(); } }
     }
+    // The most owner records a history holds, as the native reader bounds it
+    // (native_owner_record.rs MAXIMUM_RECORDS). The native Service reserves a
+    // run only while all four of its records still fit.
+    internal const int MaximumRecords = 4096;
     private static bool ValidArtifact(string value) => value.Length == 72 && value.EndsWith("-service", StringComparison.Ordinal) && NativeCanonical.IsHex(value[..64], 64);
     private static bool ValidProcess(string value)
     {
@@ -74,12 +78,13 @@ internal static class NativeOwnerCustody
         byte[]? previous = null;
         string[]? priorFields = null;
         int count = 0;
+        var runs = new HashSet<(string Epoch, string Process)>();
         foreach (string path in Directory.EnumerateFileSystemEntries(owner).Order(StringComparer.Ordinal))
         {
             if (Path.GetFileName(path) == "writer.lock") { continue; }
             if (WindowsNativeThermalHistory.IsNamespace(Path.GetFileName(path))) { continue; }
             if (WindowsNativeDriverModeHistory.IsNamespace(Path.GetFileName(path))) { continue; }
-            if (++count > 4096) { throw new IOException("Native owner history exceeds its bound."); }
+            if (++count > MaximumRecords) { throw new IOException("Native owner history exceeds its bound."); }
             using var held = files.OpenFile(path);
             byte[] bytes = WindowsNativeEpochFiles.ReadBounded(held, 4096);
             string[] f = NativeCanonical.ParseLines(bytes, "OpenBlade.NativeOwner.v1", 9);
@@ -95,9 +100,16 @@ internal static class NativeOwnerCustody
             {
                 bool same = priorFields[3..].SequenceEqual(f[3..]);
                 bool transition = (priorFields[0], f[0]) is ("Reserved", "Active") or ("Active", "Retiring") or ("Retiring", "Retired");
-                bool replacement = priorFields[0] == "Retired" && f[0] == "Reserved" && priorFields[3] == f[3] && priorFields[4] != f[4];
-                if (!(same && transition || replacement)) { throw new IOException("Native owner transition differs."); }
+                // A new run follows Retired in the same installation. Another
+                // generation names another epoch. A later process of the same
+                // generation, a restarted Service, keeps the epoch and artifact
+                // and is another process with another nonce.
+                bool restarted = priorFields[4] == f[4] && priorFields[5] == f[5] && priorFields[6] != f[6] && priorFields[7] != f[7];
+                bool run = priorFields[0] == "Retired" && f[0] == "Reserved" && priorFields[3] == f[3] && (priorFields[4] != f[4] || restarted);
+                if (!(same && transition || run)) { throw new IOException("Native owner transition differs."); }
             }
+            // A process opens one run of a generation, wherever in the history.
+            if (f[0] == "Reserved" && !runs.Add((f[4], f[6]))) { throw new IOException("Native owner run was reused."); }
             if (f[0] == "Active")
             {
                 if (references.Any(r => r.Nonce == f[7])) { throw new IOException("Native owner nonce was reused."); }

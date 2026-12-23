@@ -73,6 +73,12 @@ impl Record {
             || !hex(&record.artifact[..64], 64)
             || !record.artifact.ends_with("-service")
             || record.process.split(':').count() != 2
+            // A process id is 32 bits, as NativeOwnerCustody.cs reads it.
+            || !record
+                .process
+                .split(':')
+                .next()
+                .is_some_and(|pid| pid.parse::<u32>().is_ok())
             || record.process.split(':').any(|v| {
                 v.parse::<u64>().is_err()
                     || v.parse::<u64>().is_ok_and(|n| n == 0 || n.to_string() != v)
@@ -83,6 +89,24 @@ impl Record {
         Ok(record)
     }
 }
+/// The records of one owner run: Reserved, Active, Retiring, Retired.
+pub(crate) const RUN_RECORDS: u64 = 4;
+/// The most owner records a history may hold. Both readers refuse a longer
+/// one (`Store::load_history`, NativeOwnerCustody.cs), so a run is reserved
+/// only while all of its records still fit (`Store::activate_bound`).
+pub(crate) const MAXIMUM_RECORDS: u64 = 4096;
+/// Whether `next` may follow `prior`: the next phase of the same run, or the
+/// reservation of a new run after the previous one published Retired.
+///
+/// A new run belongs to the same installation. Another generation names
+/// another epoch. A later process of the same generation, a restarted
+/// Service, names the same epoch and artifact and is another process with
+/// another nonce: identical identity never continues a history.
+///
+/// Every new run follows Retired. Admitting a proven crash would relax
+/// exactly that phase check, here and in NativeOwnerCustody.cs, for a prior
+/// run whose process has its exit record; the record format already names
+/// each run's process and binds the exact record it follows.
 pub(crate) fn require_transition(prior: &Record, next: &Record) -> io::Result<()> {
     if Some(next.sequence) != prior.sequence.checked_add(1)
         || next.predecessor != digest(&prior.bytes())
@@ -94,24 +118,52 @@ pub(crate) fn require_transition(prior: &Record, next: &Record) -> io::Result<()
         && prior.artifact == next.artifact
         && prior.process == next.process
         && prior.nonce == next.nonce;
-    if !matches!(
-        (&prior.phase, &next.phase),
-        (Phase::Reserved, Phase::Active)
-            | (Phase::Active, Phase::Retiring)
-            | (Phase::Retiring, Phase::Retired)
-    ) || !same
+    if same
+        && matches!(
+            (&prior.phase, &next.phase),
+            (Phase::Reserved, Phase::Active)
+                | (Phase::Active, Phase::Retiring)
+                | (Phase::Retiring, Phase::Retired)
+        )
     {
-        // Across generations a fresh reservation is allowed only after actual
-        // drain published Retired. Identical bytes still require a new epoch.
-        if prior.phase != Phase::Retired
-            || next.phase != Phase::Reserved
-            || prior.epoch == next.epoch
-            || prior.installation != next.installation
+        return Ok(());
+    }
+    let restarted = prior.epoch == next.epoch
+        && prior.artifact == next.artifact
+        && prior.process != next.process
+        && prior.nonce != next.nonce;
+    if prior.phase != Phase::Retired
+        || next.phase != Phase::Reserved
+        || prior.installation != next.installation
+        || prior.epoch == next.epoch && !restarted
+    {
+        return Err(deny());
+    }
+    Ok(())
+}
+/// The runs of one history. A process owns at most one run of a generation,
+/// so a reservation that names an earlier run's epoch and process is a
+/// replayed or forged identity, wherever in the history that run lies.
+#[derive(Default)]
+pub(crate) struct Runs(std::collections::BTreeSet<(String, String)>);
+impl Runs {
+    /// Whether an earlier reservation opened the run `record` names.
+    pub(crate) fn opened(&self, record: &Record) -> bool {
+        self.0
+            .contains(&(record.epoch.clone(), record.process.clone()))
+    }
+    /// Admits `record` into the history: a reservation opens a run that no
+    /// earlier reservation opened.
+    pub(crate) fn admit(&mut self, record: &Record) -> io::Result<()> {
+        if record.phase == Phase::Reserved
+            && !self
+                .0
+                .insert((record.epoch.clone(), record.process.clone()))
         {
             return Err(deny());
         }
+        Ok(())
     }
-    Ok(())
 }
 pub(crate) fn hex(s: &str, n: usize) -> bool {
     s.len() == n
@@ -179,6 +231,54 @@ mod tests {
         let mut changed = active.clone();
         changed.process = "17:2".into();
         assert!(require_transition(&reserved, &changed).is_err());
+    }
+    /// A restarted Service of the same generation reserves the next run only
+    /// after Retired, as another process with another nonce and the same
+    /// artifact and installation.
+    #[test]
+    fn a_later_process_of_the_generation_follows_only_a_retired_run() {
+        let reserved = reserved();
+        let active = next(&reserved, Phase::Active);
+        let retiring = next(&active, Phase::Retiring);
+        let retired = next(&retiring, Phase::Retired);
+        let restarted = |prior: &Record| Record {
+            process: "18:2".into(),
+            nonce: "6".repeat(64),
+            ..next(prior, Phase::Reserved)
+        };
+        assert!(require_transition(&retired, &restarted(&retired)).is_ok());
+        for unretired in [&reserved, &active, &retiring] {
+            assert!(require_transition(unretired, &restarted(unretired)).is_err());
+        }
+        let change = |edit: fn(&mut Record)| {
+            let mut record = restarted(&retired);
+            edit(&mut record);
+            require_transition(&retired, &record)
+        };
+        assert!(change(|r| r.process = "17:1".into()).is_err());
+        assert!(change(|r| r.nonce = "4".repeat(64)).is_err());
+        assert!(change(|r| r.artifact = format!("{}-service", "7".repeat(64))).is_err());
+        assert!(change(|r| r.installation = "8".repeat(32)).is_err());
+        assert!(change(|r| r.phase = Phase::Active).is_err());
+        assert!(change(|r| r.sequence += 1).is_err());
+        assert!(change(|r| r.predecessor = "0".repeat(64)).is_err());
+        // Another generation still needs only its own epoch.
+        assert!(change(|r| r.epoch = "5".repeat(32)).is_ok());
+    }
+    #[test]
+    fn a_process_opens_one_run_of_a_generation() {
+        let mut runs = Runs::default();
+        let first = reserved();
+        runs.admit(&first).unwrap();
+        // Later phases of the run it opened.
+        runs.admit(&next(&first, Phase::Active)).unwrap();
+        let mut other = first.clone();
+        other.process = "18:2".into();
+        runs.admit(&other).unwrap();
+        other.epoch = "5".repeat(32);
+        other.process = "17:1".into();
+        runs.admit(&other).unwrap();
+        assert!(runs.admit(&first).is_err());
     }
     #[test]
     fn crashes_unknown_or_partial_records_never_certify_retirement() {

@@ -129,6 +129,31 @@ impl std::error::Error for AttemptRefusal {}
 fn attempt_refusal(reason: AttemptRefusal) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
+/// The earlier launches of a generation that left no drain record, each as
+/// an owner record names its process (`pid:created`). Only
+/// `require_launch_budget` makes one, from the attempt history it read under
+/// the attempt custody, so no holder can claim that a launch drained.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Undrained(Vec<String>);
+impl Undrained {
+    /// Adds the launch of process `pid`, created at `created`.
+    fn add(&mut self, pid: u32, created: u64) {
+        self.0.push(format!("{pid}:{created}"));
+    }
+    /// Whether `process`, as an owner record names it, is one of them.
+    pub(crate) fn holds(&self, process: &str) -> bool {
+        self.0.iter().any(|undrained| undrained == process)
+    }
+    #[cfg(test)]
+    pub(crate) fn of(processes: &[&str]) -> Self {
+        Self(
+            processes
+                .iter()
+                .map(|&process| process.to_owned())
+                .collect(),
+        )
+    }
+}
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
@@ -136,13 +161,14 @@ fn require_launch_budget(
     origin: &[u8],
     image: &std::path::Path,
     read_only_mailbox: bool,
-) -> io::Result<()> {
+) -> io::Result<Undrained> {
     use std::collections::BTreeMap;
     if names.len() > MAXIMUM_ATTEMPT_ENTRIES {
         return Err(attempt_refusal(AttemptRefusal::HistoryOverLimit));
     }
     let mut launches = BTreeMap::new();
     let mut drains = BTreeMap::new();
+    let mut undrained = Undrained(Vec::new());
     let mut custody = false;
     let malformed = || attempt_refusal(AttemptRefusal::MalformedHistory);
     for name in names {
@@ -202,16 +228,21 @@ fn require_launch_budget(
         {
             return Err(malformed());
         }
+        if !drains.contains_key(name) {
+            undrained.add(owner.pid, owner.created);
+        }
     }
     if drains.keys().any(|key| !launches.contains_key(key)) {
         return Err(malformed());
     }
     // An unmatched older launch is retained. This is not a drain certificate;
     // recovery still refuses it, including after a later original's clean stop.
+    // The caller learns which are left (`InstalledPackage::undrained_launches`):
+    // one whose owner run is still open keeps every later process from writing.
     if launches.len() == MAXIMUM_ATTEMPTS {
         return Err(attempt_refusal(AttemptRefusal::BudgetExhausted));
     }
-    Ok(())
+    Ok(undrained)
 }
 
 fn publish_metadata_drain(
@@ -1858,7 +1889,16 @@ pub(crate) struct InstalledPackage {
     agent_identity: Vec<u8>,
     committed_phase_retained: bool,
     service_custody: Option<File>,
-    service_attempt: Option<(File, String)>,
+    service_attempt: Option<ServiceAttempt>,
+}
+/// This process's launch in its generation's attempt history.
+struct ServiceAttempt {
+    /// The attempts directory, under the retained service custody.
+    attempts: File,
+    /// The digest of this process's launch record.
+    launch: String,
+    /// The earlier launches of this generation without a drain record.
+    undrained: Undrained,
 }
 impl InstalledPackage {
     // This fixed metadata-only entry contract is committed by the signed service
@@ -1961,7 +2001,7 @@ impl InstalledPackage {
                 entry.and_then(|entry| entry.file_name().into_string().map_err(|_| deny()))
             })
             .collect::<io::Result<Vec<_>>>()?;
-        require_launch_budget(
+        let undrained = require_launch_budget(
             names,
             |name| {
                 let mut record = paths::open_relative(
@@ -1989,8 +2029,24 @@ impl InstalledPackage {
             ),
         )?;
         create_attempt_record(&attempts, &format!("launch-{pid}-{created}.bin"), &bytes)?;
-        self.service_attempt = Some((attempts, digest(&bytes)));
+        self.service_attempt = Some(ServiceAttempt {
+            attempts,
+            launch: digest(&bytes),
+            undrained,
+        });
         Ok(())
+    }
+    /// The earlier processes of this generation that left no drain record,
+    /// as this process's attempt found the history under the custody it
+    /// still holds. Without an attempt nothing is known.
+    pub(crate) fn undrained_launches(&self) -> io::Result<Undrained> {
+        if self.service_custody.is_none() {
+            return Err(deny());
+        }
+        self.service_attempt
+            .as_ref()
+            .map(|attempt| attempt.undrained.clone())
+            .ok_or_else(deny)
     }
     pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
         if matches!(
@@ -2003,7 +2059,9 @@ impl InstalledPackage {
         ) {
             return Err(deny());
         }
-        let (attempts, launch) = self.service_attempt.as_ref().ok_or_else(deny)?;
+        let ServiceAttempt {
+            attempts, launch, ..
+        } = self.service_attempt.as_ref().ok_or_else(deny)?;
         if self.service_custody.is_none() {
             return Err(deny());
         }
@@ -2012,7 +2070,9 @@ impl InstalledPackage {
         })
     }
     pub(crate) fn record_transport_drain(&self, pid: u32, created: u64) -> io::Result<()> {
-        let (attempts, launch) = self.service_attempt.as_ref().ok_or_else(deny)?;
+        let ServiceAttempt {
+            attempts, launch, ..
+        } = self.service_attempt.as_ref().ok_or_else(deny)?;
         if self.service_custody.is_none()
             || !matches!(
                 startup_policy(&self.service_identity)?,

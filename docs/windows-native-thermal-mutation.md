@@ -47,11 +47,16 @@ record. Only the process that activated that Store can publish its retirement.
 The older hardware-compile prototype authority remains unavailable and is not
 on this installed route.
 
-A restarted, already consumed epoch can obtain process-bound read-only recovery
-custody after acquiring the original exclusion and owner writer handles. Its
-separate recovery acquisition/retirement records do not certify the original
-process's retirement and cannot activate a writer. Valid unresolved owner history
-remains readable and prevents a new mutation reservation.
+A later process of a generation writes again only after a clean end: the
+owner history is empty or ends Retired and the thermal journal is settled
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+It then publishes its own Reserved and Active records, after that Retired
+record when there is one. After any other end it obtains process-bound
+read-only recovery custody once it holds the original exclusion and owner
+writer handles. Its
+separate read-run records do not certify an earlier process's retirement and
+cannot activate a writer. Valid unresolved owner history remains readable and
+prevents a new mutation reservation.
 
 ### Low-power gate
 
@@ -796,8 +801,8 @@ Native differs from managed here in these ways:
   Service was down from the one it entered. Where the earlier process had
   seen HyperBoost off and could not settle the journal before it stopped, a
   HyperBoost active at the restart's first reading reads as owned and is
-  exited at the next boundary, by a Service that may write: one of a later
-  generation (below). The journal stays unsettled only where no
+  exited at a later boundary, by a Service that may write: one that follows a
+  clean end (below). The journal stays unsettled only where no
   write was admitted: an unsettled row, an owned fan change the Stop's
   handback could not close, no cleanup admission (a competing controller,
   unknown Windows power, a lease that never activated), a journal segment
@@ -980,8 +985,8 @@ Native differs from managed here in these ways:
     owned for the next display-off, battery boundary, suspend or Stop. A
     possible submission fences the store without replay.
   - Only HyperBoost this process entered is exited: the entry row's `owner`
-    must be this generation's. An earlier generation that could hand its
-    ownership on ended in a completed drain, so HyperBoost still on under its
+    must be this process's own run. An earlier process that could hand its
+    ownership on had retired its run, so HyperBoost still on under its
     entry was left by a refused Stop exit or entered outside OpenBlade while
     the Service was down, and nothing durable tells those apart. Managed's
     `ownsHyperBoost` is false after an ordinary start too. The battery, suspend
@@ -1007,11 +1012,11 @@ Native differs from managed here in these ways:
   inherited fan ownership. A native session left active, by a refused Stop
   exit or a crash, is HyperBoost active without a managed ownership journal, which
   managed treats as an external change; a native restart after a refused Stop
-  reads its ownership again from the journal, but cannot act on it (below).
+  reads its ownership again from the journal and may end it later (below).
 - Native has no unexpected-exit recovery for HyperBoost. Managed's next start
   exits a session it still owns (`ReconcileUnexpectedExitAsync`), after a
   crash and also after a Stop whose cleanup was refused, since both keep its
-  run marker. Native stays fail-closed at both:
+  run marker. A native start exits nothing after either:
   - After a crash the owner chain's last record is not Retired
     (`native_owner_record`), so no later native generation may activate its
     mutation lane (`durable_owner::activate_bound`), and any later process of
@@ -1021,15 +1026,19 @@ Native differs from managed here in these ways:
     is a wider change of custody than this exit. HyperBoost therefore stays on
     after a crash, an unplug included, until Setup hands the generation back to
     managed or the user turns it off elsewhere.
-  - After a refused Stop, a restart of the same installation keeps the epoch
-    it already consumed and reads through a recovery-only lease too. It writes
-    nothing at a battery boundary, suspend, display-off or Stop, and refuses
-    an explicit exit. HyperBoost stays on, as after a crash.
-  - Only a later generation that Setup activates over the retired one has a
-    writer. Its journal reads the same as when HyperBoost was turned off and
-    entered outside OpenBlade while the Service was down. Ending it at the
-    first reading could end that one, so the start exits nothing. The next
-    battery boundary, suspend, Stop or explicit exit does.
+  - A Stop that refused the exit still retires its owner run. Over a settled
+    journal that is a clean end, so the next process, of the same generation
+    or a later one, may write
+    ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+    Its journal reads the same as when HyperBoost was turned off and entered
+    outside OpenBlade while the Service was down. Ending it at the first
+    reading could end that one, so the start exits nothing. The next battery
+    boundary or explicit exit does, and so does a suspend or Stop once this
+    process has activated its write lease. A display-off does not.
+  - A Stop whose exit left an unsettled row is not a clean end. The next
+    process reads through a recovery-only lease, as after a crash: it writes
+    nothing at any boundary and refuses an explicit exit, and HyperBoost
+    stays on.
 - Without the lifecycle triggers, the native composition has no HyperBoost
   probes, so every request replies `HyperBoost control is unavailable right
   now.` before any read or write, and nothing natively enters HyperBoost
@@ -1418,6 +1427,7 @@ The flag is true when any of these holds:
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
 | Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3 without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
 | Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3, with or without presence |
+| None: managed keeps no owner history | the process is recovery-only (`with_recovery_only`, [restart continuity](windows-native-package-epochs.md#restart-continuity)); it stays true for the life of the process |
 
 Still forced true: the initial and unavailable statuses, a retained read, a
 status stripped of its read witness, a status redacted for another caller
@@ -1441,8 +1451,11 @@ once at composition beside the transaction seed and kept, since nothing in the
 process writes the journal before a capture. A last row that is unsettled, an
 owned HyperBoost entry, an unreadable journal, or a replace stage left behind
 (`thermal-mutation.journal.pending`, which makes every store open refuse)
-blocks. A failed read is not kept and is read again at the next status. An
-interrupted rollover therefore over-blocks until the first capture recovers it.
+blocks. A failed read is not kept and is read again at the next status. All of
+these but the owned HyperBoost entry are also unclean ends, which block for
+the life of the process
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+An interrupted rollover is one too, so no capture recovers it.
 The per-user markers (`manual-overrides.json.pending`,
 `battery-configuration.commit.json.recovery-required`) cannot be read before a
 user is known, so they are not part of the pre-capture answer.

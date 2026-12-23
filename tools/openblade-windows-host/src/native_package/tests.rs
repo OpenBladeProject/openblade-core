@@ -592,11 +592,35 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
             false,
         )
     };
+    // The caller learns which earlier launches never drained, each as an
+    // owner record names its process: an undrained one stays undrained
+    // whatever a later process does.
+    let none = Undrained::of(&[]);
+    let mut early = records.clone();
+    assert_eq!(check(&early).unwrap(), none);
+    let first = add_launch(&mut early, 5001);
+    assert_eq!(check(&early).unwrap(), Undrained::of(&["5001:5001"]));
+    let second = add_launch(&mut early, 5002);
+    assert_eq!(
+        check(&early).unwrap(),
+        Undrained::of(&["5001:5001", "5002:5002"])
+    );
+    drain(&mut early, &second, 5002);
+    let left = check(&early).unwrap();
+    assert_eq!(left, Undrained::of(&["5001:5001"]));
+    assert!(left.holds("5001:5001"));
+    assert!(!left.holds("5002:5002") && !left.holds("5001:5002") && !left.holds("5001"));
+    // A process is its ID and then its creation time.
+    let mut named = Undrained::of(&[]);
+    named.add(17, 100);
+    assert_eq!(named, Undrained::of(&["17:100"]));
+    drain(&mut early, &first, 5001);
+    assert_eq!(check(&early).unwrap(), none);
     for pid in 1..MAXIMUM_ATTEMPTS {
         let launch = add_launch(&mut records, pid);
         drain(&mut records, &launch, pid);
     }
-    check(&records).unwrap();
+    assert_eq!(check(&records).unwrap(), none);
     let last = add_launch(&mut records, MAXIMUM_ATTEMPTS);
     let error = check(&records).unwrap_err();
     assert_eq!(
