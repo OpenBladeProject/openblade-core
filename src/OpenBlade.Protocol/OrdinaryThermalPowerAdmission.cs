@@ -21,12 +21,15 @@ internal static class OrdinaryThermalPowerAdmission
     // HyperBoost/restoration shares 0D/02 but never inherits ordinary admission.
     // These ordinary Custom levels do not admit native OC (CPU level 4), voltage or
     // offsets. SetCustomPerformanceAsync applies each model's own CPU/GPU pairs first.
+    // A battery mode (raw 3/6) is admitted only to hand manual fans back to Automatic
+    // while keeping that mode, never to select it or to enter manual fans in it.
     internal static bool IsOrdinaryExperimentalSet(string operation, byte commandClass,
         byte commandId, ReadOnlySpan<byte> arguments) => (operation, commandClass, commandId) switch
         {
             ("Performance", 0x0D, 0x02) or ("Fans", 0x0D, 0x02) => arguments.Length == 4
                 && arguments[0] == 1 && arguments[1] is 1 or 2
-                && arguments[2] is 0 or 1 or 2 or 4 or 5 && arguments[3] <= 1,
+                && (arguments[2] is 0 or 1 or 2 or 4 or 5 && arguments[3] <= 1
+                    || operation == "Fans" && arguments[2] is 3 or 6 && arguments[3] == 0),
             ("FanTargets", 0x0D, 0x01) => arguments.Length == 3
                 && arguments[0] == 1 && arguments[1] is 1 or 2,
             ("CustomPerformance", 0x0D, 0x02) => arguments.Length == 4
