@@ -920,6 +920,17 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The periodic adapter classification reconciles saved intent when it
+    // finds another adapter. No packaging stage has admitted it: refuse its
+    // feature and its capability marker by name.
+    const POWER_OBSERVATION: &str = "service-power-observation-v1";
+    if has(POWER_OBSERVATION)
+        || value
+            .split(',')
+            .any(|capability| capability == POWER_OBSERVATION)
+    {
+        return Err(deny());
+    }
     // The Fan Stop guardian owner holds InpOut and the duty session in its
     // own process (`fan_stop_process`); the library refuses to build it
     // beside either entry. Refuse the features of the owner and of its

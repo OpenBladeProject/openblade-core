@@ -1690,3 +1690,29 @@ async fn a_fenced_startup_refuses_lighting_and_holds_the_keepalive() {
     assert_eq!((sent(&rig).len(), frames(&rig)), (before, 1));
     rig.stop().await;
 }
+
+/// A temporary effect chosen on an adapter that stopped classifying belongs
+/// to the class already read in this Windows power generation: no status read
+/// ends it.
+#[tokio::test]
+async fn a_temporary_effect_under_a_held_class_survives_status_reads() {
+    for held in [false, true] {
+        let rig = Rig::new(MemoryFiles::default());
+        lit(&rig, [0xc5, 1, 0]);
+        let unclassified = || rig.port.state.lock().unwrap().power_status = 3;
+        if !held {
+            unclassified();
+        }
+        let (first, message) = set(&rig, 1, Some(OFF), 1).await;
+        assert_eq!(first, 1, "{message}");
+        unclassified();
+        let (second, message) = set(&rig, 2, Some(OFF), 0).await;
+        assert_eq!(second, 1, "{message}");
+        for _ in 0..2 {
+            let status = rig.get().await["status"].clone();
+            assert_eq!(status["lightingOverride"]["lifetime"], 0, "{held} {status}");
+            assert_eq!(status["desiredState"]["lighting"]["source"], 3, "{held}");
+        }
+        rig.stop().await;
+    }
+}

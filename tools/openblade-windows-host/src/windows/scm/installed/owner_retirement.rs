@@ -9,7 +9,7 @@
 //! run would hide the one owner Setup can resolve the doubt for.
 //!
 //! Only the rows after the last roll are read. A roll closes nothing but
-//! settled rows (`thermal_history::inspect_prefix`), and authenticating the
+//! settled rows (`thermal_history::Sealed`), and authenticating the
 //! whole history does not fit the time a Stop has.
 use super::*;
 

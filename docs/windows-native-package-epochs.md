@@ -762,9 +762,9 @@ such a package. An uninstall keeps every epoch with its images. The guardian's
 history is in the saved data and goes only when that is removed.
 
 The tests need `-p:OpenBladeNativePackageTests=true`, which the solution build
-does not set. `build/Test-NativeSetupLifecycle.ps1` builds and runs them. CI
-runs it after the solution tests, and after the Setup tests when a change
-selects those.
+does not set. `build/Test-NativeSetupLifecycle.ps1` builds and runs them and the
+matching Service tests, and fails when too few run. CI runs it after the solution
+tests, and after the Setup or Service tests when a change selects those.
 
 `shared-user-data-vectors.json` covers the files that both backends write for a
 user: profiles, preferences, manual overrides and the thermal convergence

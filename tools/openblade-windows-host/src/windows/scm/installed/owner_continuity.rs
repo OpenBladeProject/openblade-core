@@ -229,7 +229,7 @@ impl Store {
 }
 
 /// What the rows after the last roll leave in doubt. A roll closes only a
-/// settled segment with no owned fan (`thermal_history::inspect_prefix`), so
+/// settled segment with no owned fan (`thermal_history::Sealed`), so
 /// they decide for the whole journal.
 pub(super) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
     let Ok((_, last, owners)) = crate::thermal_history::rows_with_owners(tail, |_, _| Ok(()))

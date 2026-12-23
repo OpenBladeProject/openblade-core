@@ -317,7 +317,14 @@ async fn replay(scenario: &str, setup: impl Fn(&Rig)) -> usize {
             let expected = match name {
                 _ if !expected.is_empty() => expected,
                 "advisory/other-user" if !cfg!(feature = "service-dynamic-lighting-v1") => MISMATCH,
-                "uniform/color" if scenario == "verified" => CONTROLS_UNAVAILABLE,
+                // The saved policy's step read the adapter: only where the
+                // status publishes its class is the control available.
+                "uniform/color"
+                    if scenario == "verified"
+                        && !cfg!(feature = "service-power-observation-v1") =>
+                {
+                    CONTROLS_UNAVAILABLE
+                }
                 _ => row["message"].as_str().unwrap(),
             };
             assert_eq!(reply(&response), (status, expected), "{name}");
