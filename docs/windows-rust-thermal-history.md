@@ -253,6 +253,14 @@ before it releases the writer lock. After a kill Windows closes them in any
 order, for some milliseconds, which Setup and the next start do not meet because
 they wait for the end of the process.
 
+A start seals old owner runs after it read the journal and before it opens its
+own run, so it does that with a kept head, never between two rows of a recipe.
+The owner history is then loaded again. It must end in the same record, whose
+predecessor digests name every record before it, so the owners that the sealed
+rows were joined to are the same and the head stays, also when the seal itself
+failed. A history that no longer reads, or that ends in another record, drops
+the head.
+
 ### What a row costs
 
 Measured with the real store over real files, each segment at its full 1 MiB of
