@@ -1,7 +1,8 @@
 //! Standard-user readonly SCM/TCB-bound Service generation. Never firmware Authority.
 #![allow(unsafe_code)]
 use super::service_client::{
-    InstalledServiceAuthority, InstalledServiceGeneration, ServiceAuthorityError,
+    InstalledObservationAuthority, InstalledServiceAuthority, InstalledServiceGeneration,
+    ServiceAuthorityError,
 };
 use crate::{
     loaded_origin::Origin,
@@ -64,6 +65,11 @@ impl InstalledServiceAuthority for WindowsInstalledServiceAuthority {
             .map(|g| Box::new(g) as Box<dyn InstalledServiceGeneration>)
     }
 }
+// Every generation runs the Service of this Agent's own package. That Service
+// answers ObserveState only with a status whose mailbox read finished for this
+// call; without the reader, without a read, or while another owner holds the
+// device it refuses (`serve_observation`). It never answers from an old status.
+impl InstalledObservationAuthority for WindowsInstalledServiceAuthority {}
 impl WindowsInstalledServiceAuthority {
     fn acquire(&self) -> Result<Generation, ServiceAuthorityError> {
         super::verify_origin(&self.origin)?;
