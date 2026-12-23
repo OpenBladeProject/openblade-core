@@ -16,6 +16,8 @@ public sealed partial class ProductionBatteryPortTests
             get => manual;
             set { manual = value; firstManual = null; secondManual = null; }
         }
+        // Whether one manual flag serves both channels, as in the reviewed firmware.
+        internal bool SharedManualFlag;
         internal byte Cpu;
         internal byte Gpu;
         internal byte First = 40;
@@ -60,7 +62,9 @@ public sealed partial class ProductionBatteryPortTests
             if (command.CommandId == 0x02)
             {
                 Mode = p[2];
-                if (p[1] == 1) { firstManual = p[3]; } else { secondManual = p[3]; }
+                if (SharedManualFlag) { Manual = p[3]; }
+                else if (p[1] == 1) { firstManual = p[3]; }
+                else { secondManual = p[3]; }
                 if (firstManual == secondManual) { manual = p[3]; }
             }
             if (command.CommandId == 0x07) { if (p[1] == 1) { Cpu = p[2]; } else { Gpu = p[2]; } }
@@ -221,11 +225,13 @@ public sealed partial class ProductionBatteryPortTests
 
 
     [Theory]
-    [InlineData(3)]
-    [InlineData(6)]
-    public async Task PhysicalUnknownAc_BatteryPresetsAreOnlyHandedBackToAutomatic(byte mode)
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    [InlineData(6, false)]
+    [InlineData(6, true)]
+    public async Task PhysicalUnknownAc_BatteryPresetsAreOnlyHandedBackToAutomatic(byte mode, bool sharedManualFlag)
     {
-        var session = new OrdinaryAcSession();
+        var session = new OrdinaryAcSession { SharedManualFlag = sharedManualFlag };
         await using var port = OrdinaryAcPort(session, () => PowerSource.ExternalUnknown);
         PerformancePreset preset = mode == 3 ? PerformancePreset.BatterySaver : PerformancePreset.BatteryBalanced;
         await Assert.ThrowsAsync<BladeWriteException>(() => port.SetPerformanceAsync(preset, default));
@@ -308,11 +314,21 @@ public sealed partial class ProductionBatteryPortTests
     }
 
     [Theory]
-    [InlineData(3)]
-    [InlineData(6)]
-    public async Task OwnedStopUnknownAcRelease_ChangesOnlyAutoBitAndConfirmsPreservedPerformance(byte mode)
+    [InlineData(3, false)]
+    [InlineData(3, true)]
+    [InlineData(6, false)]
+    [InlineData(6, true)]
+    public async Task OwnedStopUnknownAcRelease_ChangesOnlyAutoBitAndConfirmsPreservedPerformance(
+        byte mode, bool sharedManualFlag)
     {
-        var session = new OrdinaryAcSession { Mode = mode, Manual = 1, First = 15, Second = 15 };
+        var session = new OrdinaryAcSession
+        {
+            Mode = mode,
+            Manual = 1,
+            First = 15,
+            Second = 15,
+            SharedManualFlag = sharedManualFlag,
+        };
         await using var port = OrdinaryAcPort(session, () => PowerSource.ExternalUnknown);
         await port.ReleaseOwnedBatterySaverFanStopAsync(() => true, default);
         Assert.Equal(2, session.Writes.Count());
@@ -376,13 +392,20 @@ public sealed partial class ProductionBatteryPortTests
     }
 
     [Theory]
-    [InlineData("0011", PowerSource.Battery, 3)]
-    [InlineData("1111", PowerSource.ExternalUnknown, 3)]
-    [InlineData("0711", PowerSource.ExternalUnknown, 3)]
-    [InlineData("0011", PowerSource.Battery, 6)]
-    [InlineData("1111", PowerSource.ExternalUnknown, 6)]
-    [InlineData("0711", PowerSource.ExternalUnknown, 6)]
-    public async Task OwnedStopRelease_RetainsKnownBatteryAndExternalCleanup(string adapterHex, PowerSource source, byte mode)
+    [InlineData("0011", PowerSource.Battery, 3, false)]
+    [InlineData("0011", PowerSource.Battery, 3, true)]
+    [InlineData("1111", PowerSource.ExternalUnknown, 3, false)]
+    [InlineData("1111", PowerSource.ExternalUnknown, 3, true)]
+    [InlineData("0711", PowerSource.ExternalUnknown, 3, false)]
+    [InlineData("0711", PowerSource.ExternalUnknown, 3, true)]
+    [InlineData("0011", PowerSource.Battery, 6, false)]
+    [InlineData("0011", PowerSource.Battery, 6, true)]
+    [InlineData("1111", PowerSource.ExternalUnknown, 6, false)]
+    [InlineData("1111", PowerSource.ExternalUnknown, 6, true)]
+    [InlineData("0711", PowerSource.ExternalUnknown, 6, false)]
+    [InlineData("0711", PowerSource.ExternalUnknown, 6, true)]
+    public async Task OwnedStopRelease_RetainsKnownBatteryAndExternalCleanup(
+        string adapterHex, PowerSource source, byte mode, bool sharedManualFlag)
     {
         var session = new OrdinaryAcSession
         {
@@ -391,6 +414,7 @@ public sealed partial class ProductionBatteryPortTests
             First = 15,
             Second = 15,
             AdapterResult = Success(Convert.FromHexString(adapterHex)),
+            SharedManualFlag = sharedManualFlag,
         };
         await using var port = OrdinaryAcPort(session, () => source);
         await port.ReleaseOwnedBatterySaverFanStopAsync(() => true, default);
@@ -432,6 +456,7 @@ public sealed partial class ProductionBatteryPortTests
         Assert.Equal(completedWrites == 0 ? WriteSubmissionState.KnownNotApplied : WriteSubmissionState.Indeterminate,
             failure.SubmissionState);
         Assert.Equal(completedWrites, session.Writes.Count());
+        Assert.Contains("changed during the Automatic fan handback", failure.Message, StringComparison.Ordinal);
         Assert.Equal(changedMode, session.Mode);
         Assert.All(session.Writes, command => Assert.Equal(initialMode, command.Arguments.Span[2]));
         if (completedWrites > 0)

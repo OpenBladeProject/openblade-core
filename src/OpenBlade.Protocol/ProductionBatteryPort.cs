@@ -1596,10 +1596,14 @@ internal sealed partial class ProductionBatteryPort :
             ReadOnlyMemory<byte> state = await QueryThermalChannelAsync(channel, cancellationToken)
                 .ConfigureAwait(false);
             byte expectedManual = (byte)((byte)channel <= completedChannels ? 0 : 1);
-            if (state.Span[2] != selector || state.Span[3] != expectedManual)
+            // The controller can keep one manual flag for both channels, so the
+            // first accepted Auto write may already read back on the second.
+            bool propagatedAutomatic = completedChannels > 0 && state.Span[3] == 0;
+            if (state.Span[2] != selector || state.Span[3] != expectedManual && !propagatedAutomatic)
             {
-                throw ThermalWritePowerFailure(submitted,
-                    "The current preset or staged manual flags changed during the Automatic fan handback.");
+                const string message =
+                    "The current preset or staged manual flags changed during the Automatic fan handback.";
+                throw submitted ? Indeterminate(message) : ThermalWritePowerFailure(submitted, message);
             }
         }
     }
