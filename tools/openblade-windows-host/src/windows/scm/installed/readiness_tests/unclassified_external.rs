@@ -1329,6 +1329,35 @@ pub(super) mod fans {
         }
     }
 
+    // The handback under the Service's cleanup admission takes the Windows
+    // power kind from that admission: unclassified power needs Windows AC, a
+    // classified reading only a known kind, and a refusal writes nothing.
+    #[tokio::test]
+    async fn fan_v2_owned_stop_cleanup_reads_the_windows_power_kind() {
+        for (unclassified, windows_on_battery, handed_back) in [
+            (true, Some(false), true),
+            (true, Some(true), false),
+            (true, None, false),
+            (false, Some(true), true),
+            (false, None, false),
+        ] {
+            let case = format!("{unclassified} {windows_on_battery:?}");
+            let rig = signed_out_fan_owner(true).await;
+            if unclassified {
+                unclassify(&rig, Form::Rejected(3));
+            }
+            rig.port.state.lock().unwrap().windows_on_battery = Some(windows_on_battery);
+            let (before, rows) = (writes(&rig), fan_rows(&rig).len());
+            rig.origin.stop();
+            assert_eq!(rig.drain().await.is_ok(), handed_back, "{case}");
+            let sent = if handed_back { 2 } else { 0 };
+            assert_eq!(writes(&rig) - before, sent, "{case}");
+            let fans = if handed_back { [0; 2] } else { [1; 2] };
+            assert_eq!(hardware(&rig).2, fans, "{case}");
+            assert_eq!(fan_rows(&rig).len() > rows, handed_back, "{case}");
+        }
+    }
+
     // Owned Stop re-reads 07/8C before each setter: a battery reading while
     // Windows still reports AC stops it, and so does a class change under the
     // Performance selector, which carries no preset (managed acPreset pin).

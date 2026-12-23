@@ -202,8 +202,8 @@ impl CleanupScope {
         }
         false
     }
-    /// The form of the loaded origin's trust this cleanup runs under, at its
-    /// capture and at each authorization.
+    /// The form of the loaded origin's trust this cleanup runs under: at its
+    /// capture, which an exit in flight has none of, and at each authorization.
     pub(super) fn trust(self) -> Trust {
         if self == Self::OwnedStop {
             Trust::OwnedStop
@@ -700,6 +700,39 @@ pub(super) fn owned_stop_admission(
         },
     )
 }
+/// `ReadLease`'s cleanup admission (`ReadCustody::authorize_cleanup`). The
+/// low-power and display-off scopes are `authorize` at their own gate
+/// generation's fence (`CleanupScope::fence`, through `low_power_admission`)
+/// instead of the ordinary epoch, so a lock or unlock leaves them admitted:
+/// the same live origin trust, original custody and generation. An exit in
+/// flight keeps them after Stop revoked the origin, on the owned-Stop trust
+/// (`Trust::ThroughStop`).
+#[cfg(any(
+    feature = "service-keyboard-driver-mode-v1",
+    all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    )
+))]
+pub(super) fn cleanup_admission(
+    state: &AtomicU8,
+    origin: &dyn TrustedOrigin,
+    scope: CleanupScope,
+    proof: ReadAdmission,
+) -> Option<ReadAdmission> {
+    if scope == CleanupScope::OwnedStop {
+        return owned_stop_admission(state, origin, proof);
+    }
+    let trust = scope.trust();
+    low_power_admission(
+        state,
+        origin.committed_as(trust),
+        || origin.mapping_as(trust).map(drop),
+        scope.fence(origin.lifecycle()),
+        proof,
+    )
+}
 /// `ReadLease`'s stream-frame admission (`ReadCustody::authorize_frame`):
 /// `authorize_original` without the origin commitment and the original
 /// mapping, which the origin tick's full authorization reads. The state a
@@ -1079,13 +1112,6 @@ impl ReadCustody for ReadLease {
     fn authorize_owned_stop(&self) -> Option<ReadAdmission> {
         owned_stop_admission(&self.state, self.origin.as_ref(), self.proof)
     }
-    /// The low-power and display-off scopes are `authorize` at their own gate
-    /// generation's fence (`CleanupScope::fence`, through
-    /// `low_power_admission`) instead of the ordinary epoch, so a lock or
-    /// unlock leaves them admitted: the same live origin trust, original
-    /// custody and generation. An exit in flight keeps them after Stop
-    /// revoked the origin, on the owned-Stop trust that `authorize_owned_stop`
-    /// reads (`Trust::ThroughStop`).
     #[cfg(any(
         feature = "service-keyboard-driver-mode-v1",
         all(
@@ -1095,17 +1121,7 @@ impl ReadCustody for ReadLease {
         )
     ))]
     fn authorize_cleanup(&self, scope: CleanupScope) -> Option<ReadAdmission> {
-        if scope == CleanupScope::OwnedStop {
-            return self.authorize_owned_stop();
-        }
-        let trust = scope.trust();
-        low_power_admission(
-            &self.state,
-            self.origin.committed_as(trust),
-            || self.origin.mapping_as(trust).map(drop),
-            scope.fence(&self.origin.lifecycle),
-            self.proof,
-        )
+        cleanup_admission(&self.state, self.origin.as_ref(), scope, self.proof)
     }
     #[cfg(feature = "service-live-readings-v1")]
     fn resume_generation(&self) -> Option<u64> {

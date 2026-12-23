@@ -5948,6 +5948,25 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
     assert_eq!(r.port.state.lock().unwrap().sent.len(), sent);
 }
 
+/// A rig whose fixed fans this process wrote and whose console user has
+/// signed out since, with the Service's cleanup admission as `Runtime::native`
+/// composes it, or without it.
+#[cfg(feature = "service-fan-mutation-v2")]
+async fn signed_out_fan_owner(composed: bool) -> Rig {
+    let r = fan_rig_with(0, 0, 2);
+    r.custody.scoped_fresh.store(true, Ordering::Release);
+    r.get().await;
+    let outcome = r.request(fan_request(101, Some(1), 3700)).await;
+    assert_eq!(outcome["result"]["status"], 1, "{outcome}");
+    if composed {
+        let custody = r.custody.clone();
+        r.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
+    }
+    r.custody.current_console.store(false, Ordering::Release);
+    r
+}
+
 /// With nobody signed in, so the owner's own console capture refuses,
 /// owned Stop hands manual fans back under the Service's cleanup admission
 /// (`CleanupGuard`), which fan mutation composes without the keyboard owner;
@@ -5956,22 +5975,47 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
     for composed in [true, false] {
-        let r = fan_rig_with(0, 0, 2);
-        r.custody.scoped_fresh.store(true, Ordering::Release);
-        r.get().await;
-        let outcome = r.request(fan_request(101, Some(1), 3700)).await;
-        assert_eq!(outcome["result"]["status"], 1, "{outcome}");
-        if composed {
-            let custody = r.custody.clone();
-            r.runtime
-                .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
-        }
-        r.custody.current_console.store(false, Ordering::Release);
+        let r = signed_out_fan_owner(composed).await;
         r.origin.stop();
         let stopped = r.drain().await;
         assert_eq!(stopped.is_ok(), composed, "{composed}");
         let fans = r.port.state.lock().unwrap().fans;
         assert_eq!(fans, if composed { [0, 0] } else { [1, 1] }, "{composed}");
+    }
+}
+
+/// The handback under the Service's cleanup admission takes it again before
+/// every row and setter: a competing controller that appears as a setter is
+/// sent leaves that setter's row unsettled, sends nothing after it and fails
+/// the Stop.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_ends_at_a_controller_between_its_setters() {
+    for (setter, fans, expected) in [
+        (1, [0, 1], &[31, 40][..]),
+        (2, [0, 0], &[31, 40, 41, 42][..]),
+    ] {
+        let r = signed_out_fan_owner(true).await;
+        let before = r.port.state.lock().unwrap().writes;
+        let rows = fan_rows(&r).len();
+        let custody = Arc::downgrade(&r.custody);
+        r.port.state.lock().unwrap().before_write = Some(Arc::new(move |number| {
+            if number == before + setter {
+                let custody = custody.upgrade().unwrap();
+                custody.controller.store(true, Ordering::Release);
+            }
+        }));
+        r.origin.stop();
+        assert!(r.drain().await.is_err(), "{setter}");
+        let state = r.port.state.lock().unwrap();
+        assert_eq!((state.writes - before, state.fans), (setter, fans));
+        drop(state);
+        let progress: Vec<_> = fan_rows(&r)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, expected, "{setter}");
+        assert!(r.storage.outstanding_fan(), "{setter}");
     }
 }
 

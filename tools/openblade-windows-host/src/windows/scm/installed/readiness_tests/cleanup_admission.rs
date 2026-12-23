@@ -107,8 +107,17 @@ impl CleanupSuppliers for ScriptedWindows {
 fn custody() -> Arc<Custody> {
     Custody::new(&Fixture::new())
 }
-fn live(custody: &Custody) -> bool {
-    custody.origin.verify().is_ok()
+/// Captures `scope` over evidence that fails at every reading, which the
+/// origin's trust must refuse before it takes one.
+fn assert_refused_unread(custody: &Arc<Custody>, scope: CleanupScope) {
+    let reads = Arc::new(AtomicUsize::new(0));
+    let counted = reads.clone();
+    let evidence = Evidence::reading(custody.clone(), move |_| {
+        counted.fetch_add(1, Ordering::AcqRel);
+        Err(io::ErrorKind::PermissionDenied.into())
+    });
+    assert!(capture(evidence, custody.clone(), scope).is_err());
+    assert_eq!(reads.load(Ordering::Acquire), 0);
 }
 
 /// The owned Stop's guard is captured and authorizes after Stop has revoked
@@ -124,7 +133,6 @@ fn an_owned_stop_captures_its_cleanup_after_the_stop_and_only_then() {
         )
     };
     assert!(captured().is_err(), "live");
-    assert!(live(&custody), "a refused form costs no trust");
     custody.origin.stop();
     let guard = captured().unwrap();
     assert_eq!(
@@ -135,6 +143,22 @@ fn an_owned_stop_captures_its_cleanup_after_the_stop_and_only_then() {
     custody.origin.lose_trust();
     assert_eq!(guard.authorize(), None);
     assert!(captured().is_err(), "lost");
+}
+
+/// A capture in a form the origin does not hold reads no evidence, so
+/// evidence that would fail cannot cost the trust it does hold.
+#[test]
+fn a_refused_form_reads_no_evidence_and_costs_no_trust() {
+    let custody = custody();
+    assert_refused_unread(&custody, CleanupScope::OwnedStop);
+    assert!(custody.origin.verify().is_ok());
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    {
+        let (custody, scope) = low_power::suspended();
+        custody.origin.stop();
+        assert_refused_unread(&custody, scope);
+        assert!(custody.origin.verify_owned_stop().is_ok());
+    }
 }
 
 /// Trust, artifact, commitment, Windows and the pinned epoch each refuse an
@@ -236,9 +260,10 @@ fn the_original_custody_admits_an_owned_stop_on_its_own_trust() {
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
 mod low_power {
     use super::*;
+    use crate::installed::readiness::mailbox_read::cleanup_admission;
     use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
 
-    fn suspended() -> (Arc<Custody>, CleanupScope) {
+    pub(super) fn suspended() -> (Arc<Custody>, CleanupScope) {
         let custody = custody();
         custody.lifecycle.ingress(POWER, 4);
         let generation = custody.lifecycle.low_power().unwrap().generation;
@@ -283,6 +308,34 @@ mod low_power {
         }
     }
 
+    /// The original custody's admission of a suspend's cleanup runs on the
+    /// scope's own trust: Stop ends it and latches nothing, and an exit in
+    /// flight keeps it.
+    #[test]
+    fn the_original_custody_admits_a_suspend_on_its_scopes_trust() {
+        let (custody, scope) = suspended();
+        let proof = ReadAdmission {
+            lifecycle: 0,
+            generation: [9; 32],
+        };
+        let state = AtomicU8::new(0);
+        let admitted =
+            |scope| cleanup_admission(&state, &Evidence::intact(custody.clone()), scope, proof);
+        let expected = ReadAdmission {
+            lifecycle: scope.fence(&custody.lifecycle).unwrap(),
+            ..proof
+        };
+        assert_eq!(admitted(scope), Some(expected));
+        custody.origin.stop();
+        assert_eq!(admitted(scope), None);
+        #[cfg(all(
+            feature = "service-hyperboost-v1",
+            feature = "service-profile-triggers-v1"
+        ))]
+        assert_eq!(admitted(scope.in_flight()), Some(expected));
+        assert_eq!(state.load(Ordering::Acquire), 0);
+    }
+
     /// An exit in flight carries a suspend's admission through Stop and not
     /// through lost trust.
     #[cfg(all(
@@ -299,5 +352,21 @@ mod low_power {
         assert!(guard.authorize_in_flight().is_some());
         custody.origin.lose_trust();
         assert_eq!(guard.authorize_in_flight(), None);
+    }
+
+    /// Only a guard captured at its own boundary goes in flight: nothing is
+    /// captured in that scope, before Stop or after it.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn no_cleanup_is_captured_in_flight() {
+        let (custody, scope) = suspended();
+        let captured = |scope| capture(Evidence::intact(custody.clone()), custody.clone(), scope);
+        assert!(captured(scope).is_ok());
+        assert!(captured(scope.in_flight()).is_err(), "live");
+        custody.origin.stop();
+        assert!(captured(scope.in_flight()).is_err(), "stopped");
     }
 }

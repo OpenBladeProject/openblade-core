@@ -625,13 +625,18 @@ impl CleanupGuard {
     ) -> io::Result<Arc<Self>> {
         Self::capture_over(origin, custody, scope, Box::new(WindowsSuppliers::native()))
     }
-    /// `capture` over the origin's evidence and the Windows suppliers.
+    /// `capture` over the origin's evidence and the Windows suppliers. An
+    /// exit goes in flight under the guard it already holds
+    /// (`authorize_in_flight`), so nothing is captured in that scope.
     pub(super) fn capture_over(
         origin: Arc<dyn TrustedOrigin>,
         custody: Arc<dyn ReadCustody>,
         scope: CleanupScope,
         suppliers: Box<dyn CleanupSuppliers>,
     ) -> io::Result<Arc<Self>> {
+        if scope.is_in_flight() {
+            return Err(deny());
+        }
         origin.lifecycle().verify_health().map_err(|_| {
             super::thermal_mutation::fatal_admission("lifecycle state lock poisoned")
         })?;
