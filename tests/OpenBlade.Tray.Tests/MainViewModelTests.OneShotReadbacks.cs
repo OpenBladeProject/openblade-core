@@ -24,8 +24,8 @@ public sealed partial class MainViewModelTests
         Assert.Null(viewModel.GamingModeEnabled);
 
         // Repeated failed observations cannot restart a spinner or enable an action.
-        client.Publish(status with { Revision = status.Revision + 2 });
-        await WaitUntilAsync(() => viewModel.FunctionKeyPrimaryStateLabel == "Unavailable");
+        client.Publish(status with { Revision = status.Revision + 2, Message = "Still unavailable" });
+        await WaitUntilAsync(() => viewModel.ConnectionStatus == "Still unavailable");
         AssertUnavailableOneShotReadbacks(viewModel);
     }
 

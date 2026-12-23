@@ -816,7 +816,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             members.Add(("a" + index++, setup)); members.Add(("a" + index++, service));
             members.Add(("a" + index++, agent)); members.Add(("a" + index++, new byte[] { 2 }));
             foreach (var bytes in managedFiles.Values) { members.Add(("a" + index++, bytes)); }
-            attached = Cabinet([.. members]);
+            attached = WixPayloadCabinet([.. members]);
         }
         editCabinet?.Invoke(attached);
 
@@ -925,7 +925,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             new XAttribute("SourcePath", source), new XAttribute("Container", "WixAttachedContainer"),
             new XAttribute("Packaging", "embedded"), Size(bytes), Hash(bytes));
 
-    private static byte[] WithCertificateTables(byte[] unsigned)
+    internal static byte[] WithCertificateTables(byte[] unsigned)
     {
         int uxEnd = StubSize + ReadU32(unsigned, BurnOffset + 48);
         int engine = (uxEnd + 7) & ~7;
@@ -957,49 +957,94 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
 
     private static byte[] Cabinet(params (string Name, byte[] Bytes)[] members)
     {
-        int dataOffset = 44 + members.Sum(member => 17 + member.Name.Length);
-        int length = members.Sum(member => member.Bytes.Length);
-        int blocks = Math.Max(1, (length + 32767) / 32768);
-        byte[] cabinet = new byte[dataOffset + 8 * blocks + length];
-        "MSCF"u8.CopyTo(cabinet);
-        U32(cabinet, 8, (uint)cabinet.Length);
-        U32(cabinet, 16, 44);
-        cabinet[24] = 3;
-        cabinet[25] = 1;
-        U16(cabinet, 26, 1);
-        U16(cabinet, 28, (ushort)members.Length);
-        U32(cabinet, 36, (uint)dataOffset);
-        U16(cabinet, 40, checked((ushort)blocks));
-
-        int cursor = 44;
         int offset = 0;
-        byte[] expanded = new byte[length];
+        var entries = new List<CabinetEntry>();
         foreach ((string name, byte[] bytes) in members)
         {
-            U32(cabinet, cursor, (uint)bytes.Length);
-            U32(cabinet, cursor + 4, (uint)offset);
-            U16(cabinet, cursor + 14, 0x20);
-            Encoding.ASCII.GetBytes(name).CopyTo(cabinet, cursor + 16);
-            cursor += 17 + name.Length;
-            bytes.CopyTo(expanded, offset);
+            entries.Add(new(name, 0, offset, bytes.Length));
             offset += bytes.Length;
         }
 
-        cursor = dataOffset;
-        for (int block = 0; block < blocks; block++)
+        return Cabinet(entries, [[.. members.SelectMany(member => member.Bytes)]]);
+    }
+
+    // WiX stores equal files once. The first copy starts a folder, and so does the file after another copy.
+    internal static byte[] WixPayloadCabinet(params (string Name, byte[] Bytes)[] members)
+    {
+        var entries = new List<CabinetEntry>();
+        var folders = new List<List<byte>> { new() };
+        bool startFolder = false;
+        for (int index = 0; index < members.Length; index++)
         {
-            int count = Math.Min(32768, length - block * 32768);
-            U16(cabinet, cursor + 4, (ushort)count); U16(cabinet, cursor + 6, (ushort)count);
-            expanded.AsSpan(block * 32768, count).CopyTo(cabinet.AsSpan(cursor + 8));
-            cursor += 8 + count;
+            (string name, byte[] bytes) = members[index];
+            int first = Array.FindIndex(members, member => member.Bytes.AsSpan().SequenceEqual(bytes));
+            if (first < index)
+            {
+                entries.Add(entries[first] with { Name = name });
+                startFolder = true;
+                continue;
+            }
+
+            startFolder |= members.Skip(index + 1).Any(member => member.Bytes.AsSpan().SequenceEqual(bytes));
+            if (startFolder && folders[^1].Count != 0)
+            {
+                folders.Add([]);
+            }
+
+            startFolder = false;
+            entries.Add(new(name, folders.Count - 1, folders[^1].Count, bytes.Length));
+            folders[^1].AddRange(bytes);
+        }
+
+        return Cabinet(entries, [.. folders.Select(folder => folder.ToArray())]);
+    }
+
+    internal sealed record CabinetEntry(string Name, int Folder, int Offset, int Size);
+
+    internal static byte[] Cabinet(IReadOnlyList<CabinetEntry> entries, IReadOnlyList<byte[]> folders)
+    {
+        const int block = 32768;
+        int fileTable = 36 + (8 * folders.Count);
+        byte[] cabinet = new byte[fileTable + entries.Sum(entry => 17 + entry.Name.Length)
+            + folders.Sum(folder => (8 * folder.Chunk(block).Count()) + folder.Length)];
+        "MSCF"u8.CopyTo(cabinet);
+        U32(cabinet, 8, (uint)cabinet.Length);
+        U32(cabinet, 16, (uint)fileTable);
+        cabinet[24] = 3;
+        cabinet[25] = 1;
+        U16(cabinet, 26, (ushort)folders.Count);
+        U16(cabinet, 28, (ushort)entries.Count);
+
+        int cursor = fileTable;
+        foreach (CabinetEntry entry in entries)
+        {
+            U32(cabinet, cursor, (uint)entry.Size);
+            U32(cabinet, cursor + 4, (uint)entry.Offset);
+            U16(cabinet, cursor + 8, (ushort)entry.Folder);
+            U16(cabinet, cursor + 14, 0x20);
+            Encoding.ASCII.GetBytes(entry.Name).CopyTo(cabinet, cursor + 16);
+            cursor += 17 + entry.Name.Length;
+        }
+
+        for (int index = 0; index < folders.Count; index++)
+        {
+            byte[][] blocks = [.. folders[index].Chunk(block)];
+            U32(cabinet, 36 + (8 * index), (uint)cursor);
+            U16(cabinet, 40 + (8 * index), checked((ushort)blocks.Length));
+            foreach (byte[] bytes in blocks)
+            {
+                U16(cabinet, cursor + 4, (ushort)bytes.Length); U16(cabinet, cursor + 6, (ushort)bytes.Length);
+                bytes.CopyTo(cabinet, cursor + 8);
+                cursor += 8 + bytes.Length;
+            }
         }
 
         return cabinet;
     }
 
-    private static void U16(byte[] bytes, int offset, ushort value) =>
+    internal static void U16(byte[] bytes, int offset, ushort value) =>
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset), value);
-    private static void U32(byte[] bytes, int offset, uint value) =>
+    internal static void U32(byte[] bytes, int offset, uint value) =>
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset), value);
     private static int ReadU32(byte[] bytes, int offset) =>
         checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset)));

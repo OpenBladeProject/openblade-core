@@ -94,6 +94,7 @@ fn generation(known: &Known) -> Generation {
         request: known.request.clone(),
         service: known.service.clone(),
         agent: String::new(),
+        guardian: None,
         readiness: zero.clone(),
         owner: zero,
     };

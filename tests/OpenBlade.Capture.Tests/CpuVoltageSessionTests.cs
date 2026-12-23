@@ -44,7 +44,7 @@ public sealed class CpuVoltageSessionTests
         }, CancellationToken.None);
         Assert.False(reply.IsCompleted); Assert.Equal(0, snapshots);
         release.SetResult();
-        var result = await reply.WaitAsync(TimeSpan.FromSeconds(5));
+        var result = await reply.WaitAsync(BlockingCall.Limit);
         Assert.Equal(success ? "Closed" : "Blocked", result.State);
         Assert.Equal(success, result.Job is null);
         Assert.False(result.RequestAccepted); Assert.False(result.ObservationAdmitted);
@@ -274,7 +274,7 @@ public sealed class CpuVoltageSessionTests
                     _ => throw new Exception("cleanup pins accessed concurrently"))) { ownerFailure = line; }
             }
         }));
-        await reader.WaitAsync(TimeSpan.FromSeconds(5));
+        await reader.WaitAsync(BlockingCall.Limit);
         Assert.Equal("CpuVoltageOwner=Unknown_IOException", ownerFailure);
         Assert.Equal(before, state.Snapshot);
         state.CompleteCleanup(false, null, "cleanup failed");

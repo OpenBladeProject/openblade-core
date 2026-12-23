@@ -55,7 +55,7 @@ fn held_performance(rig: &Rig) -> (Vec<u8>, Arc<tokio::sync::Notify>, Arc<Atomic
         state.holding.clone()
     };
     let payload = serde_json::to_vec(&json!({
-        "operation":"setPerformanceOverride","version":93,
+        "operation":"setPerformanceOverride","version":94,
         "requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000001","value":value(1,1)
     }))
     .unwrap();

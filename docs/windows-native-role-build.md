@@ -1,8 +1,9 @@
 # Building the native role images
 
 `build/Build-NativeRoles.ps1` builds the release images of the native Service
-and Session Agent. It signs, publishes, installs and starts nothing, and no
-installer uses its output yet. The
+and Session Agent. It signs, publishes, installs and starts nothing.
+`Publish-NativePackage.ps1` puts its output in an installer; see
+[building a native package](windows-native-package-build.md). The
 [native package format](windows-native-package-epochs.md) describes the build
 identity inside each image and the readers that check it.
 
@@ -116,6 +117,12 @@ foreach ($role in $record.roles) {
 
 Each role prints `True` when the image matches. A signed image differs by its
 signature.
+
+## In CI
+
+`.github/workflows/native-roles.yml` runs this build, both builds and the reader's
+inspection included, on every push to `main` and on pull requests that change
+what builds the images. The Rust workflow builds debug candidates only.
 
 ## Add the fan guardian
 

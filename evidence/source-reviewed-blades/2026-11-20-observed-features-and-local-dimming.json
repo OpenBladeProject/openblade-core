@@ -30,7 +30,8 @@
         { "model": "RZ09-0484", "usbIdentity": "1532:02A0", "synapseProduct": 672, "uiRanges": "Unknown: the product 672 UI bundle was not reviewed. OpenBlade reports the shared defaults and leaves the ranges unknown." },
         { "model": "RZ09-0510", "usbIdentity": "1532:02B7", "synapseProduct": 695, "uiRanges": "main.65ed4ee5.js @6904126" },
         { "model": "RZ09-0509", "usbIdentity": "1532:02B8", "synapseProduct": 696, "uiRanges": "main.cb24c0fc.js @7174591" },
-        { "model": "RZ09-0529", "usbIdentity": "1532:02C7", "synapseProduct": 711, "uiRanges": "892.12b29c32.chunk.js @113285" }
+        { "model": "RZ09-0529", "usbIdentity": "1532:02C7", "synapseProduct": 711, "uiRanges": "892.12b29c32.chunk.js @113285" },
+        { "model": "RZ09-0582", "usbIdentity": "1532:02E1", "synapseProduct": 737, "uiRanges": "7934.25938d65.chunk.js; see 2026-12-22-rz09-0582.json" }
       ],
       "observed": {
         "flag": "hasIntelCPUOverclocking",
@@ -51,7 +52,9 @@
         { "url": "https://apps.razer.com/synapse/products/696/mw/main.ded18de8aee09a8f8238.js", "bytes": 175141, "sha256": "1A9CC3E1E8E28BB827AD17A720A03E6C62BA7A37F27774E8FA1B1B8E827E281F" },
         { "url": "https://apps.razer.com/synapse/products/696/ui/static/js/main.cb24c0fc.js", "bytes": 7402925, "sha256": "C882F2130FC41DC73EDA31A141BA82F8786B84F45992C490CC0DC5AC3EC28DCD" },
         { "url": "https://apps.razer.com/synapse/products/711/mw/main.1f8e0c604f19af3ea24c.js", "bytes": 184695, "sha256": "C8C0C794D6D01867CD9C6020869808428B81CB98AE297E46EC700F3B935BFF7E" },
-        { "url": "https://apps.razer.com/synapse/products/711/ui/static/js/892.12b29c32.chunk.js", "bytes": 437192, "sha256": "FE1298AD9FAAE66301E76B439311F19393E4A46E1F8C5EB42B65350DA88F9100" }
+        { "url": "https://apps.razer.com/synapse/products/711/ui/static/js/892.12b29c32.chunk.js", "bytes": 437192, "sha256": "FE1298AD9FAAE66301E76B439311F19393E4A46E1F8C5EB42B65350DA88F9100" },
+        { "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js", "bytes": 186284, "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C" },
+        { "url": "https://apps.razer.com/synapse/products/737/ui/static/js/7934.25938d65.chunk.js", "bytes": 437472, "sha256": "39443A44A291CE5C1C8D4FFDC93817BE22C67116F0A80A70032F1A15A0408B68" }
       ]
     },
     {
@@ -61,9 +64,19 @@
         { "model": "RZ09-0300", "usbIdentity": "1532:0246", "synapseProduct": 582 },
         { "model": "RZ09-0351", "usbIdentity": "1532:0268", "synapseProduct": 616 },
         { "model": "RZ09-0328", "usbIdentity": "1532:0255", "synapseProduct": 597 },
-        { "model": "RZ09-0369", "usbIdentity": "1532:026F", "synapseProduct": 623 }
+        { "model": "RZ09-0369", "usbIdentity": "1532:026F", "synapseProduct": 623 },
+        { "model": "RZ09-0238", "usbIdentity": "1532:0233", "synapseProduct": 563 },
+        { "model": "RZ09-0238", "usbIdentity": "1532:0240", "synapseProduct": 576 },
+        { "model": "RZ09-0281", "usbIdentity": "1532:0239", "synapseProduct": 569 },
+        { "model": "RZ09-0288", "usbIdentity": "1532:023A", "synapseProduct": 570 },
+        { "model": "RZ09-0270", "usbIdentity": "1532:023B", "synapseProduct": 571 },
+        { "model": "RZ09-0310", "usbIdentity": "1532:024A", "synapseProduct": 586 },
+        { "model": "RZ09-03102", "usbIdentity": "1532:0252", "synapseProduct": 594 },
+        { "model": "RZ09-0327", "usbIdentity": "1532:0259", "synapseProduct": 601 },
+        { "model": "RZ09-0410", "usbIdentity": "1532:027A", "synapseProduct": 634 }
       ],
       "observed": "rzDevice25LedMatrixBladeWattage setOverClockingMode (582 @928): Gaming mode reads getThermalFanInformation 0D/83 [12,13,131] and passes GPU data[1..2] and VRAM data[3..4] to native SetGPUValue. Balanced, Creator and Battery Saver send SetGPUValue(0,0). The parser is at 582 rzDevice25 @57272, 597 @62544, 616 @60211 and 623 @57272; the 623 Wattage module has the same call at @928; product 597 6737 calls setOverClockingMode at @1186807 and @1559626.",
+      "added2026_12_22": "Nine more products carry the same call: 563, 571, 576 and 586 in rzDevice25LedMatrixBladeWattage, and 569, 570, 594, 601 and 634 in rzDevice25LedMatrixBlade. Product 569 reaches it through its Creator preset, which it writes as Gaming. See each exact-model record of 2026-12-22.",
       "unpinned": "The 597 (rzDevice25LedMatrixBladeWattage.5473a2df...) and 616 (rzDevice25LedMatrixBladeWattage.f57ee707...) Wattage modules were not downloaded or hashed; those two models rest on their pinned main, 6737 and rzDevice25 files.",
       "writePath": "SetGPUValue is a native vendor call with no reviewed contract, so OpenBlade adds no write path. Gaming mode in OpenBlade does not apply this overclock.",
       "sources": [
@@ -74,7 +87,25 @@
         { "url": "https://apps.razer.com/synapse/products/597/mw/6737.6da70458ec9e64b00f37.js", "bytes": 1957293, "sha256": "C6E6E76DFB61F960913E22B864A31273280547E21E1462DE3138F096D2DB56EA" },
         { "url": "https://apps.razer.com/synapse/products/597/mw/rzDevice25.ae57bbfa911460c03510.js", "bytes": 272265, "sha256": "2F41299C36E60E65D0BFCCE1E666FF67F0FC07F21F4523BED0A4E8CA5AC6043D" },
         { "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25LedMatrixBladeWattage.37814d1f55b912fab44f.js", "bytes": 2913, "sha256": "D2FF51D5923BE5453A22A1ED91B13FDDA709AAA22D0AF6EE8E5BC26108C70E6B" },
-        { "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js", "bytes": 279018, "sha256": "502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5" }
+        { "url": "https://apps.razer.com/synapse/products/623/mw/rzDevice25.760fb43cfc54781c4bcb.js", "bytes": 279018, "sha256": "502FFA07ABFB482DCF1BB749CA42CE16BA78F4A7393B55701E11AF68F0D761B5" },
+        { "url": "https://apps.razer.com/synapse/products/563/mw/rzDevice25LedMatrixBladeWattage.d688d8ee51acbaf04b30.js", "bytes": 2921, "sha256": "DA17A5690E8EBF11BDE9199B114D9927B71C6F9719BBAEF548D06764BD96157D" },
+        { "url": "https://apps.razer.com/synapse/products/563/mw/rzDevice25.dd8879a691271495297b.js", "bytes": 279026, "sha256": "955B52197821FA6276021422D17707A1C348E8183225BDD75C4E9870A115397A" },
+        { "url": "https://apps.razer.com/synapse/products/576/mw/rzDevice25LedMatrixBladeWattage.9dd86c81ef88532df417.js", "bytes": 2921, "sha256": "99E70BD333BA57B3876B73977A6F83B7B26D1A2CFF0F09FEE759E4285FCA0DE9" },
+        { "url": "https://apps.razer.com/synapse/products/576/mw/rzDevice25.78545fb8a52c311c0bcb.js", "bytes": 279026, "sha256": "AF09E1337DD87545B759F670872DF5906E498AE71C340A35BFCB99E35D57FDB7" },
+        { "url": "https://apps.razer.com/synapse/products/569/mw/rzDevice25LedMatrixBlade.99d6f8e613a60e3300ad.js", "bytes": 13033, "sha256": "8CA03BF71EECA4D39BA30ACB380185B3C6C398400A1F10C5A8F9020B303EFC25" },
+        { "url": "https://apps.razer.com/synapse/products/569/mw/rzDevice25.6599aa953a3cca939ca6.js", "bytes": 277034, "sha256": "AD1B37D5A85DCDF3A07F364BE426B5AE5127D6C0079ABE9989C4079BB1460D17" },
+        { "url": "https://apps.razer.com/synapse/products/570/mw/rzDevice25LedMatrixBlade.d0a9c1bb1d70558d7fcb.js", "bytes": 13099, "sha256": "2C22B621F1B6E6070934DCFF07E52C1F46A8BD2DEEC9A3765479D81AC2229C83" },
+        { "url": "https://apps.razer.com/synapse/products/570/mw/rzDevice25.e7f66a40f46ba7c309a0.js", "bytes": 279028, "sha256": "19820C6B8B69AF7CF1150F3797976E8AC3E1636FEF980E30753764A595966469" },
+        { "url": "https://apps.razer.com/synapse/products/571/mw/rzDevice25LedMatrixBladeWattage.05aaac6a9680269f2369.js", "bytes": 2907, "sha256": "1FD9A5EB4F17CD6393B49E36CB917E45E1DCD546BDC57F12844C716EAC9BF943" },
+        { "url": "https://apps.razer.com/synapse/products/571/mw/rzDevice25.cd55ef3975c900b12c6e.js", "bytes": 277058, "sha256": "62F29B303305AF62F98751BB761B3496C1DC9CC3C8E710FADD85F81928F45A43" },
+        { "url": "https://apps.razer.com/synapse/products/586/mw/rzDevice25LedMatrixBladeWattage.bbffd5c6a694773e3b59.js", "bytes": 2772, "sha256": "1AAA87769217D9BE58FA6F11CBC09066F9E702404C599E66BBAA6B5508ECE5B8" },
+        { "url": "https://apps.razer.com/synapse/products/586/mw/rzDevice25.91d957d6befe0588b356.js", "bytes": 275170, "sha256": "40D2C1D61B09334AD66FC80C5F59D2BC4B5449FB455B338AA683211C47B0D84F" },
+        { "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25LedMatrixBlade.22418a92b61ee5e5cbe9.js", "bytes": 13097, "sha256": "3EEC2B4725BAA9BA996DE2D0C9616B28F6B29110A70E38A4E13C4CC8AC74A555" },
+        { "url": "https://apps.razer.com/synapse/products/594/mw/rzDevice25.6d3744d4ae8bc91fb66d.js", "bytes": 279026, "sha256": "F20ADA167808CA4192D27AFE2E5C786D537F92BDE98059AE81730FF5F34E79E3" },
+        { "url": "https://apps.razer.com/synapse/products/601/mw/rzDevice25LedMatrixBlade.b69eec50729ba4a239fc.js", "bytes": 13095, "sha256": "8D82F2FA5EA9A3140626E124B51E5760DE6FE7906B02310419D74300469877B7" },
+        { "url": "https://apps.razer.com/synapse/products/601/mw/rzDevice25.76a9619b03622d936dd5.js", "bytes": 279024, "sha256": "596B3E967B5023AAB7A1BCC46A5034C488863C43E01997BB3E76E981F8751269" },
+        { "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25LedMatrixBlade.16d0364174bc5a8dc758.js", "bytes": 13095, "sha256": "3582D0C525D595911412D2AAAFD833F31E1A38BD2D7609A83E5C9206F2643C17" },
+        { "url": "https://apps.razer.com/synapse/products/634/mw/rzDevice25.af39a0ba2c0d04864021.js", "bytes": 279024, "sha256": "63B7C54954312AEAFA84E6DBAA891A8D0A3763868D7723076A5B91D1F44112C2" }
       ]
     },
     {
@@ -115,9 +146,10 @@
       "models": [
         { "model": "RZ09-0530", "usbIdentity": "1532:02C5", "synapseProduct": 709 },
         { "model": "RZ09-0528", "usbIdentity": "1532:02C6", "synapseProduct": 710 },
-        { "model": "RZ09-0581", "usbIdentity": "1532:02E0", "synapseProduct": 736 }
+        { "model": "RZ09-0581", "usbIdentity": "1532:02E0", "synapseProduct": 736 },
+        { "model": "RZ09-0582", "usbIdentity": "1532:02E1", "synapseProduct": 737 }
       ],
-      "observed": "hasLocalDimming is declared. In the product 709 6737 policy, a hasLocalDimming laptop outside Series 10 reads the Windows HDR state (isHDRModeEnable, near @1201992) and enqueues ON_ENABLE_LOCAL_DIMMING with it, so the 0x08 bit follows Windows HDR. The same code is in the product 695 policy near @1219093 and @1258842, where Series 10 (RZ09-0510, RZ09-0509) is excluded. Product 736 declares hasLocalDimming:!0 (mw main @163692) and its 6737 has the same coupling (isHDRModeEnable @1201990, ON_ENABLE_LOCAL_DIMMING @1202173).",
+      "observed": "hasLocalDimming is declared. In the product 709 6737 policy, a hasLocalDimming laptop outside Series 10 reads the Windows HDR state (isHDRModeEnable, near @1201992) and enqueues ON_ENABLE_LOCAL_DIMMING with it, so the 0x08 bit follows Windows HDR. The same code is in the product 695 policy near @1219093 and @1258842, where Series 10 (RZ09-0510, RZ09-0509) is excluded. Product 736 declares hasLocalDimming:!0 (mw main @163692) and its 6737 has the same coupling (isHDRModeEnable @1201990, ON_ENABLE_LOCAL_DIMMING @1202173). Product 737 (RZ09-0582) declares hasLocalDimming:!0 (mw main @78240), has the HDR code in 6737 near @425841 and @463774, and sets supportLocalDimming:!1 on its display page (7934 @204955).",
       "writePath": "Because the bit follows Windows HDR, a Clear could be undone by Windows or fight Synapse. OpenBlade shows the feature and adds no write path.",
       "sources": [
         { "url": "https://apps.razer.com/synapse/products/709/mw/main.bb0dd1873a58a987c63a.js", "bytes": 187452, "sha256": "CC8E0EFD2B37F1ED5AF6C8CC8C3AB1327B9502927DC05F20EE7465486AB006F1" },
@@ -125,7 +157,32 @@
         { "url": "https://apps.razer.com/synapse/products/710/mw/main.d7c1244bf00ff7462e7c.js", "bytes": 190138, "sha256": "201541BA7E521BB4B161CFCD077BC95EA2577BFFC37B3452D1CCBFB57A57F626" },
         { "url": "https://apps.razer.com/synapse/products/710/mw/6737.0a09be13ed46538a373d.js", "bytes": 2379746, "sha256": "9D0E95894BE265652412EA84B1B52713A825D083BA0B65C6D9B91C70F659691C" },
         { "url": "https://apps.razer.com/synapse/products/736/mw/main.b2e1b23c426e9bf93af6.js", "bytes": 190572, "sha256": "A699B71BF0E825B733C8EB5E681F91E85538DBB596D68D8A26BA5F7E8CB3B043" },
-        { "url": "https://apps.razer.com/synapse/products/736/mw/6737.45e4affd7675b37f3c36.js", "bytes": 2379746, "sha256": "CD29E8D89135EA967AB13B4607A6524087A6B1DDBF76F7C73A39C7E4C6EC404D" }
+        { "url": "https://apps.razer.com/synapse/products/736/mw/6737.45e4affd7675b37f3c36.js", "bytes": 2379746, "sha256": "CD29E8D89135EA967AB13B4607A6524087A6B1DDBF76F7C73A39C7E4C6EC404D" },
+        { "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js", "bytes": 186284, "sha256": "3917D8F430B6336C01B76DA722234AA1E00B577CF59E36E69B254ADD773C034C" },
+        { "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js", "bytes": 2448469, "sha256": "4D34FED38AFD0B14DD87A859C9956489D2061D3514813165A1E5A7E3BDF07C68" }
+      ]
+    },
+    {
+      "feature": "BatterySaverPreset",
+      "access": "ObservedOnly",
+      "added": "2026-12-22",
+      "models": [
+        { "model": "RZ09-0281", "usbIdentity": "1532:0239", "synapseProduct": 569 },
+        { "model": "RZ09-0310", "usbIdentity": "1532:024A", "synapseProduct": 586 },
+        { "model": "RZ09-03102", "usbIdentity": "1532:0252", "synapseProduct": 594 },
+        { "model": "RZ09-0327", "usbIdentity": "1532:0259", "synapseProduct": 601 }
+      ],
+      "observed": "Each product lists Battery Saver on AC and on battery and writes it as raw 3. The 2026-12-22 exact-model records have the offsets.",
+      "writePath": "OpenBlade reads raw 3 as Battery Saver but does not offer it: there is no reviewed way back to Balanced while the laptop stays on battery. Choosing a preset on AC leaves it.",
+      "sources": [
+        { "url": "https://apps.razer.com/synapse/products/569/mw/main.5004282c3189439ff4af.js", "bytes": 162819, "sha256": "DBB1861F2171BEE6647404B2F244C11F6FE8DB31C5E5A26385DBCB0670009F0B" },
+        { "url": "https://apps.razer.com/synapse/products/569/mw/6737.f9665d55072e9fe17dc4.js", "bytes": 2344056, "sha256": "7411D5E4A7CB9FA5C622D1FA5817719489C03F18B5E2CFC50BC8E5930DED743E" },
+        { "url": "https://apps.razer.com/synapse/products/586/mw/main.30e350ef66c3ff698ff8.js", "bytes": 152145, "sha256": "5D56EF0E943B4B971A349FA231BF7783801E3A288C081916B9DE42B1342DC38C" },
+        { "url": "https://apps.razer.com/synapse/products/586/mw/2592.605cc8eafaedc88c8ae1.js", "bytes": 2397628, "sha256": "40D16BB7006F88CB897B4743EC353DCE5CF1A90EECEE4C3D8F3EBF335DCAD331" },
+        { "url": "https://apps.razer.com/synapse/products/594/mw/main.cd8f226c513dc421bee3.js", "bytes": 162761, "sha256": "3A5C00C3E8738B8E2CD39117C2D8A1694480B50A07CB5F73202F27FFD65235B0" },
+        { "url": "https://apps.razer.com/synapse/products/594/mw/6737.f320dffd35bf6cfdf490.js", "bytes": 2353647, "sha256": "D0ECB95C809AE9546107BDD7D907F1C2E728099A05B2BA45E3540C565A7BC6DD" },
+        { "url": "https://apps.razer.com/synapse/products/601/mw/main.356e79d1301faa7dbf8d.js", "bytes": 162082, "sha256": "EE1FE1460BB473BC832418C632F7DB22B5BAB47390EE02EF1E81C08E71229B81" },
+        { "url": "https://apps.razer.com/synapse/products/601/mw/6737.a1be95b8adda7b640abe.js", "bytes": 2353855, "sha256": "D5B3402CD9115BEDB2309A224BE4FFD45E9A0ED6D1E5632BC0F7C38E7F6BE0AC" }
       ]
     }
   ],

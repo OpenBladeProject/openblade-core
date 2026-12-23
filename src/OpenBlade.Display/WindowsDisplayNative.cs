@@ -7,7 +7,6 @@ internal static class WindowsDisplayNative
     internal const int ErrorSuccess = 0;
     internal const int ErrorInsufficientBuffer = 122;
 
-    internal const uint QdcAllPaths = 0x00000001;
     internal const uint QdcOnlyActivePaths = 0x00000002;
     internal const uint QdcVirtualModeAware = 0x00000010;
     internal const uint QdcVirtualRefreshRateAware = 0x00000040;

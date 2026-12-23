@@ -10,6 +10,9 @@ oracle or a change to production admission. Tracking:
 [issue #750](https://github.com/OpenBladeProject/openblade-core/issues/750),
 [PR #751](https://github.com/OpenBladeProject/openblade-core/pull/751).
 
+The developer commands used for these round trips have been removed. Commit
+`91ce3a12` is the last one that contains them.
+
 ## Tested source and conditions
 
 The validator was built from commit

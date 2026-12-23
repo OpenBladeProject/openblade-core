@@ -3,7 +3,7 @@
 This layer authenticates a native package and publishes its installation epoch.
 It does not prove which executable a process loaded, issue native ownership,
 certify worker drain, activate the native backend, or replace the C# product.
-It changes neither Contracts nor IPC, which is version 80. Windows is the only target in scope.
+It changes neither Contracts nor IPC. Windows is the only target in scope.
 
 ## Trust and artifact identity
 
@@ -36,8 +36,9 @@ not trust; only the authenticated package and protected publisher establish its
 accepted mapping. The publishing caller is responsible for honest exact-source
 build inputs, like the existing release process.
 
-The version 1 app-local recipe contains exactly the Service and Session Agent
-executables. Both must be native x64 PE images without CLR or delay-import
+The app-local recipe contains exactly the Service and Session Agent
+executables; [three-role packages](#three-role-packages) describes the version
+that adds the Fan Stop guardian. Both must be native x64 PE images without CLR or delay-import
 contracts. C# and Rust inspect the compiled section and canonical import names.
 The fresh app directory has exactly those two files. Both link the C runtime
 statically, so their only external imports are reviewed inbox Windows system DLLs,
@@ -60,8 +61,8 @@ readiness and live-owner nonce. Cross-language known-answer data is checked in a
 tools/openblade-windows-host/tests/data/native-package-v1.json. Its public test
 scalar is deliberately known and is never enrolled.
 
-The fixed protected namespace is ProgramData/OpenBlade/NativeEpochs. The installer
-may provision that root only below the existing protected OpenBlade parent. Each
+The fixed protected namespace is ProgramData\OpenBlade.NativeEpochs, which only
+the installer provisions. Each
 preparation reserves and keeps a fresh generation name, then creates its own app
 directory. Rollback always receives a new epoch/path, even for identical package
 bytes. Package evidence is immutable and separate from mutable current.bin.
@@ -451,6 +452,64 @@ injected store and a custody double. The status tests take the reason from a
 custody double (`writes_blocked_says_why_in_a_recovery_only_process`, in the
 `writes_blocked` lanes).
 
+## Three-role packages
+
+A package version fixes which role images a package has. Both languages can read
+and write a version that adds the Fan Stop guardian. Production admits the
+two-role version only.
+
+| | Two roles | Three roles |
+| --- | --- | --- |
+| roles.bin | `OpenBlade.WindowsNativeRoles` v1, two digests, 132 bytes | v2, three digests, 164 bytes |
+| package.bin | `OpenBlade.NativePackage.v2`, 12 fields | `OpenBlade.NativePackage.v3`, 13 fields: the guardian's artifact record is appended |
+| Recipe name | `two-executables-static-crt-system-imports-v2` | `three-executables-static-crt-system-imports-v3` |
+| Epoch records | `OpenBlade.NativeEpoch.v1`, 11 fields | `OpenBlade.NativeEpoch.v2`, 12 fields: the guardian's artifact ID is appended |
+| app folder | The Service and Session Agent | Those two and `OpenBlade.FanStop.Guardian.exe` |
+
+The header of package.bin selects the version. One table in each language turns
+it into the image list, the recipe name, the epoch version and the inventory
+layout: `NativePackageRecipe` in C# and `native_package/recipe.rs` in Rust.
+native-package-v3.json holds the two tables and their records to each other.
+Records of the two-role version keep their exact bytes.
+
+The guardian's whole artifact record is stored, like the other two. With the
+records of the release images package.bin would grow from 3156 to 4003 bytes.
+Both package readers still refuse that guardian image for its imports, as
+described below. With the Service and Agent identities at their 4096-byte bound
+the record still fits its 16384-byte bound.
+
+A reader takes the guardian's image only when all of this holds:
+
+- package.bin, the epoch records and roles.bin have the matching versions.
+- The three artifact IDs share one build nonce, and the three digests differ.
+- The image has the features and the capability of a build with
+  `service-fan-stop-guardian-host-v1` and no others. The Service and Session
+  Agent roles still refuse the guardian's features by name.
+- The image imports only reviewed system DLLs, like the other two.
+- The app folder of a selected epoch has exactly the version's files.
+
+The image is held, checked and retained like the other two, also when Setup
+finishes and retires an epoch that never started. The Service gives the held
+image to its guardian client, which starts that file and no other; see
+[The guardian image](windows-native-thermal-mutation.md#the-guardian-image).
+
+One closed constant in each language keeps the version out of production:
+`NativePackageRecipe.GuardianAdmitted` and `GUARDIAN_ADMITTED`. While they are
+closed, the bundle reader refuses the guardian's file and a v2 inventory, the
+publisher refuses the package before it reserves an epoch, and every reader
+refuses the package and epoch records by their header.
+
+The constants are not the only thing that refuses the release guardian. Its GPU
+sampler imports `pdh.dll` and `dxgi.dll`, and neither reader's list of reviewed
+system DLLs has them (`NativeArtifact.IsSystemImport` and `SYSTEM_IMPORTS`). A
+test in each language holds that refusal with the guardian admitted.
+
+The stage that admits Fan Stop therefore has to:
+
+- Review both DLLs into both import lists first.
+- Open both constants together.
+- Admit the Service's guardian client.
+
 ## The Tray and the installed Session Agent
 
 The C# Tray stays in %ProgramFiles%\OpenBlade and manages the Session Agent of
@@ -531,18 +590,22 @@ epoch keeps its images. It only observes; the guardian's owner ends it.
 
 ### An ordinary Setup over a native version
 
-Only a Setup built with native support opens the store, so only that Setup can
-stop a native Service and retire its epoch. Any other Setup asks one question
-before its first change: when the store exists, does the installed Service run an
-image inside it? RunsFromStore gives the answer from the path alone. Setup puts
-native images nowhere else, and the Tray applies the same rule.
+Only a Setup built with native support can stop a native Service and retire its
+epoch. Any other Setup asks one question before it changes the installed
+version: when the store exists, does the installed Service run an image inside
+it? RunsFromStore gives the answer from the path alone. Setup puts native images
+nowhere else, and the Tray applies the same rule. When the answer is no, an
+ordinary Setup reads `current.bin` to know whether its own Service could start,
+and nothing else in the store.
 
 | Installed Service | Ordinary Setup |
 | --- | --- |
-| None, or no store on the computer | As before. The service configuration is not read. |
+| None, or no store on the computer | As before, except for the third and fourth rows. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
+| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. A store that cannot be read does not stop the install. |
+| None or outside the store, and the store was deleted but a program still holds it open | Install stops and asks for a restart, because the managed Service could not start before the store is gone. Uninstall works as before. |
 | Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
-| Its configuration cannot be read, and a store exists | Setup stops before any change, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
+| Its configuration cannot be read, and a store exists | Setup stops before it changes the installed version, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
 
 Uninstall refuses too. Removing the Service and the program files succeeds, but
 the epoch stays Committed and every managed Service is then refused, so the
@@ -614,7 +677,7 @@ Step 3 closes the epoch by where Begin stopped:
 | Nothing reserved | Nothing to close. |
 | A frontier that names this epoch | RetireNeverStarted, below. |
 | preparation.bin, which records the managed mailbox transfer | Left as it is, after custody confirms that this transfer cancels it. The managed Service then resolves it at its start as canceled-before-native-use. |
-| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. |
+| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. If that fails, the folder is moved out of the store as described under [an abandoned preparation](#an-abandoned-preparation). |
 
 RetireNeverStarted is the retirement Setup already uses for recovery, with the
 same Retired record, so an older build reads the store as before. Under the
@@ -625,27 +688,131 @@ attempt; it never replaces this check.
 
 Setup keeps the epoch fenced, restores neither the Service nor its
 registrations, and reports that repair is needed when the payload outcome is
-unknown, a kept entry is torn or different, there is any sign of a start, or a
-record cannot be published. Custody accepts nothing new.
+unknown, there is any sign of a start, a kept entry is not one of Begin's own,
+or a record cannot be published after the frontier. Custody accepts nothing new.
 
-Each interruption leaves a state that an earlier rule already covers. Up to the
-frontier it is one of Begin's own abandoned preparations, which stays fenced
-(see [what a later Begin does with it](windows-native-origin-status.md)). From
-the frontier on, the next run of the native installer closes the epoch when
-nothing started from it:
+Each interruption leaves a state that the next run of the native installer
+handles. Up to the frontier it is an abandoned preparation. From the frontier
+on, that run closes the epoch when nothing started from it:
 
 - A package without a mailbox handoff finishes the publication, retires the
   epoch in PrepareServiceForInstallAsync and continues the install.
 - A mailbox package takes over only from a running managed Service, which the
   open epoch keeps from starting. When Windows does not run the Service, that
   run retires the epoch with RetireNeverStarted, before the handoff capture, and
-  stops. It does not start or restore the managed Service. Install the previous
-  version, then run the native installer again. An epoch with any sign of a
-  start keeps the handoff capture's refusal and is not changed.
+  stops. It does not start the managed Service. Install the previous version,
+  then run the native installer again. An epoch with any sign of a start keeps
+  the handoff capture's refusal and is not changed.
 
-After Retired, the managed Service is admitted. The previous installer is a
-managed Setup that never opens the native store, so it repairs the installation
-only after the epoch is Retired.
+Folders that the interrupted run left in Program Files do not stop that run. It
+decides about them first, as described under
+[folders in Program Files](#folders-in-program-files).
+
+The interrupted run may already have configured the Service for the native image.
+An ordinary Setup refuses such a Service, so the run that closes the epoch also
+puts the managed path back, without a start
+(`WindowsSetupPlatform.ReturnServiceFromClosedEpochAsync`). It closes the records
+first, because closing them is the proof that nothing started. When it stops
+between the two steps, the previous installer refuses, and the next run of the
+native installer passes the same check on the Retired epoch and repeats the
+second step. It changes only a path that names exactly the image of the epoch it
+closed. The managed image may be missing: the previous installer brings that file
+back, but does not replace a Service that names a native image. A run that ends
+with "Repair is needed" also puts the path back when every check that nothing
+started had passed and only a record could not be written.
+
+After Retired, the managed Service is admitted. An ordinary Setup cannot retire
+an epoch, so the previous installer repairs the installation only after that.
+
+#### An abandoned preparation
+
+A crash or a power loss before the frontier leaves an epoch folder that nothing
+selected. The managed Service refuses to start beside it. Setup with native
+support therefore begins every install and uninstall by moving such folders out
+of the store, to `%ProgramData%\OpenBlade\NativeAbandoned`
+(`WindowsNativeAbandonedPreparation`). The store is then the verified bootstrap
+again, which every managed version accepts. The moved files are kept for a
+diagnosis until the saved data is removed.
+
+Setup decides under the store's writer and from the files alone. The store must
+have no `current.bin`, no `selection-*.bin`, the exact `root.bin` and an owner
+folder that holds only its lock. In the epoch folder it allows only the names
+that Begin writes before the frontier for a package of any version, empty reservations, and an `attempts`
+folder with nothing but a `custody.lock` that nobody holds. The content of the
+other files does not matter, because a power loss can cut it off. One entry
+that does not fit keeps every folder where it is, and the message names that
+entry. A folder with `preparation.bin` or `managed-handoff.bin` stays for the
+managed Service, which resolves it from the transfer it records.
+
+The folder moves first and its reservation second, each in one rename. A run
+that stops between them leaves a reservation without a folder, which the next
+run moves as well.
+
+An install that stopped while it created the store itself leaves only
+`root.bin` and `writer.lock`, or less. The next run finishes the creation.
+
+#### Folders in Program Files
+
+Setup replaces the installation through `OpenBlade.installing.<id>` (the new
+files), `OpenBlade.rollback.<id>` (the previous files) and
+`OpenBlade.failed.<id>` (new files that were rolled back). Before it creates
+one, it writes `OpenBlade.setup.<id>.journal` beside them and holds that file
+open while it runs. The journal gets the line `finished` before Setup deletes a
+folder it might still need, and is deleted after the last folder. A cut-off last
+line does not count. The next run, managed or native, decides from the journal
+and the folders that exist (`SetupPayloadLeftovers`):
+
+| Journal and folders | Next install | Uninstall |
+| --- | --- | --- |
+| `finished`, any folder | deletes them | deletes them |
+| No rollback folder | deletes the others | deletes them |
+| A rollback folder and no installation | moves it back, then deletes the others | deletes them |
+| A rollback folder and an installation, nothing else | adds the line `superseded`, keeps the folder and deletes it when an install succeeds | deletes it |
+| Anything else, an unreadable journal, a link, or a folder without a journal | refuses before its first change and names every such folder | leaves it |
+
+The fourth row is the native install that failed after it asked Windows to start
+the native Service. `superseded` means that a later run built on the new
+version, so the older backup is never moved back over it. A folder that is not
+needed and cannot be deleted does not stop Setup; its journal stays, and the
+next run tries again. An uninstall deletes these folders before the
+installation, so that a crash cannot turn a backup into the installed version.
+Released installers know only the folders and refuse while one exists.
+
+Two runs that start at the same moment can both find no journal of the other.
+Each lists the journals again after it created its own, so at least one of them
+stops before it creates a folder.
+
+When the graphical installer's Setup fails, Burn runs the same bundle's
+uninstall. That uninstall must not remove a version that Setup could not put
+back:
+
+- Setup restores the bundle ownership marker that was there before, or removes
+  its own, as the first step of its recovery. The uninstall then does not find
+  this bundle's marker, also when the previous files cannot be moved back.
+- A bundle's uninstall that finds no marker changes nothing and reports success in
+  two cases. The uninstall entry of the command-line Setup exists: that Setup
+  writes no marker, and a bundle removes the entry before it replaces anything, so
+  the installed version is not the bundle's. Or a journal says that a rollback
+  folder is or may be needed (`HoldsReplacedVersion`), and the next Setup run
+  decides about the folders.
+- With `--purge`, with this bundle's marker, or without a bundle, the user asked
+  for the uninstall, and it removes everything.
+
+Two cases stay open.
+
+A bundle that replaces a version of the command-line Setup removes that version's
+uninstall entry before it stops the Service, and a recovery writes the entry back
+as its last step. When Setup is ended while the entry is away and no rollback
+folder exists, that is before the folders are renamed or late in the recovery,
+Burn's rollback removes the version that was installed. The saved data stays.
+
+Setup writes the marker one step before the commit. When it is ended between the
+two, Burn's rollback removes the new version and the rollback folder. Nothing on
+disk tells this from a power loss at the same point, after which the new version
+runs and the user removes it later in Windows Installed apps. Keeping the files
+there would make that version impossible to remove. The rollback also removes the
+installed version when Setup fails after it wrote the marker and Windows then
+refuses to remove or restore the marker.
 
 What Setup reports:
 
@@ -653,40 +820,64 @@ What Setup reports:
 | --- | --- |
 | "The previous version of OpenBlade was restored" | The managed Service runs and passed its health check, or it is "left stopped, as it was before". |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
-| "Setup closed the records of an install that did not finish" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+| "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
+| "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
+| "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |
+| "Another program still holds the deleted folder" | The store is being deleted. Restart the computer, then run Setup again. |
+| "Setup cannot tell if they are needed" | Folders in Program Files that are not proven to be leftovers. Move them elsewhere, run Setup again, and delete them once OpenBlade works. When no version is installed, uninstall OpenBlade first, because its service is still registered. |
+| "Setup could not write to Program Files" | The journal of this or an earlier run cannot be created or opened, for example on a full disk. The Windows error follows. |
+| "Its files were kept, but its service and startup entries were not restored" | Setup could not stop OpenBlade or move the previous files back. Restart the computer, then run the same installer again. |
+| "The OpenBlade service is registered, but its files are missing" | Uninstall OpenBlade, then run Setup again. |
+| "the OpenBlade files on this computer were kept" | In the package log of the graphical installer. Burn's rollback found a version of the command-line Setup, or a rollback folder of an interrupted run, and removed nothing. If OpenBlade does not start, run an OpenBlade installer again. |
+| "Another version of OpenBlade is installed" | In the package log. The bundle marker belongs to another bundle, for example one that replaced this one. Nothing was removed. |
+| "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
+| "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
+| "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
+| "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
+| "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+| "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
+| "Setup does not expect this file of the OpenBlade service" | The epoch is Retired, and Windows names another image in the store. The Service was not changed. Report the message. |
 
 On the next run, a Retired selection is history when Windows still runs the
 fixed managed Service: that Service is the predecessor, so another failure
 restores it again.
 
-Limits. Nothing closes the first two states today. On a first native install
-Setup opens the store before it changes anything and refuses as described here.
-After an earlier native generation it can still open the store, but the
-abandoned folder fences the managed Service in the same way.
+Limits:
 
-- A torn preparation: Begin failed before the frontier, and an entry it left
-  holds different bytes than this package and request produce. The run reports
-  "Repair is needed", but the same installer then refuses to run again ("Incoming
-  package cannot renew retained mailbox preparation history." for a package
-  without a mailbox handoff), and uninstall is refused too. The managed Service
-  stays fenced. A failed write of a held evidence file removes the file, so a
-  full disk does not cause this. A power loss can.
-- A crash or power loss, not a failure, before the frontier. No message is
-  shown. The managed Service is fenced and uninstall is refused, whichever entry
-  was the last one. When that was release.sig or an earlier one, installing is
-  refused too. From package.bin on, a package without a mailbox handoff can
-  install again, but the abandoned folder still fences the managed Service after
-  that run is closed. A mailbox package cannot, because it needs that Service
-  running.
-- An entry that was deleted while its creator keeps it open fences the managed
-  Service until the handle closes and the Service is started again (see
+- Released managed installers cannot clear a folder in Program Files or an
+  abandoned preparation. Run the native installer or its uninstall first.
+- After an abandoned preparation or an interrupted creation of the store, the
+  managed Service stays stopped until the native installer or its uninstall
+  runs. No message is shown when the computer lost power.
+- An ordinary Setup does not clear an abandoned preparation. Its install ends in
+  the health check and puts the previous files back.
+- A store that ever selected an epoch keeps its older rules. An abandoned folder
+  beside a selection stays and fences the managed Service, also after the
+  selection is Retired. A native install continues.
+- A mailbox preparation with `preparation.bin` belongs to the managed Service,
+  which cancels it at its next start. A failed install can leave one as well,
+  for example when another program held its files during the rollback. Setup then
+  shows "Repair is needed", but refuses to run again before that start. Restart
+  Windows, or run the previous version's installer. A preparation that the
+  managed Service cannot cancel stays fenced.
+- A Service that an unfinished install configured for the native image is given
+  back by the native installer only. Until then an ordinary Setup refuses to
+  install or uninstall and names that installer.
+- Folders in Program Files that a Setup without the journal left are never
+  deleted. The message says what to do with them.
+- A first install that lost power after it renamed the new files into place has
+  no previous files to go back to. The next install replaces them.
+- Setup no longer compares an incoming package with the images in a folder it
+  moved away.
+- The moved folders use disk space until the saved data is removed.
+- A store that is being deleted stops the managed Service until the last handle
+  closes. Windows then starts the Service again (see
   [store presence](windows-native-origin-status.md)).
-- A staging, rollback or failed folder that Setup could not delete stops every
-  later Setup run until it is inspected and removed.
 - A managed Service build without a native trust domain refuses every retained
   epoch, including a Retired one.
 
-No production constructor selects this wrapper yet. The next integrated stage
+WindowsSetupPlatform selects this wrapper when the installer carries an
+authenticated native package. The next integrated stage
 must connect immutable generation layout to SCM/Agent launch, eagerly acquire
 loaded origin before dispatch, and supply the real status/ownership provider.
 The native reader is already called by installed Service admission and can return

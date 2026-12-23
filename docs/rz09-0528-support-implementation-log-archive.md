@@ -563,6 +563,8 @@ NVIDIA GPU clock-offset follow-up:
   transactional controller also rolls back a partial core/memory write.
   A dry invocation with both controllers active proved
   `MutationAttempted=False`; that is interlock evidence, not setter evidence.
+  The command later completed its round trip and was removed; commit `91ce3a12`
+  is the last one that contains it.
   Keep `gpuClockOffsets=QueryValidated` and GPU overclock access observed-only
   until an isolated live run reports `Applied=True`, `ReadBack=True`,
   `Restored=True`, and `Success=True`.

@@ -9,6 +9,7 @@ public sealed class ConfirmedStateDriftTracker
     private IReadOnlyList<DeviceSubsystem>? externalChangesSnapshot;
     private PerformancePreset? performance;
     private CustomPerformanceSettings? customPerformance;
+    private UnofferedCustomPerformance? unofferedCustomPerformance;
     private GpuClockOffsetSettings? gpuClockOffsets;
     private FanMode? fans;
     private ConfirmedBatteryState? battery;
@@ -92,9 +93,7 @@ public sealed class ConfirmedStateDriftTracker
             && fresh?.Performance is { } observed
             && observed == performance
             && !(observed == PerformancePreset.Custom
-                && fresh.CustomPerformance is { } levels
-                && customPerformance is { } baseline
-                && levels != baseline))
+                && CustomLevelsDiffer(fresh)))
         {
             return DeferredPerformanceDecision.Apply;
         }
@@ -232,14 +231,31 @@ public sealed class ConfirmedStateDriftTracker
         if (state.Performance != PerformancePreset.Custom)
         {
             customPerformance = null;
+            unofferedCustomPerformance = null;
             return;
         }
 
-        ObserveValue(
-            state.CustomPerformance,
-            ref customPerformance,
-            DeviceSubsystem.Performance);
+        if (state.CustomPerformance is null && state.UnofferedCustomPerformance is null)
+        {
+            return;
+        }
+
+        if (CustomLevelsDiffer(state))
+        {
+            AddObservedChange(DeviceSubsystem.Performance);
+        }
+
+        customPerformance = state.CustomPerformance;
+        unofferedCustomPerformance = state.UnofferedCustomPerformance;
     }
+
+    // Moving to, from or between pairs OpenBlade does not offer is a change too.
+    // Levels that were not read on either side prove nothing.
+    private bool CustomLevelsDiffer(ConfirmedDeviceState state) =>
+        (state.CustomPerformance is not null || state.UnofferedCustomPerformance is not null)
+        && (customPerformance is not null || unofferedCustomPerformance is not null)
+        && (state.CustomPerformance != customPerformance
+            || state.UnofferedCustomPerformance != unofferedCustomPerformance);
 
     // A hardware value differs from the last observed one.
     private void AddObservedChange(DeviceSubsystem subsystem)

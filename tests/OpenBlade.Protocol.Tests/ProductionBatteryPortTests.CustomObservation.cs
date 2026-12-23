@@ -7,7 +7,7 @@ namespace OpenBlade.Protocol.Tests;
 public sealed partial class ProductionBatteryPortTests
 {
     [Fact]
-    public async Task CustomObservationParity_ActualGetterPreservesManualUnknownAndNextGetterHealth()
+    public async Task CustomObservationParity_ActualGetterKeepsUnofferedPairsApartAndNextGetterHealth()
     {
         using JsonDocument fixture = JsonDocument.Parse(File.ReadAllText(Path.Combine(
             AppContext.BaseDirectory, "Parity", "rz09-0581-custom-observation.json")),
@@ -32,7 +32,8 @@ public sealed partial class ProductionBatteryPortTests
             }
             else
             {
-                CheckProperties(expected, "performance", "fans", "hyperBoostActive", "customPerformance");
+                CheckProperties(expected, "performance", "fans", "hyperBoostActive", "customPerformance",
+                    "unofferedCustomPerformance");
                 ProductionPerformanceFanState state = await port.QueryPerformanceFanStateAsync(default);
                 Assert.Equal((PerformancePreset)expected.GetProperty("performance").GetInt32(), state.Performance);
                 Assert.Equal((FanMode)expected.GetProperty("fans").GetInt32(), state.Fans);
@@ -46,6 +47,15 @@ public sealed partial class ProductionBatteryPortTests
                     Assert.Equal((CustomPerformanceLevel)custom.GetProperty("cpu").GetInt32(), state.CustomPerformance.Cpu);
                     Assert.Equal((CustomPerformanceLevel)custom.GetProperty("gpu").GetInt32(), state.CustomPerformance.Gpu);
                     Assert.False(state.CustomPerformance.MaximumFans);
+                }
+                JsonElement unoffered = expected.GetProperty("unofferedCustomPerformance");
+                if (unoffered.ValueKind == JsonValueKind.Null) { Assert.Null(state.UnofferedCustomPerformance); }
+                else
+                {
+                    CheckProperties(unoffered, "cpu", "gpu");
+                    Assert.Equal(new UnofferedCustomPerformance(
+                        (CustomPerformanceLevel)unoffered.GetProperty("cpu").GetInt32(),
+                        (CustomPerformanceLevel)unoffered.GetProperty("gpu").GetInt32()), state.UnofferedCustomPerformance);
                 }
                 Assert.Equal(4, session.Commands.Count);
                 Assert.Equal(PerformancePreset.Balanced, (await port.QueryPerformanceFanStateAsync(default)).Performance);

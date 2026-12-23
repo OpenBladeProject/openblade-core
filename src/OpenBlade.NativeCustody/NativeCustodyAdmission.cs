@@ -25,7 +25,9 @@ internal static class NativeCustodyAdmission
     // entry's trust on exactly these before they can reach this classifier.
     // OplockBreakInProgress is its own report of an open that started an
     // oplock break it will not wait for (#1028).
-    internal const int SharingViolation = 32, LockViolation = 33, OplockBreakInProgress = 742;
+    // DeletePending is only the native store's own report: it was deleted and is
+    // gone once its last handle closes.
+    internal const int SharingViolation = 32, LockViolation = 33, DeletePending = 303, OplockBreakInProgress = 742;
     private const int SharingViolationHResult = unchecked((int)0x80070020), LockViolationHResult = unchecked((int)0x80070021);
 
     // Six attempts over about six seconds: long enough for a stopping Service
@@ -48,19 +50,20 @@ internal static class NativeCustodyAdmission
             || trust.IsAuthenticationFailure(error) ? Failure.Fence : Failure.Unclassified;
     }
 
-    // Sharing (32) and lock (33) violations and an unawaited oplock break
-    // (742) at any depth, including the raw custody open's Win32 error inside
-    // a NativeRecoveryException. Access denied (5) is fenced, not retried: these custody files are opened
+    // Sharing (32) and lock (33) violations, a native store that is being
+    // deleted (303) and an unawaited oplock break (742) at any depth, including
+    // the raw custody open's Win32 error inside a NativeRecoveryException.
+    // Access denied (5) is fenced, not retried: these custody files are opened
     // existing and never deleted, and records are replaced only under the
-    // writer lock, so a delete-pending open is not expected here and cannot be
-    // told apart from a DACL or ownership refusal. Optional storage and
+    // writer lock, so a delete-pending open of one is not expected here and
+    // cannot be told apart from a DACL or ownership refusal. Optional storage and
     // enrollment filters use this same predicate, so contention they meet
     // reaches Admit instead of being adopted as absent storage.
     internal static bool IsContention(Exception error)
     {
         for (Exception? current = error; current is not null; current = current.InnerException)
         {
-            if (current is Win32Exception { NativeErrorCode: SharingViolation or LockViolation or OplockBreakInProgress }) { return true; }
+            if (current is Win32Exception { NativeErrorCode: SharingViolation or LockViolation or DeletePending or OplockBreakInProgress }) { return true; }
             if (current is IOException && current.HResult is SharingViolationHResult or LockViolationHResult) { return true; }
         }
         return false;

@@ -1,6 +1,6 @@
 //! Lifecycle-driven reconciliation of owed intent (`service-profile-triggers-v1`):
 //! the Service's own 500 ms tick (`Runtime::reconcile_lifecycle`) applies what
-//! the console pair owes after four lifecycle transitions, as managed runs
+//! the console pair owes after five lifecycle transitions, as managed runs
 //! `ApplyFullTransitionAsync` after them without any explicit request:
 //!
 //! - A gate boundary: a resume, a DisplayOn that cleared a set gate, or a new
@@ -19,6 +19,9 @@
 //!   (managed `ExpireApplicationContextAsync`): the reporter's foreground is
 //!   cleared and its pair owes a reconciliation at every class, so the power
 //!   profile applies.
+//! - An exit of owned HyperBoost at a console display-off
+//!   (`hyperboost::display_off`), which left Balanced: the pair that entered
+//!   owes its saved intent, which managed's exit restores itself.
 //! - A console user other than the last one activated, including the first
 //!   one after the Service starts (managed `ActivateUserAsync`, which applies
 //!   a new active user's profile at its first admitted request): its pair
@@ -153,6 +156,21 @@ impl Pending {
             power: false,
             resume: false,
         }
+    }
+    /// `prior` with one more cause that owes no class of its own: due at the
+    /// next tick, whatever its last attempt waited for.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1"
+    ))]
+    fn renewed(prior: Option<Self>) -> Self {
+        prior.map_or(Self::new(false), |prior| Self {
+            tried: None,
+            gpu_pending: false,
+            paused: false,
+            stepped: None,
+            ..prior
+        })
     }
     /// Whether an attempt runs at write epoch `epoch` at `now`, the GPU
     /// fence and the record's pause aside (`gpu_pending`, `paused`).
@@ -439,6 +457,21 @@ impl Runtime {
         };
         self.stamp(mark, console, pending, boundary);
         Ok(snapshot)
+    }
+
+    /// A display-off exit of owned HyperBoost left the pair a debt
+    /// (`owe_stored_intent`), and neither the gate nor the power kind moves
+    /// with it: the debt is a cause of its own for the next tick, under the
+    /// held mutation gate. Before the first tick there is nothing to renew,
+    /// since that tick activates the console user, which owes every class.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1"
+    ))]
+    pub(in super::super) fn lifecycle_owes(&self) {
+        if let Some(tick) = self.lifecycle.borrow_mut().as_mut() {
+            tick.pending = Some(Pending::renewed(tick.pending));
+        }
     }
 
     /// Records the tick's state, stamped now: after any attempt, so the
@@ -865,6 +898,35 @@ mod tests {
         let refused = cause.wait(Some(5));
         assert!(!refused.due(Some(6), at));
         assert!(refused.due(Some(6), at + PACE));
+    }
+
+    /// One more cause is due at an unmoved epoch and inside the pace of the
+    /// last attempt, and keeps what the prior cause owed and how it treats
+    /// drift.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1"
+    ))]
+    #[test]
+    fn a_hyperboost_exit_renews_the_cause_and_keeps_what_it_owed() {
+        let now = Instant::now();
+        assert_eq!(Pending::renewed(None), Pending::new(false));
+        let prior = Pending {
+            mode: thermal_drift::Mode::Overwrite,
+            power: true,
+            resume: true,
+            ..Pending::new(true)
+        };
+        for waiting in [
+            prior.wait(Some(4)),
+            prior.stepped(Some(4), now),
+            prior.gpu_pending(Some(4)),
+            prior.paused(Some(4)),
+        ] {
+            assert!(!waiting.due(Some(4), now));
+            assert_eq!(Pending::renewed(Some(waiting)), prior);
+        }
+        assert!(prior.due(Some(4), now));
     }
 
     /// The tick's three intervals.

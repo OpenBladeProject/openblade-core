@@ -28,7 +28,7 @@ public sealed class TemporaryFullChargeValidationCommand
         if (arguments.Count != 0)
         {
             await output.WriteLineAsync(
-                "Usage: OpenBlade.Capture validate-temporary-full-charge")
+                "Usage: OpenBlade.Capture validate-rz09-0528-02c6-temporary-full-charge RZ09-0528:1532:02C6:2.02")
                 .ConfigureAwait(false);
             return UsageExitCode;
         }

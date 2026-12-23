@@ -80,7 +80,7 @@ internal sealed class TemporaryFullChargeValidationRunFactory
         {
             if (opened.Value is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     opened.Value,
                     timeProvider,
                     cleanupDrainTimeout,
@@ -92,7 +92,7 @@ internal sealed class TemporaryFullChargeValidationRunFactory
 
         if (cancellationToken.IsCancellationRequested)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 opened.Value,
                 timeProvider,
                 cleanupDrainTimeout,

@@ -25,7 +25,9 @@ public sealed partial class ExperimentalBladeBatteryIntegrationTests
 
         // Whole-byte write keeps temporary full charge (0x04) and drops only local dimming.
         Assert.Equal([0x04], io.PowerModeControlWrites);
-        Assert.False((await device.ReadStateAsync(CancellationToken.None)).LocalDimmingActive);
+        ConfirmedDeviceState cleared = await device.ReadStateAsync(CancellationToken.None);
+        Assert.False(cleared.LocalDimmingActive);
+        Assert.True(cleared.Battery!.TemporaryFullCharge);
         Assert.False(provider.IsExperimentalWritesPaused);
     }
 

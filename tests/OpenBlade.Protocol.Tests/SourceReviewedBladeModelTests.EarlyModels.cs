@@ -9,7 +9,7 @@ public sealed partial class SourceReviewedBladeModelTests
     private static bool IsEarlyAcOnly(int product) => EarlyAcOnlyProductIds.Contains(product);
 
     public static TheoryData<int> EarlyProducts => new() { 0x0270, 0x0276, 0x0279, 0x028C, 0x028A, 0x028B };
-    public static TheoryData<int> EarlyBatteryProducts => new() { 0x028C, 0x028A, 0x028B };
+    public static TheoryData<int> EarlyBatteryProducts => new() { 0x028C, 0x028A, 0x028B, 0x029E, 0x02E1 };
 
     [Theory]
     [MemberData(nameof(EarlyProducts))]
@@ -116,7 +116,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [MemberData(nameof(EarlyProducts))]
     public async Task EarlyUnsupportedRawMode_DoesNotBecomeTurboOrSilent(int product)
     {
-        foreach (byte mode in IsEarlyAcOnly(product) ? new byte[] { 1, 2, 3, 5, 6, 7 } : new byte[] { 1, 2, 3, 7 })
+        foreach (byte mode in IsEarlyAcOnly(product) ? new byte[] { 1, 2, 5, 7 } : new byte[] { 1, 2, 7 })
         {
             var session = new Session { Mode = mode };
             await using var port = Create(product, session);

@@ -23,28 +23,28 @@ internal static class Rz090528StockLoadBaselineCommand
             return 2;
         }
         var workload = new StockSteelNomadWorkload(args[5], StockSteelNomadWorkload.EnumerateWindows,
-            NvidiaNvmlGpuClockOffsetValidationApi.ReadExactRz090528GpuUtilization);
+            NvidiaNvmlReadApi.ReadExactRz090528GpuUtilization);
         var nvml = new NvidiaNvmlGpuClockOffsetProbe();
         var nvapi = new NvidiaNvapiGpuClockOffsetProbe();
         bool Eligible()
         {
-            if (!Rz090528HyperBoostValidationCommand.IsIsolated()
-                || !GpuClockOffsetValidationEnvironment.AreGpuTuningToolsInactive()
-                || NvidiaNvmlGpuClockOffsetValidationApi.ReadDriverVersion() != "617.14")
+            if (!CaptureHostIsolation.IsRz090528Isolated()
+                || !CaptureHostIsolation.AreGpuTuningToolsInactive()
+                || NvidiaNvmlReadApi.ReadDriverVersion() != "617.14")
             {
                 return false;
             }
 
             return new[] { nvml.Query(), nvapi.Query() }.All(value =>
-                value.DeviceName == GpuClockOffsetValidationPlan.Rz090528UiStep.ExpectedDeviceName
+                value.DeviceName == Rz090528StockLoadBaseline.ExpectedGpuName
                 && value.Core.CurrentMegahertz == 0 && value.Memory.CurrentMegahertz == 0);
         }
         using var temperature = new SafeWindowsFanTemperatureSource();
-        Rz090528PadlessHyperBoostValidation.StockBaselineQueries? queries = null;
-        var actorFactory = Rz090528PadlessHyperBoostValidation.CreateWindows(Eligible);
+        Rz090528StockBaselineQueries? queries = null;
+        var source = BatteryValidationFactory.CreateWindowsRz090528StockBaselineQueries(Eligible);
         async Task<StockLoadReadings> Read(CancellationToken cancellation)
         {
-            queries ??= await actorFactory.OpenStockBaselineQueriesAsync();
+            queries ??= await source.OpenAsync();
             var snapshot = await queries.ReadAsync(cancellation);
             if (snapshot.Failure is not null)
             {
@@ -52,8 +52,8 @@ internal static class Rz090528StockLoadBaselineCommand
             }
 
             var thermal = await ReadTelemetryAsync(temperature,
-                NvidiaNvmlGpuClockOffsetValidationApi.ReadExactRz090528GpuTelemetry, cancellation);
-            bool confirmed = actorFactory.IsStockBaselineEligible();
+                NvidiaNvmlReadApi.ReadExactRz090528GpuTelemetry, cancellation);
+            bool confirmed = source.IsEligible();
             return new(thermal.CpuCelsius, thermal.Gpu.GpuCelsius, snapshot.Fans?.Selector1Rpm, snapshot.Fans?.Selector2Rpm,
                 thermal.Gpu.Failure ?? (confirmed ? null : "EligibilityLostAfterRead"))
             {
@@ -68,7 +68,7 @@ internal static class Rz090528StockLoadBaselineCommand
         bool disposalConfirmed = false;
         try
         {
-            var collector = new Rz090528StockLoadBaseline(workload, Read, actorFactory.IsStockBaselineEligible);
+            var collector = new Rz090528StockLoadBaseline(workload, Read, source.IsEligible);
             result = await collector.RunAsync(at =>
             {
                 progress.WriteLine($"ARMED {at:O} - Start one Steel Nomad DX12 run now. Read-only baseline; 180-second arming timeout.");

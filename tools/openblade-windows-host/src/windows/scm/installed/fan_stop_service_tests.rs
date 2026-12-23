@@ -2,6 +2,7 @@
 //! the power-boundary decision. The flows run through the framed dispatcher
 //! in `readiness_tests/fan_stop_guardian.rs`.
 use super::*;
+use crate::discovery::performance::ReadCustomLevels;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const ADMITTED: Admission = Admission {
@@ -142,7 +143,7 @@ fn the_entry_admission_is_the_reading_under_the_gate() {
         ObservedPerformance::FixedMaximum,
         ObservedPerformance::Custom {
             manual: false,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         },
     ] {
         let admission = entry_admission(reading(performance, Some(power::USB_C)), true, true, true);

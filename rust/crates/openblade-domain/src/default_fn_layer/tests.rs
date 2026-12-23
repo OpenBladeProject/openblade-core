@@ -15,17 +15,35 @@ const UP: Key = Key::new(0x48, true);
 #[test]
 fn every_profile_is_exact_and_unique() {
     for (index, profile) in PROFILES.iter().enumerate() {
-        assert_eq!(catalog::find(Some(profile.model_number)), Some(profile));
+        // Only a number that two laptops share names no profile.
+        let shared = profile.model_number == "RZ09-0238";
+        assert_eq!(
+            catalog::find(Some(profile.model_number)),
+            (!shared).then_some(profile)
+        );
         assert_eq!(
             catalog::find_by_usb_product_id(profile.usb_product_id),
             Some(profile)
         );
+        let product = u16::from_str_radix(profile.usb_product_id, 16).unwrap();
+        assert_eq!(catalog::find_by_usb_product(product), Some(profile));
         assert!(
             PROFILES[..index]
                 .iter()
                 .all(|other| other.usb_product_id != profile.usb_product_id
-                    && other.model_number != profile.model_number)
+                    && (shared || other.model_number != profile.model_number))
         );
+    }
+    // The longest number wins over the shorter one it begins with.
+    for (sku, model) in [
+        ("rz09-03135E92", Some("RZ09-03135")),
+        ("RZ09-03138E92", Some("RZ09-0313")),
+        ("RZ09-03102E11", Some("RZ09-03102")),
+        ("RZ09-03100E11", Some("RZ09-0310")),
+        ("RZ09-02385E92", None),
+    ] {
+        let found = catalog::find(Some(sku)).map(|profile| profile.model_number);
+        assert_eq!(found, model, "{sku}");
     }
     assert_eq!(catalog::find(Some("RZ09-0999")), None);
     assert_eq!(catalog::find(Some("  ")), None);
