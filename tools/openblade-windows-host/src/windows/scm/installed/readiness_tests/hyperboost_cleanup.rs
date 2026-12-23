@@ -1591,3 +1591,7 @@ mod display_off;
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "hyperboost_pad.rs"]
 mod pad;
+
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+#[path = "hyperboost_suspend_margin.rs"]
+mod suspend_margin;
