@@ -1,0 +1,411 @@
+//! The collection a job keeps (`functional::kept`), and the installed worker's
+//! job around it.
+pub(super) use super::super::functional::Kept;
+use super::*;
+use crate::discovery::hid_lease::performance::{
+    functional::find,
+    worker::{Job, Worker},
+};
+use std::sync::{Mutex, mpsc};
+use tokio::{sync::oneshot, time::timeout};
+
+/// The pauses after one failure in a row, two and so on.
+const PAUSES: [u64; 7] = [15, 30, 60, 120, 240, 300, 300];
+
+impl Laptop {
+    /// One installed job: it finds the collection and closes it.
+    pub(super) async fn found(self: &Rc<Self>, kept: &Kept) -> Result<(), Refusal> {
+        let job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
+        if self.cancelled.load(Ordering::Relaxed) {
+            job.stop_for_tests();
+        }
+        // The trace's caller cancels through the laptop.
+        let authorize = &mut || {
+            if self.cancelled.load(Ordering::Relaxed) {
+                job.stop_for_tests();
+            }
+            self.admitted.get().then_some(ADMITTED)
+        };
+        match find(self, kept, authorize, ADMITTED, &job).await.unwrap() {
+            Ok(found) => {
+                assert!(std::ptr::eq(found.contract(), self.contract));
+                found.retire().await.unwrap();
+                Ok(())
+            }
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    /// The job's outcome and what it alone logged.
+    async fn job(self: &Rc<Self>, kept: &Kept) -> (Result<(), Refusal>, Vec<String>) {
+        let before = self.log().len();
+        let outcome = self.found(kept).await;
+        assert_closed(&self.log());
+        (outcome, self.log().split_off(before))
+    }
+
+    /// What a job logs that asks only collection `index`.
+    fn alone(&self, index: usize) -> Vec<String> {
+        lines(&[
+            &line(&format!("c{index} open")),
+            &self.answered(index),
+            &line(&format!("c{index} release")),
+        ])
+    }
+
+    fn quarantined(&self) -> usize {
+        // One answered ID waits for a newer answer to its command.
+        254 - self.transactions.free() - 1
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn the_same_candidates_are_asked_once_and_then_only_the_chosen_one() {
+    for contract in probed() {
+        let answers = [Answer::Silence, COHERENT, Answer::Status(REJECTED)];
+        let laptop = Rc::new(Laptop::new(contract, &answers));
+        let kept = Kept::new();
+        let (outcome, log) = laptop.job(&kept).await;
+        assert_eq!(outcome, Ok(()));
+        assert!(log.contains(&"c0 open".into()) && log.contains(&"c2 open".into()));
+        assert_eq!(laptop.quarantined(), 1);
+        // On one model the round passes its last ID.
+        let rounds = if contract.model == "RZ09-0508" { 40 } else { 3 };
+        for round in 0..rounds {
+            // Windows lists them in any order.
+            laptop.listed.borrow_mut().rotate_left(1);
+            let (outcome, log) = laptop.job(&kept).await;
+            assert_eq!((outcome, log), (Ok(()), laptop.alone(1)), "{round}");
+            // The verdicts on the others cost nothing more.
+            assert_eq!(laptop.quarantined(), 1, "{round}");
+        }
+        let last = contract.wire.last_transaction;
+        assert!(laptop.sent_ids().iter().all(|id| (1..=last).contains(id)));
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn another_candidate_set_runs_a_new_discovery() {
+    let contract = row("RZ09-0508");
+    let kept = Kept::new();
+    let laptop = Rc::new(Laptop::new(contract, &[COHERENT, Answer::Status(REJECTED)]));
+    laptop.listed.replace(vec![0]);
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+    let both = |log: Vec<String>| log[..2] == ["c0 open", "c1 open"];
+    // One more, one less, then the same number with another usage hint.
+    laptop.listed.replace(vec![0, 1]);
+    let (outcome, log) = laptop.job(&kept).await;
+    assert!(outcome.is_ok() && both(log));
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+    laptop.listed.replace(vec![0]);
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+    laptop.listed.replace(vec![0, 1]);
+    let (outcome, log) = laptop.job(&kept).await;
+    assert!(outcome.is_ok() && both(log));
+    laptop.collections[1].usage.set(Some((0xFF00, 1)));
+    let (outcome, log) = laptop.job(&kept).await;
+    assert!(outcome.is_ok() && both(log));
+    // The other collection may be the one that answers now.
+    laptop.collections[1].usage.set(None);
+    laptop.collections[0].answer.set(Answer::Status(REJECTED));
+    laptop.collections[1].answer.set(COHERENT);
+    let (outcome, log) = laptop.job(&kept).await;
+    assert!(outcome.is_ok() && both(log));
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(1)));
+}
+
+/// The kept path can open another collection while its hints stay the same.
+/// Nothing is sent to that one, and the next job asks every candidate.
+#[tokio::test(start_paused = true)]
+async fn a_replaced_collection_is_not_asked_and_is_found_again() {
+    let laptop = Rc::new(Laptop::new(
+        row("RZ09-0508"),
+        &[COHERENT, Answer::Status(REJECTED)],
+    ));
+    let kept = Kept::new();
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    laptop.collections[0].version.set(7);
+    let (outcome, log) = laptop.job(&kept).await;
+    assert_eq!(outcome, Err(Refusal::Replaced));
+    assert_eq!(log, ["c0 open", "c0 release"]);
+    let (outcome, log) = laptop.job(&kept).await;
+    assert_eq!(outcome, Ok(()));
+    assert_eq!(log[..2], ["c0 open", "c1 open"]);
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+}
+
+/// The kept collection's getters are a session's: they are served from the
+/// half of the range that probes leave.
+#[tokio::test(start_paused = true)]
+async fn the_kept_collection_needs_no_probe_ids() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT]));
+    let kept = Kept::new();
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    for _ in 0..8 {
+        let pair = laptop.transactions.reserve_session_pair(0x1F).unwrap();
+        assert!(pair.iter().all(|id| laptop.transactions.sent(*id)));
+    }
+    assert_eq!(laptop.outcome().await, Err(Refusal::Exhausted));
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+}
+
+/// A failed attempt may cost IDs, so the same candidates wait for the pause
+/// and other ones do not.
+#[tokio::test(start_paused = true)]
+async fn a_failed_attempt_is_repeated_after_a_growing_pause() {
+    let laptop = Rc::new(Laptop::new(
+        row("RZ09-0508"),
+        &[Answer::Silence, Answer::Status(REJECTED)],
+    ));
+    laptop.listed.replace(vec![0]);
+    let kept = Kept::new();
+    for (failures, pause) in PAUSES.into_iter().enumerate() {
+        let sent = laptop.sent_ids().len();
+        assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+        assert_eq!(laptop.sent_ids().len(), sent + 1);
+        let until = Instant::now() + Duration::from_secs(pause);
+        for _ in 0..2 {
+            let paused = (Err(Refusal::Paused), vec![]);
+            assert_eq!(laptop.job(&kept).await, paused, "{failures}");
+            tokio::time::sleep_until(until - Duration::from_millis(1)).await;
+        }
+        tokio::time::sleep_until(until).await;
+    }
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+    // Another set starts over, with the first pause.
+    laptop.listed.replace(vec![1]);
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+    tokio::time::sleep(Duration::from_secs(14)).await;
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
+    tokio::time::sleep(Duration::from_secs(1)).await;
+    // A success ends the count.
+    laptop.collections[1].answer.set(COHERENT);
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    laptop.collections[1].answer.set(Answer::Status(REJECTED));
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+}
+
+/// A kept collection that stays silent is an ordinary failed read: it ends
+/// with the ordinary limit, and the others are not asked in its place.
+#[tokio::test(start_paused = true)]
+async fn a_silent_kept_collection_keeps_its_place_and_the_ordinary_limit() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[COHERENT, Answer::Silence]));
+    let kept = Kept::new();
+    // The discovery needs more than one ordinary job.
+    let started = Instant::now();
+    assert_eq!(laptop.found(&kept).await, Ok(()));
+    assert!(started.elapsed() > MAX_OBSERVATION);
+    laptop.collections[0].answer.set(Answer::Silence);
+    laptop.collections[1].answer.set(COHERENT);
+    let started = Instant::now();
+    let (outcome, log) = laptop.job(&kept).await;
+    assert_eq!(outcome, Err(Refusal::TimedOut));
+    assert!(started.elapsed() <= MAX_OBSERVATION + POLL);
+    let only = |log: &[String]| log[0] == "c0 open" && !log.iter().any(|l| l.starts_with("c1"));
+    assert!(only(&log));
+    tokio::time::sleep(Duration::from_secs(15)).await;
+    laptop.collections[0].answer.set(COHERENT);
+    assert_eq!(laptop.job(&kept).await, (Ok(()), laptop.alone(0)));
+}
+
+/// The limit a discovery gets lets every candidate but the last stay silent
+/// on a host as slow as an ordinary read allows.
+#[tokio::test(start_paused = true)]
+async fn a_discovery_gets_the_time_its_candidates_need() {
+    for silent in 0..4 {
+        let mut answers = vec![Answer::Silence; silent];
+        answers.push(COHERENT);
+        let laptop = Laptop::new(row("RZ09-0508"), &answers);
+        laptop.stall.set((0, Duration::from_millis(375)));
+        assert_eq!(
+            Rc::new(laptop).found(&Kept::new()).await,
+            Ok(()),
+            "{silent}"
+        );
+    }
+}
+
+/// RZ09-0581 and RZ09-0528 have a reviewed usage pair. Their job ends at the
+/// host's name when the ordinary open refused them.
+#[tokio::test(start_paused = true)]
+async fn a_reviewed_usage_pair_is_never_looked_for() {
+    for contract in model::ALL.iter().filter(|row| row.product_id != 0) {
+        if contract.control == ControlCollection::FunctionalProbe {
+            continue;
+        }
+        let laptop = Rc::new(Laptop::new(contract, &[COHERENT]));
+        assert_eq!(laptop.found(&Kept::new()).await, Err(Refusal::Host));
+        assert_eq!((laptop.host_reads.get(), laptop.scans.get()), (1, 0));
+        assert!(laptop.log().is_empty());
+    }
+}
+
+/// A worker whose job finds the collection among a silent and an answering
+/// one, as the installed reader's does. The job stops after `at` until the
+/// test releases it, and then sends its log.
+struct Installed {
+    worker: Worker<ReadAdmission>,
+    entered: oneshot::Receiver<()>,
+    release: mpsc::Sender<()>,
+    logs: mpsc::Receiver<Vec<String>>,
+}
+
+fn installed(at: &'static str, fence: &'static AtomicBool) -> Installed {
+    let (enter, entered) = oneshot::channel();
+    let (release, released) = mpsc::channel::<()>();
+    let (log, logs) = mpsc::channel();
+    let hold = Mutex::new(Some((enter, released)));
+    let log = Mutex::new(log);
+    let kept = Kept::new();
+    let worker = Worker::new(
+        move |job| {
+            // The candidate's silence passes at once on the job's own clock.
+            tokio::runtime::Builder::new_current_thread()
+                .enable_time()
+                .start_paused(true)
+                .build()?
+                .block_on(async {
+                    let laptop = Laptop::new(row("RZ09-0508"), &[Answer::Silence, COHERENT]);
+                    let hold = RefCell::new(hold.lock().unwrap().take());
+                    laptop.hook.replace(Some(Box::new(move |_, line| {
+                        // Every handle closes before the guard is released.
+                        assert!(fence.load(Ordering::Acquire), "{line}");
+                        if line == at
+                            && let Some((enter, released)) = hold.take()
+                        {
+                            enter.send(()).unwrap();
+                            released.recv().unwrap();
+                        }
+                    })));
+                    let laptop = Rc::new(laptop);
+                    let result =
+                        locate(&laptop, &kept, &mut || Some(ADMITTED), ADMITTED, &job).await;
+                    log.lock().unwrap().send(laptop.log()).unwrap();
+                    result.map(|()| None)
+                })
+        },
+        Some(fence),
+    );
+    Installed {
+        worker,
+        entered,
+        release,
+        logs,
+    }
+}
+
+const SOON: Duration = Duration::from_secs(20);
+const LOST: &str = "c0 G 0D/82 01010000 > lost";
+
+/// The caller leaves at its own deadline, and with it the read lane. The
+/// discovery ends without it, and the next job profits from it.
+#[tokio::test]
+async fn a_discovery_outlives_its_caller() {
+    static FENCE: AtomicBool = AtomicBool::new(false);
+    let mut held = installed(LOST, &FENCE);
+    {
+        let read = held.worker.observe(Instant::now() + SOON, None);
+        tokio::pin!(read);
+        tokio::select! {
+            reached = timeout(SOON, &mut held.entered) => reached.unwrap().unwrap(),
+            _ = &mut read => panic!("the job ended before its first getter"),
+        }
+    }
+    // Until it ends no other job runs, and none waits for it.
+    let refused = held.worker.observe(Instant::now() + SOON, None);
+    assert!(refused.await.unwrap().is_none());
+    assert!(FENCE.load(Ordering::Acquire));
+    held.release.send(()).unwrap();
+    let log = held.logs.recv_timeout(SOON).unwrap();
+    assert!(
+        log.contains(&"c1 G 0D/82 01020000 > 01020000".into()),
+        "{log:?}"
+    );
+    assert_closed(&log);
+
+    timeout(SOON, async {
+        while FENCE.load(Ordering::Acquire) {
+            tokio::time::sleep(POLL).await;
+        }
+    })
+    .await
+    .unwrap();
+    let deadline = Instant::now() + SOON;
+    // The finished thread may still be ending.
+    let log = loop {
+        assert!(held.worker.observe(deadline, None).await.unwrap().is_none());
+        if let Ok(log) = held.logs.try_recv() {
+            break log;
+        }
+        assert!(Instant::now() < deadline);
+        tokio::time::sleep(POLL).await;
+    };
+    assert_eq!((log.len(), log[0].as_str()), (4, "c1 open"));
+    held.worker.stop().await.unwrap();
+}
+
+/// Stop, a suspend and a mutation all stop the reader (`Worker::stop`). That
+/// ends a discovery inside a candidate's silence, with its caller or after it
+/// left, and nothing more is sent.
+#[tokio::test]
+async fn stopping_the_worker_ends_a_discovery() {
+    static FENCES: [AtomicBool; 3] = [const { AtomicBool::new(false) }; 3];
+    for (case, fence) in FENCES.iter().enumerate() {
+        let Installed {
+            worker,
+            mut entered,
+            release,
+            logs,
+        } = installed(LOST, fence);
+        let mut read = Box::pin(async {
+            let read = worker.observe(Instant::now() + SOON, None).await;
+            assert!(read.unwrap().is_none());
+        });
+        tokio::select! {
+            reached = timeout(SOON, &mut entered) => reached.unwrap().unwrap(),
+            () = &mut read => panic!("the job ended before its first getter"),
+        }
+        match case {
+            // The caller still waits.
+            0 => {
+                let stop = worker.stop();
+                tokio::pin!(stop);
+                assert!(timeout(POLL * 2, &mut stop).await.is_err());
+                release.send(()).unwrap();
+                timeout(SOON, stop).await.unwrap().unwrap();
+                read.await;
+            }
+            // It left.
+            1 => {
+                drop(read);
+                let stop = worker.stop();
+                tokio::pin!(stop);
+                assert!(timeout(POLL * 2, &mut stop).await.is_err());
+                release.send(()).unwrap();
+                timeout(SOON, stop).await.unwrap().unwrap();
+            }
+            // The owner is dropped without a stop.
+            _ => {
+                drop(read);
+                drop(worker);
+                release.send(()).unwrap();
+            }
+        }
+        let log = logs.recv_timeout(SOON).unwrap();
+        assert_eq!(
+            log,
+            ["c0 open", "c1 open", LOST, "c0 release", "c1 release"],
+            "{case}"
+        );
+        timeout(SOON, async {
+            while fence.load(Ordering::Acquire) {
+                tokio::time::sleep(POLL).await;
+            }
+        })
+        .await
+        .unwrap();
+    }
+}

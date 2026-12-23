@@ -7,6 +7,7 @@ use std::{
         atomic::{AtomicBool, Ordering},
     },
     thread::{Builder, JoinHandle},
+    time::Duration,
 };
 
 use tokio::time::{Instant, sleep, timeout_at};
@@ -79,7 +80,10 @@ pub(crate) struct Queries {
 
 pub(super) struct Job {
     deadline: Instant,
+    /// The caller left, or the worker stops.
     cancelled: Arc<AtomicBool>,
+    /// The worker stops. A caller that leaves does not set it.
+    stopping: Arc<AtomicBool>,
     pub(super) session: Option<u32>,
     pub(super) queries: Queries,
 }
@@ -92,15 +96,34 @@ impl Job {
         }
     }
 
+    /// The limit of a functional discovery (`functional`), which needs more
+    /// than one job's time. The caller still leaves at its own deadline, and
+    /// with it the read lane; the discovery runs on without it and ends when
+    /// the worker stops. Until then the worker refuses other jobs.
+    pub(super) fn discovery(&self, time: Duration) -> Limit<'_> {
+        Limit {
+            deadline: Instant::now() + time,
+            cancelled: &self.stopping,
+        }
+    }
+
     /// A job that asks for the thermal read alone.
     #[cfg(test)]
     pub(super) fn for_tests(deadline: Instant) -> Self {
         Self {
             deadline,
             cancelled: Arc::default(),
+            stopping: Arc::default(),
             session: None,
             queries: Queries::default(),
         }
+    }
+
+    /// Ends the job as `Worker::stop` does.
+    #[cfg(test)]
+    pub(super) fn stop_for_tests(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.cancelled.store(true, Ordering::Release);
     }
 }
 
@@ -131,7 +154,16 @@ impl<A> Default for State<A> {
 
 struct Active<A> {
     cancel: Arc<AtomicBool>,
+    stopping: Arc<AtomicBool>,
     thread: JoinHandle<io::Result<Option<Reading<A>>>>,
+}
+
+impl<A> Active<A> {
+    /// Ends the job whatever it does.
+    fn stop(&self) {
+        self.stopping.store(true, Ordering::Release);
+        self.cancel.store(true, Ordering::Release);
+    }
 }
 
 struct Cancel(Arc<AtomicBool>);
@@ -145,7 +177,7 @@ impl Drop for Cancel {
 impl<A> Drop for State<A> {
     fn drop(&mut self) {
         if let Some(active) = &self.active {
-            active.cancel.store(true, Ordering::Release);
+            active.stop();
         }
     }
 }
@@ -257,9 +289,11 @@ impl<A: ObservationProof> Worker<A> {
         }
 
         let cancel = Arc::new(AtomicBool::new(false));
+        let stopping = Arc::new(AtomicBool::new(false));
         let job = Job {
             deadline,
             cancelled: cancel.clone(),
+            stopping: stopping.clone(),
             session,
             queries,
         };
@@ -291,6 +325,7 @@ impl<A: ObservationProof> Worker<A> {
             Ok(thread) => {
                 state.active = Some(Active {
                     cancel: cancel.clone(),
+                    stopping,
                     thread,
                 });
                 Ok(Some(Cancel(cancel)))
@@ -327,7 +362,7 @@ impl<A: ObservationProof> Worker<A> {
             let mut state = self.state.borrow_mut();
             state.stopped = true;
             if let Some(active) = &state.active {
-                active.cancel.store(true, Ordering::Release);
+                active.stop();
             }
         }
         self.wait().await;
