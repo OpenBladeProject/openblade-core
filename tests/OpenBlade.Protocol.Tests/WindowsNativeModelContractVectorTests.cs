@@ -179,20 +179,25 @@ public sealed class WindowsNativeModelContractVectorTests
         row["decodeSelectorDisagreement"] =
             $"{await DecodeAsync(create, PowerSource.PluggedIn, 0, 0, 5, 0)} "
             + await DecodeAsync(create, PowerSource.PluggedIn, 0, 0, 0, 1);
+        // Stored levels the model does not offer read as Custom without levels.
         var readable = new List<string>();
+        var unoffered = new List<string>();
         for (byte cpu = 0; cpu <= 4; cpu++)
         {
             for (byte gpu = 0; gpu <= 4; gpu++)
             {
                 var firmware = new Firmware { Mode = [4, 4], Levels = [cpu, gpu] };
                 await using IProductionBatteryPort port = create(firmware, PowerSource.PluggedIn);
-                if (await QueryStateAsync(port) is { CustomPerformance: not null })
+                if (await QueryStateAsync(port) is { } state)
                 {
-                    readable.Add($"{cpu}/{gpu}");
+                    Assert.Equal(PerformancePreset.Custom, state.Performance);
+                    Assert.NotEqual(state.CustomPerformance is null, state.UnofferedCustomPerformance is null);
+                    (state.CustomPerformance is null ? unoffered : readable).Add($"{cpu}/{gpu}");
                 }
             }
         }
         row["readableCustomLevels"] = Text(string.Join(' ', readable));
+        row["unofferedCustomLevels"] = Text(string.Join(' ', unoffered));
 
         row["maximumFans"] = await RecordMaximumFansAsync(create, capabilities);
         row["queryProfiles"] = await RecordQueryProfilesAsync(create, capabilities);
@@ -324,14 +329,20 @@ public sealed class WindowsNativeModelContractVectorTests
     }
 
     // Presets whose confirmed state admits this fan mode, with the selector byte
-    // and per-fan target that the write leaves behind.
+    // and per-fan target that the write leaves behind. Every model can report the
+    // two battery modes, so Automatic also starts from the ones it does not offer.
     private static async Task<JsonNode?> RecordFanEntryAsync(PortFactory create, DeviceCapabilities capabilities,
         PerformancePreset[] presets, PowerSource source, FanMode mode, byte powerModeControl = 0)
     {
         var admitted = new List<string>();
-        foreach (PerformancePreset preset in presets)
+        PerformancePreset[] reported = mode == FanMode.Automatic
+            ? [.. presets.Union([PerformancePreset.BatterySaver, PerformancePreset.BatteryBalanced]).Order()] : presets;
+        foreach (PerformancePreset preset in reported)
         {
-            Firmware firmware = await SetPresetAsync(create, preset, PowerSource.PluggedIn);
+            byte raw = preset == PerformancePreset.BatterySaver ? (byte)3 : (byte)6;
+            Firmware firmware = presets.Contains(preset)
+                ? await SetPresetAsync(create, preset, PowerSource.PluggedIn)
+                : new Firmware { Mode = [raw, raw] };
             if (mode == FanMode.Automatic)
             {
                 firmware.Fan = [1, 1];
@@ -389,10 +400,11 @@ public sealed class WindowsNativeModelContractVectorTests
     private static async Task<JsonObject> RecordAcknowledgementsAsync(
         PortFactory create, DeviceCapabilities capabilities)
     {
-        PerformancePreset other = capabilities.PerformancePresets.Order().First(preset =>
-            preset is not (PerformancePreset.Balanced or PerformancePreset.Custom
-                or PerformancePreset.BatterySaver or PerformancePreset.BatteryBalanced)
-            || capabilities.PerformancePresets.Count <= 2 && preset == PerformancePreset.Balanced);
+        // A model without another plain preset offers Custom, and leaves it for Balanced.
+        PerformancePreset other = capabilities.PerformancePresets.Order()
+            .Where(preset => preset is not (PerformancePreset.Balanced or PerformancePreset.Custom
+                or PerformancePreset.BatterySaver or PerformancePreset.BatteryBalanced))
+            .FirstOrDefault(PerformancePreset.Balanced);
         async Task<JsonNode?> ProbeAsync(bool present, byte commandClass, byte commandId, Firmware firmware,
             Func<IProductionBatteryPort, Task> operation)
         {

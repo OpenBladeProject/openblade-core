@@ -161,7 +161,7 @@ const TRANSFER: Duration = Duration::from_millis(50);
 /// ID for the rest of the process, so no query SET is sent with less.
 const EXCHANGE: Duration = TRANSFER.saturating_mul(2).saturating_add(SETTLE);
 
-pub(crate) use openblade_domain::thermal_observation::ObservedPerformance;
+pub(crate) use openblade_domain::thermal_observation::{ObservedPerformance, ReadCustomLevels};
 
 /// What one 0D/82 channel's (mode, fan) bytes name on RZ09-0581, a Custom
 /// mode without its levels: managed `ThermalModeProtocol.TryDecodeQuery` with
@@ -181,7 +181,7 @@ fn thermal_state(mode: u8, fan: u8) -> Option<ObservedPerformance> {
         (7, 0) => ObservedPerformance::HyperBoostObserved,
         (4, 0 | 1) => ObservedPerformance::Custom {
             manual: fan == 1,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         },
         _ => return None,
     })
@@ -793,10 +793,15 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
                         limit,
                     )
                     .await?;
+                // Synapse can leave Custom at a pair this model does not offer.
+                // The selector and the fan flag are confirmed all the same, so
+                // it is reported apart from the offered pairs: a refused read
+                // would block every control, leaving Custom included.
+                let levels = ReadCustomLevels::rz09_0581(cpu, gpu);
                 #[cfg(feature = "service-diagnostics-export-v1")]
-                self.reader.queries.check_custom_levels(cpu, gpu);
+                self.reader.queries.check_custom_levels(levels);
                 self.checkpoint(authorize, admission, limit).ok()?;
-                ObservedPerformance::rz09_0581_custom(manual, cpu, gpu)
+                Some(ObservedPerformance::Custom { manual, levels })
             }
             state => Some(state),
         }
@@ -808,7 +813,7 @@ impl<P: Port, A: ObservationProof> Attempt<'_, P, A> {
         authorize: Authorize<'_, A>,
         admission: A,
         limit: Limit<'_>,
-    ) -> Option<openblade_protocol::custom_performance::CustomPerformanceLevel> {
+    ) -> Option<openblade_protocol::custom_performance::StoredCustomLevel> {
         // Invocation is not submission. This Reader owns the enclosing attempt;
         // canceled/incomplete results seal it until actual native retirement.
         self.checkpoint(authorize, admission, limit).ok()?;

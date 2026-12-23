@@ -39,7 +39,7 @@ public sealed class NativeGuardianPackageTests
         return WindowsNativeInventoryBurnExtractorTests.SeparateBundle(inventory ?? Inventory(service, agent, guardian), service, agent, managed, edit);
     }
 
-    private static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 3, string[]? imports = null) => WindowsNativeEpochTests.Open(files,
+    internal static Task<WindowsNativePackage> Package(WindowsNativeEpochFiles files, char nonce = 'b', byte marker = 3, string[]? imports = null) => WindowsNativeEpochTests.Open(files,
         Bundle(WindowsNativeEpochTests.Image("service", nonce, schema: 2), WindowsNativeEpochTests.Image("agent", nonce, 2, schema: 2), Guardian(nonce, marker, imports)));
 
     private static NativeEpochRecord Current(WindowsNativeEpochFiles files) => NativeEpochRecord.Parse(files.ReadCurrent()!);
@@ -196,7 +196,7 @@ public sealed class NativeGuardianPackageTests
     [InlineData("empty")]
     [InlineData("other-guardian")]
     [InlineData("service")]
-    public async Task AWrongThirdImageKeepsTheFenceOfANeverStartedEpoch(string held)
+    public async Task ANeverStartedEpochWithAWrongThirdImageIsMovedAsideAndNotFinished(string held)
     {
         NativePackageRecipe.AdmitGuardianForTest();
         using var files = ManagedMailboxCorrectionTests.Bootstrap();
@@ -206,11 +206,12 @@ public sealed class NativeGuardianPackageTests
         string path = Path.Combine(files.Root, reservation.Epoch!, GuardianEntry);
         byte[] wrong = held switch { "torn" => Guardian()[..^1], "empty" => [], "service" => package.ServiceImage.ToArray(), _ => Guardian(marker: 9) };
         File.WriteAllBytes(path, wrong);
-        var refusal = await Record.ExceptionAsync(() => WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default));
-        Assert.True(refusal is IOException or InvalidDataException, refusal?.ToString() ?? "admitted");
-        Assert.Equal(wrong, File.ReadAllBytes(path));
+        await WindowsNativeUnstartedEpoch.RetireAsync(files, package, request, reservation, null, default);
+        Assert.False(reservation.ProvedNeverStarted);
+        Assert.Equal(wrong, File.ReadAllBytes(Path.Combine(files.Abandoned, reservation.Epoch!, GuardianEntry)));
         Assert.Null(files.ReadCurrent());
-        Assert.Throws<NativeCustodyFenceException>(() => Admit(files));
+        Assert.False(File.Exists(path));
+        Admit(files);
     }
 
     // The package alone says how many images there are. A guardian's file beside

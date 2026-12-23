@@ -6,21 +6,21 @@ namespace OpenBlade.Capture.Tests;
 public sealed class GetterCandidateProbeRunnerTests
 {
     [Fact]
-    public async Task FunctionKeyRunner_SendsOnlyTheFixedCandidateAndDisposes()
+    public async Task DeviceModeRunner_SendsOnlyTheFixedQueryAndDisposes()
     {
         var session = new RecordingSession();
-        var runner = FunctionKeyRunner(session);
+        var runner = DeviceModeRunner(session);
 
         HidSessionResult<GetterCandidateProbeSnapshot> result =
             await runner.RunAsync(default);
 
         Assert.Null(result.Failure);
-        Assert.Equal("0101", result.Value!.ResponsePayloadHex);
+        Assert.Equal("0300", result.Value!.ResponsePayloadHex);
         Assert.Equal([1], session.TransactionIds);
         RazerCommandSpec command = Assert.Single(session.Commands);
-        Assert.Equal(0x02, command.ClassId);
-        Assert.Equal(0x86, command.CommandId);
-        Assert.Equal([0x01, 0x00], command.Arguments.ToArray());
+        Assert.Equal(DeviceModeProtocol.OperationClass, command.ClassId);
+        Assert.Equal(DeviceModeProtocol.QueryOperationId, command.CommandId);
+        Assert.Equal(DeviceModeProtocol.QueryArguments.ToArray(), command.Arguments.ToArray());
         Assert.Equal(2, command.ExpectedPayloadLength);
         Assert.Equal(1, session.DisposeCount);
 
@@ -28,24 +28,6 @@ public sealed class GetterCandidateProbeRunnerTests
             await runner.RunAsync(default);
         Assert.Equal(HidSessionFailureKind.Disposed, second.Failure);
         Assert.Single(session.Commands);
-        Assert.Equal(1, session.DisposeCount);
-    }
-
-    [Fact]
-    public async Task GamingModeRunner_SendsOnlyTheFixedCandidate()
-    {
-        var session = new RecordingSession(response: [0x01, 0x00, 0x00, 0x00]);
-
-        HidSessionResult<GetterCandidateProbeSnapshot> result =
-            await GamingModeRunner(session).RunAsync(default);
-
-        Assert.Null(result.Failure);
-        Assert.Equal("01000000", result.Value!.ResponsePayloadHex);
-        RazerCommandSpec command = Assert.Single(session.Commands);
-        Assert.Equal(0x00, command.ClassId);
-        Assert.Equal(0x88, command.CommandId);
-        Assert.Equal([0x00, 0x00, 0x00, 0x00], command.Arguments.ToArray());
-        Assert.Equal(4, command.ExpectedPayloadLength);
         Assert.Equal(1, session.DisposeCount);
     }
 
@@ -65,7 +47,7 @@ public sealed class GetterCandidateProbeRunnerTests
             diagnostic: diagnostic);
 
         HidSessionResult<GetterCandidateProbeSnapshot> result =
-            await FunctionKeyRunner(session).RunAsync(default);
+            await DeviceModeRunner(session).RunAsync(default);
 
         Assert.Equal(HidSessionFailureKind.ProtocolFailure, result.Failure);
         Assert.Equal(diagnostic, result.Diagnostic);
@@ -81,7 +63,7 @@ public sealed class GetterCandidateProbeRunnerTests
         cancellation.Cancel();
 
         HidSessionResult<GetterCandidateProbeSnapshot> result =
-            await FunctionKeyRunner(session).RunAsync(cancellation.Token);
+            await DeviceModeRunner(session).RunAsync(cancellation.Token);
 
         Assert.Equal(HidSessionFailureKind.Canceled, result.Failure);
         Assert.Empty(session.Commands);
@@ -99,50 +81,7 @@ public sealed class GetterCandidateProbeRunnerTests
             name.Contains("GetterCandidate", StringComparison.Ordinal));
     }
 
-    [Theory]
-    [InlineData(0x02, 0x86, "0100", 0x02, 0x87)]
-    [InlineData(0x00, 0x88, "00000000", 0x04, 0x8C)]
-    public void CandidateEnvelope_IsTheReviewedNinetyOneByteFeatureReport(
-        byte commandClass,
-        byte commandId,
-        string payloadHex,
-        byte payloadLength,
-        byte checksum)
-    {
-        byte[] envelope = RazerReport.Create(
-            transactionId: 1,
-            commandClass,
-            commandId,
-            Convert.FromHexString(payloadHex)).Encode();
-        byte[] featureReport = new byte[RazerReport.ReportLength + 1];
-        envelope.CopyTo(featureReport, 1);
-
-        Assert.Equal(91, featureReport.Length);
-        Assert.Equal(0x00, featureReport[0]);
-        Assert.Equal(0x00, featureReport[1]);
-        Assert.Equal(0x01, featureReport[2]);
-        Assert.Equal(payloadLength, featureReport[6]);
-        Assert.Equal(commandClass, featureReport[7]);
-        Assert.Equal(commandId, featureReport[8]);
-        Assert.Equal(payloadHex, Convert.ToHexString(
-            featureReport.AsSpan(9, payloadLength)));
-        Assert.Equal(checksum, featureReport[89]);
-        Assert.Equal(0x00, featureReport[90]);
-    }
-
-    private static FunctionKeyPrimaryGetterCandidateProbeRunner FunctionKeyRunner(
-        IRazerCommandSession session) => new(
-        static () => new ValidationRunContext(),
-        new ActorFactory(new ValidationActor(
-            session,
-            new UnsupportedBatteryCommands(),
-            new UnsupportedTemporaryCommands())),
-        TimeProvider.System,
-        TimeSpan.FromSeconds(3),
-        TimeSpan.FromSeconds(5),
-        new PendingDisposalRegistry());
-
-    private static GamingModeGetterCandidateProbeRunner GamingModeRunner(
+    private static DeviceModeQueryRunner DeviceModeRunner(
         IRazerCommandSession session) => new(
         static () => new ValidationRunContext(),
         new ActorFactory(new ValidationActor(
@@ -166,7 +105,7 @@ public sealed class GetterCandidateProbeRunnerTests
         HidSessionFailureKind? failure = null,
         HidSessionFailureDiagnostic? diagnostic = null) : IRazerCommandSession
     {
-        private readonly byte[] response = response ?? [0x01, 0x01];
+        private readonly byte[] response = response ?? [0x03, 0x00];
 
         internal List<byte> TransactionIds { get; } = [];
         internal List<RazerCommandSpec> Commands { get; } = [];

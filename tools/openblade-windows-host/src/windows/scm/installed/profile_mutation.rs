@@ -157,10 +157,11 @@ impl Runtime {
         {
             // Only a reconciliation reads these, and none is composed; the
             // restore of the lighting policy reads `deadline`.
-            let _ = (request, fresh, status);
+            let _ = (request, fresh);
             #[cfg(not(feature = "service-lighting-policy-v1"))]
             let _ = deadline;
-            Ok(match storage.save_profiles(profiles)? {
+            let status = status.project_private(Some(&sid));
+            Ok(match storage.save_profiles(profiles, &status)? {
                 ProfileSave::Stored => {
                     self.record_stored_profiles();
                     let updated = Updated::plain();

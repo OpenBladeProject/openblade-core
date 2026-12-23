@@ -11,17 +11,6 @@ public sealed record BrokerTrustConfiguration(
     string PolicyId,
     OpenBladeReleaseTrustPolicy TrustPolicy);
 
-public interface IBrokerTrustPolicyProvider
-{
-    BrokerTrustConfiguration GetConfiguration();
-}
-
-public sealed class FixedBrokerTrustPolicyProvider(BrokerTrustConfiguration configuration)
-    : IBrokerTrustPolicyProvider
-{
-    public BrokerTrustConfiguration GetConfiguration() => configuration;
-}
-
 public static class BrokerTrustPolicyValidator
 {
     public static void Validate(BrokerTrustConfiguration configuration)

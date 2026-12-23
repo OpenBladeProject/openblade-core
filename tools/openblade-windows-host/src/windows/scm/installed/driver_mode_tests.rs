@@ -539,7 +539,7 @@ mod special_keys {
     const FRAMES: &str = "special-key-native-subscription-frames.json";
     const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES";
 
-    /// Records subscription refreshes as v93 status events for the managed
+    /// Records subscription refreshes as v94 status events for the managed
     /// Agent's admission test
     /// (`NativeSubscriptionFramesControlSpecialKeyInputAdmission`): after a
     /// Driver-mode read the refresh is verified, carries the record's model

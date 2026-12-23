@@ -12,6 +12,7 @@ internal sealed partial class ExperimentalBladePort
          from gpu in Enum.GetValues<CustomPerformanceLevel>()
          let combination = new CustomPerformanceCombination(cpu, gpu)
          where SupportsExperimentalCustom(model) && combination.IsWellFormed
+             && (gpu != CustomPerformanceLevel.Boost || model.ThermalPolicy?.SupportsGpuBoost == true)
              && (model.ProductId is 0x029F or 0x02A0 || model.ThermalPolicy?.SupportsCpuBoost == true
                  || cpu != CustomPerformanceLevel.Boost
                  && (model.ThermalPolicy is not null
@@ -31,11 +32,38 @@ internal sealed partial class ExperimentalBladePort
     // in pinned 6737.e50bb836b878190315d7.js at UTF-8 bytes 1560351/1560392, with no
     // pair restriction. All twelve 02A0 pairs are source-backed experimental;
     // Observer additionally corroborates Boost/Low and Boost/High. See
-    // docs/blade18-observer-evidence.md. Other models retain their bounds;
-    // raw level 4 is not a normal Custom level. The exact 694/695 UI instances
-    // enable their thermal CPU Boost value 3 (UI bytes 6972774/6906371), separate
-    // from native overclocking. 696/711 have only reviewed levels 0..2.
-    private async Task<CustomPerformanceSettings?> ReadCustomPerformanceAsync(
+    // docs/blade18-observer-evidence.md. Other models retain their bounds. The
+    // exact 694/695/696 UI instances enable their thermal CPU Boost value 3 (UI bytes
+    // 6972774/6906371/7176836), separate from native overclocking. 711 passes both Max flags and lists value 3 for the CPU and the
+    // GPU, with no pair restriction (892.12b29c32.chunk.js bytes 165848, 83465 and
+    // 83702). See evidence/source-reviewed-blades/2026-12-22-custom-stored-levels.json
+    // and evidence/source-reviewed-blades/2026-12-22-custom-levels-by-model.json.
+
+    /// <summary>The CPU and GPU levels the firmware stores, whether or not Custom is active.</summary>
+    private sealed record StoredCustomLevels(
+        CustomPerformanceLevel Cpu, CustomPerformanceLevel Gpu, bool Offered, bool MaximumFans)
+    {
+        /// <summary>
+        /// Null when this model does not offer the stored pair: Custom is confirmed, but its
+        /// levels are not ones OpenBlade can offer or restore.
+        /// </summary>
+        internal CustomPerformanceSettings? Settings => Offered
+            ? new(Cpu, Gpu) { MaximumFans = MaximumFans }
+            : null;
+
+        internal UnofferedCustomPerformance? Unoffered => Offered ? null : new(Cpu, Gpu, MaximumFans);
+
+        public override string ToString() =>
+            $"CPU={(Cpu == CustomPerformanceProtocol.SynapseCpuOverclockLevel ? "SynapseOverclock" : Cpu)};GPU={Gpu}"
+            + (MaximumFans ? ";MaximumFans=True" : string.Empty);
+    }
+
+    // A level Synapse left behind is not a firmware prerequisite. Rejecting the whole
+    // read would keep the laptop out of Custom, inside it, or in an unrecoverable write
+    // pause. That covers every CPU level Synapse stores, with a GPU level this model offers:
+    // Boost where OpenBlade does not offer it (595 lists it, but Razer ties it to an EC
+    // update), overclocking, and High/High on 029D, 02C5 and 0255. Any other value still fails.
+    private async Task<StoredCustomLevels> ReadStoredCustomLevelsAsync(
         CancellationToken cancellationToken, bool includeMaximumFans = true)
     {
         // Product 672 defaults Custom GETs to profile 1; the exact CPU request
@@ -55,35 +83,33 @@ internal sealed partial class ExperimentalBladePort
         }
         var combination = new CustomPerformanceCombination(
             (CustomPerformanceLevel)cpu.Span[2], (CustomPerformanceLevel)gpu.Span[2]);
-        if (!CreateCustomCapabilities(model).AllowedCombinations.Contains(combination))
+        CustomPerformanceCapabilities capabilities = CreateCustomCapabilities(model);
+        bool offered = capabilities.AllowedCombinations.Contains(combination);
+        if (!offered && (combination.Cpu > CustomPerformanceProtocol.SynapseCpuOverclockLevel
+            || !capabilities.AllowedCombinations.Any(allowed => allowed.Gpu == combination.Gpu)))
         {
             RecordQuery("CustomPerformance", "UnsupportedState", reported, "OutsideRepresentableCustomLevels");
             throw ContentRejected("Experimental custom performance levels are not representable.",
                 DeviceStateQuery.CustomPerformanceCombination, cpu.Span, gpu.Span);
         }
-        var result = new CustomPerformanceSettings(combination.Cpu, combination.Gpu)
-        {
-            MaximumFans = includeMaximumFans && CreateCustomCapabilities(model).SupportsMaximumFans
-                && await ReadMaximumFansAsync(cancellationToken).ConfigureAwait(false),
-        };
-        RecordQuery("CustomPerformance", "Confirmed", FormatCustomPerformance(result));
+        var result = new StoredCustomLevels(combination.Cpu, combination.Gpu, offered,
+            includeMaximumFans && capabilities.SupportsMaximumFans
+                && await ReadMaximumFansAsync(cancellationToken).ConfigureAwait(false));
+        RecordQuery("CustomPerformance", offered ? "Confirmed" : "LevelsUnknown", result.ToString());
         return result;
     }
 
-    // Raw 6 (DC Balanced) can remain after a battery HyperBoost exit until a typed
-    // AC set. Synapse enters Custom from any mode with the same per-fan mode-4
-    // writes and, off battery, then sets the CPU/GPU levels; it neither reads nor
-    // leaves the current mode first (product 671 mw-6737 bytes 1,398,696 and
-    // 1,398,993; 669 bytes 1,558,801 and 1,559,098; 695 bytes 1,893,039 and
-    // 1,893,371). The earlier AC-preset list had no firmware reason to exclude
-    // raw 6. Admit it only off battery and only on these three mode-7 models;
-    // every other Custom precondition (fan baseline, Maximum Fans flags, stored
-    // levels, readback) still applies. The scope is the models whose HyperBoost
-    // battery exit leaves raw 6; other Battery Balanced models keep the refusal
-    // until their own Custom entry is reviewed.
-    private bool AdmitsCustomFromDcBalanced(PerformancePreset? baseline) =>
-        baseline == PerformancePreset.BatteryBalanced
-        && model.ProductId is 0x029F or 0x029D or 0x02B7
+    // A battery mode (raw 3 or 6) can still be active when the charger returns.
+    // Synapse enters Custom from any mode with the same per-fan mode-4 writes and,
+    // off battery, then sets the CPU/GPU levels; it neither reads nor leaves the
+    // current mode first. CustomEntryReview lists each product's own file and offset.
+    // Admit it only off battery; every other Custom precondition (fan baseline,
+    // Maximum Fans flags, stored levels, readback) still applies.
+    internal const string CustomEntryReview =
+        "evidence/source-reviewed-blades/2026-12-22-custom-entry-from-battery-modes.json";
+
+    private bool AdmitsCustomFromBatteryMode(PerformancePreset? baseline) =>
+        baseline is PerformancePreset.BatteryBalanced or PerformancePreset.BatterySaver
         && ExternalPowerPresent();
 
     public async Task SetCustomPerformanceAsync(CustomPerformanceSettings value, CancellationToken cancellationToken)
@@ -100,7 +126,8 @@ internal sealed partial class ExperimentalBladePort
         try
         {
             RequireWriteAdmission(thermal: true);
-            ProductionPerformanceFanState baseline = await ReadPerformanceAsync(cancellationToken).ConfigureAwait(false);
+            (ProductionPerformanceFanState baseline, StoredCustomLevels? activeLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
             // 029F/029D admit fixed targets through Custom entry (sqmagellan
             // 9c66e705/librazer/src/command.rs). A preset-ranged transition needs
             // destination-range continuity; same-Custom edits preserve targets.
@@ -112,7 +139,7 @@ internal sealed partial class ExperimentalBladePort
                     or PerformancePreset.Performance or PerformancePreset.Custom
                     or PerformancePreset.Turbo or PerformancePreset.MaximumPower
                     or PerformancePreset.Gaming or PerformancePreset.Creator)
-                    && !AdmitsCustomFromDcBalanced(baseline.Performance))
+                    && !AdmitsCustomFromBatteryMode(baseline.Performance))
             {
                 throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
                     GetExperimentalFanRangesByPerformancePreset(model).Count > 0 && baseline.Fans != FanMode.Automatic
@@ -132,17 +159,11 @@ internal sealed partial class ExperimentalBladePort
                 ? await ReadFanTargetsAsync(cancellationToken).ConfigureAwait(false) : null;
             // Read the stored levels before entering Custom. An ACK or a guessed
             // default cannot provide an exact baseline for this extrapolated command.
-            CustomPerformanceSettings? baselineLevels = baseline.Performance == PerformancePreset.Custom
-                ? baseline.CustomPerformance
-                : await ReadCustomPerformanceAsync(cancellationToken, includeMaximumFans: false).ConfigureAwait(false);
-            if (baselineLevels is null)
-            {
-                throw new BladeWriteException(WriteSubmissionState.KnownNotApplied,
-                    "Experimental custom performance requires representable baseline CPU/GPU levels.");
-            }
+            StoredCustomLevels baselineLevels = activeLevels
+                ?? await ReadStoredCustomLevelsAsync(cancellationToken, includeMaximumFans: false).ConfigureAwait(false);
             policy.Record("CustomPerformance", "Baseline", "Confirmed", requested: requested,
-                confirmed: $"{baseline.Performance}/{baseline.Fans};{FormatCustomPerformance(baselineLevels)}");
-            if (baseline.Performance == PerformancePreset.Custom && baselineLevels == value)
+                confirmed: $"{baseline.Performance}/{baseline.Fans};{baselineLevels}");
+            if (baseline.Performance == PerformancePreset.Custom && baselineLevels.Settings == value)
             {
                 return;
             }
@@ -156,7 +177,7 @@ internal sealed partial class ExperimentalBladePort
                     RequireMaximumFansWriteBaseline(flags);
                 }
             }
-            CustomPerformanceSettings currentLevels = baselineLevels;
+            StoredCustomLevels currentLevels = baselineLevels;
             if (baseline.Performance != PerformancePreset.Custom)
             {
                 foreach (byte selector in new byte[] { 1, 2 })
@@ -170,18 +191,21 @@ internal sealed partial class ExperimentalBladePort
                         requireEcho: !acceptsStatusOnlyAck).ConfigureAwait(false);
                     submitted = true;
                 }
-                ProductionPerformanceFanState entered = await ReadPerformanceAsync(cancellationToken).ConfigureAwait(false);
+                (ProductionPerformanceFanState entered, StoredCustomLevels? enteredLevels) =
+                    await ReadPerformanceWithLevelsAsync(cancellationToken).ConfigureAwait(false);
                 if (entered.Performance != PerformancePreset.Custom || entered.Fans != baseline.Fans
-                    || entered.HyperBoostActive || entered.CustomPerformance is null
+                    || entered.HyperBoostActive || enteredLevels is null
                     || baselineTargets.HasValue
                         && await ReadFanTargetsAsync(cancellationToken).ConfigureAwait(false) != baselineTargets.Value)
                 {
                     throw new IOException("Independent readback did not confirm entry into Custom with representable levels.");
                 }
-                currentLevels = entered.CustomPerformance;
+                currentLevels = enteredLevels;
             }
             // Each setter changes one cluster. Use the fewest admitted intermediate
             // combinations; only models with concrete pair restrictions need a bridge.
+            // A stored pair this model does not offer is outside them all, so the first step
+            // always moves to one that it does.
             CustomPerformanceCombination[] path = PlanCustomLevelChanges(
                 CreateCustomCapabilities(model), currentLevels, value);
             foreach (CustomPerformanceCombination next in path)
@@ -193,10 +217,7 @@ internal sealed partial class ExperimentalBladePort
                 {
                     continue;
                 }
-                var expected = cluster == 1
-                    ? new CustomPerformanceSettings(level, currentLevels.Gpu)
-                    : new CustomPerformanceSettings(currentLevels.Cpu, level);
-                expected = expected with { MaximumFans = currentLevels.MaximumFans };
+                var expected = new CustomPerformanceSettings(next.Cpu, next.Gpu) { MaximumFans = currentLevels.MaximumFans };
                 if (!CreateCustomCapabilities(model).Supports(expected))
                 {
                     throw new IOException("The intermediate custom combination is not admitted for this model.");
@@ -217,8 +238,8 @@ internal sealed partial class ExperimentalBladePort
                     payloadValidator: acceptsStatusOnlyAck ? static payload => payload.Length <= 3 : null,
                     requireEcho: !acceptsStatusOnlyAck).ConfigureAwait(false);
                 submitted = true;
-                CustomPerformanceSettings? observed = await ReadCustomPerformanceAsync(cancellationToken).ConfigureAwait(false);
-                if (observed is null || observed != expected)
+                StoredCustomLevels observed = await ReadStoredCustomLevelsAsync(cancellationToken).ConfigureAwait(false);
+                if (observed.Settings != expected)
                 {
                     throw new IOException("Independent custom level readback did not confirm the requested intermediate state.");
                 }
@@ -269,7 +290,7 @@ internal sealed partial class ExperimentalBladePort
 
     private static CustomPerformanceCombination[] PlanCustomLevelChanges(
         CustomPerformanceCapabilities capabilities,
-        CustomPerformanceSettings baseline,
+        StoredCustomLevels baseline,
         CustomPerformanceSettings requested)
     {
         var start = new CustomPerformanceCombination(baseline.Cpu, baseline.Gpu);
@@ -278,7 +299,7 @@ internal sealed partial class ExperimentalBladePort
         {
             return [];
         }
-        // At most twelve combinations exist. Breadth-first search preserves direct
+        // At most sixteen combinations exist. Breadth-first search preserves direct
         // transitions and adds a bridge only when both direct orderings are blocked.
         var visited = new HashSet<CustomPerformanceCombination> { start };
         var queue = new Queue<(CustomPerformanceCombination State, CustomPerformanceCombination[] Path)>();

@@ -19,7 +19,7 @@ internal sealed partial class ExperimentalBladePort
     // existing maximum is lowered because saved settings use it. Fresh
     // current-preset metadata still bounds every dynamic-range operation; 02A0
     // has no metadata read and its EC clamps the stored target itself. See
-    // docs/source-reviewed-thermal-967.md. Custom is admitted only for 709/711.
+    // docs/source-reviewed-thermal-967.md. Custom is admitted only for 709/711/737.
     internal static FanSpeedRange? GetExperimentalFanRange(ExperimentalBladeModel model) =>
         GetExperimentalFanRangesByPerformancePreset(model).GetValueOrDefault(PerformancePreset.Balanced)
         ?? (model.ProductId switch
@@ -41,6 +41,11 @@ internal sealed partial class ExperimentalBladePort
     internal static IReadOnlyDictionary<PerformancePreset, FanSpeedRange>
         GetExperimentalFanRangesByPerformancePreset(ExperimentalBladeModel model)
     {
+        if (model.ThermalPolicy is { } thermal)
+        {
+            return thermal.Presets.Where(item => item.ManualFans is not null)
+                .ToDictionary(item => item.Preset, item => item.ManualFans!);
+        }
         var ranges = new Dictionary<PerformancePreset, FanSpeedRange>();
         void Add(PerformancePreset preset, int minimum, int maximum) => ranges.Add(preset, new(minimum, maximum, 100));
         switch (model.ProductId)
@@ -48,47 +53,6 @@ internal sealed partial class ExperimentalBladePort
             case 0x02A0:
                 Add(PerformancePreset.Balanced, 2200, 3800);
                 Add(PerformancePreset.Silent, 2200, 5300);
-                break;
-            case 0x0234:
-            case 0x024C:
-                Add(PerformancePreset.Balanced, 3700, 5200);
-                break;
-            case 0x0245:
-            case 0x024B:
-            case 0x0253:
-                Add(PerformancePreset.Balanced, 3700, 5300);
-                break;
-            case 0x0246:
-                Add(PerformancePreset.Balanced, 3500, 5500);
-                Add(PerformancePreset.Gaming, 3900, 5500);
-                Add(PerformancePreset.Creator, 3900, 5500);
-                break;
-            case 0x0268:
-                Add(PerformancePreset.Balanced, 3600, 5200);
-                Add(PerformancePreset.Gaming, 3600, 5200);
-                Add(PerformancePreset.Creator, 3600, 5200);
-                break;
-            case 0x026F:
-                Add(PerformancePreset.Balanced, 4200, 5400);
-                Add(PerformancePreset.Gaming, 4200, 5400);
-                Add(PerformancePreset.Creator, 4200, 5400);
-                break;
-            case 0x0270:
-                Add(PerformancePreset.Balanced, 3300, 5400);
-                break;
-            case 0x0276:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                break;
-            case 0x0279:
-                Add(PerformancePreset.Balanced, 2300, 4300);
-                break;
-            case 0x028C:
-                Add(PerformancePreset.Balanced, 3300, 5400);
-                Add(PerformancePreset.Silent, 3000, 5400);
-                break;
-            case 0x028A:
-                Add(PerformancePreset.Balanced, 3400, 5200);
-                Add(PerformancePreset.Silent, 2400, 5200);
                 break;
             case 0x0255:
                 Add(PerformancePreset.Balanced, 4300, 5500);
@@ -101,33 +65,6 @@ internal sealed partial class ExperimentalBladePort
                 Add(PerformancePreset.MaximumPower, 2300, 5500);
                 Add(PerformancePreset.Custom, 2300, 5500);
                 Add(PerformancePreset.BatteryBalanced, 2300, 5500);
-                break;
-            case 0x02B6:
-                Add(PerformancePreset.Balanced, 2000, 5400);
-                Add(PerformancePreset.Turbo, 2000, 5400);
-                Add(PerformancePreset.Silent, 2200, 3800);
-                break;
-            case 0x02B7:
-                Add(PerformancePreset.Balanced, 2000, 5200);
-                Add(PerformancePreset.Silent, 2000, 4800);
-                Add(PerformancePreset.Turbo, 2000, 5400);
-                break;
-            case 0x02B8:
-                Add(PerformancePreset.Balanced, 2200, 5300);
-                Add(PerformancePreset.Silent, 2200, 5300);
-                Add(PerformancePreset.Turbo, 2900, 5400);
-                break;
-            case 0x02C7:
-                Add(PerformancePreset.Balanced, 2000, 5200);
-                Add(PerformancePreset.Silent, 2000, 4600);
-                Add(PerformancePreset.Turbo, 2000, 5400);
-                Add(PerformancePreset.MaximumPower, 2000, 5400);
-                Add(PerformancePreset.Custom, 2000, 5300);
-                Add(PerformancePreset.BatteryBalanced, 2000, 5200);
-                break;
-            case 0x028B:
-                Add(PerformancePreset.Balanced, 2200, 3800);
-                Add(PerformancePreset.Silent, 2200, 3800);
                 break;
         }
         return ranges;
@@ -313,8 +250,8 @@ internal sealed partial class ExperimentalBladePort
             PowerSource source = capturePowerSource();
             bool SourceUnchanged() => capturePowerSource() == source;
             RequireWriteAdmission(fanMode: projectCurve ? FanMode.ManualCurve : targets.HasValue ? FanMode.Fixed : FanMode.Automatic);
-            ProductionPerformanceFanState baseline = await ReadPerformanceAsync(
-                cancellationToken, readManualTargets: false).ConfigureAwait(false);
+            (ProductionPerformanceFanState baseline, StoredCustomLevels? baselineLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken, readManualTargets: false).ConfigureAwait(false);
             if (curveUpdateExpectedPerformance is { } expected
                 && (baseline.Performance != expected || baseline.Fans != FanMode.Fixed))
             {
@@ -388,7 +325,7 @@ internal sealed partial class ExperimentalBladePort
             // Balanced just because the original Synapse capture started there.
             // The shared maximum-fan bit can be observed outside Custom; a preset
             // name alone cannot establish that fixed targets have no override.
-            if (targets.HasValue && (baseline.CustomPerformance?.MaximumFans == true
+            if (targets.HasValue && (baselineLevels?.MaximumFans == true
                 || CreateCustomCapabilities(model).SupportsMaximumFans
                     && await ReadMaximumFansAsync(cancellationToken).ConfigureAwait(false)))
             {
@@ -449,6 +386,12 @@ internal sealed partial class ExperimentalBladePort
                 PerformancePreset.Creator when model.ThermalPolicy?.SupportsCreator == true || model.ProductId == 0x0255 => 2,
                 PerformancePreset.Turbo when model.ThermalPolicy?.SupportsTurbo == true => 1,
                 PerformancePreset.MaximumPower when model.ThermalPolicy?.SupportsMaximumPower == true || model.ProductId == 0x02C5 => 2,
+                // Handing back to Automatic keeps a battery mode Synapse left behind, even where
+                // it is not offered. Otherwise Automatic, and every preset that requires it first,
+                // would stay refused. Synapse sends the same mode value with the flag cleared:
+                // evidence/source-reviewed-blades/2026-12-22-automatic-fans-from-battery-modes.json
+                PerformancePreset.BatterySaver when targets is null => 3,
+                PerformancePreset.BatteryBalanced when targets is null => 6,
                 PerformancePreset.BatterySaver when model.ThermalPolicy?.SupportsBatterySaver == true || model.ProductId == 0x02C5 => 3,
                 PerformancePreset.BatteryBalanced when model.ThermalPolicy?.SupportsBalancedDc == true || model.ProductId == 0x02C5 => 6,
                 PerformancePreset.Performance => model.ProductId == 0x0255 ? (byte)1 : (byte)2,
@@ -503,7 +446,9 @@ internal sealed partial class ExperimentalBladePort
                         zone == 1 ? baselineFlag : requestedFlag,
                         baselineFlag,
                         zone == 2 ? requestedFlag : null,
-                        cancellationToken, requireLegacyCurveState: projectCurve).ConfigureAwait(false);
+                        cancellationToken, requireLegacyCurveState: projectCurve,
+                        requireReportedBatteryMode: targets is null && baseline.Performance
+                            is PerformancePreset.BatterySaver or PerformancePreset.BatteryBalanced).ConfigureAwait(false);
                     await ExchangeAsync("Fans", 0x0D, 0x02, [1, zone, mode, requestedFlag],
                         true, cancellationToken,
                         variableResponse: acceptsStatusOnlyAck,
@@ -516,12 +461,12 @@ internal sealed partial class ExperimentalBladePort
                 // The mode flag changes before either retained target is
                 // replaced. Accept either admitted preset range only within
                 // this staged transition; final readback remains exact.
-                ProductionPerformanceFanState entered = await ReadPerformanceAsync(
+                (ProductionPerformanceFanState entered, StoredCustomLevels? enteredLevels) = await ReadPerformanceWithLevelsAsync(
                     cancellationToken,
                     allowTransitionalFanTargets: true,
                     readManualTargets: false).ConfigureAwait(false);
                 if (entered.Performance != baseline.Performance
-                    || entered.CustomPerformance != baseline.CustomPerformance
+                    || enteredLevels != baselineLevels
                     || entered.Fans != (targets.HasValue ? FanMode.Fixed : FanMode.Automatic))
                 {
                     throw new IOException("Independent fan-mode readback did not confirm the requested state.");
@@ -537,10 +482,10 @@ internal sealed partial class ExperimentalBladePort
             {
                 saved = await WriteConfirmedTargetsAsync(target, flag: 1).ConfigureAwait(false);
             }
-            ProductionPerformanceFanState confirmed = await ReadPerformanceAsync(
-                cancellationToken, readManualTargets: false).ConfigureAwait(false);
+            (ProductionPerformanceFanState confirmed, StoredCustomLevels? confirmedLevels) =
+                await ReadPerformanceWithLevelsAsync(cancellationToken, readManualTargets: false).ConfigureAwait(false);
             if (confirmed.Performance != baseline.Performance
-                || confirmed.CustomPerformance != baseline.CustomPerformance
+                || confirmedLevels != baselineLevels
                 || confirmed.Fans != (targets.HasValue ? FanMode.Fixed : FanMode.Automatic))
             {
                 throw new IOException("Independent thermal readback did not preserve the requested fan state.");
@@ -622,12 +567,15 @@ internal sealed partial class ExperimentalBladePort
     }
     private async Task RequirePresetRangedFanStateAsync(
         byte mode, byte firstFlag, byte secondFlag, byte? propagatedSecondFlag,
-        CancellationToken cancellationToken, bool requireLegacyCurveState = false)
+        CancellationToken cancellationToken, bool requireLegacyCurveState = false,
+        bool requireReportedBatteryMode = false)
     {
         // The upstream029D/029F reader also exposes independent mode/fan bytes.
         // New AC curves preserve the confirmed raw preset and need these checks.
         // Legacy Fixed retains its separately admitted DC0-to6 selector transition.
-        if (GetExperimentalFanRangesByPerformancePreset(model).Count == 0
+        // A battery-mode handback may only repeat the mode still reported, so every
+        // model rereads it rather than select a mode that has since changed.
+        if (!requireReportedBatteryMode && GetExperimentalFanRangesByPerformancePreset(model).Count == 0
             && !(requireLegacyCurveState && SupportsStaticSourceHostCurves(model)))
         {
             return;

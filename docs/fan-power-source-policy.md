@@ -84,7 +84,7 @@ limited external power.
 
 Shared vendor policy is evidence only after OpenBlade's exact model has admitted
 the underlying fan command. The table below details the seven original profiles;
-all 22 profiles' current preset and range coverage is in the
+every profile's current preset and range coverage is in the
 [complete fan review](source-reviewed-thermal-967.md).
 
 | Exact Windows product | USB identity | Synapse product | USB-C / limited external | Battery | Basis and exception |
@@ -98,8 +98,8 @@ all 22 profiles' current preset and range coverage is in the
 | `Blade 18 - RZ09-0484` | `1532:02A0` | `672` | Automatic only | Automatic, shared fixed target in Balanced, 2,200-3,800 RPM | Exact Balanced setters and a rising fan-1 RPM stream are observed. The pinned class-1 stored-target getter is source-backed and must succeed before writes. The earlier ignored-RPM report concerned HyperBoost. Silent also admits linked 2,200-5,300 RPM targets on full external power. Balanced/Silent host curves preserve separate target requests and hold the active preset maximum without temperature data; variable curves and physical RPM independence remain unverified. Custom and Performance manual fans remain unavailable. See [Blade 18 legacy evidence](blade18-observer-evidence.md#follow-up-bundle-2026-10-17). |
 
 The source-reviewed policy retains battery Fixed on RZ09-0483/RZ09-0482 and
-Balanced-only linked fixed targets on RZ09-0484. RZ09-0530/RZ09-0529 additionally
-admit fixed targets in Battery Balanced with fresh metadata. The other dynamic
+Balanced-only linked fixed targets on RZ09-0484. RZ09-0530/RZ09-0529/RZ09-0582
+additionally admit fixed targets in Battery Balanced with fresh metadata. The other dynamic
 profiles do not gain battery manual targets. Source-reviewed curves require
 confirmed full-power AC and an admitted curve preset. RZ09-0482/RZ09-0483 reuse
 their ordinary AC Fixed preset scope, excluding HyperBoost; no Balanced reset or
@@ -150,7 +150,9 @@ any of the corresponding firmware selector/flag pairs.
 
 - `src/OpenBlade.Protocol/ExperimentalBladeModels.cs` retains per-feature source
   evidence and each exact model's Synapse product linkage.
-- `src/OpenBlade.Protocol/ExperimentalBladePort.Fans.cs` defines fixed ranges,
+- `src/OpenBlade.Protocol/SourceReviewedBladeModels.cs` holds one row per model on
+  the shared thermal path, including its presets and fan ranges.
+- `src/OpenBlade.Protocol/ExperimentalBladePort.Fans.cs` defines the other fixed ranges,
   separate static host-curve admission and typed target/readback behavior.
 - `src/OpenBlade.Protocol/ExperimentalBladePort.DynamicFanRange.cs` intersects
   reviewed intent with fresh current-preset metadata on the 17 dynamic profiles.

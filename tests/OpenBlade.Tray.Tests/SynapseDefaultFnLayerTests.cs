@@ -52,7 +52,7 @@ public sealed class SynapseDefaultFnLayerTests
         {
             Assert.Single(
                 SynapseDefaultFnLayerCatalog.All,
-                profile => profile.ModelNumber == model.ModelNumber);
+                profile => profile.UsbProductId == model.UsbProductId);
         }
         Assert.Equal(RazerBladeModelCatalog.All.Count, SynapseDefaultFnLayerCatalog.All.Count);
     }
@@ -98,9 +98,9 @@ public sealed class SynapseDefaultFnLayerTests
         {
             RazerBladeModelInfo model = Assert.Single(
                 RazerBladeModelCatalog.All,
-                candidate => candidate.ModelNumber == profile.ModelNumber);
+                candidate => candidate.UsbProductId == profile.UsbProductId);
             Assert.Equal("1532", model.UsbVendorId);
-            Assert.Equal(model.UsbProductId, profile.UsbProductId);
+            Assert.Equal(model.ModelNumber, profile.ModelNumber);
             // Every product defines the arrow defaults; Driver mode owns the
             // RZ09-0581 and RZ09-0528 function row instead of this layer.
             Assert.True(profile.Allows(SynapseDefaultFnShortcuts.Navigation), profile.ModelNumber);
@@ -119,6 +119,19 @@ public sealed class SynapseDefaultFnLayerTests
     [InlineData("RZ09-0287", false, false)]
     [InlineData("RZ09-0529", true, false)]
     [InlineData("RZ09-0484", true, true)]
+    [InlineData("RZ09-0281", false, true)]
+    [InlineData("RZ09-0288", false, true)]
+    [InlineData("RZ09-0270", false, false)]
+    [InlineData("RZ09-0310", false, true)]
+    [InlineData("RZ09-03135", false, false)]
+    [InlineData("RZ09-03102", false, true)]
+    [InlineData("RZ09-0329", false, false)]
+    [InlineData("RZ09-0327", false, true)]
+    [InlineData("RZ09-0367", false, true)]
+    [InlineData("RZ09-0368", false, false)]
+    [InlineData("RZ09-0410", false, false)]
+    [InlineData("RZ09-0485", true, true)]
+    [InlineData("RZ09-0582", true, false)]
     public void ProfilesFollowTheirProductsDefaultAssignments(
         string modelNumber,
         bool performanceRefreshAndTouchpad,
@@ -130,6 +143,15 @@ public sealed class SynapseDefaultFnLayerTests
         Assert.Equal(performanceRefreshAndTouchpad, profile.Allows(SynapseDefaultFnShortcuts.RefreshRate));
         Assert.Equal(performanceRefreshAndTouchpad, profile.Allows(SynapseDefaultFnShortcuts.Touchpad));
         Assert.Equal(insert, profile.Allows(SynapseDefaultFnShortcuts.Insert));
+    }
+
+    [Fact]
+    public void ASharedModelNumberSelectsNoProfileUntilTheUsbProductIsKnown()
+    {
+        // 0233 and 0240 are both RZ09-0238, and the status names only the number.
+        Assert.Null(SynapseDefaultFnLayerCatalog.Find("RZ09-0238"));
+        Assert.Equal(563, SynapseDefaultFnLayerCatalog.FindByUsbProductId("0233")!.SynapseProductId);
+        Assert.Equal(576, SynapseDefaultFnLayerCatalog.FindByUsbProductId("0240")!.SynapseProductId);
     }
 
     [Fact]

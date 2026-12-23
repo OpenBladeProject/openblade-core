@@ -103,6 +103,25 @@ fn saved_write_evidence_and_owned_hyperboost_block() {
     assert!(!blocked(on_battery, false));
 }
 
+/// A recovery-only process blocks every write and its message says why, in
+/// each later message too, until the reason is withdrawn.
+#[test]
+fn a_recovery_only_process_blocks_and_says_why() {
+    const WHY: &str = "Laptop controls are off.";
+    let healthy = read(ON_BATTERY, true).message;
+    let mut status = read(ON_BATTERY, true).with_recovery_only(Some(WHY));
+    assert_eq!(status.message, format!("{healthy} {WHY}"));
+    status.set_public_message("Read.");
+    assert_eq!(status.message, format!("Read. {WHY}"));
+    let status = status.with_derived_writes_blocked(false);
+    assert!(status.writes_blocked);
+    let status = status
+        .with_recovery_only(None)
+        .with_derived_writes_blocked(false);
+    assert_eq!(status.message, "Read.");
+    assert!(!status.writes_blocked);
+}
+
 #[cfg(feature = "service-hyperboost-v1")]
 #[test]
 fn a_hyperboost_journal_fault_or_pending_restore_blocks() {

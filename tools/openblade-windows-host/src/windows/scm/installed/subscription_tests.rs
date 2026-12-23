@@ -4,7 +4,7 @@ use tokio::{
     time::{advance, sleep},
 };
 
-const REPLAY: &[u8] = include_bytes!("../../../../tests/fixtures/subscribe-status-v93.frames");
+const REPLAY: &[u8] = include_bytes!("../../../../tests/fixtures/subscribe-status-v94.frames");
 const ID: &str = "11111111-2222-4333-8444-555555555555";
 
 fn replay() -> [&'static [u8]; 3] {
@@ -125,7 +125,7 @@ async fn in_memory_observe_state_refusal_coexists_with_get_status_and_subscripti
         assert_eq!(
             send_subscribe(&mut overflow).await,
             json!({
-                "frame": "response", "version": 93, "requestId": ID, "success": false,
+                "frame": "response", "version": 94, "requestId": ID, "success": false,
                 "error": "Status subscription capacity is unavailable.", "status": null,
                 "result": null, "archive": null, "errorCode": 0,
             })
@@ -134,7 +134,7 @@ async fn in_memory_observe_state_refusal_coexists_with_get_status_and_subscripti
         get_status(&tx).await;
 
         let mut observer = connect(&tx, 128);
-        let replay = include_bytes!("../../../../tests/fixtures/observe-state-v93.frames");
+        let replay = include_bytes!("../../../../tests/fixtures/observe-state-v94.frames");
         let length = u32::from_le_bytes(replay[..4].try_into().unwrap()) as usize;
         observer.write_all(&replay[..4 + length]).await.unwrap();
         let refused = read_json(&mut observer).await;
@@ -158,6 +158,40 @@ async fn in_memory_observe_state_refusal_coexists_with_get_status_and_subscripti
         assert_eq!(send_subscribe(&mut after_rotation).await, initial);
         shutdown.send(()).unwrap();
         assert_eof(&mut after_rotation).await;
+    };
+    let (result, ()) = tokio::join!(driver, clients);
+    result.unwrap();
+}
+
+/// An event no frame holds drops its subscriber, as managed's writer does;
+/// the loop keeps serving and a later subscription receives a smaller one.
+#[tokio::test(start_paused = true)]
+async fn installed_subscription_drops_only_the_subscriber_of_an_event_over_the_frame_limit() {
+    let [_, expected_initial, expected_event] = replay();
+    let initial = frame_value(expected_initial)["status"].clone();
+    let event = frame_value(expected_event)["status"].clone();
+    let mut oversized = event.clone();
+    oversized["message"] = json!("x".repeat(70_000));
+    let mut smaller = event.clone();
+    smaller["revision"] = json!(event["revision"].as_i64().unwrap() + 1);
+    let (publications, feed) = watch::channel(publication(initial));
+    let events = Events::default();
+    let (ports, tx) = ports_with_feed(Fault::None, &events, Some(feed));
+    let (shutdown, stop) = oneshot::channel();
+    let (failed, _failure) = oneshot::channel();
+    let (_, driver) = prepare(PID, stop, failed, Ok(ports)).await.unwrap();
+    let clients = async {
+        let mut client = connect(&tx, 65536);
+        assert_eq!(send_subscribe(&mut client).await["success"], true);
+        publications.send_replace(publication(oversized));
+        assert_eof(&mut client).await;
+        get_status(&tx).await;
+        publications.send_replace(publication(smaller.clone()));
+        let mut client = connect(&tx, 65536);
+        let reply = send_subscribe(&mut client).await;
+        assert_eq!(reply["status"]["revision"], smaller["revision"]);
+        shutdown.send(()).unwrap();
+        assert_eof(&mut client).await;
     };
     let (result, ()) = tokio::join!(driver, clients);
     result.unwrap();
@@ -282,7 +316,7 @@ async fn installed_subscription_without_a_live_publisher_returns_no_snapshot() {
             assert_eq!(
                 send_subscribe(&mut client).await,
                 json!({
-                    "frame": "response", "version": 93, "requestId": ID, "success": false,
+                    "frame": "response", "version": 94, "requestId": ID, "success": false,
                     "error": "Status publication is unavailable.", "status": null,
                     "result": null, "archive": null, "errorCode": null,
                 })
@@ -615,7 +649,7 @@ async fn in_memory_phase_10g_watcher_receives_native_observer_change_through_the
         );
         let clients = async {
             let StatusUpdate::Opened(initial) = updates.recv().await.unwrap() else {
-                panic!("expected the correlated v93 subscription response");
+                panic!("expected the correlated v94 subscription response");
             };
             let initial = initial.into_observation().snapshot;
             initial.verify(0).unwrap();
@@ -637,7 +671,7 @@ async fn in_memory_phase_10g_watcher_receives_native_observer_change_through_the
 
             battery.store(true, Ordering::Relaxed);
             let StatusUpdate::Event(event) = updates.recv().await.unwrap() else {
-                panic!("expected a changed observation on the existing v93 stream");
+                panic!("expected a changed observation on the existing v94 stream");
             };
             event.require_fresh().unwrap();
             event.snapshot.verify(0).unwrap();
@@ -671,7 +705,7 @@ async fn in_memory_firmware_observation_allows_status_and_subscription_progress(
     use crate::discovery::performance::worker_tests::{BlockAt, blocking_worker};
     use std::sync::atomic::{AtomicBool, Ordering};
 
-    const OBSERVE: &[u8] = include_bytes!("../../../../tests/fixtures/observe-state-v93.frames");
+    const OBSERVE: &[u8] = include_bytes!("../../../../tests/fixtures/observe-state-v94.frames");
     let length = u32::from_le_bytes(OBSERVE[..4].try_into().unwrap()) as usize;
     let (request, response) = OBSERVE.split_at(4 + length);
     let mut guards = frame_value(response)["status"].clone();
@@ -753,7 +787,7 @@ async fn in_memory_firmware_shutdown_reports_pending_native_ownership() {
     use crate::discovery::performance::worker_tests::{BlockAt, blocking_worker};
     use std::sync::atomic::Ordering;
 
-    const OBSERVE: &[u8] = include_bytes!("../../../../tests/fixtures/observe-state-v93.frames");
+    const OBSERVE: &[u8] = include_bytes!("../../../../tests/fixtures/observe-state-v94.frames");
     let length = u32::from_le_bytes(OBSERVE[..4].try_into().unwrap()) as usize;
     let request = &OBSERVE[..4 + length];
     let (worker, held) = blocking_worker(BlockAt::Submit, None);
@@ -808,7 +842,7 @@ async fn in_memory_guarded_no_reader_serves_status_subscription_and_own_transpor
                 initial["status"]["message"]
                     .as_str()
                     .unwrap()
-                    .contains("before native I/O")
+                    .contains("could not start reading this laptop")
             );
             assert!(initial["status"]["confirmedState"].is_null());
             get_status(&tx).await;

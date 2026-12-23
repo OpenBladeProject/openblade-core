@@ -57,7 +57,7 @@ public sealed class BatteryValidationCommandTests
 
         Assert.Equal(BatteryValidationCommand.UsageExitCode, exitCode);
         Assert.False(invoked);
-        Assert.Contains("validate-battery <off|50|55|60|65|70|75|80>", output.ToString());
+        Assert.Contains("validate-rz09-0528-02c6-battery <off|50|55|60|65|70|75|80>", output.ToString());
     }
 
     [Theory]

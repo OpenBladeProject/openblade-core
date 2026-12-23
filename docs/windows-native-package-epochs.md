@@ -106,6 +106,190 @@ bounded; history maintenance and privileged backup restoration must preserve the
 protocol. Injected failure tests establish software decisions, not physical
 power-loss durability or filesystem/kernel compatibility.
 
+## Restart continuity
+
+A generation's Service starts many times: at every boot and after every Stop.
+Each start is a new process. A process that follows a clean end may write to
+the laptop again; a process that follows anything else stays recovery-only,
+which reads and answers and never opens an owner run.
+
+The process decides once, as its read run begins (`Run::begin` in
+`read_run.rs`, which `ReadLease::acquire` calls), while it holds the three
+exclusive handles (`ManagedHandoff\exclusion.lock`, `owner\writer.lock` and
+its generation's `attempts\custody.lock`) and before it records its own read
+run. `continuity::clean_end` (`owner_continuity.rs`) returns the proof that
+`Store::activate_first` needs, so nothing opens an owner run without the
+decision. The end before a process is clean when all of these hold:
+
+- The owner history is empty or ends Retired. A lease that had activated
+  retires by publishing Retiring and Retired, so a Retired run let go of the
+  laptop itself.
+- A whole run, four records, still fits the history's bound.
+- The thermal journal has no `.pending` stage, authenticates whole, ends in
+  a settled row and holds no fan change that is still owned. An interrupted
+  rollover does not authenticate here, as managed's retirement refuses it.
+
+A launch without its drain record (`require_launch_budget`) is not an unclean
+end. A process that opened no owner run sent no setter to the laptop's
+control device, because Active is published first, and one whose run is
+Retired had let go of the laptop, so the next process writes after either. An
+undrained launch decides nothing. While its own run is open, `clean_end`
+reports `Unclean::UndrainedLaunch` in place of `Unclean::UnretiredOwner`,
+which refuses the same history. Losing the owner records of a run that wrote
+a journal row does not make its process look like one that opened none: the
+row names its owner, and a journal with a row of an unknown owner does not
+authenticate. When all owner records and all journal rows of a run are lost,
+nothing here notices it, although its launch may still have no drain. A
+journal in doubt is reported before an open run, because it says more.
+
+A read that fails counts as an unclean end. The rule is the same for the
+first process of a generation and for every later one. The decision writes
+nothing, so a recovery-only process leaves the history exactly as it found it.
+Every status of a recovery-only process reports `writesBlocked` and adds to
+`message` that the controls are off, why, and what to do
+(`Unclean::message`). A process that cannot read an owner record gets no
+reader (`MailboxSource::NoReader`). Its status reports `writesBlocked` too
+and says that OpenBlade could not start reading the laptop.
+
+The laptop's owner does not see these texts yet. The Tray turns its controls
+off for `writesBlocked`, but shows its own general sentence, which advises
+Check current state and a diagnostics export. The check cannot help in such a
+process, and no admitted package serves the export
+(`service-diagnostics-export-v1`), so the texts ask for a report of the
+message instead. Before cutover the Tray has to show the message, and a
+package has to serve the export.
+
+The journal is part of the rule because its rows belong to the run that
+wrote them. Setup's exit classification
+(`WindowsNativeThermalHistory.Classify`) hands back an unsettled row or an
+owned fan change only for the last owner, and only while that owner's run is
+not Retired. A run opened over another owner's unsettled row would put the
+row out of its reach. A Stop that leaves an unsettled row, an owned fan
+change or an interrupted rollover is therefore not a clean end, although it
+retires its run: later processes of that generation stay recovery-only. A
+later generation does not always start clean either. After Setup hands back
+a generation whose owner had exited, the history still ends in that owner's
+open run over its unsettled journal, and the first process of the next
+native generation finds that.
+
+Setup cannot yet resolve every unclean end: it refuses to upgrade, roll back
+or uninstall a generation that has an undrained launch other than its last
+unretired owner's, a Retired owner over an unsettled row or an owned fan
+change, or an owner history that ends Reserved or in a torn record. The
+Service writes on after an undrained launch, so no package may offer a
+restarted Service its controls before Setup resolves that history.
+
+The Driver-mode record and the one-shot pending record are not part of the
+rule. They name no owner run, each pauses its own writer in every process,
+and the process that owns the writer resolves them with its existing
+read-only step.
+
+### Records
+
+An owner record chain is one history for the installation,
+`owner\owner-<sequence>.bin`. A Reserved record follows Retired in the same
+installation. Another generation names another epoch. A later process of the
+same generation keeps the epoch and the artifact and names another process
+and another nonce. A process opens one run of a generation anywhere in the
+history, and a nonce names one Active owner. `require_transition` and `Runs`
+(`native_owner_record.rs`) and `NativeOwnerCustody.cs` apply the same rule,
+and both read the 33 histories in
+`tools/openblade-windows-host/tests/data/native-owner-chain-v1.json`: clean
+restarts, gaps, forks, reused processes and nonces, foreign installations,
+torn records and runs that follow an unretired one. Retirement, handback,
+uninstall, rollback and managed custody all reach the history through
+`NativeOwnerCustody.AcquireRetiredOwner`.
+
+The first process of a generation records its read run as
+`read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in
+`ProgramData\OpenBlade\ManagedHandoff`. Each later process requires that first
+record with its exact mapping and epoch, and records
+`read-run-acquired-<epoch>-<pid>-<created>.bin` and its `read-run-retired-`
+pair (`read_run.rs`). These files bind a process's read admission. No reader
+takes write authority from them, and the managed handoff check looks for read
+markers only in the legacy root.
+
+### Bounds
+
+| Bound | Value | At the bound |
+| --- | --- | --- |
+| Launches of one generation | 4096 | The process refuses to start before it records a launch. Admitted drains still publish. Setup replaces the generation only when every launch has its drain or exit record. |
+| Owner records of the installation, over all generations | 4096, four for each writing run, so 1024 writing runs | The process that would open the next run stays recovery-only and publishes nothing. The history still loads and retires. |
+| Read-run files of one generation | Two for each launch | Bounded by the launches. |
+| Thermal journal | 1 MiB active tail and sealed 1 MiB segments, with no bound on their number | Each journal row reads and authenticates every sealed segment again. Restarts now let the segments accumulate, and a request or the fan handback at Stop can then run out of its time. |
+
+A process that never writes adds no owner record. Nothing shortens the owner
+history: no reader accepts a checkpoint in place of its records, so an
+installation that reaches 1024 writing runs needs a later stage or a new
+installation before it writes again. Each start reads the whole owner
+history and authenticates the whole thermal journal once more than before.
+
+### Exclusion
+
+Records never decide which process is alive. The three handles are opened
+with no sharing and stay held until the process ends, and the service control
+manager runs one process of the Service.
+
+- Two processes that start together: one opens `attempts\custody.lock` and
+  the other fails there and exits. The same holds for the owner writer.
+- A Stop that times out while its successor starts: the old process still
+  holds the handles, so the successor cannot acquire. When the old process is
+  then ended with its run still open, every later process is recovery-only.
+- A process ended between retiring and draining leaves an undrained launch
+  over a Retired run. The next process writes if the journal is settled.
+- A reused process ID: a run names the process ID with its creation time,
+  and the launch record is create-new. The same pair again fails to record
+  its launch, and the owner history refuses a second run of that pair.
+- A clock change: nothing orders records by time. A creation time that
+  repeats with the same process ID is the case above.
+- Suspend and hibernation keep the process and its handles. Fast startup
+  hibernates session 0, so the same process resumes. A full shutdown is a
+  Stop, and a Stop that does not finish in its window is an unclean end.
+
+### Admitting a proven crash later
+
+This stage admits no crash. The chain already carries what a later stage
+needs: every run names its process and binds the exact record it follows,
+and read runs are per process. That stage would relax these checks and
+change no format:
+
+- `Unclean::UndrainedLaunch`, for a launch that has Setup's exit record, and
+  the launcher's refusal of the `exited-` name (`require_launch_budget`).
+- `Unclean::UnretiredOwner`, and the Retired predecessor that
+  `require_transition`, `Store::activate_bound` and `NativeOwnerCustody.cs`
+  require, for that process's run.
+- `Unclean::ThermalUnsettled` and `Unclean::FanOwned`, once a later process
+  can classify the rows it inherits.
+
+### Differences from managed
+
+- The managed Service has no owner history. It restarts freely and reconciles
+  from readback. Native writes again only after a clean end.
+- `NativeOwnerCustody.cs` now accepts a later run of the same generation and
+  refuses a second run of one process in a generation. The pinned predecessor
+  reader accepts neither, so an older Setup refuses a restarted history whole.
+- The Rust loader's bound is 4096 records, as managed's always was. It was
+  4095. The Rust grammar also reads the process ID as 32 bits, as managed
+  does.
+- A read-only composition keeps one read run for each generation; its second
+  process is refused as before.
+
+`owner_continuity_tests.rs` runs successive processes through the real
+loader, activation, journal and retirement over real files, each start order
+of two processes, every unclean ending and the bound. The tests in
+`read_run.rs` begin read runs over real files with the decision: a first and
+a later process, an undrained launch, a foreign mapping and a create-new
+clash. `rust.yml` runs both in the `ownership::durable` and
+`mailbox_read::read_run` lanes. `NativeThermalHistoryTests.cs` reads the
+shared histories and retires a restarted generation through retirement, the
+generation proof and managed resolution. No test reaches
+`ReadLease::acquire`, `ReadLease::unclean_end`, `Origin::undrained_launches`
+or `Store::activate_first`: they need the installed origin and its protected
+roots. The private-root tests use an injected store and a custody double. The
+status tests take the reason from a custody double
+(`writes_blocked_says_why_in_a_recovery_only_process`, in the
+`writes_blocked` lanes).
+
 ## Three-role packages
 
 A package version fixes which role images a package has. Both languages can read
@@ -143,7 +327,9 @@ A reader takes the guardian's image only when all of this holds:
 - The app folder of a selected epoch has exactly the version's files.
 
 The image is held, checked and retained like the other two, also when Setup
-finishes and retires an epoch that never started.
+finishes and retires an epoch that never started. The Service gives the held
+image to its guardian client, which starts that file and no other; see
+[The guardian image](windows-native-thermal-mutation.md#the-guardian-image).
 
 One closed constant in each language keeps the version out of production:
 `NativePackageRecipe.GuardianAdmitted` and `GUARDIAN_ADMITTED`. While they are
@@ -160,8 +346,7 @@ The stage that admits Fan Stop therefore has to:
 
 - Review both DLLs into both import lists first.
 - Open both constants together.
-- Launch the guardian from the held image and admit the Service's guardian
-  client.
+- Admit the Service's guardian client.
 
 ## The Tray and the installed Session Agent
 
@@ -243,18 +428,22 @@ epoch keeps its images. It only observes; the guardian's owner ends it.
 
 ### An ordinary Setup over a native version
 
-Only a Setup built with native support opens the store, so only that Setup can
-stop a native Service and retire its epoch. Any other Setup asks one question
-before its first change: when the store exists, does the installed Service run an
-image inside it? RunsFromStore gives the answer from the path alone. Setup puts
-native images nowhere else, and the Tray applies the same rule.
+Only a Setup built with native support can stop a native Service and retire its
+epoch. Any other Setup asks one question before it changes the installed
+version: when the store exists, does the installed Service run an image inside
+it? RunsFromStore gives the answer from the path alone. Setup puts native images
+nowhere else, and the Tray applies the same rule. When the answer is no, an
+ordinary Setup reads `current.bin` to know whether its own Service could start,
+and nothing else in the store.
 
 | Installed Service | Ordinary Setup |
 | --- | --- |
-| None, or no store on the computer | As before. The service configuration is not read. |
+| None, or no store on the computer | As before, except for the third and fourth rows. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
+| None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. A store that cannot be read does not stop the install. |
+| None or outside the store, and the store was deleted but a program still holds it open | Install stops and asks for a restart, because the managed Service could not start before the store is gone. Uninstall works as before. |
 | Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
-| Its configuration cannot be read, and a store exists | Setup stops before any change, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
+| Its configuration cannot be read, and a store exists | Setup stops before it changes the installed version, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
 
 Uninstall refuses too. Removing the Service and the program files succeeds, but
 the epoch stays Committed and every managed Service is then refused, so the
@@ -326,7 +515,7 @@ Step 3 closes the epoch by where Begin stopped:
 | Nothing reserved | Nothing to close. |
 | A frontier that names this epoch | RetireNeverStarted, below. |
 | preparation.bin, which records the managed mailbox transfer | Left as it is, after custody confirms that this transfer cancels it. The managed Service then resolves it at its start as canceled-before-native-use. |
-| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. |
+| Any other preparation | Begin's own entries are finished: an entry that exists must hold exactly the bytes this package and request produce, and a missing one is written. It is published as Provisional and then retired. If that fails, the folder is moved out of the store as described under [an abandoned preparation](#an-abandoned-preparation). |
 
 RetireNeverStarted is the retirement Setup already uses for recovery, with the
 same Retired record, so an older build reads the store as before. Under the
@@ -337,27 +526,131 @@ attempt; it never replaces this check.
 
 Setup keeps the epoch fenced, restores neither the Service nor its
 registrations, and reports that repair is needed when the payload outcome is
-unknown, a kept entry is torn or different, there is any sign of a start, or a
-record cannot be published. Custody accepts nothing new.
+unknown, there is any sign of a start, a kept entry is not one of Begin's own,
+or a record cannot be published after the frontier. Custody accepts nothing new.
 
-Each interruption leaves a state that an earlier rule already covers. Up to the
-frontier it is one of Begin's own abandoned preparations, which stays fenced
-(see [what a later Begin does with it](windows-native-origin-status.md)). From
-the frontier on, the next run of the native installer closes the epoch when
-nothing started from it:
+Each interruption leaves a state that the next run of the native installer
+handles. Up to the frontier it is an abandoned preparation. From the frontier
+on, that run closes the epoch when nothing started from it:
 
 - A package without a mailbox handoff finishes the publication, retires the
   epoch in PrepareServiceForInstallAsync and continues the install.
 - A mailbox package takes over only from a running managed Service, which the
   open epoch keeps from starting. When Windows does not run the Service, that
   run retires the epoch with RetireNeverStarted, before the handoff capture, and
-  stops. It does not start or restore the managed Service. Install the previous
-  version, then run the native installer again. An epoch with any sign of a
-  start keeps the handoff capture's refusal and is not changed.
+  stops. It does not start the managed Service. Install the previous version,
+  then run the native installer again. An epoch with any sign of a start keeps
+  the handoff capture's refusal and is not changed.
 
-After Retired, the managed Service is admitted. The previous installer is a
-managed Setup that never opens the native store, so it repairs the installation
-only after the epoch is Retired.
+Folders that the interrupted run left in Program Files do not stop that run. It
+decides about them first, as described under
+[folders in Program Files](#folders-in-program-files).
+
+The interrupted run may already have configured the Service for the native image.
+An ordinary Setup refuses such a Service, so the run that closes the epoch also
+puts the managed path back, without a start
+(`WindowsSetupPlatform.ReturnServiceFromClosedEpochAsync`). It closes the records
+first, because closing them is the proof that nothing started. When it stops
+between the two steps, the previous installer refuses, and the next run of the
+native installer passes the same check on the Retired epoch and repeats the
+second step. It changes only a path that names exactly the image of the epoch it
+closed. The managed image may be missing: the previous installer brings that file
+back, but does not replace a Service that names a native image. A run that ends
+with "Repair is needed" also puts the path back when every check that nothing
+started had passed and only a record could not be written.
+
+After Retired, the managed Service is admitted. An ordinary Setup cannot retire
+an epoch, so the previous installer repairs the installation only after that.
+
+#### An abandoned preparation
+
+A crash or a power loss before the frontier leaves an epoch folder that nothing
+selected. The managed Service refuses to start beside it. Setup with native
+support therefore begins every install and uninstall by moving such folders out
+of the store, to `%ProgramData%\OpenBlade\NativeAbandoned`
+(`WindowsNativeAbandonedPreparation`). The store is then the verified bootstrap
+again, which every managed version accepts. The moved files are kept for a
+diagnosis until the saved data is removed.
+
+Setup decides under the store's writer and from the files alone. The store must
+have no `current.bin`, no `selection-*.bin`, the exact `root.bin` and an owner
+folder that holds only its lock. In the epoch folder it allows only the names
+that Begin writes before the frontier for a package of any version, empty reservations, and an `attempts`
+folder with nothing but a `custody.lock` that nobody holds. The content of the
+other files does not matter, because a power loss can cut it off. One entry
+that does not fit keeps every folder where it is, and the message names that
+entry. A folder with `preparation.bin` or `managed-handoff.bin` stays for the
+managed Service, which resolves it from the transfer it records.
+
+The folder moves first and its reservation second, each in one rename. A run
+that stops between them leaves a reservation without a folder, which the next
+run moves as well.
+
+An install that stopped while it created the store itself leaves only
+`root.bin` and `writer.lock`, or less. The next run finishes the creation.
+
+#### Folders in Program Files
+
+Setup replaces the installation through `OpenBlade.installing.<id>` (the new
+files), `OpenBlade.rollback.<id>` (the previous files) and
+`OpenBlade.failed.<id>` (new files that were rolled back). Before it creates
+one, it writes `OpenBlade.setup.<id>.journal` beside them and holds that file
+open while it runs. The journal gets the line `finished` before Setup deletes a
+folder it might still need, and is deleted after the last folder. A cut-off last
+line does not count. The next run, managed or native, decides from the journal
+and the folders that exist (`SetupPayloadLeftovers`):
+
+| Journal and folders | Next install | Uninstall |
+| --- | --- | --- |
+| `finished`, any folder | deletes them | deletes them |
+| No rollback folder | deletes the others | deletes them |
+| A rollback folder and no installation | moves it back, then deletes the others | deletes them |
+| A rollback folder and an installation, nothing else | adds the line `superseded`, keeps the folder and deletes it when an install succeeds | deletes it |
+| Anything else, an unreadable journal, a link, or a folder without a journal | refuses before its first change and names every such folder | leaves it |
+
+The fourth row is the native install that failed after it asked Windows to start
+the native Service. `superseded` means that a later run built on the new
+version, so the older backup is never moved back over it. A folder that is not
+needed and cannot be deleted does not stop Setup; its journal stays, and the
+next run tries again. An uninstall deletes these folders before the
+installation, so that a crash cannot turn a backup into the installed version.
+Released installers know only the folders and refuse while one exists.
+
+Two runs that start at the same moment can both find no journal of the other.
+Each lists the journals again after it created its own, so at least one of them
+stops before it creates a folder.
+
+When the graphical installer's Setup fails, Burn runs the same bundle's
+uninstall. That uninstall must not remove a version that Setup could not put
+back:
+
+- Setup restores the bundle ownership marker that was there before, or removes
+  its own, as the first step of its recovery. The uninstall then does not find
+  this bundle's marker, also when the previous files cannot be moved back.
+- A bundle's uninstall that finds no marker changes nothing and reports success in
+  two cases. The uninstall entry of the command-line Setup exists: that Setup
+  writes no marker, and a bundle removes the entry before it replaces anything, so
+  the installed version is not the bundle's. Or a journal says that a rollback
+  folder is or may be needed (`HoldsReplacedVersion`), and the next Setup run
+  decides about the folders.
+- With `--purge`, with this bundle's marker, or without a bundle, the user asked
+  for the uninstall, and it removes everything.
+
+Two cases stay open.
+
+A bundle that replaces a version of the command-line Setup removes that version's
+uninstall entry before it stops the Service, and a recovery writes the entry back
+as its last step. When Setup is ended while the entry is away and no rollback
+folder exists, that is before the folders are renamed or late in the recovery,
+Burn's rollback removes the version that was installed. The saved data stays.
+
+Setup writes the marker one step before the commit. When it is ended between the
+two, Burn's rollback removes the new version and the rollback folder. Nothing on
+disk tells this from a power loss at the same point, after which the new version
+runs and the user removes it later in Windows Installed apps. Keeping the files
+there would make that version impossible to remove. The rollback also removes the
+installed version when Setup fails after it wrote the marker and Windows then
+refuses to remove or restore the marker.
 
 What Setup reports:
 
@@ -365,36 +658,59 @@ What Setup reports:
 | --- | --- |
 | "The previous version of OpenBlade was restored" | The managed Service runs and passed its health check, or it is "left stopped, as it was before". |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
-| "Setup closed the records of an install that did not finish" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+| "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
+| "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
+| "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |
+| "Another program still holds the deleted folder" | The store is being deleted. Restart the computer, then run Setup again. |
+| "Setup cannot tell if they are needed" | Folders in Program Files that are not proven to be leftovers. Move them elsewhere, run Setup again, and delete them once OpenBlade works. When no version is installed, uninstall OpenBlade first, because its service is still registered. |
+| "Setup could not write to Program Files" | The journal of this or an earlier run cannot be created or opened, for example on a full disk. The Windows error follows. |
+| "Its files were kept, but its service and startup entries were not restored" | Setup could not stop OpenBlade or move the previous files back. Restart the computer, then run the same installer again. |
+| "The OpenBlade service is registered, but its files are missing" | Uninstall OpenBlade, then run Setup again. |
+| "the OpenBlade files on this computer were kept" | In the package log of the graphical installer. Burn's rollback found a version of the command-line Setup, or a rollback folder of an interrupted run, and removed nothing. If OpenBlade does not start, run an OpenBlade installer again. |
+| "Another version of OpenBlade is installed" | In the package log. The bundle marker belongs to another bundle, for example one that replaced this one. Nothing was removed. |
+| "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
+| "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
+| "Another OpenBlade Setup started at the same moment" | A journal appeared after the first look. Run Setup again. If the other run still works, that run says so. |
+| "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
+| "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
+| "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
+| "Setup does not expect this file of the OpenBlade service" | The epoch is Retired, and Windows names another image in the store. The Service was not changed. Report the message. |
 
 On the next run, a Retired selection is history when Windows still runs the
 fixed managed Service: that Service is the predecessor, so another failure
 restores it again.
 
-Limits. Nothing closes the first two states today. On a first native install
-Setup opens the store before it changes anything and refuses as described here.
-After an earlier native generation it can still open the store, but the
-abandoned folder fences the managed Service in the same way.
+Limits:
 
-- A torn preparation: Begin failed before the frontier, and an entry it left
-  holds different bytes than this package and request produce. The run reports
-  "Repair is needed", but the same installer then refuses to run again ("Incoming
-  package cannot renew retained mailbox preparation history." for a package
-  without a mailbox handoff), and uninstall is refused too. The managed Service
-  stays fenced. A failed write of a held evidence file removes the file, so a
-  full disk does not cause this. A power loss can.
-- A crash or power loss, not a failure, before the frontier. No message is
-  shown. The managed Service is fenced and uninstall is refused, whichever entry
-  was the last one. When that was release.sig or an earlier one, installing is
-  refused too. From package.bin on, a package without a mailbox handoff can
-  install again, but the abandoned folder still fences the managed Service after
-  that run is closed. A mailbox package cannot, because it needs that Service
-  running.
-- An entry that was deleted while its creator keeps it open fences the managed
-  Service until the handle closes and the Service is started again (see
+- Released managed installers cannot clear a folder in Program Files or an
+  abandoned preparation. Run the native installer or its uninstall first.
+- After an abandoned preparation or an interrupted creation of the store, the
+  managed Service stays stopped until the native installer or its uninstall
+  runs. No message is shown when the computer lost power.
+- An ordinary Setup does not clear an abandoned preparation. Its install ends in
+  the health check and puts the previous files back.
+- A store that ever selected an epoch keeps its older rules. An abandoned folder
+  beside a selection stays and fences the managed Service, also after the
+  selection is Retired. A native install continues.
+- A mailbox preparation with `preparation.bin` belongs to the managed Service,
+  which cancels it at its next start. A failed install can leave one as well,
+  for example when another program held its files during the rollback. Setup then
+  shows "Repair is needed", but refuses to run again before that start. Restart
+  Windows, or run the previous version's installer. A preparation that the
+  managed Service cannot cancel stays fenced.
+- A Service that an unfinished install configured for the native image is given
+  back by the native installer only. Until then an ordinary Setup refuses to
+  install or uninstall and names that installer.
+- Folders in Program Files that a Setup without the journal left are never
+  deleted. The message says what to do with them.
+- A first install that lost power after it renamed the new files into place has
+  no previous files to go back to. The next install replaces them.
+- Setup no longer compares an incoming package with the images in a folder it
+  moved away.
+- The moved folders use disk space until the saved data is removed.
+- A store that is being deleted stops the managed Service until the last handle
+  closes. Windows then starts the Service again (see
   [store presence](windows-native-origin-status.md)).
-- A staging, rollback or failed folder that Setup could not delete stops every
-  later Setup run until it is inspected and removed.
 - A managed Service build without a native trust domain refuses every retained
   epoch, including a Retired one.
 

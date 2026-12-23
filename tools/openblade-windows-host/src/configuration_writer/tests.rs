@@ -243,7 +243,7 @@ fn rejects_bad_intent_and_refuses_old_or_incomplete_preimages() {
     }
     // Every older supported schema is refused as an intent and preserved as a
     // preimage; managed migration owns the upgrade to the current schema.
-    for schema in [24, 25, 26, 27] {
+    for schema in [24, 25, 26, 27, 28] {
         let current = format!("\"schemaVersion\": {CURRENT_SCHEMA}");
         let older = format!("\"schemaVersion\": {schema}");
         let old_profile = fixture.prior[0].replace(&current, &older);

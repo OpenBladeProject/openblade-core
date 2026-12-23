@@ -413,8 +413,8 @@ pub(crate) fn capture(
         return Ok(Report::model_not_recognized());
     };
     let (Some(vendor_id), Some(product_id)) = (
-        parse_hex_id(&model.usb_vendor_id),
-        parse_hex_id(&model.usb_product_id),
+        parse_hex_id(model.usb_vendor_id()),
+        parse_hex_id(model.usb_product_id()),
     ) else {
         return Ok(Report::model_not_recognized());
     };

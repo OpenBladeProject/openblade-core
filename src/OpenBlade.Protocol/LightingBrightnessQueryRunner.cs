@@ -113,7 +113,7 @@ internal sealed class LightingBrightnessQueryRunner : ILightingBrightnessQueryRu
         {
             if (actor is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     actor,
                     timeProvider,
                     cleanupDrainTimeout,

@@ -163,8 +163,7 @@ internal sealed class WindowsInstalledCpuBackendSnapshotSource : IInstalledCpuBa
 
     private static (bool Valid, string Signer) ReadSignature(string path)
     {
-        // Same inbox PowerShell signature pattern used by capture's HWiNFO
-        // verifier. This project does not reference the Capture executable.
+        // Uses the inbox PowerShell signature check in a separate process.
         string inbox = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "WindowsPowerShell", "v1.0");
         var start = new ProcessStartInfo(Path.Combine(inbox, "powershell.exe"))
         {

@@ -19,10 +19,10 @@ public static class OpenBladeIpc
     // Protocol 90 reports cooling-pad lighting left in place while OpenBlade controls the fan.
     // Protocol 91 reports keyboard effects that have no firmware readback (RZ09-0370).
     // Protocol 92 adds cooling-pad settings to power and application profiles.
-    // Protocol 93 keeps the protocol 92 contracts and also admits confirmed
-    // Custom performance whose levels the firmware did not report. Protocol 92
-    // peers reject that state, so the two versions cannot share a number.
-    public const int ProtocolVersion = 93;
+    // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
+    // Protocol 94 admits GPU Boost in Custom levels and combinations, and a confirmed Custom
+    // state whose levels are unknown; fields and types are unchanged.
+    public const int ProtocolVersion = 94;
     public const int ReadOnlyCompatibilityProtocolVersion = 51;
     public const int MaximumMessageBytes = 64 * 1024;
     public const int MaximumDiagnosticArchiveBytes = 16 * 1024 * 1024;
@@ -496,6 +496,12 @@ public static class IpcMessageCodec
             throw InvalidStatus("CPU tuning state is invalid");
         }
 
+        if (status.GpuMode is { IsWellFormed: false }
+            || status.NativePanelMode is { IsWellFormed: false })
+        {
+            throw InvalidStatus("GPU mode or native panel mode is invalid");
+        }
+
         if (status.Revision < 0)
         {
             throw InvalidStatus("revision must be nonnegative");
@@ -676,7 +682,9 @@ public static class IpcMessageCodec
         }
 
         if (status.ConfirmedState is { } confirmed
-            && !ValidConfirmedPerformanceState(
+            // Custom can be confirmed while its levels are not ones OpenBlade can report.
+            && !(confirmed is { Performance: PerformancePreset.Custom, CustomPerformance: null })
+            && !ValidPerformanceState(
                 confirmed.Performance,
                 confirmed.CustomPerformance))
         {
@@ -873,13 +881,6 @@ public static class IpcMessageCodec
     private static InvalidDataException InvalidStatus(string reason) =>
         new($"IPC server status is invalid: {reason}.");
 
-    // Confirmed Custom may have unknown levels. Desired/request intent stays strict.
-    private static bool ValidConfirmedPerformanceState(
-        PerformancePreset? performance,
-        CustomPerformanceSettings? customPerformance) =>
-        performance == PerformancePreset.Custom && customPerformance is null
-        || ValidPerformanceState(performance, customPerformance);
-
     private static bool ValidPerformanceState(
         PerformancePreset? performance,
         CustomPerformanceSettings? customPerformance) =>
@@ -1004,6 +1005,8 @@ public static class IpcMessageCodec
                 IntelCpuPowerLimit = null,
                 FirmwareGamingGpuOverclockAccess = null,
                 LocalDimming = null,
+                GpuModeAccess = null,
+                NativePanelModeAccess = null,
                 SupportsIndependentLightingControls = false,
                 CustomPerformance = ProjectProtocol51CustomCapabilities(
                     status.Capabilities.CustomPerformance),
@@ -1029,7 +1032,9 @@ public static class IpcMessageCodec
                     && !IsProtocol51BatteryLimit(confirmedLimit)
                         ? null
                         : status.ConfirmedState.Battery,
+                // Protocol 51 refuses Custom without levels, so show that state as unknown.
                 Performance = IsProtocol51CustomState(status.ConfirmedState.CustomPerformance)
+                    && status.ConfirmedState is not { Performance: PerformancePreset.Custom, CustomPerformance: null }
                     && status.ConfirmedState.Performance is { } confirmedPerformance
                     && IsProtocol51PerformancePreset(confirmedPerformance)
                         ? confirmedPerformance : null,
@@ -1121,6 +1126,8 @@ public static class IpcMessageCodec
             ObservationReason = DeviceObservationReason.None,
             UnsupportedLaptop = false,
             CpuTuning = null,
+            GpuMode = null,
+            NativePanelMode = null,
         };
 
         static bool IsProtocol51BatteryLimit(int value) =>
@@ -1136,6 +1143,7 @@ public static class IpcMessageCodec
     private static bool IsProtocol51CustomState(CustomPerformanceSettings? settings) =>
         settings is null || !settings.MaximumFans
             && settings.Cpu != CustomPerformanceLevel.Boost
+            && settings.Gpu != CustomPerformanceLevel.Boost
             && !(settings.Cpu == CustomPerformanceLevel.High
                 && settings.Gpu == CustomPerformanceLevel.High);
 
@@ -1281,6 +1289,7 @@ public static class IpcMessageCodec
         }
         HashSet<CustomPerformanceCombination> allowed = capabilities.AllowedCombinations
             .Where(combination => combination.Cpu != CustomPerformanceLevel.Boost
+                && combination.Gpu != CustomPerformanceLevel.Boost
                 && !(combination.Cpu == CustomPerformanceLevel.High
                     && combination.Gpu == CustomPerformanceLevel.High))
             .ToHashSet();
