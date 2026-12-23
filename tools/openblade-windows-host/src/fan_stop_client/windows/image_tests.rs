@@ -6,8 +6,9 @@ use super::{GuardianImage, PinnedImage};
 use crate::guardian_installation::pin_image_admitting;
 use crate::windows_protected_path::long_temp_dir;
 use sha2::{Digest, Sha256};
-use std::fs::{self, File, OpenOptions};
-use std::io;
+use std::cell::Cell;
+use std::fs::{self, File, OpenOptions, TryLockError};
+use std::io::{self, Read};
 use std::os::windows::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -59,12 +60,17 @@ impl Epoch {
     }
 
     fn image_of(&self, held: File) -> GuardianImage {
-        GuardianImage::new(self.image(), Sha256::digest(BYTES).into(), held)
+        GuardianImage::new(self.image(), Sha256::digest(BYTES).into(), held).unwrap()
+    }
+
+    /// Any user's open: the image grants Users read.
+    pub(in super::super) fn reader(&self) -> File {
+        open(&self.image(), FILE_GENERIC_READ, FILE_SHARE_READ).unwrap()
     }
 
     pub(in super::super) fn held_with_another_digest(&self) -> GuardianImage {
         let digest = Sha256::digest(b"another image").into();
-        GuardianImage::new(self.image(), digest, custody(&self.image()))
+        GuardianImage::new(self.image(), digest, custody(&self.image())).unwrap()
     }
 
     /// The path names a new file with the same bytes. The custody's handle
@@ -222,4 +228,73 @@ fn an_image_that_a_user_can_change_is_refused() {
     let epoch = Epoch::new();
     let error = epoch.held().pin().err().unwrap();
     assert_eq!(error.kind(), io::ErrorKind::PermissionDenied, "{error}");
+}
+
+/// A reader's exclusive byte-range lock would fail every other handle's reads.
+#[test]
+fn the_held_image_keeps_every_reader_from_locking_it_until_its_last_duplicate_closes() {
+    let epoch = Epoch::new();
+    let reader = epoch.reader();
+    let refused = || matches!(reader.try_lock(), Err(TryLockError::WouldBlock));
+    let custody = custody(&epoch.image());
+    let image = epoch.image_of(custody.try_clone().unwrap());
+    assert!(refused());
+    // A pin opens and closes the file through its own handle.
+    drop(pin(&image).unwrap());
+    assert!(refused());
+    // The custody, a clone and the client each let go in turn.
+    drop(custody);
+    assert!(refused());
+    let clone = image.clone();
+    drop(image);
+    assert!(refused());
+    drop(clone);
+    reader.try_lock().unwrap();
+}
+
+/// The Service that stops and the one that starts hold the image at once, and
+/// Setup and the C# custody read it through handles of their own.
+#[test]
+fn two_services_hold_the_image_while_others_read_it() {
+    let epoch = Epoch::new();
+    let stopping = epoch.held();
+    let starting = epoch.held();
+    let mut bytes = Vec::new();
+    epoch.reader().read_to_end(&mut bytes).unwrap();
+    assert_eq!(bytes, BYTES);
+    pin(&stopping).unwrap();
+    drop(stopping);
+    assert!(epoch.reader().try_lock().is_err());
+    pin(&starting).unwrap();
+}
+
+#[test]
+fn an_image_another_process_has_locked_is_refused() {
+    let epoch = Epoch::new();
+    let reader = epoch.reader();
+    reader.try_lock().unwrap();
+    let error = GuardianImage::new(epoch.image(), [0; 32], custody(&epoch.image())).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
+}
+
+thread_local! {
+    /// How often [`counted`] was asked, and the call it refuses.
+    static RULE: Cell<(u32, u32)> = const { Cell::new((0, 0)) };
+}
+
+fn counted(_: &[u8]) -> Option<bool> {
+    let (asked, refused) = RULE.get();
+    RULE.set((asked + 1, refused));
+    Some(asked + 1 != refused)
+}
+
+#[test]
+fn the_protection_rule_covers_the_folder_and_then_the_file() {
+    let epoch = Epoch::new();
+    for (refused, asked) in [(0, 2), (1, 1), (2, 2)] {
+        RULE.set((0, refused));
+        let pinned = pin_image_admitting(&epoch.image(), counted);
+        assert_eq!(pinned.is_ok(), refused == 0, "refused call {refused}");
+        assert_eq!(RULE.get().0, asked, "refused call {refused}");
+    }
 }

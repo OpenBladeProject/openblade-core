@@ -743,8 +743,26 @@ mod client_image {
         app.files.clear();
         assert!(!app.writable(FILE));
         assert!(app.writable(recipe.images[0].file) && app.writable(recipe.images[1].file));
+        // The custody's own duplicate carries the image's lock.
+        let reader = File::open(app.folder.join(FILE)).unwrap();
+        assert!(reader.try_lock().is_err());
         drop(image);
+        reader.try_lock().unwrap();
+        drop(reader);
         assert!(app.writable(FILE));
+    }
+
+    #[test]
+    fn a_guardian_another_process_has_locked_is_refused() {
+        let recipe = Recipe::with_guardian(true);
+        let set = set(recipe);
+        let digests = role_digests(&set.inventory, recipe, &vector_release()).unwrap();
+        let app = App::new("locked", recipe, &set);
+        let reader = File::open(app.folder.join(FILE)).unwrap();
+        reader.try_lock().unwrap();
+        assert!(guardian_image::held(recipe, &app.folder, &digests, &app.files).is_err());
+        reader.unlock().unwrap();
+        assert!(guardian_image::held(recipe, &app.folder, &digests, &app.files).is_ok());
     }
 
     #[test]
@@ -772,10 +790,13 @@ mod client_image {
         }
     }
 
-    /// No fixture has a live Service origin, so this reads the two lines that
-    /// join the custody to the client.
+    /// No fixture has the installed store or a live Service origin, so this
+    /// reads the three lines that join the custody to the client.
     #[test]
     fn the_service_verifies_its_origin_and_passes_the_client_its_image() {
+        let package = include_str!("../native_package.rs");
+        let chosen = "guardian_image::held(recipe, &app_path, &digests, &image_files)?;";
+        assert_eq!(package.matches(chosen).count(), 1);
         let origin = include_str!("../loaded_origin.rs");
         let accessor = &origin[origin.find("fn guardian_image(").unwrap()..];
         let accessor = &accessor[..accessor.find("\n    }\n").unwrap()];

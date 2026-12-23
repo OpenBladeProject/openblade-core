@@ -5264,6 +5264,10 @@ records, and the custody's open handle. Managed instead names
   which that handle allows, and so do the checks of the client and of the
   guardian. The client shares the custody's handle until its last run has
   ended.
+- Share modes do not cover byte-range locks, and a user who may read the image
+  could lock it exclusively and so fail the owner's check. The handle
+  therefore also holds a shared lock, which lets everyone read and refuses
+  every exclusive one. An image that is already locked is refused.
 - Before a start reserves anything, the client pins the path from the drive
   down, applies managed's protection rule to the file and its folder, and
   requires the path to name the held file and its bytes to have the recorded
@@ -5275,6 +5279,9 @@ records, and the custody's open handle. Managed instead names
   another epoch, or the managed app's, is another image even with equal bytes:
   the run ends as `RecoveryRequired`, its reservation stays, and the client
   only releases its handle.
+- A reservation that a failed start leaves stays until it is resolved, and
+  nothing in the product resolves it yet; this must be solved before Fan Stop
+  is admitted.
 - A guardian that an earlier epoch or the managed app left running keeps its
   reservation in the shared store. The Service then starts unresolved, or a
   reservation made later is refused, and no second owner starts. The owner's

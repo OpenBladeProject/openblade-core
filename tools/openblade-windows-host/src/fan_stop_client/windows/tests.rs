@@ -609,9 +609,10 @@ struct Test {
 }
 
 fn client_with(script: Script, startup: StartupDisposition, memory: Memory) -> Test {
-    let unopened = File::open("NUL").unwrap();
+    // The scripted pin never reads the held file; any that can be locked does.
+    let any = File::open(std::env::current_exe().unwrap()).unwrap();
     client_of(
-        GuardianImage::new(IMAGE.into(), [0; 32], unopened),
+        GuardianImage::new(IMAGE.into(), [0; 32], any).unwrap(),
         script,
         startup,
         memory,
@@ -1031,6 +1032,43 @@ fn the_held_image_is_launched_and_stays_held_until_the_last_run_ends() {
     eventually("the released image", || !epoch.locked());
 }
 
+/// A reader's exclusive lock, taken once the start's check has passed, would
+/// fail the owner's check and strand the reservation.
+#[test]
+fn a_reader_cannot_lock_the_image_during_the_launch_and_strand_the_run() {
+    let epoch = Epoch::new();
+    let gate = Arc::new(Gate::default());
+    let test = client_of(
+        epoch.held(),
+        Script {
+            launch_gate: Some(gate.clone()),
+            facts: OwnerFacts {
+                image: epoch.image(),
+                ..Script::default().facts
+            },
+            ..Script::default()
+        },
+        StartupDisposition::Clear,
+        Memory::default(),
+    );
+    let reader = epoch.reader();
+    thread::scope(|scope| {
+        let started = scope.spawn(|| test.start());
+        let release = Release(&gate);
+        gate.wait_entered();
+        assert!(reader.try_lock().is_err());
+        drop(release);
+        assert_eq!(started.join().unwrap(), Submission::Submitted);
+    });
+    let done = completed(1);
+    test.store().put_owner_result(&done);
+    test.pipe.send(&done);
+    assert!(test.client.wait_closed(PATIENCE));
+    assert!(test.snapshot().released());
+    assert!(test.receipt("completed"));
+    assert!(!test.pending());
+}
+
 #[test]
 fn an_image_that_is_not_the_held_one_starts_nothing() {
     type Case = (&'static str, fn(&Epoch) -> GuardianImage);
@@ -1396,6 +1434,12 @@ fn only_the_original_installed_owner_in_session_zero_is_retained() {
         assert!(test.log.has(&Event::OpenOwner(OWNER_PID)), "{facts:?}");
         assert!(test.log.has(&Event::OwnerReleased), "{facts:?}");
         assert!(test.log.writes().is_empty(), "{facts:?}");
+        // The second pin lasts while the owner is compared with the image.
+        let events = test.log.events();
+        let released = events
+            .iter()
+            .rposition(|event| *event == Event::ReleaseImage);
+        assert!(released.unwrap() > test.log.position(&Event::OpenOwner(OWNER_PID)));
     }
 }
 

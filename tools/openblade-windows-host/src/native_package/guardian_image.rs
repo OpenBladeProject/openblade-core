@@ -8,7 +8,9 @@ use std::{fs::File, io, path::Path};
 /// The guardian of a package of `recipe`'s version, or `None` when that
 /// version has none. `digests` and `images` are its checked roles.bin digests
 /// and the held role images, both in the recipe's order, and `app` is the
-/// epoch's app folder. The guardian is never looked for anywhere else.
+/// epoch's app folder. The guardian is never looked for anywhere else. From
+/// here on the held file is also locked against another process's exclusive
+/// lock ([`GuardianImage::new`]).
 pub(super) fn held(
     recipe: &Recipe,
     app: &Path,
@@ -20,9 +22,10 @@ pub(super) fn held(
         return Ok(None);
     };
     let (digest, image) = digests.get(index).zip(images.get(index)).ok_or_else(deny)?;
-    Ok(Some(GuardianImage::new(
+    GuardianImage::new(
         app.join(recipe.images[index].file),
         *digest,
         image.try_clone()?,
-    )))
+    )
+    .map(Some)
 }

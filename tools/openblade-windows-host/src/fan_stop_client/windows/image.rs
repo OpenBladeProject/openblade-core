@@ -11,6 +11,9 @@
 //!   loader's (execute, sharing read and delete), the guardian's check of its
 //!   own image and this module's check all work.
 //!
+//! Share modes do not cover byte-range locks, so [`GuardianImage`] also holds
+//! a shared one ([`GuardianImage::new`]).
+//!
 //! [`GuardianImage`] shares that handle, so the image stays held from the
 //! Service's admission until the client's last run has ended, also when the
 //! custody goes first. [`GuardianImage::pin`] checks that the path still leads
@@ -37,12 +40,19 @@ pub struct GuardianImage {
 impl GuardianImage {
     /// The image at `path` that the custody holds as `held`, opened without
     /// write or delete sharing, whose SHA-256 its package records as `digest`.
-    pub fn new(path: PathBuf, digest: [u8; 32], held: File) -> Self {
-        Self {
+    /// An image that another process has locked is refused.
+    pub fn new(path: PathBuf, digest: [u8; 32], held: File) -> io::Result<Self> {
+        // Users may read the image, and read access is enough for an exclusive
+        // byte-range lock, which fails every other handle's reads. One taken
+        // after the reservation would fail the owner's check and strand the
+        // run. This shared lock refuses it, lets everyone read, and ends with
+        // the last duplicate of `held`.
+        held.try_lock_shared()?;
+        Ok(Self {
             path,
             digest,
             held: Arc::new(held),
-        }
+        })
     }
 
     /// Where the epoch keeps the image, and the only path it is launched from.
