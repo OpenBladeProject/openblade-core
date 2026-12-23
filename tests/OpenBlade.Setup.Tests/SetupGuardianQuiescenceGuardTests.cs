@@ -1,4 +1,7 @@
 using System.ComponentModel;
+using System.Diagnostics;
+using System.Text.Json;
+using Microsoft.Win32.SafeHandles;
 using OpenBlade.Setup;
 
 namespace OpenBlade.Setup.Tests;
@@ -102,6 +105,106 @@ public sealed class SetupGuardianQuiescenceGuardTests
             new SetupGuardianQuiescenceGuard(paths, new Processes([ended, unidentified]), _ => throw new FileNotFoundException()).EnsureClear());
     }
 
+    // It ends after Setup saw it alive: before the path is read, and while it
+    // is read, which then fails.
+    [Theory]
+    [InlineData(2, false)]
+    [InlineData(3, true)]
+    public void HelperThatEndsWhileSetupReadsItsPathDoesNotBlock(int endedAtCheck, bool readFails)
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-ending"));
+        string helper = Path.Combine(paths.InstallDirectory, "OpenBlade.FanStop.Guardian.exe");
+        var native = new Native { Exited = check => check >= endedAtCheck, Image = () => readFails ? throw new Win32Exception(31) : helper };
+        Guard(paths, native, out _).EnsureClear();
+        Assert.Equal((endedAtCheck, readFails ? 1 : 0), (native.ExitChecks, native.ImageReads));
+        // The same failed read of a process that stays is refused.
+        native = new Native { Image = () => readFails ? throw new Win32Exception(31) : "" };
+        Assert.Throws<InvalidOperationException>(() => Guard(paths, native, out _).EnsureClear());
+    }
+
+    // Setup asks Windows whether a guardian ended, and Windows does not say.
+    [Fact]
+    public async Task ProcessThatCannotBeOpenedIsRefusedAfterEveryLook()
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-denied"));
+        var native = new Native { OpenFailure = new Win32Exception(5) };
+        var guard = Guard(paths, native, out var processes);
+        Assert.IsType<Win32Exception>(Assert.Throws<InvalidOperationException>(guard.EnsureClear).InnerException);
+        var platform = WindowsSetupPlatformTestFactory.Create(paths: paths, serviceControl: new ServiceExitControl(SetupServiceState.Stopped),
+            guardianQuiescenceGuard: guard, guardianExitTimeout: TimeSpan.FromMilliseconds(450));
+
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => platform.PrepareServiceForInstallAsync(CancellationToken.None));
+
+        Assert.IsType<Win32Exception>(refusal.InnerException);
+        // One look above, one at the stop, and more while it waits.
+        Assert.True(processes.Enumerations >= 3);
+        Assert.Equal(0, native.ExitChecks);
+    }
+
+    // The product's own limit, which the other tests shorten.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SetupWaitsTenSecondsForAGuardianThatStays(bool uninstall)
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-limit"));
+        var guard = Guard(paths, new Native { Image = () => Path.Combine(paths.InstallDirectory, "OpenBlade.FanStop.Guardian.exe") }, out _);
+        var service = new ServiceExitControl(SetupServiceState.Stopped);
+        var platform = WindowsSetupPlatformTestFactory.Create(paths: paths, serviceControl: service, guardianQuiescenceGuard: guard);
+        Task Run(CancellationToken token) => uninstall ? platform.RemoveServiceAsync(token) : platform.PrepareServiceForInstallAsync(token);
+        var clock = Stopwatch.StartNew();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => Run(CancellationToken.None));
+
+        Assert.InRange(clock.Elapsed, TimeSpan.FromSeconds(9.9), TimeSpan.FromSeconds(20));
+        using var cancellation = new CancellationTokenSource(TimeSpan.FromMilliseconds(350));
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => Run(cancellation.Token));
+        Assert.False(service.Deleted);
+    }
+
+    // A registration that is gone after the stop needs no wait, but a look.
+    [Fact]
+    public async Task UninstallWithoutAServiceStillRefusesAGuardian()
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-unregistered"));
+        var guard = Guard(paths, new Native { Image = () => Path.Combine(paths.InstallDirectory, "OpenBlade.FanStop.Guardian.exe") }, out var processes);
+        var platform = WindowsSetupPlatformTestFactory.Create(paths: paths, serviceControl: new ServiceExitControl(null), guardianQuiescenceGuard: guard);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => platform.RemoveServiceAsync(CancellationToken.None));
+
+        Assert.Equal(1, processes.Enumerations);
+    }
+
+    // The text that the managed Service writes, which the native one has to match.
+    [Fact]
+    public void ReservationIsTheRunningServicesOnlyWhenNumberAndStartAgree()
+    {
+        DirectoryInfo directory = Directory.CreateTempSubdirectory("ob-setup-reservation-");
+        try
+        {
+            var paths = Paths(directory.FullName);
+            string pending = Path.Combine(paths.MachineDataDirectory, "FanStopGuardian", "pending.json");
+            Directory.CreateDirectory(Path.GetDirectoryName(pending)!);
+            using var vectors = JsonDocument.Parse(File.ReadAllBytes(Path.Combine(AppContext.BaseDirectory, "fan-stop-reservation-vectors.json")));
+            File.WriteAllText(pending, vectors.RootElement.GetProperty("encode")[0].GetProperty("text").GetString());
+
+            Guard(123, 456).EnsureNoForeignReservation(123);
+
+            foreach (var (listed, started, asked) in new (int, long?, int?)[] { (124, 456, 124), (123, 457, 123), (123, null, 123), (123, 456, null) })
+            { Assert.Throws<InvalidOperationException>(() => Guard(listed, started).EnsureNoForeignReservation(asked)); }
+            File.Delete(pending);
+            Guard(123, 456).EnsureNoForeignReservation(null);
+            // Not even a file: Setup cannot read it, and it still blocks.
+            Directory.CreateDirectory(pending);
+            Assert.Throws<InvalidOperationException>(() => Guard(123, 456).EnsureNoForeignReservation(123));
+
+            SetupGuardianQuiescenceGuard Guard(int id, long? ticks) => new(paths,
+                new ServiceExitProcesses(new ServiceExitProcess("") { Id = id, StartTimeUtc = ticks is { } start ? new DateTime(start, DateTimeKind.Utc) : null }),
+                File.GetAttributes);
+        }
+        finally { directory.Delete(recursive: true); }
+    }
+
     // A running Service ends its own guardian when Setup stops it.
     [Theory]
     [InlineData(SetupServiceState.Running, false)]
@@ -186,8 +289,31 @@ public sealed class SetupGuardianQuiescenceGuardTests
         }
     }
 
-    private sealed class Processes(IReadOnlyList<ISetupProcess> observations) : ISetupProcessOperations
+    private static SetupGuardianQuiescenceGuard Guard(SetupPaths paths, Native native, out Processes processes)
     {
+        processes = new Processes(() => [new RetainedSetupProcess(123, native)]);
+        return new(paths, processes, _ => throw new FileNotFoundException());
+    }
+
+    // Scripted Windows calls under the product's own RetainedSetupProcess.
+    private sealed class Native : ISetupProcessNativeOperations
+    {
+        internal Exception? OpenFailure { get; init; }
+        // By the number of the check, from 1.
+        internal Func<int, bool> Exited { get; init; } = _ => false;
+        internal Func<string> Image { get; init; } = () => "";
+        internal int ExitChecks { get; private set; }
+        internal int ImageReads { get; private set; }
+        public SafeProcessHandle? Open(int processId, uint desiredAccess) => OpenFailure is null ? new(new nint(12345), ownsHandle: false) : throw OpenFailure;
+        public bool HasExited(SafeProcessHandle handle) => Exited(++ExitChecks);
+        public string ExecutablePath(SafeProcessHandle handle) { ImageReads++; return Image(); }
+        public DateTime StartTimeUtc(SafeProcessHandle handle) => throw new NotSupportedException();
+        public Task WaitForExitAsync(SafeProcessHandle handle, CancellationToken cancellationToken) => throw new NotSupportedException();
+    }
+
+    private sealed class Processes(Func<IReadOnlyList<ISetupProcess>> observe) : ISetupProcessOperations
+    {
+        internal Processes(IReadOnlyList<ISetupProcess> observations) : this(() => observations) { }
         public ISetupProcess GetProcessById(int processId) => throw new NotSupportedException();
         internal int Enumerations { get; private set; }
         internal int Signals { get; private set; }
@@ -195,7 +321,7 @@ public sealed class SetupGuardianQuiescenceGuardTests
         {
             Assert.Equal(SetupGuardianQuiescenceGuard.ProcessName, processName);
             Enumerations++;
-            return observations;
+            return observe();
         }
         public bool TrySignalEvent(string eventName) { Signals++; return false; }
     }
@@ -208,6 +334,7 @@ public sealed class SetupGuardianQuiescenceGuardTests
         internal bool Disposed { get; private set; }
         internal int Waits { get; private set; }
         public string? ExecutablePath => executable();
+        public DateTime? StartTimeUtc => throw new NotSupportedException();
         public Task WaitForExitAsync(CancellationToken cancellationToken) { Waits++; return Task.CompletedTask; }
         public void Dispose() => Disposed = true;
     }

@@ -70,8 +70,8 @@ public interface ISetupPlatform
 {
     string CurrentUserSid { get; }
     SetupServiceTransition ServiceTransition => SetupServiceTransition.Unchanged;
-    // Runs before the first change. Refuses a Fan Stop guardian that nothing in
-    // this run can end, so that the refusal leaves the computer as it was.
+    // Runs before the first change. Refuses a Fan Stop guardian or reservation
+    // that nothing in this run can end, so the computer stays as it was.
     Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken) => Task.CompletedTask;
     Task<ISetupPayloadTransaction> StagePayloadAsync(CancellationToken cancellationToken);
     Task<bool> EnsureCpuTemperaturePrerequisiteAsync(string stagedPayloadDirectory, CancellationToken cancellationToken);

@@ -1,5 +1,6 @@
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
 using System.ComponentModel;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -15,8 +16,8 @@ namespace OpenBlade.Setup.Tests;
 public sealed class NativeGuardianRehearsalTests
 {
     private const string Guardian = "OpenBlade.FanStop.Guardian.exe";
-    private const string StillRunning = "The installed fan-stop guardian is still running. Setup will preserve its payload and evidence.";
-    private const string Pending = "Fan-stop guardian ownership is pending. Preserve its process and evidence before continuing Setup.";
+    private const string StillRunning = "The installed fan-stop guardian is still running. Restart the computer, then run Setup again.";
+    private const string Pending = "Fan-stop guardian ownership is pending. Setup cannot continue and keeps its process and evidence.";
     private const string Unidentified = "A fan-stop guardian process could not be identified.";
     private const string Unknown = "Setup could not establish that the fan-stop guardian is quiescent. Preserve its process and evidence.";
 
@@ -151,6 +152,41 @@ public sealed class NativeGuardianRehearsalTests
         }
     }
 
+    // The Service runs, but the reservation is not its own: another number, a
+    // number that Windows gave to a later process, or nothing Setup can read.
+    // Only its writer would clear it, so stopping this Service cannot help.
+    [Theory]
+    [InlineData("install")]
+    [InlineData("update")]
+    [InlineData("repair")]
+    [InlineData("return to managed")]
+    [InlineData("uninstall")]
+    [InlineData("uninstall and remove data")]
+    public async Task AReservationOfAnotherServiceStopsSetupBeforeAnyChange(string command)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, command);
+        string reservation = Reserve(computer);
+        string own = File.ReadAllText(reservation);
+        computer.Windows.Restart();
+        string restarted = File.ReadAllText(Reserve(computer));
+
+        foreach (string text in new[] { own, ReservationText(computer, laterBy: 1), restarted[..^1], "", "null" })
+        {
+            File.WriteAllText(reservation, text);
+            var before = computer.State();
+            Assert.Equal(Pending, (await Assert.ThrowsAsync<InvalidOperationException>(() => RunAsync(computer, command))).Message);
+            Assert.Equal(before, computer.State());
+            Assert.NotNull(computer.Windows.RunningImage);
+        }
+        File.Delete(reservation);
+
+        Assert.Equal(0, await RunAsync(computer, command));
+
+        RequireDone(computer, command);
+    }
+
     // The guardian of an active Fan Stop returns the fans to Automatic and ends
     // when its Service stops, or a moment later. Windows may list it longer.
     [Theory]
@@ -248,6 +284,34 @@ public sealed class NativeGuardianRehearsalTests
         // What the Service itself records when it stops is not Setup's.
         Dictionary<string, string> Store() => computer.State().Where(file => file.Key.Contains(Path.GetFileName(computer.Epochs.Root), StringComparison.Ordinal)
             && !file.Key.Contains(@"\attempts\", StringComparison.Ordinal)).ToDictionary();
+    }
+
+    // The Service's own exit gets its thirty seconds whatever the guardian took.
+    [Theory]
+    [InlineData("update")]
+    [InlineData("uninstall")]
+    public async Task TheWaitForAGuardianIsNotTakenFromTheServicesExit(string command)
+    {
+        NativePackageRecipe.AdmitGuardianForTest();
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, command);
+        string image = EpochGuardian(computer, computer.Selected!.Epoch);
+        var sinceStop = new Stopwatch();
+        RehearsedGuardian guardian = null!;
+        guardian = new(() =>
+        {
+            if (sinceStop.Elapsed >= TimeSpan.FromSeconds(3)) { guardian.HasEnded = true; }
+            return image;
+        })
+        { ServiceStopped = sinceStop.Start };
+        computer.Windows.Guardians.Add(guardian);
+        computer.Windows.ExitBudgets.Clear();
+
+        Assert.Equal(0, await RunAsync(computer, command));
+
+        Assert.True(guardian.HasEnded);
+        Assert.NotEmpty(computer.Windows.ExitBudgets);
+        Assert.All(computer.Windows.ExitBudgets, budget => Assert.InRange(budget, TimeSpan.FromSeconds(27.5), TimeSpan.FromSeconds(30)));
     }
 
     // Setup asks again before every change that follows. The Service is never
@@ -431,14 +495,21 @@ public sealed class NativeGuardianRehearsalTests
         Path.GetFileName(Path.GetDirectoryName(Directory.EnumerateFiles(computer.Epochs.Root, "Retired.bin", SearchOption.AllDirectories).First()))!;
 
     // What the Service writes before it starts a guardian. It renames the file
-    // once that guardian's work is done.
+    // once that guardian's work is done. Without a running Service it is stale.
     private static string Reserve(RehearsedComputer computer)
     {
         string path = Path.Combine(computer.GuardianStore, "pending.json");
         Directory.CreateDirectory(computer.GuardianStore);
-        File.WriteAllText(path, "reservation");
+        File.WriteAllText(path, ReservationText(computer));
         return path;
     }
+
+    private static string ReservationText(RehearsedComputer computer, long laterBy = 0) => JsonSerializer.Serialize(new
+    {
+        OperationId = Guid.NewGuid(),
+        ServicePid = computer.Windows.RunningProcessId ?? 1,
+        ServiceStartUtcTicks = (computer.Windows.RunningSinceUtc?.Ticks ?? 1) + laterBy,
+    });
 
     // A computer on which the command makes sense, with an epoch before the
     // current one. A first install over the managed version comes after a

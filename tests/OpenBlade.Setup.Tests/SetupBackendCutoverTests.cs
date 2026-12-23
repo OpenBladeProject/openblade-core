@@ -385,6 +385,7 @@ public sealed partial class SetupBackendCutoverTests
             public int Id => ServiceProcessId;
             public bool TryRetainLifetime() => true;
             public string? ExecutablePath => executablePath;
+            public DateTime? StartTimeUtc => throw new NotSupportedException();
             public Task WaitForExitAsync(CancellationToken cancellationToken)
             {
                 Assert.Equal(SetupServiceState.Stopped, owner.ServiceState);

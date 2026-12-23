@@ -326,12 +326,16 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal List<RehearsedGuardian> Guardians { get; } = [];
     internal int GuardiansHeld { get; private set; }
 
+    // How long Setup was willing to wait for each exit of the Service.
+    internal List<TimeSpan> ExitBudgets { get; } = [];
+
     // Setup may look at a guardian and nothing else.
     private sealed class ObservedGuardian(RehearsedWindows windows, RehearsedGuardian guardian) : ISetupProcess
     {
         public int Id => 5000;
         public bool TryRetainLifetime() => !guardian.HasEnded;
         public string? ExecutablePath => guardian.HasEnded ? null : guardian.ReadImage();
+        public DateTime? StartTimeUtc => throw new InvalidOperationException("Setup may not ask when a guardian started.");
         public Task WaitForExitAsync(CancellationToken cancellationToken) => throw new InvalidOperationException("Setup may not wait for a guardian.");
         public void Dispose() => windows.GuardiansHeld--;
     }
@@ -360,6 +364,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal string? CommandLine => ServicePath is null ? null : $"\"{ServicePath}\"";
     internal string? RunningImage => process?.Image;
     internal uint? RunningProcessId => process?.Id;
+    internal DateTime? RunningSinceUtc => process is null ? null : DateTime.FromFileTimeUtc(process.Created);
     internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
     internal bool TrayStartsAtSignIn => tasks.GetValueOrDefault(SignInTaskNames.Tray)?.ExecutablePath == Path.Combine(paths.InstallDirectory, "OpenBlade.Tray.exe");
 
@@ -394,6 +399,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         public ValueTask<SetupCandidateLaunch?> ReadLiveAsync(CancellationToken token) => ValueTask.FromResult(Lives ? launch : null);
         public Task WaitForExitAsync(TimeSpan budget, CancellationToken token)
         {
+            windows.ExitBudgets.Add(budget);
             windows.Step("service-exit");
             return Lives ? Task.FromException(new TimeoutException("The Service still runs.")) : Task.CompletedTask;
         }
@@ -494,7 +500,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public ISetupProcess GetProcessById(int processId)
     {
         Assert.Equal((uint)processId, process?.Id);
-        var found = new ServiceExitProcess(process!.Image) { Id = processId };
+        var found = new ServiceExitProcess(process!.Image) { Id = processId, StartTimeUtc = RunningSinceUtc };
         found.Exit.SetResult();
         return found;
     }

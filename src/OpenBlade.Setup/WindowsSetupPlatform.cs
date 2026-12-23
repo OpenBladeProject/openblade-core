@@ -302,10 +302,13 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         && observed.CommandLine == $"\"{ManagedServicePath}\"";
 
     // A guardian ends by itself when its Service stops. While the Service runs,
-    // only the checks after its stop can tell whether one stayed.
+    // only the checks after its stop can tell whether one stayed, but a
+    // reservation that is not that Service's stays in any case.
     public async Task RequireNoStrandedGuardianAsync(CancellationToken cancellationToken)
     {
-        if (await serviceControl.GetStateAsync(ServiceName, cancellationToken) != SetupServiceState.Running) { guardianQuiescenceGuard.EnsureClear(); }
+        SetupServiceStatus? service = await serviceControl.GetStatusAsync(ServiceName, cancellationToken);
+        if (service?.State == SetupServiceState.Running) { guardianQuiescenceGuard.EnsureNoForeignReservation(service.ProcessId); }
+        else { guardianQuiescenceGuard.EnsureClear(); }
     }
 
     public async Task PrepareServiceForInstallAsync(CancellationToken cancellationToken)

@@ -1606,6 +1606,7 @@ public sealed class WindowsSetupPlatformServiceTests
         public int Id => 123;
         public bool TryRetainLifetime() => true;
         public string? ExecutablePath => executablePath;
+        public DateTime? StartTimeUtc => throw new NotSupportedException();
         public bool Disposed { get; private set; }
         public bool WaitedForExit { get; private set; }
 

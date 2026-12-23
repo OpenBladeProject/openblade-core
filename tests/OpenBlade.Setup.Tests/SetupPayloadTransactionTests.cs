@@ -142,6 +142,7 @@ public sealed class SetupPayloadTransactionTests
         {
             if (Blocked) { throw new InvalidOperationException("Synthetic retained guardian ownership."); }
         }
+        public void EnsureNoForeignReservation(int? serviceProcessId) => throw new NotSupportedException();
     }
 
     [Fact]

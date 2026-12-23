@@ -135,6 +135,10 @@ internal static class WindowsSetupPlatformTestFactory
         public void EnsureClear()
         {
         }
+
+        public void EnsureNoForeignReservation(int? serviceProcessId)
+        {
+        }
     }
 
     private sealed class AcceptingDotNetRuntimeAdmission : IDotNetRuntimeAdmission
