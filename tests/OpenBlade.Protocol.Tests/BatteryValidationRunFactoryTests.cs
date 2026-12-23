@@ -3,7 +3,7 @@ using OpenBlade.Protocol;
 
 namespace OpenBlade.Protocol.Tests;
 
-public sealed class Rz090528BatteryValidationFactoryTests
+public sealed class BatteryValidationRunFactoryTests
 {
     [Fact]
     public void HyperBoostFixture_RequiresReviewedHashAndExactTargetWithoutBalancedAliases()
@@ -205,7 +205,7 @@ public sealed class Rz090528BatteryValidationFactoryTests
         var session = new ScriptedSession([0xD0]);
         var commands = new BatteryCommands();
         var actor = new ValidationActor(session, commands, new TemporaryCommands());
-        var factory = new Rz090528BatteryValidationFactory(
+        var factory = new BatteryValidationRunFactory(
             static () => new ValidationRunContext(),
             new ActorFactory(actor));
 
@@ -238,7 +238,7 @@ public sealed class Rz090528BatteryValidationFactoryTests
             session,
             new BatteryCommands(),
             new TemporaryCommands());
-        var factory = new Rz090528BatteryValidationFactory(
+        var factory = new BatteryValidationRunFactory(
             static () => new ValidationRunContext(),
             new ActorFactory(actor));
 

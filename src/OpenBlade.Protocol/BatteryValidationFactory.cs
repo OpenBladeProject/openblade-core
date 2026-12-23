@@ -793,11 +793,10 @@ public static class BatteryValidationFactory
             native,
             new OverlappedFeatureOperation(native),
             TimeProvider.System,
-            DefaultExchangeTimeout,
-            DefaultCleanupDrainTimeout);
+            DefaultExchangeTimeout);
     }
 
-    internal static Rz090528BatteryValidationFactory
+    internal static BatteryValidationRunFactory
         CreateWindowsRz090528BatteryValidation()
     {
         var native = new WindowsHidNative();
@@ -828,7 +827,7 @@ public static class BatteryValidationFactory
             DefaultExchangeTimeout,
             ControllerExclusivityPolicy.Advisory,
             BatteryFeatureReportSettleDelay);
-        return new Rz090528BatteryValidationFactory(
+        return new BatteryValidationRunFactory(
             static () => new ValidationRunContext(),
             actorFactory);
     }
@@ -1115,39 +1114,6 @@ public static class BatteryValidationFactory
             () => identity.ReadExactIdentity().Failure is null && isolated());
     }
 
-    public static IProtectionOffValidationRunFactory CreateWindowsProtectionOffValidation()
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
-        return CreateWindowsProtectionOffValidation(
-            registry,
-            new RuntimeWindowsPlatformEvidenceSource(registry),
-            new RunningProcessSource(),
-            new WindowsServiceSource(),
-            native,
-            new OverlappedFeatureOperation(native),
-            TimeProvider.System,
-            DefaultExchangeTimeout,
-            DefaultCleanupDrainTimeout);
-    }
-
-    public static ITemporaryFullChargeValidationRunFactory
-        CreateWindowsTemporaryFullChargeValidation()
-    {
-        var native = new WindowsHidNative();
-        var registry = new WindowsRegistryValueSource();
-        return CreateWindowsTemporaryFullChargeValidation(
-            registry,
-            new RuntimeWindowsPlatformEvidenceSource(registry),
-            new RunningProcessSource(),
-            new WindowsServiceSource(),
-            native,
-            new OverlappedFeatureOperation(native),
-            TimeProvider.System,
-            DefaultExchangeTimeout,
-            DefaultCleanupDrainTimeout);
-    }
-
     internal static ITemporaryFullChargeValidationRunFactory
         CreateWindowsRz090528TemporaryFullChargeValidation()
     {
@@ -1345,8 +1311,7 @@ public static class BatteryValidationFactory
         IHidCandidateNative native,
         IHidFeatureIo featureIo,
         TimeProvider timeProvider,
-        TimeSpan exchangeTimeout,
-        TimeSpan cleanupDrainTimeout)
+        TimeSpan exchangeTimeout)
     {
         ArgumentNullException.ThrowIfNull(registry);
         ArgumentNullException.ThrowIfNull(platform);
@@ -1356,7 +1321,6 @@ public static class BatteryValidationFactory
         ArgumentNullException.ThrowIfNull(featureIo);
         ArgumentNullException.ThrowIfNull(timeProvider);
         RazerCommandSessionTimeout.Validate(exchangeTimeout);
-        RazerCommandSessionTimeout.Validate(cleanupDrainTimeout);
 
         var hardwareAccessGuard = new WindowsHardwareAccessGuard(processSource, serviceSource);
         var hostIdentity = new WindowsHostIdentitySource(registry, platform);
@@ -1376,9 +1340,7 @@ public static class BatteryValidationFactory
 
         return new BatteryValidationRunFactory(
             static () => new ValidationRunContext(),
-            actorFactory,
-            timeProvider,
-            cleanupDrainTimeout);
+            actorFactory);
     }
 
     internal static IBatteryQuerySequenceRunFactory CreateWindowsQuerySequence(
@@ -1521,64 +1483,6 @@ public static class BatteryValidationFactory
             actorFactory,
             timeProvider,
             exchangeTimeout,
-            cleanupDrainTimeout);
-    }
-
-    internal static IProtectionOffValidationRunFactory CreateWindowsProtectionOffValidation(
-        IRegistryValueSource registry,
-        IWindowsPlatformEvidenceSource platform,
-        IRunningProcessSource processSource,
-        IWindowsServiceSource serviceSource,
-        IHidCandidateNative native,
-        IHidFeatureIo featureIo,
-        TimeProvider timeProvider,
-        TimeSpan exchangeTimeout,
-        TimeSpan cleanupDrainTimeout)
-    {
-        ValidationActorFactory actorFactory = CreateActorFactory(
-            registry,
-            platform,
-            processSource,
-            serviceSource,
-            native,
-            featureIo,
-            timeProvider,
-            exchangeTimeout,
-            ControllerExclusivityPolicy.Strict);
-        return new ProtectionOffValidationRunFactory(
-            static () => new ValidationRunContext(),
-            actorFactory,
-            timeProvider,
-            cleanupDrainTimeout);
-    }
-
-    internal static ITemporaryFullChargeValidationRunFactory
-        CreateWindowsTemporaryFullChargeValidation(
-            IRegistryValueSource registry,
-            IWindowsPlatformEvidenceSource platform,
-            IRunningProcessSource processSource,
-            IWindowsServiceSource serviceSource,
-            IHidCandidateNative native,
-            IHidFeatureIo featureIo,
-            TimeProvider timeProvider,
-            TimeSpan exchangeTimeout,
-            TimeSpan cleanupDrainTimeout)
-    {
-        ValidationActorFactory actorFactory = CreateActorFactory(
-            registry,
-            platform,
-            processSource,
-            serviceSource,
-            native,
-            featureIo,
-            timeProvider,
-            exchangeTimeout,
-            ControllerExclusivityPolicy.Strict,
-            featureReportSettleDelay: TemporaryFullChargeValidationFeatureReportSettleDelay);
-        return new TemporaryFullChargeValidationRunFactory(
-            static () => new ValidationRunContext(),
-            actorFactory,
-            timeProvider,
             cleanupDrainTimeout);
     }
 

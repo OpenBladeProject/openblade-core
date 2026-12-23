@@ -38,8 +38,7 @@ public sealed class BatteryValidationFactoryTests
             native,
             io,
             TimeProvider.System,
-            TimeSpan.FromSeconds(3),
-            TimeSpan.FromSeconds(5));
+            TimeSpan.FromSeconds(3));
 
         Assert.NotNull(factory);
         Assert.Equal(0, registry.ReadCount);
@@ -145,111 +144,6 @@ public sealed class BatteryValidationFactoryTests
     }
 
     [Fact]
-    public async Task CreateWindowsProtectionOffValidation_UsesTwentyMillisecondSettleAcrossAllEightExchanges()
-    {
-        var time = new ManualTimeProvider();
-        var io = new SuccessfulQueryIo(protectionOffValidation: true);
-        IProtectionOffValidationRunFactory factory =
-            BatteryValidationFactory.CreateWindowsProtectionOffValidation(
-                new ExactRegistryValueSource(),
-                new ExactPlatformEvidenceSource(),
-                new EmptyProcessSource(),
-                new EmptyServiceSource(),
-                new ExactHidCandidateNative(),
-                io,
-                time,
-                TimeSpan.FromSeconds(3),
-                TimeSpan.FromSeconds(5));
-        HidSessionResult<IProtectionOffValidationPort> opened = await factory.OpenAsync(default);
-        await using IProtectionOffValidationPort port = opened.Value!;
-
-        Assert.Equal(BatteryValidationSetting.Limit80, (await CompleteSettledExchangeAsync(
-            1, () => port.QueryProtectionAsync(default), io, time)).Value);
-        Assert.False((await CompleteSettledExchangeAsync(
-            2, () => port.QueryTemporaryFullChargeAsync(default), io, time)).Value);
-        Assert.Null((await CompleteSettledExchangeAsync(
-            3, () => port.ApplyProtectionOffAsync(default), io, time)).Failure);
-        Assert.Equal(BatteryValidationSetting.ProtectionOff, (await CompleteSettledExchangeAsync(
-            4, () => port.QueryProtectionAsync(default), io, time)).Value);
-        Assert.False((await CompleteSettledExchangeAsync(
-            5, () => port.QueryTemporaryFullChargeAsync(default), io, time)).Value);
-        Assert.Null((await CompleteSettledExchangeAsync(
-            6, () => port.RestoreLimit80Async(default), io, time)).Failure);
-        Assert.Equal(BatteryValidationSetting.Limit80, (await CompleteSettledExchangeAsync(
-            7, () => port.QueryProtectionAsync(default), io, time)).Value);
-        Assert.False((await CompleteSettledExchangeAsync(
-            8, () => port.QueryTemporaryFullChargeAsync(default), io, time)).Value);
-
-        Assert.Equal(
-            [
-                "1:07/92/00",
-                "2:07/8F/00",
-                "3:07/12/50",
-                "4:07/92/00",
-                "5:07/8F/00",
-                "6:07/12/D0",
-                "7:07/92/00",
-                "8:07/8F/00",
-            ],
-            io.SetReports.Select(report =>
-                $"{report[1]}:{report[6]:X2}/{report[7]:X2}/{report[8]:X2}").ToArray());
-    }
-
-    [Fact]
-    public async Task CreateWindowsTemporaryFullChargeValidation_UsesThirtyMillisecondSettleAcrossAllTenExchanges()
-    {
-        var time = new ManualTimeProvider();
-        var io = new SuccessfulQueryIo(temporaryFullChargeValidation: true);
-        ITemporaryFullChargeValidationRunFactory factory =
-            BatteryValidationFactory.CreateWindowsTemporaryFullChargeValidation(
-                new ExactRegistryValueSource(),
-                new ExactPlatformEvidenceSource(),
-                new EmptyProcessSource(),
-                new EmptyServiceSource(),
-                new ExactHidCandidateNative(),
-                io,
-                time,
-                TimeSpan.FromSeconds(3),
-                TimeSpan.FromSeconds(5));
-        HidSessionResult<ITemporaryFullChargeValidationPort> opened =
-            await factory.OpenAsync(default);
-        await using ITemporaryFullChargeValidationPort port = opened.Value!;
-
-        Assert.Equal(BatteryValidationSetting.Limit80, (await CompleteSettledExchangeAsync(
-            1, () => port.QueryProtectionAsync(default), io, time, 30)).Value);
-        Assert.False((await CompleteSettledExchangeAsync(
-            2, () => port.QueryTemporaryFullChargeAsync(default), io, time, 30)).Value);
-        Assert.Null((await CompleteSettledExchangeAsync(
-            3, () => port.ApplyTemporaryFullChargeAsync(default), io, time, 30, 2)).Failure);
-        Assert.Equal(BatteryValidationSetting.Limit80, (await CompleteSettledExchangeAsync(
-            5, () => port.QueryProtectionAsync(default), io, time, 30)).Value);
-        Assert.True((await CompleteSettledExchangeAsync(
-            6, () => port.QueryTemporaryFullChargeAsync(default), io, time, 30)).Value);
-        Assert.Null((await CompleteSettledExchangeAsync(
-            7, () => port.CancelTemporaryFullChargeAsync(default), io, time, 30, 2)).Failure);
-        Assert.Equal(BatteryValidationSetting.Limit80, (await CompleteSettledExchangeAsync(
-            9, () => port.QueryProtectionAsync(default), io, time, 30)).Value);
-        Assert.False((await CompleteSettledExchangeAsync(
-            10, () => port.QueryTemporaryFullChargeAsync(default), io, time, 30)).Value);
-
-        Assert.Equal(
-            [
-                "1:07/92/00",
-                "2:07/8F/00",
-                "9:07/8F/00",
-                "3:07/0F/04",
-                "4:07/92/00",
-                "5:07/8F/00",
-                "10:07/8F/00",
-                "6:07/0F/00",
-                "7:07/92/00",
-                "8:07/8F/00",
-            ],
-            io.SetReports.Select(report =>
-                $"{report[1]}:{report[6]:X2}/{report[7]:X2}/{report[8]:X2}").ToArray());
-    }
-
-    [Fact]
     public async Task CreateWindows_ConfiguresTwentyMillisecondFeatureReportSettleForQuery()
     {
         var time = new ManualTimeProvider();
@@ -262,8 +156,7 @@ public sealed class BatteryValidationFactoryTests
             new ExactHidCandidateNative(),
             io,
             time,
-            TimeSpan.FromSeconds(3),
-            TimeSpan.FromSeconds(5));
+            TimeSpan.FromSeconds(3));
         HidSessionResult<IBatteryValidationPort> opened = await factory.OpenAsync(default);
         await using IBatteryValidationPort port = Assert.IsAssignableFrom<IBatteryValidationPort>(
             opened.Value);
@@ -294,8 +187,7 @@ public sealed class BatteryValidationFactoryTests
             new ExactHidCandidateNative(),
             io,
             time,
-            TimeSpan.FromSeconds(3),
-            TimeSpan.FromSeconds(5));
+            TimeSpan.FromSeconds(3));
         HidSessionResult<IBatteryValidationPort> opened = await factory.OpenAsync(default);
         await using IBatteryValidationPort port = Assert.IsAssignableFrom<IBatteryValidationPort>(
             opened.Value);
@@ -321,72 +213,6 @@ public sealed class BatteryValidationFactoryTests
         Assert.Equal(4, io.CallCount);
         Assert.Contains(io.SetReports, report =>
             report[1] == 2 && report[6] == 0x07 && report[7] == 0x12 && report[8] == 0xD0);
-    }
-
-    [Fact]
-    public async Task CreateWindows_RecoveryActorRetainsTwentyMillisecondFeatureReportSettle()
-    {
-        var time = new ManualTimeProvider();
-        var native = new ExactHidCandidateNative();
-        var io = new SuccessfulQueryIo(busyCandidateSet: true);
-        IBatteryValidationRunFactory factory = BatteryValidationFactory.CreateWindows(
-            new ExactRegistryValueSource(),
-            new ExactPlatformEvidenceSource(),
-            new EmptyProcessSource(),
-            new EmptyServiceSource(),
-            native,
-            io,
-            time,
-            TimeSpan.FromSeconds(3),
-            TimeSpan.FromSeconds(5));
-        HidSessionResult<IBatteryValidationPort> opened = await factory.OpenAsync(default);
-        await using IBatteryValidationPort port = Assert.IsAssignableFrom<IBatteryValidationPort>(
-            opened.Value);
-
-        Task<HidSessionResult<BatteryValidationSetting>> baseline = port.QueryAsync(default);
-        await io.WaitForCallsAsync(1);
-        await time.WaitForTimerCountAsync(2);
-        time.Advance(TimeSpan.FromMilliseconds(20));
-        Assert.Equal(BatteryValidationSetting.ProtectionOff, (await baseline).Value);
-
-        Task<HidSessionResult<HidUnit>> candidate = port.ApplyAsync(
-            BatteryValidationSetting.Limit80,
-            default);
-        await io.WaitForCallsAsync(3);
-        await time.WaitForTimerCountAsync(4);
-        time.Advance(TimeSpan.FromMilliseconds(20));
-        Assert.Equal(HidSessionFailureKind.ProtocolFailure, (await candidate).Failure);
-
-        Task<HidSessionResult<HidUnit>> restore = port.ApplyAsync(
-            BatteryValidationSetting.ProtectionOff,
-            default);
-        await io.WaitForCallsAsync(5);
-        await time.WaitForTimerCountAsync(6);
-        Assert.Equal(2, native.OpenCount);
-        time.Advance(TimeSpan.FromMilliseconds(19));
-        await Task.Yield();
-        Assert.Equal(5, io.CallCount);
-        Assert.False(restore.IsCompleted);
-
-        time.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.Null((await restore).Failure);
-        Assert.Equal(6, io.CallCount);
-        Assert.Contains(io.SetReports, report =>
-            report[1] == 4 && report[6] == 0x07 && report[7] == 0x12 && report[8] == 0x50);
-
-        Task<HidSessionResult<BatteryValidationSetting>> restoreQuery = port.QueryAsync(default);
-        await io.WaitForCallsAsync(7);
-        await time.WaitForTimerCountAsync(8);
-        time.Advance(TimeSpan.FromMilliseconds(19));
-        await Task.Yield();
-        Assert.Equal(7, io.CallCount);
-        Assert.False(restoreQuery.IsCompleted);
-
-        time.Advance(TimeSpan.FromMilliseconds(1));
-        Assert.Equal(BatteryValidationSetting.ProtectionOff, (await restoreQuery).Value);
-        Assert.Equal(8, io.CallCount);
-        Assert.Contains(io.SetReports, report =>
-            report[1] == 5 && report[6] == 0x07 && report[7] == 0x92 && report[8] == 0x00);
     }
 
     [Fact]
@@ -441,8 +267,7 @@ public sealed class BatteryValidationFactoryTests
             new ExactHidCandidateNative(),
             new ThrowingHidFeatureIo(),
             TimeProvider.System,
-            TimeSpan.FromSeconds(3),
-            TimeSpan.FromSeconds(5));
+            TimeSpan.FromSeconds(3));
 
         HidSessionResult<IBatteryValidationPort> opened = await factory.OpenAsync(default);
 
@@ -534,50 +359,6 @@ public sealed class BatteryValidationFactoryTests
 
         Assert.NotEqual(HidSessionFailureKind.ConflictBlocked, result.Failure);
         Assert.True(io.CallCount > 0);
-    }
-
-    [Fact]
-    public async Task CreateWindowsProtectionOffValidation_RemainsStrictWhenControllerIsPresent()
-    {
-        IProtectionOffValidationRunFactory factory =
-            BatteryValidationFactory.CreateWindowsProtectionOffValidation(
-                new ExactRegistryValueSource(),
-                new ExactPlatformEvidenceSource(),
-                new ControllerProcessSource(),
-                new EmptyServiceSource(),
-                new ExactHidCandidateNative(),
-                new ThrowingHidFeatureIo(),
-                TimeProvider.System,
-                TimeSpan.FromSeconds(3),
-                TimeSpan.FromSeconds(5));
-
-        HidSessionResult<IProtectionOffValidationPort> opened =
-            await factory.OpenAsync(default);
-
-        Assert.Equal(HidSessionFailureKind.ConflictBlocked, opened.Failure);
-        Assert.Null(opened.Value);
-    }
-
-    [Fact]
-    public async Task CreateWindowsTemporaryFullChargeValidation_RemainsStrictWhenControllerIsPresent()
-    {
-        ITemporaryFullChargeValidationRunFactory factory =
-            BatteryValidationFactory.CreateWindowsTemporaryFullChargeValidation(
-                new ExactRegistryValueSource(),
-                new ExactPlatformEvidenceSource(),
-                new ControllerProcessSource(),
-                new EmptyServiceSource(),
-                new ExactHidCandidateNative(),
-                new ThrowingHidFeatureIo(),
-                TimeProvider.System,
-                TimeSpan.FromSeconds(3),
-                TimeSpan.FromSeconds(5));
-
-        HidSessionResult<ITemporaryFullChargeValidationPort> opened =
-            await factory.OpenAsync(default);
-
-        Assert.Equal(HidSessionFailureKind.ConflictBlocked, opened.Failure);
-        Assert.Null(opened.Value);
     }
 
     [Fact]

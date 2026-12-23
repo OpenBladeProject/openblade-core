@@ -53,7 +53,7 @@ public sealed class TemporaryFullChargeValidationCommandTests
         Assert.Equal(TemporaryFullChargeValidationCommand.UsageExitCode, exitCode);
         Assert.False(invoked);
         Assert.Equal(
-            Lines("Usage: OpenBlade.Capture validate-temporary-full-charge"),
+            Lines("Usage: OpenBlade.Capture validate-rz09-0528-02c6-temporary-full-charge"),
             output.ToString());
     }
 
