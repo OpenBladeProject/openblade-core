@@ -91,13 +91,41 @@ pub(super) const PRIVATE_AUTOMATION: [&str; 4] = [
     BATTERY_PROTECTION_OVERRIDE,
 ];
 
+/// What a status shows about the observed host and nothing acts on: its
+/// message and `firmwareCompatibility`. A refresh that brings no evidence may
+/// keep it for a while (`status_source::HOST_RETENTION`), so it must reach no
+/// admission. It has no accessor, conversion or `Debug`: all it does is show
+/// itself on a status.
+#[cfg(feature = "installed-service-candidate")]
+#[derive(Clone, PartialEq, Eq)]
+pub(crate) struct HostPresentation {
+    message: String,
+    firmware_compatibility: u8,
+}
+
+#[cfg(feature = "installed-service-candidate")]
+impl HostPresentation {
+    pub(crate) fn new(message: String, firmware_compatibility: u8) -> Self {
+        Self {
+            message,
+            firmware_compatibility,
+        }
+    }
+}
+
 impl Snapshot {
-    /// `firmwareCompatibility`, a public host fact every later projection
-    /// keeps.
+    /// This status showing `host`. `firmwareCompatibility` is a public host
+    /// fact every later projection keeps; the message is the active session's
+    /// alone, and another session keeps its own.
     #[cfg(feature = "installed-service-candidate")]
-    pub(crate) fn with_firmware_compatibility(mut self, compatibility: u8) -> Self {
-        self.feature_fields
-            .insert("firmwareCompatibility".into(), Value::from(compatibility));
+    pub(crate) fn with_host_presentation(mut self, host: &HostPresentation) -> Self {
+        if self.control_access == 0 {
+            self.set_public_message(&host.message);
+        }
+        self.feature_fields.insert(
+            "firmwareCompatibility".into(),
+            Value::from(host.firmware_compatibility),
+        );
         self
     }
 

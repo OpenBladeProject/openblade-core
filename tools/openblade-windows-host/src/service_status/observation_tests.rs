@@ -27,7 +27,9 @@ fn firmware_compatibility_is_managed_s_for_the_exact_model_and_no_claim_elsewher
         let bios = row["bios"].as_str();
         let compatibility = firmware_compatibility(Some("RZ09-0581"), bios);
         assert_eq!(json!(compatibility), row["compatibility"], "{row}");
-        let published = wire(&status(0).with_firmware_compatibility(compatibility));
+        let published = wire(
+            &status(0).with_host_presentation(&HostPresentation::new(String::new(), compatibility)),
+        );
         assert_eq!(published["firmwareCompatibility"], row["compatibility"]);
         for other in [
             Some("RZ09-0528"),

@@ -2200,6 +2200,11 @@ Differences from managed:
 - Lighting does not set `writesBlocked`, where managed folds it in. Native
   resolves a lighting doubt only at the next lighting request, and a blocked
   status would disable the controls that send one.
+- Managed keeps its published status while an observation is late. A native
+  status refresh that brings nothing within its second keeps only the host
+  message and `firmwareCompatibility`, for at most 30 s after the last completed
+  observation and never across a session or power notice. Every other member
+  becomes unknown at once, because the Tray, an Agent or an admission acts on it.
 - Managed counts a read failure at its next observation, which the tray or the
   periodic loop asks for. A verified native device whose read failed owes one
   read every 15 s until it succeeds or the third fails.

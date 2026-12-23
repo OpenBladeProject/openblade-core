@@ -1342,3 +1342,282 @@ async fn a_stalled_metadata_observation_is_no_presence_probe() {
     tokio::time::sleep(Duration::from_secs(1)).await;
     assert_eq!(probe(&mut source, &outcome, 1).await, false);
 }
+
+/// An origin whose lifecycle epoch a test moves; 0 is low power, which has
+/// none.
+struct EpochOrigin(std::sync::atomic::AtomicU64);
+impl EpochOrigin {
+    const FIRST: u64 = 1;
+    const LOW_POWER: u64 = 0;
+    fn new() -> Arc<Self> {
+        Arc::new(Self(Self::FIRST.into()))
+    }
+    fn set(&self, epoch: u64) {
+        self.0.store(epoch, Ordering::Release);
+    }
+}
+impl StatusOrigin for EpochOrigin {
+    fn power_epoch(&self) -> Option<u64> {
+        let epoch = self.0.load(Ordering::Acquire);
+        (epoch != Self::LOW_POWER).then_some(epoch)
+    }
+    fn verify(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn revoke(&self) {}
+    fn confirm_metadata_drain(&self) -> io::Result<()> {
+        Ok(())
+    }
+    fn confirm_transport_drain(&self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+/// A source the test publishes to itself, as its refreshes would.
+fn retaining(origin: &Arc<EpochOrigin>) -> ObservedStatus {
+    let mut source = ObservedStatus::new(|_| panic!("no observer thread"));
+    source.origin = Some(origin.clone());
+    source
+}
+
+/// What one refresh that starts now publishes.
+fn refreshed(source: &mut ObservedStatus, evidence: Option<Evidence>) -> bool {
+    source.refresh_epoch = source.epoch();
+    source.publish(evidence).unwrap()
+}
+
+/// The active status's host message, and both views without the two members
+/// a host presentation shows.
+fn views(source: &ObservedStatus) -> (String, [Value; 2]) {
+    let publication = source.publisher.as_ref().unwrap().borrow().clone();
+    let mut views = [(&publication.active, 0), (&publication.inactive, 1)].map(|(view, access)| {
+        view.verify(access).unwrap();
+        to_value(view).unwrap()
+    });
+    let message = views[0]["message"].as_str().unwrap().to_owned();
+    for view in &mut views {
+        let members = view.as_object_mut().unwrap();
+        members.remove("firmwareCompatibility").unwrap();
+    }
+    views[0].as_object_mut().unwrap().remove("message").unwrap();
+    (message, views)
+}
+
+/// Managed delays its publication while an observation is late. A native
+/// refresh that brings no evidence keeps the host the last one showed, and
+/// clears every other fact exactly as a source that retains nothing does, so
+/// whatever acts on the status or on the Fan Stop evidence fails closed.
+#[tokio::test(start_paused = true)]
+async fn a_missed_refresh_keeps_the_shown_host_and_clears_everything_else() {
+    type Observed = fn() -> Evidence;
+    let cases: [Observed; 4] = [
+        || Evidence {
+            controllers: vec!["RazerAppEngine".to_owned()],
+            controller_warning: None,
+            ..evidence(matched(HidMetadata::Candidate), Power::Battery)
+        },
+        || Evidence {
+            controller_warning: None,
+            #[cfg(feature = "service-hyperboost-v1")]
+            hyperboost: HyperBoostStatus {
+                pad: HyperBoostStatus::PAD_PRESENT,
+                restore_pending: Some(true),
+                journal_blocked: Some(true),
+                blockers: Some(vec!["RazerAppEngine".to_owned()]),
+            },
+            ..evidence(matched(HidMetadata::Candidate), Power::ExternalUnknown)
+        },
+        || evidence(matched(HidMetadata::NoCandidate), Power::ExternalUnknown),
+        || evidence(DeviceMetadata::Unsupported, Power::Battery),
+    ];
+    for observed in cases {
+        let mut source = retaining(&EpochOrigin::new());
+        let mut control = ObservedStatus::new(|_| panic!("no observer thread"));
+        refreshed(&mut source, Some(observed()));
+        refreshed(&mut control, Some(observed()));
+        let (shown, _) = views(&source);
+        assert_eq!(shown, views(&control).0);
+        let compatibility = |source: &ObservedStatus| {
+            let publication = source.publisher.as_ref().unwrap().borrow().clone();
+            [&publication.active, &publication.inactive]
+                .map(|view| to_value(view).unwrap()["firmwareCompatibility"].clone())
+        };
+        let compatible = compatibility(&source);
+
+        for _ in 0..2 {
+            refreshed(&mut source, None);
+            refreshed(&mut control, None);
+            assert_eq!(views(&source).0, shown);
+            assert_eq!(compatibility(&source), compatible);
+            assert_eq!(views(&source).1, views(&control).1);
+            assert!(source.last.as_ref().unwrap().1 == control.last.as_ref().unwrap().1);
+            #[cfg(feature = "service-fan-stop-guardian-client-v1")]
+            assert!(!source.fan_stop_startup.evident());
+        }
+        assert!(views(&control).0.contains("Device identity is unavailable"));
+    }
+}
+
+/// The first publication has no host to keep, and a source without a
+/// lifecycle epoch never keeps one.
+#[tokio::test(start_paused = true)]
+async fn a_missed_refresh_without_a_confirmed_host_is_unknown() {
+    const UNKNOWN: &str = "Device identity is unavailable";
+    let origin = EpochOrigin::new();
+    let mut source = retaining(&origin);
+    refreshed(&mut source, None);
+    assert!(views(&source).0.contains(UNKNOWN));
+    origin.set(EpochOrigin::LOW_POWER);
+    refreshed(
+        &mut source,
+        Some(evidence(matched(HidMetadata::Candidate), Power::Battery)),
+    );
+    refreshed(&mut source, None);
+    assert!(views(&source).0.contains(UNKNOWN));
+}
+
+/// A retained host ends `HOST_RETENTION` after the last evidence, however
+/// many refreshes missed in between; an origin tick ends it without waiting
+/// for the next refresh.
+#[tokio::test(start_paused = true)]
+async fn a_retained_host_expires_after_its_window() {
+    const STEP: Duration = Duration::from_secs(2);
+    let mut source = retaining(&EpochOrigin::new());
+    refreshed(
+        &mut source,
+        Some(evidence(matched(HidMetadata::Candidate), Power::Battery)),
+    );
+    let confirmed = Instant::now();
+    let shown = views(&source).0;
+    while confirmed.elapsed() < HOST_RETENTION {
+        tokio::time::advance(STEP).await;
+        refreshed(&mut source, None);
+        assert!(!source.end_retained_host().unwrap());
+        assert_eq!(views(&source).0, shown, "{:?}", confirmed.elapsed());
+    }
+    assert_eq!(confirmed.elapsed(), HOST_RETENTION);
+    tokio::time::advance(Duration::from_millis(1)).await;
+    assert!(source.end_retained_host().unwrap());
+    assert!(views(&source).0.contains("Device identity is unavailable"));
+    assert!(!source.end_retained_host().unwrap());
+    // Nothing brings it back but evidence.
+    assert!(!refreshed(&mut source, None));
+}
+
+/// A completed observation that says something else is published at once and
+/// is what the next missed refresh keeps.
+#[tokio::test(start_paused = true)]
+async fn a_completed_observation_replaces_a_retained_host_at_once() {
+    for (device, message) in [
+        (
+            DeviceMetadata::Unavailable,
+            "Device identity is unavailable",
+        ),
+        (DeviceMetadata::Unsupported, "No verified supported device"),
+        (matched(HidMetadata::NoCandidate), "no matching control HID"),
+        (matched(HidMetadata::Ambiguous), "ambiguous control HID"),
+    ] {
+        let mut source = retaining(&EpochOrigin::new());
+        refreshed(
+            &mut source,
+            Some(evidence(matched(HidMetadata::Candidate), Power::Battery)),
+        );
+        refreshed(&mut source, None);
+        assert!(!views(&source).0.contains(message));
+        refreshed(&mut source, Some(evidence(device, Power::Battery)));
+        assert!(views(&source).0.contains(message));
+        refreshed(&mut source, None);
+        assert!(views(&source).0.contains(message));
+    }
+}
+
+/// A session or power notice moves the lifecycle epoch, and low power has
+/// none. Either ends a retained host at the next origin tick; a host the last
+/// refresh confirmed stays shown until a refresh misses.
+#[tokio::test(start_paused = true)]
+async fn a_lifecycle_boundary_ends_a_retained_host() {
+    let host = || Some(evidence(matched(HidMetadata::Candidate), Power::Battery));
+    for boundary in [EpochOrigin::FIRST + 1, EpochOrigin::LOW_POWER] {
+        let origin = EpochOrigin::new();
+        let mut source = retaining(&origin);
+        refreshed(&mut source, host());
+        let shown = views(&source).0;
+        refreshed(&mut source, None);
+        origin.set(boundary);
+        assert!(source.end_retained_host().unwrap(), "{boundary}");
+        assert_ne!(views(&source).0, shown);
+        // The epoch coming back restores nothing.
+        origin.set(EpochOrigin::FIRST);
+        assert!(!refreshed(&mut source, None), "{boundary}");
+
+        origin.set(EpochOrigin::FIRST);
+        refreshed(&mut source, host());
+        origin.set(boundary);
+        assert!(!source.end_retained_host().unwrap(), "{boundary}");
+        assert_eq!(views(&source).0, shown);
+        refreshed(&mut source, None);
+        assert_ne!(views(&source).0, shown);
+    }
+
+    // Evidence of a refresh that began before the boundary confirms no host
+    // after it.
+    let origin = EpochOrigin::new();
+    let mut source = retaining(&origin);
+    source.refresh_epoch = source.epoch();
+    origin.set(EpochOrigin::FIRST + 1);
+    source.publish(host()).unwrap();
+    let shown = views(&source).0;
+    refreshed(&mut source, None);
+    assert_ne!(views(&source).0, shown);
+}
+
+/// The guarded source end to end: a stalled observer keeps the shown host,
+/// and the origin tick after a boundary publishes the decorated unknown one.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[tokio::test]
+async fn an_origin_tick_ends_the_retained_host_of_a_stalled_observer() {
+    let stalled = Arc::new(AtomicBool::new(false));
+    let stall = stalled.clone();
+    let origin = EpochOrigin::new();
+    let mailbox = super::super::mailbox_read::MailboxSource::compose(origin.clone(), || {
+        Err(invalid("no reader"))
+    })
+    .unwrap();
+    let mut source = compose_guarded_status(
+        ObservedStatus::new(move |cancel| {
+            while stall.load(Ordering::Acquire) && !cancel.load(Ordering::Acquire) {
+                std::thread::park_timeout(Duration::from_millis(1));
+            }
+            evidence(matched(HidMetadata::Candidate), Power::Battery)
+        }),
+        origin.clone(),
+        mailbox,
+    );
+    let shown = to_value(source.snapshot(SYSTEM, Instant::now()).await.unwrap()).unwrap();
+    assert_eq!(shown["activePowerSource"], 1);
+    stalled.store(true, Ordering::Release);
+    let late = to_value(source.snapshot(SYSTEM, Instant::now()).await.unwrap()).unwrap();
+    assert_eq!(late["message"], shown["message"]);
+    assert_eq!(
+        late["firmwareCompatibility"],
+        shown["firmwareCompatibility"]
+    );
+    assert_eq!(late["activePowerSource"], 3);
+    assert_eq!(late["writesBlocked"], true);
+
+    let feed = source.publications().unwrap();
+    let message = || to_value(&feed.borrow().active).unwrap()["message"].clone();
+    source.process_power_source().await.unwrap();
+    assert_eq!(message(), shown["message"]);
+    origin.set(EpochOrigin::LOW_POWER);
+    source.process_power_source().await.unwrap();
+    let ended = message();
+    let ended = ended.as_str().unwrap();
+    assert!(
+        ended.starts_with("Device identity is unavailable."),
+        "{ended}"
+    );
+    assert!(ended.contains("could not start reading"), "{ended}");
+    stalled.store(false, Ordering::Release);
+    source.drain().await.unwrap();
+}

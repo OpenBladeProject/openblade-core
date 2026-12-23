@@ -20,11 +20,17 @@ use super::{
 use crate::service_frame::invalid;
 #[cfg(feature = "service-hyperboost-v1")]
 use crate::service_status::HyperBoostStatus;
+use crate::service_status::observation::HostPresentation;
 
 #[cfg(any(test, feature = "service-hardware-compile-check"))]
 use super::FirmwareSource;
 
 const REFRESH_BUDGET: Duration = Duration::from_secs(1);
+/// How long a status keeps showing the last observed host while refreshes
+/// bring no evidence. Managed keeps its published status for as long as an
+/// observation is late; the one observation fact it bounds is Windows AC
+/// presence (`ExternalPresenceFreshness`), whose window this is.
+const HOST_RETENTION: Duration = Duration::from_secs(30);
 const CONTROLLER_UNKNOWN: &str = "Competing controller observation is unavailable.";
 
 enum DeviceMetadata {
@@ -66,6 +72,41 @@ fn firmware_compatibility(device: Option<&DeviceMetadata>) -> u8 {
         _ => (None, None),
     };
     crate::service_status::observation::firmware_compatibility(model, bios)
+}
+
+/// What a status shows about the observed host, or about none.
+fn host_presentation(device: Option<&DeviceMetadata>) -> HostPresentation {
+    let message = match device {
+        Some(DeviceMetadata::Unsupported) => {
+            "No verified supported device is available.".to_owned()
+        }
+        Some(DeviceMetadata::MatchedHost { model, hid, .. }) => {
+            let detail = match hid {
+                HidMetadata::NoCandidate => "no matching control HID metadata",
+                HidMetadata::Candidate => "matching control HID metadata",
+                HidMetadata::Ambiguous => "ambiguous control HID metadata",
+                HidMetadata::Unavailable => "control HID metadata unavailable",
+            };
+            if cfg!(feature = "service-mailbox-observation-v1") {
+                format!(
+                    "Matched {model} host ({detail}). Request a thermal observation to read its settings. Native controls remain unavailable."
+                )
+            } else {
+                format!(
+                    "Matched {model} host ({detail}). Firmware observation denied: adapter, activity and managed drain admission are unavailable."
+                )
+            }
+        }
+        Some(DeviceMetadata::Unavailable) | None => {
+            if cfg!(feature = "service-mailbox-observation-v1") {
+                "Device identity is unavailable. No fresh thermal observation is confirmed."
+                    .to_owned()
+            } else {
+                "Device identity is unavailable. Firmware observation denied: adapter, activity and managed drain admission are unavailable.".to_owned()
+            }
+        }
+    };
+    HostPresentation::new(message, firmware_compatibility(device))
 }
 
 /// Managed `displayBrightnessHidAvailability` for the observed host
@@ -119,9 +160,12 @@ struct Evidence {
     hyperboost: HyperBoostStatus,
 }
 
+/// What the last refresh itself established, or the unknown state when it
+/// brought no evidence. Admission, convergence, the Tray and the Agents act on
+/// these, so a missed refresh clears them: none is retained, except the
+/// pending HyperBoost restore, which only blocks.
 #[derive(PartialEq, Eq)]
-struct StatusFields {
-    message: String,
+struct AdmissionFields {
     on_battery: bool,
     // Windows reports AC online (managed `HasFreshExternalPowerPresence`):
     // the only presence evidence a source classified as external has.
@@ -129,7 +173,6 @@ struct StatusFields {
     unsupported_laptop: bool,
     // The host matched the model with reviewed Fan Stop evidence.
     fan_stop_evidence: bool,
-    firmware_compatibility: u8,
     // The guardian reservation read at start was not Clear.
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_recovery: bool,
@@ -139,6 +182,25 @@ struct StatusFields {
     hyperboost: HyperBoostStatus,
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     display_brightness_hid: u8,
+}
+
+/// The host presentation of the last refresh that brought evidence.
+struct ConfirmedHost {
+    presentation: HostPresentation,
+    at: Instant,
+    /// The lifecycle epoch that refresh started in.
+    epoch: u64,
+    /// A later refresh brought no evidence, so the status retains it.
+    retained: bool,
+}
+
+impl ConfirmedHost {
+    /// Whether it may still be shown without new evidence: within
+    /// `HOST_RETENTION`, and in the epoch it was observed in. A session or
+    /// power notice changes the epoch and low power has none.
+    fn stands(&self, epoch: Option<u64>) -> bool {
+        epoch == Some(self.epoch) && self.at.elapsed() <= HOST_RETENTION
+    }
 }
 
 type ReadEvidence = dyn Fn(&AtomicBool) -> Evidence + Send + Sync;
@@ -167,7 +229,13 @@ struct ObservedStatus {
     #[cfg(any(test, feature = "service-hardware-compile-check"))]
     firmware: Option<FirmwareSource>,
     refresh: Option<Refresh>,
-    last: Option<(i64, StatusFields)>,
+    last: Option<(i64, AdmissionFields, HostPresentation)>,
+    /// The origin whose lifecycle epoch bounds a retained host presentation;
+    /// without one nothing is retained.
+    origin: Option<Arc<dyn StatusOrigin>>,
+    /// The epoch the last started refresh began in.
+    refresh_epoch: Option<u64>,
+    host: Option<ConfirmedHost>,
     observed_at: Option<Instant>,
     publisher: Option<watch::Sender<Arc<Publication>>>,
     metadata: Option<Arc<Publication>>,
@@ -193,6 +261,9 @@ impl ObservedStatus {
             firmware: None,
             refresh: None,
             last: None,
+            origin: None,
+            refresh_epoch: None,
+            host: None,
             observed_at: None,
             publisher: None,
             metadata: None,
@@ -203,6 +274,10 @@ impl ObservedStatus {
             #[cfg(feature = "service-mailbox-observation-v1")]
             probe: None,
         }
+    }
+
+    fn epoch(&self) -> Option<u64> {
+        self.origin.as_ref()?.power_epoch()
     }
 
     async fn refresh(&mut self) -> io::Result<Option<Evidence>> {
@@ -219,6 +294,7 @@ impl ObservedStatus {
             }
             prior.finish()?;
         }
+        self.refresh_epoch = self.epoch();
         let deadline = Instant::now() + REFRESH_BUDGET;
         let cancel = Arc::new(AtomicBool::new(false));
         let worker_cancel = cancel.clone();
@@ -292,6 +368,45 @@ impl ObservedStatus {
         self.publisher = None;
     }
 
+    /// Confirms the host `evidence` presents, or retains the confirmed one
+    /// while it stands. It changes what is shown only: every admission field
+    /// comes from `evidence` itself.
+    fn present_host(&mut self, evidence: Option<&Evidence>) -> HostPresentation {
+        if let Some(evidence) = evidence {
+            let presentation = host_presentation(Some(&evidence.device));
+            self.host = self.refresh_epoch.map(|epoch| ConfirmedHost {
+                presentation: presentation.clone(),
+                at: Instant::now(),
+                epoch,
+                retained: false,
+            });
+            return presentation;
+        }
+        let epoch = self.epoch();
+        self.host = self.host.take().filter(|host| host.stands(epoch));
+        match &mut self.host {
+            Some(host) => {
+                host.retained = true;
+                host.presentation.clone()
+            }
+            None => host_presentation(None),
+        }
+    }
+
+    /// Ends a retained host presentation that no longer stands; true when it
+    /// published the unknown one. The origin tick asks, so a lifecycle
+    /// boundary does not wait for the next refresh.
+    fn end_retained_host(&mut self) -> io::Result<bool> {
+        let epoch = self.epoch();
+        let ended = self.publisher.is_some()
+            && self
+                .host
+                .as_ref()
+                .is_some_and(|host| host.retained && !host.stands(epoch));
+        // The last refresh brought no evidence, so nothing else changes.
+        if ended { self.publish(None) } else { Ok(false) }
+    }
+
     /// Publishes the observed metadata; false when it repeats the last one.
     /// Each completed enumeration is one presence probe. A refresh that
     /// brought back none (a stalled or still-running observer, which also
@@ -302,44 +417,13 @@ impl ObservedStatus {
         if let (Some(probe), Some(evidence)) = (&self.probe, &evidence) {
             probe.probed(evidence.present());
         }
-        let message = match evidence.as_ref().map(|current| &current.device) {
-            Some(DeviceMetadata::Unsupported) => {
-                "No verified supported device is available.".to_owned()
-            }
-            Some(DeviceMetadata::MatchedHost { model, hid, .. }) => {
-                let detail = match hid {
-                    HidMetadata::NoCandidate => "no matching control HID metadata",
-                    HidMetadata::Candidate => "matching control HID metadata",
-                    HidMetadata::Ambiguous => "ambiguous control HID metadata",
-                    HidMetadata::Unavailable => "control HID metadata unavailable",
-                };
-                if cfg!(feature = "service-mailbox-observation-v1") {
-                    format!(
-                        "Matched {model} host ({detail}). Request a thermal observation to read its settings. Native controls remain unavailable."
-                    )
-                } else {
-                    format!(
-                        "Matched {model} host ({detail}). Firmware observation denied: adapter, activity and managed drain admission are unavailable."
-                    )
-                }
-            }
-            Some(DeviceMetadata::Unavailable) | None => {
-                if cfg!(feature = "service-mailbox-observation-v1") {
-                    "Device identity is unavailable. No fresh thermal observation is confirmed."
-                        .to_owned()
-                } else {
-                    "Device identity is unavailable. Firmware observation denied: adapter, activity and managed drain admission are unavailable.".to_owned()
-                }
-            }
-        };
+        let host = self.present_host(evidence.as_ref());
         let unsupported_laptop = matches!(
             evidence.as_ref().map(|current| &current.device),
             Some(DeviceMetadata::Unsupported)
         );
         let fan_stop_evidence =
             has_fan_stop_evidence(evidence.as_ref().map(|current| &current.device));
-        let firmware_compatibility =
-            firmware_compatibility(evidence.as_ref().map(|current| &current.device));
         // The guardian controller's projection reads the evidence from the
         // handle it shares with this status (`current_policy`).
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -354,7 +438,7 @@ impl ObservedStatus {
             let prior = self
                 .last
                 .as_ref()
-                .map_or(HyperBoostStatus::UNOBSERVED, |(_, last)| {
+                .map_or(HyperBoostStatus::UNOBSERVED, |(_, last, _)| {
                     last.hyperboost.clone()
                 });
             match evidence.as_ref() {
@@ -381,13 +465,11 @@ impl ObservedStatus {
                 )
             },
         );
-        let fields = StatusFields {
-            message,
+        let fields = AdmissionFields {
             on_battery: power == Power::Battery,
             external_power_present: power == Power::ExternalUnknown,
             unsupported_laptop,
             fan_stop_evidence,
-            firmware_compatibility,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_recovery: self.fan_stop_startup.fenced(),
             controllers,
@@ -402,8 +484,8 @@ impl ObservedStatus {
         // (`writesBlocked`, `with_external_power_presence`), so unknown
         // versus unclassified external power is a new revision.
         let revision = match &self.last {
-            Some((_, last)) if *last == fields => return Ok(false),
-            Some((revision, _)) => (*revision)
+            Some((_, last, shown)) if *last == fields && *shown == host => return Ok(false),
+            Some((revision, ..)) => (*revision)
                 .max(
                     self.publisher
                         .as_ref()
@@ -424,7 +506,7 @@ impl ObservedStatus {
                 message,
             )
             .with_fan_stop_evidence(fields.fan_stop_evidence)
-            .with_firmware_compatibility(fields.firmware_compatibility)
+            .with_host_presentation(&host)
             .with_external_power_presence(fields.external_power_present);
             #[cfg(feature = "service-fan-stop-v1")]
             let status = status.with_fan_stop_recovery(fields.fan_stop_recovery);
@@ -435,7 +517,7 @@ impl ObservedStatus {
             status
         };
         let publication = Arc::new(Publication {
-            active: project(0, fields.message.clone()),
+            active: project(0, String::new()),
             inactive: project(
                 1,
                 "Another Windows session currently controls OpenBlade hardware.".to_owned(),
@@ -447,7 +529,7 @@ impl ObservedStatus {
         } else {
             self.publisher = Some(watch::Sender::new(publication));
         }
-        self.last = Some((revision, fields));
+        self.last = Some((revision, fields, host));
         Ok(true)
     }
 }
@@ -523,6 +605,7 @@ impl ObservedStatus {
     fn begin_drain(&mut self) {
         self.read = None;
         self.last = None;
+        self.host = None;
         self.observed_at = None;
         self.publisher = None;
         if let Some(refresh) = &self.refresh {
@@ -628,6 +711,7 @@ pub(super) fn native_status_source(
                 super::thermal_mutation::new_fan_stop_operation,
             );
         }
+        inner.origin = Some(origin.clone());
         GuardedStatus {
             inner,
             power_epoch: None,
@@ -655,8 +739,8 @@ fn compose_guarded_status(
     origin: Arc<dyn StatusOrigin>,
     #[cfg(feature = "service-mailbox-observation-v1")] mailbox: super::mailbox_read::MailboxSource,
 ) -> Box<dyn StatusSource> {
-    #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(unused_mut))]
     let mut inner = inner;
+    inner.origin = Some(origin.clone());
     #[cfg(feature = "service-mailbox-observation-v1")]
     {
         inner.probe = Some(mailbox.clone());
@@ -797,10 +881,20 @@ impl GuardedStatus {
         let Some((power, changed)) = inner.observe_power().await? else {
             return Ok(None);
         };
-        if changed && let (Some(publisher), Some(metadata)) = (&inner.publisher, &inner.metadata) {
-            mailbox.decorate(publisher, metadata.clone())?;
+        if changed {
+            Self::decorate_metadata(inner, mailbox)?;
         }
         Ok(Some(power))
+    }
+    #[cfg(feature = "service-mailbox-observation-v1")]
+    fn decorate_metadata(
+        inner: &ObservedStatus,
+        mailbox: &super::mailbox_read::MailboxSource,
+    ) -> io::Result<()> {
+        if let (Some(publisher), Some(metadata)) = (&inner.publisher, &inner.metadata) {
+            mailbox.decorate(publisher, metadata.clone())?;
+        }
+        Ok(())
     }
     #[cfg(feature = "service-temporary-charge-v1")]
     fn publish_battery_update(
@@ -1283,6 +1377,15 @@ impl StatusSource for GuardedStatus {
     }
     fn process_power_source(&mut self) -> Pending<'_, ()> {
         Box::pin(async move {
+            #[cfg_attr(
+                not(feature = "service-mailbox-observation-v1"),
+                allow(unused_variables)
+            )]
+            let ended = self.inner.end_retained_host()?;
+            #[cfg(feature = "service-mailbox-observation-v1")]
+            if ended {
+                Self::decorate_metadata(&self.inner, &self.mailbox)?;
+            }
             let epoch = self.origin.power_epoch();
             // Whether the temporary-charge source event below already
             // attempted this tick's Windows power observation.
@@ -2554,7 +2657,6 @@ pub(super) fn injected_mutation_source(
     )]
     lifecycle: InjectedLifecycle,
 ) -> Box<dyn StatusSource> {
-    #[cfg_attr(not(feature = "service-brightness-hid-usage-v1"), allow(unused_mut))]
     let mut source = GuardedStatus {
         origin,
         mailbox,
@@ -2604,6 +2706,7 @@ pub(super) fn injected_mutation_source(
             }
         }),
     };
+    source.inner.origin = Some(source.origin.clone());
     #[cfg(feature = "service-brightness-hid-usage-v1")]
     {
         source.inner.brightness = source

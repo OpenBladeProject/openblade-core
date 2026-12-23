@@ -595,6 +595,44 @@ async fn no_supply_query_is_sent_where_no_stop_could_be_admitted() {
     guarded.rig.stop().await;
 }
 
+/// A status refresh that misses its budget keeps showing the host it last
+/// observed, and is no Fan Stop evidence: it admits no supply query and no
+/// Stop, as before the host was shown.
+#[tokio::test]
+async fn a_late_status_refresh_shows_the_host_and_admits_no_stop() {
+    const HOST: &str = "Matched RZ09-0581 host (matching control HID metadata).";
+    let guarded = guarded();
+    let host = |reply: &Value| {
+        let message = reply["status"]["message"].as_str().unwrap();
+        (
+            message.contains(HOST),
+            reply["status"]["firmwareCompatibility"].clone(),
+        )
+    };
+    let shown = guarded.rig.get().await;
+    assert_eq!(host(&shown), (true, json!(1)));
+    assert!(guarded.observes().await);
+    assert!(guarded.hold().evident());
+    assert_eq!(guarded.supply_sends(), 1);
+
+    guarded
+        .rig
+        .metadata
+        .fetch_or(OBSERVER_EXPIRES, Ordering::AcqRel);
+    let late = guarded.rig.get().await;
+    assert_eq!(host(&late), (true, json!(1)));
+    assert_eq!(late["status"]["writesBlocked"], true);
+    assert_eq!(late["status"]["fanStopStatus"]["canStop"], false);
+    assert!(!guarded.hold().evident());
+    guarded.age_supply(INTERVAL);
+    guarded.observes().await;
+    assert_eq!(guarded.supply_sends(), 1);
+    let reply = guarded.rig.request(mode(1, 1)).await;
+    assert_ne!(reply["result"]["status"], 0, "{reply}");
+    assert_eq!(guarded.rig.port.state.lock().unwrap().writes, 0);
+    guarded.rig.stop().await;
+}
+
 /// A supply query that is not read clears the kept class, so `canStop` is
 /// false, and is not sent again within the shared back-off, however often
 /// the reader observes; the thermal reading beside it still publishes.
