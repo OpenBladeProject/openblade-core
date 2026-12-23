@@ -134,7 +134,7 @@ public sealed partial class ServiceControlRuntimeTests
     }
 
     // A journal from before the pair was recorded cannot prove the state is
-    // unchanged. The user's own retry may still run; nothing else may.
+    // unchanged. The user's own retry may still run; the automatic restore below may not.
     [Theory]
     [InlineData("same", ControlOperationStatus.Applied)]
     [InlineData("changed", ControlOperationStatus.Blocked)]
@@ -178,5 +178,43 @@ public sealed partial class ServiceControlRuntimeTests
             Assert.Equal(PerformancePreset.Silent, context.Device.ConfirmedState.Performance);
             Assert.Null(journal.Journal);
         }
+    }
+
+    [Theory]
+    [InlineData("same", true)]
+    [InlineData("changed", false)]
+    [InlineData("unrecorded", false)]
+    public async Task UnofferedLevels_AutomaticHyperBoostRestoreNeedsTheRecordedPair(string recorded, bool restores)
+    {
+        var journal = new RecordingHyperBoostOwnershipJournalStore();
+        TestContext context = CreateContext(providerAvailable: true, initialPowerSource: PowerSource.Battery,
+            hyperBoostPadDiscoverySource: new FixedCoolingPadDiscoverySource(CoolingPadConnectionState.Absent),
+            hyperBoostOwnershipJournalStore: journal);
+        ConfigurePadlessHyperBoost(context);
+        context.Device.UseScopedPerformanceFanRead = true;
+        context.Device.ConfirmedState = AtLevels(context.Device.ConfirmedState, null, UnofferedHigh);
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        journal.Journal = new HyperBoostOwnershipJournal(HyperBoostOwnershipJournalState.RestorePending,
+            PerformancePreset.Balanced, RequiresCoolingPad: false, DateTimeOffset.UtcNow)
+        {
+            RestoreIntent = new HyperBoostRestoreIntent(PerformancePreset.BatterySaver, CustomPerformance: null,
+                GpuClockTuning: null, FanControlSettings.FromLegacy(FanMode.Automatic)),
+            RecoveryBaseline = new HyperBoostRecoveryBaseline(PerformancePreset.Custom, FanMode.Automatic,
+                HyperBoostActive: false, UnofferedCustomPerformance: recorded switch
+                {
+                    "same" => UnofferedHigh,
+                    "changed" => UnofferedBoost,
+                    _ => null,
+                }),
+            RestoreRetryDisposition = HyperBoostRestoreRetryDisposition.DeferredPreSubmission,
+            RestoreRetryTarget = HyperBoostRestoreRetryTarget.CurrentPowerDestination,
+        };
+        int before = context.Device.TotalSetterCalls;
+
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+
+        Assert.Equal(restores, context.Device.TotalSetterCalls > before);
+        Assert.Equal(restores, journal.Journal is null);
+        Assert.Equal(!restores, context.Runtime.GetStatus().WritesBlocked);
     }
 }

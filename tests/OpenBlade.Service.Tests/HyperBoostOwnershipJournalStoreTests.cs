@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using OpenBlade.Contracts;
 using OpenBlade.Service;
 
@@ -144,6 +145,38 @@ public sealed class HyperBoostOwnershipJournalStoreTests : IDisposable
 
         Assert.False(loaded.Invalid);
         Assert.Equal(expected, loaded.Journal);
+    }
+
+    // The recorded pair belongs to Custom without offered levels.
+    [Theory]
+    [InlineData(PerformancePreset.Balanced, false)]
+    [InlineData(PerformancePreset.Custom, true)]
+    public async Task Load_ContradictoryUnofferedPairFailsClosed(PerformancePreset performance, bool offeredLevels)
+    {
+        string path = Path.Combine(directory, "contradictory.json");
+        var store = new HyperBoostOwnershipJournalStore(path);
+        await store.WriteAsync(new HyperBoostOwnershipJournal(HyperBoostOwnershipJournalState.RestorePending,
+            PerformancePreset.Balanced, RequiresCoolingPad: false, DateTimeOffset.UtcNow)
+        {
+            RecoveryBaseline = new HyperBoostRecoveryBaseline(PerformancePreset.Custom, FanMode.Automatic,
+                HyperBoostActive: false,
+                UnofferedCustomPerformance: new(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High)),
+        }, CancellationToken.None);
+        JsonNode document = JsonNode.Parse(await File.ReadAllTextAsync(path))!;
+        JsonNode baseline = document["recoveryBaseline"]!;
+        JsonNode pair = baseline["unofferedCustomPerformance"]!;
+        baseline["performance"] = (int)performance;
+        if (offeredLevels)
+        {
+            baseline["customPerformance"] = JsonNode.Parse(
+                $$"""{"cpu":{{pair["cpu"]!.ToJsonString()}},"gpu":{{pair["gpu"]!.ToJsonString()}}}""");
+        }
+        await File.WriteAllTextAsync(path, document.ToJsonString());
+
+        HyperBoostOwnershipJournalLoadResult loaded = await store.LoadAsync(CancellationToken.None);
+
+        Assert.True(loaded.Invalid);
+        Assert.Null(loaded.Journal);
     }
 
     [Fact]
