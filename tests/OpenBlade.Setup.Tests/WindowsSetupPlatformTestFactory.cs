@@ -28,6 +28,7 @@ internal static class WindowsSetupPlatformTestFactory
         ISignInTaskScheduler? signInTaskScheduler = null,
         IPawnIoPrerequisite? pawnIoPrerequisite = null,
         ISetupGuardianQuiescenceGuard? guardianQuiescenceGuard = null,
+        TimeSpan? guardianExitTimeout = null,
         IAuthenticatedNativePackage? nativePackage = null,
         Guid nativeRequest = default)
     {
@@ -57,7 +58,8 @@ internal static class WindowsSetupPlatformTestFactory
                 // Unit fixtures must not consult installed guardian records or
                 // enumerate real helpers. Guardian behavior tests inject their
                 // own guard with controlled paths and process observations.
-                GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance), nativePackage, nativeRequest);
+                GuardianQuiescenceGuard: guardianQuiescenceGuard ?? AcceptingGuardianQuiescenceGuard.Instance,
+                GuardianExitTimeout: guardianExitTimeout), nativePackage, nativeRequest);
         platform.ReadPredecessorService = _ => throw NotScripted("the service configuration");
         platform.RetainPredecessorProcess = (_, _, _) => throw NotScripted("the Service's process");
         platform.OpenNativeProductStore = () => throw NotScripted("the native store");

@@ -120,6 +120,29 @@ public sealed class SetupGuardianQuiescenceGuardTests
         Assert.Equal(refused, helper.Disposed);
     }
 
+    // After its Service stopped, a guardian gets a limited time to end.
+    [Theory]
+    [InlineData(0, 1)]
+    [InlineData(null, 3)]
+    public async Task SetupWaitsForTheGuardianOfAStoppedService(int? seconds, int looks)
+    {
+        var paths = Paths(Path.Combine(Path.GetTempPath(), "ob-guard-wait"));
+        int seen = 0;
+        string helper = Path.Combine(paths.InstallDirectory, "OpenBlade.FanStop.Guardian.exe");
+        // The third look finds a guardian of another installation, which does not block.
+        var process = new ObservedProcess(() => ++seen < 3 ? helper : Path.Combine(paths.ProgramFilesRoot, "Other", "OpenBlade.FanStop.Guardian.exe"));
+        var service = new ServiceExitControl(SetupServiceState.Stopped);
+        var platform = WindowsSetupPlatformTestFactory.Create(paths: paths, serviceControl: service,
+            guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(paths, new Processes([process]), _ => throw new FileNotFoundException()),
+            guardianExitTimeout: seconds is { } limit ? TimeSpan.FromSeconds(limit) : null);
+
+        var refusal = await Record.ExceptionAsync(() => platform.PrepareServiceForInstallAsync(CancellationToken.None));
+
+        Assert.Equal(seconds is not null, refusal is InvalidOperationException);
+        Assert.Equal(looks, seen);
+        Assert.Equal(0, process.Waits);
+    }
+
     [Theory]
     [InlineData("Other")]
     [InlineData(@"Data\OpenBlade.NativeEpochs.old")]
