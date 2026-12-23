@@ -373,6 +373,7 @@ fn helper() -> Helper {
         started_at: time::parse_offset("2026-12-17T08:00:00.25Z").unwrap(),
         version: "0.0.0".into(),
         path_hash: "AB".repeat(32),
+        created_at: time::parse_offset("2026-12-17T07:59:30.5Z"),
     }
 }
 
@@ -397,7 +398,7 @@ fn the_marker_is_created_once_and_released_only_unchanged() {
     assert_eq!(
         std::fs::read_to_string(&path).unwrap(),
         format!(
-            r#"{{"Version":1,"BootIdentity":"{BOOT}","HelperProcessId":4321,"HelperStartedAt":"2026-12-17T08:00:00.25+00:00","HelperVersion":"0.0.0","ExecutablePathHash":"{}"}}"#,
+            r#"{{"Version":1,"BootIdentity":"{BOOT}","HelperProcessId":4321,"HelperStartedAt":"2026-12-17T08:00:00.25+00:00","HelperVersion":"0.0.0","ExecutablePathHash":"{}","OwnerCreatedAt":"2026-12-17T07:59:30.5+00:00","Latched":false}}"#,
             "AB".repeat(32)
         )
     );
@@ -425,7 +426,8 @@ fn the_marker_is_created_once_and_released_only_unchanged() {
         lease.complete_cleanly().err().unwrap().reason,
         "WindowsOwnershipMarkerChanged"
     );
-    assert!(path.exists());
+    // Its latch changes only its own marker.
+    assert_eq!(std::fs::read(&path).unwrap(), br#"{"Version":1}"#);
     let _ = std::fs::remove_dir_all(directory);
 }
 
@@ -485,6 +487,39 @@ fn previous() -> Marker {
         helper_started_at: helper().started_at,
         helper_version: Some("0.0.0".into()),
         executable_path_hash: Some("AB".repeat(32)),
+        owner_created_at: None,
+        latched: false,
+    }
+}
+
+/// The native members never change what managed binds or discards, and one
+/// that does not read keeps the marker of this boot.
+#[test]
+fn an_unreadable_native_member_proves_nothing() {
+    let native = |members: &str| {
+        let json = previous().encode();
+        let json = json.replace(r#","OwnerCreatedAt":null,"Latched":false"#, members);
+        Marker::bind(json.as_bytes()).unwrap().unwrap()
+    };
+    assert_eq!(native(""), previous());
+    let created = time::parse_offset("2026-12-17T07:59:30.5Z");
+    assert_eq!(
+        native(r#","OwnerCreatedAt":"2026-12-17T07:59:30.5+00:00""#).owner_created_at,
+        created
+    );
+    for unreadable in ["7", "null", r#""yesterday""#, r#""2026-12-17T07:59:30""#] {
+        let marker = native(&format!(r#","OwnerCreatedAt":{unreadable}"#));
+        assert_eq!(marker.owner_created_at, None, "{unreadable}");
+    }
+    for latched in ["true", "null", "0", r#""false""#] {
+        let marker = native(&format!(r#","Latched":{latched}"#));
+        assert!(marker.latched, "{latched}");
+        let later = Ticks(now().0 + 864_000_000_000);
+        assert!(can_discard(
+            Some(&marker),
+            "2026-12-18T12:00:00.0000000Z",
+            later
+        ));
     }
 }
 

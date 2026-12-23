@@ -8,7 +8,18 @@
 //! - A clean retirement deletes it after checking it is still this
 //!   lifetime's marker. Any other end keeps it.
 //! - A kept marker refuses the next start (`WindowsOwnershipRecoveryRequired`)
-//!   until it provably comes from an earlier Windows boot (`can_discard`).
+//!   until it provably comes from an earlier Windows boot (`can_discard`), or
+//!   its owner process is proven gone (`settle_ended_owner`).
+//!
+//! The second release is native only. The hook runs in the Agent, and it is
+//! removed with that process, so an owner that ended without a word left no
+//! hook. Its marker of this boot goes once every key and button reads up on
+//! the desktop that has the user's input. Nothing is sent and no output is
+//! repeated. The owner is known by its exact creation time, which a reused id
+//! or a clock change cannot match. A lifetime that ended uncleanly inside a
+//! living Agent latches its marker, so a later Agent restart does not pass for
+//! such an owner: it stays until Windows restarts, as managed's does. A marker
+//! without a creation time, such as managed's, is never released this way.
 //!
 //! The file is the managed record as `System.Text.Json` writes and reads it
 //! with default options: PascalCase members matched with case, unknown
@@ -17,11 +28,14 @@
 //! trailing commas, an error. The managed vectors' `marker` rows pin
 //! `can_discard` and the binding. A `HelperStartedAt` without an offset binds
 //! as local time in managed and is an error here; an error refuses, as
-//! managed's observation failure does.
+//! managed's observation failure does. `OwnerCreatedAt` and `Latched` are native
+//! members, which managed ignores; an unreadable one keeps the marker.
 use std::{
     fs,
     io::{self, Read as _, Write as _},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 use serde_json::Value;
@@ -30,11 +44,20 @@ use super::{
     status::{Failure, WORKER},
     time::{self, Ticks},
 };
-use crate::session_native::absence;
+use crate::session_native::{
+    absence,
+    live_process::{Observed, proven_gone},
+};
 
 pub(super) const FILE: &str = "snaptap-windows-ownership.json";
 /// Managed `MaximumLength`.
 const MAXIMUM_LENGTH: u64 = 16_384;
+/// How often a settlement reads the inputs again, as the hook's own timer is
+/// not running yet.
+const RELEASE_POLL: Duration = Duration::from_millis(50);
+/// Managed's supervisor tries its journal latch three times.
+const LATCH_ATTEMPTS: u32 = 3;
+const LATCH_RETRY: Duration = Duration::from_millis(20);
 
 /// Managed `Marker`. `None` text members are JSON `null` or missing.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -45,6 +68,10 @@ pub(super) struct Marker {
     pub(super) helper_started_at: Ticks,
     pub(super) helper_version: Option<String>,
     pub(super) executable_path_hash: Option<String>,
+    /// Native: when the owner process was created.
+    pub(super) owner_created_at: Option<Ticks>,
+    /// Native: the lifetime ended uncleanly while its process lived.
+    pub(super) latched: bool,
 }
 
 /// JSON that does not bind to `Marker`: managed `JsonException`.
@@ -86,25 +113,50 @@ impl Marker {
             helper_started_at: started,
             helper_version: text("HelperVersion")?,
             executable_path_hash: text("ExecutablePathHash")?,
+            owner_created_at: members
+                .get("OwnerCreatedAt")
+                .and_then(Value::as_str)
+                .and_then(time::parse_offset),
+            latched: !matches!(members.get("Latched"), None | Some(Value::Bool(false))),
         }))
     }
 
-    /// `JsonSerializer.Serialize(marker)`.
+    /// `JsonSerializer.Serialize(marker)`, then the native members.
     pub(super) fn encode(&self) -> String {
         let text = |value: &Option<String>| match value {
             Some(value) => serde_json::to_string(value).unwrap_or_else(|_| "null".into()),
             None => "null".into(),
         };
+        let created = self.owner_created_at.map(Ticks::offset_text);
         format!(
-            r#"{{"Version":{},"BootIdentity":{},"HelperProcessId":{},"HelperStartedAt":"{}","HelperVersion":{},"ExecutablePathHash":{}}}"#,
+            r#"{{"Version":{},"BootIdentity":{},"HelperProcessId":{},"HelperStartedAt":"{}","HelperVersion":{},"ExecutablePathHash":{},"OwnerCreatedAt":{},"Latched":{}}}"#,
             self.version,
             text(&self.boot_identity),
             self.helper_process_id,
             self.helper_started_at.offset_text(),
             text(&self.helper_version),
             text(&self.executable_path_hash),
+            text(&created),
+            self.latched,
         )
     }
+}
+
+/// The marker's boot when it is well formed: its helper started in that boot
+/// and not in the future.
+fn marker_boot(marker: &Marker, now: Ticks) -> Option<Ticks> {
+    let version = marker.helper_version.as_deref().unwrap_or("");
+    let hash = marker.executable_path_hash.as_deref().unwrap_or("");
+    let boot = time::parse_boot(marker.boot_identity.as_deref(), now)?;
+    (marker.version == 1
+        && marker.helper_process_id > 0
+        && !version.chars().all(char::is_whitespace)
+        && version.encode_utf16().count() <= 128
+        && hash.len() == 64
+        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
+        && marker.helper_started_at >= boot
+        && marker.helper_started_at <= now.plus(Ticks::MINUTE))
+    .then_some(boot)
 }
 
 /// Managed `CanDiscard`: a well-formed marker from a strictly earlier boot,
@@ -114,24 +166,39 @@ pub(super) fn can_discard(marker: Option<&Marker>, current_boot: &str, now: Tick
     let Some(marker) = marker else {
         return false;
     };
-    let version = marker.helper_version.as_deref().unwrap_or("");
-    let hash = marker.executable_path_hash.as_deref().unwrap_or("");
     let (Some(previous), Some(current)) = (
-        time::parse_boot(marker.boot_identity.as_deref(), now),
+        marker_boot(marker, now),
         time::parse_boot(Some(current_boot), now),
     ) else {
         return false;
     };
-    marker.version == 1
-        && marker.helper_process_id > 0
-        && !version.chars().all(char::is_whitespace)
-        && version.encode_utf16().count() <= 128
-        && hash.len() == 64
-        && hash.bytes().all(|byte| byte.is_ascii_hexdigit())
-        && current > previous
-        && current > marker.helper_started_at
-        && marker.helper_started_at >= previous
-        && marker.helper_started_at <= now.plus(Ticks::MINUTE)
+    current > previous && current > marker.helper_started_at
+}
+
+/// A well-formed marker of this boot, not latched, whose owner process is
+/// proven gone.
+fn owner_ended(
+    marker: &Marker,
+    current_boot: &str,
+    now: Ticks,
+    observe: impl FnOnce(i32) -> Observed,
+) -> bool {
+    !marker.latched
+        && marker.boot_identity.as_deref() == Some(current_boot)
+        && marker_boot(marker, now).is_some()
+        && marker
+            .owner_created_at
+            .is_some_and(|created| proven_gone(observe(marker.helper_process_id), created))
+}
+
+/// What `settle_ended_owner` reads and waits on.
+pub(in crate::session_native) trait Settling {
+    fn process(&self, id: i32) -> Observed;
+    /// Every key and button is up on the desktop that has the user's input.
+    fn inputs_released(&self) -> bool;
+    fn stop_requested(&self) -> bool;
+    /// The owner is gone, but an input is not released yet. Called once.
+    fn waiting(&mut self);
 }
 
 /// What the marker's writer records about itself.
@@ -142,6 +209,8 @@ pub(super) struct Helper {
     pub(super) version: String,
     /// Uppercase SHA-256 hex of the executable's full path in UTF-8.
     pub(super) path_hash: String,
+    /// When this process was created; without it the marker of a crash stays.
+    pub(super) created_at: Option<Ticks>,
 }
 
 /// The marker file in the per-user OpenBlade directory.
@@ -150,7 +219,7 @@ pub(in crate::session_native) struct MarkerFile {
 }
 
 /// This lifetime's marker, released only by `complete_cleanly`. Dropping it
-/// keeps the file, as managed's explicit lease does.
+/// keeps the file, as managed's explicit lease does, and latches it.
 pub(super) struct Lease {
     path: PathBuf,
     marker: Marker,
@@ -192,6 +261,8 @@ impl MarkerFile {
             helper_started_at: helper.started_at,
             helper_version: Some(helper.version.clone()),
             executable_path_hash: Some(helper.path_hash.clone()),
+            owner_created_at: helper.created_at,
+            latched: false,
         };
         self.create(&marker)
             .map_err(|_| failure("WindowsOwnershipJournalCreateFailed"))?;
@@ -199,6 +270,45 @@ impl MarkerFile {
             path: self.path.clone(),
             marker,
         })
+    }
+
+    /// Release the marker an ended owner left in this boot. The caller holds
+    /// the SnapTap mutexes, so no other owner starts meanwhile. A marker whose
+    /// owner may live, or that is latched, stays for `acquire` or `reconcile`
+    /// to refuse. While an input is down this waits, with no limit but the
+    /// stop: nothing is hooked, so every key passes. False when it stopped.
+    pub(in crate::session_native) fn settle_ended_owner(
+        &self,
+        boot: Option<&str>,
+        now: Ticks,
+        settling: &mut impl Settling,
+    ) -> bool {
+        let Some(boot) = boot else {
+            return true;
+        };
+        let ended = |settling: &dyn Fn(i32) -> Observed| match read(&self.path) {
+            Ok(Some(marker)) if owner_ended(&marker, boot, now, settling) => Some(marker),
+            _ => None,
+        };
+        let Some(marker) = ended(&|id| settling.process(id)) else {
+            return true;
+        };
+        let mut waiting = false;
+        while !settling.inputs_released() {
+            if !std::mem::replace(&mut waiting, true) {
+                settling.waiting();
+            }
+            if settling.stop_requested() {
+                return false;
+            }
+            thread::sleep(RELEASE_POLL);
+        }
+        // Judged again: only the marker that was waited for goes. A failed
+        // deletion leaves it to be refused.
+        if ended(&|id| settling.process(id)) == Some(marker) {
+            let _ = fs::remove_file(&self.path);
+        }
+        true
     }
 
     /// Managed `SnapTapWindowsOwnershipJournal.ReconcilePrior` as the
@@ -242,6 +352,40 @@ impl MarkerFile {
         let mut file = crate::session_native::keyboard_status::create_new(&self.path, true)?;
         file.write_all(marker.encode().as_bytes())?;
         file.sync_all()
+    }
+}
+
+impl Drop for Lease {
+    /// The lifetime ended without `complete_cleanly` releasing the marker:
+    /// latch it, if it is still this lifetime's. A process that ends abruptly
+    /// never gets here. A write cut short leaves a marker that does not read,
+    /// which refuses too.
+    fn drop(&mut self) {
+        let latched = Marker {
+            latched: true,
+            ..self.marker.clone()
+        };
+        for attempt in 0..LATCH_ATTEMPTS {
+            if attempt > 0 {
+                thread::sleep(LATCH_RETRY);
+            }
+            match read(&self.path) {
+                Ok(Some(marker)) if marker == self.marker => {}
+                Err(Read::Failed) => continue,
+                Ok(_) | Err(Read::Missing) => return,
+            }
+            let written = fs::OpenOptions::new()
+                .write(true)
+                .truncate(true)
+                .open(&self.path)
+                .and_then(|mut file| {
+                    file.write_all(latched.encode().as_bytes())?;
+                    file.sync_all()
+                });
+            if written.is_ok() {
+                return;
+            }
+        }
     }
 }
 

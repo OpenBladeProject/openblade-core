@@ -948,3 +948,133 @@ fn a_recovery_that_may_leave_a_key_held_blocks_a_clean_retirement() {
         assert!(!shared.handoff_ready.load(SeqCst), "{reason:?}");
     }
 }
+
+/// A run that needs recovery while nothing asked it to stop keeps its hook for
+/// the key the user still holds, so that key does not count as left held
+/// (managed's hook runs on). A stop meanwhile ends the wait as any stop does,
+/// and a key never released ends it at the recovery limit.
+#[test]
+fn a_recovery_waits_for_a_held_key_until_a_stop_or_its_limit() {
+    #[derive(Clone, Copy, Debug)]
+    enum Then {
+        Released,
+        Stopped,
+        Nothing,
+    }
+    for then in [Then::Released, Then::Stopped, Then::Nothing] {
+        let slot = Box::leak(Box::new(AtomicBool::new(false)));
+        let (hook, control, actions) = FunctionRowHook::new();
+        let shared = Arc::clone(&control.0);
+        let started = std::cell::Cell::new(None);
+        let mut messages = Fake::new(|callback: &mut Callback, now| {
+            let Some(at) = started.get() else {
+                started.set(Some(now));
+                assert!(callback.route(key(0x3c, true), false, now));
+                shared.flag(Recovery::OutputUncertain);
+                return Ok(true);
+            };
+            // Well past the limit of a stop.
+            if now - at == Duration::from_secs(1) {
+                match then {
+                    Then::Released => assert!(callback.route(key(0x3c, false), false, now)),
+                    Then::Stopped => control.stop(),
+                    Then::Nothing => {}
+                }
+            }
+            // Another key passes meanwhile.
+            assert!(!callback.route(key(0x3d, true), false, now));
+            assert!(!callback.route(key(0x3d, false), false, now));
+            Ok(true)
+        });
+        control.publish(ACTIVE, messages.now + Duration::from_secs(60));
+        assert_eq!(hook.run_with(ADMITTED, &mut messages, slot), Ok(()));
+        let ran = messages.now - started.get().unwrap();
+        let expected = match then {
+            Then::Released => Duration::from_secs(1),
+            Then::Stopped => Duration::from_secs(1) + DRAIN_LIMIT,
+            Then::Nothing => RECOVERY_DRAIN_LIMIT,
+        };
+        assert!(
+            ran >= expected && ran <= expected + Duration::from_millis(50),
+            "{then:?}: {ran:?}"
+        );
+        drop(actions);
+        let released = matches!(then, Then::Released);
+        assert_eq!(control.needs_recovery(Recovery::KeysHeld), !released);
+        assert_eq!(control.hook_released(), released, "{then:?}");
+    }
+}
+
+/// A hook that is gone sees no release, so its run does not wait for one.
+#[test]
+fn a_lost_hook_waits_no_longer_than_a_stop() {
+    static SLOT: AtomicBool = AtomicBool::new(false);
+    let (hook, control, _actions) = FunctionRowHook::new();
+    let mut lost_at = None;
+    let mut messages = Fake::new(|callback: &mut Callback, now| {
+        if lost_at.is_none() {
+            lost_at = Some(now);
+            assert!(callback.route(key(0x3c, true), false, now));
+            callback.layer.reinstall = true;
+        }
+        Ok(true)
+    });
+    messages.replace_results = vec![Err(HookError::Replace(5))];
+    control.publish(ACTIVE, messages.now + Duration::from_secs(60));
+    assert_eq!(
+        hook.run_with(ADMITTED, &mut messages, &SLOT),
+        Err(HookError::Replace(5))
+    );
+    let ended = messages.now;
+    drop(messages);
+    assert!(ended - lost_at.unwrap() <= DRAIN_LIMIT);
+    assert!(control.needs_recovery(Recovery::KeysHeld));
+}
+
+/// Only uncertain output can be settled, and only once the hook thread, the
+/// queue and the worker ended. A hook that may still be installed, or that
+/// ended with a suppressed key held, stays owned, as managed's tracker keeps
+/// it. The settlement frees the in-process slot for the next run.
+#[test]
+fn only_a_run_that_left_nothing_but_output_settles() {
+    let run = |reasons: &[Recovery]| {
+        let slot: &'static AtomicBool = Box::leak(Box::new(AtomicBool::new(true)));
+        let shared = Arc::new(Shared::default());
+        let _ = shared.slot.set(slot);
+        shared.owns_slot.store(true, SeqCst);
+        for reason in reasons {
+            shared.flag(*reason);
+        }
+        (HookControl(shared), slot)
+    };
+    for reason in [Recovery::ReleaseLost, Recovery::OutputUncertain] {
+        let (control, slot) = run(&[reason]);
+        // The hook thread, then a delivery, then the worker are still there.
+        assert!(!control.hook_released() && !control.settle_released());
+        control.0.pending.store(1, SeqCst);
+        control.0.finish();
+        assert!(!control.hook_released() && !control.settle_released());
+        control.0.pending.store(0, SeqCst);
+        control.0.worker_pending.store(true, SeqCst);
+        assert!(!control.hook_released() && !control.settle_released());
+        control.0.worker_pending.store(false, SeqCst);
+        assert!(control.hook_released(), "{reason:?}");
+        assert!(!control.retired_cleanly() && slot.load(SeqCst));
+        assert!(control.settle_released());
+        assert!(control.retired_cleanly() && !slot.load(SeqCst));
+        // A later run may hold the slot by now: settling again frees nothing.
+        slot.store(true, SeqCst);
+        assert!(control.settle_released() && slot.load(SeqCst));
+    }
+    for reason in [Recovery::KeysHeld, Recovery::UnhookUnconfirmed] {
+        let (control, slot) = run(&[Recovery::OutputUncertain, reason]);
+        control.0.finish();
+        assert!(!control.hook_released(), "{reason:?}");
+        assert!(!control.settle_released());
+        assert!(slot.load(SeqCst));
+    }
+    // A clean run has nothing to settle.
+    let (control, _) = run(&[]);
+    control.0.finish();
+    assert!(control.retired_cleanly() && control.settle_released());
+}

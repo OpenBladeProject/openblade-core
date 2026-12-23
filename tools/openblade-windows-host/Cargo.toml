@@ -73,6 +73,7 @@ agent-function-row-v1 = [
     "openblade-platform-windows/lighting-reactive-input",
     "openblade-platform-windows/tray-message",
     "windows-sys/Wdk_System_SystemInformation",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user Windows power-mode automation (managed
 # ServicePowerModeAutomationLoop with WindowsPowerModeAutomationCoordinator): a
@@ -171,9 +172,11 @@ agent-special-keys-v1 = [
 agent-snap-tap-windows-v1 = [
     "native-agent-entry-compile-check",
     "driver-api-trust",
+    "openblade-platform-windows/key-input",
     "openblade-platform-windows/snap-tap-driver",
     "openblade-platform-windows/snap-tap-hook",
     "windows-sys/Wdk_System_SystemInformation",
+    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # The Razer-driver SnapTap and function-row backend's process roles: the
 # helper (managed SnapTapInputHost with SnapTapDriverSupervisor) and its
@@ -184,9 +187,7 @@ agent-snap-tap-windows-v1 = [
 # installs no driver. Packaging refuses an image that carries it.
 agent-snap-tap-driver-v1 = [
     "agent-snap-tap-windows-v1",
-    "openblade-platform-windows/key-input",
     "windows-sys/Win32_System_Memory",
-    "windows-sys/Win32_UI_Input_KeyboardAndMouse",
 ]
 # Current-user physical performance shortcuts (managed
 # ServiceReactiveLightingLoop and WindowsReactiveKeyboardSource): the RZ09-0581

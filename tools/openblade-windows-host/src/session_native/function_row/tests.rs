@@ -23,7 +23,10 @@ use super::{
     Retire, Signals, Timing,
     admission::{Admission, DriverMode, LEASE, Projection, Sink, publish_status},
     effects,
-    host::{Hooks, RETRY, Retirement, Running, Supervisor, after_prime, note_input, prime_signal},
+    host::{
+        Hooks, RETRY, Retirement, Running, Settle, Supervisor, after_prime, note_input,
+        prime_signal,
+    },
     ownership::{Guard, JournalGuard, Ownership},
     preference::{FilePreference, Preference, Unreadable, parse},
     serve,
@@ -516,6 +519,11 @@ struct HookState {
     uninstalled: bool,
     /// What the hook last received when it was asked to stop.
     at_stop: Vec<Option<Published>>,
+    /// The run's hook is gone with no key held, and what settling it returns.
+    settle: Option<bool>,
+    settled: usize,
+    /// An input is still down, or another desktop has the input.
+    down: bool,
 }
 
 #[derive(Clone, Default)]
@@ -539,6 +547,9 @@ impl Hooks for FakeHooks {
         admission.attach(Box::new(self.1.clone()));
         Ok(FakeRunning(Arc::clone(&self.0), self.1.clone()))
     }
+    fn inputs_released(&self) -> bool {
+        !self.0.lock().unwrap().down
+    }
 }
 
 impl Running for FakeRunning {
@@ -553,16 +564,20 @@ impl Running for FakeRunning {
     fn finished(&self) -> bool {
         self.0.lock().unwrap().finished
     }
-    fn join(self) -> Retirement {
-        self.0
-            .lock()
-            .unwrap()
-            .retirement
-            .take()
-            .unwrap_or(Retirement {
-                clean: true,
-                error: None,
-            })
+    fn join(self) -> (Retirement, Option<Settle>) {
+        let mut state = self.0.lock().unwrap();
+        let retirement = state.retirement.take().unwrap_or(Retirement {
+            clean: true,
+            error: None,
+        });
+        let settle = state.settle.map(|result| {
+            let hooks = Arc::clone(&self.0);
+            Box::new(move || {
+                hooks.lock().unwrap().settled += 1;
+                result
+            }) as Settle
+        });
+        (retirement, settle)
     }
 }
 
@@ -1349,53 +1364,50 @@ fn a_backend_change_retires_the_hook_and_reinstalls_only_after_clean_release() {
 }
 
 #[test]
-fn an_unclean_or_failed_run_is_never_replaced() {
-    for retirement in [
-        Retirement {
-            clean: false,
-            error: None,
-        },
-        // A failed install whose run still owed a release.
-        Retirement {
-            clean: false,
-            error: Some(HookError::Install(5)),
-        },
-        // Clean runs that failed natively other than by installing nothing.
-        Retirement {
-            clean: true,
-            error: Some(HookError::AlreadyOwned),
-        },
-        Retirement {
-            clean: true,
-            error: Some(HookError::MessageLoop(MessageLoopError::Native(5))),
-        },
-        Retirement {
-            clean: true,
-            error: Some(HookError::MessageLoop(MessageLoopError::UnexpectedQuit)),
-        },
-        Retirement {
-            clean: true,
-            error: Some(HookError::Unhook {
-                code: 5,
-                message_loop: None,
-            }),
-        },
-        Retirement {
-            clean: false,
-            error: Some(HookError::Unhook {
-                code: 5,
-                message_loop: None,
-            }),
-        },
-        // A lost hook whose run still owed a release.
-        Retirement {
-            clean: false,
-            error: Some(HookError::HookLost),
-        },
+fn a_run_that_may_keep_its_hook_or_a_key_is_never_replaced() {
+    let unclean = |error| Retirement {
+        clean: false,
+        error,
+    };
+    let unhook = Some(HookError::Unhook {
+        code: 5,
+        message_loop: None,
+    });
+    for (retirement, settle) in [
+        // Not settled: a held key, an unconfirmed unhook or a panicked hook
+        // thread (managed `WindowsFunctionRowOwnershipTracker` state 3).
+        (unclean(None), None),
+        (unclean(Some(HookError::Install(5))), None),
+        (unclean(Some(HookError::HookLost)), None),
+        (
+            unclean(Some(HookError::MessageLoop(MessageLoopError::Native(5)))),
+            None,
+        ),
+        (unclean(unhook), None),
+        // An unhook that failed blocks whatever else is known.
+        (unclean(unhook), Some(true)),
+        (
+            Retirement {
+                clean: true,
+                error: unhook,
+            },
+            Some(true),
+        ),
+        // Another run holds the slot.
+        (
+            Retirement {
+                clean: true,
+                error: Some(HookError::AlreadyOwned),
+            },
+            Some(true),
+        ),
+        // The run could not be settled after all.
+        (unclean(None), Some(false)),
     ] {
         let now = Instant::now();
         let rig = Rig::new();
         rig.status("RZ09-0581", now);
+        rig.hooks.0.lock().unwrap().settle = settle;
         let mut supervisor = rig.supervisor(local, ignore);
         supervisor.step(now, false).unwrap();
         rig.finish(retirement);
@@ -1403,6 +1415,9 @@ fn an_unclean_or_failed_run_is_never_replaced() {
             supervisor.step(now + RETRY * tick, false).unwrap();
         }
         assert_eq!(rig.starts(), 1, "{retirement:?}");
+        assert_eq!(rig.rows.none_outstanding(), retirement.clean);
+        let settled = rig.hooks.0.lock().unwrap().settled;
+        assert_eq!(settled, usize::from(settle == Some(false)));
         // Stopping needs nothing more.
         assert!(supervisor.step(now + RETRY * 6, true).unwrap());
     }
@@ -1419,6 +1434,76 @@ fn an_unclean_or_failed_run_is_never_replaced() {
     supervisor.step(now, false).unwrap();
     supervisor.step(now + RETRY, false).unwrap();
     assert_eq!(rig.starts(), 2);
+}
+
+/// A run whose hook is gone but whose output stayed uncertain keeps the row
+/// and installs nothing until Windows reports every input released on the
+/// user's desktop. Then the row is freed and a fresh run starts, which owns no
+/// earlier request.
+#[test]
+fn uncertain_output_blocks_the_row_only_until_the_inputs_are_released() {
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    {
+        let mut state = rig.hooks.0.lock().unwrap();
+        state.settle = Some(true);
+        state.down = true;
+    }
+    let mut supervisor = rig.supervisor(local, ignore);
+    supervisor.step(now, false).unwrap();
+    rig.finish(Retirement {
+        clean: false,
+        error: None,
+    });
+    let settled = || rig.hooks.0.lock().unwrap().settled;
+    for tick in 0..40 {
+        supervisor.step(now + RETRY * tick, false).unwrap();
+        assert_eq!((settled(), rig.starts()), (0, 1));
+        assert!(!rig.rows.none_outstanding(), "the row stays registered");
+    }
+    rig.hooks.0.lock().unwrap().down = false;
+    let at = now + RETRY * 40;
+    supervisor.step(at, false).unwrap();
+    let state = rig.hooks.0.lock().unwrap();
+    assert_eq!((state.settled, state.starts.len()), (1, 2));
+    assert!(state.starts[1].previous_windows_hook_retired);
+    assert_eq!(
+        state.starts[1].requested_backend,
+        Some(Backend::WindowsHook)
+    );
+}
+
+/// Released inputs are read only after the backoff, never while stopping, and
+/// whatever the preference: the Razer driver waits for the row too.
+#[test]
+fn an_unsettled_run_frees_the_row_for_the_driver_but_not_while_stopping() {
+    let now = Instant::now();
+    let rig = Rig::new();
+    rig.status("RZ09-0581", now);
+    rig.hooks.0.lock().unwrap().settle = Some(true);
+    let mut supervisor = rig.supervisor(local, ignore);
+    supervisor.step(now, false).unwrap();
+    rig.finish(Retirement {
+        clean: false,
+        error: None,
+    });
+    *rig.preference.0.lock().unwrap() = Some(Backend::RazerDriver);
+    supervisor.step(now, false).unwrap();
+    supervisor.step(now + RETRY / 2, false).unwrap();
+    // The Agent's stop does not wait for it.
+    assert!(supervisor.step(now + RETRY, true).unwrap());
+    assert_eq!(rig.hooks.0.lock().unwrap().settled, 0);
+    assert!(!rig.rows.none_outstanding());
+    supervisor.step(now + RETRY, false).unwrap();
+    assert_eq!(rig.hooks.0.lock().unwrap().settled, 1);
+    assert!(rig.rows.none_outstanding());
+    // Only the Fn layer comes back: the driver has the row.
+    supervisor.step(now + RETRY * 2, false).unwrap();
+    assert_eq!(rig.starts(), 2);
+    let state = rig.hooks.0.lock().unwrap();
+    assert_eq!(state.starts[1].requested_backend, None);
+    assert!(rig.rows.none_outstanding());
 }
 
 #[test]
@@ -1912,17 +1997,35 @@ fn a_run_that_lost_its_hook_is_recreated_after_the_backoff() {
     }
 }
 
-/// An install that installed nothing passes every key through, so it retires
-/// benignly and is retried after the backoff, as managed re-creates a failed
-/// source after one second. A persistent failure retries no more often than a
-/// run reinstalls its hook: three times within ten seconds.
+/// A failed install, a message loop that failed with its hook removed, and a
+/// run settled after uncertain output start again after the backoff, as
+/// managed re-creates a failed source after one second. A persistent failure
+/// retries no more often than a run reinstalls its hook: three times within
+/// ten seconds.
 #[test]
-fn a_failed_install_is_retried_within_the_reinstall_bound() {
-    for error in [HookError::Install(5), HookError::WakeEvent(8)] {
+fn a_failed_run_is_retried_within_the_reinstall_bound() {
+    for (clean, error) in [
+        (true, Some(HookError::Install(5))),
+        (true, Some(HookError::WakeEvent(8))),
+        (
+            true,
+            Some(HookError::MessageLoop(MessageLoopError::Native(5))),
+        ),
+        (
+            true,
+            Some(HookError::MessageLoop(MessageLoopError::UnexpectedQuit)),
+        ),
+        (
+            false,
+            Some(HookError::MessageLoop(MessageLoopError::Native(5))),
+        ),
+        (false, None),
+    ] {
         events();
         let now = Instant::now();
         let rig = Rig::new();
         rig.status("RZ09-0581", now);
+        rig.hooks.0.lock().unwrap().settle = Some(true);
         let mut supervisor = rig.supervisor(local, record);
         let mut starts = Vec::new();
         for tick in 0..=40 {
@@ -1932,10 +2035,7 @@ fn a_failed_install_is_retried_within_the_reinstall_bound() {
                 continue;
             }
             starts.push(tick);
-            rig.finish(Retirement {
-                clean: true,
-                error: Some(error),
-            });
+            rig.finish(Retirement { clean, error });
             supervisor.step(at, false).unwrap();
         }
         // Retries at one-second backoffs until three were spent within ten

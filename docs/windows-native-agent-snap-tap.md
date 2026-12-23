@@ -38,6 +38,10 @@ Native paths:
   runs one hook lifetime, `marker` is the ownership journal, `status` and
   `publisher` write the status file, `time` reads and writes the managed
   instants, and `system` supplies Windows evidence.
+- `tools/openblade-windows-host/src/session_native/live_process.rs`: whether the
+  process an ownership record names still runs, and `input_release.rs`: whether
+  every input is up on the user's desktop. SnapTap, the driver backend and the
+  function row share them.
 - `tools/openblade-windows-host/src/session_native/driver_journal.rs`: the
   driver-journal reader the function row and SnapTap share (managed
   `DriverOwnershipJournalReader`), and `input_owner.rs`, the transfer flags
@@ -117,7 +121,27 @@ Native paths:
   from the same boot refuses with `WindowsOwnershipRecoveryRequired`; a valid
   marker from an earlier boot is discarded under the managed `CanDiscard`
   rules; anything unreadable refuses with `WindowsOwnershipObservationFailed`.
-  An unclean retirement keeps the marker.
+  An unclean retirement keeps the marker and latches it.
+- **Recovery after the Agent ended.** When the Agent crashes, is ended or the
+  user signs out while SnapTap is on, Windows removes the hook with the
+  process and the marker stays. The next start releases that marker and turns
+  SnapTap on again when all of this holds:
+  - the marker is from this Windows boot, is well formed and is not latched;
+  - the process that wrote it is proven gone. The marker records that
+    process's exact creation time (`OwnerCreatedAt`). No process has its id
+    now, the one that has it exited, or the id belongs to a process created at
+    another time;
+  - Windows reports every key and mouse button up, and A and D under the
+    user's layout, on the desktop that has the user's input. Until then the
+    status is `WaitingForRelease`, nothing is hooked, and the start waits.
+
+  The start holds the SnapTap mutexes meanwhile and judges the marker again
+  before it deletes it. It sends no key. A process that still runs, or that
+  Windows does not let the Agent read, keeps the marker, and SnapTap reports
+  recovery. So does a latched marker (`Latched`): it comes from a run that
+  ended uncleanly while the Agent lived, for example after uncertain output,
+  and only a Windows restart clears it. The Razer-driver helper settles the
+  marker the same way before it takes A/D.
 - **Status.** `%LOCALAPPDATA%\OpenBlade\snap-tap-status-{session}.json` is
   written byte for byte as managed `SnapTapStatusStore` writes it, through a
   temporary file and an atomic replace, from a writer thread that keeps one
@@ -135,14 +159,18 @@ Native paths:
   it exits with −1. Its hook is its own `WH_KEYBOARD_LL` on its own thread
   beside the function row's and the special keys' hooks; the key sets are
   disjoint and every hook passes other and injected keys on, so their order
-  does not matter. If the Agent ends abruptly the hook ends with it and the
-  marker stays, so SnapTap reports recovery until Windows restarts. Managed
-  keeps the marker only when its own helper process ends abruptly; its helper
-  watches the Agent and still releases the marker when the Agent crashes. Here
-  a crash in any Agent role, a forced end of the Agent or a sign-out while
-  SnapTap is armed leaves it. Shutting down with Fast Startup keeps the boot
-  time, so only Restart clears it. The Agent has no orderly session-end path
-  to release it, and managed has none either.
+  does not matter.
+- Managed's hook runs in a helper process, which watches the Agent and
+  releases the marker when the Agent crashes. Only when that helper itself ends
+  abruptly does managed keep the marker until Windows restarts. The native hook
+  ends with the Agent, so the next start releases the marker instead, once the
+  Agent that wrote it is proven gone (see "Recovery after the Agent ended"). This
+  also covers a forced end and a sign-out, which end managed's helper too.
+  `OwnerCreatedAt` and `Latched` are native members; managed ignores them and
+  refuses the marker as one of its own. A marker managed wrote, or a native one
+  from before these members, has no creation time and stays until Windows
+  restarts. Shutting down with Fast Startup keeps the boot time, so only Restart
+  counts.
 - Low-level hook calls also arrive while the worker waits inside its own
   `SendInput`, when the policy is busy. The hook passes such an A or D edge
   on and queues it, and the worker settles it as a forwarded edge right
@@ -241,7 +269,9 @@ The Agent's driver coordinator and the helper and worker modes differ in:
   change, can see this, and its next read heals it. Asking the gate before
   the claim, as managed does, would avoid it but break the handshake above.
 - The function row's keys transfer only once no Windows-hook run may own
-  them: a registered run counts until it retired cleanly with no key held.
+  them: a registered run counts until it retired cleanly with no key held, or
+  was settled after uncertain output
+  ([Function row](windows-native-agent-function-row.md#after-a-run-that-failed)).
   Managed also transfers from an active, idle source, whose one hook then
   stops intercepting per key; the native run keeps its row policy for its
   lifetime and retires when the preference leaves the hook.
@@ -290,6 +320,7 @@ cargo test --locked --bin openblade-windows-agent-candidate --features agent-sna
 They replay the managed vectors, run the worker over a scripted machine and
 hook loop with the real marker file and publisher, run the coordinator over
 scripted workers, and run the supervisor thread against a preference file.
+The recovery tests script what the owner process, the inputs and the stop read as.
 No test installs a hook, opens a mutex the product uses, or reads the
 registry. The platform tests run with
 `cargo test --locked -p openblade-platform-windows --features snap-tap-hook`.
@@ -400,7 +431,7 @@ Ported:
    backend and pair mutexes before any journal read, the real machines with
    an unsubscribed guardian per purpose whose device file re-admits the
    endpoint before every write, released input read as
-   `worker::all_released` with the input desktop before and after the key
+   `input_release::all_released` with the input desktop before and after the key
    scan, the worker's link, status writer and Raw Input delivery monitor,
    and the helper and worker modes, which run before the Agent's origin is
    acquired. The worker is passed the features the Agent requested before
@@ -682,11 +713,11 @@ Remaining:
 
    Remaining, in order, before the product switch:
 
-   - Settling the row after an unclean hook run stays a known limit: a run
-     that owned the row and retired uncleanly counts in `RowHooks` for the
-     Agent's lifetime, as in managed's tracker, so a later driver
-     selection of the row waits until the Agent restarts. No reviewed
-     evidence shows that run's outstanding release was resolved.
+   - A hook run that may still have its hook installed, or that ended with a
+     swallowed key held, counts in `RowHooks` for the Agent's lifetime, as in
+     managed's tracker, so a later driver selection of the row waits until
+     the Agent restarts. A run that only left uncertain output counts until
+     every key is released.
    - Both package readers still refuse `agent-snap-tap-driver-v1`. The
      function row is admitted there with the rest of it.
    - Live Windows validation. These parts run only in a build with both

@@ -47,6 +47,11 @@ const ACTION_CAPACITY: usize = 64;
 const ROW_KEYS: usize = 12;
 const RELEASE_RESERVE: usize = ROW_KEYS + ACTION_COUNT;
 const DRAIN_LIMIT: Duration = Duration::from_millis(250);
+/// How long a run that needs recovery keeps its hook for a key still held.
+/// Nothing asked it to stop and its hook is in place, so only the user's own
+/// press is waited for; managed's hook runs on in that case. Every key that is
+/// not held passes meanwhile.
+const RECOVERY_DRAIN_LIMIT: Duration = Duration::from_secs(10);
 /// How often one run installs the hook again, within [`REINSTALL_WINDOW`],
 /// after Raw Input showed that Windows removed it (managed
 /// `ReinstallKeyboardHook`, which has no bound). A run whose hook is removed
@@ -116,6 +121,12 @@ pub enum ActionFailure {
     NotSubmitted,
     PossiblySubmitted,
 }
+
+/// The hook may still be installed, or it ended with a suppressed key held:
+/// managed `WindowsFunctionRowOwnershipTracker` never frees the row then.
+const HOOK_HELD: usize = Recovery::KeysHeld as usize | Recovery::UnhookUnconfirmed as usize;
+/// Output the run may have left down. The hook itself is gone.
+const OUTPUT_LEFT: usize = Recovery::ReleaseLost as usize | Recovery::OutputUncertain as usize;
 
 /// Pack the Windows-only projection and its expiry into one atomic word.
 /// Relative microseconds retain a coherent deadline without a reader lock.
@@ -288,18 +299,22 @@ impl Shared {
         self.release_slot_if_safe();
     }
 
+    /// The hook thread, the queue and the worker ended, and none of
+    /// `blockers` was recorded.
+    fn ended_without(&self, blockers: usize) -> bool {
+        self.retired.load(SeqCst)
+            && self.pending.load(SeqCst) == 0
+            && !self.worker_pending.load(SeqCst)
+            && self.recovery.load(SeqCst) & blockers == 0
+    }
+
     fn release_slot_if_safe(&self) {
-        const BLOCKERS: usize = Recovery::ReleaseLost as usize
-            | Recovery::OutputUncertain as usize
-            | Recovery::KeysHeld as usize
-            | Recovery::UnhookUnconfirmed as usize;
-        if !self.retired.load(SeqCst)
-            || self.pending.load(SeqCst) != 0
-            || self.worker_pending.load(SeqCst)
-            || self.recovery.load(SeqCst) & BLOCKERS != 0
-        {
-            return;
+        if self.ended_without(HOOK_HELD | OUTPUT_LEFT) {
+            self.release_slot();
         }
+    }
+
+    fn release_slot(&self) {
         if let Some(slot) = self.slot.get() {
             if !self.owns_slot.swap(false, SeqCst) {
                 return;
@@ -384,6 +399,25 @@ impl HookControl {
     /// gives no information about the independent owner that caused refusal.
     pub fn retired_cleanly(&self) -> bool {
         self.0.handoff_ready.load(SeqCst)
+    }
+
+    /// This run ended with its hook removed and no suppressed key held. Output
+    /// it could not confirm may still be left down.
+    pub fn hook_released(&self) -> bool {
+        self.0.ended_without(HOOK_HELD)
+    }
+
+    /// Ends the ownership of a run whose `hook_released`. The caller has just
+    /// read every input as released on the desktop that has the user's input,
+    /// so no injected key is left down. A display brightness usage the Service
+    /// may still hold does not show there: its state is absolute, so the next
+    /// run's own press and release replace it. Nothing is sent and no request
+    /// is repeated. False when the run left more than output.
+    pub fn settle_released(&self) -> bool {
+        if self.hook_released() {
+            self.0.release_slot();
+        }
+        self.retired_cleanly()
     }
 }
 
@@ -692,7 +726,19 @@ impl FunctionRowHook {
             }
             callback.draining |= shared.retiring();
             if callback.draining {
-                let deadline = *drain_deadline.get_or_insert(now + DRAIN_LIMIT);
+                // A stop, a lost consumer or a lost hook ends the wait soon.
+                let limit = if shared.stop.load(SeqCst)
+                    || !shared.consumer_ready.load(SeqCst)
+                    || kept.is_err()
+                {
+                    DRAIN_LIMIT
+                } else {
+                    RECOVERY_DRAIN_LIMIT
+                };
+                let until = now + limit;
+                let deadline =
+                    drain_deadline.map_or(until, |deadline: Instant| deadline.min(until));
+                drain_deadline = Some(deadline);
                 if !callback.holds_keys() || now >= deadline {
                     break Ok(());
                 }

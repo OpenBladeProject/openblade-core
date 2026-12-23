@@ -13,14 +13,24 @@
 //! through, as managed keeps its hook installed. A preference change that
 //! changes the row's owner, or a stop, retires it: the admission first drops
 //! the backend, the hook drains its held keys for at most 250 ms, unhooks,
-//! and the worker resets. Another hook is installed only after the previous run
-//! retired cleanly (`HookControl::retired_cleanly`); an unclean run leaves
-//! ownership uncertain and this supervisor installs no other hook. Nothing
-//! latches that across role runs; the in-process hook slot still refuses a
-//! second hook while one holds it.
+//! and the worker resets.
+//!
+//! What a run left decides the next install, as managed's source and its
+//! `WindowsFunctionRowOwnershipTracker` do:
+//! - A clean retirement (`HookControl::retired_cleanly`) allows it after the
+//!   backoff.
+//! - A run whose hook is gone with no key held, but which could not confirm
+//!   some output or release (`HookControl::hook_released`), is settled once
+//!   every key and button reads up on the user's desktop. Its request is never
+//!   sent again: the fresh run owns nothing of it.
+//! - A hook that may still be installed, or a suppressed key held at the end,
+//!   ends this supervisor's installs. Nothing latches that across role runs;
+//!   the in-process hook slot still refuses a second hook while one holds it.
+//!
+//! Retries after a failure are bounded as a run's own reinstalls.
 //!
 //! A run that may own the row registers in `RowHooks` before the guard is
-//! read, and stays registered until it retired cleanly with no key held: the
+//! read, and stays registered until it retired cleanly or was settled: the
 //! Razer-driver coordinator takes the row only while none is registered
 //! (managed `WindowsFunctionRowOwnershipTracker`). The coordinator's
 //! ownership changes refresh the guard: a confirmed cleanup ends the backoff
@@ -60,7 +70,10 @@ use super::{
 };
 use crate::{
     loaded_origin::Origin,
-    session_native::input_owner::{RowHooks, RowRun},
+    session_native::{
+        input_owner::{RowHooks, RowRun},
+        input_release::{WindowsDesktop, desktop_released},
+    },
 };
 
 /// The wait before another install attempt after a refusal or a clean run.
@@ -100,8 +113,14 @@ pub(crate) trait Running {
     /// The run's hook is installed (`HookControl::installed`).
     fn installed(&self) -> bool;
     fn finished(&self) -> bool;
-    fn join(self) -> Retirement;
+    /// What the run left, and how to settle it when its hook is gone with no
+    /// key held.
+    fn join(self) -> (Retirement, Option<Settle>);
 }
+
+/// Ends the ownership of a run whose hook is gone, once every input reads
+/// released. False when it could not (`HookControl::settle_released`).
+pub(crate) type Settle = Box<dyn FnOnce() -> bool + Send>;
 
 pub(crate) trait Hooks {
     type Running: Running;
@@ -112,6 +131,8 @@ pub(crate) trait Hooks {
         startup: StartupAdmission,
         admission: &Admission,
     ) -> io::Result<Self::Running>;
+    /// Every key and button reads up on the desktop that has the user's input.
+    fn inputs_released(&self) -> bool;
 }
 
 pub(crate) struct WindowsHooks {
@@ -231,6 +252,10 @@ impl Hooks for WindowsHooks {
             _input: input,
         })
     }
+
+    fn inputs_released(&self) -> bool {
+        desktop_released(&WindowsDesktop)
+    }
 }
 
 /// The layer's Raw Input feed for one run, on the shared sink: every keyboard
@@ -284,13 +309,22 @@ impl Running for WindowsRunning {
         self.hook.is_finished() && self.worker.is_finished()
     }
 
-    fn join(self) -> Retirement {
+    fn join(self) -> (Retirement, Option<Settle>) {
         let hook = self.hook.join();
         let worker = self.worker.join();
-        Retirement {
-            clean: hook.is_ok() && worker.is_ok() && self.control.retired_cleanly(),
-            error: hook.ok().and_then(Result::err),
-        }
+        // A hook thread that panicked never finished its run, so its hook does
+        // not count as released.
+        let settle = self.control.hook_released().then(|| {
+            let control = self.control.clone();
+            Box::new(move || control.settle_released()) as Settle
+        });
+        (
+            Retirement {
+                clean: hook.is_ok() && worker.is_ok() && self.control.retired_cleanly(),
+                error: hook.ok().and_then(Result::err),
+            },
+            settle,
+        )
     }
 }
 
@@ -303,8 +337,15 @@ enum Phase<R> {
         /// registered until it retires.
         row: Option<RowRun<'static>>,
     },
-    /// A run left ownership uncertain or failed natively, other than an install
-    /// that installed nothing: never install again.
+    /// The last run's hook is gone with no key held, but output it could not
+    /// confirm may be left down. The row stays registered, and nothing is
+    /// installed, until every input reads released.
+    Unsettled {
+        settle: Settle,
+        row: Option<RowRun<'static>>,
+    },
+    /// The last run's hook may still be installed, ended with a key held or
+    /// never owned the hook slot: never install again.
     Blocked,
 }
 
@@ -321,8 +362,9 @@ pub(crate) struct Supervisor<H: Hooks, P, G, L> {
     retry_at: Option<Instant>,
     /// `retry_at` is the backoff of an ownership refusal.
     ownership_backoff: bool,
-    /// The retries after failed installs, bounded as a run's reinstalls.
-    failed_installs: Reinstalls,
+    /// The retries after failed installs, failed message loops and uncertain
+    /// output, bounded as a run's reinstalls.
+    retries: Reinstalls,
     previous_retired: bool,
     ownership_noted: Option<Ownership>,
     /// The guard's last word, for the published status; none until it is
@@ -359,7 +401,7 @@ where
             rows,
             retry_at: None,
             ownership_backoff: false,
-            failed_installs: Reinstalls::default(),
+            retries: Reinstalls::default(),
             // No earlier run of this Agent holds the hook slot.
             previous_retired: true,
             ownership_noted: None,
@@ -389,6 +431,13 @@ where
         }
         let prefers_hook = self.preference.poll(now) == Some(Backend::WindowsHook);
         let due = self.retry_at.is_none_or(|retry| now >= retry);
+        if !stop
+            && due
+            && matches!(self.phase, Phase::Unsettled { .. })
+            && self.hooks.inputs_released()
+        {
+            self.settle();
+        }
         match &mut self.phase {
             Phase::Running {
                 hook,
@@ -425,14 +474,8 @@ where
                     else {
                         unreachable!("matched above");
                     };
-                    let retirement = hook.join();
-                    if let Some(row) = row {
-                        // A clean retirement holds no key: no held key, lost
-                        // release, uncertain output or unconfirmed unhook
-                        // retires a hook cleanly (`HookControl::retired_cleanly`).
-                        row.complete(retirement.clean, false);
-                    }
-                    self.retire(retirement, now);
+                    let (retirement, settle) = hook.join();
+                    self.retire(retirement, settle, row, now);
                 }
             }
             Phase::Idle
@@ -443,7 +486,7 @@ where
             {
                 self.install(now, prefers_hook)?;
             }
-            Phase::Idle | Phase::Blocked => {}
+            Phase::Idle | Phase::Unsettled { .. } | Phase::Blocked => {}
         }
         self.publish_status(now, prefers_hook);
         Ok(stop && !matches!(self.phase, Phase::Running { .. }))
@@ -570,7 +613,33 @@ where
         }
     }
 
-    fn retire(&mut self, retirement: Retirement, now: Instant) {
+    /// Every input reads released, so no key the last run injected is left
+    /// down: free its slot and the row. A fresh run owns no earlier request and
+    /// repeats none. A display usage the Service may still hold is replaced by
+    /// the next press and release of a brightness key; with the row blocked
+    /// nothing would clear it.
+    fn settle(&mut self) {
+        let Phase::Unsettled { settle, row } = std::mem::replace(&mut self.phase, Phase::Blocked)
+        else {
+            unreachable!("matched by the caller");
+        };
+        let settled = settle();
+        if let Some(row) = row {
+            row.complete(settled, false);
+        }
+        self.previous_retired = settled;
+        if settled {
+            self.phase = Phase::Idle;
+        }
+    }
+
+    fn retire(
+        &mut self,
+        retirement: Retirement,
+        settle: Option<Settle>,
+        row: Option<RowRun<'static>>,
+        now: Instant,
+    ) {
         self.admission.detach();
         self.admission.select(None);
         (self.record)(Event::FunctionRow(FunctionRowNotice::HookRetired {
@@ -578,15 +647,17 @@ where
             error: retirement.error,
         }));
         self.previous_retired = retirement.clean;
-        // A stop, a refused start, a hook that Windows kept removing and an
-        // install that installed nothing, so keys passed through, may be
-        // retried after the backoff, as managed re-creates a failed source
-        // after one second. Any other native failure is not.
+        // Managed's source frees the row, and is re-created one second after
+        // any fault, unless its hook may still be installed or a suppressed
+        // key was held at its end. Those two, and a slot another hook holds,
+        // end this supervisor's installs.
         let failed_install = matches!(
             retirement.error,
             Some(HookError::Install(_) | HookError::WakeEvent(_))
         );
-        let benign = failed_install
+        let failed_loop = matches!(retirement.error, Some(HookError::MessageLoop(_)));
+        let replaceable = failed_install
+            || failed_loop
             || matches!(
                 retirement.error,
                 None | Some(
@@ -596,16 +667,28 @@ where
                         | HookError::Replace(_)
                 )
             );
-        self.phase = if retirement.clean && benign {
-            Phase::Idle
-        } else {
-            Phase::Blocked
+        let bounded = failed_install || failed_loop || !retirement.clean;
+        self.phase = match settle {
+            Some(settle) if !retirement.clean && replaceable => Phase::Unsettled { settle, row },
+            _ => {
+                if let Some(row) = row {
+                    // A clean retirement holds no key: no held key, lost
+                    // release, uncertain output or unconfirmed unhook retires
+                    // a hook cleanly (`HookControl::retired_cleanly`).
+                    row.complete(retirement.clean, false);
+                }
+                if retirement.clean && replaceable {
+                    Phase::Idle
+                } else {
+                    Phase::Blocked
+                }
+            }
         };
         let backoff = now + RETRY;
-        // Managed retries a failing install every second without a bound; a
-        // persistent failure here retries as often as a run reinstalls.
-        let until = if failed_install {
-            self.failed_installs.schedule(backoff)
+        // Managed retries every second without a bound; a persistent failure
+        // here retries as often as a run reinstalls.
+        let until = if bounded {
+            self.retries.schedule(backoff)
         } else {
             backoff
         };
