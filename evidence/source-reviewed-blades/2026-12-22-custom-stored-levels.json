@@ -12,7 +12,7 @@
   "decisions": [
     "RZ09-0529 and RZ09-0582 admit CPU and GPU levels 0-3 in every combination. No other model admits GPU level 3.",
     "A stored CPU level 4 no longer blocks entering Custom, changing its levels or leaving it. The first level write replaces it and is confirmed by 0D/87. While it is active, OpenBlade reports Custom with unknown levels, so observation, fan control and recovery after an interrupted change keep working. OpenBlade never reports 4 as a level and never writes it.",
-    "Other stored values outside the model's levels still stop Custom before any write."
+    "Other stored values outside the model's levels still stop Custom before any write. Superseded by 2026-12-22-custom-levels-by-model.json for pairs that Synapse can store."
   ],
   "sources": [
     {

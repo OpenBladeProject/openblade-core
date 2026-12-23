@@ -8,7 +8,7 @@
   "findings": {
     "rz09-0509": "Product 696's own page offers Boost (3) for the CPU, separate from native overclocking, and sends it through 0D/07. Its Custom panel is identical to product 695's once minified names are normalised. This replaces the earlier note that only levels 0-2 were established.",
     "rz09-0330": "Product 595's page offers Boost with no firmware condition, but Razer documents an EC update for it that OpenBlade cannot verify. Synapse can therefore leave level 3 stored on a model where OpenBlade does not offer it.",
-    "highHigh": "RZ09-0482 and RZ09-0530 do not offer High/High in OpenBlade. The CPU and GPU levels are separate commands, so the pair can be stored.",
+    "highHigh": "RZ09-0482, RZ09-0530 and RZ09-0328 do not offer High/High in OpenBlade. The CPU and GPU levels are separate commands, so the pair can be stored.",
     "validatedModels": "The modules of RZ09-0528 (710) and RZ09-0581 (736) also store CPU level 4, on the same two routes as the other models."
   },
   "decisions": [
