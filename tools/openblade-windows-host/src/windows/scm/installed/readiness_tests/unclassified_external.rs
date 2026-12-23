@@ -928,7 +928,7 @@ pub(super) mod fans {
     // Native has no such read yet (stage P52), so that return sends nothing
     // either and says what to do; an owner keeps its record.
     #[tokio::test]
-    async fn battery_selector_fans_are_not_returned_on_unclassified_power() {
+    async fn fan_battery_selectors_are_not_returned_on_unclassified_power() {
         use openblade_domain::fan_recipe::{
             BATTERY_SELECTOR_MANUAL_UNCLASSIFIED, BATTERY_SELECTOR_RETURN_UNCLASSIFIED,
         };
