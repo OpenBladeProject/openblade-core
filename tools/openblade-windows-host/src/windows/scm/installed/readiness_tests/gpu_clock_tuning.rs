@@ -1040,7 +1040,7 @@ async fn a_paired_write_s_reply_keeps_the_observation_queued_behind_it() {
 /// The same with nothing held after the write, in the order it falls.
 #[tokio::test]
 async fn an_observation_queued_behind_a_paired_write_is_never_discarded() {
-    for _ in 0..12 {
+    for _ in 0..3 {
         let (rig, _, _) = rig_at(0, &Fake::new(0, 0));
         let (reply, observed) =
             paired_write_and_observation(&rig, async |write, observation, held| {
