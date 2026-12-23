@@ -237,6 +237,11 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
         seen.push(changed(&rig, 4).await);
         assert_eq!(seen, [json!([0, 1]), json!([0]), json!([0, 1])], "{full}");
         assert_eq!(setters(&rig, from), [], "{full}");
+        // Only this feature serves the reapply.
+        if !cfg!(feature = "service-thermal-convergence-v1") {
+            rig.stop().await;
+            continue;
+        }
         let reply = rig
             .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
             .await;
