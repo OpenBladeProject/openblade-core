@@ -315,7 +315,7 @@ internal sealed partial class ExperimentalBladePort(
             SupportsEnableDisable = true,
         };
 
-    private static bool SupportsExperimentalCustom(ExperimentalBladeModel model) =>
+    internal static bool SupportsExperimentalCustom(ExperimentalBladeModel model) =>
         model.ThermalPolicy?.SupportsCustom ?? (model.ProductId is 0x029F or 0x029D or 0x02C5 or 0x0255 or 0x02A0);
 
     // Products 671 and 672 inherit these SET helpers from their exact pinned rzDevice25 sources:
@@ -501,10 +501,7 @@ internal sealed partial class ExperimentalBladePort(
             // Synapse uses raw 3 for low power on every product, and its cleanUpDevice
             // leaves raw 6 behind when it exits on battery, even where the product lists
             // neither. Read them without offering them, so an AC preset can leave them.
-            3 when model.ThermalPolicy is not null => PerformancePreset.BatterySaver,
-            6 when model.ThermalPolicy is not null => PerformancePreset.BatteryBalanced,
-            3 when model.ProductId == 0x02C5 => PerformancePreset.BatterySaver,
-            6 when model.ProductId == 0x02C5 => PerformancePreset.BatteryBalanced,
+            3 => PerformancePreset.BatterySaver,
             // Products 671/669 map battery Balanced to raw 6 (AC Balanced is 0).
             // Synapse writes raw 6 on battery and sets the plugged-in mode on AC
             // attach without reading it first (671 policy bytes 1,398,128 and
@@ -515,6 +512,7 @@ internal sealed partial class ExperimentalBladePort(
             6 when UsesRaw6AsBatteryBalanced(model) => capturePowerSource() == PowerSource.Battery
                 ? PerformancePreset.Balanced
                 : PerformancePreset.BatteryBalanced,
+            6 => PerformancePreset.BatteryBalanced,
             1 when model.ProductId == 0x0255 => PerformancePreset.Performance,
             2 when model.ProductId is 0x02A0 or 0x029F => PerformancePreset.Performance,
             7 when hyperBoost => null,

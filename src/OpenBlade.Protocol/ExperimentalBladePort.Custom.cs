@@ -107,18 +107,12 @@ internal sealed partial class ExperimentalBladePort
     // off battery, then sets the CPU/GPU levels; it neither reads nor leaves the
     // current mode first. CustomEntryReview lists each product's own file and offset.
     // Admit it only off battery; every other Custom precondition (fan baseline,
-    // Maximum Fans flags, stored levels, readback) still applies. RZ09-0313 (024B)
-    // keeps the refusal until its own file is reviewed for this.
+    // Maximum Fans flags, stored levels, readback) still applies.
     internal const string CustomEntryReview =
         "evidence/source-reviewed-blades/2026-12-22-custom-entry-from-battery-modes.json";
 
-    internal static bool SupportsCustomFromBatteryMode(ExperimentalBladeModel model) =>
-        model.ProductId is 0x029F or 0x029D or 0x02C5
-        || model.ThermalPolicy?.SupportsCustom == true && model.ProductId != 0x024B;
-
     private bool AdmitsCustomFromBatteryMode(PerformancePreset? baseline) =>
         baseline is PerformancePreset.BatteryBalanced or PerformancePreset.BatterySaver
-        && SupportsCustomFromBatteryMode(model)
         && ExternalPowerPresent();
 
     public async Task SetCustomPerformanceAsync(CustomPerformanceSettings value, CancellationToken cancellationToken)
