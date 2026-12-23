@@ -1830,7 +1830,7 @@ public partial class App
             ApplyExperimentalLightingSnapshotState(window, state == "blade18-wave");
             return;
         }
-        if (state is not ("read-failure" or "controller-blocked" or "battery" or "unsupported"
+        if (state is not ("read-failure" or "controls-off" or "controller-blocked" or "battery" or "unsupported"
             or "direct-manual" or "battery-drift" or "keyboard" or "labs-lighting"
             or "one-shot-unavailable" or "one-shot-checking" or "one-shot-confirmed" or "blade18-function-row"
             or "display-modes" or "display-modes-gpu-only" or "display-modes-unknown"))
@@ -1851,7 +1851,23 @@ public partial class App
         bool displayModesKnown = displayModes && state != "display-modes-unknown";
         bool unsupported = state == "unsupported";
         bool controllerBlocked = state == "controller-blocked";
+        bool controlsOff = state == "controls-off";
         bool blocked = state == "read-failure" || controllerBlocked || unsupported;
+        if (controlsOff)
+        {
+            // No service reports this reason yet, so the snapshot supplies it.
+            System.Reflection.PropertyInfo source = typeof(MainViewModel).GetProperty(
+                "ReadControlsOffReason",
+                System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)
+                ?? throw new InvalidOperationException("Controls-off reason hook was not found.");
+            Type reason = source.PropertyType.GetGenericArguments()[1];
+            System.Linq.Expressions.ParameterExpression snapshot =
+                System.Linq.Expressions.Expression.Parameter(typeof(ServiceStatusSnapshot));
+            source.SetValue(window.ViewModel, System.Linq.Expressions.Expression.Lambda(
+                source.PropertyType,
+                System.Linq.Expressions.Expression.Constant(Enum.Parse(reason, "FansNotReturned")),
+                snapshot).Compile());
+        }
         ProfileSet profiles = ProfileDefaults.CreateSafeDefaults();
         if (hostFunctionRow)
         {
@@ -1864,7 +1880,7 @@ public partial class App
             };
         }
         ServiceStatusSnapshot status = new(
-            1, !unsupported && !controllerBlocked, blocked,
+            1, !unsupported && !controllerBlocked, blocked || controlsOff,
             controllerBlocked ? (string[])["RazerAppEngine", "razerwdl"] : [],
             null, [], "Control availability snapshot",
             unsupported || controllerBlocked
@@ -1895,6 +1911,7 @@ public partial class App
                         ? new HashSet<int> { 70, 80 }
                         : directManual ? new HashSet<int> { 80 } : new HashSet<int>(),
                     SupportsBatteryProtectionOff = driftedBattery,
+                    LocalDimming = controlsOff ? new LocalDimmingCapabilities(DeviceFeatureAccess.ReadOnly, SupportsClear: true) : null,
                     GpuModeAccess = displayModes ? DeviceFeatureAccess.ReadOnly : null,
                     NativePanelModeAccess = displayModes && state != "display-modes-gpu-only"
                         ? DeviceFeatureAccess.ReadOnly : null,
@@ -1903,7 +1920,10 @@ public partial class App
                 fullPower ? PerformancePreset.Balanced : PerformancePreset.BatterySaver,
                 FanMode.Automatic,
                 driftedBattery ? new ConfirmedBatteryState(true, 70, false) : null,
-                null),
+                null)
+            {
+                LocalDimmingActive = controlsOff ? true : null,
+            },
             profiles,
             new DesiredDeviceState(
                 new ResolvedSetting<PerformancePreset>(

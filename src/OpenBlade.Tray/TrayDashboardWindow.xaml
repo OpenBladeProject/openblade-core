@@ -97,15 +97,26 @@
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
-        <InfoBar
-                 x:Name="QuickControlsOperationErrorInfoBar"
-                 IsOpen="{x:Bind ViewModel.HasOperationFeedback, Mode=OneWay}"
-                 Visibility="{x:Bind ViewModel.HasOperationFeedback, Mode=OneWay}"
-                 Message="{x:Bind ViewModel.OperationFeedbackMessage, Mode=OneWay}"
-                 Severity="Error"
-                 IsClosable="True"
-                 Margin="14,8,14,4"
-                 AutomationProperties.Name="{CustomResource TrayDashboardWindow_OperationErrorInfoBarText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
+        <StackPanel>
+            <InfoBar
+                     x:Name="QuickControlsOperationErrorInfoBar"
+                     IsOpen="{x:Bind ViewModel.HasOperationFeedback, Mode=OneWay}"
+                     Visibility="{x:Bind ViewModel.HasOperationFeedback, Mode=OneWay}"
+                     Message="{x:Bind ViewModel.OperationFeedbackMessage, Mode=OneWay}"
+                     Severity="Error"
+                     IsClosable="True"
+                     Margin="14,8,14,4"
+                     AutomationProperties.Name="{CustomResource TrayDashboardWindow_OperationErrorInfoBarText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
+            <InfoBar
+                     x:Name="QuickControlsOffInfoBar"
+                     IsOpen="{x:Bind ViewModel.HasControlsOffMessage, Mode=OneWay}"
+                     Visibility="{x:Bind ViewModel.HasControlsOffMessage, Mode=OneWay}"
+                     Message="{x:Bind ViewModel.ControlsOffMessage, Mode=OneWay}"
+                     Severity="Warning"
+                     IsClosable="False"
+                     Margin="14,8,14,4"
+                     AutomationProperties.Name="{CustomResource MainWindow_HardwareControlUnavailableInfoBarText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name}" />
+        </StackPanel>
 
         <Grid x:Name="DashboardPage" Grid.Row="1">
             <Grid.RowDefinitions>

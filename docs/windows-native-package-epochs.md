@@ -153,12 +153,39 @@ cannot read an owner record gets no reader (`MailboxSource::NoReader`). Its
 status reports `writesBlocked` too and says that OpenBlade could not start
 reading the laptop.
 
-The laptop's owner does not see these texts yet. The Tray turns its controls
-off for `writesBlocked`, but shows its own general sentence, which advises
-Check current state and a diagnostics export. The check cannot help in such a
-process, and no admitted package serves the export
-(`service-diagnostics-export-v1`), so the texts ask for a report of the
-message instead. Before cutover the Tray has to show the message, and a
+The laptop's owner does not see these texts yet. The reason travels only as
+English text in `message`, which the Tray must not interpret, so the Tray
+turns its controls off for `writesBlocked` and shows its own general
+sentence. That sentence advises Check current state, which cannot help in
+such a process.
+
+The Tray side is ready for a typed reason. `ControlsOffPresentation` in
+`OpenBlade.Tray.Core` holds one translated text for each reason: what is off,
+why, and what to do. Every page that offers a laptop control and the quick
+controls show it, and Check current state is hidden while it shows. Only the
+delegate `MainViewModel.ReadControlsOffReason` is still open: it answers
+`None` until the status carries the reason. The status member needs its own
+protocol version, with this mapping:
+
+| Value | Name | Native source |
+| --- | --- | --- |
+| 0 | `None` | Controls are not off for a lasting reason. The managed service always sends this. |
+| 1 | `SessionInterrupted` | `Unclean::UndrainedLaunch`, `Unclean::UnretiredOwner` |
+| 2 | `SessionRecordUnreadable` | `Unclean::OwnerSeal`, `Unclean::ThermalStage`, `Unclean::ThermalHistory` |
+| 3 | `SessionRecordFull` | `Unclean::OwnerBudget` |
+| 4 | `ChangeUnconfirmed` | `Unclean::ThermalUnsettled` |
+| 5 | `FansNotReturned` | `Unclean::FanOwned` |
+| 6 | `LaptopReadUnavailable` | `MailboxSource::NoReader` |
+| 7 | `SavedSettingsUnreadable` | Saved settings that could not be read at start |
+
+A write gate that pauses later is not in the table. It reports
+`unconfirmedWrites`, and the Tray already asks for Check current state there.
+
+The texts send the owner to Export diagnostics in About. The Tray offers that
+command for as long as the Service answers, also when all controls are off,
+and the native Service answers the same request. No admitted package serves
+it yet (`service-diagnostics-export-v1`); the command then reports that the
+export failed. Before cutover the status has to carry the reason, and a
 package has to serve the export.
 
 The journal is part of the rule because its rows belong to the run that

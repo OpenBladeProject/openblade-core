@@ -754,6 +754,10 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             {
                 return TrayText.Get("Sign in to an interactive Windows session to change laptop settings.");
             }
+            if (HasControlsOffMessage)
+            {
+                return ControlsOffMessage;
+            }
             if (IsCheckingLaptopConnection(latestStatus))
             {
                 return TrayText.Get("OpenBlade is checking the laptop’s current settings. Controls are unavailable while this check runs.");
@@ -1201,6 +1205,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     public bool IsReadinessWarning => IsConnected
         && (IsFirmwareAdmissionBlocked
             || HasUnverifiedControllerAdvisory
+            || HasControlsOffMessage
             || latestStatus?.DeviceVerified == true
                 && !IsCheckingLaptopConnection(latestStatus)
                 && !CanControlHardware);
@@ -1209,6 +1214,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         || (!IsCheckingLaptopConnection(latestStatus)
             && latestStatus?.DeviceVerified != true
             && !IsFirmwareAdmissionBlocked
+            && !HasControlsOffMessage
             && !HasUnverifiedControllerAdvisory);
 
     public string PerformanceSourceLabel
@@ -1346,6 +1352,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 ControlAccess: SessionControlAccess.Active,
                 HyperBoostRestorePending: false,
             })
+        && !HasControlsOffMessage
         && !IsCheckCurrentStateOperationInProgress;
 
     public bool ShowHardwareControlStateCheck => HasHardwareControlUnavailableMessage
@@ -1354,6 +1361,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             ControlAccess: SessionControlAccess.Active,
             HyperBoostRestorePending: false,
         }
+        && !HasControlsOffMessage
         && (CanCheckCurrentState || IsCheckCurrentStateOperationInProgress);
 
     public bool HasPendingHyperBoostRestore
@@ -1388,6 +1396,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
 
     public bool CanRecoverHyperBoostRestore => IsConnected
         && HasPendingHyperBoostRestore
+        && !HasControlsOffMessage
         && !HasUnconfirmedWrites
         && latestStatus is
         {
@@ -2212,7 +2221,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         ? TrayText.Get("Laptop not supported")
         : IsFirmwareAdmissionBlocked
         ? TrayText.Get("Incompatible firmware")
-        : HasUnverifiedControllerAdvisory
+        : HasControlsOffMessage || HasUnverifiedControllerAdvisory
         ? TrayText.Get("Controls unavailable")
         : TrayText.Get("Laptop not found");
 
@@ -2554,6 +2563,11 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             if (!IsConnected)
             {
                 return TrayText.Get("OpenBlade can’t connect to its service, so lighting controls are unavailable.");
+            }
+
+            if (HasControlsOffMessage)
+            {
+                return ControlsOffMessage;
             }
 
             if (latestStatus?.DeviceVerified != true)
@@ -3529,7 +3543,9 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         get
         {
             // A running performance or HyperBoost change is a transient state, not a reason to warn.
+            // Every place that shows this reason already shows why all controls are off.
             if (!IsHyperBoostVisible
+                || HasControlsOffMessage
                 || CanToggleHyperBoost
                 || IsHyperBoostOperationInProgress
                 || IsPerformanceOperationInProgress
@@ -5752,6 +5768,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             && !performanceHoldReleased
             && !fanControlHoldReleased
             && !lightingHoldReleased
+            && EffectiveControlsOffReason(previousStatus) == EffectiveControlsOffReason(status)
             && StatusMetadataEqual(previousStatus, status))
         {
             ApplyLiveReadings(status);
@@ -9678,6 +9695,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         NotifyComputed(nameof(IsServiceUnavailable), IsServiceUnavailable);
         NotifyComputed(nameof(ControlAccessStatus), ControlAccessStatus);
         NotifyComputed(nameof(CanRequestHardwareControl), CanRequestHardwareControl);
+        NotifyControlsOffPresentation();
         NotifyComputed(nameof(HardwareControlUnavailableMessage), HardwareControlUnavailableMessage);
         NotifyComputed(nameof(HasHardwareControlUnavailableMessage), HasHardwareControlUnavailableMessage);
         NotifyComputed(nameof(IsUnsupportedLaptop), IsUnsupportedLaptop);
