@@ -1,35 +1,5 @@
 namespace OpenBlade.Protocol;
 
-internal readonly record struct BatteryValidationTransactionIds(
-    byte BaselineQuery,
-    byte CandidateSet,
-    byte CandidateQuery,
-    byte RestoreSet,
-    byte RestoreQuery);
-
-internal readonly record struct ProtectionOffValidationTransactionIds(
-    byte BaselineProtectionQuery,
-    byte BaselineTemporaryQuery,
-    byte CandidateSet,
-    byte CandidateProtectionQuery,
-    byte CandidateTemporaryQuery,
-    byte RestoreSet,
-    byte RestorationProtectionQuery,
-    byte RestorationTemporaryQuery)
-{
-    internal byte[] ToArray() =>
-        [
-            BaselineProtectionQuery,
-            BaselineTemporaryQuery,
-            CandidateSet,
-            CandidateProtectionQuery,
-            CandidateTemporaryQuery,
-            RestoreSet,
-            RestorationProtectionQuery,
-            RestorationTemporaryQuery,
-        ];
-}
-
 internal readonly record struct TemporaryFullChargeValidationTransactionIds(
     byte BaselineProtectionQuery,
     byte BaselineTemporaryQuery,
@@ -60,8 +30,7 @@ internal readonly record struct TemporaryFullChargeValidationTransactionIds(
 internal sealed class ValidationRunContext
 {
     private const int MaximumTransactionId = byte.MaxValue;
-    private const int BatteryValidationTransactionCount = 5;
-    private const int ProtectionOffValidationTransactionCount = 8;
+    private const int BatteryQuerySequenceTransactionCount = 5;
     private const int TemporaryFullChargeValidationTransactionCount = 10;
 
     private readonly object sync = new();
@@ -89,70 +58,23 @@ internal sealed class ValidationRunContext
         }
     }
 
-    public bool TryReserveBatteryValidation(out BatteryValidationTransactionIds ids)
-    {
-        lock (sync)
-        {
-            if (nextTransactionId > MaximumTransactionId - BatteryValidationTransactionCount + 1)
-            {
-                ids = default;
-                return false;
-            }
-
-            byte baselineQuery = (byte)nextTransactionId;
-            ids = new BatteryValidationTransactionIds(
-                baselineQuery,
-                (byte)(baselineQuery + 1),
-                (byte)(baselineQuery + 2),
-                (byte)(baselineQuery + 3),
-                (byte)(baselineQuery + 4));
-            nextTransactionId += BatteryValidationTransactionCount;
-            return true;
-        }
-    }
-
     public bool TryReserveBatteryQuerySequence(out byte[] transactionIds)
     {
         lock (sync)
         {
-            if (nextTransactionId > MaximumTransactionId - BatteryValidationTransactionCount + 1)
+            if (nextTransactionId > MaximumTransactionId - BatteryQuerySequenceTransactionCount + 1)
             {
                 transactionIds = [];
                 return false;
             }
 
-            transactionIds = new byte[BatteryValidationTransactionCount];
+            transactionIds = new byte[BatteryQuerySequenceTransactionCount];
             for (int index = 0; index < transactionIds.Length; index++)
             {
                 transactionIds[index] = (byte)(nextTransactionId + index);
             }
 
-            nextTransactionId += BatteryValidationTransactionCount;
-            return true;
-        }
-    }
-
-    public bool TryReserveProtectionOffValidation(out ProtectionOffValidationTransactionIds ids)
-    {
-        lock (sync)
-        {
-            if (nextTransactionId > MaximumTransactionId - ProtectionOffValidationTransactionCount + 1)
-            {
-                ids = default;
-                return false;
-            }
-
-            byte first = (byte)nextTransactionId;
-            ids = new ProtectionOffValidationTransactionIds(
-                first,
-                (byte)(first + 1),
-                (byte)(first + 2),
-                (byte)(first + 3),
-                (byte)(first + 4),
-                (byte)(first + 5),
-                (byte)(first + 6),
-                (byte)(first + 7));
-            nextTransactionId += ProtectionOffValidationTransactionCount;
+            nextTransactionId += BatteryQuerySequenceTransactionCount;
             return true;
         }
     }
