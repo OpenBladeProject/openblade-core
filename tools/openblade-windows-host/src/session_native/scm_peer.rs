@@ -21,7 +21,7 @@ use std::{
     sync::Arc,
 };
 use windows_sys::Win32::{
-    Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Services::{
             SERVICE_AUTO_START, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STOP_PENDING,
@@ -93,19 +93,9 @@ impl WindowsInstalledServiceAuthority {
         let registration = Registration::open("OpenBlade")?;
         let first = registration.query(&command, SERVICE_AUTO_START)?;
         let pid = classify_service(first, None)?;
-        // The one and only PID open. Inheritance is false and no token rights
-        // or process QUERY_INFORMATION are requested by this readonly supplier.
-        let raw = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                0,
-                pid.get(),
-            )
-        };
-        if raw.is_null() {
-            return Err(ServiceAuthorityError::Denied(io::Error::last_os_error()));
-        }
-        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
+        let process = opened(open_process(pid), || {
+            registration.query(&command, SERVICE_AUTO_START)
+        })?;
         wait(&process)?;
         let (actual, created, image) = metadata(&process)?;
         wait(&process)?;
@@ -130,6 +120,39 @@ impl WindowsInstalledServiceAuthority {
         };
         generation.verify_live_process()?;
         Ok(generation)
+    }
+}
+/// The one and only PID open. Inheritance is false and no token rights or
+/// process QUERY_INFORMATION are requested by this readonly supplier.
+fn open_process(pid: NonZeroU32) -> io::Result<OwnedHandle> {
+    // SAFETY: a plain open by PID; a non-null result is an owned handle.
+    unsafe {
+        let raw = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid.get(),
+        );
+        if raw.is_null() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(OwnedHandle::from_raw_handle(raw))
+    }
+}
+/// The Service's process can end after the SCM named it and before this open.
+/// Windows then answers that no process has this PID (error 87: with these
+/// fixed rights and a nonzero PID it has no other meaning), so the Service is
+/// unavailable, as it is once the SCM says it stopped. The registration must
+/// still be the exact one. Every other failed open stays a denial.
+fn opened<T>(
+    process: io::Result<T>,
+    registration: impl FnOnce() -> io::Result<crate::scm_identity::ScmEvidence>,
+) -> Result<T, ServiceAuthorityError> {
+    match process {
+        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+            classify_service(registration()?, None)?;
+            Err(ServiceAuthorityError::Unavailable)
+        }
+        process => Ok(process?),
     }
 }
 /// The Service state decides whether the package is worth reading. A Service
@@ -323,6 +346,57 @@ mod tests {
             Err(io::ErrorKind::InvalidData.into())
         });
         assert!(matches!(denied, Err(ServiceAuthorityError::Denied(_))));
+    }
+
+    #[test]
+    fn a_process_that_ended_before_its_open_is_unavailable() {
+        // Windows gives no process a PID this high.
+        let gone = open_process(NonZeroU32::new(u32::MAX - 3).unwrap());
+        assert_eq!(
+            gone.as_ref().unwrap_err().raw_os_error(),
+            Some(ERROR_INVALID_PARAMETER as i32)
+        );
+        assert!(open_process(NonZeroU32::new(std::process::id()).unwrap()).is_ok());
+        // Whether the SCM has noticed yet makes no difference.
+        assert!(matches!(
+            opened(gone, || Ok(scm(SERVICE_RUNNING, 17, true))),
+            Err(ServiceAuthorityError::Unavailable)
+        ));
+        for state in [SERVICE_START_PENDING, SERVICE_STOP_PENDING, SERVICE_STOPPED] {
+            assert!(matches!(
+                opened(ended(), || Ok(scm(state, 0, true))),
+                Err(ServiceAuthorityError::Unavailable)
+            ));
+        }
+    }
+
+    #[test]
+    fn a_failed_open_is_otherwise_still_a_denial() {
+        // Any other error, whatever the SCM says.
+        for code in [5, 6, 8, 1168] {
+            let failed: io::Result<()> = Err(io::Error::from_raw_os_error(code));
+            assert!(matches!(
+                opened(failed, || panic!("the SCM does not excuse this")),
+                Err(ServiceAuthorityError::Denied(error)) if error.raw_os_error() == Some(code)
+            ));
+        }
+        // An ended process of a registration that is no longer the exact one.
+        for registration in [
+            Ok(scm(SERVICE_RUNNING, 17, false)),
+            Ok(scm(SERVICE_STOPPED, 0, false)),
+            Ok(scm(99, 17, true)),
+            Err(io::Error::from_raw_os_error(5)),
+        ] {
+            assert!(matches!(
+                opened(ended(), || registration),
+                Err(ServiceAuthorityError::Denied(_))
+            ));
+        }
+        assert!(matches!(opened(Ok(7), || panic!("opened")), Ok(7)));
+    }
+
+    fn ended() -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(ERROR_INVALID_PARAMETER as i32))
     }
 
     #[cfg(openblade_agent_lighting)]

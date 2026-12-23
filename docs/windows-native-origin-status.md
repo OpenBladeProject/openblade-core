@@ -64,7 +64,11 @@ autostart, LocalSystem, exactly quoted selected Service path and one original
 limited-query+synchronize process object. It checks package/SCM/process identity,
 the connected pipe PID/session before and after exchanges/events, and a duplicate
 of that same pipe object during bounded idle checks. It never queries a System
-token, elevates, implements firmware Authority or grants fresh observation.
+token, elevates or implements firmware Authority. A Service process that ended
+between the SCM's answer and its open (Windows error 87) makes the Service
+unavailable, which is tried again; every other failed open is a refusal. Only
+the performance shortcut asks this Service for a fresh observation, through
+`observeState`, which that Service answers with a readback of its own or refuses.
 
 Firmware owner history lives in a private owner directory outside replaceable
 epochs. Canonical append-only Reserved/Active/Retiring/Retired records bind the

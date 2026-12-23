@@ -238,6 +238,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         trayIconThemeSource = new WindowsShellThemeSource(uiDispatcherQueue);
         CreateTrayIconHost();
         StartSessionAgent();
+        // Exit and shutdown cancel this token before they do anything else.
+        CancellationToken exiting = serviceStartupCancellation.Token;
+        _ = Task.Run(() => SessionAgentRestart.RunAsync(exiting), exiting);
         ShowMainWindow(initialLaunch: true);
         serviceStartupCoordinator = new TrayServiceStartupCoordinator(
             token => Task.Run(WindowsServiceStateConfirmation.ReadCurrentState, token),

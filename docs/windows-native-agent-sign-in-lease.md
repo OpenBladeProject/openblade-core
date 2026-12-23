@@ -27,8 +27,9 @@ Before this lease a native Agent took the stop event and only the pipes of the
 roles in its build. A build without a pipe role could run beside a managed
 Agent.
 
-The Tray takes none of these names. It only opens the stop event to signal it,
-as Setup does. Both read the same names as before.
+The Tray takes none of these names. It opens the stop event to signal it, as
+Setup does, and to see whether an Agent is running before it starts one again.
+Then it closes the event at once. Both read the same names as before.
 
 `SessionAgentLeaseNativeVectorTests` records the pipe and event names from the
 managed classes in `tests/data/session-lease-vectors.json`, and the Rust tests
@@ -95,10 +96,24 @@ as it can for managed. It can stop the Agent directly too.
 5. The Agent writes its diagnostic, and fails fast after a fault or a panic.
 6. The process ends, and Windows releases the stop event and the pipes.
 
-A start that meets an Agent which is still ending is refused, and nothing tries
-it again: the Tray starts the Agent once, and so does the sign-in task. The next
-one is the next Tray start or sign-in. This is the same in managed. Setup is not
+A start that meets an Agent which is still ending is refused. Setup is not
 affected, because it waits for the old process to end.
+
+The Tray looks again 1 minute, then 5 and then 15 minutes after its own start of
+the Agent (`SessionAgentRestart`), for either backend. If the Agent's stop event
+is gone, no Agent runs, and the Tray verifies the installation afresh and starts
+it once. So an Agent that ended with a refusal, for example because the Service
+was still changing, comes back without a new sign-in. Everything the Agent
+refuses, it refuses again at each start.
+
+- An Agent that runs, or is still ending, has its stop event, so the Tray leaves
+  it alone. Two starts at the same moment are settled by the lease.
+- The Tray stops looking when it exits or shuts OpenBlade down. Setup, the
+  deployment broker and the uninstaller end the Tray before they stop the
+  Agent. An Agent stopped on purpose is therefore not started again.
+- An elevated Tray does not look, because the Agent would inherit its elevation.
+- After the third look, the next start is the next Tray start or sign-in. An
+  Agent ended from Task Manager within those 21 minutes comes back.
 
 The lease is never released earlier. After a panic the roles are not drained,
 and a hook or write thread can still be running while Windows Error Reporting

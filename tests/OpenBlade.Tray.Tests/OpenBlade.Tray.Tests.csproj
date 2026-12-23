@@ -66,6 +66,7 @@
     <Compile Include="..\..\src\OpenBlade.Tray\ActiveSessionAgent.cs" Link="ActiveSessionAgent.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\InstalledComponentVersion.cs" Link="InstalledComponentVersion.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\SessionAgentLauncher.cs" Link="SessionAgentLauncher.cs" />
+    <Compile Include="..\..\src\OpenBlade.Tray\SessionAgentRestart.cs" Link="SessionAgentRestart.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\WindowsRegistryReader.cs" Link="WindowsRegistryReader.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\GpuAppCleanupCoordinator.cs" Link="GpuAppCleanupCoordinator.cs" />
     <Compile Include="..\..\src\OpenBlade.Tray\GpuAppForceCloseOutcomeTracker.cs"
