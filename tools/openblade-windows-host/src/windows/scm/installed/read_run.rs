@@ -226,7 +226,7 @@ impl Run<'_> {
 mod tests {
     use super::super::super::ownership::durable::fixture::OwnerRoot;
     use super::*;
-    use crate::windows_protected_path::oplock_tests::undisturbed;
+    use crate::{sealed_files::record_end, windows_protected_path::oplock_tests::undisturbed};
 
     const EPOCH: &str = "22222222222222222222222222222222";
 
@@ -430,7 +430,7 @@ mod tests {
         handoff
             .begin(&first, &[], &mut owner.store().unwrap())
             .unwrap();
-        owner.active('2').retire_active().unwrap();
+        owner.active('2').retire_active(record_end()).unwrap();
         // A launch whose run is Retired left nothing in doubt, drained or not.
         let later = run(18, 200);
         let begun = handoff

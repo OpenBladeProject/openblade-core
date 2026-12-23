@@ -2,7 +2,10 @@
 //! grants no loaded-image, process, native-drain, or HID ownership authority.
 #![allow(unsafe_code, dead_code)]
 
-use crate::windows_protected_path::{self as paths, Policy};
+use crate::{
+    sealed_files::record_end,
+    windows_protected_path::{self as paths, Policy},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,6 +13,7 @@ use std::{
     fs::File,
     io::{self, Read, Seek},
     path::PathBuf,
+    time::Instant,
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT},
@@ -103,9 +107,14 @@ const ATTEMPT_STAGE: &str = "attempt.pending";
 /// while somebody holds the first; no process seals while it publishes.
 const ATTEMPT_STAGES: [&str; 2] = [ATTEMPT_STAGE, sealed_launches::STAGE];
 /// Publishes the new record `name` in `parent`, whose custody the caller
-/// holds. An existing record is never replaced.
-pub(crate) fn create_attempt_record(parent: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
-    publish_attempt_record(parent, name, bytes, &|file| {
+/// holds, by `until`. An existing record is never replaced.
+pub(crate) fn create_attempt_record(
+    parent: &File,
+    name: &str,
+    bytes: &[u8],
+    until: Instant,
+) -> io::Result<()> {
+    publish_attempt_record(parent, name, bytes, until, &|file| {
         paths::verify_security(file, Policy::Record)
     })
 }
@@ -114,15 +123,17 @@ fn publish_attempt_record(
     parent: &File,
     name: &str,
     bytes: &[u8],
+    until: Instant,
     check: &dyn Fn(&File) -> io::Result<()>,
 ) -> io::Result<()> {
     crate::sealed_files::Folder {
         directory: parent,
         check,
-        until: std::time::Instant::now() + crate::sealed_files::RECORD_TIME,
+        until,
         boundary: &|_| Ok(()),
     }
     .publish_record(ATTEMPT_STAGES, name, bytes)
+    .map_err(io::Error::from)
 }
 
 // One custody record plus 4096 launch/drain pairs, beside the sealed files and
@@ -1838,7 +1849,7 @@ fn system_import(name: &str) -> bool {
 const PROMOTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 #[derive(Default)]
 struct Promotion {
-    pending: Option<(std::time::Instant, Vec<u8>)>,
+    pending: Option<(Instant, Vec<u8>)>,
 }
 impl Promotion {
     fn check(
@@ -1848,7 +1859,7 @@ impl Promotion {
         current: &[u8],
         frontier: &[u8],
         phase: Option<&[u8]>,
-        now: std::time::Instant,
+        now: Instant,
     ) -> io::Result<Option<Epoch>> {
         if selected == current && selected == frontier && self.pending.is_none() {
             return Ok(None);
@@ -1926,7 +1937,7 @@ impl ServiceAttempt {
             &crate::sealed_files::Folder {
                 directory: &self.attempts,
                 check,
-                until: std::time::Instant::now() + time,
+                until: Instant::now() + time,
                 boundary: &|_| Ok(()),
             },
         )
@@ -2042,7 +2053,12 @@ impl InstalledPackage {
             process,
         )?;
         let bytes = generation.launch(process);
-        create_attempt_record(&attempts, &sealed_launches::launch_name(process), &bytes)?;
+        create_attempt_record(
+            &attempts,
+            &sealed_launches::launch_name(process),
+            &bytes,
+            record_end(),
+        )?;
         self.service_attempt = Some(ServiceAttempt {
             attempts,
             launch: digest(&bytes),
@@ -2079,7 +2095,12 @@ impl InstalledPackage {
                 paths::verify_security(file, Policy::Record)
             })
     }
-    pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
+    pub(crate) fn record_metadata_drain(
+        &self,
+        pid: u32,
+        created: u64,
+        until: Instant,
+    ) -> io::Result<()> {
         if matches!(
             startup_policy(&self.service_identity)?,
             "service-mailbox-observation-v1"
@@ -2097,10 +2118,15 @@ impl InstalledPackage {
             return Err(deny());
         }
         publish_metadata_drain(&self.epoch.id, launch, pid, created, |name, bytes| {
-            create_attempt_record(attempts, name, bytes)
+            create_attempt_record(attempts, name, bytes, until)
         })
     }
-    pub(crate) fn record_transport_drain(&self, pid: u32, created: u64) -> io::Result<()> {
+    pub(crate) fn record_transport_drain(
+        &self,
+        pid: u32,
+        created: u64,
+        until: Instant,
+    ) -> io::Result<()> {
         let ServiceAttempt {
             attempts, launch, ..
         } = self.service_attempt.as_ref().ok_or_else(deny)?;
@@ -2128,6 +2154,7 @@ impl InstalledPackage {
                     &created.to_string(),
                 ],
             ),
+            until,
         )
     }
     pub(crate) fn mailbox_mapping(&self) -> io::Result<Vec<u8>> {
@@ -2234,7 +2261,7 @@ impl InstalledPackage {
                 &current,
                 &frontier,
                 phase.as_deref(),
-                std::time::Instant::now(),
+                Instant::now(),
             )? {
                 self.epoch = next;
                 self.selection = frontier;

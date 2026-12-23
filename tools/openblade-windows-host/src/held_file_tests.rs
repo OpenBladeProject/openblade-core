@@ -26,7 +26,7 @@ fn assert_held(error: &io::Error) {
         Some(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32),
         "{error:?}"
     );
-    assert!(outlasted(error));
+    assert!(outlasted(error) && changed_nothing(error));
 }
 
 #[test]
@@ -76,8 +76,23 @@ fn nothing_waits_or_starts_past_the_end_the_caller_names() {
         rename_new(&fixture.parent(), &stage, "sealed.bin", started),
         delete(stage, started),
     ] {
-        assert!(outlasted(&ended.unwrap_err()));
+        let error = ended.unwrap_err();
+        assert!(outlasted(&error) && changed_nothing(&error));
         assert!(record.exists());
+    }
+}
+
+/// A cancelled rename is judged by where the file is. It may have its new
+/// name all the same, and then nothing is tried again.
+#[test]
+fn a_cancelled_rename_is_held_only_while_the_file_is_where_it_was() {
+    let [before, published, elsewhere] = [&[1u16][..], &[2], &[3]];
+    for cancelled in [true, false] {
+        renamed(cancelled, before, published, published).unwrap();
+        let error = renamed(cancelled, before, elsewhere, published).unwrap_err();
+        assert!(!changed_nothing(&error), "{error:?}");
+        let error = renamed(cancelled, before, before, published).unwrap_err();
+        assert_eq!(changed_nothing(&error), cancelled, "{error:?}");
     }
 }
 
@@ -114,7 +129,7 @@ fn a_rename_never_replaces_and_stays_in_its_directory() {
     std::fs::write(fixture.0.join("sealed.bin"), b"earlier").unwrap();
     let file = held_open(&fixture, "stage.pending");
     let error = rename_new(&fixture.parent(), &file, "sealed.bin", later()).unwrap_err();
-    assert!(!outlasted(&error), "{error:?}");
+    assert!(!outlasted(&error) && !changed_nothing(&error), "{error:?}");
     assert!(stage.exists());
     assert_eq!(
         std::fs::read(fixture.0.join("sealed.bin")).unwrap(),
@@ -164,7 +179,7 @@ fn a_call_that_does_not_end_is_left_with_an_unknown_outcome() {
     })
     .unwrap_err();
     assert_eq!(error.kind(), io::ErrorKind::TimedOut);
-    assert!(outlasted(&error));
+    assert!(outlasted(&error) && !changed_nothing(&error));
     // The caller's handle closes at once, and the file is still held.
     drop(file);
     assert!(std::fs::File::open(&stage).is_err());

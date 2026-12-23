@@ -5,11 +5,13 @@
 use crate::{
     native_package::{self, InstalledPackage},
     retained_process::{RetainedProcessInstance, instance_io},
+    sealed_files::record_end,
 };
 use std::{
     io,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{Arc, Mutex, PoisonError},
+    time::Instant,
 };
 use windows_sys::Win32::System::{
     LibraryLoader::{GetModuleFileNameW, LOAD_LIBRARY_SEARCH_SYSTEM32, SetDefaultDllDirectories},
@@ -34,6 +36,8 @@ pub(crate) struct Origin {
     role: &'static str,
     lifetime: lifetime::Lifetime,
     pub(crate) lifecycle: lifetime::Lifecycle,
+    /// The end that the records of this process's Stop share, once it began.
+    records_end: Mutex<Option<Instant>>,
 }
 /// Origin admission takes no arguments: only the program name. A launch that
 /// supplies any, including a restart registered with a command line, is denied.
@@ -105,6 +109,7 @@ impl Origin {
             role,
             lifetime: lifetime::Lifetime::default(),
             lifecycle: lifetime::Lifecycle::default(),
+            records_end: Mutex::default(),
         });
         value.verify()?;
         Ok(value)
@@ -183,7 +188,22 @@ impl Origin {
         self.package
             .lock()
             .map_err(|_| deny())?
-            .record_metadata_drain(self.pid, self.created)
+            .record_metadata_drain(self.pid, self.created, self.records_end())
+    }
+    /// Gives the records of this process's Stop one end for all of them.
+    pub(crate) fn end_records_by(&self, end: Instant) {
+        *self
+            .records_end
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) = Some(end);
+    }
+    /// When the next record of this process's Stop must be in place. Without
+    /// a Stop that named an end it has the time of any other record.
+    pub(crate) fn records_end(&self) -> Instant {
+        self.records_end
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .unwrap_or_else(record_end)
     }
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn mutation_artifact(&self) -> io::Result<String> {
@@ -250,7 +270,7 @@ impl Origin {
         self.package
             .lock()
             .map_err(|_| deny())?
-            .record_transport_drain(self.pid, self.created)
+            .record_transport_drain(self.pid, self.created, self.records_end())
     }
     pub(crate) fn owned_stop_committed(&self) -> io::Result<bool> {
         self.verify_owned_stop()?;

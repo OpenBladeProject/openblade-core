@@ -10,7 +10,7 @@
 use super::{continuity::Unclean, history::record_name, *};
 use crate::{
     native_owner_record::sealed::{self, Segment},
-    sealed_files::Folder,
+    sealed_files::{Folder, HELD_RETRY},
 };
 use std::time::{Duration, Instant};
 
@@ -20,10 +20,9 @@ const RECORDS: u64 = sealed::RUNS as u64 * RUN_RECORDS;
 /// up after failed seals and still bounds what a start does.
 const PER_START: usize = 4;
 /// How long a file that another program has open may keep the history from
-/// being read again, and how often it is tried. A backup program or a virus
-/// scanner opens a new file for a moment, and every open here shares nothing.
+/// being read again. A backup program or a virus scanner opens a new file for
+/// a moment, and every open here shares nothing.
 const RELOAD_WAIT: Duration = Duration::from_secs(1);
-const RELOAD_RETRY: Duration = Duration::from_millis(25);
 
 impl Store {
     /// Seals the first `sealed::RUNS` closed runs in record files once there
@@ -41,7 +40,7 @@ impl Store {
                 return Ok(());
             }
             self.seal_failure = self.fold(due, until).err();
-            if let Err(error) = self.reload() {
+            if let Err(error) = self.reload(self.last.clone(), Instant::now() + RELOAD_WAIT) {
                 self.seal_failure = Some(error);
                 return Err(Unclean::OwnerSeal);
             }
@@ -52,25 +51,25 @@ impl Store {
         Ok(())
     }
 
-    /// Reads the history again, which must end in the same record. A file
-    /// that Windows could not open or read says nothing about the history,
-    /// so that is tried again for `RELOAD_WAIT`. A history that was read and
-    /// refused, or that ends in another record, is never read twice.
+    /// Reads the history again, which must end in the record `last`: the one
+    /// this store knows, or the one after it that this process may have
+    /// published. A file that Windows could not open or read says nothing
+    /// about the history, so that is tried again until `until`. A history
+    /// that was read and refused, or that ends in another record, is never
+    /// read twice.
     ///
     /// The rows of the sealed thermal history were joined to the owners read
     /// before, so its kept head (`thermal_history_store`) comes back only with
-    /// the same last record, whose predecessor digests name every one before.
-    fn reload(&mut self) -> io::Result<()> {
+    /// that last record, whose predecessor digests name every one before.
+    pub(super) fn reload(&mut self, last: Option<Record>, until: Instant) -> io::Result<()> {
         let kept = self.kept.take();
-        let before = self.last.clone();
-        let started = Instant::now();
         while let Err(error) = self.load_history() {
-            if error.raw_os_error().is_none() || started.elapsed() >= RELOAD_WAIT {
+            if error.raw_os_error().is_none() || Instant::now() >= until {
                 return Err(error);
             }
-            std::thread::sleep(RELOAD_RETRY);
+            std::thread::sleep(HELD_RETRY);
         }
-        if self.last != before {
+        if self.last != last {
             return Err(deny());
         }
         self.kept.set(kept);

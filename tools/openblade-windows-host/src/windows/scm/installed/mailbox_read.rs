@@ -8,6 +8,7 @@ use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
     loaded_origin::Origin,
     native_package::{create_attempt_record, digest, encode, encode64, lines},
+    sealed_files::record_end,
     windows_protected_path::{self as paths, Policy},
 };
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -657,6 +658,36 @@ fn deny() -> io::Error {
         "original managed mailbox handoff/read custody is unavailable",
     )
 }
+/// `ReadLease::revoke`: the custody admits nothing more and still has to retire.
+fn revoke_original(state: &AtomicU8) {
+    let _ = state.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+}
+/// `ReadLease::retire`: `retire` ends the runs of the resources `held`, once.
+/// Only then is the custody retired and are they released, so whatever keeps
+/// a run open also keeps its files and the drain record back.
+fn retire_original<R>(
+    state: &AtomicU8,
+    held: &Mutex<Option<R>>,
+    retire: impl FnOnce(&mut R) -> io::Result<()>,
+) -> io::Result<()> {
+    if state.load(Ordering::Acquire) == 2 {
+        return Ok(());
+    }
+    revoke_original(state);
+    let mut held = held.lock().map_err(|_| deny())?;
+    retire(held.as_mut().ok_or_else(deny)?)?;
+    state.store(2, Ordering::Release);
+    held.take();
+    Ok(())
+}
+/// `ReadLease::confirm_drained`: `record` writes that the process drained,
+/// over retired custody only.
+fn confirm_original(state: &AtomicU8, record: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    if state.load(Ordering::Acquire) != 2 {
+        return Err(deny());
+    }
+    record()
+}
 pub(super) fn authorize_original(
     state: &AtomicU8,
     committed: io::Result<bool>,
@@ -920,7 +951,7 @@ impl ReadLease {
             &origin.undrained_launches()?,
             &mut owner,
             |name| record(&root, name, &mut held),
-            |name, bytes| create_attempt_record(&root, name, bytes),
+            |name, bytes| create_attempt_record(&root, name, bytes, record_end()),
         )?;
         #[cfg(feature = "service-thermal-mutation-v1")]
         let fold_failures = fold_earlier(
@@ -942,7 +973,7 @@ impl ReadLease {
         #[cfg(not(feature = "service-thermal-mutation-v1"))]
         let (acquisition, retired) = {
             let (acquisition, names) = (run.acquisition(&mapping), run.first());
-            create_attempt_record(&root, &names.acquired, &acquisition)?;
+            create_attempt_record(&root, &names.acquired, &acquisition, record_end())?;
             (acquisition, names.retired)
         };
         let proof = ReadAdmission {
@@ -1006,30 +1037,21 @@ impl ReadLease {
         .is_some()
     }
     fn revoke(&self) {
-        let _ = self
-            .state
-            .compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire);
+        revoke_original(&self.state);
     }
     // A run whose journal is in doubt is not retired (`owner_retirement`). The
     // lease then keeps its resources and never reports drained.
     fn retire(&self) -> io::Result<()> {
-        if self.state.load(Ordering::Acquire) == 2 {
-            return Ok(());
-        }
-        self.revoke();
-        let mut resources = self.resources.lock().map_err(|_| deny())?;
-        let Resources { root, _owner, .. } = resources.as_mut().ok_or_else(deny)?;
-        let run = read_run::Run {
-            epoch: &self.origin.epoch,
-            pid: self.origin.pid,
-            created: self.origin.created,
-        };
-        _owner.retire_runs(
-            || create_attempt_record(root, &self.retirement_name, &run.retirement()),
-            || self.state.store(2, Ordering::Release),
-        )?;
-        resources.take();
-        Ok(())
+        retire_original(&self.state, &self.resources, |held| {
+            let run = read_run::Run {
+                epoch: &self.origin.epoch,
+                pid: self.origin.pid,
+                created: self.origin.created,
+            };
+            held._owner.retire_runs(self.origin.records_end(), |until| {
+                create_attempt_record(&held.root, &self.retirement_name, &run.retirement(), until)
+            })
+        })
     }
 }
 impl ReadCustody for ReadLease {
@@ -1328,10 +1350,7 @@ impl ReadCustody for ReadLease {
         ReadLease::retire(self)
     }
     fn confirm_drained(&self) -> io::Result<()> {
-        if self.state.load(Ordering::Acquire) != 2 {
-            return Err(deny());
-        }
-        self.origin.confirm_transport_drain()
+        confirm_original(&self.state, || self.origin.confirm_transport_drain())
     }
 }
 impl Drop for ReadLease {
@@ -3854,6 +3873,47 @@ mod tests {
             inactive: status(1),
         }))
         .0
+    }
+
+    /// The order in which a Stop's records may appear: the owner run retires,
+    /// then the read run, and the process drained only after both. What keeps
+    /// one back keeps the later ones back and the custody with its files.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    #[test]
+    fn a_drain_is_recorded_only_over_an_ended_owner_and_read_run() {
+        use super::super::ownership::durable::fixture::OwnerRoot;
+        let root = OwnerRoot::new("custody-order");
+        let state = AtomicU8::new(0);
+        let held = Mutex::new(Some(root.active('4')));
+        let owner_retired = || root.path("owner-00000000000000000004.bin").exists();
+        let records = RefCell::new(vec![]);
+        let stop = |read_run: bool| {
+            let retired = retire_original(&state, &held, |owner| {
+                owner.retire_runs(record_end(), |_| {
+                    assert!(owner_retired());
+                    records.borrow_mut().push("read run");
+                    read_run.then_some(()).ok_or_else(deny)
+                })
+            });
+            let drained = confirm_original(&state, || {
+                records.borrow_mut().push("drain");
+                Ok(())
+            });
+            (retired.is_ok(), drained.is_ok(), records.take())
+        };
+        // A journal stage is doubt, so the owner run stays open.
+        let stage = root.path("thermal-mutation.journal.pending");
+        std::fs::write(&stage, b"").unwrap();
+        assert_eq!(stop(true), (false, false, vec![]));
+        assert!(!owner_retired());
+        assert_eq!(state.load(Ordering::Acquire), 1);
+        std::fs::remove_file(stage).unwrap();
+        assert_eq!(stop(false), (false, false, vec!["read run"]));
+        assert!(held.lock().unwrap().is_some());
+        assert_eq!(stop(true), (true, true, vec!["read run", "drain"]));
+        assert!(held.lock().unwrap().is_none());
+        // Retired once: nothing is ended again.
+        assert_eq!(stop(true), (true, true, vec!["drain"]));
     }
 
     #[tokio::test]
