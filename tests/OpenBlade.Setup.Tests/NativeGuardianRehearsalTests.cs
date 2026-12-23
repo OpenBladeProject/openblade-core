@@ -59,7 +59,12 @@ public sealed class NativeGuardianRehearsalTests
     {
         NativePackageRecipe.AdmitGuardianForTest();
         var complete = new SetupInterruption();
-        using (var computer = await InstalledAsync()) { computer.Interruption = complete; Assert.Equal(0, await computer.InstallNativeAsync('c', guardian: to)); }
+        using (var computer = new RehearsedComputer())
+        {
+            Assert.Equal(0, await computer.InstallNativeAsync('b', guardian: from));
+            computer.Interruption = complete;
+            Assert.Equal(0, await computer.InstallNativeAsync('c', guardian: to));
+        }
         // Both epochs' records, both moves and what Setup registers in Windows.
         foreach (string write in (string[])["Retired.bin", "Reserved", "PackageWritten", "origin.bin", "Provisional.bin", "current.bin", "MoveDirectory", "service-start", "Committed.bin"])
         { Assert.Contains(write, complete.Writes); }
@@ -76,10 +81,11 @@ public sealed class NativeGuardianRehearsalTests
 
         async Task FinishAfterEndAsync(int write)
         {
-            using var computer = await InstalledAsync();
+            using var computer = new RehearsedComputer();
+            Assert.Equal(0, await computer.InstallNativeAsync('b', guardian: from));
             var interruption = computer.Interruption = new SetupInterruption(write);
-            await Assert.ThrowsAnyAsync<Exception>(() => computer.InstallNativeAsync('c', guardian: to));
-            Assert.True(interruption.Ended);
+            var end = await Assert.ThrowsAnyAsync<Exception>(() => computer.InstallNativeAsync('c', guardian: to));
+            Assert.True(interruption.Ended, "Setup failed by itself: " + end);
             Assert.Equal(complete.Writes.Take(write), interruption.Writes);
             computer.Interruption = null;
             Assert.NotEqual(LaptopOwner.Managed, computer.Owner());
@@ -91,13 +97,6 @@ public sealed class NativeGuardianRehearsalTests
             computer.RequireOwner(LaptopOwner.Native);
             Assert.Equal(to, computer.Selected!.GuardianId is not null);
             computer.RequireSavedDataUntouched();
-        }
-
-        async Task<RehearsedComputer> InstalledAsync()
-        {
-            var computer = new RehearsedComputer();
-            Assert.Equal(0, await computer.InstallNativeAsync('b', guardian: from));
-            return computer;
         }
     }
 
@@ -114,7 +113,8 @@ public sealed class NativeGuardianRehearsalTests
     public async Task AGuardianThatNothingEndsStopsSetupBeforeAnyChange(string command)
     {
         NativePackageRecipe.AdmitGuardianForTest();
-        using var computer = await PrepareAsync(command);
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, command);
         computer.Windows.Stop();
 
         foreach (var (guardian, message) in new (Func<string?>, string)[]
@@ -152,29 +152,36 @@ public sealed class NativeGuardianRehearsalTests
     }
 
     // The guardian of an active Fan Stop returns the fans to Automatic and ends
-    // when its Service stops. Windows may still list it a moment later.
+    // when its Service stops, or a moment later. Windows may list it longer.
     [Theory]
-    [InlineData("install", false)]
-    [InlineData("update", false)]
-    [InlineData("update", true)]
-    [InlineData("repair", false)]
-    [InlineData("return to managed", false)]
-    [InlineData("uninstall", true)]
-    [InlineData("uninstall and remove data", false)]
-    public async Task AGuardianThatEndsWithItsServiceDoesNotStopSetup(string command, bool listed)
+    [InlineData("install", "at once")]
+    [InlineData("install", "later")]
+    [InlineData("update", "at once")]
+    [InlineData("update", "still listed")]
+    [InlineData("repair", "later")]
+    [InlineData("return to managed", "at once")]
+    [InlineData("uninstall", "still listed")]
+    [InlineData("uninstall and remove data", "later")]
+    public async Task AGuardianThatEndsWithItsServiceDoesNotStopSetup(string command, string ends)
     {
         NativePackageRecipe.AdmitGuardianForTest();
-        using var computer = await PrepareAsync(command);
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, command);
         string reservation = Reserve(computer);
         string image = command == "install" ? Path.Combine(computer.InstallDirectory, Guardian) : EpochGuardian(computer, computer.Selected!.Epoch);
         RehearsedGuardian guardian = null!;
-        guardian = new(() => image)
+        int looks = 0;
+        guardian = new(() =>
+        {
+            if (++looks == 2) { guardian.HasEnded = true; }
+            return image;
+        })
         {
             ServiceStopped = () =>
             {
                 File.Move(reservation, Path.Combine(computer.GuardianStore, new string('1', 32) + ".completed.json"));
-                guardian.HasEnded = true;
-                if (!listed) { computer.Windows.Guardians.Clear(); }
+                guardian.HasEnded = ends != "later";
+                if (ends == "at once") { computer.Windows.Guardians.Clear(); }
             },
         };
         computer.Windows.Guardians.Add(guardian);
@@ -182,12 +189,14 @@ public sealed class NativeGuardianRehearsalTests
         Assert.Equal(0, await RunAsync(computer, command));
 
         Assert.True(guardian.HasEnded);
+        Assert.Equal(ends == "later" ? 2 : 0, looks);
         Assert.Equal(0, computer.Windows.GuardiansHeld);
         RequireDone(computer, command);
     }
 
     // Setup had to stop the Service to learn that its guardian stays. It has
-    // replaced and retired nothing by then, and ends no guardian.
+    // replaced and retired nothing by then, and ends no guardian. How long it
+    // waits is in SetupGuardianQuiescenceGuardTests.
     [Theory]
     [InlineData("install")]
     [InlineData("update")]
@@ -198,7 +207,9 @@ public sealed class NativeGuardianRehearsalTests
     public async Task AGuardianThatOutlivesItsServiceStopsSetupBeforeItReplacesAnything(string command)
     {
         NativePackageRecipe.AdmitGuardianForTest();
-        using var computer = await PrepareAsync(command);
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, command);
+        computer.GuardianExitTimeout = TimeSpan.Zero;
         string reservation = Reserve(computer);
         string epoch = computer.Selected!.Epoch;
         computer.Windows.Guardians.Add(new(() => command == "install" ? Path.Combine(computer.InstallDirectory, Guardian) : EpochGuardian(computer, epoch)));
@@ -248,7 +259,8 @@ public sealed class NativeGuardianRehearsalTests
     public async Task AGuardianThatAppearsLaterStopsTheNextChange(string command, string step, string kept)
     {
         NativePackageRecipe.AdmitGuardianForTest();
-        using var computer = await PrepareAsync(command);
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, command);
         computer.Windows.Stop();
         var (files, service) = (computer.InstalledFiles(), computer.Windows.ServicePath);
         string image = EpochGuardian(computer, computer.Selected!.Epoch);
@@ -279,7 +291,8 @@ public sealed class NativeGuardianRehearsalTests
     public async Task AnUninstallKeepsEveryEpochAndOnlyRemovingDataRemovesTheGuardiansHistory(bool removeData)
     {
         NativePackageRecipe.AdmitGuardianForTest();
-        using var computer = await PrepareAsync("uninstall");
+        using var computer = new RehearsedComputer();
+        await PrepareAsync(computer, "uninstall");
         string history = Path.Combine(computer.GuardianStore, new string('1', 32) + ".completed.json");
         File.Move(Reserve(computer), history);
         computer.Windows.Stop();
@@ -430,12 +443,10 @@ public sealed class NativeGuardianRehearsalTests
     // A computer on which the command makes sense, with an epoch before the
     // current one. A first install over the managed version comes after a
     // native version that was replaced.
-    private static async Task<RehearsedComputer> PrepareAsync(string command)
+    private static async Task PrepareAsync(RehearsedComputer computer, string command)
     {
-        var computer = new RehearsedComputer();
         await computer.InstallNativeAsync('b', guardian: true);
         Assert.Equal(0, command == "install" ? await computer.InstallManagedAsync("managed 1", SetupBuild.WithNativeSupport) : await computer.InstallNativeAsync('c', guardian: true));
-        return computer;
     }
 
     private static Task<int> RunAsync(RehearsedComputer computer, string command) => command switch

@@ -66,6 +66,8 @@ internal sealed class RehearsedComputer : IDisposable
     internal WindowsNativeEpochFiles Epochs => epochs;
     internal string ProgramFiles => tree.ProgramFiles;
     internal string InstallDirectory => tree.Install;
+    // Zero refuses a guardian that stays at the first look. Null is the product's wait.
+    internal TimeSpan? GuardianExitTimeout { get; set; }
     // Where a Fan Stop guardian keeps its reservation and its history.
     internal string GuardianStore => Path.Combine(tree.Paths.MachineDataDirectory, "FanStopGuardian");
 
@@ -174,7 +176,8 @@ internal sealed class RehearsedComputer : IDisposable
             dynamicLightingIdentityRegistration: Windows, pawnIoPrerequisite: Windows, signInTaskScheduler: Windows,
             paths: tree.Paths, payloadDirectory: tree.Payload, currentUserSid: UserSid,
             payloadFileSystem: Interruption?.PayloadFiles,
-            guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(tree.Paths, Windows, File.GetAttributes));
+            guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(tree.Paths, Windows, File.GetAttributes),
+            guardianExitTimeout: GuardianExitTimeout);
         // A released Setup does not look at where the Service's image is.
         platform.ReadPredecessorService = setup == SetupBuild.Released
             ? async token => await Windows.Readiness.ReadService(token) with { CommandLine = string.Empty }
