@@ -15,8 +15,8 @@ pub(super) fn held(
     digests: &[[u8; 32]],
     images: &[File],
 ) -> io::Result<Option<GuardianImage>> {
-    let roles = recipe.images.iter();
-    let Some(index) = roles.clone().position(|image| image.role == GUARDIAN) else {
+    let mut roles = recipe.images.iter();
+    let Some(index) = roles.position(|image| image.role == GUARDIAN) else {
         return Ok(None);
     };
     let (digest, image) = digests.get(index).zip(images.get(index)).ok_or_else(deny)?;

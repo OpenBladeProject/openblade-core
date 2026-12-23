@@ -42,6 +42,10 @@ type Rule = fn(&[u8]) -> Option<bool>;
 /// and `paths::pin_root` pins what is above them. Reading and executing stay
 /// shared, so a launch or another check from the path succeeds meanwhile.
 pub(crate) struct InstalledImage {
+    #[cfg_attr(
+        not(feature = "service-fan-stop-guardian-client-v1"),
+        allow(dead_code, reason = "only the client compares the file with another")
+    )]
     file: File,
     _directory: File,
     _ancestors: Vec<File>,

@@ -583,10 +583,16 @@ fn only_a_service_identity_has_a_startup_policy() {
     assert_eq!((v1("agent"), v1(GUARDIAN)), (None, None));
 }
 
+/// A private folder for one test. The Service compiles this module twice, and
+/// both copies run in one test process.
+fn fixture_folder(name: &str) -> PathBuf {
+    let copy = module_path!().replace("::", "-");
+    std::env::temp_dir().join(format!("{copy}-{name}-{}", std::process::id()))
+}
+
 #[test]
 fn the_app_folder_holds_exactly_the_files_of_its_package_version() {
-    let folder =
-        std::env::temp_dir().join(format!("openblade-native-app-names-{}", std::process::id()));
+    let folder = fixture_folder("app-names");
     std::fs::create_dir_all(&folder).unwrap();
     let hold = |files: &[&str]| {
         for entry in std::fs::read_dir(&folder).unwrap() {
@@ -684,10 +690,7 @@ mod client_image {
     }
     impl App {
         fn new(name: &str, recipe: &Recipe, set: &Set) -> Self {
-            let folder = std::env::temp_dir().join(format!(
-                "openblade-native-guardian-image-{name}-{}",
-                std::process::id()
-            ));
+            let folder = fixture_folder(name);
             std::fs::create_dir_all(&folder).unwrap();
             let files = recipe
                 .images
@@ -767,5 +770,25 @@ mod client_image {
         ] {
             assert!(guardian_image::held(recipe, &app.folder, digests, files).is_err());
         }
+    }
+
+    /// No fixture has a live Service origin, so this reads the two lines that
+    /// join the custody to the client.
+    #[test]
+    fn the_service_verifies_its_origin_and_passes_the_client_its_image() {
+        let origin = include_str!("../loaded_origin.rs");
+        let accessor = &origin[origin.find("fn guardian_image(").unwrap()..];
+        let accessor = &accessor[..accessor.find("\n    }\n").unwrap()];
+        let verified = accessor.find("self.verify()?;").unwrap();
+        assert!(verified < accessor.find(".guardian_image()").unwrap());
+        let source = include_str!("../windows/scm/installed/status_source.rs");
+        let client = "fan_stop_client::windows::installed(";
+        assert_eq!(source.matches(client).count(), 1);
+        let arguments = &source[source.find(client).unwrap() + client.len()..];
+        assert!(
+            arguments
+                .trim_start()
+                .starts_with("origin.guardian_image()?,")
+        );
     }
 }
