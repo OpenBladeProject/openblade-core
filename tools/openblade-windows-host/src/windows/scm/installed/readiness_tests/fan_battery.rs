@@ -775,6 +775,43 @@ async fn an_ambiguous_preset_over_owned_fans_is_not_replayed() {
     }
 }
 
+/// A request whose time runs out before its fan return is admitted keeps the
+/// stored preset and the owned fans, and says that the fans stayed: it
+/// carried no fan intent to accept.
+#[tokio::test]
+async fn a_preset_without_time_for_the_return_of_owned_fans_says_so() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    let out = r.request(fan_request(330, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    let before = writes(&r);
+    let request = json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000229","value":value(4,1)});
+    let request =
+        crate::service_status::StatusRequest::decode(&serde_json::to_vec(&request).unwrap())
+            .unwrap();
+    let (result, _) = frozen(&r.port, async {
+        let deadline = Instant::now() + Duration::from_millis(100);
+        let mutation = r
+            .source
+            .lock()
+            .await
+            .mutate(USER, SID.into(), request, deadline);
+        mutation.await.unwrap()
+    })
+    .await;
+    assert_eq!(
+        (result.status, result.message.as_str()),
+        (
+            2,
+            "Performance override intent was stored. Hardware result: The fans were not returned to Automatic, because fresh admission did not complete; no fan setter was submitted."
+        )
+    );
+    assert_eq!(writes(&r), before);
+    assert!(progress(&r, 229).is_empty());
+    assert!(!r.storage.pending() && r.storage.outstanding_fan());
+    r.origin.stop();
+    r.stop().await;
+}
+
 /// The laptop is plugged in while such a preset runs: at the fan return's own
 /// admission or before its first setter nothing is sent and OpenBlade still
 /// owns the fans; after its first setter the row stays open.

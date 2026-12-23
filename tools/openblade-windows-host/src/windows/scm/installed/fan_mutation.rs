@@ -538,6 +538,9 @@ fn deferred_fan(cleared: bool, returning: Option<&str>) -> Outcome {
 /// A fan request that stored nothing: admission or persistence failed.
 const FAN_NOT_ACCEPTED: &str =
     "Fan intent was not accepted; fresh admission or persistence did not complete.";
+/// An explicit preset's return of the owned fans (`FanStep::Return`) that
+/// ended before it was admitted: the request carried no fan intent.
+const FAN_RETURN_NOT_STARTED: &str = "The fans were not returned to Automatic, because fresh admission did not complete; no fan setter was submitted.";
 /// A fan request in low power while an owned fan change still owes its
 /// handback to firmware Automatic (`Runtime::store_fan_deferred`).
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -2099,6 +2102,8 @@ impl Runtime {
             } else {
                 "Fan override intent was stored. Hardware result: This source or observed mode needs a native recipe that is not yet implemented, or admission/transaction capacity did not complete. No applied target is claimed."
             }
+        } else if permit.returned.is_some() {
+            FAN_RETURN_NOT_STARTED
         } else {
             FAN_NOT_ACCEPTED
         };
