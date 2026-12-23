@@ -13,27 +13,27 @@ No 0D/81 getter or tachometer inference is added.
 
 The codec, installed dispatcher and runtime use the existing serialized
 ReadSource, Worker and Reader. Generic manual target changes send targets only.
-Balanced and Performance entry preserve their admitted selectors; Performance
-entry includes independent intermediate mode proof. Native enters manual fans
-only from Balanced or Performance (selectors 0 and 2) on external power. Managed
-applies a Fixed request from every selector on external power, Silent, Custom,
-Battery Saver and Battery Balanced (5, 4, 3 and 6) included, and on battery
-from Balanced, Battery Saver and Battery Balanced (0, 3 and 6). Native stores
-those requests and replies that no native recipe applies them, including on
-battery and after a Windows battery source drops an AC temporary from the
-request check. Managed's state pairs for them, `[1, channel, 5|4|3|6, 1]`, are
-not fixture entries, and native admits the Balanced pair on external power only.
-Porting them needs its own evidence review; the port is deferred. An explicit Automatic
+Balanced, Performance, Battery Saver and Battery Balanced entry preserve their
+admitted selectors; Performance entry includes independent intermediate mode
+proof. Native enters manual fans from selectors 0, 2, 3 and 6 on classified
+external power, from 0 and 2 on unclassified external power, and from 0, 3 and
+6 on battery ([Fans on battery](#fans-on-battery)). Managed also applies a Fixed
+request from Silent and Custom (5 and 4) on external power. Native stores
+those requests and replies that no native recipe applies them. Managed's state
+pairs for them, `[1, channel, 5|4, 1]`, are not fixture entries and have no
+exact-model review here, so they stay refused. An explicit Automatic
 request that leaves saved manual fan intent goes directly to the saved
-Balanced or Performance preset, as managed does: that preset's 0D/02 pair
+preset, as managed does: that preset's 0D/02 pair
 carries the Automatic fan mode, so the stored performance intent is applied in
 the same pair. Without such a preset, or with a saved GPU clock effect, it keeps
-the observed selector. Under Silent, Battery Saver, Battery Balanced or Custom
+the observed selector. Under Silent or Custom
 selectors managed still hands manual fans back with a fan state pair under that
-selector; native has no such pair, so with a saved GPU clock effect neither a
-fan return nor a performance request leaves those manual fans (deferred).
+selector; native has no such pair on external power, so there, with a saved GPU
+clock effect, neither a fan return nor a performance request leaves those manual
+fans (deferred).
 Owned Stop cleanup writes only under the owner's selector,
-on any external class: the handback commands are the same there. An explicit
+on any external class and on battery: the handback commands are the same there,
+except that a Performance owner on battery returns through Balanced. An explicit
 Automatic request whose fans are already Automatic is a true no-op under the
 destination selector, or under a selector or power class with no native
 recipe, and never establishes ownership.
@@ -51,15 +51,16 @@ including the source it recorded. The old selector is never written back first.
 
 An explicit Automatic request closes the owner the same way when it has
 nothing to write: the plan keeps the observed selector, or no native plan
-exists (battery, Silent, Battery Saver, Battery Balanced, Custom). It needs a
+exists (Silent, Custom, HyperBoost). It needs a
 decoded 07/8C source to resolve the saved intent: a classified class, or
 unclassified external power (source 3) with fresh Windows AC presence (see
 [unclassified external power](windows-native-thermal-mutation.md#unclassified-external-power)).
 Its baseline read uses the same Custom getter as every native observation, so
 a Custom reply publishes the levels it read, or `null` levels for a pair this
-model does not offer, such as High/High. A saved Balanced or Performance preset that differs from the observed selector on external power
-writes its own pair and closes with 50. The reply names the firmware selector
-only when it differs from the owner's recorded Balanced or Performance
+model does not offer, such as High/High. A saved Balanced or Performance
+preset that differs from the observed selector on external power writes its own
+pair and closes with 50. The reply names the firmware selector
+only when it differs from the owner's recorded
 selector, claims the saved preset only when the readback confirms it, and
 otherwise says it was not applied. HyperBoost stays refused on this path:
 its reply would publish an observation outside managed read parity.
@@ -83,39 +84,47 @@ fan configuration, the 51-only journal and result admission) is covered by
 readiness tests and mutants. Its Windows half (`WindowsGuard::capture_settle`
 and `authorize_for`) is source-reviewed only: the tests drive a `SettleFresh`
 model of it, not the real console, token, AC-line and controller suppliers.
+The Service's cleanup admission differs: its tests capture the real
+`CleanupGuard` over a scripted origin, power state and controller inventory
+(see [Cleanup admission](windows-rust-development-service.md#cleanup-admission)).
 
 Native and managed differ after such an event. Managed advances its fan
-authority epoch, which drops exact fan ownership (`AdvanceFanAuthorityEpoch`,
-`ServiceControlRuntime.cs:21396`), on a resume (`:13243`), an active-user
-change (`:1589`) and a competing controller's arrival (`:15707`), and its
-owned Stop handback then refuses (`:13666-13676`), so manual fans stay
-manual. Native keeps the owner through those events and hands its fans back
-to Automatic at Stop, under fresh admission that still requires the exact
-device, Windows AC and no competing controller at that moment. Returning the
+authority epoch, which drops exact fan ownership
+(`ServiceControlRuntime.AdvanceFanAuthorityEpoch`), on a resume
+(`BeginResumeValidationAsync`), an active-user change (`ActivateUserAsync`)
+and a competing controller's arrival (`RefreshControllerPresenceCore`), and
+its owned Stop handback then refuses (`OwnedManualFanHandbackBlockReason`),
+so manual fans stay manual. Native keeps the owner through those events and
+hands its fans back to Automatic at Stop, under fresh admission that still
+requires the exact device, a known Windows power state and no competing
+controller at that moment. Only an unclassified 07/8C reading also needs
+Windows AC: a classified one hands back on Windows battery too. Returning the
 fans to firmware is the safer direction, so the difference is kept.
 Disagreeing or undecodable readback (including mode 7 with manual fans) keeps
 the owner outstanding on both paths. So do manual fans under another selector at
 Stop; an explicit return on external power writes the saved destination's own
-setters and closes with 50. Without a destination there is no fan pair for
-selectors 5, 3, 6 and 4, so it writes nothing, and an unsupported saved Custom
+setters and closes with 50. Without a destination there is no external fan pair
+for selectors 5 and 4, so it writes nothing, and an unsupported saved Custom
 keeps the fans manual and says so, as managed does.
 
-Known gaps in this handback, none of which can submit a write:
+Known gaps at Stop:
 
 - HyperBoost restore. If firmware restores manual fans when HyperBoost ends,
   the owner was already closed at 51 while HyperBoost showed Automatic fans.
   Managed has the same exposure.
 - Competing controller at Stop. The settle-only permit requires fresh
   competing-controller absence; managed's Automatic no-write branch does not
-  (`ServiceControlRuntime.cs` returns on Automatic at :13648, before the
-  controller check at :13653). With Synapse running, native Stop leaves the
+  (`OwnedManualFanHandbackBlockReason` returns on Automatic before it checks
+  for a controller). With Synapse running, native Stop leaves the
   owner at 30. This fails closed and costs liveness only.
 - Low power. Native detects suspend only from a delivered `PBT_APMSUSPEND`.
-  Modern Standby may deliver none (`ServiceLifecycleRefreshLoop.cs:134-138`),
-  and no notice arrives after `STOP_PENDING`. This predates the settle-only
-  permit and affects the owner's own path too.
+  Modern Standby may deliver none (managed's `ServiceLifecycleRefreshLoop`
+  says so at its display-off branch), and no notice arrives after
+  `STOP_PENDING`. A Stop during such a suspend is admitted as if the laptop
+  were active: the owner's own path and the cleanup admission can both send
+  the handback's setters, and the settle-only permit can write its 51 row.
 
-Other requests in Custom, Silent, battery and delegated states store intent
+Other requests in Custom, Silent and delegated states store intent
 with a zero-setter pending software outcome until their separate native
 recipes exist. No fallback profile or background control loop is added.
 
@@ -128,19 +137,23 @@ Windows battery, whatever the adapter reads, and the adapter's class under
 Windows AC (see [native thermal mutation](windows-native-thermal-mutation.md)).
 A classified reading needs Windows AC that agrees with it, or Windows battery,
 where managed admits a fan command unchecked (`allowBattery`); unknown Windows
-power admits none. A return to Automatic that carries a saved preset needs
-Windows AC throughout, as managed applies that preset through
-`SetPerformanceAsync`. Under Windows battery a saved Balanced or Performance
-override is not valid, so the return is rejected and stores nothing. A preset
-that passes the check, such as one from the power profile, is refused before
+power admits none. A return to Automatic that carries a saved ordinary preset
+needs Windows AC throughout, as managed applies that preset through
+`SetPerformanceAsync`; one that carries a battery preset on battery needs an
+adapter battery reading and Windows battery. Under Windows battery a saved
+Balanced or Performance override is not valid, so the return is rejected and
+stores nothing. A preset that passes the check but not the class, such as a
+battery preset over an external reading under Windows battery, is refused before
 Prepared and writes nothing. That return still stores Automatic, so a later one
 no longer leaves saved manual intent and, as in managed (`previousManual`),
 carries no preset.
 The reading must be in the operation's first class or another
-external class whose destination is the same. A transition that writes the
+external class whose destination is the same; battery never exchanges with an
+external class. A transition that writes the
 Performance state pair without carrying a saved preset, owned Stop included,
 stays in its first reading's class (managed acPreset with
-`EnsureThermalWritePowerAsync`). A target-only change under manual fans and
+`EnsureThermalWritePowerAsync`), and so does every recipe under a battery
+selector. A target-only change under Performance fans already manual and
 Balanced have no such pin.
 State-channel, state-to-target and target-channel spacing remain at least 10,
 210 and 65 ms, alongside native feature settling.
@@ -200,26 +213,170 @@ hardware observation, installation or sleep/resume test establishes this slice.
 Stop guardian, duty control, cooling pad, broad automation, other models,
 full Windows replacement and coordinated runtime/package cutover remain later work.
 
+## Fans on battery
+
+On RZ09-0581 the native Service runs managed's Automatic, Fixed and Maximum
+recipes on battery and no curve. RZ09-0528 has no native fan backend, so its
+battery recipes stay refused with the rest of its fans, although managed admits
+them. No battery recipe here has been physically validated through the native
+Service.
+
+`fan_recipe::Plan` selects the commands. The host needs an 07/8C battery
+reading and Windows battery, the reading's before each setter and Windows' also
+after its reply.
+
+| Observed (0D/82) | Request | Commands |
+| --- | --- | --- |
+| Balanced, Battery Saver or Battery Balanced, Automatic fans | Fixed or Maximum | `0D/02` `[1, ch, 0\|3\|6, 1]` on both channels, then `0D/01` `[1, ch, rpm/100]` on both |
+| Those selectors, or Performance, manual fans | Fixed or Maximum | `0D/01` on both channels alone |
+| Balanced, Battery Saver or Battery Balanced, manual fans | Automatic | `0D/02` `[1, ch, 0\|3\|6, 0]` on both |
+| Performance, Silent or Custom, manual fans | Automatic | `0D/02` `[1, ch, 0, 0]` on both |
+| Any manual fans leaving saved manual intent, or Silent or Custom with Automatic fans | Automatic with the saved battery preset | that preset's own pair, `[1, ch, 3\|6, 0]` |
+| Any fans OpenBlade owns | an explicit battery preset | that preset's own pair, `[1, ch, 3\|6, 0]` |
+| Performance, Silent or Custom, Automatic fans | Fixed or Maximum | none: "An AC performance selector cannot enter manual fans on battery." |
+| Silent or Custom, manual fans | Fixed or Maximum | none: native has no reviewed state pair for either selector |
+| any | ManualCurve | none: a curve needs external power |
+
+The sources, all for the exact RZ09-0581:
+
+| Commands | Source that establishes them |
+| --- | --- |
+| `03/00` and `06/00`, and `00/00` | the reviewed production fixture `Rz09_0581_02e0_3_01_BatteryProduction.json` (`performance-battery-saver`, `performance-battery-balanced`, `performance-balanced`) |
+| `03/01` and `06/01`, each followed by the speed command | Synapse product 736's policy bundle, which keeps the fan flag for every selector and substitutes only Balanced AC with Balanced DC ([fan power-source policy](fan-power-source-policy.md), pinned by SHA-256) |
+| `03/01`, targets, exact `03/00` restore, physically on battery | the developer runs in [Battery Saver low-target observations](battery-saver-low-fan-validation.md) (BIOS 4.01); not run through this Service |
+| `00/01` with its targets, and `00/00` as a fan return, on battery | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync` alone, which sends them there. The bytes are the fixture's `fan-maximum` and `performance-balanced` entries, which name no power source. The vendor path differs: on battery it replaces Balanced AC with Balanced DC (selector 6) |
+| The state-to-selector choice, the refusals and the return through Balanced | managed `ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`, recorded |
+| No curve | `FanControlPowerPolicy.IsAvailable` and the same policy bundle, whose battery settings hold no curve |
+
+`06/01` and every battery write from Balanced or Performance are
+source-reviewed only. `ProductionBatteryPortTests.NativeFanRecipeVectors`
+records managed's setters, or its refusal, for every selector, fan mode, power
+class and request into
+`tools/openblade-windows-host/tests/data/fan-recipe-vectors.json`, and
+`fan_recipe`'s tests replay every row. `OPENBLADE_REGENERATE_NATIVE_FAN_RECIPE_VECTORS`
+regenerates it.
+
+An unplug, a replug and the other triggers reconcile saved intent on the new
+source, manual fans before the preset as managed `DeviceSubsystemOrder` orders
+them:
+
+- A saved Fixed or Maximum override keeps running: the reconciliation writes
+  its targets again.
+- Whenever the saved fans are manual, the reconciliation leaves the battery
+  preset for the return to Automatic, whether the fans are manual now or not
+  (managed `ControlCoordinator`, `latentManualPerformanceIntent`). Automatic
+  fans enter under the selector they are found with, so an unplug from
+  Balanced writes `00/01` and the targets, and no preset.
+- From Performance, Silent or Custom with Automatic fans that unplug writes
+  nothing, because no AC selector but Balanced enters manual fans on battery.
+  The laptop then runs the AC preset with firmware Automatic fans, and the
+  native status message says that the saved battery settings are not applied.
+  Selecting Automatic fans or a battery preset ends it: either writes that
+  preset's pair, and manual fans can then be entered under it. So does a
+  plug-in. The line is left out while an earlier thermal write is unresolved.
+  The next application switch counts the preset and the fans as changed
+  outside OpenBlade, as managed does, and `reapplyChangedSettings` then
+  writes the battery preset and enters the fans under it. A stay on limited
+  USB-C in between changes none of that. A plug-in straight to the full
+  adapter clears those marks. One that first shows an unclassified or limited
+  adapter keeps them until a round of the
+  [periodic adapter classification](windows-native-thermal-mutation.md#periodic-adapter-classification)
+  finds the full one, as in managed; a build without that feature keeps them
+  until the next application report. After a start on battery under such an AC preset the
+  marks appear only with the first application switch; managed sets them at the
+  start.
+- An explicit battery preset over manual fans OpenBlade owns is written at
+  once, in its own pair, which returns the fans to Automatic. That goes
+  through the owner's return, so the journal holds a fan row under the
+  request. The saved manual fans stay saved and count as changed outside
+  OpenBlade until a fan request, a reapply, the Maintain policy or the next
+  start enters them again, as in managed.
+- `reapplyChangedSettings` applies each changed setting on its own, as
+  managed's does, so it writes the preset from Automatic fans.
+- A saved curve override waits on battery (`thermal_storage::curve_waits`,
+  managed `ProfileAutomationState.Resolve`). The battery profile's fans apply:
+  Automatic fans return with that profile's preset. The override stays saved
+  and reported, and external power enters the curve again at its maximum.
+- An override that ends with the source, or a profile whose fans differ, goes
+  directly to the new source's preset pair and fans.
+
+Durable records keep the linked v3 contract and its progress numbers. A record
+on battery carries source 1 with selector 0, 3 or 6, or selector 2 for new
+targets over manual fans. Both readers (`fan_history.rs` and
+`WindowsNativeFanHistory.cs`) refuse source 1 on a curve record, with Custom
+levels or with another selector, and `fan-history-v3-battery-source.json`
+(`NativeFanBatteryHistoryTests`, regenerated with
+`OPENBLADE_REGENERATE_NATIVE_FAN_HISTORY_BATTERY`) pins both. A Service from
+before this grammar refuses such a row without deleting it. A submission that
+stays unconfirmed is fenced after a restart exactly as on external power, and
+nothing is replayed.
+
+Low power writes nothing to manual fans, as in managed. Stop hands an owned
+battery entry back under the owner's selector, and an owned curve with its
+recorded targets. A curve entered under Performance and left on battery returns
+through Balanced.
+
+Deviations from managed:
+
+- Every battery recipe reads 07/8C before each setter and needs the adapter
+  and Windows to agree on battery. Managed admits fan commands on Windows
+  battery without a reading. A battery preset that an Automatic request
+  carries over an external reading is refused; managed writes it.
+- A change between battery and external power stops every recipe before its
+  next setter. Managed continues one from Balanced and a target-only change
+  under Performance, Silent or Custom. A stop before the first setter leaves
+  nothing behind. A stop after it leaves the row unsettled: the fans stay as
+  the last setter left them, and later thermal writes, Stop's hand-back and a
+  restart write nothing. Nothing in the native Service settles such a row yet.
+  This is a known gap, on external power too.
+- New targets over manual fans under Silent or Custom are refused; managed
+  writes the target pair.
+- An explicit battery preset over fans that an earlier Service process left
+  owned is stored and writes nothing, as every fan command is then refused.
+- While manual fans are saved, `reapplyChangedSettings` and the Maintain
+  policy write no preset over OpenBlade's open fan record, also when another
+  program already returned those fans to Automatic. The reapply then asks for
+  Automatic fans, and the policy pauses. Managed keeps no such record and
+  writes the preset. An explicit preset or fan request closes it.
+- Over that open record, a change to limited USB-C closes the record and
+  writes nothing else. When another program had set exactly the battery preset
+  that was waiting, with Automatic fans, the laptop stays on that preset and
+  nothing counts as changed. The next application switch, the Maintain policy
+  or an unplug applies the saved settings. Managed writes the USB-C preset at
+  the connection.
+- On external power, a reconciliation of saved manual fans that finds
+  Automatic fans writes the external preset first and then enters the fans, so
+  a replug writes the preset before the curve. Managed enters the fans first
+  and leaves the preset for the return to Automatic. Native writes that
+  preset's setters as well: two, or four for Custom. It keeps this order
+  because it has no reviewed manual state pair for Silent or Custom, from
+  which the fans could not be entered otherwise.
+- Stop hands back only under the selector the owner recorded. If firmware
+  changed the selector of manual fans, Stop writes nothing and keeps the
+  owner's evidence, as on external power.
+
 ## Manual fans under a battery selector
 
 Synapse can leave selector 3 (Battery Saver) or 6 (Battery Balanced) with the
-manual flag set. Native returns those fans to Automatic only through a saved
+manual flag set. On battery and on a charger OpenBlade can read, native returns
+those fans to Automatic under the selector they hold, or through a saved
 destination ([Apply on fan handback](windows-native-thermal-mutation.md#apply-on-fan-handback)).
-Without one, or when the saved preset is a battery preset and the charger is
-unread or rejected, `Plan::select_toward` has no plan: nothing is written and
-the fans stay manual.
 
-Since main 863952f3 (#1109) managed hands them back on such a charger too. It
-keeps the reported selector, clears only its fan flag with one `0D/02` per
-zone, reads both zones again before each write, accepts a second zone that
-firmware already returned to Automatic, and restores no saved performance
-(`OrdinaryThermalPowerAdmission`, `ProductionBatteryPort.SetFan`,
-`ControlCoordinator`). Native needs four things for that, which this port does
-not have: a fan pair for selectors 3 and 6 (`FanPair::state` admits 0 and 2),
-an owner record that names them without a destination, reserved transactions for
-the reread before each setter, and a settled outcome for a zone that needed no
-write. Its power admission is ready: a fan command without a carried preset is
-already admitted on unclassified power with fresh Windows AC presence.
+On unclassified external power (an unread or rejected charger) it returns them
+only through a saved destination, which no battery preset is there. Without one
+it writes nothing, the fans stay manual, and an owner keeps its record, also at
+Stop. The reply asks to unplug the charger and choose Automatic again
+(`BATTERY_SELECTOR_RETURN_UNCLASSIFIED`). A request for Fixed or Maximum fans
+gets managed's own refusal.
+
+Managed does return them there. It keeps the reported selector, clears its fan
+flag with one `0D/02` on each of the two zones, reads both zones again before
+each write, and restores no saved performance
+(`ProductionBatteryPort.ExecuteDynamicFanCommandsAsync`). It always writes both
+zones: a second zone that firmware already returned to Automatic passes the
+read and is written all the same. Native needs reserved transactions for those
+reads, and both journal readers must admit selector 3 or 6 on that power class.
+Until then `fan_recipe`'s replay test names these returns as its one exception.
 
 ## Manual fan curve (`service-fan-curve-v1`)
 
@@ -320,15 +477,12 @@ they are and reports nothing.
 
 Deviations from managed:
 
-- Managed hands curve fans back to Automatic when the curve stops being
-  admitted, on battery included. Native has no fan recipe on battery, and
-  the 0581's vendor battery path writes Balanced DC (`06/00`), a state pair
-  native does not admit ([fan power-source policy](fan-power-source-policy.md)).
-  On battery the loop therefore writes nothing and the fans keep their last
-  curve targets. An explicit Automatic request stores its intent and writes
-  nothing, and Stop keeps the owner's evidence and reports the hand-back
-  unconfirmed. External power resumes the curve, and a hand-back then
-  succeeds. Admitting a battery hand-back needs its own evidence review.
+- Managed's loop hands curve fans back to Automatic itself when the curve
+  stops being admitted, on battery included. Native's loop writes nothing on
+  battery and leaves the hand-back to the power-source reconciliation, an
+  explicit Automatic request or Stop
+  ([Fans on battery](#fans-on-battery)). Until that reconciliation has
+  written, the fans keep their last curve targets.
 - A run that gets no sample within 2 s writes nothing. Once no sample has
   arrived for 10 s, the run treats the CPU as unavailable and writes the
   fail-safe maximum. Managed's source always answers.
@@ -349,7 +503,9 @@ Deviations from managed:
 - A step stopped between its two setters, by Stop for example, leaves one
   channel at the new target and its journal row unsettled. The loop halts,
   and Stop refuses to hand the fans back ("Fan submission remains
-  unresolved at Stop.") until a read-only reconciliation settles the row.
+  unresolved at Stop."). No read-only reconciliation settles that row yet, so
+  the fans stay as they are and thermal writes stay blocked, after a restart
+  too. This is a known gap, for a step on external power as for any other.
 
 Validation is offline: injected temperatures, the scripted mutation fixture
 and held test clocks (`readiness_tests/fan_curve_loop.rs`). No hardware

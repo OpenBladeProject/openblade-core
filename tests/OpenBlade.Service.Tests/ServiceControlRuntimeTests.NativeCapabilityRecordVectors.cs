@@ -40,8 +40,8 @@ public sealed partial class ServiceControlRuntimeTests
         + "SupportsFanStop is false while its guardian is unavailable). With lighting the record is "
         + "merged with ProductionLightingPort.CreateCapabilities(true) as ReadCapabilitiesAsync merges "
         + "it. Native restrictions: fan modes are intersected with Automatic, Fixed and Maximum, and "
-        + "ManualCurve with fanCurve, the native curve loop (managed's admittedFanModes), manual fans are ranged only from Balanced and Performance "
-        + "(native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
+        + "ManualCurve with fanCurve, the native curve loop (managed's admittedFanModes), manual fans are ranged only from Balanced, Performance, "
+        + "Battery Saver and Battery Balanced (native's fan recipes plan from those baselines alone), lighting effects with Off, Static, "
         + "Spectrum, Breathing, Tidal, "
         + "Starlight, Wave, Wheel and Fire (and with lightingEffects also Reactive, Ripple, Ambient "
         + "Awareness, Audio Meter and Sequence), special keys are published with specialKeys beside lighting, the open lighting port; native publishes them only while the Driver mode it confirmed is active, "
@@ -193,13 +193,15 @@ public sealed partial class ServiceControlRuntimeTests
             HasFanStopSourceEvidence = source,
             SupportsFanStop = false,
             // Native's fan recipes (openblade-domain fan_recipe::Plan::select) enter
-            // manual fans only from Balanced or Performance, so the reviewed range
-            // is published for those presets alone.
+            // no manual fans from Silent or Custom, so the reviewed range is
+            // published for the other presets alone.
             FanSpeedRangesByPerformancePreset = port.FanSpeedRange is { } range
                 ? new Dictionary<PerformancePreset, FanSpeedRange>
                 {
                     [PerformancePreset.Balanced] = range,
                     [PerformancePreset.Performance] = range,
+                    [PerformancePreset.BatterySaver] = range,
+                    [PerformancePreset.BatteryBalanced] = range,
                 }
                 : new Dictionary<PerformancePreset, FanSpeedRange>(),
         };

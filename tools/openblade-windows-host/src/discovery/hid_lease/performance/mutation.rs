@@ -3,7 +3,7 @@ use super::*;
 #[cfg(feature = "service-thermal-hyperboost-exit-v1")]
 use openblade_domain::thermal_mutation::restored;
 use openblade_domain::{
-    automation::UNCLASSIFIED_EXTERNAL,
+    automation::{BATTERY, UNCLASSIFIED_EXTERNAL},
     thermal_mutation::{
         Destination, Plan, Progress, admits_class, admits_windows, confirms, pins_class,
     },
@@ -326,6 +326,10 @@ pub(crate) enum Refusal {
     /// clock-offset write, is still unresolved after a read-only attempt
     /// (`Permit::thermal_fenced`): nothing was prepared or submitted.
     ThermalPending,
+    /// No fan recipe reaches the intent from the confirmed state on this
+    /// power class, with managed's reason when managed refuses it too
+    /// (`fan_recipe::Plan::refusal`); nothing was prepared or submitted.
+    NoFanRecipe(Option<&'static str>),
 }
 
 /// The journal rows each setter appends after the pace check: its intent row
@@ -896,7 +900,8 @@ impl Setters {
 /// since managed admits such a classified command while Windows reports
 /// battery (`allowBattery: true`). A battery preset's setters are also
 /// admitted on battery, read with Windows battery
-/// (`thermal_mutation::admits_class`). The Windows source a reading was
+/// (`thermal_mutation::admits_class`), and so is a fan recipe that starts
+/// there (`admits_fan_source`). The Windows source a reading was
 /// admitted with must hold at every later checkpoint until it is released
 /// (managed `OrdinarySourceUnchanged` rechecks it at submission), so losing it
 /// stops before the command is sent. A performance setter releases it once
@@ -913,7 +918,8 @@ pub(super) struct PowerFence<'a> {
     external: AtomicBool,
     battery: AtomicBool,
     pinned: AtomicBool,
-    // A performance request's resolved destination; fan permits bind none.
+    // A performance request's resolved destination, or the one a fan return
+    // to Automatic carries.
     destination: std::sync::OnceLock<Destination>,
 }
 impl<'a> PowerFence<'a> {
@@ -945,24 +951,39 @@ impl<'a> PowerFence<'a> {
     }
     /// Every later reading must be in the first reading's class: managed pins
     /// it for a direct HyperBoost exit and for a fan transition that keeps an
-    /// AC selector (`EnsureThermalWritePowerAsync`).
+    /// AC or battery selector (`EnsureThermalWritePowerAsync`,
+    /// `fan_recipe::Plan::pins_class`).
     pub(super) fn pin_class(&self) {
         self.pinned.store(true, Ordering::Release);
     }
-    /// A fan return to Automatic that carries a saved preset applies it
-    /// through managed `SetPerformanceAsync`, which refuses Windows battery
-    /// for its ordinary commands: the operation needs fresh Windows AC
-    /// presence now and at every later reading and checkpoint. Managed admits
-    /// a carried battery preset's selectors on Windows battery; native
-    /// requires presence for it too (stricter, documented). False when
-    /// presence is missing.
-    pub(super) fn require_presence(&self) -> bool {
+    /// A fan return to Automatic that carries a saved destination applies it
+    /// through managed `SetPerformanceAsync` or `SetCustomPerformanceAsync`:
+    /// from here on every reading is admitted by that destination's class
+    /// rule (`thermal_mutation::admits_class`), and the Windows source seen
+    /// now must hold at every later checkpoint. An ordinary destination needs
+    /// Windows AC presence; a battery preset is also admitted on battery with
+    /// Windows battery. False when the first reading's class `source` is not
+    /// admitted with fresh Windows power.
+    pub(super) fn carry(&self, destination: Destination, source: i32) -> bool {
         self.unchecked.store(false, Ordering::Release);
-        let presence = self.permit.external_presence();
-        if presence {
-            self.external.store(true, Ordering::Release);
+        let windows = self.permit.windows_on_battery();
+        if !admits_class(destination, source, windows) {
+            return false;
         }
-        presence
+        self.external
+            .store(windows == Some(false), Ordering::Release);
+        self.battery.store(windows == Some(true), Ordering::Release);
+        self.bind_destination(destination);
+        true
+    }
+    /// Whether the first reading's class `source` may start a fan recipe. A
+    /// battery reading needs Windows battery beside it, held at every later
+    /// checkpoint: a battery reading while Windows reports AC, or no known
+    /// power at all, proves nothing. Managed reads no adapter on battery for
+    /// a Balanced baseline and admits the command on the Windows source
+    /// alone; native takes the reading there too (stricter).
+    pub(super) fn admits_fan_source(&self, source: i32) -> bool {
+        source != BATTERY || self.battery.load(Ordering::Acquire)
     }
     /// The admitted class and the Windows power kind it was read with.
     fn source(&self, power: Power) -> Option<(i32, Option<bool>)> {
@@ -981,6 +1002,10 @@ impl<'a> PowerFence<'a> {
         };
         self.external
             .store(windows == Some(false) && source != 1, Ordering::Release);
+        self.battery.store(
+            self.permit.is_fan() && source == BATTERY && windows == Some(true),
+            Ordering::Release,
+        );
         Some(source)
     }
     /// Samples Windows before a setter's 07/8C query, as managed
@@ -990,9 +1015,9 @@ impl<'a> PowerFence<'a> {
     /// battery preset (`thermal_mutation::admits_windows`). Such a sample
     /// admits no reading after an unchanged reply either; refusing here sends
     /// no query that cannot admit the command, as managed throws before
-    /// querying. Fan permits bind no destination; a fan setter keeps the
-    /// presence it was admitted with (`authorize`), so its checkpoints refuse
-    /// a lost presence as before.
+    /// querying. A fan recipe that carries no destination keeps the Windows
+    /// source it was admitted with (`authorize`), so its checkpoints refuse a
+    /// lost one as before.
     pub(super) fn before_query(&self) -> Option<WindowsSample> {
         let windows = self.permit.windows_on_battery();
         let admitted = match self.destination.get() {
@@ -1035,8 +1060,11 @@ impl<'a> PowerFence<'a> {
     ///   on the new class, or a temporary override that the change retired,
     ///   no longer stands (native deviation; managed resolves once).
     ///
-    /// Fan permits bind no destination and admit no battery reading; their
-    /// recipes start only on external power (`fan_recipe::Plan::select`).
+    /// A fan recipe that carries no destination never crosses between
+    /// external power and battery: its plan was selected for the side it
+    /// started on (`fan_recipe::Plan::select`). Managed lets a Balanced
+    /// recipe and targets under the Performance selector go on there
+    /// (`allowBattery: true`; native deviation, stricter).
     pub(super) fn admits(&self, power: Power, source: i32, before: WindowsSample) -> bool {
         let Some((current, windows)) = self.source(power) else {
             return false;
@@ -1050,7 +1078,8 @@ impl<'a> PowerFence<'a> {
                 openblade_domain::thermal_mutation::admits_restore_class(current, windows)
             }
             Some(destination) => admits_class(*destination, current, windows),
-            None => current != 1,
+            None if source == BATTERY => current == BATTERY && windows == Some(true),
+            None => current != BATTERY,
         };
         let admitted = class_admitted
             && (current == source
@@ -1122,7 +1151,8 @@ impl Power {
     /// adapter reading and the Windows external source to agree. A classified
     /// class also counts `unchecked`, when managed admits the command without
     /// any check: a fan command while Windows reports battery. Battery needs no
-    /// presence; no ordinary setter is admitted on it.
+    /// presence; each command's own rule then needs Windows battery beside it
+    /// (`PowerFence::admits`, `PowerFence::admits_fan_source`).
     pub(super) fn thermal_source(self, presence: bool, unchecked: bool) -> Option<i32> {
         match self {
             Self::Unclassified => presence.then_some(UNCLASSIFIED_EXTERNAL),

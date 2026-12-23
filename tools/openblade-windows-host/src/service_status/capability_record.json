@@ -66,7 +66,7 @@
     "supportsDirectManualFanTransitions": true,
     "supportsManualFansOnLimitedPower": true,
     "fanSpeedRange": {"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true},
-    "fanSpeedRangesByPerformancePreset": {"Balanced":{"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true},"Performance":{"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true}}
+    "fanSpeedRangesByPerformancePreset": {"Balanced":{"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true},"Performance":{"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true},"BatterySaver":{"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true},"BatteryBalanced":{"minimumRpm":2000,"maximumRpm":5400,"stepRpm":100,"isWellFormed":true}}
   },
   "battery": {
     "chargeLimits": [50,55,60,65,70,75,80],

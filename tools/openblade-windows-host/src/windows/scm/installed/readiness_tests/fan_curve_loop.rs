@@ -275,35 +275,128 @@ async fn a_competing_controller_or_an_external_fan_change_stops_the_curve() {
     );
 }
 
-/// Battery has no native fan recipe: the loop writes nothing there and the
-/// fans keep their last targets (a documented deviation). Back on AC the
-/// power-source reconciliation finds the curve still running over the
-/// owner's manual fans and writes nothing; the loop, reset while it was not
-/// admitted, then steps again.
+/// Battery runs no curve: the unplug's reconciliation resolves the battery
+/// profile's fans over the saved curve, as managed's
+/// `ProfileAutomationState.Resolve` does, and hands the owned fans back with
+/// that profile's preset. The override stays saved and reported. Back on AC
+/// it applies again, entered at maximum, and the loop steps it.
 #[tokio::test]
-async fn battery_writes_nothing_and_external_power_resumes_the_curve() {
+async fn battery_hands_the_curve_fans_back_and_external_power_reenters_the_curve() {
     let (rig, script) = entered().await;
     step(&rig, &script, Some(60), Some(55)).await;
     assert_eq!(last_pair(&rig), Some([37, 30]));
     let ac = rig.port.state.lock().unwrap().actual;
     unplug(&rig);
+    // Before the reconciliation the loop writes nothing on battery, even
+    // over a publication that still reads external power.
+    let written = writes(&rig);
+    step(&rig, &script, Some(80), Some(70)).await;
+    assert_eq!(writes(&rig), written);
     tick(&rig).await;
-    observe(&rig, 2).await;
+    let status = observe(&rig, 2).await;
+    // Automatic fans under the battery profile's preset, in its own pair.
+    assert_eq!(writes(&rig), written + 2);
+    {
+        let state = rig.port.state.lock().unwrap();
+        assert_eq!((state.selectors, state.fans), ([3; 2], [0; 2]));
+    }
+    let status = &status["status"];
+    assert_eq!(status["desiredState"]["fans"]["value"], 0, "{status}");
+    assert_eq!(status["desiredState"]["fans"]["source"], 1, "{status}");
+    assert_eq!(status["fanOverride"]["value"], 2, "{status}");
+    assert_eq!(status["fanControlOverride"], curve(), "{status}");
     let (written, samples) = (writes(&rig), script.samples());
     step(&rig, &script, Some(80), Some(70)).await;
-    // Not admitted: nothing is sampled, as managed computes nothing then.
     assert_eq!((writes(&rig), script.samples()), (written, samples));
     assert_eq!(saved_fan_control(&rig), curve());
-    let sent = targets(&rig).len();
     replug(&rig, ac);
     tick(&rig).await;
     observe(&rig, 3).await;
-    assert_eq!(
-        (targets(&rig).len(), last_pair(&rig)),
-        (sent, Some([37, 30]))
-    );
+    assert_eq!(last_pair(&rig), Some([54, 54]));
+    assert_eq!(rig.port.state.lock().unwrap().fans, [1; 2]);
     step(&rig, &script, Some(80), Some(70)).await;
     assert_eq!(last_pair(&rig), Some([48, 36]));
+    rig.stop().await;
+}
+
+/// A curve waiting on battery is no manual fan intent there: a return to
+/// Automatic over manual fans set outside OpenBlade keeps their selector and
+/// carries no preset, as managed's `previousManual` reads the resolved state.
+#[tokio::test]
+async fn a_waiting_curve_carries_no_preset_into_a_return_on_battery() {
+    let (rig, _script) = entered().await;
+    unplug(&rig);
+    tick(&rig).await;
+    assert_eq!(device(&rig), ([3; 2], [0; 2]));
+    moved(&rig, 6, 1);
+    observe(&rig, 2).await;
+    let mut automatic = curve();
+    automatic["mode"] = json!(0);
+    let reply = rig.request(fan_override(102, Some(0), automatic)).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    assert_eq!(device(&rig), ([6; 2], [0; 2]));
+    rig.stop().await;
+}
+
+/// Windows can turn to AC and back while a battery request resolves: managed's
+/// source check then sees external power and admits a curve, and the battery
+/// reading still decides. The curve is saved, waits as any saved curve does,
+/// and the battery profile's Automatic fans apply. A curve kept until the
+/// power source changes waits the same way.
+#[tokio::test]
+async fn a_curve_admitted_in_a_windows_ac_blip_waits_on_battery() {
+    for lifetime in [1, 0] {
+        let (rig, _script) = entered().await;
+        unplug(&rig);
+        tick(&rig).await;
+        assert_eq!(device(&rig), ([3; 2], [0; 2]));
+        let written = writes(&rig);
+        let mut request = fan_override(104, Some(2), curve());
+        request["value"]["lifetime"] = json!(lifetime);
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            let read = state.power_reads + 1;
+            // The admission, the contradiction check and the generation
+            // sample battery; the override's own source check does not.
+            state.windows_samples.insert((read, 4), Some(false));
+        }
+        let reply = rig.request(request).await;
+        assert_eq!(reply["result"]["status"], 1, "{lifetime}: {reply}");
+        assert!(rig.port.state.lock().unwrap().windows_samples.is_empty());
+        assert_eq!(saved_fan(&rig.storage, 1).unwrap().unwrap()["mode"], 0);
+        assert_eq!(
+            rig.storage.waiting_curve(1).unwrap(),
+            Some(curve()),
+            "{lifetime}"
+        );
+        assert_eq!(writes(&rig), written, "{lifetime}");
+        assert_eq!(device(&rig), ([3; 2], [0; 2]));
+        rig.stop().await;
+    }
+}
+
+/// A curve kept until the power source changes is over at the unplug: the
+/// first status on battery no longer reports it, before any reading retires
+/// it.
+#[tokio::test]
+async fn a_temporary_curve_is_not_reported_as_waiting_on_battery() {
+    let (rig, _script) = entered().await;
+    let mut request = fan_override(103, Some(2), curve());
+    request["value"]["lifetime"] = json!(0);
+    let reply = rig.request(request).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
+    let status = rig.get().await;
+    assert_eq!(status["status"]["fanControlOverride"], curve(), "{status}");
+    unplug(&rig);
+    let status = rig.get().await;
+    assert_eq!(status["status"]["fanOverride"], Value::Null, "{status}");
+    assert_eq!(
+        status["status"]["fanControlOverride"],
+        Value::Null,
+        "{status}"
+    );
+    tick(&rig).await;
+    assert_eq!(device(&rig), ([3; 2], [0; 2]));
     rig.stop().await;
 }
 
@@ -478,26 +571,24 @@ async fn a_step_dropped_at_its_bound_keeps_the_loop_halted() {
     let _ = rig.source.lock().await.drain().await;
 }
 
-/// A Fixed request on battery is stored for external power while the curve
-/// owner stays. Back on AC, a step that runs before the lifecycle's own
-/// reconciliation writes nothing over the saved Fixed intent.
+/// A Fixed request the device is too slow for is stored and not applied, so
+/// the curve owner stays. A step after it writes nothing over the saved
+/// Fixed intent.
 #[tokio::test]
 async fn a_step_over_a_saved_switch_away_writes_nothing() {
     let (rig, script) = entered().await;
-    let ac = rig.port.state.lock().unwrap().actual;
-    unplug(&rig);
-    tick(&rig).await;
-    observe(&rig, 2).await;
-    let reply = rig.request(fan_override(102, Some(1), fixed(3700))).await;
-    assert_eq!(reply["result"]["status"], 2, "{reply}");
-    replug(&rig, ac);
-    observe(&rig, 3).await;
     let written = writes(&rig);
+    rig.port.state.lock().unwrap().latency = Some(std::time::Duration::from_millis(800));
+    let reply = rig.request(fan_override(102, Some(1), fixed(3700))).await;
+    rig.port.state.lock().unwrap().latency = None;
+    assert_eq!(reply["result"]["status"], 2, "{reply}");
+    assert_eq!(saved_fan_control(&rig), fixed(3700), "{reply}");
+    observe(&rig, 3).await;
     step(&rig, &script, Some(80), Some(70)).await;
     // The loop sampled and reached the permit, which found no curve intent.
-    assert_eq!(script.samples(), 1);
-    assert_eq!(writes(&rig), written);
-    tick(&rig).await;
+    assert_eq!((script.samples(), writes(&rig)), (1, written));
+    let reply = rig.request(fan_override(103, Some(1), fixed(3700))).await;
+    assert_eq!(reply["result"]["status"], 1, "{reply}");
     assert_eq!(last_pair(&rig), Some([37, 37]));
     rig.stop().await;
 }

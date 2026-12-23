@@ -102,9 +102,10 @@ public sealed partial class SetupBackendCutoverTests
         {
             Assert.Equal(SetupServiceState.Running, windows.ServiceState);
             Assert.Equal(SignInTaskState.Missing, tasks.GetState(SignInTaskNames.SessionAgent));
-            Assert.False(File.Exists(paths.SessionAgentStartupFile));
             Assert.Equal(OfflineWindows.PriorOwner, windows.Ownership);
             bool checkingCandidate = observedRequests.Count == 0;
+            // The prior version gets its Agent back before its Service.
+            Assert.Equal(!checkingCandidate, File.Exists(paths.SessionAgentStartupFile));
             Assert.Equal(checkingCandidate ? candidatePayload : priorPayload, windows.StartedPayload);
             Assert.Equal(windows.StartedPayload, ReadManifest(tree.Install));
             if (checkingCandidate)

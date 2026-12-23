@@ -61,9 +61,7 @@ impl FanRecord {
             self.contract.as_str(),
             CONTRACT | PREVIOUS_CONTRACT | LEGACY_CONTRACT | CURVE_CONTRACT
         ) || !self.curve_admitted()
-            || !self.destination_selector()
-            // 3 is unclassified external power; readers before it refuse the row.
-            || !matches!(self.source, 0 | 2 | crate::automation::UNCLASSIFIED_EXTERNAL)
+            || !self.admitted_selector()
             || self.entry && !self.intent.manual()
             || self.ids.len()
                 != self.setters()
@@ -114,17 +112,35 @@ impl FanRecord {
                 && FanIntent::checked(self.intent.mode, self.intent.rpm) == Some(self.intent)
         }
     }
-    /// Manual fans keep the Balanced (0) or Performance (2) selector. A return
-    /// to Automatic may also write Silent (5), Battery Saver (3) or Battery
-    /// Balanced (6), the battery pair never on unclassified power, or Custom (4)
-    /// with admitted levels (`thermal_mutation::Destination`). Readers before
-    /// this grammar refuse those rows.
-    fn destination_selector(&self) -> bool {
+    /// The selector a record's recipe may write or keep on its power source
+    /// (`fan_recipe::Plan`). Readers before one of these rows refuse it.
+    /// - External power, unclassified (3) included: manual fans keep Balanced
+    ///   (0) or Performance (2), and a return to Automatic may also write
+    ///   Silent (5) or Custom (4) with admitted levels
+    ///   (`thermal_mutation::Destination`). The battery selectors (3 and 6)
+    ///   are admitted in either direction, never on unclassified power.
+    /// - Battery (1): Balanced and the battery selectors in either direction,
+    ///   and new targets over fans already manual under Performance. No curve
+    ///   record exists there.
+    fn admitted_selector(&self) -> bool {
+        use crate::automation::{BATTERY, UNCLASSIFIED_EXTERNAL};
         let automatic = !self.intent.manual();
+        if self.source == BATTERY {
+            return self.custom.is_none()
+                && self.contract != CURVE_CONTRACT
+                && match self.selector {
+                    0 | 3 | 6 => true,
+                    2 => !automatic && !self.entry,
+                    _ => false,
+                };
+        }
+        if !matches!(self.source, 0 | 2 | UNCLASSIFIED_EXTERNAL) {
+            return false;
+        }
         match (self.selector, self.custom) {
             (0 | 2, None) => true,
             (5, None) => automatic,
-            (3 | 6, None) => automatic && self.source != crate::automation::UNCLASSIFIED_EXTERNAL,
+            (3 | 6, None) => self.source != UNCLASSIFIED_EXTERNAL,
             (crate::thermal_mutation::CUSTOM_SELECTOR, Some([cpu, gpu])) => {
                 automatic
                     && crate::thermal_mutation::Destination::custom(cpu.into(), gpu.into(), false)
@@ -366,6 +382,54 @@ mod tests {
         assert!(crate::thermal_history::rows(&line(&row), |_, _| Ok(())).is_ok());
         row["fan"]["custom"] = Value::Null;
         assert!(crate::thermal_history::rows(&line(&row), |_, _| Ok(())).is_err());
+    }
+    /// Battery (1) and the battery selectors, recorded by the managed reader
+    /// (`NativeFanBatteryHistoryTests`): every admitted record with its
+    /// owned and settled chains, and the refusals.
+    #[test]
+    fn battery_source_records_match_the_managed_reader() {
+        let v: Value = serde_json::from_str(include_str!(
+            "../../../../tools/openblade-windows-host/tests/data/fan-history-v3-battery-source.json"
+        ))
+        .unwrap();
+        let cases = v["cases"].as_array().unwrap();
+        assert!(cases.len() >= 12);
+        for case in cases {
+            let name = &case["name"];
+            validate_raw(&case["fan"]).unwrap();
+            let r: FanRecord = serde_json::from_value(case["fan"].clone()).unwrap();
+            r.validate().unwrap();
+            assert_eq!(
+                serde_json::to_string(&r).unwrap(),
+                case["canonical"].as_str().unwrap(),
+                "{name}"
+            );
+            assert_eq!(r.hash().unwrap(), case["intent"], "{name}");
+            let settled = case["settled"].as_str().unwrap().as_bytes();
+            assert!(
+                crate::thermal_history::handback_complete(settled).unwrap(),
+                "{name}"
+            );
+            // Every shorter chain reads too, and leaves a manual owner owed.
+            let owned = case["owned"].as_str().unwrap().as_bytes();
+            crate::thermal_history::rows(owned, |_, _| Ok(())).unwrap();
+            if r.intent.manual() {
+                assert!(
+                    !crate::thermal_history::handback_complete(owned).unwrap(),
+                    "{name}"
+                );
+            }
+        }
+        let rejected = v["rejected"].as_array().unwrap();
+        assert!(rejected.len() >= 12);
+        for case in rejected {
+            let refused = validate_raw(&case["fan"]).is_err()
+                || serde_json::from_value::<FanRecord>(case["fan"].clone())
+                    .map_err(io::Error::from)
+                    .and_then(|r| r.validate())
+                    .is_err();
+            assert!(refused, "{}", case["name"]);
+        }
     }
     /// The v4 curve contract, recorded by the managed reader
     /// (`NativeFanCurveHistoryTests`): its records, chains and refusals, and

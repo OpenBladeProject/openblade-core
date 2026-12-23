@@ -64,7 +64,7 @@ async fn owned_at_row_pace(append: Duration) -> Rig {
 fn cleanup(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
 /// SCM STOP as production delivers it: the origin is revoked, then the
 /// source drains within its own bound.
@@ -363,7 +363,7 @@ async fn a_fenced_startup_exits_nothing_at_stop() {
         let counted = captures.clone();
         rig.runtime.read_cleanup(move |passed, scope| {
             counted.fetch_add(1, Ordering::AcqRel);
-            CleanupFresh::capture(custody.clone(), passed, scope)
+            capture_cleanup(custody.clone(), passed, scope)
         });
         fence(&rig, disposition);
         let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
@@ -391,7 +391,7 @@ async fn a_pending_one_shot_record_exits_nothing_at_stop() {
     let counted = captures.clone();
     rig.runtime.read_cleanup(move |passed, scope| {
         counted.fetch_add(1, Ordering::AcqRel);
-        CleanupFresh::capture(custody.clone(), passed, scope)
+        capture_cleanup(custody.clone(), passed, scope)
     });
     pend(&rig).await;
     let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));

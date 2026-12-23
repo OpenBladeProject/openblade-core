@@ -23,7 +23,11 @@ public interface ISetupPayloadTransaction : IAsyncDisposable
 // that it did not open: its epoch stays committed, so no other Service may take
 // control, and only a Setup that opens the native store can replace it.
 public enum SetupServicePredecessorKind { Absent, Managed, Native, UnopenedNative }
-public enum SetupServiceTransition { Unchanged, ManagedPrepared, NativeRetirementPossible, NativeRetired }
+// How far this run came with the installed Service. The first two leave a
+// version that can run again, stopped or not. From NativeRetirementPossible on
+// that is not proven any more: the epoch or the Service registration may have
+// changed. NativeRetired is certain: nothing can run from that epoch again.
+public enum SetupServiceTransition { Unchanged, ManagedPrepared, NativeRetirementPossible, NativeRetired, RemovalPossible }
 
 public sealed record SetupPayloadRecoveryDetails(
     string ActiveDirectory,
@@ -116,11 +120,27 @@ public interface ISetupPlatform
     Task RemoveDataAsync(CancellationToken cancellationToken);
 }
 
-// A native install that failed and left the managed version as it was before.
-// Setup starts and checks its Service only when it ran before.
+// An install that failed on the way to or from a native version and left the
+// installed one as it was before. Setup starts and checks its Service only when
+// it ran before.
 public sealed class SetupPreviousVersionRestoredException(Exception failure, bool running)
     : InvalidOperationException($"Setup did not finish. The previous version of OpenBlade was restored"
         + (running ? "" : " and left stopped, as it was before") + $". Reason: {failure.Message}", failure);
+
+// An uninstall that was refused before it removed anything for good.
+public sealed class SetupUninstallRefusedException(Exception failure, bool running)
+    : InvalidOperationException("Setup did not remove OpenBlade. OpenBlade "
+        + (running ? "is running again" : "is still stopped, as it was before") + $". Reason: {failure.Message}", failure);
+
+// The restoration itself failed. The recovery failures follow the first one,
+// and SetupFailureDetails shows the next step in front of all of them.
+public sealed class SetupRestoreIncompleteException(Exception failure, IEnumerable<Exception> recovery)
+    : AggregateException(NextStep, [failure, .. recovery])
+{
+    // The restart also starts a Service that Setup could not start again.
+    internal const string NextStep =
+        "Setup did not finish and could not put everything back. Restart the computer, then run Setup again.";
+}
 
 // This run closed the native epoch an earlier one left open. Nothing runs yet:
 // a mailbox package takes over only from a running managed Service.
@@ -130,10 +150,23 @@ public sealed class SetupNativeRecordsClosedException(string? nextStep = null, E
 
 public sealed class SetupCommandRunner(
     ISetupPlatform platform,
-    ISetupProgressReporter? progressReporter = null)
+    ISetupProgressReporter? progressReporter = null,
+    TimeProvider? clock = null)
 {
+    private static readonly TimeSpan RecoveryTimeout = TimeSpan.FromSeconds(60);
+    // Longer than every wait of a Service restoration together, so that each
+    // ends with its own message: 30 seconds for a state that still changes, for
+    // the old process, for the start and for the health check. The deployment
+    // broker ends Setup after 30 minutes (InstallerTimeout). Nothing else that
+    // runs it, Burn and the console included, sets a limit.
+    private static readonly TimeSpan ServiceRestorationTimeout = TimeSpan.FromSeconds(150);
+    private readonly TimeProvider clock = clock ?? TimeProvider.System;
     private readonly ISetupProgressReporter progress =
         progressReporter ?? NullSetupProgressReporter.Instance;
+
+    // Whether the installed version is still there as Setup found it.
+    private bool MayRestoreInstalledService =>
+        platform.ServiceTransition is SetupServiceTransition.Unchanged or SetupServiceTransition.ManagedPrepared;
 
     public async Task<int> RunAsync(IReadOnlyList<string> arguments, CancellationToken cancellationToken)
     {
@@ -236,7 +269,7 @@ public sealed class SetupCommandRunner(
             catch (Exception failure) when (failure is not SetupNativeRecordsClosedException)
             {
                 List<Exception> recoveryFailures = [];
-                using CancellationTokenSource recoveryTimeout = new(TimeSpan.FromSeconds(60));
+                using CancellationTokenSource recoveryTimeout = new(RecoveryTimeout, clock);
                 CancellationToken recoveryToken = recoveryTimeout.Token;
                 if (mutationStarted && transaction is SetupNativePackageTransaction observedNative) { observedNative.ObservePredecessorTransition(platform.ServiceTransition); }
                 // First, and also when the files cannot be brought back: Burn
@@ -251,13 +284,17 @@ public sealed class SetupCommandRunner(
                         recoveryFailures);
                 }
                 if (transaction is SetupNativePackageTransaction { RequiresExplicitNativeRecovery: true }
-                    || mutationStarted && (priorLifecycle?.Service.Kind == SetupServicePredecessorKind.Native
-                        || platform.ServiceTransition is SetupServiceTransition.NativeRetirementPossible or SetupServiceTransition.NativeRetired))
+                    || mutationStarted && !MayRestoreInstalledService)
                 {
                     try { (transaction as SetupNativePackageTransaction)?.RecordUnresolvedFailure(); }
                     catch (Exception publicationFailure) { throw new AggregateException(failure, publicationFailure); }
+                    // Until the new files go in, nothing but the retired version is installed.
+                    bool nothingCanStart = platform.ServiceTransition == SetupServiceTransition.NativeRetired
+                        && !transaction.IsActivated && priorLifecycle?.Service.Existed == true;
                     throw new NativeRecoveryException(NativeRecoveryReason.PreStartTransitionInterrupted,
-                        "Native transition requires explicit selection/attempt recovery; retired paths and incoming startup were not replayed.",
+                        (nothingCanStart ? "Setup did not finish, and the installed version of OpenBlade can no longer start. "
+                            : "Setup did not finish, and OpenBlade may be stopped. Setup kept its files and records, because it could not confirm that the installed version can run again. ")
+                        + $"Restart the computer, then run this installer again. Reason: {failure.Message}",
                         recoveryFailures.Count == 0 ? failure : new AggregateException([failure, .. recoveryFailures]));
                 }
                 progress.Report(SetupProgressCode.RestorePreviousState);
@@ -304,7 +341,13 @@ public sealed class SetupCommandRunner(
                     }
                 }
 
-                await RecoverAsync(() => transaction.RollbackAsync(recoveryToken), recoveryFailures);
+                List<Exception> rollbackFailures = [];
+                await RecoverAsync(() => transaction.RollbackAsync(recoveryToken), rollbackFailures);
+                // Then every file is back, and only a folder that nothing needs
+                // is left, for example one that a guardian still protects. It
+                // is reported, but the next run removes it.
+                List<Exception> leftovers = transaction.IsRolledBack ? rollbackFailures : [];
+                if (!transaction.IsRolledBack) { recoveryFailures.AddRange(rollbackFailures); }
                 if (transaction.IsActivated)
                 {
                     // Failed restoration may leave the failed new payload active
@@ -346,36 +389,9 @@ public sealed class SetupCommandRunner(
                             recoveryFailures);
                     }
 
-                    if (priorLifecycle?.Service is { Existed: true } priorService)
-                    {
-                        await RecoverAsync(
-                            () => platform.RestoreServiceInstallStateAsync(priorService, recoveryToken),
-                            recoveryFailures);
-                    }
-                    else
-                    {
-                        await RecoverAsync(() => platform.RemoveServiceAsync(recoveryToken), recoveryFailures);
-                    }
-
                     if (priorLifecycle is not null)
                     {
-                        await RecoverAsync(
-                            () => platform.RestoreSessionAgentStartupAsync(
-                                priorLifecycle.Startup.SessionAgent,
-                                recoveryToken),
-                            recoveryFailures);
-                        await RecoverAsync(
-                            () => platform.RestoreTrayStartupAsync(
-                                priorLifecycle.Startup.Tray,
-                                recoveryToken),
-                            recoveryFailures);
-                    }
-
-                    if (priorLifecycle?.Startup is { StartMenuShortcutExisted: true })
-                    {
-                        await RecoverAsync(
-                            () => platform.InstallStartMenuShortcutAsync(recoveryToken),
-                            recoveryFailures);
+                        await RestoreStartupAsync(priorLifecycle.Startup, recoveryFailures, recoveryToken);
                     }
 
                     if (priorLifecycle?.Startup is { UninstallShortcutExisted: true })
@@ -391,15 +407,28 @@ public sealed class SetupCommandRunner(
                             () => platform.InstallUninstallRegistrationAsync(recoveryToken),
                             recoveryFailures);
                     }
+
+                    if (priorLifecycle?.Service is { Existed: true } priorService)
+                    {
+                        await RestoreServiceAsync(priorService, recoveryFailures);
+                    }
+                    else
+                    {
+                        await RecoverAsync(() => platform.RemoveServiceAsync(recoveryToken), recoveryFailures);
+                    }
                 }
 
                 if (recoveryFailures.Count > 0)
                 {
-                    throw new AggregateException([failure, .. recoveryFailures]);
+                    throw new SetupRestoreIncompleteException(failure, [.. recoveryFailures, .. leftovers]);
                 }
 
-                if (mutationStarted && transaction is SetupNativePackageTransaction && priorLifecycle?.Service is { Existed: true } restored)
-                { throw new SetupPreviousVersionRestoredException(failure, restored.WasRunning); }
+                Exception? restoredVersion = null;
+                if (mutationStarted && priorLifecycle?.Service is { Existed: true } restored
+                    && (transaction is SetupNativePackageTransaction || restored.Kind == SetupServicePredecessorKind.Native))
+                { restoredVersion = new SetupPreviousVersionRestoredException(failure, restored.WasRunning); }
+                if (leftovers.Count > 0) { throw new AggregateException([restoredVersion ?? failure, .. leftovers]); }
+                if (restoredVersion is not null) { throw restoredVersion; }
                 ExceptionDispatchInfo.Capture(failure).Throw();
                 throw new InvalidOperationException("Unreachable setup recovery path.");
             }
@@ -454,12 +483,40 @@ public sealed class SetupCommandRunner(
                 + "To remove OpenBlade, use the installer of the installed version.");
         }
         await platform.RequireNoStrandedGuardianAsync(cancellationToken);
-        progress.Report(SetupProgressCode.RemoveShortcuts);
-        await platform.RemoveTrayStartupAsync(cancellationToken);
-        await platform.RemoveSessionAgentStartupAsync(cancellationToken);
-        await platform.RemoveStartMenuShortcutAsync(cancellationToken);
-        progress.Report(SetupProgressCode.RemoveService);
-        await platform.RemoveServiceAsync(cancellationToken);
+        try
+        {
+            progress.Report(SetupProgressCode.RemoveShortcuts);
+            await platform.RemoveTrayStartupAsync(cancellationToken);
+            await platform.RemoveSessionAgentStartupAsync(cancellationToken);
+            await platform.RemoveStartMenuShortcutAsync(cancellationToken);
+            progress.Report(SetupProgressCode.RemoveService);
+            await platform.RemoveServiceAsync(cancellationToken);
+        }
+        catch (Exception failure) when (MayRestoreInstalledService)
+        {
+            progress.Report(SetupProgressCode.RestoreRegistrationState);
+            List<Exception> recoveryFailures = [];
+            using CancellationTokenSource recoveryTimeout = new(RecoveryTimeout, clock);
+            await RestoreStartupAsync(uninstallLifecycle.Startup, recoveryFailures, recoveryTimeout.Token);
+            if (!uninstallLifecycle.Service.Existed && recoveryFailures.Count == 0) { throw; }
+            if (uninstallLifecycle.Service.Existed)
+            {
+                await RestoreServiceAsync(uninstallLifecycle.Service, recoveryFailures);
+            }
+
+            if (recoveryFailures.Count > 0)
+            {
+                throw new SetupRestoreIncompleteException(failure, recoveryFailures);
+            }
+
+            throw new SetupUninstallRefusedException(failure, uninstallLifecycle.Service.WasRunning);
+        }
+        catch (Exception failure)
+        {
+            throw new InvalidOperationException("Setup did not finish removing OpenBlade, and OpenBlade "
+                + (platform.ServiceTransition == SetupServiceTransition.NativeRetired ? "can no longer start" : "may be stopped")
+                + $". Restart the computer, then remove OpenBlade again. Reason: {failure.Message}", failure);
+        }
         progress.Report(SetupProgressCode.StopTrayAndSessionAgent);
         await platform.StopTrayAsync(cancellationToken);
         await platform.StopSessionAgentAsync(cancellationToken);
@@ -530,6 +587,26 @@ public sealed class SetupCommandRunner(
         return 0;
     }
 
+    // Callers do this before they start the Service again, which can take long
+    // and fail. Windows starts the Service with the next restart in any case,
+    // but only Setup puts these back.
+    private async Task RestoreStartupAsync(SetupStartupInstallState prior, List<Exception> failures, CancellationToken cancellationToken)
+    {
+        await RecoverAsync(() => platform.RestoreSessionAgentStartupAsync(prior.SessionAgent, cancellationToken), failures);
+        await RecoverAsync(() => platform.RestoreTrayStartupAsync(prior.Tray, cancellationToken), failures);
+        if (prior.StartMenuShortcutExisted)
+        {
+            await RecoverAsync(() => platform.InstallStartMenuShortcutAsync(cancellationToken), failures);
+        }
+    }
+
+    // The last step. Its time does not depend on what the others left over.
+    private async Task RestoreServiceAsync(SetupServiceInstallState prior, List<Exception> failures)
+    {
+        using CancellationTokenSource timeout = new(ServiceRestorationTimeout, clock);
+        await RecoverAsync(() => platform.RestoreServiceInstallStateAsync(prior, timeout.Token), failures);
+    }
+
     private static InvalidOperationException CreateRepairRequiredFailure(
         ISetupPayloadTransaction transaction,
         string reason) =>
@@ -542,6 +619,11 @@ public sealed class SetupCommandRunner(
         try
         {
             await recovery();
+        }
+        // Only the time limits above cancel a recovery.
+        catch (OperationCanceledException exception)
+        {
+            failures.Add(new TimeoutException("Setup ran out of time while it put OpenBlade back.", exception));
         }
         catch (Exception exception)
         {

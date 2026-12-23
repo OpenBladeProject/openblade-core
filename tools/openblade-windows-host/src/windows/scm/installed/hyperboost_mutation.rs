@@ -123,11 +123,11 @@ pub(super) const ACTIVE_USER: &str = "The active interactive Windows user is req
 
 /// A read-only observation of the cooling pad.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+// Observed only by the native probe, which the lifecycle triggers compose.
+#[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
 pub(in super::super) enum Pad {
     Absent,
     Present,
-    // Observed only by the native probe, which the lifecycle triggers compose.
-    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     ObservationFailed,
 }
 
@@ -447,6 +447,8 @@ impl RequestPermit {
                 profile.as_ref(),
                 baseline,
                 self.gpu_composed(),
+                // The exit writes its restore whatever the saved fans are.
+                PerformanceStep::Explicit,
             )?;
             let Some(cause) = selection.blocked else {
                 let Some(desired) = selection.desired else {
