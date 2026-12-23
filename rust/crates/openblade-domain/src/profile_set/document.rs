@@ -37,7 +37,7 @@ pub(super) fn contains_member(json: &Json, names: &[&str], rejects: fn(&Json) ->
 /// Managed `CustomPerformanceSettings.ContainsGpuBoost` for one saved
 /// `customPerformance` value: any member named `gpu` that is the number or the
 /// name of the Boost level.
-fn selects_gpu_boost(custom: &Json) -> bool {
+pub(super) fn selects_gpu_boost(custom: &Json) -> bool {
     custom.members().is_some_and(|members| {
         members.iter().any(|(name, level)| {
             name.eq_ignore_ascii_case("gpu")

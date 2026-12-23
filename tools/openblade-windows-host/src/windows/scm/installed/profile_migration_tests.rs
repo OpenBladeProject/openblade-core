@@ -181,9 +181,9 @@ fn an_override_or_journal_the_open_refuses_keeps_an_older_aggregate_untouched() 
                 br#"{"schemaVersion":10,"overrides":{"performance":null,"fans":null,"lighting":{"effect":0}}}"#.to_vec(),
             ),
             (
-                "a legacy override schema",
+                "an invalid document at a legacy override schema",
                 OVERRIDES,
-                br#"{"schemaVersion":7,"overrides":{"performance":null,"fans":null,"lighting":null}}"#.to_vec(),
+                br#"{"schemaVersion":7,"overrides":{"performance":99,"fans":null,"lighting":null}}"#.to_vec(),
             ),
             ("an invalid override document", OVERRIDES, b"{".to_vec()),
             ("an invalid journal", JOURNAL, b"not a journal\n".to_vec()),

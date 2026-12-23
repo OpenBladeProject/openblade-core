@@ -346,7 +346,10 @@ No read of saved intent ends one: only a power reading does
 (`Storage::observe_power`), and a status whose base fresh Windows power agrees
 with, for the other power kind alone (`Storage::observe_windows_power`).
 Existing manual fan detail/custom/GPU fields
-are preserved when unrelated; schema 1-7 requires managed migration. As in
+are preserved when unrelated. Schemas 1 to 7 are migrated when the store
+opens, with `service-profiles-v1`
+([older override documents](#older-override-documents)); without it they are
+preserved for managed. As in
 managed, a non-false `controlsKeyboardEffect` below schema 9 or a non-null zone
 control below schema 10 or a Custom GPU Boost below schema 11 makes the document invalid. Stored fan speeds admit
 managed's 5500 RPM maximum, while the fan write path keeps its 5400 RPM bound,
@@ -2490,6 +2493,39 @@ written, and the next request tries again. The store's replace itself is
 unchanged: a failed `manual-overrides.json.pending` and a pending journal stay
 on disk as the evidence the handback to managed preserves, and the installed
 store refuses to discard either.
+
+### Older override documents
+
+Managed rewrites `manual-overrides.json` at the current schema when it loads an
+older one (`PersistentOverrideStore.LoadCoreAsync`), and so does the open with
+`service-profiles-v1`. `profile_set::migrate_overrides` ports what managed reads
+at each schema and what it writes: schema 1 without Custom settings, schema 2
+without fan details, fans that get `FanControlSettings.FromLegacy`, clock
+offsets that move out of the Custom settings, and lighting an older Synapse left
+invisible. A document managed would quarantine is refused, and its bytes stay.
+
+- `overrides_migration::plan` only decides, and only for a document this store
+  cannot read as it is. Schemas 8 to 10 it can read are rewritten by the next
+  save, as before.
+- The replacement is written last: after the profiles, the override document
+  and the journal are admitted and a planned profile migration has succeeded.
+- `Planned::write` reads the document again and stops if it changed. It stores
+  an exact copy of the original as
+  `manual-overrides.json.migration-<digest>.backup`, replaces the document,
+  reads it back and removes the copy. A failure restores the original. If that
+  cannot be confirmed, the copy stays and the open fails.
+- After a crash the next open finishes. A stage of the override document is
+  normally evidence that refuses the open. It is removed only when the copy
+  holds exactly the document that still stands, which only this migration
+  leaves (`Files::discard_migration_stage`).
+- A saved `Stop` fan mode, which no request can save, is refused at every schema
+  where managed accepts it. Without `service-lighting-v1`, a document with saved
+  lighting is preserved for managed.
+
+`override-migration-vectors.json` holds what
+`PersistentOverrideStore.LoadAsync` leaves for each document. The domain test
+`override_migration_vectors` and the host tests in
+`overrides_migration_tests.rs` read it.
 
 ### Status frame limit
 

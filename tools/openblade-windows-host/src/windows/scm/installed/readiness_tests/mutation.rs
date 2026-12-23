@@ -2687,7 +2687,7 @@ fn installed_storage_preserves_future_legacy_corrupt_and_uncommitted_documents()
         br#"{"schemaVersion":9,"overrides":{}}"#.as_slice(),
         br#"{"schemaVersion":12,"overrides":{"performance":null,"fans":null,"lighting":null}}"#
             .as_slice(),
-        br#"{"schemaVersion":7,"overrides":{"performance":null,"fans":null,"lighting":null}}"#
+        br#"{"schemaVersion":7,"overrides":{"performance":99,"fans":null,"lighting":null}}"#
             .as_slice(),
         br#"{"schemaVersion":8,"schemaVersion":8,"overrides":{}}"#.as_slice(),
         br#"{"schemaVersion":8,"overrides":{"performance":99,"fans":null,"lighting":null}}"#

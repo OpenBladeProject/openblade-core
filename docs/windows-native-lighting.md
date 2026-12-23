@@ -561,9 +561,10 @@ Also stricter:
 - The matrix collection is chosen only from a complete HID scan: a row the
   scan cannot read refuses the selection, where managed opens every interface
   (`hid.inventory` in [Windows backend replay](windows-backend-replay.md)).
-- The saved-override loader refuses a document managed would migrate (an
-  older schema, or lighting that managed's visibility normalization changes)
-  and preserves its bytes for managed.
+- Without `service-profiles-v1`, the saved-override loader refuses a document
+  managed would migrate (an older schema, or lighting that managed's visibility
+  normalization changes) and preserves its bytes for managed. With it, the
+  [open migrates the document](windows-native-thermal-mutation.md#older-override-documents).
 
 ## The lighting policy (slice L4a)
 

@@ -152,6 +152,14 @@ impl Files for Model {
         files.remove(&stage(name));
         Ok(())
     }
+    fn discard_migration_stage(&self, name: &str, backup: &str, original: &[u8]) -> io::Result<()> {
+        for name in [name, backup] {
+            if self.read(name)?.as_deref() != Some(original) {
+                return Err(denied());
+            }
+        }
+        self.discard_stage(name)
+    }
 }
 
 /// The saved set with a 75 percent charge limit: the save the managed replay
@@ -1080,6 +1088,9 @@ mod migration;
 
 #[path = "profile_storage_frame_tests.rs"]
 mod frame;
+
+#[path = "overrides_migration_tests.rs"]
+mod overrides;
 
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "profile_storage_policy_tests.rs"]

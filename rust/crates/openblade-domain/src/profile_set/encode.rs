@@ -45,7 +45,7 @@ fn gpu_clock_offsets(value: GpuClockOffsets) -> Json {
     ])
 }
 
-fn gpu_clock_tuning(value: GpuClockTuning) -> Json {
+pub(super) fn gpu_clock_tuning(value: GpuClockTuning) -> Json {
     // Managed `EffectiveOffsets`: the offsets while enabled, else zero.
     let effective = if value.enabled {
         value.offsets
@@ -59,7 +59,7 @@ fn gpu_clock_tuning(value: GpuClockTuning) -> Json {
     ])
 }
 
-fn custom_performance(value: CustomPerformance) -> Json {
+pub(super) fn custom_performance(value: CustomPerformance) -> Json {
     object([
         ("cpu", int(value.cpu.0)),
         ("gpu", int(value.gpu.0)),
@@ -85,7 +85,7 @@ fn fan_curve(points: &[FanCurvePoint]) -> Json {
     )
 }
 
-fn fan_control(value: &FanControl) -> Json {
+pub(super) fn fan_control(value: &FanControl) -> Json {
     object([
         ("mode", int(value.mode.0)),
         ("fixedSpeedRpm", int(value.fixed_speed_rpm)),

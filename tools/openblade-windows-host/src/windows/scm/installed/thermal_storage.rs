@@ -37,6 +37,9 @@ pub(super) use battery::TemporaryRelease;
 #[cfg(feature = "service-temporary-charge-v1")]
 pub(super) use battery::TemporaryTaken;
 #[cfg(feature = "service-profiles-v1")]
+#[path = "overrides_migration.rs"]
+mod overrides_migration;
+#[cfg(feature = "service-profiles-v1")]
 #[path = "profile_storage.rs"]
 mod profiles;
 #[cfg(any(
@@ -225,6 +228,19 @@ pub(super) trait Files: Send + Sync {
     fn discard_stage(&self, _name: &str) -> io::Result<()> {
         Err(denied())
     }
+    /// Removes the staging file an unfinished migration of `name` left, and
+    /// only that one: the store itself requires `name` and `backup` to hold
+    /// exactly `original` first. Otherwise a stage of the override document
+    /// is evidence `discard_stage` never removes.
+    #[cfg(feature = "service-profiles-v1")]
+    fn discard_migration_stage(
+        &self,
+        _name: &str,
+        _backup: &str,
+        _original: &[u8],
+    ) -> io::Result<()> {
+        Err(denied())
+    }
 }
 /// Whether the journal holds a fan change this Service owns without its
 /// handback; a journal the history cannot read counts as outstanding.
@@ -260,6 +276,21 @@ const OVERRIDE_SCHEMA: i64 = 11;
 const OVERRIDE_ZONE_CONTROL_SCHEMA: i64 = 10;
 const OVERRIDE_KEYBOARD_EFFECT_SCHEMA: i64 = 9;
 const OVERRIDE_FAN_DETAIL_SCHEMA: i64 = 8;
+#[cfg(feature = "service-lighting-v1")]
+type SavedLighting = Option<openblade_domain::profile_set::LightingSettings>;
+#[cfg(not(feature = "service-lighting-v1"))]
+type SavedLighting = ();
+/// The override document in `bytes`, and its lighting where lighting is
+/// composed. `Unsupported` is a valid document only a migration can read.
+fn saved_overrides(bytes: Option<&[u8]>) -> io::Result<(Value, SavedLighting)> {
+    #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_mut))]
+    let mut document = overrides(bytes)?;
+    #[cfg(feature = "service-lighting-v1")]
+    let lighting = lighting::saved(bytes, &mut document)?;
+    #[cfg(not(feature = "service-lighting-v1"))]
+    let lighting = ();
+    Ok((document, lighting))
+}
 fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
     let mut document = match bytes {
         Some(bytes) => decode(bytes)?,
@@ -896,6 +927,8 @@ impl Storage {
         {
             return Err(denied());
         }
+        #[cfg(feature = "service-profiles-v1")]
+        overrides_migration::settle_stage(files.as_ref())?;
         for name in [
             "manual-overrides.json.pending",
             "thermal-mutation.journal.pending",
@@ -916,11 +949,21 @@ impl Storage {
         if migration.is_none() {
             aggregate(files.as_ref(), same_path)?;
         }
-        let bytes = files.read(OVERRIDES)?;
-        #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_mut))]
-        let mut document = overrides(bytes.as_deref())?;
-        #[cfg(feature = "service-lighting-v1")]
-        let lighting = lighting::saved(bytes.as_deref(), &mut document)?;
+        #[cfg_attr(not(feature = "service-profiles-v1"), allow(unused_mut))]
+        let mut bytes = files.read(OVERRIDES)?;
+        let saved = saved_overrides(bytes.as_deref());
+        // One managed migrates when it loads it is planned here too, and
+        // written after everything else is admitted.
+        #[cfg(feature = "service-profiles-v1")]
+        let (saved, overrides_migration) = match saved {
+            Err(refused) => {
+                let planned = overrides_migration::plan(bytes.as_deref(), refused)?;
+                (saved_overrides(Some(planned.intended())), Some(planned))
+            }
+            saved => (saved, None),
+        };
+        #[cfg_attr(not(feature = "service-lighting-v1"), allow(unused_variables))]
+        let (document, lighting) = saved?;
         let journal = files.read(JOURNAL)?;
         let last =
             crate::thermal_history::rows(journal.as_deref().unwrap_or_default(), |_, _| Ok(()))?.1;
@@ -928,6 +971,10 @@ impl Storage {
         if let Some(migration) = migration {
             migration.write(files.as_ref())?;
             aggregate(files.as_ref(), same_path)?;
+        }
+        #[cfg(feature = "service-profiles-v1")]
+        if let Some(migration) = overrides_migration {
+            bytes = Some(migration.write(files.as_ref())?);
         }
         // Read last, and never a reason to refuse the open: a ledger that is
         // not authoritative closes convergence only.

@@ -95,6 +95,44 @@ impl Drop for Root {
     }
 }
 
+/// An older override document on real files: the store migrates it, finishes
+/// a migration a crash interrupted, and removes a stage only as that
+/// migration's.
+#[test]
+fn an_older_override_document_is_migrated_on_real_files() {
+    let (prior, intended, copy) = super::overrides::real_pair();
+    let root = Root::new("overrides");
+    std::fs::write(root.path(OVERRIDES), &prior).unwrap();
+    drop(root.storage());
+    assert_eq!(std::fs::read(root.path(OVERRIDES)).unwrap(), intended);
+    let mut expected = NAMES.map(str::to_owned).to_vec();
+    expected.push(OVERRIDES.into());
+    expected.sort();
+    assert_eq!(root.listing(), expected);
+
+    std::fs::write(root.path(OVERRIDES), &prior).unwrap();
+    std::fs::write(root.path(&stage(OVERRIDES)), b"half").unwrap();
+    std::fs::write(root.path(&copy), &intended).unwrap();
+    let files = root.files();
+    // Neither the copy nor the document may be another one.
+    assert!(
+        files
+            .discard_migration_stage(OVERRIDES, &copy, &prior)
+            .is_err()
+    );
+    assert!(
+        files
+            .discard_migration_stage(OVERRIDES, &copy, &intended)
+            .is_err()
+    );
+    assert!(root.path(&stage(OVERRIDES)).exists());
+    drop(files);
+    std::fs::write(root.path(&copy), &prior).unwrap();
+    drop(root.storage());
+    assert_eq!(std::fs::read(root.path(OVERRIDES)).unwrap(), intended);
+    assert_eq!(root.listing(), expected);
+}
+
 /// Opens `path` so that nothing may rename over it or delete it meanwhile.
 fn hold(path: &Path) -> std::fs::File {
     std::fs::OpenOptions::new()
@@ -325,6 +363,27 @@ fn the_installed_store_never_discards_a_pending_journal_or_override_document() {
     std::fs::write(root.path(&stage(overrides)), b"evidence").unwrap();
     assert!(Files::discard_stage(&files, overrides).is_err());
     assert!(root.path(&stage(overrides)).exists());
+    // Only a migration's stage goes, which its document and copy prove.
+    let (prior, _, copy) = super::overrides::real_pair();
+    let discard = |name: &str| Files::discard_migration_stage(&files, name, &copy, &prior);
+    std::fs::write(root.path(overrides), &prior).unwrap();
+    assert!(discard(overrides).is_err());
+    std::fs::write(root.path(&copy), b"another copy").unwrap();
+    assert!(discard(overrides).is_err());
+    assert!(root.path(&stage(overrides)).exists());
+    std::fs::write(root.path(&copy), &prior).unwrap();
+    std::fs::write(root.path(overrides), b"another document").unwrap();
+    assert!(discard(overrides).is_err());
+    assert!(root.path(&stage(overrides)).exists());
+    std::fs::write(root.path(overrides), &prior).unwrap();
+    discard(overrides).unwrap();
+    assert!(!root.path(&stage(overrides)).exists());
+    for name in [NAMES[0], "thermal-mutation.journal"] {
+        std::fs::write(root.path(name), &prior).unwrap();
+        std::fs::write(root.path(&stage(name)), b"evidence").unwrap();
+        assert!(discard(name).is_err());
+        assert!(root.path(&stage(name)).exists());
+    }
     // A document's stage goes through to the user's files.
     std::fs::write(root.path(&stage(NAMES[2])), b"{").unwrap();
     Files::discard_stage(&files, NAMES[2]).unwrap();

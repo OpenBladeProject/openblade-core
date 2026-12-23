@@ -1147,6 +1147,15 @@ impl Files for ProtectedFiles {
             result => result,
         }
     }
+    #[cfg(feature = "service-profiles-v1")]
+    fn discard_migration_stage(&self, name: &str, backup: &str, original: &[u8]) -> io::Result<()> {
+        for name in [name, backup] {
+            if self.read(name)?.as_deref() != Some(original) {
+                return Err(deny());
+            }
+        }
+        self.discard_stage(name)
+    }
 }
 #[cfg(feature = "service-profiles-v1")]
 impl ProtectedFiles {
@@ -1261,6 +1270,13 @@ impl Files for CustodialFiles {
             return Err(deny());
         }
         self.user.discard_stage(name)
+    }
+    #[cfg(feature = "service-profiles-v1")]
+    fn discard_migration_stage(&self, name: &str, backup: &str, original: &[u8]) -> io::Result<()> {
+        if name != "manual-overrides.json" {
+            return Err(deny());
+        }
+        self.user.discard_migration_stage(name, backup, original)
     }
 }
 

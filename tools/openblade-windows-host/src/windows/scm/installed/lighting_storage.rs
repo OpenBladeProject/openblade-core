@@ -22,7 +22,8 @@ const PLACEHOLDER: &str = "@@openblade-lighting-override@@";
 /// as managed's store loads it without migrating: an object `IsWellFormed`
 /// accepts that managed's visibility normalization leaves unchanged, at the
 /// current schema. The member becomes null in `document`; the typed value is
-/// the record. A document managed would migrate is preserved for managed.
+/// the record. A document managed would migrate is `Unsupported`, which the
+/// open migrates itself where it can write (`overrides_migration`).
 pub(super) fn saved(
     bytes: Option<&[u8]>,
     document: &mut Value,
