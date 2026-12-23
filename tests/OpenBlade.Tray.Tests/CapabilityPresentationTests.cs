@@ -1511,6 +1511,15 @@ public sealed class CapabilityPresentationTests
             "selector.SelectedItem = selector.Name == \"DashboardCustomCpuSelector\"",
             "selector.SelectedItem = ViewModel.SelectedFanModeOption;",
         ];
+        XDocument mainWindow = CanonicalLocalizedXaml.Load("MainWindow.xaml");
+        foreach (string domain in new[] { "Cpu", "Gpu" })
+        {
+            XElement selector = NamedElement(mainWindow, "ResponsiveChoiceSelector", $"DashboardCustom{domain}Selector");
+            Assert.Equal($"{{Binding ShownCustom{domain}Level, Mode=OneWay}}", Attribute(selector, "SelectedItem"));
+            Assert.NotNull(Attribute(selector, "PlaceholderText"));
+            // The saved level differs from an unknown one, so choosing it is a change.
+            Assert.Contains($"selected == ViewModel.ShownCustom{domain}Level)", source, StringComparison.Ordinal);
+        }
 
         Assert.All(forbiddenAssignments, assignment =>
             Assert.DoesNotContain(assignment, source, StringComparison.Ordinal));

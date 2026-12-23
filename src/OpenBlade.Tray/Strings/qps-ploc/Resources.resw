@@ -288,8 +288,14 @@
   <data name="MainWindow_DashboardChargeLimitSliderText.[using:Microsoft.UI.Xaml.Automation]AutomationProperties.Name" xml:space="preserve">
     <value>[!! Chárgé límít ~~~~ !!]</value>
   </data>
+  <data name="MainWindow_DashboardCustomCpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>[!! Únknówn lévél ~~~~~ !!]</value>
+  </data>
   <data name="MainWindow_DashboardCustomCpuSelectorText.AccessibleName" xml:space="preserve">
     <value>[!! Cústóm CPÚ lévél ~~~~~ !!]</value>
+  </data>
+  <data name="MainWindow_DashboardCustomGpuSelectorText.PlaceholderText" xml:space="preserve">
+    <value>[!! Únknówn lévél ~~~~~ !!]</value>
   </data>
   <data name="MainWindow_DashboardCustomGpuSelectorText.AccessibleName" xml:space="preserve">
     <value>[!! Cústóm GPÚ lévél ~~~~~ !!]</value>

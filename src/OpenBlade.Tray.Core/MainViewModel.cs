@@ -288,6 +288,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
     private bool isFanControlVisible;
     private bool isGpuAppCleanupVisible;
     private PerformancePreset selectedPerformance = PerformancePreset.Balanced;
+    private bool customLevelsUnknown;
     private CustomPerformanceLevel selectedCustomCpuLevel = CustomPerformanceLevel.Medium;
     private CustomPerformanceLevel selectedCustomGpuLevel = CustomPerformanceLevel.High;
     private bool selectedCustomMaximumFans;
@@ -2792,6 +2793,30 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         GpuCoreClockOffsetMegahertz,
         GpuMemoryClockOffsetMegahertz);
 
+    // Custom is active at levels OpenBlade does not offer, for example ones another
+    // app set. The pickers then show no level instead of the saved ones.
+    public bool AreCustomLevelsUnknown
+    {
+        get => customLevelsUnknown;
+        private set
+        {
+            if (customLevelsUnknown == value)
+            {
+                return;
+            }
+
+            SetField(ref customLevelsUnknown, value);
+            Notify(nameof(ShownCustomCpuLevel));
+            Notify(nameof(ShownCustomGpuLevel));
+        }
+    }
+
+    public CustomPerformanceLevel? ShownCustomCpuLevel =>
+        AreCustomLevelsUnknown ? null : SelectedCustomCpuLevel;
+
+    public CustomPerformanceLevel? ShownCustomGpuLevel =>
+        AreCustomLevelsUnknown ? null : SelectedCustomGpuLevel;
+
     public CustomPerformanceLevel SelectedCustomCpuLevel
     {
         get => selectedCustomCpuLevel;
@@ -2803,6 +2828,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             }
 
             SetField(ref selectedCustomCpuLevel, value);
+            Notify(nameof(ShownCustomCpuLevel));
             Notify(nameof(CurrentCustomPerformanceSettings));
             RefreshCustomPerformanceOptions();
         }
@@ -2819,6 +2845,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             }
 
             SetField(ref selectedCustomGpuLevel, value);
+            Notify(nameof(ShownCustomGpuLevel));
             Notify(nameof(CurrentCustomPerformanceSettings));
             RefreshCustomPerformanceOptions();
         }
@@ -5848,6 +5875,8 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                         ? status.Profiles.UsbC.CustomPerformance
                         : status.Profiles.PluggedIn.CustomPerformance)
                     ?? CustomPerformanceSettings.Default;
+        AreCustomLevelsUnknown = pendingPerformance is null
+            && confirmed is { Performance: PerformancePreset.Custom, CustomPerformance: null };
         SelectedCustomCpuLevel = customPerformance.Cpu;
         SelectedCustomGpuLevel = customPerformance.Gpu;
         SelectedCustomMaximumFans = customPerformance.MaximumFans;
@@ -6941,6 +6970,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
         if (value is
             { Value: PerformancePreset.Custom, CustomPerformance: { } custom })
         {
+            AreCustomLevelsUnknown = false;
             SelectedCustomCpuLevel = custom.Cpu;
             SelectedCustomGpuLevel = custom.Gpu;
             SelectedCustomMaximumFans = custom.MaximumFans;
