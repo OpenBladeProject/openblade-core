@@ -41,6 +41,8 @@ pub(crate) mod cooling_pad;
 #[cfg(feature = "service-fan-stop-v1")]
 #[path = "service_status/fan_stop.rs"]
 pub(crate) mod fan_stop;
+#[path = "service_status/observation.rs"]
+pub(crate) mod observation;
 #[path = "service_status/thermal_convergence.rs"]
 pub(crate) mod thermal_convergence;
 use thermal_convergence::ThermalConvergence;
@@ -506,7 +508,7 @@ fn all_live_readings() -> u8 {
 
 #[cfg(any(
     feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
+    feature = "service-thermal-mutation-v1"
 ))]
 tokio::task_local! {
     /// Set while the observation for an ObserveState is created
@@ -525,7 +527,7 @@ pub(crate) fn requested_live_readings() -> u8 {
 /// Whether the observation being created serves an ObserveState
 /// (`StatusRequest::scope_observe_state`), whatever live readings it asked
 /// for. The convergence loop's own read does not.
-#[cfg(feature = "service-fan-stop-guardian-client-v1")]
+#[cfg(feature = "service-thermal-mutation-v1")]
 pub(crate) fn serving_observe_state() -> bool {
     OBSERVE_STATE.try_with(|_| ()).is_ok()
 }
@@ -910,7 +912,7 @@ impl StatusRequest {
     pub(crate) fn scope_observe_state<R>(&self, observe: impl FnOnce() -> R) -> R {
         #[cfg(any(
             feature = "service-live-readings-v1",
-            feature = "service-fan-stop-guardian-client-v1"
+            feature = "service-thermal-mutation-v1"
         ))]
         if self.is_observation() {
             #[cfg(feature = "service-live-readings-v1")]
@@ -1676,6 +1678,18 @@ pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
     crate::service_frame::encode(&status_event(status))
 }
 
+/// `encode_status_event` for a recorded frame: a fixed version in place of the
+/// build's own, so that a version bump leaves the recordings valid.
+#[cfg(all(test, windows, feature = "service-mailbox-observation-v1"))]
+#[allow(dead_code)] // Not every feature set has a recorder.
+pub(crate) fn recorded_status_event(status: &Snapshot) -> String {
+    let status = Snapshot {
+        service_version: "0.0.0".into(),
+        ..status.clone()
+    };
+    String::from_utf8(encode_status_event(&status).unwrap()).unwrap()
+}
+
 #[cfg(feature = "native-agent-entry-compile-check")]
 pub(crate) async fn subscribe<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,
@@ -1797,6 +1811,9 @@ pub(crate) struct Snapshot {
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     unoffered_custom: bool,
+    #[serde(skip)]
+    #[cfg_attr(not(feature = "service-mailbox-observation-v1"), allow(dead_code))]
+    power_class: observation::PowerClass,
     #[serde(skip)]
     #[cfg_attr(not(feature = "service-thermal-mutation-v1"), allow(dead_code))]
     hyperboost_journal_blocked: bool,
@@ -2009,6 +2026,7 @@ impl Snapshot {
             },
             external_power_present: false,
             unoffered_custom: false,
+            power_class: observation::PowerClass::Confirmed,
             hyperboost_journal_blocked: false,
             write_pending: false,
             hyperboost_owned: false,
@@ -2039,7 +2057,7 @@ impl Snapshot {
             lighting_override: None,
             full_charge_override: false,
             control_access,
-            service_version: env!("CARGO_PKG_VERSION").into(),
+            service_version: env!("OPENBLADE_PRODUCT_VERSION").into(),
             feature_fields: FeatureRecord::from_iter([(
                 "unsupportedLaptop".into(),
                 json!(unsupported_laptop),
@@ -3051,6 +3069,7 @@ impl Snapshot {
     pub(crate) fn redact_private(&self) -> Self {
         let mut result = self.without_private_policy();
         result.diagnostics.caller_denied = true;
+        result.withhold_external_power();
         result.writes_blocked = true;
         result.render_message();
         result
@@ -3080,6 +3099,9 @@ impl Snapshot {
         #[cfg(feature = "service-cooling-pad-v1")]
         {
             result.cooling_pad_profile = None;
+        }
+        for member in observation::PRIVATE_AUTOMATION {
+            result.feature_fields.remove(member);
         }
         #[cfg(feature = "service-firmware-override-v1")]
         result.set_allow_untested_firmware(false);
@@ -3273,8 +3295,11 @@ impl Snapshot {
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(crate) fn with_derived_writes_blocked(mut self, unsettled: bool) -> Self {
         const EXTERNAL_UNKNOWN: i32 = 3;
-        let external = self.active_power_source == EXTERNAL_UNKNOWN;
+        // A retained class admits what an unknown one does.
+        let external = self.active_power_source == EXTERNAL_UNKNOWN
+            || self.power_class != observation::PowerClass::Confirmed;
         self.writes_blocked = !self.device_verified
+            || self.power_class == observation::PowerClass::Conflicting
             || !self.has_fresh_mailbox_read()
             || unsettled
             || self.write_pending
@@ -3350,7 +3375,12 @@ impl Snapshot {
         result.performance_override = self.performance_override.clone();
         result.fan_override = self.fan_override.clone();
         result.desired_state.fans = self.desired_state.fans.clone();
-        for member in ["fanControlOverride", "thermalConvergence"] {
+        for member in [
+            "fanControlOverride",
+            "thermalConvergence",
+            observation::ACTIVE_APPLICATION,
+            observation::EFFECTIVE_LAPTOP_BEHAVIOR,
+        ] {
             if let Some(v) = self.feature_fields.get(member) {
                 result.feature_fields.insert(member.into(), v.clone());
             }
@@ -3420,6 +3450,7 @@ impl Snapshot {
     pub(crate) fn inactive_mutation(&self) -> Self {
         let mut value = self.redact_private();
         value.control_access = 1;
+        value.withhold_external_power();
         value.read_confirmation = None;
         value.writes_blocked = true;
         #[cfg(feature = "service-performance-shortcut-v1")]
@@ -3486,6 +3517,9 @@ impl Snapshot {
 mod capability_tests;
 #[cfg(test)]
 mod object_tests;
+#[cfg(all(test, feature = "installed-service-candidate"))]
+#[path = "service_status/observation_tests.rs"]
+mod observation_tests;
 #[cfg(test)]
 #[path = "service_status/writes_blocked_guard_tests.rs"]
 mod writes_blocked_guard_tests;

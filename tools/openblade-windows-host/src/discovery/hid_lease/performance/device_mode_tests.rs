@@ -22,6 +22,8 @@ pub(crate) struct KeyboardIo {
     pub(crate) mode: Mutex<Option<(u8, Vec<u8>)>>,
     pub(crate) envelope: Mutex<(usize, u8)>,
     pub(crate) stall: AtomicBool,
+    /// Answers no getter at all.
+    pub(crate) silent: AtomicBool,
     pub(crate) fail_verify: AtomicUsize,
     pub(crate) verifies: AtomicUsize,
     pub(crate) sent: Mutex<Vec<(u8, u8, Vec<u8>)>>,
@@ -37,6 +39,7 @@ impl KeyboardIo {
             mode: Mutex::new(mode),
             envelope: Mutex::new((FRAME_LENGTH, 0)),
             stall: AtomicBool::new(false),
+            silent: AtomicBool::new(false),
             fail_verify: AtomicUsize::new(0),
             verifies: AtomicUsize::new(0),
             sent: Mutex::default(),
@@ -95,6 +98,7 @@ impl Port for KeyboardPort {
                     .push((class, id, payload.clone()));
                 self.query_sent = None;
                 self.reply = match (class, id) {
+                    _ if self.io.silent.load(Ordering::Acquire) => None,
                     (CLASS, GET_THERMAL) => Some((
                         FRAME_LENGTH,
                         super::tests::reply(transaction, &[1, payload[1], 0, 0]),

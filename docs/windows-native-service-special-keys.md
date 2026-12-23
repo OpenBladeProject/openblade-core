@@ -196,10 +196,6 @@ unavailable status keeps them.
 
 Remaining deviations:
 
-- Native publishes no `CheckingConnection` (`observationReason` 1) on probe
-  misses one and two, or `RefreshingControls` (2) on read failures: it sets
-  no observation reason anywhere. The status stays verified and unchanged
-  instead.
 - Native's probe is an enumeration, and it counts each completed metadata
   observation, so several clients' `getStatus` calls can reach three misses
   sooner than managed's observations would.

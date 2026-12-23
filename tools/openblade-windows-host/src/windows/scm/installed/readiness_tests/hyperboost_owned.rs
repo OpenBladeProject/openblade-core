@@ -539,6 +539,8 @@ async fn an_unconfirmed_entry_fences_later_writes_without_replay() {
     assert_eq!(result["result"]["message"], PENDING, "{result}");
     assert_eq!(setters(&rig), enable());
     assert_eq!(progress(&rig), [0, 1, 2, 3, 4]);
+    let observed = fresh_observe(&rig).await;
+    assert_eq!(observed["status"]["unconfirmedWrites"], json!([0]));
     let retry = rig.hyperboost(2, true).await;
     assert_eq!(retry["result"]["status"], 2, "{retry}");
     assert_eq!(setters(&rig), enable());

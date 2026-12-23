@@ -30,7 +30,12 @@ const CONTROLLER_UNKNOWN: &str = "Competing controller observation is unavailabl
 enum DeviceMetadata {
     Unsupported,
     Unavailable,
-    MatchedHost { model: String, hid: HidMetadata },
+    MatchedHost {
+        model: String,
+        hid: HidMetadata,
+        // The registry's BIOS version, for `firmwareCompatibility` only.
+        bios: Option<String>,
+    },
 }
 
 enum HidMetadata {
@@ -49,6 +54,18 @@ fn has_fan_stop_evidence(device: Option<&DeviceMetadata>) -> bool {
         Some(DeviceMetadata::MatchedHost { model, .. })
             if model == crate::service_status::FAN_STOP_EVIDENCE_MODEL
     )
+}
+
+/// Managed `FirmwareCompatibility` for the observed host
+/// (`observation::firmware_compatibility`).
+fn firmware_compatibility(device: Option<&DeviceMetadata>) -> u8 {
+    let (model, bios) = match device {
+        Some(DeviceMetadata::MatchedHost { model, bios, .. }) => {
+            (Some(model.as_str()), bios.as_deref())
+        }
+        _ => (None, None),
+    };
+    crate::service_status::observation::firmware_compatibility(model, bios)
 }
 
 /// Managed `displayBrightnessHidAvailability` for the observed host
@@ -112,6 +129,7 @@ struct StatusFields {
     unsupported_laptop: bool,
     // The host matched the model with reviewed Fan Stop evidence.
     fan_stop_evidence: bool,
+    firmware_compatibility: u8,
     // The guardian reservation read at start was not Clear.
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_recovery: bool,
@@ -288,7 +306,7 @@ impl ObservedStatus {
             Some(DeviceMetadata::Unsupported) => {
                 "No verified supported device is available.".to_owned()
             }
-            Some(DeviceMetadata::MatchedHost { model, hid }) => {
+            Some(DeviceMetadata::MatchedHost { model, hid, .. }) => {
                 let detail = match hid {
                     HidMetadata::NoCandidate => "no matching control HID metadata",
                     HidMetadata::Candidate => "matching control HID metadata",
@@ -320,6 +338,8 @@ impl ObservedStatus {
         );
         let fan_stop_evidence =
             has_fan_stop_evidence(evidence.as_ref().map(|current| &current.device));
+        let firmware_compatibility =
+            firmware_compatibility(evidence.as_ref().map(|current| &current.device));
         // The guardian controller's projection reads the evidence from the
         // handle it shares with this status (`current_policy`).
         #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -367,6 +387,7 @@ impl ObservedStatus {
             external_power_present: power == Power::ExternalUnknown,
             unsupported_laptop,
             fan_stop_evidence,
+            firmware_compatibility,
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_recovery: self.fan_stop_startup.fenced(),
             controllers,
@@ -403,6 +424,7 @@ impl ObservedStatus {
                 message,
             )
             .with_fan_stop_evidence(fields.fan_stop_evidence)
+            .with_firmware_compatibility(fields.firmware_compatibility)
             .with_external_power_presence(fields.external_power_present);
             #[cfg(feature = "service-fan-stop-v1")]
             let status = status.with_fan_stop_recovery(fields.fan_stop_recovery);
@@ -1054,6 +1076,12 @@ impl StatusSource for GuardedStatus {
         let publisher = self.inner.publisher.clone()?;
         let mailbox = self.mailbox.clone();
         Some(Box::pin(async move {
+            // Managed classifies the adapter before anything else of its
+            // periodic pass, so a changed class is reconciled below.
+            #[cfg(feature = "service-power-observation-v1")]
+            if let super::mailbox_read::MailboxSource::Reader(reader) = &mailbox {
+                runtime.observe_power_class(reader, &publisher).await?;
+            }
             // Owned HyperBoost whose cooling pad left, before the
             // reconciliation, which applies the saved intent its exit owes.
             #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
@@ -2379,8 +2407,9 @@ fn read_windows(cancel: &AtomicBool) -> Evidence {
     };
     let device = match observe_status_metadata(cancel) {
         Ok(StatusMetadata::Unsupported) => DeviceMetadata::Unsupported,
-        Ok(StatusMetadata::MatchedHost { model, hid }) => DeviceMetadata::MatchedHost {
+        Ok(StatusMetadata::MatchedHost { model, hid, bios }) => DeviceMetadata::MatchedHost {
             model,
+            bios,
             hid: match hid {
                 StatusHid::NoCandidate => HidMetadata::NoCandidate,
                 StatusHid::Candidate => HidMetadata::Candidate,
@@ -2608,6 +2637,7 @@ pub(super) fn injected_mutation_source(
                 DeviceMetadata::MatchedHost {
                     model: "RZ09-0581".into(),
                     hid: HidMetadata::Candidate,
+                    bios: Some("4.01".into()),
                 }
             };
             Evidence {

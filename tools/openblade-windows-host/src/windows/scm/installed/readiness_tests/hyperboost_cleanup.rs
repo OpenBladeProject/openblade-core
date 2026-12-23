@@ -45,6 +45,22 @@ async fn owned_with_cleanup() -> Rig {
     cleanup(&rig);
     rig
 }
+/// A journal row this slow leaves no boundary the time for an exit's six,
+/// whatever its exchanges take.
+const SLOW_ROW: Duration = Duration::from_millis(450);
+/// `owned_with_cleanup` whose entry journaled its rows at `append` each, so
+/// that the exit charges its own at that (`Permit::append_pace`). The rows
+/// that follow are fast again.
+async fn owned_at_row_pace(append: Duration) -> Rig {
+    let rig = applied_game().await;
+    *rig.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+    let entered = hyperboost(&rig, 1, true).await;
+    *rig.files.paced_replace.lock().unwrap() = None;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    assert!(rig.storage.append_pace().unwrap() >= append);
+    cleanup(&rig);
+    rig
+}
 fn cleanup(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
@@ -558,7 +574,8 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
         let rig = owned_with_cleanup().await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         rig.origin.stop();
-        // 150 ms an exchange, of which the exit needs nine.
+        // 150 ms an exchange, of which the exit needs nine: 1350 ms before
+        // any row is charged.
         rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
         let deadline = Instant::now() + Duration::from_millis(window);
         let mut source = rig.source.lock().await;
@@ -581,15 +598,8 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
 /// device that answers at once.
 #[tokio::test]
 async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
-    for (append, exited) in [(100, true), (450, false)] {
-        let append = Duration::from_millis(append);
-        let rig = applied_game().await;
-        *rig.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
-        let entered = hyperboost(&rig, 1, true).await;
-        *rig.files.paced_replace.lock().unwrap() = None;
-        assert_eq!(entered["result"]["status"], 1, "{entered}");
-        assert!(rig.storage.append_pace().unwrap() >= append);
-        cleanup(&rig);
+    for (append, exited) in [(Duration::from_millis(100), true), (SLOW_ROW, false)] {
+        let rig = owned_at_row_pace(append).await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         rig.origin.stop();
         let deadline = Instant::now() + Duration::from_secs(2);
@@ -854,7 +864,10 @@ mod beside_the_keyboard {
     }
     /// `owned_with_cleanup` whose keyboard the owner then claimed.
     pub(super) async fn owned_with_keyboard() -> Rig {
-        let rig = owned_with_cleanup().await;
+        claimed(owned_with_cleanup().await).await
+    }
+    /// `rig` once the owner claimed its keyboard.
+    async fn claimed(rig: Rig) -> Rig {
         let observed = rig
             .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
@@ -1111,6 +1124,9 @@ mod beside_the_keyboard {
     /// fences the store, and the next suspend replays nothing.
     #[tokio::test]
     async fn a_failed_suspend_exit_never_skips_the_keyboard_release() {
+        // Only the pace of the rows leaves no time: a latency that did would
+        // have to leave the keyboard its own, and the rig's clock charges the
+        // exit nothing of what the release before it took.
         let cases: [(&str, Exit, Arrange); 3] = [
             ("refused", Exit::Refused, |rig| {
                 *rig.hyperboost.journal.lock().unwrap() = Some(Some(managed_journal(1)));
@@ -1119,12 +1135,14 @@ mod beside_the_keyboard {
                 let mut state = rig.port.state.lock().unwrap();
                 state.fail_write = Some(state.writes + 1);
             }),
-            ("no time", Exit::Refused, |rig| {
-                rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
-            }),
+            ("no time", Exit::Refused, |_| {}),
         ];
         for (case, expected, arrange) in cases {
-            let rig = owned_with_keyboard().await;
+            let rig = if case == "no time" {
+                claimed(owned_at_row_pace(SLOW_ROW).await).await
+            } else {
+                owned_with_keyboard().await
+            };
             arrange(&rig);
             let (rows, before) = (journal(&rig).len(), writes(&rig));
             suspend(&rig);
