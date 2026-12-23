@@ -479,7 +479,8 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
         let rig = owned_with_cleanup().await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         rig.origin.stop();
-        rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
+        // 150 ms an exchange, of which the exit needs nine.
+        rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
         let deadline = Instant::now() + Duration::from_millis(window);
         let mut source = rig.source.lock().await;
         let stopped = source.drain_by(deadline).await;
@@ -491,6 +492,34 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
             assert!(!owns(&rig));
         } else {
             assert!(stopped.unwrap_err().to_string().contains(NOT_EXITED));
+            assert_left_owned(&rig, before, rows);
+        }
+    }
+}
+
+/// The exit charges its rows at the pace of the journal's last ones, here the
+/// entry's own: a journal too slow for them in the drain's time writes no row, on a
+/// device that answers at once.
+#[tokio::test]
+async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
+    for (append, exited) in [(100, true), (450, false)] {
+        let append = Duration::from_millis(append);
+        let rig = applied_game().await;
+        *rig.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+        let entered = hyperboost(&rig, 1, true).await;
+        *rig.files.paced_replace.lock().unwrap() = None;
+        assert_eq!(entered["result"]["status"], 1, "{entered}");
+        assert!(rig.storage.append_pace().unwrap() >= append);
+        cleanup(&rig);
+        let (rows, before) = (journal(&rig).len(), writes(&rig));
+        rig.origin.stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = rig.source.lock().await.drain_by(deadline).await;
+        assert_eq!(stopped.is_ok(), exited, "{append:?}: {stopped:?}");
+        if exited {
+            assert_eq!(rows_after(&rig, rows).last(), Some(&(BALANCED, 5)));
+            assert!(!owns(&rig));
+        } else {
             assert_left_owned(&rig, before, rows);
         }
     }

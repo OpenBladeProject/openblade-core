@@ -555,33 +555,46 @@ async fn an_observe_state_waits_for_the_maintenance_read() {
 /// An ObserveState waiting for the read lane when a delegation is asked for is
 /// refused unread, as one that arrives after it is: the delegation refuses every
 /// later read at once, though the observation is ahead of it on the lane.
+/// So it is behind the read the Service owes itself as behind any other.
 #[tokio::test]
 async fn a_delegation_during_the_wait_refuses_the_observation_unread() {
-    let guarded = guarded();
-    bind(&guarded).await;
-    fresh_observe(&guarded.rig).await;
-    let (held, holding) = guarded.hold_next_read();
-    let own = guarded.observes_unscoped();
-    tokio::pin!(own);
-    tokio::select! {
-        _ = &mut own => panic!("the held observation completed"),
-        () = holding.notified() => {}
+    for owed in [false, true] {
+        let guarded = guarded();
+        bind(&guarded).await;
+        if !owed {
+            fresh_observe(&guarded.rig).await;
+        }
+        let (held, holding) = guarded.hold_next_read();
+        let own = async {
+            if owed {
+                let read = guarded.rig.source.lock().await.verify_device();
+                read.expect("an owed read").await.unwrap();
+                true
+            } else {
+                guarded.observes_unscoped().await
+            }
+        };
+        tokio::pin!(own);
+        tokio::select! {
+            _ = &mut own => panic!("the held observation completed"),
+            () = holding.notified() => {}
+        }
+        let request = guarded.rig.request(observe_state(8));
+        tokio::pin!(request);
+        tokio::select! {
+            reply = &mut request => panic!("answered while the read is held: {reply}"),
+            () = tokio::time::sleep(Duration::from_millis(50)) => {}
+        }
+        let opened = guarded.rig.port.state.lock().unwrap().opened;
+        let delegation = guarded.rig.reader.delegate_fan_stop();
+        let ((), read, reply, lease) =
+            tokio::join!(async { guarded.release(&held) }, own, request, delegation);
+        assert!(read, "the held observation read");
+        assert_eq!(reply["success"], false, "{reply}");
+        assert_eq!(guarded.rig.port.state.lock().unwrap().opened, opened);
+        drop(lease.expect("a delegation"));
+        guarded.rig.stop().await;
     }
-    let request = guarded.rig.request(observe_state(8));
-    tokio::pin!(request);
-    tokio::select! {
-        reply = &mut request => panic!("answered while the read is held: {reply}"),
-        () = tokio::time::sleep(Duration::from_millis(50)) => {}
-    }
-    let opened = guarded.rig.port.state.lock().unwrap().opened;
-    let delegation = guarded.rig.reader.delegate_fan_stop();
-    let ((), read, reply, lease) =
-        tokio::join!(async { guarded.release(&held) }, own, request, delegation);
-    assert!(read, "the held observation read");
-    assert_eq!(reply["success"], false, "{reply}");
-    assert_eq!(guarded.rig.port.state.lock().unwrap().opened, opened);
-    drop(lease.expect("a delegation"));
-    guarded.rig.stop().await;
 }
 
 /// A maintenance read owed that cannot start, because the owner's capture
