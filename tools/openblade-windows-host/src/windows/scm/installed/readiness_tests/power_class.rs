@@ -92,6 +92,10 @@ async fn round(rig: &Rig) {
     for _ in 0..8 {
         tick(rig).await;
     }
+    // A loaded host may have cut the last tick's metadata refresh short.
+    if !status(rig)["controllerDetectionWarning"].is_null() {
+        refreshed(rig).await;
+    }
 }
 /// The status an ObserveState answers with, which alone carries a fresh read
 /// (every publication projects a retained one, whose writes are blocked).

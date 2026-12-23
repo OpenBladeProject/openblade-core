@@ -10,6 +10,7 @@ use super::Snapshot;
 use serde_json::Value;
 
 /// Managed `DeviceObservationReason`.
+#[cfg(feature = "service-mailbox-observation-v1")]
 pub(crate) const REASON_NONE: u8 = 0;
 /// A presence probe missed the verified device once or twice in a row.
 #[cfg(feature = "service-mailbox-observation-v1")]
