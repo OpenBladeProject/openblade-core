@@ -1252,10 +1252,11 @@ Native differs from managed here in these ways:
   battery with a battery reading. Managed applies the carried preset through
   `SetPerformanceAsync`, which admits a battery preset's selectors on Windows
   battery unchecked (`allowBattery: IsBatterySelectorCommand`).
-- An explicit performance request on battery is stored while OpenBlade owns
-  manual fans there and the saved fans are manual; the request that returns
-  the fans applies it. Managed writes the battery preset's pair at once, which
-  returns the fans too. A reconciliation on battery leaves the preset for that
+- An explicit battery preset over a fan change OpenBlade owns goes through
+  that owner's return to Automatic, which writes the preset's pair as managed
+  does at once. The journal holds a fan row under the request instead of a
+  performance row, and the return makes its own adapter reading. The saved
+  fans stay as they are. A reconciliation on battery leaves the preset for the
   return whatever the fans are, as managed does
   ([Fans on battery](windows-rust-native-fans.md#fans-on-battery)).
 - A battery preset's setter on Windows battery: managed admits it without an
@@ -1453,9 +1454,9 @@ unapplied intent:
 | --- | --- |
 | External power (PluggedIn, limited USB-C or unclassified) with current-manual plus desired-manual fans, when a native destination resolves | Stored, `Performance intent was stored and will be applied when fans return to Automatic.` |
 | The same manual-fan state with no native destination (for example a clear under a High/High Custom profile) | Blocked, `Performance override was cleared. Hardware result: No supported performance destination...` |
-| Battery, manual fans OpenBlade owns and manual saved fans | Stored, the same text. Managed writes the preset, which returns the fans |
+| Battery, an explicit preset over a fan change OpenBlade owns | Confirmed, as without one: the owner's return writes the preset. Otherwise Blocked, `Performance override intent was stored. Hardware result: <the return's cause>` |
 | Confirmed HyperBoost and a Battery Saver or Battery Balanced destination, without `service-thermal-hyperboost-exit-v1` | Blocked, `Performance override intent was stored. Hardware result: Leaving HyperBoost for a battery preset needs the HyperBoost restore sequence, which this build does not submit; no thermal setter was submitted.` |
-| OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
+| External power or confirmed HyperBoost, and an OpenBlade-owned fan row whose handback to Automatic is outstanding, without that manual deferral | Blocked, `Performance override intent was stored. Hardware result: OpenBlade still owns a fan change...` |
 | GPU effect, ineligible policy, power change, admission, capacity, storage or transport cause after the intent was saved | Blocked, `Performance override intent was stored. Hardware result: <cause>` |
 | Saved clear that was not applied | Blocked, `Performance override was cleared. Hardware result: <cause>` |
 | Fan intent saved but not applied | Blocked, `Fan override intent was stored. Hardware result: ...` or `Fan override was cleared. Hardware result: ...` |
@@ -3106,9 +3107,20 @@ effect leaves it unresolved, the reading is no evidence and the recorded
 change stays as it is. Either subsystem changed, or an observed HyperBoost,
 excludes both from that reconciliation. The excluded steps write nothing
 and reply with managed's paused or deferred message, and the debt settles.
-Under manual firmware fans with a fan intent that has no native recipe,
-such as Silent with Fixed fans, an unplug and a replug therefore both write
-nothing and report `externalChanges` [1] until the fans read Automatic.
+Under manual firmware fans with a fan intent that has no native recipe, such
+as Silent with Fixed fans on both sources, an unplug and a replug therefore
+both write nothing and report `externalChanges` [1] until the fans read
+Automatic. An unplug to a battery preset with Fixed or Maximum fans has a
+recipe and reports nothing.
+
+A battery preset that a reconciliation leaves for the return to Automatic is
+compared too: firmware that shows it with Automatic fans is no change outside
+OpenBlade. Under manual fans the preset they run under stays OpenBlade's own
+beside it. Under Automatic fans neither the preset firmware keeps nor those
+fans are OpenBlade's own any more: unless the fan step enters the saved fans,
+the next reconciliation reports both, and `reapplyChangedSettings` then
+writes the battery preset and enters them. Managed compares with the prior
+saved intent and reports the same.
 
 A user's startup and a user activation apply over drift (managed
 `preserveObservedExternalChanges: false`). Startup is keyed on the SID, as

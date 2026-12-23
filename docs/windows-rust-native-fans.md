@@ -227,7 +227,8 @@ after its reply.
 | Those selectors, or Performance, manual fans | Fixed or Maximum | `0D/01` on both channels alone |
 | Balanced, Battery Saver or Battery Balanced, manual fans | Automatic | `0D/02` `[1, ch, 0\|3\|6, 0]` on both |
 | Performance, Silent or Custom, manual fans | Automatic | `0D/02` `[1, ch, 0, 0]` on both |
-| Any manual fans, leaving saved manual intent | Automatic with the saved battery preset | that preset's own pair, `[1, ch, 3\|6, 0]` |
+| Any manual fans leaving saved manual intent, or Silent or Custom with Automatic fans | Automatic with the saved battery preset | that preset's own pair, `[1, ch, 3\|6, 0]` |
+| Any fans OpenBlade owns | an explicit battery preset | that preset's own pair, `[1, ch, 3\|6, 0]` |
 | Performance, Silent or Custom, Automatic fans | Fixed or Maximum | none: "An AC performance selector cannot enter manual fans on battery." |
 | Silent or Custom, manual fans | Fixed or Maximum | none: native has no reviewed state pair for either selector |
 | any | ManualCurve | none: a curve needs external power |
@@ -261,10 +262,22 @@ them:
   preset for the return to Automatic, whether the fans are manual now or not
   (managed `ControlCoordinator`, `latentManualPerformanceIntent`). Automatic
   fans enter under the selector they are found with, so an unplug from
-  Balanced writes `00/01` and the targets, and no preset. From Performance,
-  Silent or Custom nothing is written and the fans stay in firmware Automatic,
-  because no AC selector but Balanced enters manual fans on battery. An
-  explicit battery preset still applies there, and the fans can then enter.
+  Balanced writes `00/01` and the targets, and no preset.
+- From Performance, Silent or Custom with Automatic fans that unplug writes
+  nothing, because no AC selector but Balanced enters manual fans on battery.
+  The laptop then runs the AC preset with firmware Automatic fans, and the
+  native status message says that the saved battery settings are not applied.
+  Selecting Automatic fans or a battery preset ends it: either writes that
+  preset's pair, and manual fans can then be entered under it. So does a
+  plug-in. The next application switch counts the preset and the fans as
+  changed outside OpenBlade, as managed does, and `reapplyChangedSettings`
+  then writes the battery preset and enters the fans under it.
+- An explicit battery preset over manual fans OpenBlade owns is written at
+  once, in its own pair, which returns the fans to Automatic. That goes
+  through the owner's return, so the journal holds a fan row under the
+  request. The saved manual fans stay saved and count as changed outside
+  OpenBlade until a fan request, a reapply, the Maintain policy or the next
+  start enters them again, as in managed.
 - `reapplyChangedSettings` applies each changed setting on its own, as
   managed's does, so it writes the preset from Automatic fans.
 - A saved curve override waits on battery (`thermal_storage::curve_waits`,
@@ -305,19 +318,19 @@ Deviations from managed:
   This is a known gap, on external power too.
 - New targets over manual fans under Silent or Custom are refused; managed
   writes the target pair.
-- An explicit performance request on battery, over manual fans OpenBlade owns
-  and saves manual, is stored and writes nothing: the owner's record is open,
-  and the journal admits no performance row over it. An Automatic fan request
-  then applies the preset in its own pair. Managed writes that pair at once,
-  which returns the fans, and keeps the saved manual fans without entering
-  them again: it counts them as changed outside OpenBlade until a fan request,
-  a reapply, the Maintain policy or the next start.
+- An explicit battery preset over fans that an earlier Service process left
+  owned is stored and writes nothing, as every fan command is then refused.
+- `reapplyChangedSettings` and the Maintain policy write no preset while
+  OpenBlade's fan record is open, also when another program already returned
+  those fans to Automatic. They name the open record. Managed keeps no such
+  record and writes the preset. An explicit preset or fan request closes it.
 - On external power, a reconciliation of saved manual fans that finds
   Automatic fans writes the external preset first and then enters the fans, so
   a replug writes the preset before the curve. Managed enters the fans first
-  and leaves the preset for the return to Automatic. Native writes two more
-  setters. It keeps this order because it has no reviewed manual state pair
-  for Silent or Custom, from which the fans could not be entered otherwise.
+  and leaves the preset for the return to Automatic. Native writes that
+  preset's setters as well: two, or four for Custom. It keeps this order
+  because it has no reviewed manual state pair for Silent or Custom, from
+  which the fans could not be entered otherwise.
 - Stop hands back only under the selector the owner recorded. If firmware
   changed the selector of manual fans, Stop writes nothing and keeps the
   owner's evidence, as on external power.
