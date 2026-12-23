@@ -390,11 +390,18 @@ pub(super) fn run(
             }));
             #[cfg(feature = "agent-session-power-relay-v1")]
             features.push(feature(|feature_stop| {
-                // Managed's power notification resets the same Fn input.
+                // Managed's power notification resets the same Fn input, and
+                // with it cancels a pending Fn+P.
                 #[cfg(feature = "agent-function-row-v1")]
                 let reset_input: Option<super::power_relay::InputReset> = {
                     let function_row = function_row.clone();
-                    Some(Box::new(move || function_row.reset_input()))
+                    #[cfg(feature = "agent-performance-shortcut-v1")]
+                    let shortcuts = performance_shortcuts.clone();
+                    Some(Box::new(move || {
+                        function_row.reset_input();
+                        #[cfg(feature = "agent-performance-shortcut-v1")]
+                        shortcuts.cancel_function_p();
+                    }))
                 };
                 #[cfg(not(feature = "agent-function-row-v1"))]
                 let reset_input = None;
