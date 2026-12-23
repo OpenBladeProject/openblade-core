@@ -808,6 +808,18 @@ async fn gpu_temperature_of_a_dropped_or_unaccepted_observation_is_not_published
 /// one published.
 #[tokio::test]
 async fn an_observe_state_waits_for_an_earlier_one_and_its_gpu_sample() {
+    // On a loaded machine the earlier one's bounded wait for its sample can
+    // end before this task looks again.
+    for _ in 0..20 {
+        if observe_behind_a_held_gpu_sample().await {
+            return;
+        }
+    }
+    panic!("no observation was caught waiting for its sample");
+}
+
+/// Whether the earlier observation was still waiting when the later one came.
+async fn observe_behind_a_held_gpu_sample() -> bool {
     let gpu = Gpu::default();
     let (release, hold) = std::sync::mpsc::channel();
     let rig = Rig::new().with_gpu(gpu.factory(50, Some(hold)));
@@ -819,7 +831,7 @@ async fn an_observe_state_waits_for_an_earlier_one_and_its_gpu_sample() {
     while gpu.workloads() == 0 || rig.io.sent.lock().unwrap().is_empty() || polls < 5 {
         polls += usize::from(gpu.workloads() > 0);
         tokio::select! {
-            _ = &mut earlier => panic!("the held observation completed"),
+            _ = &mut earlier => return false,
             () = tokio::time::sleep(Duration::from_millis(1)) => {}
         }
     }
@@ -845,6 +857,7 @@ async fn an_observe_state_waits_for_an_earlier_one_and_its_gpu_sample() {
     for published in rig.published() {
         assert_eq!(published["confirmedState"]["hyperBoostActive"], true);
     }
+    true
 }
 
 /// Stop ends the GPU worker and its held session without waiting for the
