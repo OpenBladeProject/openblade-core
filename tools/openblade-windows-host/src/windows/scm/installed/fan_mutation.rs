@@ -34,6 +34,7 @@ pub(super) enum FanStep {
     /// An explicit request, which stores its intent.
     Request,
     /// Saved intent at these classes; it stores nothing.
+    #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     Reconcile(Classes),
     /// The second half of an explicit battery preset over a fan change
     /// OpenBlade still owns (`Cause::FanReturn`): the owner's return to

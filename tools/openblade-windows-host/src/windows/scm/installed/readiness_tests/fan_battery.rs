@@ -433,19 +433,18 @@ async fn a_canceled_battery_entry_retains_ambiguity() {
     let holding = r.port.state.lock().unwrap().holding.clone();
     // Frozen until the port holds the setter, so a loaded host cannot spend
     // the request's deadline on the way there and complete the entry early.
-    let mutation = frozen(&r.port, async {
-        let mut mutation = r.source.lock().await.mutate(
-            USER,
-            SID.into(),
-            request,
-            Instant::now() + Duration::from_secs(6),
-        );
+    let mut mutation = r.source.lock().await.mutate(
+        USER,
+        SID.into(),
+        request,
+        Instant::now() + Duration::from_secs(6),
+    );
+    frozen(&r.port, async {
         tokio::select! {
             biased;
             () = holding.notified() => {}
             result = &mut mutation => panic!("held entry completed early: {}", result.is_ok()),
         }
-        mutation
     })
     .await;
     drop(mutation);

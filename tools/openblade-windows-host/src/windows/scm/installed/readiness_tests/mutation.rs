@@ -10649,7 +10649,7 @@ impl Rig {
 /// only keeps a descheduled thread from hanging the test. The arrival this sets
 /// is the budget start for a recipe that serves no request, such as a source
 /// cancellation; a request sets its own.
-#[cfg(feature = "service-temporary-charge-v1")]
+#[cfg(feature = "service-fan-mutation-v2")]
 async fn frozen<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     tokio::time::pause();
     let now = Some(tokio::time::Instant::now());
@@ -10958,7 +10958,7 @@ where
 /// directly, so a loaded host cannot turn a status-observer wait into
 /// hundreds of milliseconds of virtual time (each 5 ms poll of a slow thread
 /// would otherwise be auto-advanced by the idle runtime).
-#[cfg(feature = "service-battery-policy-v1")]
+#[cfg(feature = "service-fan-mutation-v2")]
 async fn hold_clock<T>(port: &Fixture, work: impl std::future::Future<Output = T>) -> T {
     const PER_EXIT: u32 = 4;
     const POLL: Duration = Duration::from_millis(5);
