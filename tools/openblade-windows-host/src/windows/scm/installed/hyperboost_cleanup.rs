@@ -35,6 +35,7 @@
 //!   explicit exit.
 //! - The recipe is paced before its first row to the cleanup's deadline
 //!   (`Pace::covers_before_rows`), so one that cannot fit writes nothing.
+//!   A suspend's exit must fit with `SUSPEND_MARGIN` to spare.
 //! - Nothing is replayed. A setter that may have been submitted leaves its
 //!   row unsettled, which fences every later write, this exit included.
 //! - A suspend or Stop that arrives once the first setter's intent is being
@@ -64,6 +65,18 @@ mod display_off;
 
 /// The journal step name of a cleanup exit (`triggers::step_id`).
 const CLEANUP_STEP: &str = "hyperboost-cleanup";
+/// What an exit at a suspend must have to spare of its window: one slow
+/// exchange, with a transfer that takes all it is allowed, and one journal row.
+/// The pace check before the first setter's intent charges the rest of the
+/// recipe at what it measured, so a journal or device that slows after it
+/// ends the exit at its deadline between its rows. That is worse here than a
+/// refusal: the unsettled row fences every later thermal write and leaves the
+/// next start recovery-only, while a refused exit leaves HyperBoost owned and
+/// its off works after the resume.
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+const SUSPEND_MARGIN: std::time::Duration = crate::discovery::performance::TRANSFER
+    .saturating_add(openblade_protocol::feature_report::SETTLE)
+    .saturating_add(keyboard::REPLACE_FLOOR);
 
 /// How one cleanup exit of owned HyperBoost ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -168,6 +181,15 @@ impl Permit for ExitPermit {
     }
     fn append_pace(&self) -> Option<std::time::Duration> {
         self.storage.append_pace()
+    }
+    // The suspend's own exit only: at a Stop a refused exit fails the Stop just
+    // as an unsettled one does, and a display-off's exit has seconds.
+    #[cfg(feature = "service-keyboard-driver-mode-v1")]
+    fn reserve(&self) -> std::time::Duration {
+        match self.cleanup.scope() {
+            CleanupScope::LowPower { .. } => SUSPEND_MARGIN,
+            _ => std::time::Duration::ZERO,
+        }
     }
     fn in_flight(&self) -> Option<&AtomicBool> {
         self.in_flight
@@ -309,7 +331,7 @@ impl Runtime {
     /// One exit of owned HyperBoost under the Service's cleanup admission of
     /// `scope`, whose job ends by `deadline`: the end of the Stop drain, or
     /// of the suspend preparation. Only fatal admission evidence is an error.
-    pub(in super::super) async fn exit_owned_hyperboost_for(
+    pub(in super::super::super) async fn exit_owned_hyperboost_for(
         &self,
         mailbox: &MailboxSource,
         scope: CleanupScope,

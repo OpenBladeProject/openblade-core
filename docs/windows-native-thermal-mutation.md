@@ -885,9 +885,17 @@ Native differs from managed here in these ways:
     exact acknowledgement and the independent readback. The admission names no
     console user, as the other cleanups do not.
   - The recipe is paced to the deadline before its first row
-    (`Pace::covers_before_rows`): one that cannot fit writes nothing. Its
-    rows must fit the active journal segment as it is. A cleanup never rolls
-    the journal over, which only the ordinary admission may do.
+    (`Pace::covers_before_rows`): one that cannot fit writes nothing.
+    An exit at a suspend must fit with 105 ms to spare, one slow exchange and
+    one journal row (`SUSPEND_MARGIN`), before its first row and again before
+    its first setter. The pace only knows what it has measured, and a journal
+    that slows later would end the exit between its rows. At a suspend that
+    is worse than a refusal, after which HyperBoost is still owned and its
+    off works after the resume. An exit that slows by more still ends
+    unsettled. The keyboard is released first, so the margin takes nothing
+    from it. The exits at Stop and at a display-off keep no margin.
+  - The rows must fit the active journal segment as it is. A cleanup never
+    rolls the journal over, which only the ordinary admission may do.
   - The rows are journaled for the session that entered, which the owning
     entry row names, through the store of the latest capture. A process that
     captured no store reads no ownership: it exits nothing and its Stop

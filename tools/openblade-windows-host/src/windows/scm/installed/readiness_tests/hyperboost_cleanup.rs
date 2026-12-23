@@ -1508,3 +1508,7 @@ mod under_a_stalled_observer {
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
+
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+#[path = "hyperboost_suspend_margin.rs"]
+mod suspend_margin;

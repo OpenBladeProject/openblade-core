@@ -208,7 +208,9 @@ pub(crate) trait Permit: Send + Sync {
         None
     }
     /// Time the pace must leave after this recipe's setters for work that
-    /// follows them inside the request, such as a paired NVML submission.
+    /// follows them inside the request, such as a paired NVML submission, or
+    /// for a recipe that slows after its last pace check
+    /// (`hyperboost::cleanup`).
     fn reserve(&self) -> std::time::Duration {
         std::time::Duration::ZERO
     }
