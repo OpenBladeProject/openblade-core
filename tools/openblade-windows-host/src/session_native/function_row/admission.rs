@@ -409,7 +409,10 @@ impl Admission {
     /// are dropped and Fn+R's running one is canceled before its submission.
     /// The status stays, so a press after it is a new one. Windows waits for
     /// the caller, so this takes only short locks and waits for no action.
-    #[cfg(feature = "agent-session-power-relay-v1")]
+    #[cfg(any(
+        feature = "agent-session-power-relay-v1",
+        all(test, openblade_function_row_refresh)
+    ))]
     pub(crate) fn reset_input(&self) {
         {
             let _state = self.state();

@@ -227,7 +227,6 @@ fn a_reset_cancels_the_running_press_and_drops_the_queued_ones() {
 /// Managed's power notification resets the special keys: Fn reads released
 /// everywhere, and no press from before a suspend changes the display after
 /// the resume. The status still admits the next one.
-#[cfg(feature = "agent-session-power-relay-v1")]
 #[test]
 fn a_suspend_or_resume_resets_the_input_and_drops_earlier_presses() {
     let presses = Presses::over(admitted());
