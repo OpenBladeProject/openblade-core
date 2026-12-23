@@ -512,101 +512,120 @@ mod special_keys {
         assert_eq!(refresh(&rig), [withheld(), withheld()], "expired");
     }
 
-    /// The firmware capture of a healthy RZ09-0581 whose only answer is its
-    /// SKU: the record's `modelNumber`, which the Agents classify.
-    struct Sku;
-    impl firmware_versions::Capture for Sku {
-        fn registry(&self, _: &str, name: &str) -> io::Result<firmware_versions::Value> {
-            Ok(match name {
-                "SystemSKU" => firmware_versions::Value::Text("RZ09-0581EU".into()),
-                _ => firmware_versions::Value::Missing,
-            })
-        }
-        fn video_adapters(&self) -> io::Result<Vec<Vec<firmware_versions::VideoInstance>>> {
-            Ok(vec![])
-        }
-        fn thunderbolt_routers(&self) -> io::Result<Vec<firmware_versions::Router>> {
-            Ok(vec![])
-        }
-        fn hid_paths(&self) -> io::Result<Vec<firmware_versions::HidPath>> {
-            Ok(vec![])
-        }
-        fn hid_attributes(&self, _: &str) -> Option<firmware_versions::HidInterface> {
-            None
-        }
-    }
+    /// The recorded status carries every capability of the feature set the
+    /// recording is for: rust.yml's `$specialKeysWide` without the Dynamic
+    /// Lighting advisory, whose status field the recording lacks. The lane
+    /// over `$specialKeysRecorded` runs it.
+    #[cfg(all(
+        feature = "service-lighting-restore-v1",
+        feature = "service-fan-stop-v1",
+        feature = "service-brightness-hid-usage-v1",
+        feature = "service-hyperboost-v1",
+        feature = "service-gpu-clock-tuning-v1",
+        feature = "service-thermal-convergence-v1",
+        feature = "service-fan-curve-v1",
+        feature = "service-diagnostics-export-v1",
+        not(feature = "service-dynamic-lighting-v1")
+    ))]
+    mod recorded_frames {
+        use super::*;
 
-    const FRAMES: &str = "special-key-native-subscription-frames.json";
-    const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES";
-
-    /// Records subscription refreshes as v94 status events for the managed
-    /// Agent's admission test
-    /// (`NativeSubscriptionFramesControlSpecialKeyInputAdmission`): after a
-    /// Driver-mode read the refresh is verified, carries the record's model
-    /// and the open capability, and the managed Agent admits a key; after a
-    /// session notice the refresh stays verified but withholds the capability
-    /// until the owner confirms the mode again, so it admits none; after the
-    /// presence probe's third miss it is withdrawn too.
-    #[tokio::test]
-    async fn native_subscription_frames_match_the_recorded_managed_agent_input() {
-        let rig = Rig::new().with_firmware(Arc::new(Sku));
-        rig.reply(DRIVER);
-        rig.observe().await.unwrap();
-        let mut frames = Vec::new();
-        let mut record = |name: &str, verified: bool, admitted: bool| {
-            let status = rig.publisher.borrow().active.clone();
-            let value = serde_json::to_value(&status).unwrap();
-            assert_eq!(value["deviceVerified"], verified, "{name}");
-            assert_eq!(pair(&value) == published(), admitted, "{name}");
-            assert_eq!(value["firmware"]["modelNumber"], "RZ09-0581", "{name}");
-            let frame = crate::service_status::encode_status_event(&status).unwrap();
-            frames.push(serde_json::json!({
-                "name": name,
-                "frame": String::from_utf8(frame).unwrap(),
-                "verified": verified,
-                "admitted": admitted,
-            }));
-        };
-        // The capture runs on its own thread; each refresh publishes it once
-        // it completed.
-        for _ in 0..5_000 {
-            rig.source.decorate(&rig.publisher, None).unwrap();
-            if !rig.published()[0]["firmware"].is_null() {
-                break;
+        /// The firmware capture of a healthy RZ09-0581 whose only answer is its
+        /// SKU: the record's `modelNumber`, which the Agents classify.
+        struct Sku;
+        impl firmware_versions::Capture for Sku {
+            fn registry(&self, _: &str, name: &str) -> io::Result<firmware_versions::Value> {
+                Ok(match name {
+                    "SystemSKU" => firmware_versions::Value::Text("RZ09-0581EU".into()),
+                    _ => firmware_versions::Value::Missing,
+                })
             }
-            std::thread::sleep(Duration::from_millis(1));
+            fn video_adapters(&self) -> io::Result<Vec<Vec<firmware_versions::VideoInstance>>> {
+                Ok(vec![])
+            }
+            fn thunderbolt_routers(&self) -> io::Result<Vec<firmware_versions::Router>> {
+                Ok(vec![])
+            }
+            fn hid_paths(&self) -> io::Result<Vec<firmware_versions::HidPath>> {
+                Ok(vec![])
+            }
+            fn hid_attributes(&self, _: &str) -> Option<firmware_versions::HidInterface> {
+                None
+            }
         }
-        assert_eq!(pair(&rig.published()[0]), published());
-        record("verified subscription after a Driver-mode read", true, true);
-        rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
-        rig.source.decorate(&rig.publisher, None).unwrap();
-        record("subscription after a session notice", true, false);
-        for _ in 0..3 {
-            rig.source.probed(false);
-        }
-        rig.source.decorate(&rig.publisher, None).unwrap();
-        record(
-            "subscription after three presence-probe misses",
-            false,
-            false,
-        );
 
-        let mut text = String::from("{\"frames\":[\n");
-        text.push_str(
-            &frames
-                .iter()
-                .map(|frame| serde_json::to_string(frame).unwrap())
-                .collect::<Vec<_>>()
-                .join(",\n"),
-        );
-        text.push_str("\n]}\n");
-        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("tests/data")
-            .join(FRAMES);
-        if std::env::var_os(REGENERATE).is_some() {
-            std::fs::write(&path, &text).unwrap();
+        const FRAMES: &str = "special-key-native-subscription-frames.json";
+        const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES";
+
+        /// Records subscription refreshes as v94 status events for the managed
+        /// Agent's admission test
+        /// (`NativeSubscriptionFramesControlSpecialKeyInputAdmission`): after a
+        /// Driver-mode read the refresh is verified, carries the record's model
+        /// and the open capability, and the managed Agent admits a key; after a
+        /// session notice the refresh stays verified but withholds the capability
+        /// until the owner confirms the mode again, so it admits none; after the
+        /// presence probe's third miss it is withdrawn too.
+        #[tokio::test]
+        async fn native_subscription_frames_match_the_recorded_managed_agent_input() {
+            let rig = Rig::new().with_firmware(Arc::new(Sku));
+            rig.reply(DRIVER);
+            rig.observe().await.unwrap();
+            let mut frames = Vec::new();
+            let mut record = |name: &str, verified: bool, admitted: bool| {
+                let status = rig.publisher.borrow().active.clone();
+                let value = serde_json::to_value(&status).unwrap();
+                assert_eq!(value["deviceVerified"], verified, "{name}");
+                assert_eq!(pair(&value) == published(), admitted, "{name}");
+                assert_eq!(value["firmware"]["modelNumber"], "RZ09-0581", "{name}");
+                let frame = crate::service_status::encode_status_event(&status).unwrap();
+                frames.push(serde_json::json!({
+                    "name": name,
+                    "frame": String::from_utf8(frame).unwrap(),
+                    "verified": verified,
+                    "admitted": admitted,
+                }));
+            };
+            // The capture runs on its own thread; each refresh publishes it once
+            // it completed.
+            for _ in 0..5_000 {
+                rig.source.decorate(&rig.publisher, None).unwrap();
+                if !rig.published()[0]["firmware"].is_null() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            assert_eq!(pair(&rig.published()[0]), published());
+            record("verified subscription after a Driver-mode read", true, true);
+            rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
+            rig.source.decorate(&rig.publisher, None).unwrap();
+            record("subscription after a session notice", true, false);
+            for _ in 0..3 {
+                rig.source.probed(false);
+            }
+            rig.source.decorate(&rig.publisher, None).unwrap();
+            record(
+                "subscription after three presence-probe misses",
+                false,
+                false,
+            );
+
+            let mut text = String::from("{\"frames\":[\n");
+            text.push_str(
+                &frames
+                    .iter()
+                    .map(|frame| serde_json::to_string(frame).unwrap())
+                    .collect::<Vec<_>>()
+                    .join(",\n"),
+            );
+            text.push_str("\n]}\n");
+            let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/data")
+                .join(FRAMES);
+            if std::env::var_os(REGENERATE).is_some() {
+                std::fs::write(&path, &text).unwrap();
+            }
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
         }
-        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
     }
 }
 
