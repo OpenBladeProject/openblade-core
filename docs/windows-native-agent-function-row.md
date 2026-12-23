@@ -393,7 +393,10 @@ Native differs from managed here:
   resolves nothing, and nothing is submitted: a press and a Tray change are
   refused, and a transition ends as over an unavailable display, after its one
   retry, with no setting of its profile written and automation not paused.
-  Managed writes again without that read.
+  A profile dropped this way is not applied when the display reads again; the
+  next power or application change applies the one then due. Managed writes
+  again without that read, so with brightness in doubt and unreadable it would
+  still apply the profile's refresh rate and HDR.
 - **What that read resolves.** Only the doubt a function-row step left in a
   field about to be written. The doubt of a manual write or a transition, and
   any pause or hold, stays for an explicit read, as opening the Tray's Display

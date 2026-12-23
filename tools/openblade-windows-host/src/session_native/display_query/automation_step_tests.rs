@@ -6,7 +6,7 @@
 use super::*;
 use crate::session_native::display_query::{
     brightness_write::{self, WriteHost, tests as bw},
-    write::step,
+    write::{explicit_read, step},
 };
 use openblade_platform_windows::{
     brightness::{BrightnessError, BrightnessRequest, BrightnessTarget, SubmissionFence},
@@ -404,6 +404,37 @@ fn a_manual_write_resolves_an_unconfirmed_key() {
     assert_eq!(laptop.panel.level(), 100);
     assert_eq!(laptop.rig.flags().0, (true, false, Fields::default()));
     assert!(!laptop.doubted());
+}
+
+/// The Tray's read that does not observe brightness, because the display or
+/// only its brightness is unavailable, resolves nothing: the doubt stays, on
+/// record too, and the next key still reads first.
+#[test]
+fn an_explicit_read_without_brightness_leaves_an_unconfirmed_key() {
+    let dark = Panel {
+        brightness: None,
+        ..Panel::default()
+    };
+    for unread in [Snapshot::unavailable("unread"), dark.snapshot()] {
+        let laptop = Laptop::new(Keeps::Native, 50);
+        laptop.status(1, None, None);
+        let laptop = laptop.unconfirmed_key();
+        let flags = laptop.rig.flags();
+        let recovery = &laptop.rig.automation.recovery;
+        let taken = laptop.rig.recovery().epoch();
+        explicit_read(&laptop.panel.owner, recovery, &unread, taken).unwrap();
+        assert!(laptop.doubted(), "{unread:?}");
+        assert_eq!(laptop.rig.flags(), flags, "{unread:?}");
+        let record = laptop.rig.file.record();
+        assert_eq!(record["FunctionRowStepBrightness"], true, "{unread:?}");
+        laptop.panel.fail_next_read();
+        assert_eq!(laptop.key(), Status::Blocked, "{unread:?}");
+        assert!(laptop.doubted(), "{unread:?}");
+        assert_eq!(laptop.panel.submitted(), 1, "only the first key's");
+        assert_eq!(laptop.key(), Status::Succeeded, "{unread:?}");
+        assert_eq!(laptop.panel.level(), 75, "{unread:?}");
+        assert!(laptop.at_rest(), "{unread:?}");
+    }
 }
 
 /// A transition of another field reads nothing for the doubt and leaves it,
