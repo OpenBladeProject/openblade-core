@@ -1273,6 +1273,7 @@ internal sealed partial class ProductionBatteryPort :
             IReadOnlyList<RazerCommandDefinition> effectiveCommands = commands;
             ThermalWritePowerRequirement? powerRequirement = null;
             bool initialPowerAdmissionAvailable = false;
+            bool unclassifiedBatteryHandback = false;
             ThermalModeState? preservedManualState = null;
             // Both exact MCU/EC paths write the selector separately from manual
             // flags. Preserve the selected mode on every confirmed external
@@ -1296,10 +1297,13 @@ internal sealed partial class ProductionBatteryPort :
                     ?? throw ThermalWritePowerFailure(
                         submitted: false,
                         "Direct manual fan entry requires a confirmed admitted battery or external power state.");
-                if (powerRequirement == ThermalWritePowerRequirement.UnclassifiedExternal
-                    && batterySelectorState && !ownedStopRelease)
+                // Handing manual fans back to Automatic keeps the battery preset the
+                // firmware already reports. Entering manual fans in it stays refused.
+                unclassifiedBatteryHandback = powerRequirement == ThermalWritePowerRequirement.UnclassifiedExternal
+                    && batterySelectorState && !ownedStopRelease;
+                if (unclassifiedBatteryHandback && (requireAutomaticEntry || !stateCommands))
                 {
-                    throw KnownNotApplied("Unclassified external power does not admit selecting a battery performance preset.");
+                    throw KnownNotApplied("Unclassified external power does not admit manual fans in a battery performance preset.");
                 }
                 initialPowerAdmissionAvailable = true;
                 byte? selector = powerRequirement switch
@@ -1326,9 +1330,10 @@ internal sealed partial class ProductionBatteryPort :
                     if (ownedStopRelease || powerRequirement is ThermalWritePowerRequirement.FullPower
                         or ThermalWritePowerRequirement.LimitedExternal or ThermalWritePowerRequirement.UnclassifiedExternal)
                     {
-                        // The owned-stop release only changes the captured Auto bit
-                        // on the freshly confirmed selector3/6. It never selects Balanced0.
-                        preservedManualState = ownedStopRelease
+                        // The owned-stop release and the unclassified handback only change
+                        // the captured Auto bit on the freshly confirmed selector3/6. They
+                        // never select Balanced0.
+                        preservedManualState = ownedStopRelease || unclassifiedBatteryHandback
                             ? current.Performance == PerformancePreset.BatterySaver
                                 ? ThermalModeState.BatterySaverManual : ThermalModeState.BatteryBalancedManual
                             : acPreset?.ManualState;
@@ -1428,7 +1433,7 @@ internal sealed partial class ProductionBatteryPort :
                 }
                 PowerSource? ordinarySource = !batterySaverStop && !current.HyperBoostActive
                     ? await AdmitOrdinaryThermalCommandAsync(command, submitted, allowBattery: true,
-                        cancellationToken, allowPreservedBatteryAuto: ownedStopRelease).ConfigureAwait(false) : null;
+                        cancellationToken, allowPreservedBatteryAuto: ownedStopRelease || unclassifiedBatteryHandback).ConfigureAwait(false) : null;
                 if (ownedStopRelease)
                 {
                     // Preserve the current selector even if another controller changes

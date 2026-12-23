@@ -309,6 +309,33 @@ public sealed partial class ServiceControlRuntimeTests
 
 
     [Theory]
+    [InlineData(PerformancePreset.BatterySaver)]
+    [InlineData(PerformancePreset.BatteryBalanced)]
+    public async Task UnclassifiedExternal_AutomaticFansLeaveAnUnofferedBatteryMode(PerformancePreset leftover)
+    {
+        TestContext context = await CreateUnclassifiedExternalContextAsync();
+        Assert.DoesNotContain(leftover, context.Device.Capabilities.PerformancePresets);
+        context.Device.ConfirmedState = context.Device.ConfirmedState with { Performance = leftover, Fans = FanMode.Fixed };
+        await context.Runtime.ObserveAsync(CancellationToken.None);
+        context.Device.PerformanceWrites.Clear();
+
+        ControlOperationResult refused = await context.Runtime.SetFanControlOverrideAsync(
+            new(FanMode.Fixed, OverrideLifetime.UntilPowerSourceChange),
+            new FanControlSettings(FanMode.Fixed, 3700, ManualFanCurve.Default), CancellationToken.None);
+        Assert.Equal(ControlOperationStatus.Failed, refused.Status);
+        Assert.Equal(0, context.Device.FanSetCalls);
+
+        ControlOperationResult result = await context.Runtime.SetFanControlOverrideAsync(
+            new(FanMode.Automatic, OverrideLifetime.UntilPowerSourceChange),
+            FanControlSettings.FromLegacy(FanMode.Automatic), CancellationToken.None);
+
+        Assert.Equal(ControlOperationStatus.Applied, result.Status);
+        Assert.Equal(FanMode.Automatic, context.Device.ConfirmedState.Fans);
+        Assert.Equal(leftover, context.Device.ConfirmedState.Performance);
+        Assert.Empty(context.Device.PerformanceWrites);
+    }
+
+    [Theory]
     [InlineData(FanMode.Fixed)]
     [InlineData(FanMode.Maximum)]
     public async Task UnclassifiedExternal_ClearOwnedManualFansHandsBackAutomaticWithoutPerformanceReset(FanMode mode)

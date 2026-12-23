@@ -223,7 +223,7 @@ public sealed partial class ProductionBatteryPortTests
     [Theory]
     [InlineData(3)]
     [InlineData(6)]
-    public async Task PhysicalUnknownAc_DoesNotSelectBatteryPresetsOrReleaseThemWithoutOwnedPurpose(byte mode)
+    public async Task PhysicalUnknownAc_BatteryPresetsAreOnlyHandedBackToAutomatic(byte mode)
     {
         var session = new OrdinaryAcSession();
         await using var port = OrdinaryAcPort(session, () => PowerSource.ExternalUnknown);
@@ -232,9 +232,34 @@ public sealed partial class ProductionBatteryPortTests
         Assert.Empty(session.Writes);
 
         session.Mode = mode;
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Maximum, default));
         session.Manual = 1;
-        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanTargetsAsync(4000, 4000, default));
         Assert.Empty(session.Writes);
+
+        await port.SetFanModeAsync(FanMode.Automatic, default);
+        Assert.Equal(new byte[][] { [1, 1, mode, 0], [1, 2, mode, 0] },
+            session.Writes.Select(command => command.Arguments.ToArray()).ToArray());
+        Assert.Equal((mode, (byte)0), (session.Mode, session.Manual));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public async Task PhysicalUnknownAc_BatteryPresetHandbackStopsWhenTheChargerIsRemoved(int permittedWrites)
+    {
+        PowerSource source = PowerSource.ExternalUnknown;
+        var session = new OrdinaryAcSession { Mode = 6, Manual = 1 };
+        session.BeforeSubmission = command =>
+        {
+            if (command.CommandId < 0x80 && session.Writes.Count() >= permittedWrites) { source = PowerSource.Battery; }
+        };
+        await using var port = OrdinaryAcPort(session, () => source);
+        BladeWriteException failure = await Assert.ThrowsAsync<BladeWriteException>(() =>
+            port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.Equal(permittedWrites == 0 ? WriteSubmissionState.KnownNotApplied : WriteSubmissionState.Indeterminate,
+            failure.SubmissionState);
+        Assert.Equal(permittedWrites, session.Writes.Count());
     }
 
     [Theory]

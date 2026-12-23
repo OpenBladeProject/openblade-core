@@ -19311,6 +19311,13 @@ public sealed partial class ServiceControlRuntime : IServiceControlRuntime, ISer
                 ?? throw new InvalidDataException("The current performance preset is unavailable.");
             FanMode fans = fanOverride?.Value ?? current.ConfirmedState?.Fans
                 ?? throw new InvalidDataException("The current fan state is unavailable.");
+            // Returning fans to Automatic requests no preset. The laptop can still
+            // report a battery mode Synapse left behind that this model does not offer.
+            if (performanceOverride is null && fans == FanMode.Automatic
+                && current.Capabilities?.FanModes.Contains(FanMode.Automatic) == true)
+            {
+                return;
+            }
             ProfileSetValidator.CreateForDeviceCapabilities(current.Capabilities!)
                 .ValidatePerformanceFanCombination(performance, fans);
             if (performance == PerformancePreset.Custom

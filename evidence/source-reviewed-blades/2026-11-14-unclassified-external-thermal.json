@@ -9,6 +9,7 @@
     "unrecognizedValue": "A successful correlated exact two-byte reply with unknown wattage levels remains Unknown.",
     "blocked": "New/Busy/Timeout, outer USB/native errors (including numeric3/5), cancellation, retirement uncertainty, bad framing/checksum/correlation, Windows/firmware contradiction, unknown Windows source, and ambiguous SET always stop.",
     "purpose": "Explicit ordinary operation whitelist, including Custom levels and existing Maximum Fans. HyperBoost including indirect exit, voltage, native OC, CPU power limits and clock offsets retain separate gates.",
+    "batteryModeHandback": "Reviewed 2026-12-22 for all 40 models from the pinned policy files or the excerpts recorded here. After a failed adapter read, the helper returns not low power, so the ordinary setter writes the mode value and fan flag it was given instead of redirecting to raw 0. OpenBlade therefore admits 0D/02 with raw 3 or 6 and flag 0 when confirmed manual fans return to Automatic in that same mode. Selecting raw 3 or 6, or entering manual fans in them, stays blocked. Synapse is not shown handling a leftover mode specifically; that use is inferred from the shared write.",
     "freshWrite": "Every ordinary SET retains fresh identity/controller/session/Windows source, per-SET adapter observation, current preset/manual flags and0D83metadata where applicable, native queue source lock, independent readback and stop-on-ambiguity."
   },
   "sources": [

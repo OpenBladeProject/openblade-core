@@ -124,6 +124,11 @@ fresh fan metadata where applicable, native queue source locking and independent
 readback. The failure of an adapter read never supplies fan bounds or confirms
 another setting.
 
+A laptop can still report a battery mode (raw 3 or 6) on such a charger, for
+example after Synapse was stopped. Manual fans can then return to Automatic:
+OpenBlade writes the same mode back with the manual flag cleared. It does not
+select those modes there or accept manual fan speeds in them.
+
 The exception is closed to a completed, checksum-valid, transaction/class/command
 correlated `07/8C` request `0000`: terminal **raw report** status `03`
 (FAILED) or `05` (COMMAND_NOT_SUPPORTED), or a successful exact two-byte reply
