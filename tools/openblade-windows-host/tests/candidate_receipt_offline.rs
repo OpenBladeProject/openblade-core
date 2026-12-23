@@ -4,6 +4,8 @@
 
 #[path = "../src/candidate_receipt.rs"]
 mod candidate_receipt;
+#[path = "../src/held_file.rs"]
+mod held_file;
 #[path = "../src/pipe_server_identity.rs"]
 mod pipe_server_identity;
 #[path = "../src/retained_process.rs"]

@@ -18,6 +18,9 @@ include!(concat!(env!("OUT_DIR"), "/agent_identity.rs"));
 #[allow(dead_code)] // Shared with the Service's driver API backends.
 mod driver_trust;
 #[cfg(windows)]
+#[allow(dead_code)] // Shared with the Service entry, which deletes records.
+mod held_file;
+#[cfg(windows)]
 mod loaded_origin;
 #[cfg(windows)]
 mod native_package;

@@ -4,6 +4,10 @@
 #[path = "../../src/candidate_receipt.rs"]
 mod candidate_receipt;
 #[cfg(windows)]
+#[allow(dead_code)]
+#[path = "../../src/held_file.rs"]
+mod held_file;
+#[cfg(windows)]
 #[allow(dead_code)] // This fixture only reads the server identity; it retains no monitor.
 #[path = "../../src/pipe_server_identity.rs"]
 mod pipe_server_identity;

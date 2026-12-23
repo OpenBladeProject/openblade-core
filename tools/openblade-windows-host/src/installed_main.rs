@@ -101,7 +101,11 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(all(windows, feature = "service-thermal-mutation-v1"))]
+#[cfg(windows)]
+#[cfg_attr(
+    not(feature = "service-thermal-mutation-v1"),
+    allow(dead_code) // Only the mutation composition deletes records.
+)]
 mod held_file;
 #[cfg(windows)]
 mod native_owner_record;
