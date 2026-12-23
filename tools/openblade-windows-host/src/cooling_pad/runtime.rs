@@ -2082,15 +2082,17 @@ fn same_effect(
     expected == current
 }
 
-/// `BoundMessage`, in managed's UTF-16 units.
+/// The longest message a status carries, in managed's UTF-16 units.
+pub(crate) const MAXIMUM_MESSAGE: usize = 2048;
+
+/// `BoundMessage`.
 fn bounded(message: &str) -> String {
-    const MAXIMUM: usize = 2048;
     let mut units = 0;
     message
         .chars()
         .take_while(|character| {
             units += character.len_utf16();
-            units <= MAXIMUM
+            units <= MAXIMUM_MESSAGE
         })
         .collect()
 }

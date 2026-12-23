@@ -7,7 +7,7 @@
 //! so such a record is refused here and stays on disk for managed.
 use super::{
     Fault,
-    runtime::{SOURCE, Status},
+    runtime::{Connection, MAXIMUM_MESSAGE, SOURCE, Status},
 };
 use crate::service_status::cooling_pad::{ColorDocument, SettingsDocument, objects};
 use openblade_domain::cooling_pad::{self as pad, FanMode, LightingMode, Settings};
@@ -164,6 +164,46 @@ pub(crate) fn status_value(status: &Status) -> Value {
         "message": status.message,
         "source": SOURCE,
         "experimental": true,
+    })
+}
+
+/// The `coolingPad` member that takes the most room: full curves, every
+/// optional member, and a message of the greatest length. That length counts
+/// ASCII, as the Service writes; Windows text in another script is far shorter.
+/// The pad's current status says nothing about a later one, so
+/// `Snapshot::largest_frame_bytes` measures this.
+pub(crate) fn largest_status_value() -> Value {
+    const HOTTEST: i32 = 110;
+    let curve: Vec<_> = (0..pad::MAXIMUM_CURVE_POINTS as i32)
+        .rev()
+        .map(|below| pad::CurvePoint {
+            temperature_celsius: HOTTEST - below,
+            rpm: pad::MAXIMUM_RPM,
+        })
+        .collect();
+    status_value(&Status {
+        connected: false,
+        connection: Connection::Unavailable,
+        identity: Some("0".repeat(64)),
+        requested: Settings {
+            fixed_rpm: pad::MAXIMUM_RPM,
+            allow_demand_api: false,
+            cpu_curve: curve.clone(),
+            gpu_curve: curve,
+            brightness_percent: 100,
+            color: [255; 3],
+            secondary_color: Some([255; 3]),
+            ..Settings::default()
+        },
+        active: false,
+        writes_paused: false,
+        recovery_required: false,
+        confirmed_fan_mode: Some(FanMode::Auto),
+        confirmed_target_rpm: Some(MAXIMUM_CONFIGURED_RPM),
+        confirmed_brightness_percent: Some(100),
+        confirmed_lighting_mode: Some(LightingMode::Keep),
+        lighting_kept: false,
+        message: "x".repeat(MAXIMUM_MESSAGE),
     })
 }
 

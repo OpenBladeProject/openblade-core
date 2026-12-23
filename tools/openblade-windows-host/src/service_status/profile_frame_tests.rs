@@ -73,9 +73,42 @@ fn the_measurement_is_the_encoded_status_event() {
         full.feature_fields
             .insert("fanControlOverride".into(), fan_control);
     }
+    #[cfg(feature = "service-cooling-pad-v1")]
+    {
+        full = full.with_cooling_pad(crate::cooling_pad::documents::largest_status_value());
+    }
     assert_eq!(
         verified.largest_frame_bytes(&set).unwrap(),
         encode_status_event(&full).unwrap().len() + 4
+    );
+}
+
+/// A pad's status is measured at its largest, whatever the pad shows now, and
+/// with settings the user can save.
+#[cfg(feature = "service-cooling-pad-v1")]
+#[test]
+fn the_cooling_pad_is_measured_at_its_largest() {
+    use crate::cooling_pad::{documents, runtime};
+    let largest = documents::largest_status_value();
+    let shown = documents::status_value(&runtime::Status::default());
+    assert_eq!(
+        measured(&status().with_cooling_pad(shown)),
+        measured(&status())
+    );
+    let requested = crate::service_status::cooling_pad::decode_settings(&largest["requested"]);
+    let requested = requested.unwrap();
+    let points = openblade_domain::cooling_pad::MAXIMUM_CURVE_POINTS;
+    assert_eq!(
+        (requested.cpu_curve.len(), requested.gpu_curve.len()),
+        (points, points)
+    );
+    // No optional member is left out: the pad measures no speed.
+    for (name, value) in largest.as_object().unwrap() {
+        assert_eq!(value.is_null(), name == "measuredRpm", "{name}");
+    }
+    assert_eq!(
+        largest["message"].as_str().unwrap().len(),
+        runtime::MAXIMUM_MESSAGE
     );
 }
 
