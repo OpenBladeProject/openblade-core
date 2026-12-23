@@ -9,6 +9,8 @@
 //! returns `None` admits the request to a backend; the ladders never decide
 //! what a backend writes.
 
+use crate::dynamic_lighting::{LAMP_ARRAYS, find as find_lamp_array};
+
 /// Managed `ControlOperationStatus`.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 #[repr(u8)]
@@ -184,21 +186,10 @@ pub const fn reportable_advisory(value: i32) -> bool {
     matches!(value, 1 | 2)
 }
 
-/// Managed `WindowsDynamicLightingLampArrays.All`: the exact models whose
-/// keyboard MCU image declares a HID LampArray. Listing admits only the
-/// advisory observation.
-pub const LAMP_ARRAY_MODELS: [&str; 5] = [
-    "RZ09-0528",
-    "RZ09-0529",
-    "RZ09-0509",
-    "RZ09-0510",
-    "RZ09-0530",
-];
-
 /// Managed `Find(model)` followed by its ordinal comparison with the found
-/// profile: exact membership in `LAMP_ARRAY_MODELS`.
+/// profile: the exact number of a listed LampArray model (`LAMP_ARRAYS`).
 pub fn lamp_array_model(model: &str) -> bool {
-    LAMP_ARRAY_MODELS.contains(&model)
+    LAMP_ARRAYS.iter().any(|array| array.model_number == model)
 }
 
 /// `SetIndependentLightingOverrideAsync` (IndependentLighting.cs:20-24),
@@ -480,8 +471,8 @@ pub fn advisory_report(
             "Windows Dynamic Lighting reports require the active local Windows session.",
         ));
     }
-    match verified_model {
-        Some(model) if lamp_array_model(model) && model == requested => None,
+    match find_lamp_array(verified_model) {
+        Some(array) if array.model_number == requested => None,
         _ => Some(Reply::blocked(
             "The Windows Dynamic Lighting report does not match the verified laptop.",
         )),
@@ -977,8 +968,8 @@ mod tests {
 
     #[test]
     fn lamp_array_membership_is_exact() {
-        for model in LAMP_ARRAY_MODELS {
-            assert!(lamp_array_model(model));
+        for array in LAMP_ARRAYS {
+            assert!(lamp_array_model(array.model_number));
         }
         for model in ["RZ09-0581", "rz09-0528", "RZ09-0528 ", "RZ09-052", ""] {
             assert!(!lamp_array_model(model), "{model}");

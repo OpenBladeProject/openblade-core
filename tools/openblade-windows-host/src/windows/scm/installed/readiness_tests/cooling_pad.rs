@@ -489,7 +489,7 @@ async fn the_mirror_shows_the_renderers_own_frames() {
     // The keyboard's columns 2 and 3 have no holes in this layout.
     assert_eq!(frame.colors[2], [200, 10, 5]);
     let payload = format!(
-        r#"{{"operation":"setLightingOverride","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","value":{{"value":{},"lifetime":1}}}}"#,
+        r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000002","value":{{"value":{},"lifetime":1}}}}"#,
         lighting_override::OFF
     );
     let off = rig

@@ -5,7 +5,11 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Include="..\OpenBlade.SessionAgent\InputHelperCommandLine.cs" Link="Shared\InputHelperCommandLine.cs" />
+    <!-- The Tray's own choice of Session Agent, so the client expects the one it starts. -->
+    <Compile Include="..\OpenBlade.Tray\ActiveSessionAgent.cs" Link="Shared\ActiveSessionAgent.cs" />
+    <Compile Include="..\OpenBlade.Tray\WindowsRegistryReader.cs" Link="Shared\WindowsRegistryReader.cs" />
     <ProjectReference Include="..\OpenBlade.Contracts\OpenBlade.Contracts.csproj" />
     <ProjectReference Include="..\OpenBlade.Deployment\OpenBlade.Deployment.csproj" />
+    <ProjectReference Include="..\OpenBlade.NativeCustody\OpenBlade.NativeCustody.csproj" />
   </ItemGroup>
 </Project>

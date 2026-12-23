@@ -14,10 +14,14 @@ pub mod fan_rpm;
 pub mod feature_report;
 pub mod laptop_control;
 pub mod lighting;
+pub mod local_dimming;
 pub mod mcu_version;
 pub mod thermal_preset;
+pub mod thermal_selector;
 
-use openblade_types::{ProtocolValidationFailure, ReportEncodingError};
+/// The fault of every reply validation in this crate.
+pub use openblade_types::ProtocolValidationFailure;
+use openblade_types::ReportEncodingError;
 
 pub const REPORT_LENGTH: usize = 90;
 pub const MAXIMUM_PAYLOAD_LENGTH: usize = 80;

@@ -1980,6 +1980,1125 @@
           ]
         }
       ]
+    },
+    {
+      "synapseProductId": 563,
+      "modelNumber": "RZ09-0238",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0233"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog; not selected yet, because service status carries only the model number and two laptops share it",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/563/mw/main.6c17e2157d6e568227cb.js",
+          "sha256": "4b67201a53f99a933e077b9def9ac6af5ee6cc7dab46f3e26cbc9c5b0bc8153d",
+          "sizeBytes": 164220,
+          "findings": [
+            {
+              "offsetUtf8": 150641,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 144858,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 146731,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/563/mw/6737.599bb87353ac625d1ca4.js",
+          "sha256": "057ff3cc34122348499a6ebe3cc50f161883a56b8734c0a1bc4e2f0cacb060f8",
+          "sizeBytes": 2353901,
+          "findings": [
+            {
+              "offsetUtf8": 1433387,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223299,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 569,
+      "modelNumber": "RZ09-0281",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0239"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/569/mw/main.5004282c3189439ff4af.js",
+          "sha256": "dbb1861f2171bee6647404b2f244c11f6fe8db31c5e5a26385dbcb0670009f0b",
+          "sizeBytes": 162819,
+          "findings": [
+            {
+              "offsetUtf8": 149216,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 143458,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 146676,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/569/mw/6737.f9665d55072e9fe17dc4.js",
+          "sha256": "7411d5e4a7cb9fa5c622d1fa5817719489c03f18b5e2cfc50bc8e5930ded743e",
+          "sizeBytes": 2344056,
+          "findings": [
+            {
+              "offsetUtf8": 1436855,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1230682,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 570,
+      "modelNumber": "RZ09-0288",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "023A"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/570/mw/main.571f8a68c20c3b6f2250.js",
+          "sha256": "4b06f1b70903fad732d290f8fd676ab787d5552f49b01a1b8c2e7c835452e0de",
+          "sizeBytes": 162386,
+          "findings": [
+            {
+              "offsetUtf8": 149814,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 143122,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 145907,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/570/mw/6737.d5ebfc426308f239bca4.js",
+          "sha256": "97eb9226997983aa257fc60903e969f63b244b3456befa9e169d4c2324176bbb",
+          "sizeBytes": 2353649,
+          "findings": [
+            {
+              "offsetUtf8": 1433183,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223095,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 571,
+      "modelNumber": "RZ09-0270",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "023B"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/571/mw/main.aa680b33252e97be9ed0.js",
+          "sha256": "8b2669edda4d9c3c84f6885071d8353094c12c59f4ba2c269a53c7a12e67a567",
+          "sizeBytes": 164660,
+          "findings": [
+            {
+              "offsetUtf8": 30626,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 25216,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 27033,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/571/mw/6737.976e8ced3d5267b5a8ac.js",
+          "sha256": "2627e2fe51a66b0a019165d5c106df2215cc35c62e9f754b45e95a51805d6e6c",
+          "sizeBytes": 2345725,
+          "findings": [
+            {
+              "offsetUtf8": 1106963,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 211827,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 576,
+      "modelNumber": "RZ09-0238",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0240"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog; not selected yet, because service status carries only the model number and two laptops share it",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/576/mw/main.ddccf1c3f57d5df07fe0.js",
+          "sha256": "8eb356157279c60ce9e9a072d9503232863ed996b6356374a1d2e28c20f19b41",
+          "sizeBytes": 163107,
+          "findings": [
+            {
+              "offsetUtf8": 150625,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 144857,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 146730,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/576/mw/6737.87935c1318ecfc0bd94f.js",
+          "sha256": "b62ac4e4b4f6d8fc4e232204124e81080de9be0861daf8897d8cbd4201c4e061",
+          "sizeBytes": 2353901,
+          "findings": [
+            {
+              "offsetUtf8": 1433387,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223299,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 586,
+      "modelNumber": "RZ09-0310",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "024A"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/586/mw/main.30e350ef66c3ff698ff8.js",
+          "sha256": "5d56ef0e943b4b971a349fa231bf7783801e3a288c081916b9de42b1342dc38c",
+          "sizeBytes": 152145,
+          "findings": [
+            {
+              "offsetUtf8": 137371,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 131858,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 133749,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/586/mw/2592.605cc8eafaedc88c8ae1.js",
+          "sha256": "40d16bb7006f88cb897b4743ec353dce5cf1a90eecee4c3d8f3ebf335dcad331",
+          "sizeBytes": 2397628,
+          "findings": [
+            {
+              "offsetUtf8": 1459437,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1245249,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 589,
+      "modelNumber": "RZ09-03135",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "024D"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/589/mw/main.30dcecbbaa19a9ab1dd9.js",
+          "sha256": "4eec2a9efb256ee4a0130c2ea9903df0ff51210fcb2e3cff2ffbbdb6a3f52137",
+          "sizeBytes": 164805,
+          "findings": [
+            {
+              "offsetUtf8": 150489,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 144843,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 146809,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/589/mw/6737.ac322f4982296e47aa97.js",
+          "sha256": "cf8d8da0684f32c9208e9aebd9a5b610aa51da95fc5e18721ddfe2778ae6c534",
+          "sizeBytes": 2353909,
+          "findings": [
+            {
+              "offsetUtf8": 1433395,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223307,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 594,
+      "modelNumber": "RZ09-03102",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0252"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/594/mw/main.cd8f226c513dc421bee3.js",
+          "sha256": "3a5c00c3e8738b8e2cd39117c2d8a1694480b50a07cb5f73202f27ffd65235b0",
+          "sizeBytes": 162761,
+          "findings": [
+            {
+              "offsetUtf8": 148695,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 142814,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 144898,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/594/mw/6737.f320dffd35bf6cfdf490.js",
+          "sha256": "d0ecb95c809ae9546107bdd7d907f1c2e728099a05b2ba45e3540c565a7bc6dd",
+          "sizeBytes": 2353647,
+          "findings": [
+            {
+              "offsetUtf8": 1433181,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223093,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 598,
+      "modelNumber": "RZ09-0329",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0256"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/598/mw/main.d8f95cef75fd6288058a.js",
+          "sha256": "0a4da521e8076b8ece8b42e99d02a97bc6a2f1e47160185fce9f91ac9f63de14",
+          "sizeBytes": 164929,
+          "findings": [
+            {
+              "offsetUtf8": 150615,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 144876,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 146843,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/598/mw/6737.6a021b45692ed1a3759c.js",
+          "sha256": "7c52e9c79affe30193c8ffdfbeab46086aa0264ecc4741d8db35e27298b8f339",
+          "sizeBytes": 2353899,
+          "findings": [
+            {
+              "offsetUtf8": 1433385,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223297,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 601,
+      "modelNumber": "RZ09-0327",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0259"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/601/mw/main.356e79d1301faa7dbf8d.js",
+          "sha256": "ee1fe1460bb473bc832418c632f7db22b5bab47390ee02ef1e81c08e71229b81",
+          "sizeBytes": 162082,
+          "findings": [
+            {
+              "offsetUtf8": 143090,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 142609,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 147077,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/601/mw/6737.a1be95b8adda7b640abe.js",
+          "sha256": "d5b3402cd9115bedb2309a224be4ffd45e9a0ed6d1e5632bc0f7c38e7f6be0ac",
+          "sizeBytes": 2353855,
+          "findings": [
+            {
+              "offsetUtf8": 1433376,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223286,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 621,
+      "modelNumber": "RZ09-0367",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "026D"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/621/mw/main.6d37c4cd7b3d03b70ccc.js",
+          "sha256": "26fab82770498d70f90a687ee1180c4c9f36c9ecab84fc5e8f1760d23f372cca",
+          "sizeBytes": 165215,
+          "findings": [
+            {
+              "offsetUtf8": 150733,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 144499,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 148123,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/621/mw/6737.6eaec2982e011c8275b0.js",
+          "sha256": "e9bb15c7cc106b00a29e2b6b2c7c7c5b14aa3ac34c249df880ef3d78e2e3fe81",
+          "sizeBytes": 2353903,
+          "findings": [
+            {
+              "offsetUtf8": 1433389,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223301,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 622,
+      "modelNumber": "RZ09-0368",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "026E"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/622/mw/main.619d8cb8a613ec152d0f.js",
+          "sha256": "fb74465411778bdf97cdfc55160f83ca75bcb2b6fb436a3a256d275996e5285a",
+          "sizeBytes": 162310,
+          "findings": [
+            {
+              "offsetUtf8": 148798,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 143076,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 145043,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/622/mw/6737.5651831bf82aeb7fe96e.js",
+          "sha256": "245d4043c100eef64150f4c2893af497f5ded5d502fc4908b3581db18ace3bd7",
+          "sizeBytes": 2353645,
+          "findings": [
+            {
+              "offsetUtf8": 1433179,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223091,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 634,
+      "modelNumber": "RZ09-0410",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "027A"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/634/mw/main.2bedd828341858a41b68.js",
+          "sha256": "7b67a14c811a37183815677f62f91bccc8799696bad217567d6a5f297788cff2",
+          "sizeBytes": 160345,
+          "findings": [
+            {
+              "offsetUtf8": 144942,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 138744,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 141278,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/634/mw/6737.60d2c8e0bc5876eb646d.js",
+          "sha256": "89878f7580358a3b14314bc982922c37f06e094e782df3aacafa90b759d0f74f",
+          "sizeBytes": 2356078,
+          "findings": [
+            {
+              "offsetUtf8": 1435601,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1225506,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 670,
+      "modelNumber": "RZ09-0485",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "029E"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "T=toggle",
+        "P=nextPerformanceMode",
+        "R=nextRefreshRate",
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "DELETE=key:KEY_INSERT,modifiers:[]"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Performance",
+        "RefreshRate",
+        "Touchpad",
+        "Insert"
+      ],
+      "notImplementedAssignments": [],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/670/mw/main.c149a5fa238f9c261366.js",
+          "sha256": "20ba9d89d7162da93d94ce5e045d3eb47fa9cd19d9b3d23bb06f234c687a99c0",
+          "sizeBytes": 167456,
+          "findings": [
+            {
+              "offsetUtf8": 152482,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 142898,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 149569,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/670/mw/6737.f2a06cfc2e5de8e0406d.js",
+          "sha256": "b3fc03270628bdd8ecf1cabd26750b5bbeee93756675bffcf9ec8f57d26c95e9",
+          "sizeBytes": 2353696,
+          "findings": [
+            {
+              "offsetUtf8": 1433217,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 1223149,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "synapseProductId": 737,
+      "modelNumber": "RZ09-0582",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "02E1"
+      },
+      "decision": "Profiled in SynapseDefaultFnLayerCatalog",
+      "defaultHypershiftMappings": [
+        "B=assignment:toggle",
+        "T=toggle",
+        "P=nextPerformanceMode",
+        "R=nextRefreshRate",
+        "F1=MuteVolume",
+        "F2=VolumeDown,useTurbo:!0",
+        "F3=VolumeUp,useTurbo:!0",
+        "F4=ProjectionSettings",
+        "F5=PrevTrack",
+        "F6=Play",
+        "F7=NextTrack",
+        "F8=DisplayBrightnessDown",
+        "F9=DisplayBrightnessUp",
+        "F10=BrightnessDown",
+        "F11=BrightnessUp",
+        "F12=key:KEY_PRINT_SCREEN,modifiers:[]",
+        "UP_ARROW=key:KEY_PAGE_UP,modifiers:[]",
+        "LEFT_ARROW=key:KEY_HOME,modifiers:[]",
+        "DOWN_ARROW=key:KEY_PAGE_DOWN,modifiers:[]",
+        "RIGHT_ARROW=key:KEY_END,modifiers:[]",
+        "PAGE_UP=disabled",
+        "PAGE_DOWN=disabled",
+        "DKM_D2=key:KEY_APPLICATION"
+      ],
+      "openBladeShortcutGroups": [
+        "Legacy (F1-F12, arrows)",
+        "Performance",
+        "RefreshRate",
+        "Touchpad"
+      ],
+      "notImplementedAssignments": [
+        "B",
+        "PAGE_UP",
+        "PAGE_DOWN",
+        "DKM_D2"
+      ],
+      "vendorSources": [
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/main.f1fb6a3ef6248bea1114.js",
+          "sha256": "3917d8f430b6336c01b76da722234aa1e00b577cf59e36e69b254add773c034c",
+          "sizeBytes": 186284,
+          "findings": [
+            {
+              "offsetUtf8": 47323,
+              "anchor": "reportIDs:{4:\"razerKeyReportID\",5:\"hardwareEventReportID\"}",
+              "finding": "Report 4 is razerKeyReportID; report 5 is hardwareEventReportID."
+            },
+            {
+              "offsetUtf8": 25536,
+              "anchor": "category:\"SYSTEM\"",
+              "finding": "The device category is SYSTEM."
+            },
+            {
+              "offsetUtf8": 35402,
+              "anchor": "isHyperShift:!0",
+              "finding": "First default Hypershift (Fn-layer) mapping; the full list is defaultHypershiftMappings below."
+            }
+          ]
+        },
+        {
+          "url": "https://apps.razer.com/synapse/products/737/mw/6737.fd73d47a440529775da0.js",
+          "sha256": "4d34fed38afd0b14dd87a859c9956489d2061d3514813165a1e5a7e3bdf07c68",
+          "sizeBytes": 2448469,
+          "findings": [
+            {
+              "offsetUtf8": 988471,
+              "anchor": "{KEYBOARD:[1],SYSTEM:[10,11]}",
+              "finding": "The shared default Fn factory selects Razer key IDs 10 and 11 for SYSTEM devices."
+            },
+            {
+              "offsetUtf8": 486645,
+              "anchor": "setDefaultMappings(",
+              "finding": "Defaults are built with DeviceInfo.category."
+            }
+          ]
+        }
+      ]
     }
   ]
 }

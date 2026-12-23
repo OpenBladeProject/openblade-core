@@ -61,9 +61,12 @@
 //! `Storage::owns_hyperboost`): a settled HyperBoost entry with no later
 //! confirmed exit or HyperBoost retirement. With the lifecycle triggers, an
 //! owned session leaves at the battery boundary of a reconciliation (`Exit`),
-//! and at the coordinated Stop and a confirmed suspend under the Service's
-//! cleanup admission (`cleanup`); without them no probe is composed, so
-//! nothing enters. There is no display-off exit (see "Owned HyperBoost" in
+//! at the coordinated Stop and a confirmed suspend under the Service's
+//! cleanup admission (`cleanup`), and under it too at a console display-off
+//! where the lighting policy composes the display reading
+//! (`cleanup::display_off`); without them no probe is composed, so nothing
+//! enters. A Service started after a crash exits nothing: its read lease is
+//! recovery-only (see "Owned HyperBoost" in
 //! docs/windows-native-thermal-mutation.md).
 use super::*;
 use openblade_domain::thermal_observation::ObservedPerformance;

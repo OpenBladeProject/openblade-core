@@ -107,10 +107,11 @@ try {
         # suppression, Raw Input and Raw HID vectors. performance_shortcut_vectors reads the
         # managed performance-shortcut Raw HID and key decoder vectors and the trigger pump's
         # coalescing schedules. default_fn_layer_vectors reads the managed shared default
-        # Fn layer catalog, assignment, topology, Fn source and latch vectors.
+        # Fn layer catalog, assignment, topology, Fn source and latch vectors. model_contracts
+        # reads the managed exact-model contract rows and compares them with the protocol codecs.
         # cooling_pad_vectors reads the managed cooling pad settings, curve and Auto vectors.
         'openblade-domain' = @('automation_policy', 'function_row_policy', 'function_row_vectors',
-            'low_power_gate_vectors', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
+            'low_power_gate_vectors', 'model_contracts', 'power_setting_vectors', 'profile_migration_vectors', 'profile_policy',
             'profile_resolution_vectors', 'profile_set_vectors', 'recovery_replay', 'thermal_convergence_vectors',
             'fan_stop_vectors', 'fan_stop_reservation_vectors',
             'fan_stop_journal_vectors', 'fan_stop_sampler', 'fan_stop_mailbox', 'fan_stop_admission',
@@ -256,6 +257,14 @@ try {
                 }
                 $dev += $dependency.name
             }
+            # The domain's tests compare its model tables with the protocol crate's codecs.
+            # Its library never sees them.
+            elseif ($package.name -ceq 'openblade-domain' -and $dependency.name -ceq 'openblade-protocol' -and
+                $dependency.kind -ceq 'dev' -and $null -ne $dependency.PSObject.Properties['path'] -and
+                $null -eq $dependency.source -and $dependency.uses_default_features -and
+                @($dependency.features).Count -eq 0) {
+                $dev += $dependency.name
+            }
             else {
                 throw "Unreviewed dependency kind, source or version: $($package.name)/$($dependency.name)"
             }
@@ -271,7 +280,9 @@ try {
             throw "Production dependency boundary changed for $($package.name): $($normal -join ',')"
         }
         $expectedDev = if ($package.name -cin $fixtureReaderPackages) {
-            @($expectedDevDependencies.Keys | Sort-Object) -join ','
+            $names = @($expectedDevDependencies.Keys)
+            if ($package.name -ceq 'openblade-domain') { $names += 'openblade-protocol' }
+            @($names | Sort-Object) -join ','
         } else { '' }
         if ((@($dev | Sort-Object) -join ',') -cne $expectedDev) {
             throw "Fixture-reader dev dependencies changed for $($package.name)"
@@ -311,15 +322,18 @@ try {
             # shared control HID feature-report transport, adds only the HID and ConfigMgr modules.
             # default-fn-layer, the function-row hook's default Fn layer, adds the shared
             # sink and the ConfigMgr module its exclusive-keyboard check walks ancestry with.
+            # dynamic-lighting adds the SetupAPI, HID and device-property modules its LampArray
+            # interface reads need.
             # lighting-reactive-input adds the Power module for the shared sink's resume
             # notification, and key-input, the function row's injected keys, special-key-hook,
-            # the special-keys role's own low-level hook, snap-tap-hook, the SnapTap Agent
+            # the special-keys role's own low-level hook, special-key-actions, that role's microphone
+            # mute and application or website launch over key-input, snap-tap-hook, the SnapTap Agent
             # role's hook surface, snap-tap-driver, the pure RzCommon hook codec and session
             # ordering, and tray-message, the Session Agent's registered Tray window
             # messages, need nothing beyond the base set. cooling-pad-controllers, the
             # cooling pad's own controller check, adds only the read-only service queries
             # controller-process-compile-check already admits.
-            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,cooling-pad-controllers=controller-process-compile-check,default-fn-layer=lighting-reactive-input+windows-sys/Win32_Devices_DeviceAndDriverInstallation,default-render-output=windows-sys/Win32_System_Com_StructuredStorage,display-color-write=,display-hdr-write=,display-refresh-write=,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,key-input=,lighting-input=,lighting-reactive-input=windows-sys/Win32_System_Power+windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu,snap-tap-driver=,snap-tap-hook=,special-key-hook=,tray-message=') {
+            if ($platformFeatures -cne 'control-hid-feature-report=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice,controller-process-compile-check=windows-sys/Win32_System_Services,cooling-pad-controllers=controller-process-compile-check,default-fn-layer=lighting-reactive-input+windows-sys/Win32_Devices_DeviceAndDriverInstallation,default-render-output=windows-sys/Win32_System_Com_StructuredStorage,display-color-write=,display-hdr-write=,display-refresh-write=,dynamic-lighting=windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_Devices_Properties,fan-stop-admission=openblade-domain/fan-stop+openblade-domain/profile-set+windows-sys/Wdk_System_SystemServices+windows-sys/Win32_Devices_DeviceAndDriverInstallation+windows-sys/Win32_Devices_HumanInterfaceDevice+windows-sys/Win32_System_Power+windows-sys/Win32_System_Services,fan-stop-port=fan-stop-admission,foreground-watcher=windows-sys/Win32_UI_Accessibility,foreground-watcher-replay=foreground-watcher,gpu-close=windows-sys/Wdk_System_Threading+windows-sys/Win32_System_Kernel,key-input=,lighting-input=,lighting-reactive-input=windows-sys/Win32_System_Power+windows-sys/Win32_UI_Input,scripted-display=,scripted-gpu=,scripted-gpu-close=scripted-gpu,snap-tap-driver=,snap-tap-hook=,special-key-actions=key-input,special-key-hook=,tray-message=') {
                 throw "Unreviewed openblade-platform-windows features: $platformFeatures"
             }
         }

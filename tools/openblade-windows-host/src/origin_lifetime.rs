@@ -55,9 +55,45 @@ pub(crate) fn expected_stop(error: &io::Error) -> bool {
         .get_ref()
         .is_some_and(|cause| cause.is::<ExpectedStop>())
 }
+/// `live`, or once the expected Stop has revoked the origin, `stop`, its
+/// owned-Stop form (`verify_owned_stop`), which runs the same package,
+/// process and SCM checks. Any other failure is the result: lost trust
+/// answers neither. A Stop that lands inside `live` is the same case.
+#[cfg_attr(
+    not(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn through_stop<T>(
+    live: io::Result<T>,
+    stop: impl FnOnce() -> io::Result<T>,
+) -> io::Result<T> {
+    match live {
+        Err(error) if expected_stop(&error) => stop(),
+        live => live,
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_the_expected_stop_reaches_the_owned_stop_form() {
+        let state = Lifetime::default();
+        let carried = || through_stop(state.verify(), || state.verify_owned_stop());
+        assert!(through_stop(state.verify(), || panic!("live trust needs no Stop form")).is_ok());
+        state.stop();
+        assert!(state.verify().is_err() && carried().is_ok());
+        state.lose_trust();
+        assert!(carried().is_err());
+        assert!(
+            through_stop(state.verify(), || -> io::Result<()> {
+                panic!("lost trust reaches no Stop form")
+            })
+            .is_err()
+        );
+    }
     #[test]
     fn trust_loss_is_sticky_and_generic_errors_are_not_expected_stop() {
         let state = Lifetime::default();
@@ -328,6 +364,47 @@ impl Lifecycle {
             WriteScope::LowPowerCleanup { generation } => generation | CLEANUP_GENERATION,
         })
     }
+    /// What a display-off's HyperBoost exit pins
+    /// (`CleanupScope::DisplayOff`): the clear, even gate generation it was
+    /// captured at, or `None` once a suspend or a new resume moved it. A lock
+    /// that arrives beside the display-off, as an idle timeout's does, moves
+    /// only the epoch and leaves the exit admitted: fencing on it would stop
+    /// a submitted recipe between its two setters. A suspend sets the gate,
+    /// whose own cleanup exits then. The generation is even and a low-power
+    /// fence's is odd, so neither equals the other, and
+    /// `CLEANUP_GENERATION` keeps both apart from every epoch.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn display_off_fence(&self, generation: u64) -> Option<u64> {
+        let state = self.state.lock().ok()?;
+        (state.epoch != 0 && !state.gate.is_active() && state.gate.generation() == generation)
+            .then_some(generation | CLEANUP_GENERATION)
+    }
+    /// What a cleanup of `generation` still pins once its first setter's
+    /// intent is journaled (`CleanupScope::InFlight`): the value its own
+    /// fence had, while the gate stays at that generation, or at the suspend
+    /// that directly follows a clear one for `window` from its notice. A
+    /// resume, a later suspend, or a notice as old as `window` refuses it.
+    /// The caller keeps every other check, so this admits the rest of one
+    /// running recipe and nothing a boundary may start.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn in_flight_fence(
+        &self,
+        generation: u64,
+        window: std::time::Duration,
+    ) -> Option<u64> {
+        let gate = self.low_power()?;
+        let overtaken = gate.suspending()
+            && generation.checked_add(1) == Some(gate.generation)
+            && self.age(gate.timestamp).is_some_and(|age| age < window);
+        (gate.generation == generation || overtaken).then_some(generation | CLEANUP_GENERATION)
+    }
     /// The epoch an ordinary operation pins, or `None` in low power.
     pub(crate) fn active(&self) -> Option<u64> {
         self.epoch_for(WriteScope::Ordinary)
@@ -446,8 +523,9 @@ pub(crate) fn power_kind(ac_line_status: u8) -> Option<u8> {
 /// gate supplier stamps with, so their signals order against each other.
 /// Tests use a strictly increasing counter at 10 MHz: back-to-back test
 /// notices never share a timestamp, and none reaches the two-second
-/// new-resume window unless it passes its own timestamps to `record`.
-mod qpc {
+/// new-resume window unless it passes its own timestamps to `record` or
+/// advances its own thread's clock (`advance`).
+pub(crate) mod qpc {
     use std::num::NonZeroU64;
     #[cfg(not(test))]
     #[allow(unsafe_code)]
@@ -475,7 +553,20 @@ mod qpc {
     #[cfg(test)]
     pub(super) fn now() -> i64 {
         static NEXT: std::sync::atomic::AtomicI64 = std::sync::atomic::AtomicI64::new(0);
-        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1
+        NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1 + ADVANCED.get()
+    }
+    #[cfg(test)]
+    thread_local!(static ADVANCED: std::cell::Cell<i64> = const { std::cell::Cell::new(0) });
+    /// Moves the clock the calling test thread reads.
+    #[cfg(all(
+        test,
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(crate) fn advance(by: std::time::Duration) {
+        let ticks = by.as_nanos() * u128::from(frequency().get()) / 1_000_000_000;
+        ADVANCED.set(ADVANCED.get() + i64::try_from(ticks).unwrap());
     }
     #[cfg(test)]
     pub(super) const fn frequency() -> NonZeroU64 {
@@ -506,6 +597,96 @@ mod lifecycle_tests {
         assert_eq!(lifecycle.active(), None);
         lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, 18);
         assert_eq!(lifecycle.active(), None);
+    }
+    /// A display-off exit's fence is the clear gate generation it was
+    /// captured at: a lock, an unlock or a power-status notice moves the
+    /// epoch, which fences every ordinary write, and leaves the exit
+    /// admitted. A suspend refuses it and the resume does not bring it back.
+    /// A set gate names no fence, so a suspend's generation never does.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-lighting-policy-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn a_display_off_hyperboost_exit_fences_on_the_clear_generation_only() {
+        use windows_sys::Win32::System::Services::{
+            SERVICE_CONTROL_POWEREVENT, SERVICE_CONTROL_SESSIONCHANGE,
+        };
+        let lifecycle = Lifecycle::default();
+        let generation = lifecycle.low_power().unwrap().generation;
+        let fence = lifecycle.display_off_fence(generation);
+        assert_eq!(fence, Some(generation | CLEANUP_GENERATION));
+        assert_ne!(fence, lifecycle.fence_for(WriteScope::Ordinary));
+        assert_eq!(lifecycle.display_off_fence(generation + 2), None);
+        for (control, event) in [
+            (SERVICE_CONTROL_SESSIONCHANGE, 7),
+            (SERVICE_CONTROL_SESSIONCHANGE, 8),
+            (SERVICE_CONTROL_POWEREVENT, 10),
+        ] {
+            let ordinary = lifecycle.fence_for(WriteScope::Ordinary);
+            lifecycle.ingress(control, event);
+            assert_ne!(lifecycle.fence_for(WriteScope::Ordinary), ordinary);
+            assert_eq!(lifecycle.display_off_fence(generation), fence);
+        }
+        lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, 4);
+        let suspended = lifecycle.low_power().unwrap().generation;
+        assert_eq!(lifecycle.display_off_fence(generation), None);
+        assert_eq!(lifecycle.display_off_fence(suspended), None);
+        let low_power = lifecycle.fence_for(WriteScope::LowPowerCleanup {
+            generation: suspended,
+        });
+        lifecycle.ingress(SERVICE_CONTROL_POWEREVENT, 18);
+        assert_eq!(lifecycle.display_off_fence(generation), None);
+        let resumed = lifecycle.low_power().unwrap().generation;
+        let after = lifecycle.display_off_fence(resumed);
+        assert!(after.is_some() && after != fence && after != low_power);
+        lifecycle.state.lock().unwrap().epoch = 0;
+        assert_eq!(lifecycle.display_off_fence(resumed), None);
+    }
+    /// A cleanup in flight keeps its own fence's value at its own generation,
+    /// clear or suspended, and through the one suspend that directly follows
+    /// a clear one, for the window from that notice. A resume, a second
+    /// suspend and an exhausted lifecycle refuse it.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn an_exit_in_flight_outlives_one_low_power_notice_for_its_window() {
+        use std::time::Duration;
+        use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+        const WINDOW: Duration = Duration::from_millis(1500);
+        let lifecycle = Lifecycle::default();
+        let generation = || lifecycle.low_power().unwrap().generation;
+        let clear = generation();
+        let fence = Some(clear | CLEANUP_GENERATION);
+        assert_eq!(lifecycle.in_flight_fence(clear, WINDOW), fence);
+        assert_eq!(lifecycle.in_flight_fence(clear + 1, WINDOW), None);
+        lifecycle.ingress(POWER, 4);
+        let suspended = generation();
+        assert_eq!(suspended, clear + 1);
+        // The suspend that overtook it, while its notice is fresh.
+        assert_eq!(lifecycle.in_flight_fence(clear, WINDOW), fence);
+        assert_eq!(lifecycle.in_flight_fence(clear, Duration::ZERO), None);
+        // A low-power cleanup at its own suspend, whose job deadline is the
+        // window's end.
+        let low_power = lifecycle.fence_for(WriteScope::LowPowerCleanup {
+            generation: suspended,
+        });
+        assert_eq!(
+            lifecycle.in_flight_fence(suspended, Duration::ZERO),
+            low_power
+        );
+        // The resume ends both, and the next suspend admits neither.
+        lifecycle.ingress(POWER, 18);
+        assert_eq!(lifecycle.in_flight_fence(clear, WINDOW), None);
+        assert_eq!(lifecycle.in_flight_fence(suspended, WINDOW), None);
+        lifecycle.ingress(POWER, 4);
+        assert_eq!(lifecycle.in_flight_fence(clear, WINDOW), None);
+        assert_eq!(lifecycle.in_flight_fence(suspended, WINDOW), None);
+        lifecycle.state.lock().unwrap().epoch = 0;
+        assert_eq!(lifecycle.in_flight_fence(clear, WINDOW), None);
     }
     /// A low-power cleanup's fence is its suspend generation: a lock or
     /// unlock during the suspend moves the epoch, which fences owned Stop,

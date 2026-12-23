@@ -69,7 +69,7 @@ public sealed partial class ExperimentalBladeCustomTests
 
     [Theory]
     [InlineData(3, 3)]
-    [InlineData(4, 2)]
+    [InlineData(5, 2)]
     [InlineData(255, 1)]
     [InlineData(2, 4)]
     public async Task UnrepresentableBaselineLevels_BlockBeforeEnteringCustom(byte cpu, byte gpu)
@@ -87,7 +87,8 @@ public sealed partial class ExperimentalBladeCustomTests
 
     [Theory]
     [InlineData(3, 3)]
-    [InlineData(4, 2)]
+    [InlineData(5, 2)]
+    [InlineData(4, 3)]
     [InlineData(2, 4)]
     public async Task UnrepresentableCustomReadback_RejectsThermalStateAndRetainsRawDiagnostic(byte cpu, byte gpu)
     {

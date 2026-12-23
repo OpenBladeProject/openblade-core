@@ -73,6 +73,29 @@ impl Pool {
     fn id(&mut self, id: u8) -> &mut Id {
         &mut self.ids[usize::from(id)]
     }
+
+    /// The next two free IDs of 1..=`last`, held.
+    fn reserve_pair(&mut self, last: u8) -> Option<[u8; 2]> {
+        let mut pair = [0; 2];
+        let mut found = 0;
+        // The last issued ID can lie beyond a shorter range.
+        let mut id = self.last % last;
+        for _ in FIRST..=last {
+            id = if id >= last { FIRST } else { id + 1 };
+            if self.id(id).state == State::Free {
+                pair[found] = id;
+                found += 1;
+                if found == pair.len() {
+                    for reserved in pair {
+                        self.id(reserved).state = State::Held;
+                    }
+                    self.last = id;
+                    return Some(pair);
+                }
+            }
+        }
+        None
+    }
 }
 
 /// The `last` from which `seed` starts the round, uniformly over 1..=254.
@@ -139,25 +162,25 @@ impl Transactions {
     /// Two free IDs, held until they are sent or released. `None` when fewer
     /// than two are free.
     pub(super) fn reserve_pair(&self) -> Option<[u8; 2]> {
+        self.pool()?.reserve_pair(LAST)
+    }
+
+    /// Two free IDs of 1..=`last`, the model's own range, for one candidate
+    /// of a functional discovery (`functional`). A candidate that does not
+    /// answer quarantines one ID, so probes draw only while less than half of
+    /// the range is quarantined: however often discovery runs, probes leave
+    /// the other half to the session that is finally opened. An answered or
+    /// held ID returns to the round, so it does not count.
+    pub(super) fn reserve_probe_pair(&self, last: u8) -> Option<[u8; 2]> {
+        let last = last.min(LAST);
         let mut pool = self.pool()?;
-        let mut pair = [0; 2];
-        let mut found = 0;
-        let mut id = pool.last;
-        for _ in FIRST..=LAST {
-            id = if id >= LAST { FIRST } else { id + 1 };
-            if pool.id(id).state == State::Free {
-                pair[found] = id;
-                found += 1;
-                if found == pair.len() {
-                    for reserved in pair {
-                        pool.id(reserved).state = State::Held;
-                    }
-                    pool.last = id;
-                    return Some(pair);
-                }
-            }
+        let quarantined = (FIRST..=last)
+            .filter(|id| pool.id(*id).state == State::Sent)
+            .count();
+        if quarantined >= usize::from(last / 2) {
+            return None;
         }
-        None
+        pool.reserve_pair(last)
     }
 
     /// Called before a request bearing `id` is submitted. `false` when the
@@ -273,13 +296,18 @@ impl Transactions {
 /// or a completed FAILED/NOT_SUPPORTED rejection. Busy, new and timeout
 /// replies are not terminal.
 pub(super) fn terminal_reply(sent: &Frame, length: usize, reply: &Frame) -> Option<(u8, u8, u8)> {
-    let report = &sent[1..];
-    let (id, class, command) = (report[1], report[6], report[7]);
-    let payload = report.get(8..8 + usize::from(report[5]))?;
-    let request = RazerReport::create(id, class, command, payload).ok()?;
+    let request = sent_request(sent)?;
+    let (id, class, command) = (sent[2], sent[7], sent[8]);
     let response = &reply[1..];
     (report_id_zero_reply(length, reply).is_some()
         && (request.validate_response(response, None).is_ok()
             || request.is_completed_rejection(response)))
     .then_some((id, class, command))
+}
+
+/// The request `sent` carries, for validating its reply.
+pub(super) fn sent_request(sent: &Frame) -> Option<RazerReport> {
+    let report = &sent[1..];
+    let payload = report.get(8..8 + usize::from(report[5]))?;
+    RazerReport::create(report[1], report[6], report[7], payload).ok()
 }

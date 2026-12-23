@@ -12,6 +12,7 @@ use crate::diagnostic_export::{
     hid_descriptors::{self, Report, tests::Recorded},
     tests::{archive_texts, sequence},
 };
+use crate::discovery::performance::firmware_queries::{PROCESS, tests::replay};
 
 const ID: &str = "8F3C2A71-5D4E-4B6A-9C1F-2E7D0A9B4C31";
 const VECTORS: &str = include_str!("../../../../../tests/data/diagnostic-export-vectors.json");
@@ -166,6 +167,7 @@ fn sources(history: Arc<History>, metadata: Arc<dyn Metadata>) -> Sources {
     Sources {
         history,
         metadata,
+        firmware_queries: Box::leak(Box::default()),
         hid_descriptors: Arc::new(Recorded::of(None)),
     }
 }
@@ -390,6 +392,53 @@ async fn managed_refusal_replies_are_replayed() {
         vectors["refusals"][0]["expect"],
         "the native refusal text"
     );
+}
+
+/// The archive carries what the Service's Readers recorded, and an export
+/// leaves the record as it was.
+#[tokio::test]
+async fn the_archive_carries_the_firmware_query_record() {
+    // The replay drives its own runtime.
+    let script = std::thread::spawn(replay)
+        .join()
+        .unwrap()
+        .into_iter()
+        .find(|script| script.name == "every getter succeeds")
+        .unwrap();
+    let source: Shared = Rc::new(Mutex::new(Box::new(ExportSource {
+        inner: TestSource {
+            fault: Fault::None,
+            events: Events::default(),
+            publications: None,
+        },
+        sources: Sources {
+            firmware_queries: script.record,
+            ..sources(empty_history(), fixed())
+        },
+    })));
+    for _ in 0..2 {
+        let (result, reply) = exchange(SYSTEM, source.clone(), false).await;
+        result.unwrap();
+        let entries = archive_entries(&reply_value(&reply));
+        let queries: Value = serde_json::from_str(&entries[7].1).unwrap();
+        let mut expect: Value = serde_json::from_str(&script.expect).unwrap();
+        for (query, expect) in queries
+            .as_array()
+            .unwrap()
+            .iter()
+            .zip(expect.as_array_mut().unwrap())
+        {
+            // The replay ran now, not at the vector's time.
+            expect["latest"]["timestamp"] = query["latest"]["timestamp"].clone();
+        }
+        assert_eq!(queries, expect);
+    }
+}
+
+/// The installed Service exports the record its Readers write.
+#[test]
+fn the_service_exports_its_own_process_record() {
+    assert!(std::ptr::eq(Sources::service().firmware_queries, &PROCESS));
 }
 
 #[tokio::test]
@@ -834,6 +883,7 @@ async fn record_samples(samples: &[Sample]) -> String {
                 sources: Sources {
                     history,
                     metadata,
+                    firmware_queries: Box::leak(Box::default()),
                     hid_descriptors: Arc::new(Recorded::of(sample.hid.clone())),
                 },
             },
@@ -941,7 +991,8 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
                     status["capabilities"]["hyperBoostEntryRestriction"] = json!(0);
                     status["capabilities"]["firmwareGamingGpuOverclockAccess"] = json!(2);
                 }),
-                ..Served::default()
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                owner: None,
             },
             history: Vec::new(),
             tokens: &[],
@@ -968,7 +1019,8 @@ async fn native_archives_match_the_recorded_managed_reader_input() {
                         .unwrap()["record"]
                         .clone();
                 }),
-                ..Served::default()
+                #[cfg(feature = "service-thermal-mutation-v1")]
+                owner: None,
             },
             history: Vec::new(),
             tokens: &[],

@@ -40,6 +40,7 @@ fn reading(performance: Option<i32>, fans: Option<i32>) -> ConfirmedThermal {
         performance,
         fans,
         custom: None,
+        unoffered_custom: false,
         hyper_boost: Some(false),
     }
 }
@@ -358,6 +359,7 @@ fn custom_levels_are_compared_only_under_a_matching_custom_selector() {
                 performance: Some(5),
                 fans: Some(0),
                 custom,
+                unoffered_custom: false,
                 hyper_boost: Some(false),
             },
             FanMode::AUTOMATIC,
@@ -376,6 +378,17 @@ fn custom_levels_are_compared_only_under_a_matching_custom_selector() {
         );
     }
     assert_eq!(custom(None), Kind::AwaitingObservation);
+    // A pair the model does not offer is evidence, unlike levels not read.
+    let mut unoffered = observation(reading(Some(5), Some(0)), FanMode::AUTOMATIC);
+    unoffered.confirmed.unoffered_custom = true;
+    unoffered.desired.performance = levels;
+    assert_eq!(
+        classify(&unoffered),
+        Kind::Candidate {
+            performance: true,
+            fans: false
+        }
+    );
     // A preset intent ignores reported levels.
     let mut preset = matched();
     preset.confirmed.custom = Some((2, 2));
@@ -453,6 +466,7 @@ fn replayed(row: &Value) -> (Admission, Observation) {
             fans: int(confirmed, "fans"),
             custom: levels(&confirmed["custom"])
                 .map(|(cpu, gpu)| (u8::try_from(cpu).unwrap(), u8::try_from(gpu).unwrap())),
+            unoffered_custom: levels(&confirmed["unoffered"]).is_some(),
             hyper_boost: confirmed["hyperBoost"].as_bool(),
         },
         desired: Intent {

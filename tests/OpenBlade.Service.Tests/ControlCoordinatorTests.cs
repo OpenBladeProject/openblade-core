@@ -56,6 +56,28 @@ public sealed class ControlCoordinatorTests
         }
     }
 
+    // Some laptops offer built-in effects without Wave. A saved Wave must not reach them.
+    [Fact]
+    public async Task SavedWave_IsNotSubmittedWhereTheModelHasNoWave()
+    {
+        RecordingBladeDevice device = CreateMismatchedDevice();
+        device.Capabilities = device.Capabilities with
+        {
+            KeyboardEffectReadbackUnavailable = true,
+            LightingEffects = new HashSet<LightingEffect>
+            {
+                LightingEffect.Off, LightingEffect.Static, LightingEffect.Breathing, LightingEffect.Spectrum,
+            },
+        };
+
+        ScopedApplyOutcome outcome = await new ControlCoordinator(device).ApplyLightingOutcomeAsync(
+            LightingSettingsFactory.Wave(LightingDirection.Rightward, 50), CancellationToken.None);
+
+        Assert.Equal(0, device.LightingSetCalls);
+        Assert.False(outcome.WriteAttempted);
+        Assert.NotEqual(ControlResultStatus.Applied, outcome.Result.Status);
+    }
+
     [Theory]
     [InlineData(true)]
     [InlineData(false)]

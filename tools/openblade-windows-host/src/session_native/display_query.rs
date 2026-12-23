@@ -508,20 +508,18 @@ impl Drop for Cancellation {
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     stop: watch::Receiver<bool>,
+    endpoint: &Endpoint,
     #[cfg(openblade_display_write)] power: super::power_admission::PowerAdmission,
     #[cfg(feature = "agent-display-automation-v1")] automation: Automation,
     #[cfg(openblade_function_row_brightness)] port: Arc<BrightnessPort>,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
-    let endpoint = Endpoint::current_user_display().map_err(diagnostics::listener)?;
-    let claim = || endpoint.claim().map_err(diagnostics::claim);
     #[cfg(openblade_function_row_brightness)]
     let publish = |supplier: &WindowsSupplier| {
         port.publish_route(supplier.writer.clone(), supplier.brightness.clone())
     };
     #[cfg(feature = "agent-display-automation-v1")]
     return lifetime(
-        claim,
         async || {
             let (local, local_stop) = watch::channel(false);
             let brightness = observation::SharedBrightness::default();
@@ -535,7 +533,7 @@ pub(super) async fn run(
         async |supplier, (local, applier)| {
             serve_automated(
                 &origin,
-                &endpoint,
+                endpoint,
                 stop,
                 &automation,
                 supplier,
@@ -548,7 +546,6 @@ pub(super) async fn run(
     .await;
     #[cfg(not(feature = "agent-display-automation-v1"))]
     lifetime(
-        claim,
         async || {
             let (local, _local_stop) = watch::channel(false);
             #[cfg(openblade_display_write)]
@@ -569,14 +566,11 @@ pub(super) async fn run(
         publish,
         async |supplier, local| {
             let mut serving_stop = local.subscribe();
+            let listener = endpoint.listener();
             let served = serve_connections(
                 &mut serving_stop,
                 supplier,
-                || async {
-                    let pipe = endpoint.next_listener().await?;
-                    pipe.connect().await?;
-                    Ok(pipe)
-                },
+                || listener.accept(),
                 |pipe| endpoint.identity.authorize(pipe),
                 || origin.verify(),
             );
@@ -587,23 +581,15 @@ pub(super) async fn run(
 }
 
 /// One lifetime of the Display endpoint, in the order every exit keeps:
-/// claim the managed Display pipe, build the supplier, publish the function
-/// row's brightness route, serve, withdraw the route, drain the brightness
-/// owner (closing and joining persistent WMI ownership), and only then
-/// release the claim. The withdrawal waits, bounded, for a step that copied
-/// the route before it (`Publication::withdraw`). A route therefore exists
-/// only while this Agent holds the pipe that a managed Agent's startup also
-/// claims, so the two cannot both post the brightness OSD, and no key starts
-/// on an owner being drained.
+/// build the supplier, publish the function row's brightness route, serve,
+/// withdraw the route, and drain the brightness owner (closing and joining
+/// persistent WMI ownership). The withdrawal waits, bounded, for a step that
+/// copied the route before it (`Publication::withdraw`), so no key starts on
+/// an owner being drained. The sign-in lease holds the Display pipe throughout,
+/// so a managed Agent cannot post the brightness OSD beside this one.
 /// The drain runs after every serving exit, and a serving error is kept over
 /// a drain error.
-async fn lifetime<
-    C,
-    S: Supplier,
-    A,
-    #[cfg(openblade_function_row_brightness)] R: Send + 'static,
->(
-    claim: impl FnOnce() -> io::Result<C>,
+async fn lifetime<S: Supplier, A, #[cfg(openblade_function_row_brightness)] R: Send + 'static>(
     build: impl AsyncFnOnce() -> io::Result<(S, A)>,
     #[cfg(openblade_function_row_brightness)] publish: impl FnOnce(
         &S,
@@ -611,7 +597,6 @@ async fn lifetime<
         -> brightness_port::Publication<R>,
     serve: impl AsyncFnOnce(&mut S, A) -> io::Result<()>,
 ) -> io::Result<()> {
-    let _claim = claim()?;
     let (mut supplier, serving) = build().await?;
     #[cfg(openblade_function_row_brightness)]
     let published = publish(&supplier);
@@ -636,6 +621,7 @@ async fn serve_automated(
     local: watch::Sender<bool>,
     applier: automation::ProfileApplier,
 ) -> io::Result<()> {
+    let listener = endpoint.listener();
     let mut serving_stop = local.subscribe();
     let mut automation_stop = local.subscribe();
     let work = async {
@@ -643,11 +629,7 @@ async fn serve_automated(
             let result = serve_connections(
                 &mut serving_stop,
                 supplier,
-                || async {
-                    let pipe = endpoint.next_listener().await?;
-                    pipe.connect().await?;
-                    Ok(pipe)
-                },
+                || listener.accept(),
                 |pipe| endpoint.identity.authorize(pipe),
                 || origin.verify(),
             )
@@ -725,7 +707,7 @@ where
 {
     let result = serve_connections(stop, supplier, accept, authorize, verify).await;
     // Every loop exit (Stop, Origin, listener, supplier failure) closes and joins
-    // persistent WMI ownership while the caller still holds its claim/Origin.
+    // persistent WMI ownership while the caller still holds its Origin.
     // Preserve the causal operation error if retirement also reports failure.
     let drained = supplier.drain().await;
     result.and(drained)

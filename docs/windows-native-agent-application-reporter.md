@@ -56,7 +56,7 @@ subscription and decoding the profile list of each status. Only `Stored` and
 - A report is sent when the selected path changes, at the five-second renewal
   while a context is selected or a report is unacknowledged, and for a clear
   that was not acknowledged.
-- The request is `reportApplicationContext` v93 with a fresh request id and
+- The request is `reportApplicationContext` v94 with a fresh request id and
   sequence for every attempt, one instance id for the Agent's lifetime, and an
   explicit `null` path for a clear.
 - Each report uses its own connection, and the connect is bounded at two
@@ -82,17 +82,20 @@ subscription and decoding the profile list of each status. Only `Stored` and
   restart: an admission denial, an origin retired under the Agent, and any
   failure that surfaces while draining after a deliberate stop, which is
   reported. These exit 0 quietly, as in managed: a deliberate stop, and another
-  Agent that already owns the stop event or a feature pipe (the Tray also starts
-  the managed Agent).
+  Agent that already holds the sign-in lease (see
+  [Native Agent sign-in lease](windows-native-agent-sign-in-lease.md)).
 - The installed Agent registers for Windows Application Restart with flags 0, for
   every role, and unregisters on a deliberate stop. Windows is expected to
   restart an Agent that crashed or hung after running at least 60 seconds, and
   after an update or reboot, to which the 60 second rule does not apply. Whether
   crash restarts need user consent, and whether Windows restarts after the
-  fail-fast, is expected behaviour pending attended validation. Managed registers
-  `--application-restart`. Native Origin admission accepts no arguments, so it
-  registers no command line (NULL) and the restarted Agent starts with none.
-  Like managed, a crash loop is bounded only by Windows' own restart budget.
+  fail-fast, is expected behaviour pending attended validation, as is whether the
+  restarted Agent can meet a lease the old process still holds (see
+  [Pending attended checks](windows-native-agent-sign-in-lease.md#pending-attended-checks)).
+  Managed registers `--application-restart`. Native Origin admission accepts no
+  arguments, so it registers no command line (NULL) and the restarted Agent
+  starts with none. Like managed, a crash loop is bounded only by Windows' own
+  restart budget.
 - The installed Agent is a GUI-subsystem executable, as the managed Agent is a
   WinExe, so a sign-in task or a restart opens no console window.
 - Windows cannot give a restarted process the sign-in action's working directory,
@@ -130,7 +133,7 @@ subscription and decoding the profile list of each status. Only `Stored` and
   the hooks are still being installed waits at most the five-second startup
   budget. After that the Agent moves on and the owner retires itself when the
   OS call returns.
-- The private v93 fixture in the development host still refuses reports while
+- The private v94 fixture in the development host still refuses reports while
   its session is inactive. It does not model the managed Service's rule above.
 
 ## Offline verification

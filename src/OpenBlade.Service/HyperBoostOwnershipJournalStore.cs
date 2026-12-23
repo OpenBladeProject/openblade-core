@@ -53,7 +53,8 @@ internal sealed record HyperBoostRecoveryBaseline(
     FanMode Fans,
     bool HyperBoostActive,
     CustomPerformanceSettings? CustomPerformance = null,
-    GpuClockOffsetSettings? GpuClockOffsets = null)
+    GpuClockOffsetSettings? GpuClockOffsets = null,
+    UnofferedCustomPerformance? UnofferedCustomPerformance = null)
 {
     internal bool IsWellFormed =>
         (Performance is null || Enum.IsDefined(Performance.Value))
@@ -61,6 +62,8 @@ internal sealed record HyperBoostRecoveryBaseline(
         && !HyperBoostActive
         && (CustomPerformance is null
             || CustomPerformanceSettings.IsWellFormed(CustomPerformance))
+        && (UnofferedCustomPerformance is null
+            || Performance == PerformancePreset.Custom && CustomPerformance is null)
         && (GpuClockOffsets is null
             || GpuClockOffsetSettings.IsWellFormed(GpuClockOffsets));
 }

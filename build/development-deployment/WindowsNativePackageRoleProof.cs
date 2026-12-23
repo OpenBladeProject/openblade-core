@@ -17,6 +17,10 @@ internal sealed class WindowsNativePackageRoleProof
     internal RoleImage Service { get; }
     internal RoleImage SessionAgent { get; }
 
+    // Setup does not copy the native folder, so roles kept there are never installed
+    // beside the managed files. One role decides: a bundle uses one layout.
+    internal bool KeepsRolesInNativeFolder => WindowsNativePayloadPaths.IsInSeparateFolder(Service.PayloadPath);
+
     internal static Task<WindowsNativePackageRoleProof> ReadFixtureAsync(
         string installerPath, ReadOnlyMemory<byte> manifest, ReadOnlyMemory<byte> signature,
         OpenBladeReleaseTrustPolicy fixturePolicy, WindowsNativePayloadIdentity selected,

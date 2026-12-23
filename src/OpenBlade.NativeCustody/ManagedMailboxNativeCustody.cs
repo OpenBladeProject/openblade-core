@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Runtime.Versioning;
 
 namespace OpenBlade.NativeCustody;
@@ -30,12 +31,24 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         ownerCommitment = NativeCanonical.Digest(NativeCanonical.Lines("OpenBlade.NativeOwnerAbsent.v2", "verified-native-namespace-absent"));
         namespaceProof = NativeCanonical.Lines("OpenBlade.ManagedNativeNamespace.v2", "native-namespace-absent", ownerCommitment);
     }
-    internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust)
+    internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust) => AcquireProduct(trust, null);
+    // The Service's admission. It alone may read who owns a store entry whose
+    // owner denies that read, so such an entry cannot stop the Service.
+    internal static ManagedMailboxNativeCustody AcquireForService(INativePackageAuthenticator trust) => AcquireProduct(trust, NativeStoreDeniedOwner.LocalSystem);
+    private static ManagedMailboxNativeCustody AcquireProduct(INativePackageAuthenticator trust, NativeStoreDeniedOwner? deniedOwner)
     {
         WindowsNativeEpochFiles.RequireLegacyStoreAbsent();
-        if (!WindowsNativeEpochFiles.IsPresentDirectory(WindowsNativeEpochFiles.ProductRoot)) { return new(trust); }
-        return new(WindowsNativeEpochFiles.OpenProduct(), trust);
+        return Acquire(trust, WindowsNativeEpochFiles.ProductRoot, deniedOwner);
     }
+    // An entry Setup did not create holds no native history, so it is the same
+    // as none. A store that is damaged or unreadable still refuses.
+    internal static ManagedMailboxNativeCustody Acquire(INativePackageAuthenticator trust, string productRoot, NativeStoreDeniedOwner? deniedOwner = null) =>
+        WindowsNativeEpochFiles.ObserveStore(productRoot, deniedOwner) switch
+        {
+            NativeStorePresence.Absent or NativeStorePresence.Foreign => new(trust),
+            NativeStorePresence.Present or NativeStorePresence.Unreadable => new(WindowsNativeEpochFiles.OpenProduct(productRoot), trust),
+            _ => throw new UnreachableException(),
+        };
 #if OPENBLADE_NATIVE_PACKAGE_TESTS
     internal static ManagedMailboxNativeCustody AcquireForTests(INativePackageAuthenticator trust, WindowsNativeEpochFiles files) => new(files, trust);
 #endif

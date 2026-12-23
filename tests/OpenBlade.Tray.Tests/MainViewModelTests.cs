@@ -781,6 +781,36 @@ public sealed partial class MainViewModelTests
         Assert.Equal([true, false], unsavedTransitions);
     }
 
+    // The view model is not thread-safe: the app keeps commands and updates on the UI
+    // thread. A test that continued halfway through an update would race with it.
+    [Fact]
+    public async Task WaitUntilAsync_WaitsForTheRunningUpdateToFinish()
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        var halfway = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finish = new ManualResetEventSlim();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainViewModel.IsConnected) && viewModel.IsConnected)
+            {
+                halfway.TrySetResult();
+                finish.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+        await viewModel.StartAsync();
+        client.Publish(CreateStatus(verified: true, blocked: false));
+        await halfway.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Task wait = WaitUntilAsync(() => viewModel.IsConnected);
+        await Task.Delay(100);
+        bool finishedEarly = wait.IsCompleted;
+        finish.Set();
+        await wait;
+
+        Assert.False(finishedEarly);
+    }
+
     [Fact]
     public async Task ActiveProfileChanges_StayDraftedUntilSaveThenClearTemporaryOverrides()
     {
@@ -2266,11 +2296,13 @@ public sealed partial class MainViewModelTests
         client.Publish(status with
         {
             Revision = 3,
+            Message = "Lighting changed",
             ExternalChanges = [DeviceSubsystem.Lighting],
             KeyboardLightingControlMode =
                 KeyboardLightingControlMode.WindowsDynamicLighting,
         });
-        await WaitUntilAsync(() => viewModel.HasExternalChanges);
+        await WaitUntilAsync(() => viewModel.ConnectionStatus == "Lighting changed");
+        Assert.True(viewModel.HasExternalChanges);
         Assert.False(viewModel.CanReapplyChangedSettings);
 
         client.Publish(status with
@@ -3672,10 +3704,12 @@ public sealed partial class MainViewModelTests
         client.Publish(status with
         {
             Revision = status.Revision + 1,
+            Message = "Readback pending",
             FunctionKeyPrimary = null,
         });
-        await WaitUntilAsync(() => viewModel.IsFunctionKeyFieldLoading);
+        await WaitUntilAsync(() => viewModel.ConnectionStatus == "Readback pending");
 
+        Assert.True(viewModel.IsFunctionKeyFieldLoading);
         Assert.Equal("Media keys", viewModel.FunctionKeyPrimaryStateLabel);
 
         client.CompleteMutation();
@@ -4124,8 +4158,10 @@ public sealed partial class MainViewModelTests
     [InlineData(false, false)]
     [InlineData(true, true)]
     [InlineData(false, true)]
+    [InlineData(null, false)]
+    [InlineData(null, true)]
     public async Task UsbCCustomPerformance_SelectSaveAndDiscardPreserveOwnProfile(
-        bool readbackMatchesSaved, bool watchBeforeAcknowledgement)
+        bool? readbackMatchesSaved, bool watchBeforeAcknowledgement)
     {
         var client = new FakeServiceClient();
         var dispatcher = new RecordingDispatcher();
@@ -4161,7 +4197,13 @@ public sealed partial class MainViewModelTests
         var edited = new CustomPerformanceSettings(CustomPerformanceLevel.Medium, savedCustom.Gpu);
         await Assert.IsType<AsyncRelayCommand>(viewModel.SetCustomPerformanceCommand).ExecuteAsync(edited);
         Assert.True(viewModel.HasThermalProfileDraft);
-        CustomPerformanceSettings restoredReadback = readbackMatchesSaved ? savedCustom : edited;
+        // Null: the laptop reports Custom at levels OpenBlade does not offer.
+        CustomPerformanceSettings? restoredReadback = readbackMatchesSaved switch
+        {
+            true => savedCustom,
+            false => edited,
+            null => null,
+        };
         // The mock stores profile edits but does not run service reconciliation.
         // Publish its independent post-restore observation through the watch
         // stream; discard does not synchronously query or guess the readback.
@@ -4201,9 +4243,75 @@ public sealed partial class MainViewModelTests
             Assert.Equal(edited.Cpu, viewModel.SelectedCustomCpuLevel);
             await PublishStatusAndWaitAsync(client, dispatcher, viewModel, restoredStatus);
         }
-        Assert.Equal(restoredReadback.Cpu, viewModel.SelectedCustomCpuLevel);
-        Assert.Equal(restoredReadback.Gpu, viewModel.SelectedCustomGpuLevel);
+        Assert.Equal(restoredReadback?.Cpu, viewModel.ShownCustomCpuLevel);
+        Assert.Equal(restoredReadback?.Gpu, viewModel.ShownCustomGpuLevel);
         Assert.Equal(savedCustom, viewModel.Profiles.UsbC.CustomPerformance);
+    }
+
+    // Another app can leave Custom at levels OpenBlade does not offer. The pickers
+    // show none, and choosing the saved level again must reach the service.
+    [Fact]
+    public async Task UnofferedCustomLevelsAreShownAsUnknownUntilTheUserChoosesOne()
+    {
+        var client = new FakeServiceClient();
+        var dispatcher = new RecordingDispatcher();
+        await using var viewModel = new MainViewModel(client, dispatcher);
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot baseline = CreateStatus(verified: true, blocked: false);
+        CustomPerformanceSettings saved = CustomPerformanceSettings.Default;
+        ServiceStatusSnapshot known = baseline with
+        {
+            Revision = 2,
+            Message = "Custom at saved levels",
+            Capabilities = baseline.Capabilities! with
+            {
+                PerformancePresets = new HashSet<PerformancePreset>
+                    { PerformancePreset.Balanced, PerformancePreset.Custom },
+                CustomPerformance = new CustomPerformanceCapabilities(new HashSet<CustomPerformanceCombination>
+                    { new(saved.Cpu, saved.Gpu) }),
+            },
+            ActivePowerSource = PowerSource.PluggedIn,
+            ConfirmedState = baseline.ConfirmedState! with
+            {
+                Performance = PerformancePreset.Custom,
+                CustomPerformance = saved,
+            },
+            DesiredState = baseline.DesiredState with
+            {
+                Performance = new(PerformancePreset.Custom, SettingValueSource.PowerProfile),
+                CustomPerformance = saved,
+            },
+        };
+        await PublishStatusAndWaitAsync(client, dispatcher, viewModel, known);
+        Assert.False(viewModel.AreCustomLevelsUnknown);
+        Assert.Equal<CustomPerformanceLevel?>(saved.Cpu, viewModel.ShownCustomCpuLevel);
+
+        var notified = new HashSet<string?>();
+        viewModel.PropertyChanged += (_, args) => notified.Add(args.PropertyName);
+        await PublishStatusAndWaitAsync(client, dispatcher, viewModel, known with
+        {
+            Revision = 3,
+            Message = "Custom at other levels",
+            ConfirmedState = known.ConfirmedState! with { CustomPerformance = null },
+        });
+        Assert.True(viewModel.AreCustomLevelsUnknown);
+        Assert.Null(viewModel.ShownCustomCpuLevel);
+        Assert.Null(viewModel.ShownCustomGpuLevel);
+        Assert.Contains(nameof(MainViewModel.ShownCustomCpuLevel), notified);
+        Assert.Contains(nameof(MainViewModel.ShownCustomGpuLevel), notified);
+        Assert.Equal(saved, viewModel.CurrentCustomPerformanceSettings);
+
+        // A refused change must not present the saved levels as active.
+        client.NextResult = new ControlOperationResult(ControlOperationStatus.Blocked, "Not now.");
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetCustomPerformanceCommand).ExecuteAsync(saved);
+        Assert.True(viewModel.AreCustomLevelsUnknown);
+        Assert.Null(viewModel.ShownCustomCpuLevel);
+
+        client.NextResult = new ControlOperationResult(ControlOperationStatus.Applied, "Applied");
+        await Assert.IsType<AsyncRelayCommand>(viewModel.SetCustomPerformanceCommand).ExecuteAsync(saved);
+        Assert.Equal(saved, client.PerformanceOverride?.CustomPerformance);
+        Assert.Equal<CustomPerformanceLevel?>(saved.Cpu, viewModel.ShownCustomCpuLevel);
+        Assert.Equal<CustomPerformanceLevel?>(saved.Gpu, viewModel.ShownCustomGpuLevel);
     }
 
     [Fact]
@@ -4900,6 +5008,36 @@ public sealed partial class MainViewModelTests
 
         Assert.True(viewModel.CanEditFanControl);
         Assert.True(viewModel.SetFanModeCommand.CanExecute(FanMode.Fixed));
+    }
+
+    [Fact]
+    public async Task CustomGpuBoost_IsShownAndSelectableWhenTheLaptopReportsIt()
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        await viewModel.StartAsync();
+        ServiceStatusSnapshot baseline = CreateStatus(verified: true, blocked: false);
+        CustomPerformanceLevel[] all = Enum.GetValues<CustomPerformanceLevel>();
+        var boost = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.Boost);
+        client.Publish(baseline with
+        {
+            Capabilities = baseline.Capabilities! with
+            {
+                CustomPerformance = new CustomPerformanceCapabilities(
+                    (from cpu in all from gpu in all select new CustomPerformanceCombination(cpu, gpu)).ToHashSet()),
+            },
+            ConfirmedState = baseline.ConfirmedState! with
+            {
+                Performance = PerformancePreset.Custom,
+                CustomPerformance = boost,
+            },
+        });
+        await WaitUntilAsync(() => viewModel.CurrentCustomPerformanceSettings == boost);
+
+        Assert.Equal(all, viewModel.AvailableCustomGpuLevels);
+        Assert.Equal(all, viewModel.AvailableCustomCpuLevels);
+        Assert.True(viewModel.SetCustomPerformanceCommand.CanExecute(
+            new CustomPerformanceSettings(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost)));
     }
 
     [Fact]
@@ -9399,6 +9537,16 @@ public sealed partial class MainViewModelTests
         Assert.Equal("VID 1532 · PID 02C6", viewModel.TroubleshootingUsbDeviceStatus);
         Assert.False(viewModel.HasUntestedPlatformVersion);
         Assert.Equal(string.Empty, viewModel.DashboardTestedPlatformWarningMessage);
+
+        // Two USB products share this number, and status does not say which one it is.
+        client.Publish(stable with
+        {
+            Revision = stable.Revision + 8,
+            Firmware = stable.Firmware! with { ModelNumber = "RZ09-0238" },
+        });
+        await WaitUntilAsync(() =>
+            viewModel.AboutDetectedLaptopStatus == "Razer Blade 15 Advanced (2018), RZ09-0238");
+        Assert.Equal("Unavailable", viewModel.TroubleshootingUsbDeviceStatus);
     }
 
     [Fact]
@@ -12105,6 +12253,9 @@ public sealed partial class MainViewModelTests
             ServiceVersion: "0.1.0-test");
     }
 
+    private static Task WaitUntilAsync(Func<bool> condition) =>
+        OpenBlade.Testing.AsyncTest.WaitUntilAsync(BetweenUpdates(UiUpdateLock, condition));
+
     private static async Task PublishStatusAndWaitAsync(
         FakeServiceClient client,
         RecordingDispatcher dispatcher,
@@ -12180,9 +12331,10 @@ public sealed partial class MainViewModelTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    private static readonly object UiUpdateLock = new();
+
     private sealed class RecordingDispatcher : IUiDispatcher
     {
-        private readonly object invocationSync = new();
         private Action? afterInvoke;
         private int calls;
         private int completedCalls;
@@ -12199,7 +12351,7 @@ public sealed partial class MainViewModelTests
 
         public Task InvokeAsync(Action action, CancellationToken token)
         {
-            lock (invocationSync)
+            lock (UiUpdateLock)
             {
                 token.ThrowIfCancellationRequested();
                 calls++;

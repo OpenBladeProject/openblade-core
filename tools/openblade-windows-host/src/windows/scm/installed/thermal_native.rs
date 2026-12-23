@@ -554,13 +554,14 @@ impl SettleGuard {
 /// The Service's owned-cleanup admission (`thermal_mutation::Cleanup`): the
 /// keyboard Normal release, the owned fan Automatic handback and the owned
 /// HyperBoost exit at Stop, at shutdown and at a confirmed low-power
-/// boundary (the fans at Stop and shutdown only). It names no console user,
+/// boundary (the fans at Stop and shutdown only), and the HyperBoost exit
+/// alone at a console display-off. It names no console user,
 /// SID or logon, because the cleanup is the Service's own and must run with
 /// nobody signed in or the session locked (managed
 /// `ReleaseDriverModeCoreAsync` and `FreshLightingCleanupAdmission`). Every
 /// other check of the console admission stays and runs fresh on each
 /// `authorize`: origin and package trust for the scope (owned-stop trust for
-/// Stop and shutdown, ordinary trust for low power), the lifecycle epoch the
+/// Stop and shutdown, ordinary trust for the others), the lifecycle fence the
 /// scope pinned, a known AC line status, fresh competing-controller absence,
 /// and the exact original mailbox custody and generation through
 /// `ReadCustody::authorize_cleanup`, which names the admitted device.
@@ -577,11 +578,11 @@ pub(super) struct CleanupGuard {
 #[cfg(feature = "service-fan-mutation-v2")]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Cleanup; only the native factory builds the guard.
 impl CleanupGuard {
-    /// Pins the lifecycle fence `scope` is admitted at (`Lifecycle::fence_for`):
-    /// the ordinary epoch for Stop and shutdown, and the exact suspend
-    /// generation for low power. The gate admits neither while the other
-    /// holds, so a Stop capture refuses while suspending and a low-power
-    /// capture refuses once resumed.
+    /// Pins the lifecycle fence `scope` is admitted at (`CleanupScope::fence`):
+    /// the ordinary epoch for Stop and shutdown, the exact suspend
+    /// generation for low power, and the exact clear one for a display-off.
+    /// The gate admits a low-power capture only while suspending and the
+    /// others only while clear.
     pub(super) fn capture(
         origin: Arc<Origin>,
         custody: Arc<dyn ReadCustody>,
@@ -591,10 +592,7 @@ impl CleanupGuard {
             super::thermal_mutation::fatal_admission("lifecycle state lock poisoned")
         })?;
         origin.mutation_artifact()?;
-        let lifecycle = origin
-            .lifecycle
-            .fence_for(scope.write_scope())
-            .ok_or_else(deny)?;
+        let lifecycle = scope.fence(&origin.lifecycle).ok_or_else(deny)?;
         let guard = Arc::new(Self {
             origin,
             custody,
@@ -604,7 +602,7 @@ impl CleanupGuard {
                 openblade_platform_windows::controller_presence::admission::ReadOnlyAdmission::native(),
             ),
         });
-        let proof = guard.admit();
+        let proof = guard.admit(scope);
         guard.verify_health()?;
         proof.map_err(Denial::error)?;
         Ok(guard)
@@ -625,15 +623,28 @@ impl CleanupGuard {
         })
     }
     pub(super) fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit().ok()
+        self.admit(self.scope).ok()
     }
-    /// `authorize` with the reason for a refusal.
-    fn admit(&self) -> Result<ReadAdmission, Denial> {
-        let stop = self.scope == CleanupScope::OwnedStop;
+    /// `authorize` for an exit in flight (`CleanupScope::in_flight`): every
+    /// check runs, against the same pinned fence.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    pub(super) fn authorize_in_flight(&self) -> Option<ReadAdmission> {
+        self.admit(self.scope.in_flight()).ok()
+    }
+    /// The admission of `scope`, this guard's own or its in-flight form, with
+    /// the reason for a refusal.
+    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
+        use crate::loaded_origin::lifetime::through_stop;
+        let stop = scope == CleanupScope::OwnedStop;
         admit_cleanup(
             || {
                 if stop {
                     self.origin.verify_owned_stop().is_ok()
+                } else if scope.is_in_flight() {
+                    through_stop(self.origin.verify(), || self.origin.verify_owned_stop()).is_ok()
                 } else {
                     self.origin.verify().is_ok()
                 }
@@ -641,13 +652,18 @@ impl CleanupGuard {
             || {
                 if stop {
                     self.origin.owned_stop_committed().ok()
+                } else if scope.is_in_flight() {
+                    through_stop(self.origin.committed(), || {
+                        self.origin.owned_stop_committed()
+                    })
+                    .ok()
                 } else {
                     self.origin.committed().ok()
                 }
             },
-            || self.origin.lifecycle.fence_for(self.scope.write_scope()) == Some(self.lifecycle),
+            || scope.fence(&self.origin.lifecycle) == Some(self.lifecycle),
             || power_and_controllers(&self.controllers),
-            || self.custody.authorize_cleanup(self.scope),
+            || self.custody.authorize_cleanup(scope),
         )
     }
 }

@@ -150,6 +150,22 @@ recovery query after process exit can settle the saved baseline or the
 complete expected selection. The displayed profile ID alone cannot settle
 intent. While intent is unresolved, all four display setters remain fenced.
 
+The installed Agent's Display, Battery, GPU and THX endpoints accept as managed
+`SessionAgentPipeServer` does: the next listener is open before the accepted
+connection is served (`pipe::Listener`), so one more client can connect while a
+request runs or a canceled monitor write drains. That client's request is read
+only when the endpoint accepts it, so operations never overlap. The endpoint
+checks once that the client is still connected, after the new listener is open
+and just before it serves the connection, and drops one that has left without
+reading its request. A client that leaves after that check can still have its
+request read and run; managed's pipes have no buffer, so there an unread
+request goes with its client. The Tray's connect deadline is 2 s,
+and a canceled brightness write can hold the endpoint longer than that; its
+next query now waits within its own 8 s deadline. A further client still finds
+the pipe busy, as with managed. The pipes allow three instances where managed
+allows two, because the
+[sign-in lease](../docs/windows-native-agent-sign-in-lease.md) holds one.
+
 The installed Agent's `agent-display-color-write-v1` build answers manual
 setColorProfile with the managed transaction. `color_profile::write` reads the
 panel, HDR state, listed profiles and the current-user scope, default and
@@ -253,13 +269,20 @@ microphone mute indicator request, as managed
 feature and the marker. See
 [Native Agent microphone mute indicator](../docs/windows-native-agent-microphone-mute.md).
 
+The `agent-dynamic-lighting-v1` build (marker `session-dynamic-lighting-v1`)
+tells the Service whether Windows Dynamic Lighting can override the keyboard
+lighting of a listed laptop, as managed `ServiceLampArrayObservationLoop` does.
+`service-dynamic-lighting-v1` publishes it. Both package readers refuse the
+features and the markers. See
+[Native Agent Windows Dynamic Lighting observation](../docs/windows-native-agent-dynamic-lighting.md).
+
 The `agent-special-keys-v1` build (marker `session-special-keys-v1`) reads the
-per-user special-key binding file and runs a bound key's action as the typed
-Service requests the Service already serves, as managed
-`SpecialKeyBindingSource` and `SpecialKeyActionExecutor` do. It has no keyboard
-input stage yet, and a native Service admits a key only when built with
-`service-special-key-bindings-v1` and while its Driver mode is confirmed, so it
-acts on nothing yet.
+per-user special-key binding file, names a press from Raw Input and a low-level
+hook, and runs the bound key's action, as managed `SpecialKeyBindingSource` and
+`SpecialKeyActionExecutor` do: a typed Service request, injected input, the
+microphone's mute toggle, or opening an application or website. A native
+Service admits a key only when built with `service-special-key-bindings-v1` and
+while its Driver mode is confirmed.
 Both package readers refuse the feature and the marker. See
 [Native Agent special keys](../docs/windows-native-agent-special-keys.md).
 
@@ -439,6 +462,10 @@ every catalogued model, before the row, with its own report-4 Fn,
 exclusive-keyboard check and rate-bounded hook reinstall; see
 [Native Agent function row](../docs/windows-native-agent-function-row.md).
 Independent hook health evidence and live Windows validation remain separate.
+
+`openblade-domain::model` holds the exact-model contract row of every admitted
+laptop, compared with the managed classes. The rows enable no write; see
+[Native exact-model contracts](../docs/windows-native-model-contracts.md).
 
 The standalone `openblade-domain::function_row` module consumes a single typed
 observation per edge. It keeps Windows hook pairing and recovery separate from
@@ -642,6 +669,9 @@ See the [packaging contract](../docs/rust-boundaries.md#dormant-windows-packagin
 for provenance, notices and upgrade behavior, and the [active product contract](../docs/rust-boundaries.md#active-codec-and-selected-profile-merge-stage-7)
 for mandatory loading. Installed and developer payloads carry the native DLL,
 provenance and notices.
+
+`build/Build-NativeRoles.ps1` builds the native Service and Session Agent images
+the same way; see [building the native role images](../docs/windows-native-role-build.md).
 
 Run the pure comparison against a trusted, explicitly built Windows DLL:
 

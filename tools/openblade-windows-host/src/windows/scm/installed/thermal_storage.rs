@@ -250,9 +250,11 @@ fn decode(bytes: &[u8]) -> io::Result<Value> {
     serde_json::from_slice(bytes).map_err(io::Error::other)
 }
 // Managed PersistentOverrideStore.CurrentSchemaVersion. Schema 9 added keyboard
-// effect control and schema 10 lighting zone controls; schema 8 is the oldest
-// document whose fan details this bounded reader accepts without migration.
-const OVERRIDE_SCHEMA: i64 = 10;
+// effect control, schema 10 lighting zone controls and schema 11 Custom GPU
+// Boost; schema 8 is the oldest document whose fan details this bounded reader
+// accepts without migration.
+const OVERRIDE_SCHEMA: i64 = 11;
+const OVERRIDE_ZONE_CONTROL_SCHEMA: i64 = 10;
 const OVERRIDE_KEYBOARD_EFFECT_SCHEMA: i64 = 9;
 const OVERRIDE_FAN_DETAIL_SCHEMA: i64 = 8;
 fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
@@ -277,11 +279,14 @@ fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
         .ok_or_else(denied)?;
     // Managed rejects these before typed migration, so the document is invalid
     // rather than preserved for later migration.
-    if configuration::legacy_lighting_intent(
-        &Value::Object(root.clone()),
-        schema < OVERRIDE_SCHEMA,
-        schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA,
-    ) {
+    let whole = Value::Object(root.clone());
+    if schema < OVERRIDE_SCHEMA && configuration::gpu_boost(&whole)
+        || configuration::legacy_lighting_intent(
+            &whole,
+            schema < OVERRIDE_ZONE_CONTROL_SCHEMA,
+            schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA,
+        )
+    {
         return Err(denied());
     }
     if schema < OVERRIDE_FAN_DETAIL_SCHEMA {
@@ -356,7 +361,7 @@ fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
     if let Some(v) = value.get("customPerformance").filter(|v| !v.is_null()) {
         members(v, &["cpu", "gpu", "maximumFans", "gpuClockOffsets"])?;
         if !matches!(v["cpu"].as_i64(), Some(0..=3))
-            || !matches!(v["gpu"].as_i64(), Some(0..=2))
+            || !matches!(v["gpu"].as_i64(), Some(0..=3))
             || v.get("maximumFans").is_some_and(|v| !v.is_boolean())
         {
             return Err(denied());
@@ -927,6 +932,8 @@ impl Storage {
             sid: owner.user_sid,
             caller_pid: owner.caller_pid,
             session: owner.session,
+            #[cfg(feature = "service-lighting-policy-v1")]
+            owner: owner.owner,
         })
     }
     /// Settles native HyperBoost ownership with no firmware write, after an
@@ -2151,6 +2158,10 @@ pub(super) struct HyperBoostOwner {
     pub(super) sid: String,
     pub(super) caller_pid: u32,
     pub(super) session: u32,
+    /// The generation that entered: its rows' `owner`, which no other
+    /// process writes.
+    #[cfg(feature = "service-lighting-policy-v1")]
+    pub(super) owner: String,
 }
 /// The journal fields of one performance row but its progress
 /// (`Storage::record`).
@@ -2197,9 +2208,9 @@ fn committed_aggregate(
     fn file(v: Option<&[u8]>) -> ConfigFile<'_> {
         v.map_or(ConfigFile::Missing, ConfigFile::Bytes)
     }
-    // Schemas 25 to 27 are read as managed ProfileStore reads them: lighting and
-    // cooling pad members newer than the document are rejected, and schema 26
-    // also gets the
+    // Schemas 25 to 28 are read as managed ProfileStore reads them: lighting and
+    // cooling pad members and Custom GPU Boost newer than the document are
+    // rejected, and schema 26 also gets the
     // PreserveLegacyIndependentProfileIntent normalisation below. Schema 24 and
     // older are refused: with service-profiles-v1 the open migrated them first,
     // so they reach this only on other lanes or when that migration was not
@@ -2224,6 +2235,7 @@ fn committed_aggregate(
         .into_iter()
         .any(|document| configuration::legacy_lighting_intent(document, schema < 27, schema < 26))
         || (schema < configuration::COOLING_PAD_SCHEMA && configuration::cooling_pad_entry(&doc))
+        || (schema < configuration::GPU_BOOST_SCHEMA && configuration::gpu_boost(&doc))
     {
         return Err(denied());
     }

@@ -1175,6 +1175,10 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
         let mode = enabled
             .zip(effect)
             .and_then(|(enabled, effect)| LogoMode::decode(enabled, effect));
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        if mode.is_none() {
+            self.reader.queries.reject_logo();
+        }
         run.job.confirm_logo(mode);
         Some(mode)
     }

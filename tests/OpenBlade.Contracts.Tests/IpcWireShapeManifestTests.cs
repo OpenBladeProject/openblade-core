@@ -108,8 +108,10 @@ public sealed class IpcWireShapeManifestTests
             91 => "DE09D4A668CFE07994C19270C9668E9711E35E190029194BA5076526B783D52A",
             // Protocol 92 adds cooling-pad settings to power and application profiles.
             92 => "16018C344FB571E7C1AD4CB1DA5D46749F48CE730D606C422AE1D54A2D7D2198",
-            // Protocol 93 admits confirmed Custom with unreported levels; JSON fields and types equal 92.
-            93 => "16018C344FB571E7C1AD4CB1DA5D46749F48CE730D606C422AE1D54A2D7D2198",
+            // Protocol 93 adds the read-only firmware GPU mode and native panel mode readouts.
+            93 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
+            // Protocol 94 admits GPU Boost in Custom levels; JSON fields and types are unchanged.
+            94 => "29127152A437C5080B84BE0AF1C8B7E77744B278C344564BC05996E9423677B2",
             _ => null,
         };
 

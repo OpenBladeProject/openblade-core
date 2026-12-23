@@ -50,14 +50,15 @@ OpenBlade хранит отдельные настройки для адапте
 ## Поддерживаемые ноутбуки
 
 Для OpenBlade нужна **Windows 11 x64 версии 24H2 или новее**. Поддерживаются
-отдельные модели Blade 14, 15, 16, 17, 18 и Pro 17. Набор функций зависит от модели.
+отдельные модели Blade 14, 15, 16, 17, 18, Pro 17 и Stealth 13. Набор функций зависит от модели.
 
 <details>
-<summary><strong>Все 25 моделей по годам выпуска</strong></summary>
+<summary><strong>Все 39 моделей по годам выпуска</strong></summary>
 
 | Ноутбук | Номер модели |
 | --- | --- |
 | Razer Blade 16 (2026) | `RZ09-0581` |
+| Razer Blade 18 (2026) | `RZ09-0582` |
 | Razer Blade 16 (2025) | `RZ09-0528` |
 | Razer Blade 18 (2025) | `RZ09-0529` |
 | Razer Blade 14 (2025) | `RZ09-0530` |
@@ -67,6 +68,7 @@ OpenBlade хранит отдельные настройки для адапте
 | Razer Blade 16 (2023) | `RZ09-0483` |
 | Razer Blade 14 (2023) | `RZ09-0482` |
 | Razer Blade 18 (2023) | `RZ09-0484` |
+| Razer Blade 15 (2023) | `RZ09-0485` |
 | Razer Blade 14 (2022) | `RZ09-0427` |
 | Razer Blade 15 (2022) | `RZ09-0421` |
 | Razer Blade 17 (2022) | `RZ09-0423` |
@@ -74,14 +76,26 @@ OpenBlade хранит отдельные настройки для адапте
 | Razer Blade 17 (середина 2021 года) | `RZ09-0406` |
 | Razer Blade 15 Advanced (середина 2021 года) | `RZ09-0409` |
 | Razer Blade 15 Base (начало 2021 года) | `RZ09-0369` |
+| Razer Blade 15 Base (середина 2021 года) | `RZ09-0410` |
+| Razer Blade 15 Advanced (начало 2021 года) | `RZ09-0367` |
+| Razer Blade Pro 17 (начало 2021 года) | `RZ09-0368` |
 | Razer Blade 15 Base (начало 2020 года) | `RZ09-0328` |
 | Razer Blade 15 Advanced (начало 2020 года) | `RZ09-0330` |
 | Razer Blade 15 Base (конец 2020 года) | `RZ09-0351` |
+| Razer Blade Pro 17 (начало 2020 года) | `RZ09-0329` |
+| Razer Blade Stealth 13 (начало 2020 года) | `RZ09-03102` |
+| Razer Blade Stealth 13 (конец 2020 года) | `RZ09-0327` |
 | Razer Blade 15 Advanced (середина 2019 года) | `RZ09-0301` |
 | Razer Blade 15 Advanced (конец 2019 года) | `RZ09-0313` |
 | Razer Blade 15 Base (2019) | `RZ09-0300` |
 | Razer Blade Pro 17 (2019) | `RZ09-0287` |
 | Razer Blade Pro 17 (конец 2019 года) | `RZ09-0314` |
+| Razer Blade 15 Advanced (начало 2019 года) | `RZ09-0288` |
+| Razer Blade 15 Studio Edition (конец 2019 года) | `RZ09-03135` |
+| Razer Blade Stealth 13 (начало 2019 года) | `RZ09-0281` |
+| Razer Blade Stealth 13 (конец 2019 года) | `RZ09-0310` |
+| Razer Blade 15 Advanced (2018, чёрный или Mercury White) | `RZ09-0238` |
+| Razer Blade 15 Base (2018) | `RZ09-0270` |
 
 См. [функции и результаты тестирования по моделям](docs/ru-RU/experimental-blade-support.md).
 

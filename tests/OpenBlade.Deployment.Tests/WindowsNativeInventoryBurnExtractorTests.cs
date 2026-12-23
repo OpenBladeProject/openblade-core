@@ -24,7 +24,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
     private const string SignedFixtureSha256 = "cc01de2afa4b92cf4756d0565eb2baddd1a50344b900f483405badbfa8f5b5b6";
     private const string ProductSizeFixtureSha256 = "65c49b47ab7421f7316f52dd1dde3a257e008b8ae1fbb0d5c74162800e596fda";
     private const string InventorySha256 = "c11e8bd73c0f9926e76f69b9df9af1bb510d4c0fe4413fbe22e3e7964ecdba09";
-    private const string CanonicalPath = WindowsNativeRoleInventory.ResourcePath;
+    private static readonly string CanonicalPath = WindowsNativePayloadPaths.SharedFixture.Inventory;
     private const int PeOffset = 128;
     private const int Optional = PeOffset + 24;
     private const int BurnOffset = 512;
@@ -87,6 +87,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             var proof = await WindowsNativePackageRoleProof.ReadFixtureAsync(path, signed.ManifestBytes,
                 signed.SignatureBytes, signed.Policy, selected, profile);
             Assert.Equal(selected, proof.Identity);
+            Assert.False(proof.KeepsRolesInNativeFolder);
             Assert.Equal(("OpenBlade.Service.exe", serviceMember, 337920, ServiceSha256),
                 (proof.Service.InstalledName, proof.Service.CabinetMember, proof.Service.Length, proof.Service.Sha256));
             Assert.Equal(("OpenBlade.SessionAgent.exe", agentMember, 144896, AgentSha256),
@@ -171,7 +172,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
                 case "duplicate-owner": net.Add(new XElement(Reference("Agent"))); break;
                 case "setup-external": PayloadWithId("OpenBladeSetup").SetAttributeValue("Packaging", "external"); break;
                 case "wrong-role-name":
-                    service.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service));
+                    service.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service));
                     break;
                 case "case-alias":
                     service.SetAttributeValue("FilePath", @"payload\OPENBLADE.SERVICE.EXE");
@@ -543,6 +544,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
     [InlineData("missing", "both native roles")]
     [InlineData("swapped", "authenticated role inventory")]
     [InlineData("alias", "not canonical and unique")]
+    [InlineData("installed-name", "not canonical and unique")]
     [InlineData("external", "attached payload mapping")]
     [InlineData("length", "attached payload mapping")]
     [InlineData("hash", "Burn payload digest")]
@@ -570,12 +572,13 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             switch (mutation)
             {
                 case "swapped":
-                    service.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.SessionAgent));
-                    agent.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service));
+                    service.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.SessionAgent));
+                    agent.SetAttributeValue("FilePath", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service));
                     break;
                 case "alias":
-                    service.SetAttributeValue("FilePath", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service).ToUpperInvariant());
+                    service.SetAttributeValue("FilePath", @"payload\" + WindowsNativeRoleInventory.FileName(WindowsNativeRole.Service).ToUpperInvariant());
                     break;
+                case "installed-name": service.SetAttributeValue("FilePath", @"payload\OpenBlade.Service.exe"); break;
                 case "external": service.SetAttributeValue("Packaging", "external"); break;
                 case "length": service.SetAttributeValue("FileSize", 8); break;
                 case "hash": service.SetAttributeValue("Hash", new string('0', 128)); break;
@@ -620,7 +623,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         }
     }
 
-    private static byte[] Resource() =>
+    internal static byte[] Resource() =>
         [.. "OpenBlade.WindowsNativeRoles\0v1\0win-x64\0"u8,
          .. Convert.FromHexString(new string('a', 40)),
          255, 255, 1, 0, 2, 0, 3, 0,
@@ -763,6 +766,36 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         return Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent);
     }
 
+    // The layout to author: the native files in their own folder beside a whole managed payload.
+    internal static byte[] SeparateBundle(byte[] inventory, byte[] service, byte[] agent,
+        IReadOnlyDictionary<string, byte[]> managedFiles, Action<XElement>? editManifest = null) =>
+        Bundle(inventory, includeRoles: true, authored: true, serviceImage: service, agentImage: agent,
+            managedFiles: managedFiles, editManifest: MoveToSeparateFolder + editManifest);
+
+    // The same folder in the single-package bundle that the WiX fixture authors.
+    internal static byte[] SeparateFixtureBundle(Action<XElement>? editManifest = null) =>
+        Bundle(Resource(), includeRoles: true, editManifest: MoveToSeparateFolder + editManifest);
+
+    private static void MoveToSeparateFolder(XElement root)
+    {
+        var paths = WindowsNativePayloadPaths.Separate;
+        foreach (var (id, path) in new[]
+        {
+            ("Inventory", paths.Inventory), ("Service", paths.Role(WindowsNativeRole.Service)),
+            ("Agent", paths.Role(WindowsNativeRole.SessionAgent)),
+        })
+        {
+            root.Elements(Burn + "Payload").Single(element => (string?)element.Attribute("Id") == id)
+                .SetAttributeValue("FilePath", path);
+        }
+    }
+
+    internal static byte[] ManagedOnlyBundle(IReadOnlyDictionary<string, byte[]> managedFiles) =>
+        Bundle(Resource(), includeRoles: true, authored: true, managedFiles: managedFiles, omitInventory: true);
+
+    internal static byte[] SharedBundle(byte[] inventory, IReadOnlyDictionary<string, byte[]> managedFiles) =>
+        Bundle(inventory, includeRoles: true, authored: true, managedFiles: managedFiles);
+
     private static byte[] Bundle(byte[] resource, Action<XElement>? editManifest = null,
         Action<byte[]>? editCabinet = null, bool extraMember = false, bool includeRoles = false, bool authored = false,
         byte[]? serviceImage = null, byte[]? agentImage = null,
@@ -783,7 +816,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             members.Add(("a" + index++, setup)); members.Add(("a" + index++, service));
             members.Add(("a" + index++, agent)); members.Add(("a" + index++, new byte[] { 2 }));
             foreach (var bytes in managedFiles.Values) { members.Add(("a" + index++, bytes)); }
-            attached = Cabinet([.. members]);
+            attached = WixPayloadCabinet([.. members]);
         }
         editCabinet?.Invoke(attached);
 
@@ -803,8 +836,8 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
         if (includeRoles)
         {
             root.Element(Burn + "Registration")!.SetAttributeValue("Version", LocalDevVersion);
-            root.Add(Payload("Service", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.Service), "a2", service),
-                Payload("Agent", WindowsNativeRoleInventory.PayloadPath(WindowsNativeRole.SessionAgent), "a3", agent));
+            root.Add(Payload("Service", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.Service), "a2", service),
+                Payload("Agent", WindowsNativePayloadPaths.SharedFixture.Role(WindowsNativeRole.SessionAgent), "a3", agent));
             XElement owner = root.Element(Burn + "Chain")!.Element(Burn + "ExePackage")!;
             owner.Elements().Last().Remove();
             owner.AddFirst(new XElement(Burn + "PayloadRef", new XAttribute("Id", "OpenBladeSetup")));
@@ -892,7 +925,7 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
             new XAttribute("SourcePath", source), new XAttribute("Container", "WixAttachedContainer"),
             new XAttribute("Packaging", "embedded"), Size(bytes), Hash(bytes));
 
-    private static byte[] WithCertificateTables(byte[] unsigned)
+    internal static byte[] WithCertificateTables(byte[] unsigned)
     {
         int uxEnd = StubSize + ReadU32(unsigned, BurnOffset + 48);
         int engine = (uxEnd + 7) & ~7;
@@ -924,49 +957,94 @@ public sealed class WindowsNativeInventoryBurnExtractorTests
 
     private static byte[] Cabinet(params (string Name, byte[] Bytes)[] members)
     {
-        int dataOffset = 44 + members.Sum(member => 17 + member.Name.Length);
-        int length = members.Sum(member => member.Bytes.Length);
-        int blocks = Math.Max(1, (length + 32767) / 32768);
-        byte[] cabinet = new byte[dataOffset + 8 * blocks + length];
-        "MSCF"u8.CopyTo(cabinet);
-        U32(cabinet, 8, (uint)cabinet.Length);
-        U32(cabinet, 16, 44);
-        cabinet[24] = 3;
-        cabinet[25] = 1;
-        U16(cabinet, 26, 1);
-        U16(cabinet, 28, (ushort)members.Length);
-        U32(cabinet, 36, (uint)dataOffset);
-        U16(cabinet, 40, checked((ushort)blocks));
-
-        int cursor = 44;
         int offset = 0;
-        byte[] expanded = new byte[length];
+        var entries = new List<CabinetEntry>();
         foreach ((string name, byte[] bytes) in members)
         {
-            U32(cabinet, cursor, (uint)bytes.Length);
-            U32(cabinet, cursor + 4, (uint)offset);
-            U16(cabinet, cursor + 14, 0x20);
-            Encoding.ASCII.GetBytes(name).CopyTo(cabinet, cursor + 16);
-            cursor += 17 + name.Length;
-            bytes.CopyTo(expanded, offset);
+            entries.Add(new(name, 0, offset, bytes.Length));
             offset += bytes.Length;
         }
 
-        cursor = dataOffset;
-        for (int block = 0; block < blocks; block++)
+        return Cabinet(entries, [[.. members.SelectMany(member => member.Bytes)]]);
+    }
+
+    // WiX stores equal files once. The first copy starts a folder, and so does the file after another copy.
+    internal static byte[] WixPayloadCabinet(params (string Name, byte[] Bytes)[] members)
+    {
+        var entries = new List<CabinetEntry>();
+        var folders = new List<List<byte>> { new() };
+        bool startFolder = false;
+        for (int index = 0; index < members.Length; index++)
         {
-            int count = Math.Min(32768, length - block * 32768);
-            U16(cabinet, cursor + 4, (ushort)count); U16(cabinet, cursor + 6, (ushort)count);
-            expanded.AsSpan(block * 32768, count).CopyTo(cabinet.AsSpan(cursor + 8));
-            cursor += 8 + count;
+            (string name, byte[] bytes) = members[index];
+            int first = Array.FindIndex(members, member => member.Bytes.AsSpan().SequenceEqual(bytes));
+            if (first < index)
+            {
+                entries.Add(entries[first] with { Name = name });
+                startFolder = true;
+                continue;
+            }
+
+            startFolder |= members.Skip(index + 1).Any(member => member.Bytes.AsSpan().SequenceEqual(bytes));
+            if (startFolder && folders[^1].Count != 0)
+            {
+                folders.Add([]);
+            }
+
+            startFolder = false;
+            entries.Add(new(name, folders.Count - 1, folders[^1].Count, bytes.Length));
+            folders[^1].AddRange(bytes);
+        }
+
+        return Cabinet(entries, [.. folders.Select(folder => folder.ToArray())]);
+    }
+
+    internal sealed record CabinetEntry(string Name, int Folder, int Offset, int Size);
+
+    internal static byte[] Cabinet(IReadOnlyList<CabinetEntry> entries, IReadOnlyList<byte[]> folders)
+    {
+        const int block = 32768;
+        int fileTable = 36 + (8 * folders.Count);
+        byte[] cabinet = new byte[fileTable + entries.Sum(entry => 17 + entry.Name.Length)
+            + folders.Sum(folder => (8 * folder.Chunk(block).Count()) + folder.Length)];
+        "MSCF"u8.CopyTo(cabinet);
+        U32(cabinet, 8, (uint)cabinet.Length);
+        U32(cabinet, 16, (uint)fileTable);
+        cabinet[24] = 3;
+        cabinet[25] = 1;
+        U16(cabinet, 26, (ushort)folders.Count);
+        U16(cabinet, 28, (ushort)entries.Count);
+
+        int cursor = fileTable;
+        foreach (CabinetEntry entry in entries)
+        {
+            U32(cabinet, cursor, (uint)entry.Size);
+            U32(cabinet, cursor + 4, (uint)entry.Offset);
+            U16(cabinet, cursor + 8, (ushort)entry.Folder);
+            U16(cabinet, cursor + 14, 0x20);
+            Encoding.ASCII.GetBytes(entry.Name).CopyTo(cabinet, cursor + 16);
+            cursor += 17 + entry.Name.Length;
+        }
+
+        for (int index = 0; index < folders.Count; index++)
+        {
+            byte[][] blocks = [.. folders[index].Chunk(block)];
+            U32(cabinet, 36 + (8 * index), (uint)cursor);
+            U16(cabinet, 40 + (8 * index), checked((ushort)blocks.Length));
+            foreach (byte[] bytes in blocks)
+            {
+                U16(cabinet, cursor + 4, (ushort)bytes.Length); U16(cabinet, cursor + 6, (ushort)bytes.Length);
+                bytes.CopyTo(cabinet, cursor + 8);
+                cursor += 8 + bytes.Length;
+            }
         }
 
         return cabinet;
     }
 
-    private static void U16(byte[] bytes, int offset, ushort value) =>
+    internal static void U16(byte[] bytes, int offset, ushort value) =>
         BinaryPrimitives.WriteUInt16LittleEndian(bytes.AsSpan(offset), value);
-    private static void U32(byte[] bytes, int offset, uint value) =>
+    internal static void U32(byte[] bytes, int offset, uint value) =>
         BinaryPrimitives.WriteUInt32LittleEndian(bytes.AsSpan(offset), value);
     private static int ReadU32(byte[] bytes, int offset) =>
         checked((int)BinaryPrimitives.ReadUInt32LittleEndian(bytes.AsSpan(offset)));

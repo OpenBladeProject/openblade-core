@@ -8,6 +8,7 @@ public sealed class CustomPerformanceContractTests
     [InlineData(CustomPerformanceLevel.Low, CustomPerformanceLevel.Low)]
     [InlineData(CustomPerformanceLevel.Medium, CustomPerformanceLevel.High)]
     [InlineData(CustomPerformanceLevel.High, CustomPerformanceLevel.Medium)]
+    [InlineData(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost)]
     public void Settings_AcceptsCapturedValidPairs(
         CustomPerformanceLevel cpu,
         CustomPerformanceLevel gpu)
@@ -31,8 +32,12 @@ public sealed class CustomPerformanceContractTests
         Assert.False(caps.Supports(highHigh));
         Assert.False(caps.Supports(boost));
         Assert.False(caps.Supports(CustomPerformanceSettings.Default with { MaximumFans = true }));
+        Assert.False(caps.Supports(new(CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost)));
+        // Level 4 is Synapse's CPU overclocking level and never a setting.
         Assert.Throws<ArgumentException>(() => new CustomPerformanceSettings(
-            CustomPerformanceLevel.Low, CustomPerformanceLevel.Boost));
+            (CustomPerformanceLevel)4, CustomPerformanceLevel.High));
+        Assert.Throws<ArgumentException>(() => new CustomPerformanceSettings(
+            CustomPerformanceLevel.High, (CustomPerformanceLevel)4));
     }
 
     [Fact]

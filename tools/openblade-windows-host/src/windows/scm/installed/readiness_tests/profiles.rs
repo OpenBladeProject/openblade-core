@@ -8,7 +8,7 @@ use openblade_domain::profile_set::{
 };
 
 const STORED: &str = "Profiles stored without automatic hardware application.";
-const VECTORS: &str = include_str!("../../../../../tests/data/profile-set-vectors-v28.json");
+const VECTORS: &str = include_str!("../../../../../tests/data/profile-set-vectors-v29.json");
 const NAMES: [&str; 3] = [
     "profiles.json",
     "battery-preferences.json",
@@ -22,7 +22,7 @@ fn saved(files: &MemoryFiles) -> Value {
 
 fn update_request(n: u8, profiles: &Value) -> Value {
     json!({
-        "operation": "updateProfiles", "version": 93,
+        "operation": "updateProfiles", "version": 94,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "profiles": profiles,
     })
@@ -30,7 +30,7 @@ fn update_request(n: u8, profiles: &Value) -> Value {
 
 fn result(status: u8, message: &str, n: u8) -> Value {
     json!({
-        "frame": "response", "version": 93,
+        "frame": "response", "version": 94,
         "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"),
         "success": true, "error": null, "status": null,
         "result": {"status": status, "message": message},
@@ -146,7 +146,7 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     assert_eq!(response, result(0, STORED, 1));
     let [profile, stored_preferences, marker] = documents(&files);
     assert_eq!(profile, expected_profile_document(&profiles, &prior_set));
-    assert!(profile.starts_with(b"{\r\n  \"schemaVersion\": 28,\r\n  \"profiles\": {\r\n"));
+    assert!(profile.starts_with(b"{\r\n  \"schemaVersion\": 29,\r\n  \"profiles\": {\r\n"));
     assert!(
         String::from_utf8(profile.clone())
             .unwrap()
@@ -157,7 +157,7 @@ async fn installed_update_profiles_stores_the_managed_aggregate_and_publishes_it
     assert_eq!(
         marker,
         preferences::commit_marker(
-            28,
+            29,
             &crate::configuration::digest_hex(&profile),
             &crate::configuration::digest_hex(&stored_preferences),
         )
@@ -477,7 +477,7 @@ async fn installed_update_profiles_serialises_concurrent_requests() {
     assert_eq!(
         marker,
         preferences::commit_marker(
-            28,
+            29,
             &crate::configuration::digest_hex(&profile),
             &crate::configuration::digest_hex(&stored_preferences),
         )
@@ -626,7 +626,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
     let text = |value: Option<&Json>| value.and_then(Json::text).map(str::to_owned);
     let seed = profile_set::json::write(
         &Json::Object(vec![
-            ("schemaVersion".into(), Json::int(28)),
+            ("schemaVersion".into(), Json::int(29)),
             ("profiles".into(), base.clone()),
         ]),
         true,
@@ -643,7 +643,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let files = MemoryFiles::default();
         files.profiles(1);
         let marker = json!({
-            "schemaVersion": 28,
+            "schemaVersion": 29,
             "profileSha256": crate::configuration::digest_hex(&seed),
             "preferencesSha256": crate::configuration::digest_hex(&files.bytes.lock().unwrap()[NAMES[1]]),
         });
@@ -659,7 +659,7 @@ async fn installed_update_profiles_answers_the_managed_vector_corpus() {
         let payload = profile_set::json::write(
             &Json::Object(vec![
                 ("operation".into(), Json::string("updateProfiles")),
-                ("version".into(), Json::int(93)),
+                ("version".into(), Json::int(94)),
                 (
                     "requestId".into(),
                     Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),
@@ -791,6 +791,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // The lighting ownership and restore after it.
     #[cfg(feature = "service-lighting-restore-v1")]
     let expected = format!("{expected},service-lighting-restore-v1");
+    // The Windows Dynamic Lighting advisory after it.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    let expected = format!("{expected},service-dynamic-lighting-v1");
     // The special-key binding capability after it.
     #[cfg(feature = "service-special-key-bindings-v1")]
     let expected = format!("{expected},service-special-key-bindings-v1");

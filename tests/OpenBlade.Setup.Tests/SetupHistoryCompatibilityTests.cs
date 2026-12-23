@@ -4,10 +4,11 @@ using OpenBlade.NativeCustody;
 using OpenBlade.Deployment;
 using OpenBlade.Deployment.Tests;
 using OpenBlade.Setup;
+using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed partial class SetupCommandRunnerTests
+public sealed class SetupHistoryCompatibilityTests
 {
     [Fact]
     public async Task ManagedFailureRestoresHealthyPinnedReaderAfterNewHistoryAdmissionAndPayloadRollback()

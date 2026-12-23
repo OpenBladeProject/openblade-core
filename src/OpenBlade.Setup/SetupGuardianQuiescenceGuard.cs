@@ -52,8 +52,7 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
                         throw new InvalidOperationException("A fan-stop guardian process has an unexpected executable identity.");
                     }
                     string parent = Path.GetDirectoryName(full)!;
-                    if (string.Equals(parent, paths.InstallDirectory, StringComparison.OrdinalIgnoreCase) ||
-                        full.StartsWith(paths.InstallDirectory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase) ||
+                    if (IsBeneath(full, paths.InstallDirectory) || IsBeneath(full, paths.NativeStoreDirectory) ||
                         SetupPaths.IsExactTransactionSiblingDirectory(parent, paths.ProgramFilesRoot))
                     {
                         throw new InvalidOperationException("The installed fan-stop guardian is still running. Setup will preserve its payload and evidence.");
@@ -70,6 +69,9 @@ internal sealed class SetupGuardianQuiescenceGuard(SetupPaths paths, ISetupProce
             throw new InvalidOperationException("Setup could not establish that the fan-stop guardian is quiescent. Preserve its process and evidence.", error);
         }
     }
+
+    private static bool IsBeneath(string path, string directory) =>
+        path.StartsWith(directory + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase);
 
     private FileAttributes? ReadIfPresent(string path)
     {

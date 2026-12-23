@@ -75,6 +75,12 @@ default-fn-layer = [
 # WindowsSpecialKeyInputSender's media and shortcut sequences through one
 # SendInput call. It needs no windows-sys feature beyond the base set.
 key-input = []
+# The current-user effects of the special keys' actions beside that input: the
+# default microphone's mute toggle through Core Audio and opening an
+# application or a website through ShellExecuteEx, as the signed-in user and
+# with nothing in the target interpreted. It needs no windows-sys feature
+# beyond the base set.
+special-key-actions = ["key-input"]
 # The current-user low-level keyboard hook of the special-keys role: its own
 # thread and owner token, a lock-free decision per physical edge, and a
 # reinstall request for a hook Windows removed. It needs no windows-sys feature
@@ -94,6 +100,14 @@ snap-tap-hook = []
 # RazerSnapTapDriverTransport and RazerSnapTapHookSession), over an injected
 # device file. Pure; no product feature selects it yet.
 snap-tap-driver = []
+# The current-user reads of the Windows Dynamic Lighting advisory: the present
+# LampArray interfaces through SetupAPI interface properties and one HKCU value.
+# Queries only; it opens no device.
+dynamic-lighting = [
+    "windows-sys/Win32_Devices_DeviceAndDriverInstallation",
+    "windows-sys/Win32_Devices_HumanInterfaceDevice",
+    "windows-sys/Win32_Devices_Properties",
+]
 
 foreground-watcher = ["windows-sys/Win32_UI_Accessibility"]
 foreground-watcher-replay = ["foreground-watcher"]

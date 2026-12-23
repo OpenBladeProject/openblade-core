@@ -174,10 +174,7 @@ pub fn custom_performance(json: &Json) -> Decoded<CustomPerformance> {
         maximum_fans: object.or("maximumFans", false, boolean)?,
         gpu_clock_offsets: object.optional("gpuClockOffsets", gpu_clock_offsets)?,
     };
-    if settings.cpu.is_defined()
-        && settings.gpu.is_defined()
-        && settings.gpu != CustomPerformanceLevel::BOOST
-    {
+    if settings.cpu.is_defined() && settings.gpu.is_defined() {
         Ok(settings)
     } else {
         Err(Malformed)

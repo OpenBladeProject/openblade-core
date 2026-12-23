@@ -109,7 +109,7 @@ internal sealed class FanRpmQueryRunFactory : IFanRpmQueryRunFactory
         {
             if (opened.Value is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     opened.Value,
                     timeProvider,
                     cleanupDrainTimeout,
@@ -121,7 +121,7 @@ internal sealed class FanRpmQueryRunFactory : IFanRpmQueryRunFactory
 
         if (cancellationToken.IsCancellationRequested)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 opened.Value,
                 timeProvider,
                 cleanupDrainTimeout,
@@ -288,7 +288,7 @@ internal sealed class FanRpmQueryPort : IFanRpmQueryPort
         actor = null;
         if (current is not null)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 current,
                 timeProvider,
                 cleanupDrainTimeout,

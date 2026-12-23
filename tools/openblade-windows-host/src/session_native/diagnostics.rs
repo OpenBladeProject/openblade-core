@@ -8,9 +8,6 @@ struct Classified {
     event: Event,
     error: io::Error,
     attempted: bool,
-    /// The first-instance pipe claim failed because another Agent owns it; the
-    /// OS error that said so.
-    conflict: Option<i32>,
 }
 
 impl fmt::Display for Classified {
@@ -45,10 +42,6 @@ fn classified(error: &io::Error) -> Option<&Classified> {
 }
 
 fn attach(error: io::Error, event: Event, attempted: bool) -> io::Error {
-    attach_as(error, event, attempted, None)
-}
-
-fn attach_as(error: io::Error, event: Event, attempted: bool, conflict: Option<i32>) -> io::Error {
     if classified(&error).is_some() {
         return error;
     }
@@ -58,7 +51,6 @@ fn attach_as(error: io::Error, event: Event, attempted: bool, conflict: Option<i
             event,
             error,
             attempted,
-            conflict,
         },
     )
 }
@@ -80,41 +72,6 @@ pub(crate) fn is_origin(error: &io::Error) -> bool {
     )
 }
 
-// A first-instance claim that finds the pipe owned fails with access denied or
-// pipe busy. Managed returns 0 quietly when another Agent owns its pipes, so
-// that failure is tagged and the exit classification treats it as quiet.
-#[cfg_attr(
-    not(any(
-        feature = "agent-battery-report-v1",
-        feature = "agent-display-query-v1",
-        feature = "agent-gpu-v1"
-    )),
-    allow(dead_code)
-)]
-pub(super) fn claim(error: io::Error) -> io::Error {
-    const ERROR_ACCESS_DENIED: i32 = 5;
-    const ERROR_PIPE_BUSY: i32 = 231;
-    let conflict = error
-        .raw_os_error()
-        .filter(|code| matches!(*code, ERROR_ACCESS_DENIED | ERROR_PIPE_BUSY));
-    let event = Event::Listener(error.kind(), error.raw_os_error());
-    attach_as(error, event, false, conflict)
-}
-
-/// The OS error of a tagged claim conflict.
-#[cfg_attr(test, allow(dead_code))]
-pub(crate) fn claim_conflict(error: &io::Error) -> Option<i32> {
-    classified(error).and_then(|cause| cause.conflict)
-}
-
-// Only the endpoints that serve a pipe claim a listener.
-#[cfg_attr(
-    not(any(
-        feature = "agent-battery-report-v1",
-        feature = "agent-display-query-v1"
-    )),
-    allow(dead_code)
-)]
 pub(super) fn listener(error: io::Error) -> io::Error {
     let event = Event::Listener(error.kind(), error.raw_os_error());
     attach(error, event, false)
