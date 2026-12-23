@@ -635,7 +635,8 @@ impl Runtime {
                 else { "Last battery observation expired or unavailable; new writes require fresh admission.".into() };
             let public = base.battery_projection(None,observation,&message);
             super::super::mailbox_read::project_private_policy(public,crate::service_status::PrivatePolicyFamily::Battery, |base| {
-                Ok(base.battery_projection(Some(retained.storage.desired_battery(source)?),None,"").bind_private_user(&retained.sid))
+                let (desired, limit, protection) = retained.storage.battery_intent(source)?;
+                Ok(base.battery_projection(Some(desired),None,"").with_battery_overrides(limit, protection).bind_private_user(&retained.sid))
             })
         }));
     }

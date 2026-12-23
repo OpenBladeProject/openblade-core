@@ -23,10 +23,13 @@ use openblade_domain::{
 use serde_json::{Value, json};
 
 use super::mailbox_read::CleanupScope;
+#[cfg(feature = "service-power-observation-v1")]
+use crate::service_status::observation::PowerClass;
 use std::{
     io,
     sync::{Arc, Mutex},
 };
+use tokio::time::{Duration, Instant};
 
 #[path = "battery_storage.rs"]
 mod battery;
@@ -674,6 +677,10 @@ pub(super) struct ProfileLayer {
     context: ApplicationContext,
 }
 impl ProfileLayer {
+    /// The active saved application rule (`Snapshot::with_active_application`).
+    pub(super) fn active_application(&self) -> Option<&str> {
+        self.context.active().map(|active| active.id)
+    }
     /// Managed `Resolve`'s profile layer at class `power`, or `None` when no
     /// aggregate is stored. Confirmed firmware state is left unknown: it
     /// shapes only the observed fallback profile, which native never applies
@@ -692,8 +699,50 @@ impl ProfileLayer {
         .map(Some)
         .map_err(|invalid| io::Error::new(io::ErrorKind::InvalidData, invalid.0))
     }
+    /// The cooling pad entries for class `power`, as they are stored: the
+    /// active application's, which replaces the other whole, and the class's.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn cooling_pad_entries(
+        &self,
+        power: i32,
+    ) -> io::Result<[Option<&openblade_domain::profile_set::CoolingPad>; 2]> {
+        let (Some(set), Some(source)) = (&self.set, power_source(power)) else {
+            return Ok([None, None]);
+        };
+        let application = application::application_override(&self.context, set, source);
+        Ok([
+            application.and_then(|entry| entry.cooling_pad.as_ref()),
+            set.for_source(source).cooling_pad.as_ref(),
+        ])
+    }
 }
 use crate::thermal_history::Entry;
+/// What the store's last journaled rows took, of any family, each from its
+/// request to its confirmed publication.
+#[derive(Default)]
+struct AppendTimes([Option<Duration>; 4]);
+impl AppendTimes {
+    fn record(&mut self, took: Duration) {
+        self.0.rotate_right(1);
+        self.0[0] = Some(took);
+    }
+    /// The shortest of them. One stalled row, however recent, says nothing
+    /// about the next ones. Every request that sends a setter journals at least
+    /// four rows, so a journal that is slow throughout has only slow ones here.
+    fn pace(&self) -> Option<Duration> {
+        self.0.iter().flatten().min().copied()
+    }
+}
+/// The temporary override in `slot` while class `power` keeps it. A read never
+/// retires one: the class a projection, a comparison or a step's later read
+/// names is no evidence that power changed. Only a power reading
+/// (`Storage::observe_power`) or a Windows power kind
+/// (`Storage::observe_windows_power`) ends it.
+fn live<T>(slot: &Option<(T, i32)>, power: i32) -> Option<&T> {
+    slot.as_ref()
+        .filter(|(_, saved)| !temporary_expired(*saved, power))
+        .map(|(value, _)| value)
+}
 struct State {
     quarantined: bool,
     configuration_failed: bool,
@@ -704,6 +753,8 @@ struct State {
     document: Value,
     journal: Option<Vec<u8>>,
     last: Option<Entry>,
+    // What the last journaled rows took (`Storage::append_pace`).
+    appends: AppendTimes,
     temporary: Option<(Override, i32)>,
     temporary_fan: Option<(Value, i32)>,
     // The saved lighting override and the temporary one with its class
@@ -724,6 +775,13 @@ struct State {
         feature = "service-lighting-policy-v1"
     ))]
     power: Option<i32>,
+    // The last PluggedIn or UsbC class and its Windows power generation, and
+    // how the latest classification of a generation left it
+    // (`Storage::power_class`).
+    #[cfg(feature = "service-power-observation-v1")]
+    classified: Option<(i32, u64)>,
+    #[cfg(feature = "service-power-observation-v1")]
+    classification: Option<(u64, PowerClass)>,
     temporary_generation: Option<u64>,
     temporary_fan_generation: Option<u64>,
     battery_limit: Option<u8>,
@@ -738,6 +796,22 @@ struct State {
     // The shared thermal convergence ledger, read once at open.
     #[cfg(feature = "service-thermal-convergence-v1")]
     ledger: convergence::Ledger,
+}
+impl State {
+    /// Managed's `Automation.PowerSource` for a reading of `power`: a reading
+    /// that classified nothing leaves the class held for its Windows power
+    /// generation (managed `lastClassifiedExternalSource`), and without a held
+    /// class, and in a composition that holds none, the reading itself.
+    fn automation_class(&self, power: i32) -> i32 {
+        #[cfg(feature = "service-power-observation-v1")]
+        if power == UNCLASSIFIED_EXTERNAL
+            && let Some((held, at)) = self.classified
+            && self.generation == Some(at)
+        {
+            return held;
+        }
+        power
+    }
 }
 pub(super) struct Storage {
     same_path: fn(&str, &str) -> bool,
@@ -849,6 +923,7 @@ impl Storage {
                 document,
                 journal,
                 last,
+                appends: AppendTimes::default(),
                 temporary: None,
                 temporary_fan: None,
                 #[cfg(feature = "service-lighting-v1")]
@@ -863,6 +938,10 @@ impl Storage {
                     feature = "service-lighting-policy-v1"
                 ))]
                 power: None,
+                #[cfg(feature = "service-power-observation-v1")]
+                classified: None,
+                #[cfg(feature = "service-power-observation-v1")]
+                classification: None,
                 temporary_generation: None,
                 temporary_fan_generation: None,
                 battery_limit: None,
@@ -916,8 +995,8 @@ impl Storage {
             sid: owner.user_sid,
             caller_pid: owner.caller_pid,
             session: owner.session,
-            #[cfg(feature = "service-lighting-policy-v1")]
             owner: owner.owner,
+            request: owner.request,
         })
     }
     /// Settles native HyperBoost ownership with no firmware write, after an
@@ -966,6 +1045,27 @@ impl Storage {
             s.quarantined || s.last.as_ref().is_some_and(|e| !settled(e.progress))
         })
     }
+    /// The subsystem whose write may have been submitted and is not settled
+    /// (`observation::subsystem`): the last row's, and every journaled one
+    /// while an intent row's publication or the row itself is unknown. A
+    /// configuration or preparation failure reached no submission
+    /// (`pending_reason_locked`).
+    pub(super) fn unconfirmed(&self) -> u8 {
+        use crate::service_status::observation::subsystem::JOURNALED;
+        self.state.lock().map_or(JOURNALED, |s| {
+            let row = s
+                .last
+                .as_ref()
+                .map_or(0, super::mailbox_read::entry_subsystem);
+            let unknown = s.intent_append_failed
+                || s.quarantined
+                    && !(s.configuration_failed
+                        || s.configuration_changed
+                        || s.preparation_failed
+                        || s.last.as_ref().is_some_and(|entry| entry.progress == 0));
+            if row != 0 || !unknown { row } else { JOURNALED }
+        })
+    }
     /// Whether a fence may hide a submitted setter (managed
     /// `SubmissionPossible`): an unsettled row past its intent, or an intent
     /// row whose publication was not confirmed. A changed or failed
@@ -1011,7 +1111,8 @@ impl Storage {
         }
         s.bytes = Some(bytes);
         s.document = next;
-        s.temporary = value.filter(|v| v.lifetime == 0).map(|v| (v, power));
+        let class = s.automation_class(power);
+        s.temporary = value.filter(|v| v.lifetime == 0).map(|v| (v, class));
         s.temporary_generation = s.generation;
         Ok(())
     }
@@ -1027,6 +1128,18 @@ impl Storage {
         ))]
         {
             s.power = Some(power);
+        }
+        #[cfg(feature = "service-power-observation-v1")]
+        {
+            let state = if power == 3 {
+                PowerClass::Retained
+            } else {
+                PowerClass::Confirmed
+            };
+            s.classification = Some((generation, state));
+            if matches!(power, 0 | 2) {
+                s.classified = Some((power, generation));
+            }
         }
         let s = &mut *s;
         s.temporary = s.temporary.take().and_then(|(value, saved)| {
@@ -1045,6 +1158,45 @@ impl Storage {
         }
         Ok(())
     }
+    /// A fresh Windows power kind at Windows power `generation` without an
+    /// adapter reading, as a status projection has it: battery or AC. It ends
+    /// the temporaries of the other kind and of an earlier generation
+    /// (`automation::temporary_after`), as managed's power boundary expires
+    /// them, whether or not a step read the adapter in between. AC names no
+    /// class, so it ends none saved on another external class of this
+    /// generation.
+    pub(super) fn observe_windows_power(
+        &self,
+        on_battery: bool,
+        generation: u64,
+    ) -> io::Result<()> {
+        const BATTERY: i32 = 1;
+        let kind = if on_battery {
+            BATTERY
+        } else {
+            UNCLASSIFIED_EXTERNAL
+        };
+        let ended = |saved, at| temporary_after(saved, at, kind, generation).is_none();
+        let s = &mut *self.state.lock().map_err(|_| denied())?;
+        s.temporary
+            .take_if(|(_, saved)| ended(*saved, s.temporary_generation));
+        s.temporary_fan
+            .take_if(|(_, saved)| ended(*saved, s.temporary_fan_generation));
+        #[cfg(feature = "service-lighting-v1")]
+        s.temporary_lighting
+            .take_if(|(_, saved)| ended(*saved, s.temporary_lighting_generation));
+        Ok(())
+    }
+    /// The class whose saved intent a write at the reading `power` applied
+    /// (`State::automation_class`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    pub(super) fn automation_class(&self, power: i32) -> io::Result<i32> {
+        Ok(self
+            .state
+            .lock()
+            .map_err(|_| denied())?
+            .automation_class(power))
+    }
     /// Reports every later `observe_power` class to the observer `observer`
     /// makes, unless this store already reports to one.
     #[cfg(feature = "service-fan-stop-guardian-client-v1")]
@@ -1058,14 +1210,42 @@ impl Storage {
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn observed_power(&self, generation: u64) -> io::Result<Option<i32>> {
         let s = self.state.lock().map_err(|_| denied())?;
+        #[cfg(feature = "service-power-observation-v1")]
+        if s.classification
+            .is_some_and(|(at, state)| at == generation && state != PowerClass::Confirmed)
+        {
+            return Ok(None);
+        }
         Ok(s.power.filter(|_| s.generation == Some(generation)))
+    }
+    /// An adapter classification at `generation` that found no class
+    /// (`power_class`): it reads and retires nothing, and a step's own
+    /// reading or the next classification replaces it.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn retain_power(&self, generation: u64, state: PowerClass) -> io::Result<()> {
+        self.state.lock().map_err(|_| denied())?.classification = Some((generation, state));
+        Ok(())
+    }
+    /// The last known class read at Windows power `generation`, and how the
+    /// latest reading at it left that class.
+    #[cfg(feature = "service-power-observation-v1")]
+    pub(super) fn power_class(&self, generation: u64) -> io::Result<(Option<i32>, PowerClass)> {
+        let s = self.state.lock().map_err(|_| denied())?;
+        let held = s.classified.filter(|(_, at)| *at == generation);
+        let state = s.classification.filter(|(at, _)| *at == generation);
+        Ok((
+            held.map(|(class, _)| class),
+            state.map_or(PowerClass::Confirmed, |(_, state)| state),
+        ))
     }
     /// The class the latest `observe_power` classified, whatever Windows
     /// power did since: the source managed's lighting power policy reads
-    /// (`Automation.PowerSource`) until the next power change is handled.
+    /// (`Automation.PowerSource`) until the next power change is handled. A
+    /// reading that classified nothing leaves the held class there.
     #[cfg(feature = "service-lighting-policy-v1")]
     pub(super) fn last_power(&self) -> io::Result<Option<i32>> {
-        Ok(self.state.lock().map_err(|_| denied())?.power)
+        let s = self.state.lock().map_err(|_| denied())?;
+        Ok(s.power.map(|power| s.automation_class(power)))
     }
     /// One read of the saved profiles with `foreground` selected in them, for
     /// one request step: every class the step reads resolves from it
@@ -1154,33 +1334,13 @@ impl Storage {
     }
     /// The terms managed `UpdateProfilesAsync` compares around a save, read
     /// at classified class `power` (`SaveIntent::changed`), without an
-    /// adapter reading (`unexpired`).
+    /// adapter reading.
     #[cfg(feature = "service-profile-triggers-v1")]
     pub(super) fn save_intent(
         &self,
         foreground: &Foreground,
         power: i32,
     ) -> io::Result<SaveIntent> {
-        self.unexpired(|| self.save_intent_at(foreground, power))
-    }
-    /// Runs `read` over saved intent at classes no adapter reading
-    /// established, so it retires no temporary: the override reads expire one
-    /// kept for another class, and that state is put back afterwards. Give
-    /// each class its own scope, as `save_intent` does: a read at one class
-    /// expires the temporary another class in the same scope would select.
-    #[cfg(feature = "service-profile-triggers-v1")]
-    pub(super) fn unexpired<T>(&self, read: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
-        let kept = {
-            let s = self.state.lock().map_err(|_| denied())?;
-            (s.temporary.clone(), s.temporary_fan.clone())
-        };
-        let result = read();
-        let mut s = self.state.lock().map_err(|_| denied())?;
-        (s.temporary, s.temporary_fan) = kept;
-        result
-    }
-    #[cfg(feature = "service-profile-triggers-v1")]
-    fn save_intent_at(&self, foreground: &Foreground, power: i32) -> io::Result<SaveIntent> {
         let layer = self.profile_layer(foreground)?;
         let profile = layer.at(power)?;
         let desired = match profile_layer(profile.as_ref(), power) {
@@ -1245,21 +1405,12 @@ impl Storage {
         power: i32,
         profile: Option<&Resolution<'_>>,
     ) -> io::Result<Option<Selected>> {
-        let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.temporary
-            .as_ref()
-            .is_some_and(|(_, p)| temporary_expired(*p, power))
-        {
-            s.temporary = None;
-        }
+        let s = self.state.lock().map_err(|_| denied())?;
         let overrides = &s.document["overrides"];
         let persistent = overrides["performance"]
             .as_i64()
             .map(|n| (n as i32, Some(&overrides["customPerformance"])));
-        let temporary = s
-            .temporary
-            .as_ref()
-            .map(|(v, _)| (v.value, v.custom_performance.as_ref()));
+        let temporary = live(&s.temporary, power).map(|v| (v.value, v.custom_performance.as_ref()));
         for (value, source) in [(persistent, 4), (temporary, 3)] {
             if let Some((value, custom)) = value
                 && openblade_domain::automation::override_source_eligible(value, power)
@@ -1315,19 +1466,9 @@ impl Storage {
         power: i32,
         profile: Option<&Resolution<'_>>,
     ) -> io::Result<bool> {
-        let mut s = self.state.lock().map_err(|_| denied())?;
-        // The same class expiry as `desired`, so the answer does not depend on
-        // which of the two a caller reads first.
-        if s.temporary
-            .as_ref()
-            .is_some_and(|(_, p)| temporary_expired(*p, power))
-        {
-            s.temporary = None;
-        }
+        let s = self.state.lock().map_err(|_| denied())?;
         if !s.document["overrides"]["gpuClockTuning"].is_null()
-            || s.temporary
-                .as_ref()
-                .is_some_and(|(v, _)| v.gpu_clock_tuning.is_some())
+            || live(&s.temporary, power).is_some_and(|v| v.gpu_clock_tuning.is_some())
         {
             return Ok(true);
         }
@@ -1370,14 +1511,7 @@ impl Storage {
         if !matches!(power, 0 | 2) {
             return Ok(None);
         }
-        let mut s = self.state.lock().map_err(|_| denied())?;
-        // The same class expiry as `desired`.
-        if s.temporary
-            .as_ref()
-            .is_some_and(|(_, p)| temporary_expired(*p, power))
-        {
-            s.temporary = None;
-        }
+        let s = self.state.lock().map_err(|_| denied())?;
         let eligible =
             |value: i32| openblade_domain::automation::override_source_eligible(value, power);
         let overrides = &s.document["overrides"];
@@ -1386,11 +1520,9 @@ impl Storage {
             .filter(|value| eligible(*value as i32))
             .map(|_| &overrides["gpuClockTuning"])
             .filter(|tuning| !tuning.is_null());
-        let temporary = s
-            .temporary
-            .as_ref()
-            .filter(|(v, _)| eligible(v.value))
-            .and_then(|(v, _)| v.gpu_clock_tuning.as_ref());
+        let temporary = live(&s.temporary, power)
+            .filter(|v| eligible(v.value))
+            .and_then(|v| v.gpu_clock_tuning.as_ref());
         if let Some(tuning) = persistent.or(temporary) {
             return Ok(Some(tuning.clone()));
         }
@@ -1434,13 +1566,7 @@ impl Storage {
             s.configuration_changed = true;
             return Err(denied());
         }
-        if s.temporary
-            .as_ref()
-            .is_some_and(|(_, p)| temporary_expired(*p, power))
-        {
-            s.temporary = None;
-        }
-        if let Some((v, _)) = &s.temporary {
+        if let Some(v) = live(&s.temporary, power) {
             return Ok(Some(v.clone()));
         }
         let saved = &s.document["overrides"];
@@ -1493,8 +1619,9 @@ impl Storage {
         }
         s.bytes = Some(bytes);
         s.document = next;
+        let class = s.automation_class(power);
         s.temporary_fan = if !saved {
-            resolved.map(|v| (v, power))
+            resolved.map(|v| (v, class))
         } else {
             None
         };
@@ -1510,19 +1637,14 @@ impl Storage {
         if let Some(n) = s.document["overrides"]["performance"].as_i64() {
             return Ok(Some(n as i32));
         }
-        Ok(s.temporary
-            .as_ref()
-            .filter(|(_, p)| !temporary_expired(*p, power))
-            .map(|(v, _)| v.value))
+        Ok(live(&s.temporary, power).map(|v| v.value))
     }
     pub(super) fn current_fan_override(
         &self,
         power: i32,
     ) -> io::Result<Option<crate::service_status::FanOverride>> {
         let s = self.state.lock().map_err(|_| denied())?;
-        if let Some((v, p)) = &s.temporary_fan
-            && !temporary_expired(*p, power)
-        {
+        if let Some(v) = live(&s.temporary_fan, power) {
             return Ok(Some(crate::service_status::FanOverride {
                 value: v["mode"].as_u64().ok_or_else(denied)? as u8,
                 lifetime: 0,
@@ -1612,13 +1734,7 @@ impl Storage {
             s.configuration_changed = true;
             return Err(denied());
         }
-        if s.temporary_fan
-            .as_ref()
-            .is_some_and(|(_, p)| temporary_expired(*p, power))
-        {
-            s.temporary_fan = None;
-        }
-        if let Some((v, _)) = &s.temporary_fan
+        if let Some(v) = live(&s.temporary_fan, power)
             && !curve_waits(v["mode"].as_i64(), power)
         {
             return Ok(Some(v.clone()));
@@ -1639,12 +1755,7 @@ impl Storage {
     /// override (managed `Automation.FanControlOverride`).
     pub(super) fn waiting_curve(&self, power: i32) -> io::Result<Option<Value>> {
         let s = self.state.lock().map_err(|_| denied())?;
-        let temporary = s
-            .temporary_fan
-            .as_ref()
-            .filter(|(_, p)| !temporary_expired(*p, power))
-            .map(|(v, _)| v);
-        let saved = temporary.unwrap_or(&s.document["overrides"]["fanControl"]);
+        let saved = live(&s.temporary_fan, power).unwrap_or(&s.document["overrides"]["fanControl"]);
         Ok(curve_waits(saved["mode"].as_i64(), power).then(|| saved.clone()))
     }
     pub(super) fn record_fan(
@@ -1652,6 +1763,7 @@ impl Storage {
         mut entry: Entry,
         cleanup: Option<CleanupScope>,
     ) -> io::Result<()> {
+        let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -1756,6 +1868,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
+        s.appends.record(started.elapsed());
         Ok(())
     }
     /// A digest of every input saved-policy resolution reads: the protected
@@ -1897,8 +2010,7 @@ impl Storage {
     ) -> io::Result<FanMode> {
         let undefined = FanMode(-1);
         let s = self.state.lock().map_err(|_| denied())?;
-        if let Some((v, p)) = &s.temporary_fan
-            && !temporary_expired(*p, power)
+        if let Some(v) = live(&s.temporary_fan, power)
             && !curve_waits(v["mode"].as_i64(), power)
         {
             return Ok(v["mode"]
@@ -1914,8 +2026,15 @@ impl Storage {
         drop(s);
         Ok(profile_layer(profile, power).map_or(FanMode::AUTOMATIC, |r| r.profile.fans))
     }
+    /// The saved profiles as a status carries them.
     pub(super) fn profiles(&self) -> io::Result<Option<Value>> {
-        Ok(aggregate(self.files.as_ref(), self.same_path)?.map(|v| v["profiles"].clone()))
+        Ok(
+            aggregate(self.files.as_ref(), self.same_path)?.map(|mut document| {
+                let mut profiles = document["profiles"].take();
+                omit_refused_pad_entries(&mut profiles);
+                profiles
+            }),
+        )
     }
     /// The request id of the latest journal row.
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1926,6 +2045,12 @@ impl Storage {
             .last
             .as_ref()
             .map(|e| e.request.clone())
+    }
+    /// What a row of this store's journal takes (`AppendTimes::pace`), `None`
+    /// before its first. An owned cleanup charges its rows at it
+    /// (`Permit::append_pace`).
+    pub(super) fn append_pace(&self) -> Option<Duration> {
+        self.state.lock().ok()?.appends.pace()
     }
     pub(super) fn progress(&self) -> Option<u8> {
         self.state.lock().ok()?.last.as_ref().map(|e| e.progress)
@@ -1996,6 +2121,7 @@ impl Storage {
             caller_pid,
             session,
         } = row;
+        let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -2147,6 +2273,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
+        s.appends.record(started.elapsed());
         Ok(())
     }
 }
@@ -2163,8 +2290,9 @@ pub(super) struct HyperBoostOwner {
     pub(super) session: u32,
     /// The generation that entered: its rows' `owner`, which no other
     /// process writes.
-    #[cfg(feature = "service-lighting-policy-v1")]
     pub(super) owner: String,
+    /// The request of that row, which no other entry has.
+    pub(super) request: String,
 }
 /// The journal fields of one performance row but its progress
 /// (`Storage::record`).
@@ -2315,6 +2443,73 @@ fn committed_aggregate(
     }))
 }
 
+/// The members of a profile set and of an application's overrides that hold
+/// one power class each.
+const POWER_CLASSES: [&str; 3] = ["pluggedIn", "battery", "usbC"];
+
+/// Leaves out every cooling pad entry that is not managed
+/// `CoolingPadSettings.IsProfileEntry`, and an application override or
+/// application that sets nothing without it. The managed client refuses a
+/// whole status for any of them, and then shows nothing of the laptop. The
+/// files keep all of it, and every save goes on refusing them.
+fn omit_refused_pad_entries(profiles: &mut Value) {
+    for class in POWER_CLASSES {
+        if let Some(profile) = profiles.get_mut(class) {
+            omit_refused_pad_entry(profile);
+        }
+    }
+    let Some(Value::Array(applications)) = profiles.get_mut("applicationProfiles") else {
+        return;
+    };
+    applications.retain_mut(|application| {
+        let Some(Value::Object(overrides)) = application.get_mut("overrides") else {
+            return true;
+        };
+        let mut omitted = false;
+        for class in POWER_CLASSES {
+            if let Some(entry) = overrides.get_mut(class)
+                && omit_refused_pad_entry(entry)
+            {
+                omitted = true;
+                if !configured(entry) {
+                    *entry = Value::Null;
+                }
+            }
+        }
+        !omitted
+            || POWER_CLASSES
+                .iter()
+                .any(|class| overrides.get(*class).is_some_and(|entry| !entry.is_null()))
+    });
+}
+
+/// Whether `profile` carried an entry that was left out.
+fn omit_refused_pad_entry(profile: &mut Value) -> bool {
+    use openblade_domain::profile_set::{decode, json};
+    let refused = profile.get("coolingPad").is_some_and(|entry| {
+        !entry.is_null()
+            && !json::parse(entry.to_string().as_bytes())
+                .and_then(|entry| decode::cooling_pad(&entry))
+                .is_ok_and(|entry| entry.is_profile_entry())
+    });
+    if refused && let Value::Object(members) = profile {
+        members.remove("coolingPad");
+    }
+    refused
+}
+
+/// Managed `IsConfigured` of an application override, and of the display
+/// settings in one: any member of its own is set.
+fn configured(value: &Value) -> bool {
+    value.as_object().is_some_and(|members| {
+        members.iter().any(|(name, member)| match name.as_str() {
+            "isConfigured" => false,
+            "display" => configured(member),
+            _ => !member.is_null(),
+        })
+    })
+}
+
 /// The typed set of an aggregate `committed_aggregate` admitted: the
 /// `profiles` member of its committed bytes as managed `ProfileStore` binds
 /// it, with the schema-26 `PreserveLegacyIndependentProfileIntent` that
@@ -2342,7 +2537,6 @@ fn typed_profiles(committed: &CommittedAggregate) -> io::Result<ProfileSet> {
 /// the document's `profiles` member; power profiles and application overrides
 /// are both covered.
 fn preserve_legacy_independent_intent(profiles: &mut Value) {
-    const POWER: [&str; 3] = ["pluggedIn", "battery", "usbC"];
     fn preserve(profile: Option<&mut Value>) {
         let Some(Value::Object(lighting)) = profile.and_then(|p| p.get_mut("lighting")) else {
             return;
@@ -2356,12 +2550,12 @@ fn preserve_legacy_independent_intent(profiles: &mut Value) {
             lighting.insert("controlsKeyboardEffect".into(), Value::Bool(false));
         }
     }
-    for key in POWER {
+    for key in POWER_CLASSES {
         preserve(profiles.get_mut(key));
     }
     if let Some(Value::Array(apps)) = profiles.get_mut("applicationProfiles") {
         for app in apps {
-            for key in POWER {
+            for key in POWER_CLASSES {
                 preserve(app.get_mut("overrides").and_then(|o| o.get_mut(key)));
             }
         }
@@ -2442,6 +2636,30 @@ mod open_tests;
 #[cfg(test)]
 #[path = "thermal_storage_resolution_tests.rs"]
 mod resolution_tests;
+#[cfg(test)]
+mod append_time_tests {
+    use super::*;
+
+    /// Each of the last four rows can be the quick one that says the journal is
+    /// not slow. Four slow ones in a row say it is, whatever came before.
+    #[test]
+    fn a_cleanup_charges_a_row_at_the_shortest_of_the_last_four() {
+        let mut appends = AppendTimes::default();
+        assert_eq!(appends.pace(), None);
+        for (took, pace) in [
+            (300, 300),
+            (15, 15),
+            (310, 15),
+            (320, 15),
+            (330, 15),
+            (340, 310),
+            (20, 20),
+        ] {
+            appends.record(Duration::from_millis(took));
+            assert_eq!(appends.pace(), Some(Duration::from_millis(pace)), "{took}");
+        }
+    }
+}
 #[cfg(test)]
 mod application_path_tests {
     use super::valid_application_path;

@@ -256,6 +256,10 @@ pub(super) struct Session {
     overlay: Overlay,
     /// Wakes the stream loop for a new animated renderer or cadence.
     wake: tokio::sync::Notify,
+    /// What the keyboard shows while OpenBlade renders it, for a cooling pad
+    /// that mirrors it.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    mirror: crate::cooling_pad::mirror::Tap,
     /// A frame the host input drew was refused or unconfirmed and ended the
     /// renderer: managed publishes `Faulted` until the next renderer or
     /// relinquish (`Session::end_faulted`).
@@ -395,6 +399,8 @@ impl Session {
     /// closes, and the next lit request starts a new renderer.
     fn retire(&self) {
         self.owner.replace(None);
+        #[cfg(feature = "service-cooling-pad-v1")]
+        self.mirror.clear();
         self.close_stream();
         #[cfg(feature = "service-lighting-input-v1")]
         self.clear_fault();
@@ -424,7 +430,7 @@ impl Session {
         Box::new(SystemRandom)
     }
 
-    fn latched(&self) -> bool {
+    pub(super) fn latched(&self) -> bool {
         self.doubt.get()
     }
 
@@ -527,6 +533,8 @@ impl Session {
                     boundary,
                     stream,
                 }));
+                #[cfg(feature = "service-cooling-pad-v1")]
+                self.mirror.publish(job.take_written().as_ref());
                 if animated {
                     self.wake.notify_one();
                 }
@@ -1954,6 +1962,8 @@ impl Runtime {
         claim.settle(in_doubt);
         if !in_doubt {
             lighting.defer_from(due, advance(due, observed()));
+            #[cfg(feature = "service-cooling-pad-v1")]
+            lighting.mirror.publish(permit.job.take_written().as_ref());
         }
         Ok(())
     }
@@ -1969,6 +1979,12 @@ impl Runtime {
         // boundary (`InvalidatePendingWriteConfirmations`, 18745-18761).
         #[cfg(feature = "service-lighting-restore-v1")]
         self.lighting.ownership.released();
+    }
+
+    /// The keyboard frames a cooling pad may mirror.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(in super::super) fn mirror_tap(&self) -> crate::cooling_pad::mirror::Tap {
+        self.lighting.mirror.clone()
     }
 
     /// Ends a renderer a low-power boundary crossed (`crossed_low_power`),

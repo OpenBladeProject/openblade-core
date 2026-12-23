@@ -209,7 +209,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
         // owner's reserved IDs, so the owner's one attempt stays spent.
         if cleanup {
             let (remaining, fixed) = pace_of(&plan);
-            if !Pace::covers_before_rows(a.reader, remaining, plan.setters() as u32, fixed, limit) {
+            if !Pace::covers_before_rows(
+                a.reader,
+                permit.append_pace(),
+                remaining,
+                plan.setters() as u32,
+                fixed,
+                limit,
+            ) {
                 a.completed = true;
                 return None;
             }

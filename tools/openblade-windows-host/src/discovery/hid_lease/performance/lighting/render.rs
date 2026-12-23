@@ -464,6 +464,10 @@ impl<P: Port> Attempt<'_, P, ReadAdmission> {
                 return Err(Unwritten::InDoubt);
             }
             if let Some(completion) = self.reader.port.poll_matrix() {
+                #[cfg(feature = "service-cooling-pad-v1")]
+                if completion.is_ok() {
+                    job.wrote(report);
+                }
                 return completion.map_err(|_| Unwritten::InDoubt);
             }
             if limit.wait(POLL).await.is_err() {

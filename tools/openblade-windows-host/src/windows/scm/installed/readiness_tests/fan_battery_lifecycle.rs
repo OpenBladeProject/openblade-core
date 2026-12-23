@@ -237,6 +237,11 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
         seen.push(changed(&rig, 4).await);
         assert_eq!(seen, [json!([0, 1]), json!([0]), json!([0, 1])], "{full}");
         assert_eq!(setters(&rig, from), [], "{full}");
+        // Only this feature serves the reapply.
+        if !cfg!(feature = "service-thermal-convergence-v1") {
+            rig.stop().await;
+            continue;
+        }
         let reply = rig
             .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
             .await;
@@ -251,6 +256,47 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
             "{full}"
         );
         assert_eq!(changed(&rig, 5).await, json!([]), "{full}");
+        rig.stop().await;
+    }
+}
+/// The same marks where the adapter is classified periodically: they follow
+/// the class a round settles on, whether the plug-in's own step read limited
+/// USB-C or no class at all. The round that then finds the full adapter clears
+/// them, as managed's reconciliation of that class does, and the next unplug
+/// leaves both settings again.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
+    const USB_C: u8 = 10;
+    for first in [Some(USB_C), None] {
+        let rig = unplugged_under(value(2, 0), 2).await;
+        power_class::compose(&rig);
+        let from = sent(&rig);
+        let mut seen = Vec::new();
+        report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+        seen.push(changed(&rig, 1).await);
+        replug(&rig, USB_C);
+        for (n, actual) in [(2, first), (3, Some(USB_C)), (4, Some(15))] {
+            power_class::adapter(&rig, actual);
+            power_class::round(&rig).await;
+            seen.push(changed(&rig, n).await);
+        }
+        power_class::adapter(&rig, Some(15));
+        unplug(&rig);
+        power_class::round(&rig).await;
+        report(&rig, 3, Some(r"C:\Tools\Third.exe")).await;
+        seen.push(changed(&rig, 5).await);
+        let unread = if first.is_none() {
+            json!([0, 1])
+        } else {
+            json!([0])
+        };
+        assert_eq!(
+            seen,
+            [json!([0, 1]), unread, json!([0]), json!([]), json!([0, 1])],
+            "{first:?}"
+        );
+        assert_eq!(setters(&rig, from), [], "{first:?}");
         rig.stop().await;
     }
 }
@@ -486,8 +532,9 @@ async fn low_power_leaves_battery_fans_and_stop_hands_them_back() {
     assert_eq!(device(&rig), ([0; 2], [1; 2]));
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
     let from = sent(&rig);
+    rig.origin.stop();
     rig.stop().await;
     assert_eq!(setters(&rig, from), pair(0, 0));
 }

@@ -75,8 +75,10 @@
     <None Include="../../tools/openblade-windows-host/tests/data/request-trigger-vectors.json" Link="request-trigger-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/low-power-trigger-vectors.json" Link="low-power-trigger-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/power-only-release-vectors.json" Link="power-only-release-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/status-observation-vectors.json" Link="status-observation-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/lifecycle-reconcile-vectors.json" Link="lifecycle-reconcile-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/fan-curve-vectors.json" Link="fan-curve-vectors.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/cooling-pad-vectors.json" Link="cooling-pad-vectors.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/shared-user-data-vectors.json" Link="shared-user-data-vectors.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 

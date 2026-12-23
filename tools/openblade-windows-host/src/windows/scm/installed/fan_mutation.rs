@@ -118,6 +118,11 @@ pub(super) struct FanPermit {
     application: Foreground,
     proof: ReadAdmission,
     selected: Mutex<Option<(i32, Value)>>,
+    // The class whose saved intent this request's reading applies
+    // (`Storage::automation_class`): what owns the fans it writes
+    // (`Runtime::owns_exact_fans`).
+    #[cfg(feature = "service-profile-triggers-v1")]
+    owned_class: Mutex<Option<i32>>,
     // The saved destination this return to Automatic applies (see `saved_preset`).
     performance: Mutex<Option<Destination>>,
     // A saved destination was left unapplied because its GPU clock effect is unsupported.
@@ -715,6 +720,9 @@ impl Permit for FanPermit {
     fn cleanup(&self) -> bool {
         self.release.load(Ordering::Acquire)
     }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.storage.append_pace()
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         verify_retained_failure(&self.fatal).ok()?;
         self.fresh
@@ -819,6 +827,11 @@ impl Permit for FanPermit {
             return Ok(None);
         }
         *self.class.lock().map_err(|_| io::ErrorKind::Other)? = Some(power);
+        #[cfg(feature = "service-profile-triggers-v1")]
+        {
+            *self.owned_class.lock().map_err(|_| io::ErrorKind::Other)? =
+                Some(self.storage.automation_class(power)?);
+        }
         // A reconciliation validates no override, as managed
         // `ApplyFullTransitionAsync` does not.
         if self.reconcile.is_none()
@@ -1340,6 +1353,9 @@ impl Permit for FanHandbackPermit {
     fn cleanup(&self) -> bool {
         true
     }
+    fn append_pace(&self) -> Option<std::time::Duration> {
+        self.owner.storage.append_pace()
+    }
     // An owned handback is fenced as every thermal writer is (managed
     // blocks prior-authority cleanup while a thermal confirmation is
     // pending), by the fence built at Stop.
@@ -1532,10 +1548,14 @@ impl Runtime {
             permit.sid == sid
                 && permit.session == session
                 && permit.storage.outstanding_fan()
+                && permit
+                    .owned_class
+                    .lock()
+                    .is_ok_and(|class| *class == Some(power))
                 && permit.selected.lock().is_ok_and(|selected| {
                     selected
                         .as_ref()
-                        .is_some_and(|(written, settings)| *written == power && settings == desired)
+                        .is_some_and(|(_, settings)| settings == desired)
                 })
         }) && self
             .drift
@@ -1941,6 +1961,8 @@ impl Runtime {
             application,
             proof,
             selected: Mutex::new(None),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            owned_class: Mutex::new(None),
             performance: Mutex::new(None),
             performance_gpu: AtomicBool::new(false),
             released: Mutex::new(None),
@@ -1979,10 +2001,13 @@ impl Runtime {
             if policy_fresh.authorize().is_none() {
                 return Ok(base.without_private_policy());
             }
+            #[cfg(feature = "service-power-observation-v1")]
+            let base = policy_runtime.classified(base, policy_fresh.as_ref(), &store)?;
             let power = base.thermal_power_source();
             // Saved intent is read at an unknown class without fresh AC
             // presence (see `status_query_power`).
             let query = status_query_power(power, policy_fresh.as_ref());
+            observe_query_power(&store, query, policy_fresh.as_ref())?;
             // The override document is checked before the profiles are read.
             let value = store.current_override(query)?;
             let layer =
@@ -1992,17 +2017,16 @@ impl Runtime {
             let fan_value = store.current_fan_override(query)?;
             let base = base.without_private_policy();
             #[cfg(feature = "service-profile-triggers-v1")]
-            let convergence = {
-                let class = convergence_power(query, policy_fresh.as_ref(), &store)?;
-                policy_runtime.thermal_convergence(
-                    &base,
-                    &store,
-                    &policy_sid,
-                    caller.session,
-                    class,
-                    layer.at(class)?.as_ref(),
-                )?
-            };
+            let class = convergence_power(query, policy_fresh.as_ref(), &store)?;
+            #[cfg(feature = "service-profile-triggers-v1")]
+            let convergence = policy_runtime.thermal_convergence(
+                &base,
+                &store,
+                &policy_sid,
+                caller.session,
+                class,
+                layer.at(class)?.as_ref(),
+            )?;
             let projected = base
                 .thermal_profiles(store.profiles()?)?
                 .thermal_intent(
@@ -2021,9 +2045,16 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let projected = projected.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                &layer,
+                class,
+                &policy_runtime,
+            )?);
             policy_runtime.project_saved_members(
                 projected,
                 &store,
+                &layer,
                 policy_fresh.as_ref(),
                 &policy_sid,
                 caller.session,
@@ -2034,6 +2065,10 @@ impl Runtime {
         *self.fan_pending.borrow_mut() = Some(permit.clone());
         let awaiting = FanAwaitGuard(permit.clone());
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         drop(awaiting);
         verify_retained_failure(&self.fatal)?;
         permit.fresh.verify_health()?;
@@ -2343,7 +2378,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 base = base.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 );
             }
             let perf_override = permit.storage.current_override(power)?;
@@ -2363,6 +2400,12 @@ impl Runtime {
             #[cfg(feature = "service-profile-triggers-v1")]
             {
                 base = base.with_thermal_convergence(convergence);
+            }
+            #[cfg(feature = "service-cooling-pad-v1")]
+            {
+                base = base.with_cooling_pad_profile(super::super::cooling_pad::profile(
+                    &layer, power, self,
+                )?);
             }
             base = base
                 .thermal_profiles(permit.storage.profiles()?)?
@@ -2396,6 +2439,7 @@ impl Runtime {
             Ok(Some(self.project_saved_members(
                 projected,
                 &permit.storage,
+                &layer,
                 permit.fresh.as_ref(),
                 &sid,
                 caller.session,
@@ -2616,14 +2660,10 @@ fn refused_by_saved_intent(
         storage.verify_overrides()?;
         let layer = storage.profile_layer(application)?;
         for class in classes.iter() {
-            // Each class is read in its own scope: a read at one class
-            // expires a temporary kept for another (`Storage::unexpired`).
-            let intent = storage.unexpired(|| {
-                let profile = layer.at(class)?;
-                Ok(storage
-                    .desired_fan(class, profile.as_ref())?
-                    .and_then(|s| saved_intent(&s)))
-            })?;
+            let profile = layer.at(class)?;
+            let intent = storage
+                .desired_fan(class, profile.as_ref())?
+                .and_then(|s| saved_intent(&s));
             if intent.is_some_and(|intent| !intent.curve() || class != BATTERY) {
                 return Ok(false);
             }

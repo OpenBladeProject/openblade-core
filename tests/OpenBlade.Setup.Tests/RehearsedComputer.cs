@@ -245,6 +245,7 @@ internal sealed class RehearsedComputer : IDisposable
             guardianQuiescenceGuard: new SetupGuardianQuiescenceGuard(tree.Paths, Windows, File.GetAttributes),
             guardianExitTimeout: GuardianExitTimeout,
             nativePackage: selected, nativeRequest: selected is null ? default : Guid.NewGuid());
+        platform.NativeReadiness = Windows.Readiness;
         platform.OpenNativeProductStore = epochs.RetainFixtureView;
         platform.OpenManagedHandoffStore = handoff.RetainFixtureView;
         // A released Setup does not look at where the Service's image is.
@@ -264,7 +265,12 @@ internal sealed class RehearsedComputer : IDisposable
         {
             return await run(select is null ? platform : NativeStaging.Over(platform, select));
         }
-        finally { Windows.SetupIsRunning = false; }
+        finally
+        {
+            Windows.SetupIsRunning = false;
+            // Whatever a run was asked and however it ended.
+            Assert.False(Windows.SetupStartedBesideAFanOwner, "Setup started a Service while a guardian may own the fans.");
+        }
     }
 
     private ManagedMailboxStorage HandoffStorage => new(() => false, () => throw new InvalidOperationException("no legacy root"), handoff.RetainFixtureView);
@@ -292,7 +298,7 @@ internal sealed class RehearsedComputer : IDisposable
     {
         var selected = Selected;
         // The native launcher starts only a committed epoch once Setup is gone.
-        bool managedAdmitted = AdmitsManaged(), nativeAdmitted = selected?.Phase == NativeEpochPhase.Committed;
+        bool managedAdmitted = AdmitsManaged(), nativeAdmitted = selected?.Phase == NativeEpochPhase.Committed && !HasRetirementRecord(epochs, selected);
         Assert.False(managedAdmitted && nativeAdmitted, "both backends may take control");
         string epoch = selected is null ? "none" : Path.Combine(epochs.Root, selected.Epoch, "app");
         return Windows.ServicePath is not { } path || !File.Exists(path) ? LaptopOwner.None
@@ -300,6 +306,11 @@ internal sealed class RehearsedComputer : IDisposable
             : nativeAdmitted && path == Path.Combine(epoch, "OpenBlade.Service.exe") ? LaptopOwner.Native
             : LaptopOwner.None;
     }
+
+    // The native launcher refuses such an epoch, whatever is selected.
+    internal static bool HasRetirementRecord(WindowsNativeEpochFiles epochs, NativeEpochRecord selected) =>
+        File.Exists(Path.Combine(epochs.Root, selected.Epoch, "Retired.bin"))
+        || Directory.EnumerateFiles(Path.Combine(epochs.Root, selected.Epoch, "attempts"), "exited-*").Any();
 
     // The Tray and the sign-in tasks must agree with the owner.
     internal void RequireOwner(LaptopOwner owner, bool running = true, bool agentTaskLeft = false, int leftovers = 0)
@@ -421,6 +432,26 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal string? FailingStep { get; set; }
     internal string? NextFailingStep { get; set; }
 
+    // The next stop outlasts the time that Setup waits for it, and then ends.
+    internal bool StopOutlastsSetup { get; set; }
+    private bool isStopping;
+
+    // The process of the next stopped Service stays until Setup waits for it.
+    internal bool ProcessOutlivesItsStop { get; set; }
+    private ServiceExitProcess? lingering;
+
+    // Windows starts the next stopped Service again by itself, as it does after
+    // a crash: before Setup reads its state, or before Setup asks for a start.
+    internal string? StartsByItselfBefore { get; set; }
+
+    // The readiness and health checks get no answer in time.
+    internal bool NeverAnswers { get; set; }
+
+    // A Service that finds a reservation at its start leaves the laptop alone
+    // until it is started again. That does not end a guardian that still runs.
+    internal bool IsFenced { get; private set; }
+    internal bool SetupStartedBesideAFanOwner { get; private set; }
+
     // Called with every step before it is taken.
     internal Action<string>? Reaching { get; set; }
 
@@ -438,6 +469,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     internal uint? RunningProcessId => process?.Id;
     internal DateTime? RunningSinceUtc => process is null ? null : DateTime.FromFileTimeUtc(process.Created);
     internal string? SignInAgent => tasks.GetValueOrDefault(SignInTaskNames.SessionAgent)?.ExecutablePath;
+    internal bool HasStartMenuShortcut => File.Exists(paths.StartMenuFile);
     internal bool TrayStartsAtSignIn => tasks.GetValueOrDefault(SignInTaskNames.Tray)?.ExecutablePath == Path.Combine(paths.InstallDirectory, "OpenBlade.Tray.exe");
 
     internal SetupNativeReadinessAdapters Readiness => new(
@@ -450,6 +482,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         async (candidate, token) =>
         {
             Step("readiness");
+            if (NeverAnswers) { throw new TaskCanceledException(); }
             await candidate.VerifyLaunchAsync(token);
         });
 
@@ -490,11 +523,14 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     // Windows starts whatever the service names. The managed Service then asks
     // custody and stops when it is refused; the native one records its launch
     // before it runs, and only for the epoch that is selected.
-    internal void Start()
+    internal void Start(bool bySetup = false)
     {
         Assert.Null(process);
+        Assert.Null(lingering);
         Assert.True(File.Exists(ServicePath), "the configured Service image is missing");
         var started = new ServiceProcess(ServicePath!, ++lastProcessId, lastProcessId);
+        IsFenced = File.Exists(Path.Combine(paths.MachineDataDirectory, "FanStopGuardian", "pending.json"));
+        SetupStartedBesideAFanOwner |= SetupIsRunning && IsFenced && Guardians.Any(guardian => !guardian.HasEnded);
         if (!ServicePath!.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase))
         {
             Assert.Equal(Path.Combine(paths.InstallDirectory, "OpenBlade.Service.exe"), ServicePath);
@@ -503,21 +539,32 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
         }
         var selected = NativeEpochRecord.Parse(epochs.ReadCurrent()!);
         Assert.Equal(Path.Combine(epochs.Root, selected.Epoch, "app", "OpenBlade.Service.exe"), ServicePath);
-        if (selected.Phase != NativeEpochPhase.Committed && !(SetupIsRunning && selected.Phase == NativeEpochPhase.Provisional)) { return; }
+        if (selected.Phase != NativeEpochPhase.Committed && !(SetupIsRunning && selected.Phase == NativeEpochPhase.Provisional)
+            || RehearsedComputer.HasRetirementRecord(epochs, selected)) { return; }
+        // Setup starts a finished epoch only to put it back. That Service gets
+        // what it has at a Windows start: a store that no Setup holds.
+        if (bySetup && selected.Phase == NativeEpochPhase.Committed) { epochs.AcquireWriter().Dispose(); }
         NativeRecoveryTests.AddAttempt(epochs, selected, started.Id, started.Created, drain: false);
         process = started;
     }
 
     // The Service stops itself: a native one records that it drained.
-    internal void Stop()
+    internal void Stop(bool records = true)
     {
         if (process is not { } stopping) { return; }
         process = null;
+        isStopping = false;
+        if (ProcessOutlivesItsStop)
+        {
+            ProcessOutlivesItsStop = false;
+            var last = lingering = new(stopping.Image) { Id = (int)stopping.Id };
+            _ = last.WaitStarted.Task.ContinueWith(_ => { lingering = null; last.Exit.SetResult(); }, TaskScheduler.Default);
+        }
         foreach (var guardian in Guardians.ToArray()) { guardian.ServiceEnded(); }
         string directory = Path.GetDirectoryName(Path.GetDirectoryName(stopping.Image))!;
         string name = $"{stopping.Id}-{stopping.Created}.bin";
         string launch = Path.Combine(directory, "attempts", "launch-" + name);
-        if (!stopping.Image.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase)) { return; }
+        if (!records || !stopping.Image.StartsWith(epochs.Root, StringComparison.OrdinalIgnoreCase)) { return; }
         epochs.Publish(Path.Combine(directory, "attempts", "drain-" + name), NativeCanonical.Lines("OpenBlade.NativeStatusDrain.v2",
             Path.GetFileName(directory), NativeCanonical.Digest(File.ReadAllBytes(launch)), stopping.Id.ToString(), stopping.Created.ToString()));
     }
@@ -533,10 +580,27 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     }
 
     public Task<bool> ExistsAsync(string serviceName, CancellationToken cancellationToken) => Task.FromResult(ServicePath is not null);
-    public Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken) =>
-        Task.FromResult<SetupServiceState?>(ServicePath is null ? null : process is null ? SetupServiceState.Stopped : SetupServiceState.Running);
+    public Task<SetupServiceState?> GetStateAsync(string serviceName, CancellationToken cancellationToken)
+    {
+        // A state that changes is seen once.
+        if (isStopping)
+        {
+            if (!StopOutlastsSetup) { Stop(); }
+            throw Transitional();
+        }
+        if (process is null && StartsByItself("reading the state")) { throw Transitional(); }
+        return Task.FromResult<SetupServiceState?>(ServicePath is null ? null : process is null ? SetupServiceState.Stopped : SetupServiceState.Running);
+    }
+    private bool StartsByItself(string before)
+    {
+        if (StartsByItselfBefore != before) { return false; }
+        StartsByItselfBefore = null;
+        Start();
+        return true;
+    }
     public Task<SetupServiceStatus?> GetStatusAsync(string serviceName, CancellationToken cancellationToken) =>
-        Task.FromResult(ServicePath is null ? null : new SetupServiceStatus(process is null ? SetupServiceState.Stopped : SetupServiceState.Running, (int?)process?.Id));
+        isStopping ? throw Transitional() : Task.FromResult(ServicePath is null ? null : new SetupServiceStatus(process is null ? SetupServiceState.Stopped : SetupServiceState.Running, (int?)process?.Id));
+    private static InvalidOperationException Transitional() => new("The service is in a transitional state.");
     public Task RunAsync(IReadOnlyList<string> arguments, IReadOnlyCollection<int> toleratedExitCodes, CancellationToken cancellationToken)
     {
         Assert.Equal(OpenBlade.Contracts.OpenBladeWindowsService.Name, arguments[1]);
@@ -549,16 +613,26 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
                 break;
             case "description": Step("service-description"); break;
             case "failure" or "failureflag": break;
-            case "start": Step("service-start"); Start(); break;
-            case "stop": Stop(); break;
+            case "start":
+                Step("service-start");
+                if (!StartsByItself("the start")) { Start(bySetup: true); }
+                else if (!toleratedExitCodes.Contains(1056)) { throw new InvalidOperationException("Service Control failed (1056)"); }
+                break;
+            case "stop":
+                Step("service-stop");
+                if (StopOutlastsSetup) { isStopping = true; } else { Stop(); }
+                break;
             case "delete": Step("service-deletion"); Assert.Null(process); ServicePath = null; break;
             default: throw new NotSupportedException(arguments[0]);
         }
         return Task.CompletedTask;
     }
-    public Task WaitForStateAsync(string serviceName, SetupServiceState state, TimeSpan timeout, CancellationToken cancellationToken) =>
-        state == SetupServiceState.Running == process is not null ? Task.CompletedTask
+    public Task WaitForStateAsync(string serviceName, SetupServiceState state, TimeSpan timeout, CancellationToken cancellationToken)
+    {
+        StopOutlastsSetup = false;
+        return state == SetupServiceState.Running == process is not null ? Task.CompletedTask
             : Task.FromException(new TimeoutException($"The service did not become {state}."));
+    }
     public Task WaitForDeletionAsync(string serviceName, TimeSpan timeout, CancellationToken cancellationToken)
     { Assert.Null(ServicePath); return Task.CompletedTask; }
 
@@ -569,7 +643,8 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
             GuardiansHeld += Guardians.Count;
             return [.. Guardians.Select(guardian => new ObservedGuardian(this, guardian))];
         }
-        return processName == "OpenBlade.Service" && process is not null ? [GetProcessById((int)process.Id)] : [];
+        if (processName != "OpenBlade.Service") { return []; }
+        return process is not null ? [GetProcessById((int)process.Id)] : lingering is not null ? [lingering] : [];
     }
     public ISetupProcess GetProcessById(int processId)
     {
@@ -581,14 +656,20 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public bool TrySignalEvent(string eventName) => throw new InvalidOperationException("No process may be signaled.");
 
     Task ISetupServiceHealthProbe.VerifyAsync(CancellationToken cancellationToken)
-    { Step("health"); return process is not null ? Task.CompletedTask : Task.FromException(new TimeoutException("The Service did not answer.")); }
+    { Step("health"); return NeverAnswers ? Task.FromCanceled(new(canceled: true)) : process is not null ? Task.CompletedTask : Task.FromException(new TimeoutException("The Service did not answer.")); }
 
     public SignInTaskState GetState(string taskName) => tasks.ContainsKey(taskName) ? SignInTaskState.Enabled : SignInTaskState.Missing;
     public void Register(SignInTaskDefinition definition) { Step(definition.TaskName); tasks[definition.TaskName] = definition; }
-    public void Delete(string taskName) => tasks.Remove(taskName);
+    public void Delete(string taskName)
+    {
+        if (!tasks.ContainsKey(taskName)) { return; }
+        Step("removal of " + taskName);
+        tasks.Remove(taskName);
+    }
 
     public Task CreateAsync(ShortcutRequest request, CancellationToken cancellationToken)
     {
+        Step("shortcut");
         Directory.CreateDirectory(Path.GetDirectoryName(request.ShortcutPath)!);
         return File.WriteAllTextAsync(request.ShortcutPath, request.TargetPath, Encoding.UTF8, cancellationToken);
     }

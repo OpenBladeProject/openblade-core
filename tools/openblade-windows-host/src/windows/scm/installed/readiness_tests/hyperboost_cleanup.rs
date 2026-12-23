@@ -16,6 +16,25 @@ const NOT_EXITED: &str = "Owned HyperBoost was not exited at Stop";
 /// The keyboard lighting class, which the standby lighting Off of the
 /// restore composition writes before the thermal cleanup.
 const LIGHTING: u8 = 3;
+/// `WTS_SESSION_LOCK`.
+#[cfg(any(
+    feature = "service-lighting-policy-v1",
+    feature = "service-cooling-pad-v1"
+))]
+const LOCK: u32 = 7;
+/// What the exit's own rows are once it settled.
+#[cfg(any(
+    feature = "service-lighting-policy-v1",
+    feature = "service-cooling-pad-v1"
+))]
+const EXIT_ROWS: [(i64, u64); 6] = [
+    (BALANCED, 0),
+    (BALANCED, 1),
+    (BALANCED, 2),
+    (BALANCED, 3),
+    (BALANCED, 4),
+    (BALANCED, 5),
+];
 /// What a case changes on its rig before the boundary.
 type Arrange = fn(&Rig);
 
@@ -26,10 +45,26 @@ async fn owned_with_cleanup() -> Rig {
     cleanup(&rig);
     rig
 }
+/// A journal row this slow leaves no boundary the time for an exit's six,
+/// whatever its exchanges take.
+const SLOW_ROW: Duration = Duration::from_millis(450);
+/// `owned_with_cleanup` whose entry journaled its rows at `append` each, so
+/// that the exit charges its own at that (`Permit::append_pace`). The rows
+/// that follow are fast again.
+async fn owned_at_row_pace(append: Duration) -> Rig {
+    let rig = applied_game().await;
+    *rig.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+    let entered = hyperboost(&rig, 1, true).await;
+    *rig.files.paced_replace.lock().unwrap() = None;
+    assert_eq!(entered["result"]["status"], 1, "{entered}");
+    assert!(rig.storage.append_pace().unwrap() >= append);
+    cleanup(&rig);
+    rig
+}
 fn cleanup(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
 /// SCM STOP as production delivers it: the origin is revoked, then the
 /// source drains within its own bound.
@@ -76,6 +111,66 @@ fn at_setter(rig: &Rig, nth: usize, act: impl Fn(&Custody) + Send + Sync + 'stat
             act(&custody.upgrade().unwrap());
         }
     }));
+}
+#[cfg(any(
+    feature = "service-lighting-policy-v1",
+    feature = "service-cooling-pad-v1"
+))]
+fn session(rig: &Rig, change: u32) {
+    rig.custody
+        .console_locked
+        .store(change == LOCK, Ordering::Release);
+    rig.custody.lifecycle.ingress(SESSION_CHANGE, change);
+}
+/// Whether the owned cleanup lane, asked for a job under `scope`, gets as far
+/// as reading its permit's admission. It refuses a scope that does not admit a
+/// permit of this kind (`Permit::restores_only`) before that.
+#[cfg(any(
+    feature = "service-lighting-policy-v1",
+    feature = "service-cooling-pad-v1"
+))]
+async fn reaches_the_lane(rig: &Rig, scope: CleanupScope, restores: bool) -> bool {
+    use crate::discovery::performance::{ObservedPerformance, mutation::Permit};
+    use openblade_domain::thermal_mutation::{Destination, Progress};
+    /// A cleanup permit that no lane may run.
+    struct Probe {
+        restores: bool,
+        reached: AtomicBool,
+    }
+    impl Permit for Probe {
+        fn authorize(&self) -> Option<ReadAdmission> {
+            None
+        }
+        fn cleanup(&self) -> bool {
+            self.reached.store(true, Ordering::Release);
+            true
+        }
+        fn restores_only(&self) -> bool {
+            self.restores
+        }
+        fn resolve(
+            &self,
+            _: i32,
+            _: ObservedPerformance,
+            _: &AtomicBool,
+        ) -> io::Result<Option<Destination>> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+        fn record(&self, _: Progress) -> io::Result<()> {
+            Err(io::ErrorKind::PermissionDenied.into())
+        }
+    }
+    let probe = Arc::new(Probe {
+        restores,
+        reached: AtomicBool::new(false),
+    });
+    let deadline = Instant::now() + Duration::from_secs(2);
+    let refused = rig
+        .reader
+        .mutate_cleanup_in(probe.clone(), scope, deadline)
+        .await;
+    assert!(refused.is_err(), "{scope:?}");
+    probe.reached.load(Ordering::Acquire)
 }
 /// What a Stop that exited nothing left: no setter, no row, HyperBoost on
 /// and still owned.
@@ -268,7 +363,7 @@ async fn a_fenced_startup_exits_nothing_at_stop() {
         let counted = captures.clone();
         rig.runtime.read_cleanup(move |passed, scope| {
             counted.fetch_add(1, Ordering::AcqRel);
-            CleanupFresh::capture(custody.clone(), passed, scope)
+            capture_cleanup(custody.clone(), passed, scope)
         });
         fence(&rig, disposition);
         let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
@@ -296,7 +391,7 @@ async fn a_pending_one_shot_record_exits_nothing_at_stop() {
     let counted = captures.clone();
     rig.runtime.read_cleanup(move |passed, scope| {
         counted.fetch_add(1, Ordering::AcqRel);
-        CleanupFresh::capture(custody.clone(), passed, scope)
+        capture_cleanup(custody.clone(), passed, scope)
     });
     pend(&rig).await;
     let (rows, before, from) = (journal(&rig).len(), writes(&rig), sent(&rig));
@@ -479,7 +574,9 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
         let rig = owned_with_cleanup().await;
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         rig.origin.stop();
-        rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
+        // 150 ms an exchange, of which the exit needs nine: 1350 ms before
+        // any row is charged.
+        rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
         let deadline = Instant::now() + Duration::from_millis(window);
         let mut source = rig.source.lock().await;
         let stopped = source.drain_by(deadline).await;
@@ -491,6 +588,27 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
             assert!(!owns(&rig));
         } else {
             assert!(stopped.unwrap_err().to_string().contains(NOT_EXITED));
+            assert_left_owned(&rig, before, rows);
+        }
+    }
+}
+
+/// The exit charges its rows at the pace of the journal's last ones, here the
+/// entry's own: a journal too slow for them in the drain's time writes no row, on a
+/// device that answers at once.
+#[tokio::test]
+async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
+    for (append, exited) in [(Duration::from_millis(100), true), (SLOW_ROW, false)] {
+        let rig = owned_at_row_pace(append).await;
+        let (rows, before) = (journal(&rig).len(), writes(&rig));
+        rig.origin.stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = rig.source.lock().await.drain_by(deadline).await;
+        assert_eq!(stopped.is_ok(), exited, "{append:?}: {stopped:?}");
+        if exited {
+            assert_eq!(rows_after(&rig, rows).last(), Some(&(BALANCED, 5)));
+            assert!(!owns(&rig));
+        } else {
             assert_left_owned(&rig, before, rows);
         }
     }
@@ -746,7 +864,10 @@ mod beside_the_keyboard {
     }
     /// `owned_with_cleanup` whose keyboard the owner then claimed.
     pub(super) async fn owned_with_keyboard() -> Rig {
-        let rig = owned_with_cleanup().await;
+        claimed(owned_with_cleanup().await).await
+    }
+    /// `rig` once the owner claimed its keyboard.
+    async fn claimed(rig: Rig) -> Rig {
         let observed = rig
             .request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000071","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0}))
             .await;
@@ -1003,6 +1124,9 @@ mod beside_the_keyboard {
     /// fences the store, and the next suspend replays nothing.
     #[tokio::test]
     async fn a_failed_suspend_exit_never_skips_the_keyboard_release() {
+        // Only the pace of the rows leaves no time: a latency that did would
+        // have to leave the keyboard its own, and the rig's clock charges the
+        // exit nothing of what the release before it took.
         let cases: [(&str, Exit, Arrange); 3] = [
             ("refused", Exit::Refused, |rig| {
                 *rig.hyperboost.journal.lock().unwrap() = Some(Some(managed_journal(1)));
@@ -1011,12 +1135,14 @@ mod beside_the_keyboard {
                 let mut state = rig.port.state.lock().unwrap();
                 state.fail_write = Some(state.writes + 1);
             }),
-            ("no time", Exit::Refused, |rig| {
-                rig.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
-            }),
+            ("no time", Exit::Refused, |_| {}),
         ];
         for (case, expected, arrange) in cases {
-            let rig = owned_with_keyboard().await;
+            let rig = if case == "no time" {
+                claimed(owned_at_row_pace(SLOW_ROW).await).await
+            } else {
+                owned_with_keyboard().await
+            };
             arrange(&rig);
             let (rows, before) = (journal(&rig).len(), writes(&rig));
             suspend(&rig);
@@ -1461,3 +1587,7 @@ mod under_a_stalled_observer {
 #[cfg(feature = "service-lighting-policy-v1")]
 #[path = "hyperboost_display_off.rs"]
 mod display_off;
+
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "hyperboost_pad.rs"]
+mod pad;

@@ -982,6 +982,31 @@ mod tests {
         );
     }
 
+    /// An exit that finds firmware on a Custom pair RZ09-0581 does not offer
+    /// does not take it as OpenBlade's own, so the change stays external.
+    #[cfg(feature = "service-hyperboost-v1")]
+    #[test]
+    fn an_exit_reading_of_an_unoffered_custom_pair_is_not_owned() {
+        for (cpu, gpu) in [
+            (StoredCustomLevel::High, StoredCustomLevel::High),
+            (StoredCustomLevel::Boost, StoredCustomLevel::Low),
+            (
+                StoredCustomLevel::SynapseCpuOverclock,
+                StoredCustomLevel::High,
+            ),
+        ] {
+            let mut tracker = baselined(O::BalancedAutomatic);
+            tracker.own_performance(Destination::HyperBoost);
+            tracker.observe(O::HyperBoostObserved);
+            tracker.own_reading(O::Custom {
+                manual: false,
+                levels: ReadCustomLevels::rz09_0581(cpu, gpu),
+            });
+            assert_eq!(tracker.external(), [PERFORMANCE], "{cpu:?} {gpu:?}");
+            assert!(tracker.left_hyperboost());
+        }
+    }
+
     #[test]
     fn an_unknown_reading_is_no_evidence() {
         let mut tracker = baselined(O::BalancedAutomatic);

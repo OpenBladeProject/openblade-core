@@ -22,7 +22,7 @@ use super::{
     Caller, Logon,
     mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
     thermal_native::{SettleGuard, WindowsGuard},
-    thermal_storage::{Foreground, Override, Storage},
+    thermal_storage::{Foreground, Override, ProfileLayer, Storage},
 };
 #[cfg(not(test))]
 use crate::loaded_origin::Origin;
@@ -200,8 +200,6 @@ pub(super) fn remember_failure(fatal: &Mutex<Option<&'static str>>, error: &io::
 mod battery;
 #[cfg(feature = "service-temporary-charge-v1")]
 pub(super) use battery::BatteryUpdate;
-#[cfg(feature = "service-thermal-convergence-v1")]
-pub(super) use triggers::convergence_loop::OBSERVE_BUDGET as CONVERGENCE_OBSERVE_BUDGET;
 #[cfg(feature = "service-fan-curve-v1")]
 pub(super) use triggers::curve_loop::INTERVAL as FAN_CURVE_INTERVAL;
 #[cfg(all(test, feature = "service-fan-curve-v1"))]
@@ -313,6 +311,12 @@ pub(super) use hyperboost::Pad;
     feature = "service-keyboard-driver-mode-v1"
 ))]
 pub(super) use hyperboost::cleanup::CleanupExit as HyperBoostCleanupExit;
+#[cfg(all(
+    test,
+    feature = "service-hyperboost-v1",
+    feature = "service-cooling-pad-v1"
+))]
+pub(super) use hyperboost::pad::Session as PadSession;
 #[cfg(feature = "service-hyperboost-v1")]
 pub(super) use hyperboost::{MODEL as HYPERBOOST_MODEL, Probes};
 // The capability record admits HyperBoost writes exactly where the native
@@ -748,6 +752,11 @@ pub(super) struct Runtime {
     // (`triggers::lifecycle`).
     #[cfg(feature = "service-profile-triggers-v1")]
     lifecycle: Rc<RefCell<Option<triggers::lifecycle::Tick>>>,
+    // What the last adapter classification means for the next lifecycle tick.
+    #[cfg(feature = "service-power-observation-v1")]
+    power_news: Rc<std::cell::Cell<triggers::lifecycle::power_class::PowerNews>>,
+    #[cfg(feature = "service-power-observation-v1")]
+    power_applied: Rc<std::cell::Cell<Option<triggers::lifecycle::power_class::Applied>>>,
     // The console session's interactive user, for the lifecycle tick's pair
     // when no report of that session was admitted and for its activation.
     // Unset reads the reporter and activates no one.
@@ -778,6 +787,16 @@ pub(super) struct Runtime {
     // The low-power preparation's last suspend generation (`low_power`).
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     low_power_prepared: Rc<low_power::Prepared>,
+    // The cooling pad (`cooling_pad::Pad`), a separate accessory: Stop and
+    // the low-power preparation hand it back beside the laptop. Unset serves
+    // no pad.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    cooling_pad: Rc<std::cell::OnceCell<Rc<super::cooling_pad::Pad>>>,
+    // The last confirmed HyperBoost entry that took the pad's path, until its
+    // exit or the next confirmed entry (`hyperboost::pad`). It may outlive its
+    // ownership, so its exit compares it with the entry that owns.
+    #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+    pad_session: Rc<std::cell::RefCell<Option<hyperboost::pad::Session>>>,
     // Confirmed thermal drift, shared with the reader that observes it
     // (`thermal_drift`).
     #[cfg(feature = "service-profile-triggers-v1")]
@@ -1050,6 +1069,22 @@ pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
         _ => UNKNOWN_POWER,
     }
 }
+/// Ends the temporaries a power boundary ended, at a projection whose base
+/// fresh Windows power agreed with (`status_query_power`): no step may have
+/// read the adapter since. The external class it shows intent at is no
+/// boundary and ends nothing (`Storage::observe_windows_power`).
+pub(super) fn observe_query_power(
+    storage: &Storage,
+    query: i32,
+    fresh: &dyn Fresh,
+) -> io::Result<()> {
+    match fresh.power_generation() {
+        Some(generation) if query != UNKNOWN_POWER => {
+            storage.observe_windows_power(query == 1, generation)
+        }
+        _ => Ok(()),
+    }
+}
 /// The class `thermalConvergence` is derived at from a status projection's
 /// `query` (`status_query_power`). Status reports any external power as the
 /// coarse class 3, and the projection's own saved intent stays there: coarse
@@ -1057,14 +1092,16 @@ pub(super) fn status_query_power(base: i32, fresh: &dyn Fresh) -> i32 {
 /// the class this user's last step classified from its own adapter reading
 /// (`Storage::observed_power`) stands in for it while the Windows power
 /// generation is unchanged, so the member classifies on PluggedIn or USB-C
-/// as that step did. No firmware is read here; managed reads the adapter
-/// periodically instead (a later slice).
+/// as that step did. No firmware is read here; `service-power-observation-v1`
+/// reads the adapter periodically, as managed does. A projected base may
+/// carry a retained class, which is no current one: it stays coarse too.
 #[cfg(feature = "service-profile-triggers-v1")]
 pub(super) fn convergence_power(
     query: i32,
     fresh: &dyn Fresh,
     storage: &Storage,
 ) -> io::Result<i32> {
+    const EXTERNAL_UNKNOWN: i32 = 3;
     if query == 1 || query == UNKNOWN_POWER || fresh.on_battery() != Some(false) {
         return Ok(query);
     }
@@ -1072,8 +1109,8 @@ pub(super) fn convergence_power(
         Some(generation) => storage
             .observed_power(generation)?
             .filter(|class| matches!(class, 0 | 2))
-            .unwrap_or(query),
-        None => query,
+            .unwrap_or(EXTERNAL_UNKNOWN),
+        None => EXTERNAL_UNKNOWN,
     })
 }
 #[derive(Clone, serde::Serialize)]
@@ -1161,6 +1198,10 @@ impl Runtime {
             console_display: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             lifecycle: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_news: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_applied: Rc::default(),
             #[cfg(any(
                 feature = "service-profile-triggers-v1",
                 feature = "service-keyboard-driver-mode-v1",
@@ -1178,6 +1219,10 @@ impl Runtime {
             notice_age: Rc::default(),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             low_power_prepared: Rc::default(),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1227,6 +1272,10 @@ impl Runtime {
             return;
         };
         let captured = self.captured.clone();
+        #[cfg(feature = "service-lighting-v1")]
+        let lighting = self.lighting.clone();
+        #[cfg(feature = "service-gpu-clock-tuning-v1")]
+        let gpu = self.gpu.clone();
         reader.retain_write_fence(Rc::new(move || {
             let store = captured.borrow().clone()?;
             #[cfg(all(
@@ -1239,9 +1288,22 @@ impl Runtime {
                 feature = "service-profile-triggers-v1"
             )))]
             let owns_hyperboost = false;
+            #[allow(unused_mut)]
+            let mut in_doubt = 0;
+            #[cfg(feature = "service-lighting-v1")]
+            if lighting.latched() {
+                in_doubt |= crate::service_status::observation::subsystem::LIGHTING;
+            }
+            // Managed's pending GPU clock confirmation is Performance's.
+            #[cfg(feature = "service-gpu-clock-tuning-v1")]
+            if gpu.get().is_some_and(|lane| lane.uncertain()) {
+                in_doubt |= crate::service_status::observation::subsystem::PERFORMANCE;
+            }
             Some(super::mailbox_read::WriteFence {
                 pending: store.pending(),
                 owns_hyperboost,
+                unconfirmed: store.unconfirmed(),
+                in_doubt,
             })
         }));
     }
@@ -1576,6 +1638,10 @@ impl Runtime {
             console_display: Rc::new(console_display.into()),
             #[cfg(feature = "service-profile-triggers-v1")]
             lifecycle: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_news: Rc::default(),
+            #[cfg(feature = "service-power-observation-v1")]
+            power_applied: Rc::default(),
             #[cfg(any(
                 feature = "service-profile-triggers-v1",
                 feature = "service-keyboard-driver-mode-v1",
@@ -1595,6 +1661,10 @@ impl Runtime {
             notice_age: Rc::new(notice_age.into()),
             #[cfg(feature = "service-keyboard-driver-mode-v1")]
             low_power_prepared: Rc::new(low_power_prepared),
+            #[cfg(feature = "service-cooling-pad-v1")]
+            cooling_pad: Rc::default(),
+            #[cfg(all(feature = "service-hyperboost-v1", feature = "service-cooling-pad-v1"))]
+            pad_session: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
             drift: mailbox.drift(),
             #[cfg(feature = "service-thermal-convergence-v1")]
@@ -1695,6 +1765,35 @@ impl Runtime {
                 .into(),
         }
     }
+    /// Serves `pad` and publishes its status in every projection.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn compose_cooling_pad(
+        &self,
+        pad: super::cooling_pad::Pad,
+        mailbox: &MailboxSource,
+    ) {
+        mailbox.publish_cooling_pad(pad.shared());
+        let _ = self.cooling_pad.set(Rc::new(pad));
+    }
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn cooling_pad(&self) -> Option<Rc<super::cooling_pad::Pad>> {
+        self.cooling_pad.get().cloned()
+    }
+    /// A saved profile's pad settings are not valid. The first is recorded.
+    #[cfg(feature = "service-cooling-pad-v1")]
+    pub(super) fn refuse_pad_profile(&self) {
+        let first = self
+            .cooling_pad
+            .get()
+            .is_some_and(|pad| pad.refuse_profile());
+        #[cfg(feature = "service-diagnostics-export-v1")]
+        if first {
+            self.diagnostic_history
+                .record_summary("Failed", super::cooling_pad::PROFILE_REFUSED);
+        }
+        #[cfg(not(feature = "service-diagnostics-export-v1"))]
+        let _ = first;
+    }
     /// The foreground application `sid` reported in `session` while its
     /// lease holds, and none otherwise.
     fn foreground(&self, sid: &str, session: u32) -> Foreground {
@@ -1756,6 +1855,8 @@ impl Runtime {
                 #[cfg(not(feature = "service-fan-stop-v1"))]
                 return Ok(base);
             }
+            #[cfg(feature = "service-power-observation-v1")]
+            let base = runtime.classified(base, fresh.as_ref(), &store)?;
             let power = base.thermal_power_source();
             // The status base reports 3 for any power that is not battery,
             // Unknown included, and may be older than this read. A failed,
@@ -1764,22 +1865,22 @@ impl Runtime {
             // power agrees with the base, saved intent is read at an unknown
             // class (-1), which retires no temporary.
             let query = status_query_power(power, fresh.as_ref());
+            observe_query_power(&store, query, fresh.as_ref())?;
             let value = store.current_override(query)?;
             let layer = store.profile_layer(&runtime.foreground(&policy_sid, session))?;
             let profile = layer.at(query)?;
             let desired = store.desired(query, profile.as_ref())?;
             #[cfg(feature = "service-profile-triggers-v1")]
-            let convergence = {
-                let class = convergence_power(query, fresh.as_ref(), &store)?;
-                runtime.thermal_convergence(
-                    &base,
-                    &store,
-                    &policy_sid,
-                    session,
-                    class,
-                    layer.at(class)?.as_ref(),
-                )?
-            };
+            let class = convergence_power(query, fresh.as_ref(), &store)?;
+            #[cfg(feature = "service-profile-triggers-v1")]
+            let convergence = runtime.thermal_convergence(
+                &base,
+                &store,
+                &policy_sid,
+                session,
+                class,
+                layer.at(class)?.as_ref(),
+            )?;
             let projected = base
                 .thermal_profiles(store.profiles()?)?
                 .thermal_intent(
@@ -1798,9 +1899,13 @@ impl Runtime {
                 .bind_private_user(&policy_sid);
             #[cfg(feature = "service-profile-triggers-v1")]
             let projected = projected.with_thermal_convergence(convergence);
+            #[cfg(feature = "service-cooling-pad-v1")]
+            let projected = projected
+                .with_cooling_pad_profile(super::cooling_pad::profile(&layer, class, &runtime)?);
             runtime.project_saved_members(
                 projected,
                 &store,
+                &layer,
                 fresh.as_ref(),
                 &policy_sid,
                 session,
@@ -1830,17 +1935,21 @@ impl Runtime {
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
     /// managed's Fan Stop automation, a fan curve that waits at `query`
     /// (`Storage::waiting_curve`), the lighting override there, the
-    /// committed lighting preferences and the firmware compatibility
-    /// override. The caller has compared the override document with
-    /// `store`'s bytes (`Storage::current_override`), so the lighting member
-    /// is the typed value the store holds. The saved preferences are read
-    /// once, and only when a member needs them; the lighting preferences read
-    /// their admitted form apart (`Storage::lighting_preferences`), which
-    /// masks a quarantined aggregate instead of defaulting it.
+    /// committed lighting preferences, the firmware compatibility override,
+    /// and the active application and laptop behaviour of `layer`. The caller
+    /// has compared the override document with `store`'s bytes
+    /// (`Storage::current_override`), so the lighting member is the typed
+    /// value the store holds. The saved preferences are read once, and only
+    /// when a member needs them; the lighting preferences read their admitted
+    /// form apart (`Storage::lighting_preferences`), which masks a quarantined
+    /// aggregate instead of defaulting it.
+    // Each caller has already read the profile layer it passes.
+    #[allow(clippy::too_many_arguments)]
     pub(super) fn project_saved_members(
         &self,
         projected: Snapshot,
         store: &Storage,
+        layer: &ProfileLayer,
         fresh: &dyn Fresh,
         sid: &str,
         session: u32,
@@ -1884,7 +1993,15 @@ impl Runtime {
             projected.naming_unapplied_battery_settings()
         };
         let _ = (fresh, sid, session);
-        Ok(projected.waiting_fan_override(store.waiting_curve(query)?))
+        projected
+            .waiting_fan_override(store.waiting_curve(query)?)
+            .with_active_application(
+                layer.active_application(),
+                layer
+                    .at(query)?
+                    .map(|profile| profile.laptop_behavior)
+                    .unwrap_or_default(),
+            )
     }
     // Every caller, including the shared mutation tests, passes the admitted request fields individually.
     #[allow(clippy::too_many_arguments)]
@@ -2185,6 +2302,10 @@ impl Runtime {
             gpu_clock,
         });
         let result = reader.mutate(permit.clone(), deadline).await;
+        // In the poll that gave up the read lane, so before any later job:
+        // what this request still awaits may let one read first
+        // (`ReadSource::rebase_mutation`).
+        let taken = Instant::now();
         permit.verify_failure()?;
         let result = match result {
             Err(error) if is_fatal_admission(&error) => return Err(error),
@@ -2469,7 +2590,9 @@ impl Runtime {
                 let fresh = permit.fresh.clone();
                 status.with_mailbox_read(
                     observed,
-                    ReadConfirmation::new(deadline, move || fresh.authorize() == Some(proof)),
+                    ReadConfirmation::new(taken, deadline, move || {
+                        fresh.authorize() == Some(proof)
+                    }),
                 )
             } else {
                 status
@@ -2533,21 +2656,12 @@ fn refused_by_saved_intent(
         let layer = storage.profile_layer(application)?;
         let mut causes = Vec::new();
         for class in classes.iter() {
-            // Each class is read in its own scope: a read at one class
-            // expires a temporary kept for another (`Storage::unexpired`).
-            let cause = storage.unexpired(|| {
-                let profile = layer.at(class)?;
-                Ok(
-                    if !gpu_composed && storage.gpu_incomplete(class, profile.as_ref())? {
-                        Some(Cause::Gpu)
-                    } else if storage.desired(class, profile.as_ref())?.is_none() {
-                        Some(Cause::NoEligiblePolicy)
-                    } else {
-                        None
-                    },
-                )
-            })?;
-            let Some(cause) = cause else {
+            let profile = layer.at(class)?;
+            let cause = if !gpu_composed && storage.gpu_incomplete(class, profile.as_ref())? {
+                Cause::Gpu
+            } else if storage.desired(class, profile.as_ref())?.is_none() {
+                Cause::NoEligiblePolicy
+            } else {
                 return Ok(None);
             };
             let message = cause.message();
@@ -3227,7 +3341,7 @@ impl RequestPermit {
         &self,
         power: i32,
         baseline: ObservedPerformance,
-        layer: &super::thermal_storage::ProfileLayer,
+        layer: &ProfileLayer,
     ) -> io::Result<Result<Override, Cause>> {
         // Managed `ExternalChanges` as confirmed drift publishes it.
         #[cfg(feature = "service-profile-triggers-v1")]

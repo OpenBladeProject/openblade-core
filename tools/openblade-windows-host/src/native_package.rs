@@ -910,6 +910,17 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(deny());
     }
+    // The periodic adapter classification reconciles saved intent when it
+    // finds another adapter. No packaging stage has admitted it: refuse its
+    // feature and its capability marker by name.
+    const POWER_OBSERVATION: &str = "service-power-observation-v1";
+    if has(POWER_OBSERVATION)
+        || value
+            .split(',')
+            .any(|capability| capability == POWER_OBSERVATION)
+    {
+        return Err(deny());
+    }
     // The Fan Stop guardian owner holds InpOut and the duty session in its
     // own process (`fan_stop_process`); the library refuses to build it
     // beside either entry. Refuse the features of the owner and of its
@@ -1034,6 +1045,16 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     const FAN_CURVE: &str = "service-fan-curve-v1";
     if has(FAN_CURVE) || value.split(',').any(|capability| capability == FAN_CURVE) {
         return Err(deny());
+    }
+    // The cooling pad writes a second USB device, the RC21-0230, and keeps its
+    // restoration state in its own machine directory, which no packaged
+    // handback has been reviewed with. Admitting it is a separate packaging
+    // decision. Refuse the feature and its marker by name
+    // (docs/windows-native-cooling-pad.md).
+    const COOLING_PAD: &str = "service-cooling-pad-v1";
+    const COOLING_PAD_REFUSAL: &str = "the cooling pad is not admitted for packaging";
+    if has(COOLING_PAD) || value.split(',').any(|capability| capability == COOLING_PAD) {
+        return Err(paths::denied(COOLING_PAD_REFUSAL));
     }
     // Keyboard lighting writes the 03/03, 03/00 and 03/02 setters, which no
     // admitted composition sends, and its attended RZ09-0581 validation is

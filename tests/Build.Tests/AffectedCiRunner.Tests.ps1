@@ -62,9 +62,18 @@ foreach ($requiredContract in @(
 
 $global:OpenBladeMockDotNetCalls = [Collections.Generic.List[object]]::new()
 $global:OpenBladeMockDotNetFailure = ''
+$global:OpenBladeMockExecutedTests = 170
 function global:dotnet {
     $global:OpenBladeMockDotNetCalls.Add([string[]]$args)
     $global:LASTEXITCODE = if ($args[0] -eq $global:OpenBladeMockDotNetFailure) { 5 } else { 0 }
+    # A test run that asks for a report gets one with the executed count.
+    $results = [Array]::IndexOf($args, '--results-directory')
+    if ($results -ge 0) {
+        $report = ([string]$args[[Array]::IndexOf($args, '--logger') + 1]) -replace '^trx;LogFileName=', ''
+        [IO.Directory]::CreateDirectory($args[$results + 1]) | Out-Null
+        Set-Content -LiteralPath (Join-Path $args[$results + 1] $report) -Value (
+            '<TestRun><ResultSummary><Counters executed="{0}" /></ResultSummary></TestRun>' -f $global:OpenBladeMockExecutedTests)
+    }
 }
 $nativeCalls = [Collections.Generic.List[object]]::new()
 $nativeExitCode = 0
@@ -145,7 +154,7 @@ try {
     $lifecycleTest = @($global:OpenBladeMockDotNetCalls)[-1]
     $lifecycleFilter = $lifecycleTest[[Array]::IndexOf($lifecycleTest, '--filter') + 1]
     Assert-Equal ('FullyQualifiedName~.NativeGuardianRehearsalTests.|FullyQualifiedName~.NativeLifecycleRehearsalTests.|' +
-        'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.') $lifecycleFilter `
+        'FullyQualifiedName~.SetupHistoryCompatibilityTests.|FullyQualifiedName~.SetupNativePackageTransactionTests.|FullyQualifiedName~.SetupRestorationRehearsalTests.') $lifecycleFilter `
         'Only the tests that need the native package fixtures may run a second time.'
     # The script takes a class name from each file name. A name that no such
     # file declares would select nothing, and its tests would never run.
@@ -160,10 +169,34 @@ try {
         throw 'A lifecycle filter that selects nothing must fail.'
     }
     $lifecycleScript = Join-Path $repository 'build/Test-NativeSetupLifecycle.ps1'
+    # Without a selection, as full quality calls it, the script runs both suites.
+    $global:OpenBladeMockDotNetCalls.Clear()
+    & $lifecycleScript
+    $calls = @($global:OpenBladeMockDotNetCalls)
+    Assert-Equal 'restore,build,test,restore,build,test' (@($calls | ForEach-Object { $_[0] }) -join ',') `
+        'The native package tests must restore, build and test Setup and Service.'
+    foreach ($call in $calls) {
+        if ($call -notcontains '-p:OpenBladeNativePackageTests=true') {
+            throw "The native package tests must $($call[0]) $($call[1]) with the native package fixtures."
+        }
+    }
+    $serviceTest = $calls[-1]
+    Assert-Equal 'FullyQualifiedName~.ServiceCustodyFenceTests.|FullyQualifiedName~.ServiceMailboxHandoffTests.' `
+        $serviceTest[[Array]::IndexOf($serviceTest, '--filter') + 1] `
+        'The Service run must select the classes with native package tests.'
+    foreach ($floor in @(@{ Suite = 'Setup'; Minimum = 170 }, @{ Suite = 'Service'; Minimum = 16 })) {
+        $global:OpenBladeMockExecutedTests = $floor.Minimum
+        & $lifecycleScript -Suite $floor.Suite
+        $global:OpenBladeMockExecutedTests = $floor.Minimum - 1
+        Assert-ThrowsLike -Pattern "*ran $($floor.Minimum - 1) tests; at least $($floor.Minimum) must run*" `
+            -Message "Too few native $($floor.Suite) package tests must fail." `
+            -Action { & $lifecycleScript -Suite $floor.Suite }
+    }
+    $global:OpenBladeMockExecutedTests = 170
     foreach ($verb in @('restore', 'build', 'test')) {
         $global:OpenBladeMockDotNetFailure = $verb
-        Assert-ThrowsLike -Pattern "*lifecycle $(if ($verb -eq 'test') { 'tests' } else { $verb }) failed with exit code 5*" -Message `
-            "A failed lifecycle $verb must fail the lane." -Action { & $lifecycleScript }
+        Assert-ThrowsLike -Pattern "*package $(if ($verb -eq 'test') { 'tests' } else { $verb }) failed with exit code 5*" -Message `
+            "A failed native package $verb must fail the lane." -Action { & $lifecycleScript }
     }
     $global:OpenBladeMockDotNetFailure = ''
 
@@ -235,7 +268,7 @@ try {
 }
 finally {
     Remove-Item Function:\dotnet
-    Remove-Variable OpenBladeMockDotNetCalls, OpenBladeMockDotNetFailure -Scope Global
+    Remove-Variable OpenBladeMockDotNetCalls, OpenBladeMockDotNetFailure, OpenBladeMockExecutedTests -Scope Global
     $resolvedTemporaryRoot = [IO.Path]::GetFullPath($temporaryRoot)
     $resolvedSystemTemporaryRoot = [IO.Path]::GetFullPath(
         [IO.Path]::GetTempPath()).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
