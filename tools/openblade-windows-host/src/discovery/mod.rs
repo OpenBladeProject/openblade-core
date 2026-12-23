@@ -453,7 +453,12 @@ mod status_metadata {
     pub(crate) enum StatusMetadata {
         Unsupported,
         Unavailable,
-        MatchedHost { model: String, hid: StatusHid },
+        MatchedHost {
+            model: String,
+            hid: StatusHid,
+            /// `BIOSVersion` as the registry holds it, if it does.
+            bios: Option<String>,
+        },
     }
 
     pub(crate) enum StatusHid {
@@ -495,6 +500,7 @@ mod status_metadata {
             Some(model) => StatusMetadata::MatchedHost {
                 model: model.model_number.to_owned(),
                 hid,
+                bios: host.bios_version.value().map(str::to_owned),
             },
             None => StatusMetadata::Unavailable,
         })

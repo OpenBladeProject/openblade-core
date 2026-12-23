@@ -606,6 +606,11 @@ impl Lane {
         )
     }
 
+    /// Whether a clock write may have been submitted unconfirmed.
+    pub(super) fn uncertain(&self) -> bool {
+        self.outstanding.uncertain.load(Ordering::SeqCst)
+    }
+
     /// Leaves the management's recorded state uncertain, as an
     /// unconfirmable submission does.
     #[cfg(test)]

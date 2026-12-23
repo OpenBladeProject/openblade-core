@@ -124,6 +124,10 @@ internal sealed record NativeArtifact(string Id, string Role, string Target, str
         if (((string[])["service-fan-stop-guardian-v1", GuardianCapabilities]).Any(name =>
             features.Contains(name, StringComparer.Ordinal) || capabilities.Split(',').Contains(name, StringComparer.Ordinal)))
         { throw new InvalidDataException("The Fan Stop guardian is not admitted for packaging."); }
+        // The periodic adapter classification reconciles saved intent when it finds another adapter. No
+        // packaging stage has admitted it. Refuse its feature and its capability marker by name.
+        if (features.Contains("service-power-observation-v1", StringComparer.Ordinal) || capabilities.Split(',').Contains("service-power-observation-v1", StringComparer.Ordinal))
+        { throw new InvalidDataException("The periodic adapter classification is not admitted for packaging."); }
         // The Service's guardian client launches the guardian process and delegates the control
         // hardware to it for an owned Stop. No packaging stage has admitted it. Refuse its feature
         // and its capability marker by name, before the Fan Stop it extends.

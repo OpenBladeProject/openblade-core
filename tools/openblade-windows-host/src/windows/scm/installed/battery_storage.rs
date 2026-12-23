@@ -221,6 +221,15 @@ impl Storage {
         true
     }
     pub(in super::super) fn desired_battery(&self, source: u8) -> io::Result<Desired> {
+        Ok(self.battery_intent(source)?.0)
+    }
+    /// The desired battery state at `source`, and the temporary limit and
+    /// protection that differ from the saved profile's (managed
+    /// `BatteryPolicyOverride` and `BatteryProtectionOverride`).
+    pub(in super::super) fn battery_intent(
+        &self,
+        source: u8,
+    ) -> io::Result<(Desired, Option<u8>, Option<bool>)> {
         let doc = aggregate(self.files.as_ref(), self.same_path)?;
         let profiles = doc.as_ref().map(|v| &v["profiles"]);
         let key = match source {
@@ -254,13 +263,18 @@ impl Storage {
         if source == 1 {
             s.battery_temporary = None;
         }
-        Ok(Desired {
+        let desired = Desired {
             limit: s.battery_limit.unwrap_or(configured.limit),
             protection: s
                 .battery_protection
                 .map_or(configured.protection, |(v, _)| v),
             temporary: s.battery_temporary.unwrap_or(false),
-        })
+        };
+        Ok((
+            desired,
+            (desired.limit != configured.limit).then_some(desired.limit),
+            (desired.protection != configured.protection).then_some(desired.protection),
+        ))
     }
     pub(in super::super) fn commit_battery(&self, source: u8, desired: Desired) -> io::Result<()> {
         let doc = aggregate(self.files.as_ref(), self.same_path)?;

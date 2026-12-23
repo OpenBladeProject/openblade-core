@@ -1,7 +1,8 @@
 //! The pause after a read-only observation query that was sent and confirmed
 //! nothing, shared by the queries the installed read source schedules on its
-//! job: the 0D/88 fan speed pair (`live_readings`) and the 07/8C Fan Stop
-//! supply query (`fan_stop_supply`).
+//! job: the 0D/88 fan speed pair (`live_readings`), the 07/8C Fan Stop
+//! supply query (`fan_stop_supply`) and the 07/8C adapter classification
+//! (`power_observation`).
 //!
 //! An unconfirmed query quarantines the transaction ID it sent for the rest
 //! of the process, and the pool is shared with every thermal read and

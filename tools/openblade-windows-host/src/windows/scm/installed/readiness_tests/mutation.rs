@@ -48,6 +48,8 @@ mod pool_seed;
 mod profile_layer_lighting;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "saved_automation.rs"]
+mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_blockers.rs"]
 mod temporary_charge_blockers;
@@ -60,6 +62,8 @@ mod tfc_release;
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
 mod unclassified_external;
+#[path = "unconfirmed_writes.rs"]
+mod unconfirmed_writes;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
@@ -2432,10 +2436,14 @@ async fn installed_temporary_clear_and_application_precedence_use_saved_canonica
     assert_eq!(status["status"]["writesBlocked"], true);
     assert_eq!(result["result"]["status"], 1);
     assert_eq!(status["status"]["confirmedState"]["performance"], 2);
-    assert_eq!(status["status"]["activePowerSource"], 3);
+    assert_eq!(status["status"]["activePowerSource"], STEP_POWER);
     // Typed mutation selected the application (confirmed 2 above), but later
-    // coarse external metadata cannot claim a resolved application power policy.
-    assert_eq!(status["status"]["desiredState"]["performance"]["source"], 1);
+    // coarse external metadata cannot claim a resolved application power
+    // policy. The class that step read, where it is published, does.
+    assert_eq!(
+        status["status"]["desiredState"]["performance"]["source"],
+        if STEP_POWER == 0 { 2 } else { 1 }
+    );
     assert!(status["status"]["performanceOverride"].is_null());
     rig.stop().await;
 }
@@ -3520,6 +3528,13 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
     assert!(result.is_ok());
     rig.stop().await;
 }
+/// The source a status reports once a step has read the full adapter: its
+/// class where the adapter is classified, else the coarse Windows source.
+const STEP_POWER: i32 = if cfg!(feature = "service-power-observation-v1") {
+    0
+} else {
+    3
+};
 #[tokio::test]
 async fn correction_unknown_external_metadata_preserves_temporary_intent_without_claiming_full_power()
  {
@@ -3534,7 +3549,7 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         }
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
-        assert_eq!(response["status"]["activePowerSource"], 3);
+        assert_eq!(response["status"]["activePowerSource"], STEP_POWER);
         // Windows AC is fresh presence for the unclassified source, so a fresh
         // read opens the controls; a retained or published status has no read.
         assert_eq!(
@@ -3600,6 +3615,8 @@ async fn correction_outer_lifecycle_and_transient_admission_keep_service_running
         };
         let get = || json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
         let observe = || json!({"operation":"observeState","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        // Waits for the verification read the origin tick may hold the lane with,
+        // and settles it, so no later read is owed under this admission.
         assert_eq!(outer_request(&tx, observe()).await["success"], true);
         rig.custody.fresh_refuse.store(true, Ordering::Release);
         let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
@@ -8582,7 +8599,10 @@ async fn fan_correction_saved_pending_profile_edit_and_temporary_expiry_keep_cle
         } else if kind == 1 {
             profile(4000);
         } else {
-            let _ = saved_fan(&r.storage, 2).unwrap();
+            // Another external class is read in the same Windows power
+            // generation.
+            let generation = Fresh::power_generation(r.custody.as_ref()).unwrap();
+            r.storage.observe_power(2, generation).unwrap();
             assert!(r.storage.current_fan_override(0).unwrap().is_none());
         }
         let saved = r.files.read("manual-overrides.json").unwrap();

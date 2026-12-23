@@ -355,6 +355,10 @@ Acquire and maintain follow managed `ProductionLightingPort.MaintainDriverModeAs
   never publishes `null` over the read job's result or stops the read job
   from querying.
 
+With `service-power-observation-v1` the tick also classifies the adapter just
+before the lifecycle reconciliation (see
+[Periodic adapter classification](windows-native-thermal-mutation.md#periodic-adapter-classification)).
+
 The step runs on the 500 ms origin tick after the power-source check and
 before the lifecycle reconciliation, the managed step order
 (`ServicePeriodicObservationLoop.cs:42-90`). It is taken under the source lock
@@ -1324,8 +1328,7 @@ Known differences from managed:
   does; a stalled enumeration is no probe. The Service owes itself one
   read-only observation under each new read admission, and while the device
   is unverified and the probe finds it, at most one every 15 s; none in
-  steady state. Native also withdraws it in low power and publishes no
-  `CheckingConnection`. See
+  steady state. Native also withdraws it in low power. See
   [Native Service special-key binding capability](windows-native-service-special-keys.md#device-verification-on-every-publication).
 
 #### Diagnostic export (read-only)
@@ -2149,11 +2152,65 @@ Tripwires fail when a premise of this classification changes:
 `no_native_validation_marker_feature_exists`. Serving one of the eight needs
 this table reviewed against managed first.
 
-Native does not publish `status.firmwareCompatibility`. It decodes as `Unknown`,
-which the Tray treats like `Tested` and `ModelScoped`. Managed reports `Tested`
-when the BIOS is in its validated list and `ModelScoped` otherwise. The member
-feeds diagnostics only, and a captured BIOS version is provenance, not
-admission, so publishing it is deferred.
+#### Observation members of the status
+
+Five members tell the Tray and the Agents how much of a status is confirmed.
+`tests/data/status-observation-vectors.json` records managed's values
+(`ServiceControlRuntimeTests.NativeStatusObservationVectors`), and the native
+projections are in `service_status/observation.rs`.
+
+| Member | Managed | Consumer | Native |
+|---|---|---|---|
+| `serviceVersion` | `OpenBladeProductVersion.Read`: the informational version, its revision cut to eight digits | The Tray's About page and exported diagnostics | The `OpenBladeVersion` in `Directory.Build.props`, which the build script reads and embeds (`product_version.rs`). A bound build adds `+` and the first eight digits of its source revision; another build has no revision to state. The build fails when the element is missing or repeated |
+| `firmwareCompatibility` | `Tested` (1) for a BIOS version in `ValidatedBiosVersions`, else `ModelScoped` (4) | Diagnostics; only `UntestedBlocked` and `UntestedAllowed` change the Tray | The same list for RZ09-0581, from the BIOS version the host check read. Any other host is `Unknown` (0). It admits nothing |
+| `unconfirmedWrites` | The subsystems with a write that may have been submitted and that no read confirmed | The Tray's "State not confirmed" and "Check current state"; the Agent's profile roles hold | See below |
+| `observationReason` | 1 and 2 for the first two failed probes and the first two failed reads of a verified device, then 3 for a retained power source | The Tray's transient labels; the Agents' confirmed performance | The read source's own counts of misses and failed reads (`Cadence::transient`). 3 needs `service-power-observation-v1` |
+| `externalPowerPresent` | Windows AC, while the device is verified, no transient reason stands and the caller holds the controls | The Tray's power label under an unclassified adapter | The same rule over the Windows power each publication carries |
+
+`unconfirmedWrites` comes from the evidence native keeps:
+
+- A journal row past its intent and not settled names its own subsystem:
+  Performance (0, HyperBoost included), Fans (1) or Battery (2, temporary full
+  charge included). Before the first capture the row comes from the journal
+  read at start, so a restarted Service names it from its first status.
+- An intent row whose save could not be confirmed, a journal that cannot be
+  read and an interrupted rollover name all three.
+- An uncertain GPU clock submission names Performance.
+- A latched lighting doubt names Lighting (3).
+- A write that is still running, a failed save and a failed preparation name
+  nothing: none is a submission in doubt. Writes stay blocked for the last two.
+
+Four more members carry the user's saved automation, as managed
+`ProfileAutomationState` holds it, from the user's first admitted step on:
+
+- `activeApplicationProfileId`: the saved application rule that applies now.
+  The Tray names it and the Agent's display automation applies its overrides.
+- `effectiveLaptopBehavior`: the laptop behaviour of the published power class
+  with that rule over it, unconfigured where no class is known. The Agent
+  drives the function row and Gaming mode from it.
+- `batteryPolicyOverride` and `batteryProtectionOverride`: the temporary charge
+  limit and protection where they differ from the saved profile, else null. The
+  Tray's Clear overrides uses them.
+
+Differences from managed:
+
+- Another user's status carries none of those four. Managed hides the profiles
+  from an inactive session but leaves these.
+- A row stays unsettled until a write reconciles it, so the member outlasts
+  managed's, which an independent readback clears.
+- Lighting does not set `writesBlocked`, where managed folds it in. Native
+  resolves a lighting doubt only at the next lighting request, and a blocked
+  status would disable the controls that send one.
+- Managed counts a read failure at its next observation, which the tray or the
+  periodic loop asks for. A verified native device whose read failed owes one
+  read every 15 s until it succeeds or the third fails.
+- A read whose worker ends in an error revokes the read admission, so the
+  status is unverified at once, with no reason 2 before it.
+- `serviceVersion` names no package channel. Managed shows `X.Y.Z` for a Stable
+  package, `X.Y.Z-nightly.N+<rev>` for a Nightly and `65535.x.y.z+<rev>` for a
+  local development deployment. Native shows `X.Y.Z` in each, with `+<rev>` when
+  the build is bound to a source revision: the package scripts name the channel
+  after the build.
 
 ## Compile the installed service launch boundary
 

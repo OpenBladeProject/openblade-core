@@ -187,7 +187,7 @@ fn temporary_expiry_keeps_external_intent_while_unclassified() {
 }
 
 #[test]
-fn unclassified_temporary_follows_classification_within_one_power_generation() {
+fn a_temporary_follows_classification_within_one_power_generation_only() {
     use automation::temporary_after as after;
     // Managed `PreserveOverridesForExternalClassification`: classified in the
     // same generation keeps it, refined to that class.
@@ -200,15 +200,14 @@ fn unclassified_temporary_follows_classification_within_one_power_generation() {
     // Battery always retires it; an unknown reading retires nothing.
     assert_eq!(after(3, Some(7), 1, 7), None);
     assert_eq!(after(3, Some(7), -1, 8), Some(3));
-    // Every other saved class follows `temporary_expired`, whatever the generation.
+    // Every other saved class follows `temporary_expired` in its generation,
+    // and lapses at any reading of a later one, its own class included.
     for saved in [0, 1, 2] {
         for observed in [-1, 0, 1, 2, 3, 4] {
-            for generation in [7, 8] {
-                assert_eq!(
-                    after(saved, Some(7), observed, generation),
-                    (!automation::temporary_expired(saved, observed)).then_some(saved)
-                );
-            }
+            let kept = (!automation::temporary_expired(saved, observed)).then_some(saved);
+            assert_eq!(after(saved, Some(7), observed, 7), kept);
+            let read = matches!(observed, 0..=3);
+            assert_eq!(after(saved, Some(7), observed, 8), kept.filter(|_| !read));
         }
     }
 }
