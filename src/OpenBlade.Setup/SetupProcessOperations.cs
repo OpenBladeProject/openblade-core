@@ -13,6 +13,8 @@ public interface ISetupProcess : IDisposable
     // must throw, and a successful retention lasts until Dispose.
     bool TryRetainLifetime();
     string? ExecutablePath { get; }
+    // Null means the process is confirmed gone, as for the path.
+    DateTime? StartTimeUtc { get; }
     Task WaitForExitAsync(CancellationToken cancellationToken);
 }
 
@@ -57,6 +59,7 @@ internal interface ISetupProcessNativeOperations
     SafeProcessHandle? Open(int processId, uint desiredAccess);
     bool HasExited(SafeProcessHandle handle);
     string ExecutablePath(SafeProcessHandle handle);
+    DateTime StartTimeUtc(SafeProcessHandle handle);
     Task WaitForExitAsync(SafeProcessHandle handle, CancellationToken cancellationToken);
 }
 
@@ -81,6 +84,8 @@ internal sealed class RetainedSetupProcess(int processId, ISetupProcessNativeOpe
     }
 
     public string? ExecutablePath => TryRetainLifetime() ? native.ExecutablePath(handle!) : null;
+
+    public DateTime? StartTimeUtc => TryRetainLifetime() ? native.StartTimeUtc(handle!) : null;
 
     public Task WaitForExitAsync(CancellationToken cancellationToken) =>
         TryRetainLifetime() ? native.WaitForExitAsync(handle!, cancellationToken) : Task.CompletedTask;
@@ -129,6 +134,10 @@ internal sealed class WindowsSetupProcessNativeOperations : ISetupProcessNativeO
         return image.ToString();
     }
 
+    public DateTime StartTimeUtc(SafeProcessHandle handle) =>
+        GetProcessTimes(handle, out long created, out _, out _, out _)
+            ? DateTime.FromFileTimeUtc(created) : throw new Win32Exception(Marshal.GetLastWin32Error());
+
     public async Task WaitForExitAsync(SafeProcessHandle handle, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
@@ -167,6 +176,9 @@ internal sealed class WindowsSetupProcessNativeOperations : ISetupProcessNativeO
     [DllImport("kernel32.dll", CharSet = CharSet.Unicode, ExactSpelling = true, SetLastError = true)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static extern bool QueryFullProcessImageNameW(SafeProcessHandle handle, uint flags, StringBuilder image, ref int length);
+    [DllImport("kernel32.dll", SetLastError = true)]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessTimes(SafeProcessHandle process, out long created, out long exited, out long kernel, out long user);
     [DllImport("kernel32.dll")]
     private static extern nint GetCurrentProcess();
     [DllImport("kernel32.dll", SetLastError = true)]

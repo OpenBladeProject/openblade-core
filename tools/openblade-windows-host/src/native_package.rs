@@ -27,14 +27,14 @@ mod identity_bound;
 use identity_bound::MAX_IDENTITY_BYTES;
 #[path = "native_package/recipe.rs"]
 mod recipe;
+#[path = "native_package/sealed_launches.rs"]
+mod sealed_launches;
 use recipe::{GUARDIAN, GUARDIAN_ADMITTED, Recipe};
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 #[path = "native_package/guardian_image.rs"]
 mod guardian_image;
 #[cfg(feature = "service-fan-stop-guardian-client-v1")]
 use openblade_windows_host::fan_stop_client::windows::GuardianImage;
-#[path = "native_package/sealed_launches.rs"]
-mod sealed_launches;
 /// Largest base64 artifact record a package carries: up to 8193 bytes of
 /// record, which the managed encoder also refuses to exceed. An identity at
 /// `MAX_IDENTITY_BYTES` plus its size, digest and imports fits. The package's

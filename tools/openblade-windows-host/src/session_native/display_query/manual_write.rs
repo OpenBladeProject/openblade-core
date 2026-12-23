@@ -232,9 +232,14 @@ pub(super) fn run<F: CheckpointFile, H: ManualHost, R: ManualRequest<H>>(
 ) -> io::Result<ManualWriteOutcome> {
     let field = R::FIELD;
     let power = host.power();
-    if let Some(refused) = begin(recovery, field.fields, field.paused, power, || {
-        host.query(brightness, canceled)
-    })? {
+    if let Some(refused) = begin(
+        brightness,
+        recovery,
+        field.fields,
+        field.paused,
+        power,
+        || host.query(brightness, canceled),
+    )? {
         return Ok(refused.into());
     }
 
