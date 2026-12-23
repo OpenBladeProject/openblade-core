@@ -134,8 +134,11 @@ decision. The end before a process is clean when all of these hold:
 
 A read that fails counts as an unclean end. The rule is the same for the
 first process of a generation and for every later one. The decision writes
-nothing, and only a clean end is followed by sealing, so a recovery-only
-process leaves the history exactly as it found it.
+nothing, and only a clean end is followed by sealing. A recovery-only process
+adds its own launch, drain and read-run records. It also finishes a roll of
+the journal whose files are all written, when the first status reads the
+journal (`journal_view`). That is a file operation and sends nothing to the
+laptop.
 
 The journal is part of the rule because Setup's exit classification
 (`WindowsNativeThermalHistory.Classify`) hands back an unsettled row or an
@@ -153,33 +156,45 @@ read-only step.
 
 ### How a process ends
 
-Retired means that a run is over and left nothing in doubt. A Stop therefore
+Retired means that a run is over and left no command in doubt. A Stop therefore
 retires its run only when the rows after the journal's last roll end in a
 settled row and own no fan change (`Store::retire_active`,
-`owner_retirement.rs`). A roll closes nothing else, so those rows decide for
-the whole journal, and authenticating all of it does not fit the time a Stop
-has. A journal stage, an unfinished roll and a tail that cannot be read count
+`owner_retirement.rs`). A temporary full charge that is still on is settled, so
+the run retires over it and Setup hands nothing back for it. A roll closes
+nothing else, so those rows decide for the whole journal, and authenticating
+all of it does not fit the time a Stop has. A journal stage, an unfinished roll and a tail that cannot be read count
 as doubt. Every other step of the Stop runs as usual, but the process
 publishes neither Retired nor its read-run retirement nor its drain, and what
-it leaves is what a crash leaves.
+it leaves is what a crash leaves. Such a Stop is reported to Windows as a
+failure, so Windows starts the Service again after five seconds, recovery-only.
+Setup normally holds the custody by then. If the new process was faster, Setup
+refuses with `ActiveOrUnknownCustody` and can be run again.
 
 A process holds its generation's attempt custody until it ends. Setup acquires
 that same custody before it retires the generation, so it knows that every
 process of the generation has ended. It then takes each launch without a drain
 as exited and writes `attempts\exited-<pid>-<created>.bin` for it, after every
-refusal check has passed and directly before the retirement. A process ID, a
-time or a service state is never a proof, and a reader without the custody
-refuses such a launch.
+refusal check has passed and directly before the retirement. A Service that
+only observes has no firmware write to account for, so its launch gets no such
+record and counts as `abandoned-metadata` in the retirement proof. A process
+ID, a time or a service state is never a proof, and a reader without the
+custody refuses such a launch.
 
 | What a process left | A later start | Setup |
 | --- | --- | --- |
 | A drain. Its run ended Retired, was only reserved, or never existed. | May write | Retires the generation. |
 | No drain. Its run ended Retired, was only reserved, or never existed: a start that failed or was cut, a reader that was ended, or a cut between retiring and draining. | Recovery-only | Records the exit and retires. |
-| No drain and a run that is still Active or Retiring: a crash, a Stop that found doubt, or a Stop that did not finish. | Recovery-only | Records the exit, hands the open row, the owned fan change, the live temporary charge and the journal stage of that run to managed (`handback.json`), and retires. |
+| No drain and a run that is still Active or Retiring: a crash, a Stop that found doubt, or a Stop that did not finish. | Recovery-only | Records the exit, hands the open row, the owned fan change, the live temporary charge and the journal stage of that run, empty or not, to managed (`handback.json`), and retires. |
 | Several launches without a drain, in any mix of the above | Recovery-only | As above, with one exit for each. |
-| Any of the above, and a stage beside the records: a cut inside one | As without the stage | As without the stage. |
+| Any of the above, and a stage beside the records: a cut inside one, or before its first byte | As without the stage | As without the stage. |
 | A run that is Retired over an unsettled row or an owned fan change; a drain beside a run that is Active or Retiring; a record that is torn or missing under its own name. The Service leaves none of these. | Recovery-only, or no start | Refuses and changes nothing. |
-| An interrupted roll of the journal | Recovery-only | Refuses and changes nothing. |
+| An interrupted roll of the journal | Recovery-only. Its first status finishes a roll whose files are all written. | Refuses and changes nothing, until a later start has finished the roll. |
+
+A generation whose last run ended Retired, was only reserved or never existed
+may be retired after a process that did not drain, and the next generation may
+then write: that process had no firmware write open, and the journal it left is
+settled. Whether native control should stay off after such an end too is still
+a decision of the project owner.
 
 Setup publishes the handback, a proof snapshot, the exits and the retirement in
 that order. A run that is interrupted after any of them goes on from there and
@@ -203,13 +218,17 @@ uninstall, rollback and managed custody all reach the history through
 `NativeOwnerCustody.AcquireRetiredOwner`.
 
 Owner, launch, drain and read-run records are published in one way
-(`sealed_files::Folder::publish`): written with write-through to a stage in the
-same directory, read back, renamed without replacing anything, and read back
-again. A name therefore never holds part of a record. The stages are
-`owner-record.pending` and `attempt.pending`; no reader takes either as
-evidence, and the next publication replaces it. When the publication of
-Active, Retiring or Retired fails, the record may still be in place. That
-process then neither retires nor drains.
+(`sealed_files::Folder::publish`): written to a stage in the same directory,
+flushed, read back, renamed without replacing anything, flushed again and read
+back under the new name. A name therefore never holds part of a record. The
+stages are `owner-record.pending` and `attempt.pending`; no reader takes either
+as evidence, whatever it holds, and the next publication replaces it. When the
+publication of Active, Retiring or Retired fails, the record may still be in
+place. That process then neither retires nor drains.
+
+The journal stage `thermal-mutation.journal.pending` is the exception. It says
+that a row was being published, so it counts as doubt and is handed back. Its
+content is never read, so one without bytes is handed back like any other.
 
 The first process of a generation records its read run as
 `read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in

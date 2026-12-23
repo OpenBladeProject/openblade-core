@@ -273,7 +273,8 @@ owned row must belong to the exited owner:
 - liveTemporaryCharge: a temporary full charge the exited owner itself started
   (rows 72 and 73). One started by an earlier owner is not handed back.
 
-A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed.
+A staged thermal-mutation.journal.pending is preserved and its SHA-256 committed,
+whatever it holds and also when it holds no bytes.
 Any .rollover file still refuses retirement.
 
 The record lives in the handed-back generation's own directory of the native
