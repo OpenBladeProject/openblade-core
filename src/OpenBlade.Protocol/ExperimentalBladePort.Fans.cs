@@ -446,7 +446,9 @@ internal sealed partial class ExperimentalBladePort
                         zone == 1 ? baselineFlag : requestedFlag,
                         baselineFlag,
                         zone == 2 ? requestedFlag : null,
-                        cancellationToken, requireLegacyCurveState: projectCurve).ConfigureAwait(false);
+                        cancellationToken, requireLegacyCurveState: projectCurve,
+                        requireReportedBatteryMode: targets is null && baseline.Performance
+                            is PerformancePreset.BatterySaver or PerformancePreset.BatteryBalanced).ConfigureAwait(false);
                     await ExchangeAsync("Fans", 0x0D, 0x02, [1, zone, mode, requestedFlag],
                         true, cancellationToken,
                         variableResponse: acceptsStatusOnlyAck,
@@ -565,12 +567,15 @@ internal sealed partial class ExperimentalBladePort
     }
     private async Task RequirePresetRangedFanStateAsync(
         byte mode, byte firstFlag, byte secondFlag, byte? propagatedSecondFlag,
-        CancellationToken cancellationToken, bool requireLegacyCurveState = false)
+        CancellationToken cancellationToken, bool requireLegacyCurveState = false,
+        bool requireReportedBatteryMode = false)
     {
         // The upstream029D/029F reader also exposes independent mode/fan bytes.
         // New AC curves preserve the confirmed raw preset and need these checks.
         // Legacy Fixed retains its separately admitted DC0-to6 selector transition.
-        if (GetExperimentalFanRangesByPerformancePreset(model).Count == 0
+        // A battery-mode handback may only repeat the mode still reported, so every
+        // model rereads it rather than select a mode that has since changed.
+        if (!requireReportedBatteryMode && GetExperimentalFanRangesByPerformancePreset(model).Count == 0
             && !(requireLegacyCurveState && SupportsStaticSourceHostCurves(model)))
         {
             return;

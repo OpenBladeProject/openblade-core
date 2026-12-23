@@ -43,6 +43,102 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
+    public static TheoryData<int, byte, PerformancePreset> UnclassifiedAcBatteryModes()
+    {
+        var data = new TheoryData<int, byte, PerformancePreset>();
+        foreach (ExperimentalBladeModel model in ExperimentalBladeModels.All)
+        {
+            data.Add(model.ProductId, 3, PerformancePreset.BatterySaver);
+            data.Add(model.ProductId, 6, PerformancePreset.BatteryBalanced);
+        }
+        return data;
+    }
+
+    // Synapse treats a charger it cannot read as not low power and keeps its ordinary
+    // mode write, so a leftover battery mode must not hold the fans in manual there.
+    [Theory]
+    [MemberData(nameof(UnclassifiedAcBatteryModes))]
+    public async Task UnclassifiedAc_BatteryModeManualFansReturnToAutomatic(
+        int product, byte mode, PerformancePreset reported)
+    {
+        var session = new Session
+        {
+            Mode = mode,
+            Manual = 1,
+            EchoThermalAck = product == 0x029D,
+            AdapterResult = CompletedAdapterRejection(),
+        };
+        await using var port = Create(product, session, power: () => PowerSource.ExternalUnknown);
+        await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanTargetsAsync(4000, 4000, default));
+        // Models that offer this mode accept it as already selected; none may write it here.
+        _ = await Record.ExceptionAsync(() => port.SetPerformanceAsync(reported, default));
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+
+        await port.SetFanModeAsync(FanMode.Automatic, default);
+
+        Assert.Equal(new byte[][] { [1, 1, mode, 0], [1, 2, mode, 0] }, session.Commands
+            .Where(command => command.CommandId < 0x80).Select(command => command.Arguments.ToArray()).ToArray());
+        AssertFreshAdapterBeforeSetters(session);
+        ProductionPerformanceFanState state = await port.QueryPerformanceFanStateAsync(default);
+        Assert.Equal((reported, FanMode.Automatic), (state.Performance, state.Fans));
+
+        await port.SetPerformanceAsync(PerformancePreset.Balanced, default);
+        Assert.Equal((byte)0, session.Mode);
+    }
+
+    [Theory]
+    [MemberData(nameof(UnclassifiedAcBatteryModes))]
+    public async Task UnclassifiedAc_BatteryModeHandbackDoesNotRestoreAModeThatChanged(
+        int product, byte mode, PerformancePreset reported)
+    {
+        var session = new Session
+        {
+            Mode = mode,
+            Manual = 1,
+            EchoThermalAck = product == 0x029D,
+            AdapterResult = CompletedAdapterRejection(),
+        };
+        int reads = 0;
+        session.BeforeSubmission = command =>
+        {
+            // The first two selector reads form the baseline.
+            if (command.ClassId == 0x0D && command.CommandId == 0x82 && ++reads == 3) { session.Mode = 0; }
+        };
+        await using var port = Create(product, session, power: () => PowerSource.ExternalUnknown);
+        await Assert.ThrowsAnyAsync<Exception>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.True(reads >= 3, $"{reported} was not read again before the write.");
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
+    [Fact]
+    public async Task UnclassifiedAc_BatteryModeHandbackStopsWhenTheChargerIsRemoved()
+    {
+        PowerSource source = PowerSource.ExternalUnknown;
+        var session = new Session { Mode = 3, Manual = 1, AdapterResult = CompletedAdapterRejection() };
+        session.BeforeSubmission = command =>
+        {
+            if (command.ClassId == 0x0D && command.CommandId == 0x02) { source = PowerSource.Battery; }
+        };
+        await using var port = Create(0x0255, session, power: () => source);
+        await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanModeAsync(FanMode.Automatic, default));
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
+    [Theory]
+    [InlineData("Fans", 3, 0, true)]
+    [InlineData("Fans", 6, 0, true)]
+    [InlineData("Fans", 3, 1, false)]
+    [InlineData("Fans", 6, 1, false)]
+    [InlineData("Fans", 7, 0, false)]
+    [InlineData("Performance", 3, 0, false)]
+    [InlineData("Performance", 6, 0, false)]
+    [InlineData("CustomPerformance", 6, 0, false)]
+    [InlineData("HyperBoostRestore", 6, 0, false)]
+    public void UnclassifiedAc_BatteryModesAreAdmittedOnlyForTheAutomaticHandback(
+        string operation, byte mode, byte flag, bool admitted) =>
+        Assert.Equal(admitted, OrdinaryThermalPowerAdmission.IsOrdinaryExperimentalSet(
+            operation, 0x0D, 0x02, [1, 1, mode, flag]));
+
     [Theory]
     [MemberData(nameof(UnclassifiedAcFanCases))]
     public async Task UnclassifiedAc_ExactFanPresetsUseFreshRangeAndCurrentMode(
