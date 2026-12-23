@@ -124,6 +124,9 @@ impl Runtime {
             return Ok(false);
         };
         verify_retained_failure(&self.fatal)?;
+        // The same tick may have sampled the adapter already, and its
+        // reconciliation must read neither as a sleep.
+        self.running();
         let scope = CleanupScope::PadLeft {
             generation: gate.generation,
         };

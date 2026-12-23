@@ -451,6 +451,24 @@ async fn an_exit_without_time_is_tried_again() {
     rig.stop().await;
 }
 
+/// An exit is time the Service ran: one that takes most of the gap a sleep is
+/// told by, after a tick that already did, still lets the application lease
+/// expire.
+#[tokio::test]
+async fn a_slow_exit_is_no_sleep() {
+    let short = crate::installed::readiness::thermal_mutation::Runtime::lifecycle_sleep_gap()
+        - std::time::Duration::from_secs(1);
+    let (rig, _pad) = owned_without_pad().await;
+    let mailbox = MailboxSource::Reader(rig.reader.clone());
+    age(&rig, short);
+    rig.runtime.expire_application_lease();
+    assert!(rig.runtime.leave_without_pad(&mailbox).await.unwrap());
+    age(&rig, short);
+    tick(&rig).await;
+    assert_eq!(performance(&rig.get().await), 1);
+    rig.stop().await;
+}
+
 /// A request that holds the mutation gate defers the attempt: the session and
 /// its due time stay as they are, and the next tick exits.
 #[tokio::test]
