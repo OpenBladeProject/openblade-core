@@ -843,6 +843,10 @@ pub(super) struct Runtime {
     fatal: Arc<Mutex<Option<&'static str>>>,
     #[cfg(test)]
     pub(super) entered: Rc<std::cell::Cell<u64>>,
+    // Each step's own reply in the last reconciliation, in step order. The
+    // reconciliation reports no reply of a step that needed nothing.
+    #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+    pub(super) step_replies: Rc<RefCell<Vec<Outcome>>>,
 }
 /// The latest admitted foreground report and its lease: the reported path
 /// with the active pair (`Foreground`), from which every read of that
@@ -916,6 +920,8 @@ pub(super) struct Stepped {
     // (`thermal_drift`): nothing was written, and the other step does not run.
     #[cfg_attr(not(feature = "service-profile-triggers-v1"), allow(dead_code))]
     pub(super) excluded: bool,
+    // The readback that confirmed a hand-over's preset (`FanStep::Return`).
+    readback: Option<ObservedPerformance>,
 }
 impl Stepped {
     fn new(outcome: Outcome, snapshot: Option<Snapshot>) -> Self {
@@ -926,6 +932,7 @@ impl Stepped {
             transient: false,
             class: None,
             excluded: false,
+            readback: None,
         }
     }
     /// A refusal before any firmware access that may clear by itself.
@@ -1188,6 +1195,8 @@ impl Runtime {
             fatal: mailbox.fatal_evidence(),
             #[cfg(test)]
             entered: Rc::default(),
+            #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+            step_replies: Rc::default(),
         };
         runtime.retain_write_fence(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
@@ -1618,6 +1627,8 @@ impl Runtime {
             fatal: mailbox.fatal_evidence(),
             #[cfg(test)]
             entered: Rc::default(),
+            #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+            step_replies: Rc::default(),
         }
     }
     #[cfg(not(feature = "service-profile-triggers-v1"))]
@@ -2155,6 +2166,27 @@ impl Runtime {
         };
         // A readback of this step is OpenBlade's own (managed
         // `ConfirmIntentional`), whatever admission the reply keeps below.
+        let result = match (result, permit.fan_return()?) {
+            (Ok(None), Some(destination)) => {
+                let fan = FanRequest {
+                    caller,
+                    sid: sid.clone(),
+                    request: permit.request.clone(),
+                    value: None,
+                    settings: None,
+                    deadline,
+                    status: status.clone(),
+                    #[cfg(feature = "service-fan-curve-v1")]
+                    curve: None,
+                    #[cfg(feature = "service-profile-triggers-v1")]
+                    transition: None,
+                };
+                Ok(self
+                    .return_owned_fans(reader.clone(), &permit, destination, fan)
+                    .await?)
+            }
+            (result, _) => result,
+        };
         // The Reader returns one only for a destination it confirms: one it
         // wrote, which `record(Confirmed)` already recorded, or one firmware
         // already reported.
@@ -2552,19 +2584,22 @@ fn select(
             Cause::ManualDeferred
         })
     } else if storage.outstanding_fan() {
-        // Manual fans this Service owns, still wanted: only an explicit
-        // request on battery gets here, and managed writes its preset's pair,
-        // which returns the fans. Native's journal admits no performance row
-        // over the owner's open fan record, so the preset waits for the fan
-        // request that returns them, which applies it (native deviation).
-        if manual_intent && baseline.projection().1 != 0 {
-            Some(Cause::ManualDeferred)
-        } else {
-            // An owned fan row without its handback is not a manual-fan
-            // deferral: the saved fan intent may already be Automatic or
-            // cleared.
-            Some(Cause::FanHandbackPending)
-        }
+        // The owner's open fan record admits no performance row. An explicit
+        // battery preset goes through the owner's return, as managed writes
+        // its pair at once; HyperBoost admits no fan return. For any other
+        // step an owned fan row without its handback is not a manual-fan
+        // deferral: the saved fan intent may already be Automatic or cleared.
+        Some(
+            if cfg!(feature = "service-fan-mutation-v2")
+                && power == BATTERY
+                && step == PerformanceStep::Explicit
+                && baseline != ObservedPerformance::HyperBoostObserved
+            {
+                Cause::FanReturn
+            } else {
+                Cause::FanHandbackPending
+            },
+        )
     } else {
         None
     };
@@ -2774,6 +2809,12 @@ enum Cause {
     FanHandbackPending,
     Gpu,
     /// GPU clock tuning refused the step before any journal row or setter
+    /// An explicit battery preset over a fan change OpenBlade still owns: the
+    /// owner's return to Automatic writes the preset's pair next
+    /// (`Runtime::return_owned_fans`).
+    FanReturn,
+    /// That return did not confirm the preset, with the fan step's reason.
+    FanReturnRefused(String),
     /// (`thermal_gpu::Lane::prepare`), or its second half failed after the
     /// firmware destination was confirmed (`thermal_gpu::Lane::complete`):
     /// managed's reply, which is never retried.
@@ -2836,7 +2877,8 @@ impl Cause {
             Self::CurrentAdmission => "Current admission or independent readback did not complete; no successful application is reported.".into(),
             Self::Deadline => DEADLINE.into(),
             Self::AwaitingClassification => UNCLASSIFIED_CLEARED.into(),
-            Self::FanHandbackPending => "OpenBlade still owns a fan change that has not been handed back to firmware Automatic; no thermal setter was submitted.".into(),
+            Self::FanHandbackPending | Self::FanReturn => "OpenBlade still owns a fan change that has not been handed back to firmware Automatic; no thermal setter was submitted.".into(),
+            Self::FanReturnRefused(message) => message.clone(),
             Self::Gpu => "GPU clock handling is incomplete; no thermal setter was submitted.".into(),
             #[cfg(feature = "service-gpu-clock-tuning-v1")]
             Self::GpuRefused { message, .. } => message.clone(),
@@ -3121,6 +3163,17 @@ impl RequestPermit {
     }
     /// Which managed path this step follows (`defer_manual_performance`).
     fn step(&self) -> PerformanceStep {
+    /// The preset this step hands to the owner's fan return
+    /// (`Cause::FanReturn`), if it does.
+    fn fan_return(&self) -> io::Result<Option<Destination>> {
+        if !matches!(
+            *self.cause.lock().map_err(|_| io::ErrorKind::Other)?,
+            Cause::FanReturn
+        ) {
+            return Ok(None);
+        }
+        Ok(*self.destination.lock().map_err(|_| io::ErrorKind::Other)?)
+    }
         #[cfg(feature = "service-profile-triggers-v1")]
         if self.transition.as_ref().is_some_and(|t| t.reapplies()) {
             return PerformanceStep::Reapply;
@@ -3684,11 +3737,12 @@ impl Permit for RequestPermit {
                 return Ok(None);
             }
             if let Some(cause) = selection.blocked {
-                // The preset waits, the GPU management does not: battery has
-                // no tuning, and managed relinquishes before it decides
-                // which subsystem matches (`ApplyDesiredStateAsync`).
+                // The preset waits, or the fan return writes it; the GPU
+                // management does neither: battery has no tuning, and managed
+                // relinquishes before it decides which subsystem matches
+                // (`ApplyDesiredStateAsync`) or writes the preset.
                 #[cfg(feature = "service-gpu-clock-tuning-v1")]
-                if matches!(cause, Cause::ManualLatent)
+                if matches!(cause, Cause::ManualLatent | Cause::FanReturn)
                     && let Some(refused) = self.prepare_gpu_half(power, profile.as_ref(), true)?
                 {
                     self.set_cause(refused);

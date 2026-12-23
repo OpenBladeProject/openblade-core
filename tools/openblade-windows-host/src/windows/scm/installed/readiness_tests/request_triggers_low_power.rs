@@ -1571,6 +1571,43 @@ async fn an_explicit_request_the_gate_overtakes_before_submission_is_a_deferral(
     }
 }
 
+/// The same for a preset over manual fans OpenBlade owns, whose own fan
+/// return the gate stops before its reading or before its first setter. The
+/// preset waits once the gate clears, as a reconciliation leaves it.
+#[tokio::test]
+async fn a_preset_over_owned_fans_the_gate_overtakes_is_a_deferral() {
+    for (read, journaled) in [(2, &[][..]), (3, &[0, 6][..])] {
+        let rig = battery_rig(gated).await;
+        let reply = rig.request(fan_request(2, Some(1), 3700)).await;
+        assert_eq!(reply["result"]["status"], 1, "{reply}");
+        rig.custody.scoped_fresh.store(true, Ordering::Release);
+        suspend_at_power_read(&rig, read);
+        let (rows, written) = (fan_rows(&rig).len(), writes(&rig));
+        let reply = rig.set(3, value(4, 1)).await;
+        rig.port.state.lock().unwrap().on_power = None;
+        rig.custody.scoped_fresh.store(false, Ordering::Release);
+        assert_eq!(reply["result"], stored_performance(), "{read}");
+        assert_eq!(overrides(&rig)["performance"], 4, "{read}");
+        assert_eq!(owed(&rig), Some(0), "{read}");
+        assert_eq!(writes(&rig), written, "{read}");
+        assert!(!rig.storage.pending(), "{read}");
+        assert!(rig.storage.outstanding_fan(), "{read}");
+        let progress: Vec<_> = fan_rows(&rig)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, journaled, "{read}");
+        resume(&rig);
+        report(&rig, 3, Some(r"C:\Tools\Other.exe")).await;
+        assert_eq!(owed(&rig), None, "{read}");
+        {
+            let state = rig.port.state.lock().unwrap();
+            assert_eq!((state.selectors, state.fans), ([3; 2], [1; 2]), "{read}");
+        }
+        rig.stop().await;
+    }
+}
+
 /// The same for a fan request, which journals its own rows, whether the gate
 /// is still set when it replies or set and cleared again while it ran.
 #[tokio::test]

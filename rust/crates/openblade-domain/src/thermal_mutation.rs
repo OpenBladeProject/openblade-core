@@ -446,7 +446,8 @@ pub enum PerformanceStep {
 ///   managed's coordinator does (`latentManualPerformanceIntent`). The fans
 ///   enter under the selector they are found with.
 /// - Battery, a reapply: while the fans are manual.
-/// - Battery, an explicit request: never here; managed writes the preset.
+/// - Battery, an explicit request: never. The preset is written, over fans
+///   OpenBlade owns through their return to Automatic.
 ///
 /// Managed's coordinator rule has no power condition. On external power native
 /// still writes the preset before it enters the fans: without that step the

@@ -430,21 +430,28 @@ async fn a_canceled_battery_entry_retains_ambiguity() {
         &serde_json::to_vec(&fan_request(314, Some(1), 3700)).unwrap(),
     )
     .unwrap();
-    let mut mutation = r.source.lock().await.mutate(
-        USER,
-        SID.into(),
-        request,
-        Instant::now() + Duration::from_secs(3),
-    );
-    let end = Instant::now() + HANG_GUARD;
-    while writes(&r) < 2 {
-        assert!(Instant::now() < end);
-        tokio::select! {result=&mut mutation=>panic!("held entry completed early: {}",result.is_ok()),_=tokio::time::sleep(Duration::from_millis(5))=>{}}
-    }
+    let holding = r.port.state.lock().unwrap().holding.clone();
+    // Frozen until the port holds the setter, so a loaded host cannot spend
+    // the request's deadline on the way there and complete the entry early.
+    let mutation = frozen(&r.port, async {
+        let mut mutation = r.source.lock().await.mutate(
+            USER,
+            SID.into(),
+            request,
+            Instant::now() + Duration::from_secs(6),
+        );
+        tokio::select! {
+            biased;
+            () = holding.notified() => {}
+            result = &mut mutation => panic!("held entry completed early: {}", result.is_ok()),
+        }
+        mutation
+    })
+    .await;
     drop(mutation);
     held.store(true, Ordering::Release);
     r.origin.stop();
-    assert!(r.source.lock().await.drain().await.is_err());
+    assert!(r.drain().await.is_err());
     assert_eq!(writes(&r), 2);
     assert_eq!(*progress(&r, 314).last().unwrap(), 12);
     assert!(r.storage.pending());
@@ -617,12 +624,12 @@ async fn a_battery_preset_admitted_on_battery_completes_on_external_power() {
 /// its destination, counted from the adapter read that classified it.
 const RESOLVED: usize = 5;
 
-/// An explicit battery preset over manual fans OpenBlade owns there waits for
-/// the fan request that returns them, which writes that preset's own pair.
-/// The request itself writes nothing: the owner's record is still open, and
-/// managed, which writes the pair at once, has no such record.
+/// An explicit battery preset over manual fans OpenBlade owns there is applied
+/// at once, as managed applies it: the owner's return writes the preset's own
+/// pair, which returns the fans, in a fan row under the preset's request. The
+/// saved manual fans stay saved.
 #[tokio::test]
-async fn a_preset_over_owned_battery_fans_waits_for_their_return() {
+async fn a_preset_over_owned_battery_fans_returns_them_in_its_own_pair() {
     for (mode, rpm) in [(1, 3700), (3, 5400)] {
         for selector in [BALANCED, BATTERY_SAVER, BATTERY_BALANCED] {
             let case = format!("{mode} {selector}");
@@ -631,106 +638,213 @@ async fn a_preset_over_owned_battery_fans_waits_for_their_return() {
             assert_eq!(out["result"]["status"], 1, "{case}: {out}");
             let from = sent(&r);
             let out = r.set(221, value(4, 1)).await;
+            assert_eq!(out["result"], applied(), "{case}");
+            assert_eq!(setters(&r, from), state_pair(BATTERY_BALANCED, 0), "{case}");
+            assert_eq!(progress(&r, 221), [0, 10, 11, 12, 13, 50], "{case}");
+            let row = fan_rows(&r).last().unwrap().clone();
             assert_eq!(
-                out["result"],
-                json!({"status":0,"message":DEFERRED}),
+                (&row["fan"]["source"], &row["fan"]["selector"]),
+                (&json!(1), &json!(6)),
                 "{case}"
             );
-            assert_eq!(setters(&r, from), [], "{case}");
-            assert_eq!(fan_rows(&r).last().unwrap()["progress"], 30, "{case}");
+            assert!(!r.storage.outstanding_fan(), "{case}");
             let saved = r.files.document("manual-overrides.json");
             assert_eq!(saved["overrides"]["performance"], 4, "{case}");
             assert_eq!(saved["overrides"]["fans"], mode, "{case}");
-            let out = r.request(fan_request(326, Some(0), 3700)).await;
-            assert_eq!(out["result"]["status"], 1, "{case}: {out}");
-            assert_eq!(
-                out["result"]["message"],
-                "Fans returned to Automatic with BatteryBalanced performance, confirmed by independent paired readback."
-            );
-            assert_eq!(setters(&r, from), state_pair(BATTERY_BALANCED, 0));
+            let status = r.get().await["status"].clone();
+            assert_eq!(status["confirmedState"]["performance"], 4, "{case}");
+            assert_eq!(status["confirmedState"]["fans"], 0, "{case}");
+            assert_eq!(status["desiredState"]["fans"]["value"], mode, "{case}");
             r.origin.stop();
             r.stop().await;
             assert_eq!(setters(&r, from).len(), 2, "{case}");
         }
     }
 }
-
-/// The deferral is for manual fans alone. Another controller returned the
-/// owned fans to Automatic: the preset is stored, but the owner's record is
-/// still open and no return is coming, so the reply names it.
-#[tokio::test]
-async fn a_preset_over_owned_fans_already_back_on_automatic_names_the_open_record() {
-    let r = battery_rig(BATTERY_SAVER, 0).await;
-    let out = r.request(fan_request(331, Some(1), 3700)).await;
-    assert_eq!(out["result"]["status"], 1, "{out}");
-    r.port.state.lock().unwrap().fans = [0; 2];
-    let from = sent(&r);
-    let out = r.set(226, value(4, 1)).await;
-    assert_eq!(out["result"]["status"], 2, "{out}");
-    assert!(
-        out["result"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("OpenBlade still owns a fan change"),
-        "{out}"
-    );
-    assert_eq!(setters(&r, from), []);
-    r.origin.stop();
-    let _ = r.source.lock().await.drain().await;
+fn applied() -> Value {
+    json!({"status":1,"message":"Bounded thermal preset confirmed by independent paired readback. GPU clock handling remains unavailable."})
 }
 
-/// Stop after the deferral hands the fans back under the owner's selector and
-/// keeps both saved choices; a restart writes nothing and still holds them.
+/// Fans entered under Performance on external power leave it the same way: a
+/// clear of the preset writes the battery profile's own, without Balanced
+/// first.
 #[tokio::test]
-async fn a_waiting_preset_survives_stop_and_a_restart() {
+async fn a_cleared_preset_over_performance_fans_applies_the_battery_profile_preset() {
+    let r = fan_rig(PERFORMANCE, 0);
+    r.get().await;
+    let out = r.request(fan_request(332, Some(1), 3700)).await;
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    unplugged(&r);
+    let from = sent(&r);
+    let out = r.set(227, Value::Null).await;
+    assert_eq!(out["result"], applied());
+    assert_eq!(setters(&r, from), state_pair(BATTERY_SAVER, 0));
+    assert_eq!(progress(&r, 227), [0, 10, 11, 12, 13, 50]);
+    r.origin.stop();
+    r.stop().await;
+    assert_eq!(writes(&r), 6);
+}
+
+/// Another controller returned the owned fans to Automatic. A preset closes
+/// the open record too: with its own pair, or without a setter where firmware
+/// already reports it.
+#[tokio::test]
+async fn a_preset_over_owned_fans_already_back_on_automatic_closes_the_open_record() {
+    for (preset, pair) in [(3, None), (4, Some(BATTERY_BALANCED))] {
+        let r = battery_rig(BATTERY_SAVER, 0).await;
+        let out = r.request(fan_request(331, Some(1), 3700)).await;
+        assert_eq!(out["result"]["status"], 1, "{out}");
+        r.port.state.lock().unwrap().fans = [0; 2];
+        let from = sent(&r);
+        let out = r.set(226, value(preset, 1)).await;
+        assert_eq!(out["result"], applied(), "{preset}");
+        assert_eq!(
+            setters(&r, from),
+            pair.map(|selector| state_pair(selector, 0))
+                .unwrap_or_default(),
+            "{preset}"
+        );
+        let last = fan_rows(&r).last().unwrap()["progress"].clone();
+        assert_eq!(last, if pair.is_some() { 50 } else { 51 }, "{preset}");
+        assert!(!r.storage.outstanding_fan(), "{preset}");
+        r.origin.stop();
+        r.stop().await;
+        assert_eq!(setters(&r, from).len(), if pair.is_some() { 2 } else { 0 });
+    }
+}
+
+/// Stop after such a preset has no fans to hand back, and a restart writes
+/// nothing and still holds both saved choices.
+#[tokio::test]
+async fn a_preset_that_returned_owned_fans_keeps_both_choices_across_a_restart() {
     let r = battery_rig(BATTERY_SAVER, 0).await;
     r.request(fan_request(327, Some(1), 3700)).await;
     let out = r.set(222, value(4, 1)).await;
-    assert_eq!(out["result"]["status"], 0, "{out}");
-    let from = sent(&r);
+    assert_eq!(out["result"]["status"], 1, "{out}");
+    let written = writes(&r);
     r.origin.stop();
     r.stop().await;
-    assert_eq!(setters(&r, from), state_pair(BATTERY_SAVER, 0));
-    assert!(!r.storage.outstanding_fan());
+    assert_eq!(writes(&r), written);
     let restarted = Rig::restarted(r.files.clone());
     unplugged(&restarted);
     restarted.get().await;
     assert_eq!(writes(&restarted), 0);
+    assert!(!restarted.storage.outstanding_fan());
     let saved = restarted.files.document("manual-overrides.json");
     assert_eq!(saved["overrides"]["performance"], 4);
     assert_eq!(saved["overrides"]["fans"], 1);
-    // The fans are Automatic again, so the preset applies on request.
-    let out = restarted.set(223, value(4, 1)).await;
-    assert_eq!(out["result"]["status"], 1, "{out}");
-    assert_eq!(setters(&restarted, 0), state_pair(BATTERY_BALANCED, 0));
     restarted.origin.stop();
     restarted.stop().await;
 }
 
-/// The return that carries the waiting preset is fenced like any other: a
-/// lost reply leaves its row open, a second preset request is refused, and
-/// neither Stop nor a restart sends anything.
+/// The return that carries the preset is fenced like any other: a lost reply
+/// or a readback of another state leaves its row open, the next preset and
+/// fan requests are refused, and neither Stop nor a restart sends anything.
 #[tokio::test]
-async fn an_ambiguous_return_with_a_waiting_preset_is_not_replayed() {
-    for cut in [5, 6] {
+async fn an_ambiguous_preset_over_owned_fans_is_not_replayed() {
+    for (cut, mismatch, row) in [(5, false, 10), (6, false, 12), (6, true, 13)] {
+        let case = format!("{cut} {mismatch}");
         let r = battery_rig(BATTERY_SAVER, 0).await;
         r.request(fan_request(328, Some(1), 3700)).await;
+        {
+            let mut state = r.port.state.lock().unwrap();
+            if mismatch {
+                state.mismatch_after = Some(cut);
+            } else {
+                state.corrupt_ack = Some(cut);
+            }
+        }
         let out = r.set(224, value(4, 1)).await;
-        assert_eq!(out["result"]["status"], 0, "{out}");
-        r.port.state.lock().unwrap().corrupt_ack = Some(cut);
-        let out = r.request(fan_request(329, Some(0), 3700)).await;
-        assert_eq!(out["result"]["status"], 2, "{cut}: {out}");
-        assert!(r.storage.pending(), "{cut}");
+        assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+        assert_eq!(*progress(&r, 224).last().unwrap(), row, "{case}");
+        assert!(r.storage.pending(), "{case}");
+        let saved = r.files.document("manual-overrides.json");
+        assert_eq!(saved["overrides"]["performance"], 4, "{case}");
         let out = r.set(225, value(3, 1)).await;
-        assert_eq!(out["result"]["status"], 2, "{cut}: {out}");
+        assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+        let out = r.request(fan_request(329, Some(0), 3700)).await;
+        assert_eq!(out["result"]["status"], 2, "{case}: {out}");
         r.origin.stop();
-        assert!(r.source.lock().await.drain().await.is_err(), "{cut}");
-        assert_eq!(writes(&r), cut);
+        assert!(r.source.lock().await.drain().await.is_err(), "{case}");
+        assert_eq!(writes(&r), cut, "{case}");
         let restarted = Rig::restarted(r.files.clone());
-        assert!(restarted.storage.pending(), "{cut}");
+        assert!(restarted.storage.pending(), "{case}");
         unplugged(&restarted);
-        let out = restarted.request(fan_request(330, Some(0), 3700)).await;
-        assert_eq!(out["result"]["status"], 2, "{cut}: {out}");
-        assert_eq!(writes(&restarted), 0, "{cut}");
+        let out = restarted.set(228, value(4, 1)).await;
+        assert_eq!(out["result"]["status"], 2, "{case}: {out}");
+        assert_eq!(writes(&restarted), 0, "{case}");
+    }
+}
+
+/// The laptop is plugged in while such a preset runs: at the fan return's own
+/// admission or before its first setter nothing is sent and OpenBlade still
+/// owns the fans; after its first setter the row stays open.
+#[tokio::test]
+async fn a_plug_in_stops_a_preset_over_owned_battery_fans() {
+    // The adapter reads of the preset's step, the return's step and each setter.
+    for (read, sends, journaled, reason) in [
+        (
+            2,
+            0,
+            &[][..],
+            "The independently observed power source changed or no longer admits this destination.",
+        ),
+        (3, 0, &[0, 6][..], "No applied target is claimed."),
+        (4, 1, &[0, 10, 11][..], ""),
+    ] {
+        let r = battery_rig(BATTERY_SAVER, 0).await;
+        r.request(fan_request(333, Some(1), 3700)).await;
+        let from = sent(&r);
+        {
+            let mut state = r.port.state.lock().unwrap();
+            state.change_power = Some((state.power_reads + read, FULL));
+        }
+        let out = r.set(229, value(4, 1)).await;
+        assert_eq!(out["result"]["status"], 2, "{read}: {out}");
+        let message = out["result"]["message"].as_str().unwrap();
+        assert!(message.contains(reason), "{read}: {message}");
+        if sends == 0 {
+            assert!(
+                message.starts_with("Performance override intent was stored. Hardware result: "),
+                "{read}: {message}"
+            );
+        }
+        assert_eq!(setters(&r, from).len(), sends, "{read}");
+        assert_eq!(progress(&r, 229), journaled, "{read}");
+        assert_eq!(r.storage.pending(), sends > 0, "{read}");
+        assert!(r.storage.pending() || r.storage.outstanding_fan(), "{read}");
+        let saved = r.files.document("manual-overrides.json");
+        assert_eq!(saved["overrides"]["performance"], 4, "{read}");
+        r.origin.stop();
+        assert_eq!(r.source.lock().await.drain().await.is_err(), sends > 0);
+        // Stop hands the fans back under the owner's selector only where
+        // nothing is unresolved.
+        assert_eq!(setters(&r, from).len(), if sends > 0 { 1 } else { 2 });
+    }
+}
+
+/// Fans an earlier Service process left owned are not this one's to return:
+/// the preset is stored and the reply names the ownership.
+#[tokio::test]
+async fn a_preset_over_fans_an_earlier_service_owned_writes_nothing() {
+    let r = battery_rig(BATTERY_SAVER, 0).await;
+    r.request(fan_request(334, Some(1), 3700)).await;
+    let restarted = Rig::restarted(r.files.clone());
+    {
+        let mut state = restarted.port.state.lock().unwrap();
+        state.selectors = [BATTERY_SAVER; 2];
+        state.fans = [1; 2];
+    }
+    unplugged(&restarted);
+    let out = restarted.set(230, value(4, 1)).await;
+    assert_eq!(
+        out["result"],
+        json!({"status":2,"message":"Performance override intent was stored. Hardware result: Fan ownership belongs to an earlier or invalid continuity; read-only reconciliation is required."})
+    );
+    assert_eq!(writes(&restarted), 0);
+    assert!(restarted.storage.outstanding_fan());
+    for rig in [restarted, r] {
+        rig.origin.stop();
+        let _ = rig.source.lock().await.drain().await;
     }
 }

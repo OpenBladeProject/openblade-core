@@ -1119,7 +1119,7 @@ impl Runtime {
                                 curve: None,
                                 transition: Some(transition.clone()),
                             },
-                            Some(classes),
+                            super::fan::FanStep::Reconcile(classes),
                         )
                         .await
                     }
@@ -1256,6 +1256,9 @@ impl Runtime {
         let exit: Option<(Stepped, bool)> = boundary.map(|exit| (exit.stepped, exit.possible));
         #[cfg(not(feature = "service-hyperboost-v1"))]
         let exit: Option<(Stepped, bool)> = None;
+        #[cfg(test)]
+        self.step_replies
+            .replace(steps.iter().map(|(s, _)| s.outcome.clone()).collect());
         let ran = !unfinished && !deferred && steps.len() == order.len();
         // The convergence outcomes below pair order with its own steps.
         #[cfg(feature = "service-thermal-convergence-v1")]
