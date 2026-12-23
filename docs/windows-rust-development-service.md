@@ -486,12 +486,19 @@ too: `ReleaseDriverModeCoreAsync` checks the fan guardian, a pending
 reconciliation, controller presence and its detection warning, then the device
 provider's `FreshLightingCleanupAdmission` (exact-device probe and owned
 renderer access), and never a user (`ServiceControlRuntime.cs:13398-13520`,
-`WindowsVerifiedBladeDeviceProvider.cs:398-420`). Each authorization checks,
-fresh, in this order (`thermal_native::admit_cleanup`, which the test model
-shares):
+`WindowsVerifiedBladeDeviceProvider.cs:398-420`). The capture first
+checks the package's service artifact, whose capabilities must be exactly
+those of the composition (`origin_trust::MUTATION_CAPABILITIES`), and then
+authorizes once. That list ends at temporary charge, so an image with a later
+marker, such as the keyboard owner's or HyperBoost's, admits no capture yet. Each authorization checks, fresh, in this order
+(`thermal_native::admit_cleanup`):
 
-- origin and package trust for its scope: owned-Stop trust for Stop and
-  shutdown, ordinary trust for a suspend generation;
+- origin and package trust in its scope's form (`CleanupScope::trust`), which
+  the capture's artifact check uses too: owned-Stop trust for Stop and
+  shutdown, live trust for a suspend or display-off, and either for an exit in
+  flight that Stop overtakes. Stop revokes live trust before its cleanup is
+  captured, so a check of that cleanup that asked for live trust could never
+  pass;
 - the lifecycle fence its scope pinned (`Lifecycle::fence_for`), with origin
   commitment, before and after the Windows checks.
   `CleanupScope::OwnedStop` pins the ordinary epoch, so the gate refuses it in
@@ -527,6 +534,13 @@ each job only through
 `ReadSource::mutate_cleanup_in`, which requires the permit's admission to
 equal the custody's cleanup admission of that scope, and each journal row is
 written under that same scope (`ReadCustody::journal_replace_cleanup`).
+
+The rig tests capture the real `CleanupGuard` (`cleanup_admission.rs`). They
+script what the origin reads from its package, process and SCM
+(`TrustedOrigin`) and what the guard reads from Windows
+(`CleanupSuppliers`), and run production's trust, artifact, fence and order.
+The real package, process, SCM and Windows readings, and their time inside the
+Stop drain, are source-reviewed only: no owned Stop has run them on a laptop.
 
 ##### Shutdown release
 
@@ -826,6 +840,12 @@ packaging admission, attended on RZ09-0581:
   (`Unadmitted` expected, G3).
 - An attended timing of the Driver-mode record write against its 25 ms
   floor, and physical validation.
+
+No owned Stop has written through the cleanup admission on a laptop yet. The
+keyboard release, the fan handback that the owner's own capture refuses and
+the HyperBoost exit each write there for the first time, and each authorization
+reads the package, process, SCM and controllers again inside the drain, so V3
+also records what those readings take.
 
 #### Live readings (read-only)
 

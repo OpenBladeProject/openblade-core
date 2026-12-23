@@ -1,0 +1,303 @@
+//! The Service's real cleanup admission (`CleanupGuard`) in the rigs. Only
+//! the loaded origin's evidence and the Windows suppliers come from the test;
+//! the trust forms, the artifact, the fence and their order are production's.
+//! Stop revokes live trust before its cleanup is captured, so a check that
+//! asks for the wrong form refuses here, and in every test of an owned Stop.
+use super::*;
+use crate::installed::readiness::{
+    mailbox_read::owned_stop_admission,
+    thermal_native::{CleanupGuard, CleanupSuppliers, Denial},
+};
+use crate::loaded_origin::{MUTATION_CAPABILITIES, TrustedOrigin};
+use crate::origin_lifetime::{Lifecycle, Lifetime};
+use openblade_platform_windows::controller_presence::admission::Presence;
+
+/// `CleanupGuard::capture` over the rig's `custody`, as `Runtime::native`
+/// wires it: the lifetime its Stop revokes, its lifecycle and its scripted
+/// Windows. `passed` is the custody the release holds.
+pub(super) fn capture_cleanup(
+    custody: Arc<Custody>,
+    passed: Arc<dyn ReadCustody>,
+    scope: CleanupScope,
+) -> io::Result<Arc<dyn Cleanup>> {
+    Ok(capture(Evidence::intact(custody), passed, scope)?)
+}
+fn capture(
+    evidence: Evidence,
+    passed: Arc<dyn ReadCustody>,
+    scope: CleanupScope,
+) -> io::Result<Arc<CleanupGuard>> {
+    let suppliers = Box::new(ScriptedWindows(evidence.custody.clone()));
+    CleanupGuard::capture_over(Arc::new(evidence), passed, scope, suppliers)
+}
+
+/// What a loaded origin reads from its package, process and SCM.
+struct Evidence {
+    custody: Arc<Custody>,
+    capabilities: &'static str,
+    committed: bool,
+    // Runs at each reading of the package, process and SCM, counted from 1.
+    read: Box<dyn Fn(usize) -> io::Result<()> + Send + Sync>,
+    reads: AtomicUsize,
+}
+impl Evidence {
+    fn intact(custody: Arc<Custody>) -> Self {
+        Self::reading(custody, |_| Ok(()))
+    }
+    fn reading(
+        custody: Arc<Custody>,
+        read: impl Fn(usize) -> io::Result<()> + Send + Sync + 'static,
+    ) -> Self {
+        Self {
+            custody,
+            capabilities: MUTATION_CAPABILITIES,
+            committed: true,
+            read: Box::new(read),
+            reads: AtomicUsize::new(0),
+        }
+    }
+}
+impl TrustedOrigin for Evidence {
+    fn lifetime(&self) -> &Lifetime {
+        &self.custody.origin
+    }
+    fn lifecycle(&self) -> &Lifecycle {
+        &self.custody.lifecycle
+    }
+    fn verify_evidence(&self) -> io::Result<()> {
+        (self.read)(self.reads.fetch_add(1, Ordering::AcqRel) + 1)
+    }
+    fn service_identity(&self) -> io::Result<Vec<u8>> {
+        let header = "OpenBlade.NativeArtifact.v2";
+        let fields = "artifact\n2\n3\n4\n5\n6\n7";
+        Ok(format!("{header}\n{fields}\n{}\n", self.capabilities).into_bytes())
+    }
+    fn package_committed(&self) -> io::Result<bool> {
+        Ok(self.committed)
+    }
+    fn package_mapping(&self) -> io::Result<Vec<u8>> {
+        Ok(Vec::new())
+    }
+}
+
+/// The rig's Windows: its AC line status, its controllers, `fresh_refuse` for
+/// an inventory that cannot be taken and `fatal_health` for a poisoned one.
+struct ScriptedWindows(Arc<Custody>);
+impl CleanupSuppliers for ScriptedWindows {
+    fn on_battery(&self) -> Option<bool> {
+        self.0.on_battery()
+    }
+    fn controllers(&self) -> Option<Presence> {
+        let custody = &self.0;
+        custody.stall_owned_stop();
+        if custody.fresh_refuse.load(Ordering::Acquire) || self.verify_health().is_err() {
+            return None;
+        }
+        Some(if custody.controller.load(Ordering::Acquire) {
+            Presence::Controller
+        } else {
+            Presence::Absent
+        })
+    }
+    fn verify_health(&self) -> io::Result<()> {
+        self.0.verify_controllers()
+    }
+}
+
+fn custody() -> Arc<Custody> {
+    Custody::new(&Fixture::new())
+}
+fn live(custody: &Custody) -> bool {
+    custody.origin.verify().is_ok()
+}
+
+/// The owned Stop's guard is captured and authorizes after Stop has revoked
+/// live trust, and neither before Stop nor once trust is lost.
+#[test]
+fn an_owned_stop_captures_its_cleanup_after_the_stop_and_only_then() {
+    let custody = custody();
+    let captured = || {
+        capture(
+            Evidence::intact(custody.clone()),
+            custody.clone(),
+            CleanupScope::OwnedStop,
+        )
+    };
+    assert!(captured().is_err(), "live");
+    assert!(live(&custody), "a refused form costs no trust");
+    custody.origin.stop();
+    let guard = captured().unwrap();
+    assert_eq!(
+        guard.authorize(),
+        ReadCustody::authorize_owned_stop(&*custody)
+    );
+    assert!(guard.authorize().is_some());
+    custody.origin.lose_trust();
+    assert_eq!(guard.authorize(), None);
+    assert!(captured().is_err(), "lost");
+}
+
+/// Trust, artifact, commitment, Windows and the pinned epoch each refuse an
+/// owned Stop's capture on their own.
+#[test]
+fn each_missing_proof_refuses_an_owned_stop_capture() {
+    let refused = |change: &dyn Fn(&mut Evidence)| {
+        let custody = custody();
+        custody.origin.stop();
+        let mut evidence = Evidence::intact(custody.clone());
+        change(&mut evidence);
+        capture(evidence, custody, CleanupScope::OwnedStop)
+            .err()
+            .map(|error| error.to_string())
+    };
+    let plain = Some(Denial::Admission.error().to_string());
+    assert_eq!(refused(&|_| {}), None);
+    assert!(refused(&|e| e.capabilities = "private-service-custody-v1").is_some());
+    assert_eq!(refused(&|e| e.committed = false), plain);
+    assert_eq!(
+        refused(&|e| e.custody.port.lock().unwrap().windows_on_battery = Some(None)),
+        plain
+    );
+    assert_eq!(
+        refused(&|e| e.custody.fresh_refuse.store(true, Ordering::Release)),
+        plain
+    );
+    assert_eq!(
+        refused(&|e| e.custody.controller.store(true, Ordering::Release)),
+        Some(Denial::CompetingController.error().to_string())
+    );
+    let custody = custody();
+    custody.origin.stop();
+    let evidence = Evidence::intact(custody.clone());
+    let guard = capture(evidence, custody.clone(), CleanupScope::OwnedStop).unwrap();
+    custody.lifecycle.ingress(14, 7);
+    assert_eq!(guard.authorize(), None, "a later session notice");
+}
+
+/// Evidence that fails at any reading of an owned Stop's capture refuses it
+/// and ends the trust, so no later capture of that Stop is admitted.
+#[test]
+fn evidence_lost_inside_an_owned_stop_capture_ends_the_trust() {
+    // The artifact's reading, then the admission's two and its commitment.
+    for lost in 1..=4 {
+        let custody = custody();
+        custody.origin.stop();
+        let evidence = Evidence::reading(custody.clone(), move |read| {
+            if read == lost {
+                Err(io::ErrorKind::PermissionDenied.into())
+            } else {
+                Ok(())
+            }
+        });
+        assert!(capture(evidence, custody.clone(), CleanupScope::OwnedStop).is_err());
+        assert!(custody.origin.verify_owned_stop().is_err(), "{lost}");
+        let evidence = Evidence::intact(custody.clone());
+        assert!(capture(evidence, custody, CleanupScope::OwnedStop).is_err());
+    }
+}
+
+/// The original custody's owned-Stop admission runs on the same trust form.
+/// Before Stop, and while the package is uncommitted, it refuses without
+/// latching the custody revoked; lost evidence latches it.
+#[test]
+fn the_original_custody_admits_an_owned_stop_on_its_own_trust() {
+    let custody = custody();
+    let proof = ReadAdmission {
+        lifecycle: 0,
+        generation: [9; 32],
+    };
+    let state = AtomicU8::new(0);
+    let admitted = |evidence: Evidence| owned_stop_admission(&state, &evidence, proof);
+    let intact = || Evidence::intact(custody.clone());
+    assert_eq!(admitted(intact()), None, "live");
+    custody.origin.stop();
+    let expected = ReadAdmission {
+        lifecycle: custody.lifecycle.active().unwrap(),
+        ..proof
+    };
+    assert_eq!(admitted(intact()), Some(expected));
+    let mut uncommitted = intact();
+    uncommitted.committed = false;
+    assert_eq!(admitted(uncommitted), None);
+    assert_eq!(state.load(Ordering::Acquire), 0);
+    // The mapping's reading, after the trust's and the commitment's.
+    let lost = Evidence::reading(custody.clone(), |read| {
+        if read == 3 {
+            Err(io::ErrorKind::PermissionDenied.into())
+        } else {
+            Ok(())
+        }
+    });
+    assert_eq!(admitted(lost), None);
+    assert_eq!(state.load(Ordering::Acquire), 1);
+    assert_eq!(admitted(intact()), None);
+}
+
+#[cfg(feature = "service-keyboard-driver-mode-v1")]
+mod low_power {
+    use super::*;
+    use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT as POWER;
+
+    fn suspended() -> (Arc<Custody>, CleanupScope) {
+        let custody = custody();
+        custody.lifecycle.ingress(POWER, 4);
+        let generation = custody.lifecycle.low_power().unwrap().generation;
+        (custody, CleanupScope::LowPower { generation })
+    }
+
+    /// A suspend's cleanup runs on live trust, which Stop ends.
+    #[test]
+    fn a_suspend_cleanup_needs_live_trust() {
+        let (custody, scope) = suspended();
+        let captured = || capture(Evidence::intact(custody.clone()), custody.clone(), scope);
+        let guard = captured().unwrap();
+        assert!(guard.authorize().is_some());
+        custody.origin.stop();
+        assert_eq!(guard.authorize(), None);
+        assert!(captured().is_err());
+    }
+
+    /// A Stop that lands inside any reading of a suspend's capture refuses
+    /// it and leaves the owned Stop its own trust, whose cleanup the gate
+    /// admits once the suspend has ended.
+    #[test]
+    fn a_stop_inside_a_suspend_capture_leaves_the_owned_stop_its_trust() {
+        for stop in 1..=4 {
+            let (custody, scope) = suspended();
+            let stopping = custody.clone();
+            let evidence = Evidence::reading(custody.clone(), move |read| {
+                if read == stop {
+                    stopping.origin.stop();
+                }
+                Ok(())
+            });
+            assert!(capture(evidence, custody.clone(), scope).is_err(), "{stop}");
+            assert!(custody.origin.verify_owned_stop().is_ok(), "{stop}");
+            let owned = || {
+                let evidence = Evidence::intact(custody.clone());
+                capture(evidence, custody.clone(), CleanupScope::OwnedStop)
+            };
+            assert!(owned().is_err(), "{stop}: the gate");
+            custody.lifecycle.ingress(POWER, 18);
+            assert!(owned().unwrap().authorize().is_some(), "{stop}");
+        }
+    }
+
+    /// An exit in flight carries a suspend's admission through Stop and not
+    /// through lost trust.
+    #[cfg(all(
+        feature = "service-hyperboost-v1",
+        feature = "service-profile-triggers-v1"
+    ))]
+    #[test]
+    fn an_exit_in_flight_keeps_its_admission_through_stop() {
+        let (custody, scope) = suspended();
+        let guard = capture(Evidence::intact(custody.clone()), custody.clone(), scope).unwrap();
+        assert!(guard.authorize_in_flight().is_some());
+        custody.origin.stop();
+        assert_eq!(guard.authorize(), None);
+        assert!(guard.authorize_in_flight().is_some());
+        custody.origin.lose_trust();
+        assert_eq!(guard.authorize_in_flight(), None);
+    }
+}

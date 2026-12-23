@@ -88,6 +88,9 @@ fan configuration, the 51-only journal and result admission) is covered by
 readiness tests and mutants. Its Windows half (`WindowsGuard::capture_settle`
 and `authorize_for`) is source-reviewed only: the tests drive a `SettleFresh`
 model of it, not the real console, token, AC-line and controller suppliers.
+The Service's cleanup admission differs: its tests capture the real
+`CleanupGuard` over a scripted origin, power state and controller inventory
+(see [Cleanup admission](windows-rust-development-service.md#cleanup-admission)).
 
 Native and managed differ after such an event. Managed advances its fan
 authority epoch, which drops exact fan ownership (`AdvanceFanAuthorityEpoch`,

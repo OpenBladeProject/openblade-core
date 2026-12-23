@@ -1154,6 +1154,11 @@ jobs:
               # the Service cleanup admission with nobody signed in, and the pacing
               # before row 31.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_v2_owned_stop_cleanup'),
+              # The real cleanup guard over scripted origin evidence, in each trust
+              # form: with fan mutation alone, and beside the keyboard's low-power
+              # scope and a HyperBoost exit in flight.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'cleanup_admission'),
+              ($hyperboostKeyboard + 'cleanup_admission'),
               # A composition without Driver-mode ownership refuses to open the
               # owner custody over its record, which it cannot honour.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'driver_mode_record_absent'),

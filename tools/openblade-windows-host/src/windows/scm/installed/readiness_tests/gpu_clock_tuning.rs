@@ -758,9 +758,8 @@ async fn an_uncertain_gpu_submission_fences_the_owned_stop_handback() {
         assert_eq!(manual["result"]["status"], 1, "{manual}");
         if composed {
             let custody = rig.custody.clone();
-            rig.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
+            rig.runtime
+                .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
         }
         leave_uncertain(&rig, &lane, &fake);
         let firmware = writes(&rig);
@@ -789,7 +788,7 @@ async fn an_owned_stop_after_an_unseen_unplug_hands_the_fans_back() {
     assert_eq!(manual["result"]["status"], 1, "{manual}");
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
     leave_uncertain(&rig, &lane, &fake);
     let sets = fake.sets();
     fake.with(|d| d.queries_fail = false);

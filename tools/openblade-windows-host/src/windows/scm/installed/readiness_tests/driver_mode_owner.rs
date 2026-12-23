@@ -53,7 +53,7 @@ async fn wired(rig: Rig, mode: u8) -> (Rig, Rc<Cell<bool>>) {
 fn cleanup(rig: &Rig) {
     let custody = rig.custody.clone();
     rig.runtime
-        .read_cleanup(move |passed, scope| CleanupFresh::capture(custody.clone(), passed, scope));
+        .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
 }
 /// The console probe: the rig's user while `named` is set.
 fn console(rig: &Rig, named: Rc<Cell<bool>>) {
@@ -171,15 +171,18 @@ fn record(rig: &Rig, mode: DeviceMode) {
     rig.reader
         .record_driver_mode(admission, DeviceModeRead::Confirmed(mode), Instant::now());
 }
+/// The coordinated Stop's keyboard release in production order: SCM STOP
+/// revokes the loaded origin first, and only its cleanup is admitted after.
+async fn stopping(rig: &Rig) -> io::Result<()> {
+    rig.origin.stop();
+    rig.runtime.release_driver_mode(&mailbox(rig)).await
+}
 /// The shutdown release on its own, and its outcome.
 async fn release(rig: &Rig) -> Option<Release> {
     rig.held(
         HeldClock::CatchUp,
         Box::pin(async {
-            rig.runtime
-                .release_driver_mode(&mailbox(rig))
-                .await
-                .unwrap();
+            stopping(rig).await.unwrap();
         }),
     )
     .await;
@@ -194,10 +197,7 @@ async fn release_timed(rig: &Rig) -> (Option<Release>, Duration) {
             HeldClock::Keep,
             Box::pin(async {
                 let began = Instant::now();
-                rig.runtime
-                    .release_driver_mode(&mailbox(rig))
-                    .await
-                    .unwrap();
+                stopping(rig).await.unwrap();
                 began.elapsed()
             }),
         )
@@ -215,10 +215,7 @@ async fn release_after_stall(rig: &Rig, stall: Duration) -> Option<Release> {
         HeldClock::CatchUp,
         Box::pin(async {
             rig.port.arrive(Some(Instant::now() + stall), None);
-            rig.runtime
-                .release_driver_mode(&mailbox(rig))
-                .await
-                .unwrap();
+            stopping(rig).await.unwrap();
         }),
     )
     .await;
@@ -228,12 +225,7 @@ async fn release_after_stall(rig: &Rig, stall: Duration) -> Option<Release> {
 async fn release_fails(rig: &Rig) -> bool {
     rig.held(
         HeldClock::CatchUp,
-        Box::pin(async {
-            rig.runtime
-                .release_driver_mode(&mailbox(rig))
-                .await
-                .is_err()
-        }),
+        Box::pin(async { stopping(rig).await.is_err() }),
     )
     .await
 }
@@ -246,8 +238,7 @@ async fn release_fails(rig: &Rig) -> bool {
 async fn release_on_skipping_clock(rig: &Rig) -> (Option<Release>, Duration) {
     tokio::time::pause();
     let began = Instant::now();
-    let released =
-        tokio::time::timeout(HANG_GUARD, rig.runtime.release_driver_mode(&mailbox(rig))).await;
+    let released = tokio::time::timeout(HANG_GUARD, stopping(rig)).await;
     let spent = began.elapsed();
     tokio::time::resume();
     released.expect("the release hung").unwrap();
@@ -1196,12 +1187,7 @@ async fn fatal_admission_evidence_fails_the_step_and_the_release() {
     tick(&rig).await;
     assert_eq!(sets(&rig), 1);
     rig.custody.fatal_health.store(true, Ordering::Release);
-    assert!(
-        rig.runtime
-            .release_driver_mode(&mailbox(&rig))
-            .await
-            .is_err()
-    );
+    assert!(stopping(&rig).await.is_err());
     assert_eq!((sets(&rig), mode(&rig)), (1, DRIVER));
     rig.custody.fatal_health.store(false, Ordering::Release);
 }
@@ -1754,10 +1740,10 @@ async fn the_low_power_scope_ends_with_its_generation() {
     let generation = rig.custody.lifecycle.low_power().unwrap().generation;
     let scope = CleanupScope::LowPower { generation };
     let custody: Arc<dyn ReadCustody> = rig.custody.clone();
-    let cleanup = CleanupFresh::capture(rig.custody.clone(), custody.clone(), scope).unwrap();
+    let cleanup = capture_cleanup(rig.custody.clone(), custody.clone(), scope).unwrap();
     assert!(cleanup.authorize().is_some());
     assert!(
-        CleanupFresh::capture(
+        capture_cleanup(
             rig.custody.clone(),
             custody.clone(),
             CleanupScope::OwnedStop
@@ -1766,7 +1752,7 @@ async fn the_low_power_scope_ends_with_its_generation() {
     );
     rig.custody.lifecycle.ingress(POWER, RESUME);
     assert_eq!(cleanup.authorize(), None);
-    assert!(CleanupFresh::capture(rig.custody.clone(), custody.clone(), scope).is_err());
+    assert!(capture_cleanup(rig.custody.clone(), custody.clone(), scope).is_err());
     suspend(&rig);
     assert_eq!(
         cleanup.authorize(),
@@ -2226,7 +2212,6 @@ async fn a_release_that_starts_no_job_keeps_its_attempt() {
     rig.custody.activation_refusal.store(0, Ordering::Release);
     assert_eq!(release(&rig).await, Some(Release::Unadmitted));
     assert_eq!(sets(&rig), 0);
-    observe(&rig).await;
     step(&rig).await;
     assert_eq!(release(&rig).await, Some(Release::Restored));
     assert_eq!((sets(&rig), mode(&rig)), (1, NORMAL));
@@ -2561,12 +2546,7 @@ async fn fatal_evidence_from_the_lane_fails_the_release() {
     let fatal = || -> Arc<dyn Fn() -> io::Error + Send + Sync> {
         Arc::new(|| crate::installed::readiness::thermal_mutation::fatal_admission("injected"))
     };
-    let failed = async |rig: &Rig| {
-        rig.runtime
-            .release_driver_mode(&mailbox(rig))
-            .await
-            .is_err()
-    };
+    let failed = async |rig: &Rig| stopping(rig).await.is_err();
     // The join of a dropped fan request's worker finds integrity lost.
     let rig = fan_owner_rig().await;
     let held = drop_held_fan_request(&rig).await;
@@ -2584,15 +2564,12 @@ async fn fatal_evidence_from_the_lane_fails_the_release() {
     assert!(failed(&rig).await);
     rig.port.state.lock().unwrap().mutation_worker_error = None;
 
-    // Integrity lost at any of the 17 checks the release passes before its
-    // job sends: the cleanup capture's health checks around its first
-    // authorization, every later fresh authorization of the cleanup
-    // admission (each checks health itself), the lane's integrity check, the
-    // lane's authorizations of the job's admission and of its own, and the
-    // job's checkpoints before its first query. The 18th follows that query.
-    // An authorization refuses as `None`, so each is fatal, never
-    // `Unadmitted`.
-    for check in 1..=17 {
+    // Integrity lost at any of the 10 checks the release passes before its
+    // job sends: the custody's own before each admission it gives the
+    // cleanup, the capture's health check, the lane's integrity check and
+    // the lane's own authorizations. The 11th follows the first query. An
+    // authorization refuses as `None`, so each is fatal, never `Unadmitted`.
+    for check in 1..=10 {
         let (rig, _) = owner_rig(NORMAL).await;
         tick(&rig).await;
         let sent = keyboard(&rig).len();

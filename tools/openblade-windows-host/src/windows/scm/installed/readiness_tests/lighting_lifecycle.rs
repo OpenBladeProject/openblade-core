@@ -346,9 +346,8 @@ mod standby_off {
     /// `rig` with the Service cleanup admission over its custody.
     fn with_cleanup(rig: Rig) -> Rig {
         let custody = rig.custody.clone();
-        rig.runtime.read_cleanup(move |passed, scope| {
-            CleanupFresh::capture(custody.clone(), passed, scope)
-        });
+        rig.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
         rig
     }
 
