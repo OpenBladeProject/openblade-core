@@ -204,6 +204,83 @@ async fn an_application_switch_names_what_an_unplug_left_under_an_ac_preset() {
     }
 }
 
+/// A stay on limited USB-C, or on it and then the full adapter, takes neither
+/// setting off that list for good: back on battery the next application
+/// switch counts both again, and a reapply writes the battery preset and
+/// enters the fans. These are managed's changed settings after each step, but
+/// for the full adapter, where managed reconciles the new class and counts
+/// none (recorded from managed `ControlCoordinator`).
+#[tokio::test]
+async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
+    for full in [false, true] {
+        let rig = unplugged_under(value(2, 0), 2).await;
+        let ac = rig.port.state.lock().unwrap().actual;
+        let from = sent(&rig);
+        let mut seen = Vec::new();
+        report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+        seen.push(changed(&rig, 1).await);
+        replug(&rig, 10);
+        tick(&rig).await;
+        seen.push(changed(&rig, 2).await);
+        let next = if full {
+            replug(&rig, ac);
+            tick(&rig).await;
+            r"C:\Tools\Third.exe"
+        } else {
+            report(&rig, 3, Some(r"C:\Tools\Third.exe")).await;
+            r"C:\Games\Game.exe"
+        };
+        changed(&rig, 3).await;
+        unplug(&rig);
+        tick(&rig).await;
+        report(&rig, 4, Some(next)).await;
+        seen.push(changed(&rig, 4).await);
+        assert_eq!(seen, [json!([0, 1]), json!([0]), json!([0, 1])], "{full}");
+        assert_eq!(setters(&rig, from), [], "{full}");
+        let reply = rig
+            .request(json!({"operation":"reapplyChangedSettings","version":94,"requestId":"ffffffff-bbbb-cccc-dddd-000000000001"}))
+            .await;
+        assert_eq!(
+            reply["result"],
+            json!({"status":1,"message":"OpenBlade reapplied Power mode, Fans from the current settings."}),
+            "{full}"
+        );
+        assert_eq!(
+            setters(&rig, from),
+            [pair(3, 0), pair(3, 1), target(37)].concat(),
+            "{full}"
+        );
+        assert_eq!(changed(&rig, 5).await, json!([]), "{full}");
+        rig.stop().await;
+    }
+}
+async fn changed(rig: &Rig, n: u8) -> Value {
+    observe(rig, n).await["status"]["externalChanges"].clone()
+}
+
+/// The status stops saying so while a preset the user then selected may have
+/// been submitted: the confirmed state is the one before it, and the store
+/// refuses both requests the line advises.
+#[tokio::test]
+async fn an_open_submission_ends_the_line_on_unapplied_battery_settings() {
+    for lost in [1, 2] {
+        let rig = unplugged_under(value(2, 0), 2).await;
+        let status = observe(&rig, 1).await;
+        assert!(message(&status).contains(UNAPPLIED), "{lost}: {status}");
+        {
+            let mut state = rig.port.state.lock().unwrap();
+            state.fail_write = Some(state.writes + lost);
+        }
+        let reply = rig.set(7, value(3, 1)).await;
+        assert_eq!(reply["result"]["status"], 2, "{lost}: {reply}");
+        assert!(rig.storage.pending(), "{lost}");
+        let status = rig.get().await;
+        assert!(!message(&status).contains(UNAPPLIED), "{lost}: {status}");
+        rig.origin.stop();
+        assert!(rig.source.lock().await.drain().await.is_err(), "{lost}");
+    }
+}
+
 /// Selecting Automatic fans there writes the preset that waits, from every
 /// one of those selectors.
 #[tokio::test]

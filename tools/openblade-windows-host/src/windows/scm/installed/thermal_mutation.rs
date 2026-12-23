@@ -1871,8 +1871,14 @@ impl Runtime {
         #[cfg(feature = "service-firmware-override-v1")]
         let projected = projected
             .with_allow_untested_firmware(|| Ok(preferences()?.allow_untested_firmware))?;
+        // While a submission's outcome is open, the confirmed state is the one
+        // before it, and both requests the line advises are refused.
         #[cfg(feature = "service-profile-triggers-v1")]
-        let projected = projected.naming_unapplied_battery_settings();
+        let projected = if store.pending() {
+            projected
+        } else {
+            projected.naming_unapplied_battery_settings()
+        };
         let _ = (fresh, sid, session);
         Ok(projected.waiting_fan_override(store.waiting_curve(query)?))
     }
@@ -3249,6 +3255,23 @@ impl RequestPermit {
             *current = cause;
         }
     }
+    /// The preset a step leaves for the return to Automatic waits from its
+    /// reading on (`Tracker::leave_waiting`), also when the drift decision
+    /// excluded the step: neither setting is applied there either.
+    #[cfg(feature = "service-profile-triggers-v1")]
+    fn leave_waiting(
+        &self,
+        blocked: Option<&Cause>,
+        baseline: ObservedPerformance,
+        desired: Option<Destination>,
+    ) -> io::Result<()> {
+        match (&self.transition, blocked, desired) {
+            (Some(transition), Some(Cause::ManualLatent), Some(destination)) => {
+                transition.left_waiting(baseline, destination)
+            }
+            _ => Ok(()),
+        }
+    }
     fn observe_power(&self, power: i32) -> io::Result<()> {
         let generation = self
             .fresh
@@ -3749,6 +3772,7 @@ impl Permit for RequestPermit {
                     &|| self.observe_gpu(power),
                 )?
             {
+                self.leave_waiting(selection.blocked.as_ref(), baseline, desired)?;
                 self.set_cause(Cause::Excluded(exclusion));
                 return Ok(None);
             }
@@ -3765,11 +3789,7 @@ impl Permit for RequestPermit {
                     return Ok(None);
                 }
                 #[cfg(feature = "service-profile-triggers-v1")]
-                if matches!(cause, Cause::ManualLatent)
-                    && let (Some(transition), Some(destination)) = (&self.transition, desired)
-                {
-                    transition.left_waiting(baseline, destination)?;
-                }
+                self.leave_waiting(Some(&cause), baseline, desired)?;
                 self.set_cause(cause);
                 return Ok(None);
             }
