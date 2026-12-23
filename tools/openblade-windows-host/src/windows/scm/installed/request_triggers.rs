@@ -737,7 +737,10 @@ impl Runtime {
                 },
             )
             .await?;
-        self.owe(key, reconciled.after(owed, attempts));
+        let debt = reconciled.after(owed, attempts);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.applied_power(owed, debt, reconciled.unchanged, &storage)?;
+        self.owe(key, debt);
         if reconciled.unchanged {
             return stored(unapplied);
         }
@@ -1487,6 +1490,8 @@ impl Runtime {
             .borrow_mut()
             .insert(sid.to_owned(), Startup::Ended);
         self.owe((sid.to_owned(), session), Debt::Settled);
+        #[cfg(feature = "service-power-observation-v1")]
+        self.drop_power();
     }
 
     /// Whether the user `sid` is still in its startup reconciliation

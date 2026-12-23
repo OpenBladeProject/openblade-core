@@ -529,7 +529,8 @@ async fn classified_and_unclassified_requests_alternate_without_inherited_writes
 
 // Temporary intent: kept while unclassified (managed keeps its automation
 // source until classification), retired by a classified class it was not
-// saved on, and battery intent is retired once AC arrives unclassified. A
+// saved on, and battery intent is retired once AC arrives unclassified. The
+// class observed retires it; a read at any class only leaves it out. A
 // temporary saved unclassified follows the first classified class within one
 // Windows power generation (managed
 // `PreserveOverridesForExternalClassification`).
@@ -556,6 +557,8 @@ fn temporary_overrides_follow_classification_boundaries() {
     storage.save(Some(temporary(2)), 3).unwrap();
     assert_eq!(desired(3), Some((2, 3)));
     assert_eq!(desired(0), Some((1, 1)));
+    assert_eq!(desired(3), Some((2, 3)));
+    storage.observe_power(0, 6).unwrap();
     assert_eq!(desired(3), None);
     // Saved unclassified at generation 7 and classified at 7: refined to full, so
     // a later limited class retires it.
@@ -610,6 +613,19 @@ async fn status_reads_saved_intent_only_where_fresh_windows_power_agrees() {
     rig.metadata.store(1, Ordering::Release);
     assert_eq!(lifetime(&rig.get().await), 0);
     rig.port.state.lock().unwrap().windows_on_battery = Some(Some(true));
+    assert!(rig.get().await["status"]["performanceOverride"].is_null());
+    // That projection saw the boundary, so AC returning before any step
+    // reads the adapter does not bring the override back.
+    rig.port.state.lock().unwrap().windows_on_battery = None;
+    rig.metadata.store(0, Ordering::Release);
+    assert!(rig.get().await["status"]["performanceOverride"].is_null());
+    // Nor does one that only the power notices sampled.
+    assert_eq!(rig.set(2, value(2, 0)).await["result"]["status"], 1);
+    assert_eq!(lifetime(&rig.get().await), 0);
+    for on_battery in [Some(Some(true)), None] {
+        rig.port.state.lock().unwrap().windows_on_battery = on_battery;
+        Fresh::power_generation(rig.custody.as_ref());
+    }
     assert!(rig.get().await["status"]["performanceOverride"].is_null());
     rig.stop().await;
     // A battery temporary under a stale AC base and under unknown Windows
@@ -1411,5 +1427,162 @@ pub(super) mod fans {
                 assert!(rig.storage.outstanding_fan(), "{selector}");
             }
         }
+    }
+}
+
+/// The adapter stops classifying after a classified step (`held`), or never
+/// classified: the Windows power generation is the same.
+#[cfg(feature = "service-fan-mutation-v2")]
+const HELD: [bool; 2] = [false, true];
+
+// A temporary choice made on an adapter that stopped classifying belongs to
+// the class already read in this Windows power generation, as managed's
+// automation source stays there. Reading the status, any number of times,
+// ends nothing, and the choice is still there once that class is read again.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn a_temporary_preset_under_a_held_class_survives_status_reads() {
+    for held in HELD {
+        let rig = fans::unclassified_fan_rig(0, 0, Form::Rejected(3));
+        if held {
+            classify(&rig, 15);
+            let first = rig.set(1, value(1, 0)).await;
+            assert_eq!(first["result"]["status"], 1, "{first}");
+            unclassify(&rig, Form::Rejected(3));
+        }
+        let chosen = rig.set(2, value(2, 0)).await;
+        assert_eq!(chosen["result"]["status"], 1, "{chosen}");
+        let kept = json!({"value": 2, "lifetime": 0});
+        for _ in 0..3 {
+            let status = rig.get().await["status"].clone();
+            for (member, expected) in kept.as_object().unwrap() {
+                assert_eq!(&status["performanceOverride"][member], expected, "{status}");
+            }
+            assert_eq!(status["desiredState"]["performance"]["value"], 2);
+        }
+        classify(&rig, 15);
+        // The return to Automatic applies saved intent at the class it reads.
+        let fixed = rig.request(fan_request(3, Some(1), 3700)).await;
+        assert_eq!(fixed["result"]["status"], 1, "{fixed}");
+        let back = rig.request(fan_request(4, Some(0), 3700)).await;
+        assert_eq!(back["result"]["status"], 1, "{back}");
+        assert_eq!(hardware(&rig).1, [2; 2], "{held}");
+        assert_eq!(rig.get().await["status"]["performanceOverride"]["value"], 2);
+        rig.origin.stop();
+        rig.stop().await;
+    }
+}
+
+// The same for a temporary fan choice: it stays the manual intent a preset is
+// deferred under.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn a_temporary_fan_choice_under_a_held_class_survives_status_reads() {
+    for held in HELD {
+        let rig = fans::unclassified_fan_rig(0, 0, Form::Rejected(3));
+        if held {
+            classify(&rig, 15);
+            for mode in [1, 0] {
+                let out = rig
+                    .request(fan_request(1 + mode, Some(mode as u8), 3700))
+                    .await;
+                assert_eq!(out["result"]["status"], 1, "{out}");
+            }
+            unclassify(&rig, Form::Rejected(3));
+        }
+        let mut fixed = fan_request(3, Some(1), 3700);
+        fixed["value"]["lifetime"] = json!(0);
+        let out = rig.request(fixed).await;
+        assert_eq!(out["result"]["status"], 1, "{held} {out}");
+        for _ in 0..2 {
+            assert_eq!(
+                rig.get().await["status"]["fanOverride"],
+                json!({"lifetime": 0, "value": 1}),
+                "{held}"
+            );
+        }
+        let applied = hardware(&rig);
+        let deferred = rig.set(4, value(2, 1)).await;
+        assert_eq!(deferred["result"]["status"], 0, "{held} {deferred}");
+        assert_eq!(hardware(&rig), applied, "{held}");
+        rig.origin.stop();
+        rig.stop().await;
+    }
+}
+
+// A read at a class no adapter reading established ends no temporary, and a
+// Windows power kind ends the other kind's only.
+#[test]
+fn only_a_power_reading_or_a_windows_kind_ends_a_temporary() {
+    let files = MemoryFiles::default();
+    files.profiles(1);
+    let storage = Storage::open(Box::new(files), SID).unwrap();
+    let choose = |class| {
+        let temporary = super::super::thermal_storage::Override {
+            value: 2,
+            lifetime: 0,
+            custom_performance: None,
+            gpu_clock_tuning: None,
+        };
+        storage.save(Some(temporary), class).unwrap();
+        let fan = crate::service_status::FanOverride {
+            value: 1,
+            lifetime: 0,
+        };
+        let settings = super::super::thermal_storage::legacy_fan(1);
+        storage.save_fan(Some(fan), Some(settings), class).unwrap();
+        #[cfg(feature = "service-lighting-v1")]
+        storage
+            .save_lighting(
+                Some(&crate::service_status::LightingOverride {
+                    settings: openblade_domain::profile_set::LightingSettings::off(),
+                    lifetime: 0,
+                }),
+                class,
+            )
+            .unwrap();
+    };
+    // Every subsystem's choice stands or ends alike.
+    let kept = |class| {
+        let preset = storage.current_override(class).unwrap().is_some();
+        let fan = storage.current_fan_override(class).unwrap().is_some();
+        assert_eq!(fan, preset, "fan at {class}");
+        #[cfg(feature = "service-lighting-v1")]
+        {
+            let lighting = storage.verified_lighting_override(class).unwrap();
+            assert_eq!(lighting.is_some(), preset, "lighting at {class}");
+        }
+        preset
+    };
+    storage.observe_power(0, 7).unwrap();
+    choose(0);
+    for other in [1, 2] {
+        assert!(!kept(other));
+        assert!(
+            saved_desired(&storage, other)
+                .unwrap()
+                .is_none_or(|d| d.1 != 3)
+        );
+        assert!(kept(0), "read at {other}");
+    }
+    storage.observe_windows_power(false, 7).unwrap();
+    assert!(kept(0));
+    storage.observe_windows_power(true, 7).unwrap();
+    assert!(!kept(0));
+    choose(1);
+    storage.observe_windows_power(true, 7).unwrap();
+    assert!(kept(1));
+    storage.observe_windows_power(false, 7).unwrap();
+    assert!(!kept(1));
+    // The same kind or class in a later Windows power generation follows two
+    // boundaries that nothing read.
+    for class in [0, 1, 2] {
+        choose(class);
+        storage.observe_windows_power(class == 1, 9).unwrap();
+        assert!(!kept(class), "kind at {class}");
+        choose(class);
+        storage.observe_power(class, 9).unwrap();
+        assert!(!kept(class), "reading at {class}");
+        storage.observe_power(class, 7).unwrap();
     }
 }

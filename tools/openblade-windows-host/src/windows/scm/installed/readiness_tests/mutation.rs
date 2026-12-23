@@ -48,6 +48,8 @@ mod pool_seed;
 mod profile_layer_lighting;
 #[path = "read_worker_restart.rs"]
 mod read_worker_restart;
+#[path = "saved_automation.rs"]
+mod saved_automation;
 #[cfg(feature = "service-temporary-charge-v1")]
 #[path = "temporary_charge_blockers.rs"]
 mod temporary_charge_blockers;
@@ -60,6 +62,8 @@ mod tfc_release;
 mod thermal_presets;
 #[path = "unclassified_external.rs"]
 mod unclassified_external;
+#[path = "unconfirmed_writes.rs"]
+mod unconfirmed_writes;
 use crate::discovery::performance::{
     ReadAdmission, mutation_fixture::Fixture, worker_tests::HANG_GUARD,
 };
@@ -155,9 +159,12 @@ struct MemoryFiles {
     terminal_attempts: Arc<AtomicUsize>,
     /// A file whose replacement blocks for this long, as slow storage does.
     stalled_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
-    /// A file whose every replacement on a fixture job takes this long on the
-    /// job's paused clock. Elsewhere it takes no time.
+    /// A file whose every replacement on a fixture job takes this long: on the
+    /// job's paused clock, or really where its clock runs, as a battery job's
+    /// does. Elsewhere it takes no time.
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
+    /// The progress of the next journal row that takes this long, once.
+    paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
 }
 impl MemoryFiles {
     fn put(&self, name: &str, value: Value) {
@@ -343,14 +350,18 @@ impl Files for MemoryFiles {
             && file == name
             && std::thread::current().name() == Some("openblade-firmware-observer")
         {
-            // A synchronous append spends paused time by polling one advance.
-            let mut advance = std::pin::pin!(tokio::time::advance(time));
-            let _ = advance
-                .as_mut()
-                .poll(&mut std::task::Context::from_waker(std::task::Waker::noop()));
+            spend_replace(time);
         }
         if name == "thermal-mutation.journal" {
             let progress = last_progress(bytes);
+            let paced = self
+                .paced_row
+                .lock()
+                .unwrap()
+                .take_if(|(row, _)| progress == Some(*row));
+            if let Some((_, time)) = paced {
+                spend_replace(time);
+            }
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
             if progress == Some(1) || progress == Some(60) || progress == Some(80) {
@@ -2424,10 +2435,14 @@ async fn installed_temporary_clear_and_application_precedence_use_saved_canonica
     assert_eq!(status["status"]["writesBlocked"], true);
     assert_eq!(result["result"]["status"], 1);
     assert_eq!(status["status"]["confirmedState"]["performance"], 2);
-    assert_eq!(status["status"]["activePowerSource"], 3);
+    assert_eq!(status["status"]["activePowerSource"], STEP_POWER);
     // Typed mutation selected the application (confirmed 2 above), but later
-    // coarse external metadata cannot claim a resolved application power policy.
-    assert_eq!(status["status"]["desiredState"]["performance"]["source"], 1);
+    // coarse external metadata cannot claim a resolved application power
+    // policy. The class that step read, where it is published, does.
+    assert_eq!(
+        status["status"]["desiredState"]["performance"]["source"],
+        if STEP_POWER == 0 { 2 } else { 1 }
+    );
     assert!(status["status"]["performanceOverride"].is_null());
     rig.stop().await;
 }
@@ -3512,6 +3527,13 @@ async fn correction_queued_stored_subscription_rebases_latest_hardware_without_r
     assert!(result.is_ok());
     rig.stop().await;
 }
+/// The source a status reports once a step has read the full adapter: its
+/// class where the adapter is classified, else the coarse Windows source.
+const STEP_POWER: i32 = if cfg!(feature = "service-power-observation-v1") {
+    0
+} else {
+    3
+};
 #[tokio::test]
 async fn correction_unknown_external_metadata_preserves_temporary_intent_without_claiming_full_power()
  {
@@ -3526,7 +3548,7 @@ async fn correction_unknown_external_metadata_preserves_temporary_intent_without
         }
         let response = rig.request(request).await;
         assert_eq!(response["status"]["performanceOverride"]["value"], 2);
-        assert_eq!(response["status"]["activePowerSource"], 3);
+        assert_eq!(response["status"]["activePowerSource"], STEP_POWER);
         // Windows AC is fresh presence for the unclassified source, so a fresh
         // read opens the controls; a retained or published status has no read.
         assert_eq!(
@@ -3592,6 +3614,8 @@ async fn correction_outer_lifecycle_and_transient_admission_keep_service_running
         };
         let get = || json!({"operation":"getStatus","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000094"});
         let observe = || json!({"operation":"observeState","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000095","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0});
+        // Waits for the verification read the origin tick may hold the lane with,
+        // and settles it, so no later read is owed under this admission.
         assert_eq!(outer_request(&tx, observe()).await["success"], true);
         rig.custody.fresh_refuse.store(true, Ordering::Release);
         let refused=outer_request(&tx,json!({"operation":"setPerformanceOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-000000000096","value":value(1,1)})).await;
@@ -6146,9 +6170,9 @@ async fn fan_v2_owned_stop_cleanup_too_slow_for_its_recipe_writes_no_row() {
 }
 
 /// One 400 ms stall in the cleanup's first exchange is charged once, at its
-/// own length, as `Pace` charges every recipe: the rows are charged at the
-/// second longest exchange, so a handback that needs well under a second of
-/// its deadline is admitted and completes. A device slow throughout is still
+/// own length, as `Pace` charges every recipe, and no row is charged at it,
+/// so a handback that needs well under a second of its deadline is admitted
+/// and completes. A device slow throughout is still
 /// refused (`fan_v2_owned_stop_cleanup_too_slow_for_its_recipe_writes_no_row`).
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
@@ -6170,12 +6194,13 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
 }
 
 /// Owned Stop's fan handback is paced to what is left of the source drain
-/// (`StatusSource::drain_by`), not only to its job's own 3 s. At 100 ms per
-/// exchange (35 ms each way and the 30 ms settle) it needs about 1.5 s: with
-/// 4 s of drain left it completes inside its job's 3 s, but with 1 s left it
-/// writes no row and sends no setter, where the job's 3 s alone would have
-/// let the drain's timeout cancel it after its 31. The job's 3 s are counted
-/// from before its worker starts, so the 1.5 s leaves room for a slow host.
+/// (`StatusSource::drain_by`), not only to its job's own 3 s. At 150 ms per
+/// exchange (60 ms each way and the 30 ms settle) its nine need 1350 ms before
+/// any row is charged: with 4 s of drain left it completes inside its job's
+/// 3 s, but with 1 s left it writes no row and sends no setter, where the
+/// job's 3 s alone would have let the drain's timeout cancel it after its 31.
+/// The job's 3 s are counted from before its worker starts, so the 1350 ms
+/// leave room for a slow host.
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
@@ -6186,7 +6211,7 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
         assert_eq!(applied["result"]["status"], 1, "{applied}");
         let rows = fan_rows(&r).len();
         r.origin.stop();
-        r.port.state.lock().unwrap().latency = Some(Duration::from_millis(35));
+        r.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
         let sent = r.port.state.lock().unwrap().sent.len();
         let deadline = Instant::now() + Duration::from_millis(window);
         let stopped = r.source.lock().await.drain_by(deadline).await;
@@ -6208,10 +6233,91 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
     }
 }
 
+/// The handback's six rows are charged at the pace of the journal's last rows,
+/// here the fan request's own, all of them slow. On a device that answers at once, 100 ms a row leaves
+/// room in the 2 s of a Stop and 400 ms a row does not: that handback writes
+/// no row and sends no setter, and the fans stay recorded as owned. At the
+/// pace of its exchanges it would have started and ended after its 31. The
+/// owner's own release and, with nobody signed in, the Service's cleanup
+/// admission are both charged so.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
+    for (append, handed_back, signed_in) in [
+        (100, true, true),
+        (400, false, true),
+        (100, true, false),
+        (400, false, false),
+    ] {
+        let append = Duration::from_millis(append);
+        let r = fan_rig(0, 0);
+        r.custody.scoped_fresh.store(!signed_in, Ordering::Release);
+        r.get().await;
+        assert_eq!(r.storage.append_pace(), None);
+        *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+        let applied = r.request(fan_request(145, Some(1), 3700)).await;
+        *r.files.paced_replace.lock().unwrap() = None;
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        let measured = r.storage.append_pace().unwrap();
+        assert!(measured >= append, "{measured:?}");
+        let rows = fan_rows(&r).len();
+        if !signed_in {
+            let custody = r.custody.clone();
+            r.runtime.read_cleanup(move |passed, scope| {
+                CleanupFresh::capture(custody.clone(), passed, scope)
+            });
+            r.custody.current_console.store(false, Ordering::Release);
+        }
+        r.origin.stop();
+        let sent = r.port.state.lock().unwrap().sent.len();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert_eq!(stopped.is_ok(), handed_back, "{append:?}");
+        let state = r.port.state.lock().unwrap();
+        let setters = state.sent[sent..]
+            .iter()
+            .filter(|(class, command, ..)| *class == 13 && *command & 0x80 == 0)
+            .count();
+        assert_eq!(setters > 0, handed_back, "{append:?}");
+        assert_eq!(state.fans, if handed_back { [0, 0] } else { [1, 1] });
+        drop(state);
+        let after = fan_rows(&r);
+        assert_eq!(after.len() > rows, handed_back, "{after:?}");
+        assert_eq!(r.storage.outstanding_fan(), !handed_back);
+    }
+}
+
+/// One stalled row says nothing about the next ones, not even the last row
+/// before the Stop: whichever row of the fan request took 400 ms, a handback
+/// over a journal that is fast again fits the 2 s and hands the fans back.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_after_one_stalled_row_hands_fans_back() {
+    let stall = Duration::from_millis(400);
+    for row in [0, 13, 30] {
+        let r = fan_rig(0, 0);
+        r.get().await;
+        *r.files.paced_row.lock().unwrap() = Some((row, stall));
+        let applied = r.request(fan_request(146, Some(1), 3700)).await;
+        assert!(r.files.paced_row.lock().unwrap().is_none(), "{row}");
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        assert!(r.storage.append_pace().unwrap() < stall, "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 30);
+        r.origin.stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert!(stopped.is_ok(), "{row}: {stopped:?}");
+        assert_eq!(r.port.state.lock().unwrap().fans, [0, 0], "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50, "{row}");
+        assert!(!r.storage.outstanding_fan(), "{row}");
+    }
+}
+
 /// The fan handback gets the fans' share of the source drain's own bound
-/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 150 ms per
-/// exchange the handback needs about 2.25 s, which the job's own 3 s would
-/// admit, so a plain drain refuses it with no row and no setter.
+/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 280 ms per
+/// exchange the handback's nine need 2520 ms before any row is charged, which
+/// the job's own 3 s would admit, so a plain drain refuses it with no row and
+/// no setter.
 #[cfg(all(
     feature = "service-fan-mutation-v2",
     not(feature = "service-keyboard-driver-mode-v1")
@@ -6224,7 +6330,7 @@ async fn fan_v2_owned_stop_cleanup_gets_the_drain_bound() {
     assert_eq!(applied["result"]["status"], 1, "{applied}");
     let rows = fan_rows(&r).len();
     r.origin.stop();
-    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(60));
+    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(125));
     assert!(r.source.lock().await.drain().await.is_err());
     assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
     assert_eq!(fan_rows(&r).len(), rows);
@@ -8497,7 +8603,10 @@ async fn fan_correction_saved_pending_profile_edit_and_temporary_expiry_keep_cle
         } else if kind == 1 {
             profile(4000);
         } else {
-            let _ = saved_fan(&r.storage, 2).unwrap();
+            // Another external class is read in the same Windows power
+            // generation.
+            let generation = Fresh::power_generation(r.custody.as_ref()).unwrap();
+            r.storage.observe_power(2, generation).unwrap();
             assert!(r.storage.current_fan_override(0).unwrap().is_none());
         }
         let saved = r.files.read("manual-overrides.json").unwrap();
@@ -9058,6 +9167,34 @@ async fn battery_v1_failed_ack_other_invalid_failed_or_exhausted_reads_fence_wit
         r.stop().await;
     }
 }
+/// The last rows before a Stop may be another family's: battery rows are timed
+/// as the fan's own, and a handback that does not fit at their pace writes
+/// nothing.
+#[cfg(feature = "service-battery-policy-v1")]
+#[tokio::test]
+async fn battery_v1_slow_battery_rows_are_what_the_next_fan_handback_charges() {
+    let append = Duration::from_millis(350);
+    let r = fan_rig(0, 0);
+    r.get().await;
+    let result = r.request(fan_request(1, Some(1), 3700)).await;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(r.storage.append_pace().unwrap() < append);
+    *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
+    let result = r
+        .request(battery_request(2, "setBatteryProtection", json!(false)))
+        .await;
+    *r.files.paced_replace.lock().unwrap() = None;
+    assert_eq!(result["result"]["status"], 1, "{result}");
+    assert!(r.storage.append_pace().unwrap() >= append);
+    let rows = fan_rows(&r).len();
+    r.origin.stop();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert!(r.source.lock().await.drain_by(deadline).await.is_err());
+    assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
+    assert_eq!(fan_rows(&r).len(), rows);
+    assert!(r.storage.outstanding_fan());
+}
+
 #[cfg(feature = "service-battery-policy-v1")]
 #[tokio::test]
 async fn battery_v1_positive_fan_coexists_then_original_reserved_release_on_stop() {
@@ -11030,6 +11167,15 @@ fn clock_is_paused() -> bool {
         std::hint::spin_loop();
     }
     tokio::time::Instant::now() == mark
+}
+/// Lets a file replacement on a fixture job take `time`: on the job's paused
+/// clock, or really where its clock runs.
+fn spend_replace(time: Duration) {
+    if clock_is_paused() {
+        advance_paused_clock(time);
+    } else {
+        std::thread::sleep(time);
+    }
 }
 /// Runs the test clock again for a rig's Stop (`Rig::drain`), whose exchange
 /// then holds it. A test that paused the clock to age a result has it paused

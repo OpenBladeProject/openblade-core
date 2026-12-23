@@ -26,7 +26,9 @@
 //! enumeration (a stalled or still-running observer) is no probe at all, as
 //! managed's blocked probe delays its observation without failing it.
 //! Probes are not counted while reads are not admitted. A read failure counts
-//! nothing.
+//! nothing towards the withdrawal, but the first and second in a row publish
+//! managed's `RefreshingControls` until a read confirms the device or a third
+//! fails ([`Cadence::transient`]).
 //!
 //! The read source owes the origin tick one read under each new read
 //! admission, as managed observes after its lifecycle notices. While the
@@ -35,15 +37,19 @@
 //! job started, as managed's Driver-mode maintenance asks
 //! `TryGetVerifiedDevice` every 15 s; so a device that returns, or a read
 //! that failed, is read again within that interval and never more often. A
-//! verified device owes none in steady state.
+//! verified device owes none in steady state; one whose read failed owes the
+//! next until it succeeds or the third fails, so the transient reason ends.
 use crate::discovery::performance::ReadAdmission;
 use std::{cell::Cell, time::Duration};
 use tokio::time::Instant;
 
 /// Managed `ObservationFailureThreshold`: the probe miss that withdraws.
 pub(super) const MISSES: u8 = 3;
-/// The owed read's deadline, the convergence loop's (`OBSERVE_BUDGET`).
-pub(super) const BUDGET: Duration = Duration::from_secs(5);
+/// The deadline of a read the source makes for itself (`own_read`): over the
+/// 3 s its worker job may take, and under the inter-tick gap the lifecycle
+/// tick takes for a sleep (`lifecycle_triggers::SLEPT`), since the tick waits
+/// for the read.
+pub(in super::super) const BUDGET: Duration = Duration::from_secs(4);
 /// The least time between the reads an unverified device is owed: managed's
 /// Driver-mode maintenance interval.
 pub(super) const RETRY: Duration = Duration::from_secs(15);
@@ -57,6 +63,8 @@ pub(super) struct Cadence {
     started: Cell<Option<(ReadAdmission, Instant)>>,
     /// Consecutive presence probes that did not find the device.
     misses: Cell<u8>,
+    /// Consecutive read jobs that brought back no reading.
+    failures: Cell<u8>,
     /// The probe withdrew the verification; only a confirmed read restores it.
     withdrawn: Cell<bool>,
     /// Whether the last counted probe found the device.
@@ -73,7 +81,29 @@ impl Cadence {
     pub(super) fn confirmed(&self, admission: ReadAdmission) {
         self.confirmed.set(Some(admission));
         self.misses.set(0);
+        self.failures.set(0);
         self.withdrawn.set(false);
+    }
+
+    /// A started read job brought back no reading while reads stayed
+    /// admitted (managed `consecutiveReadFailures`).
+    pub(super) fn failed(&self) {
+        self.failures.set(self.failures.get().saturating_add(1));
+    }
+
+    /// Managed's reason while a verified device is in doubt: probe misses one
+    /// and two publish `CheckingConnection`, read failures one and two
+    /// `RefreshingControls`. The third of either publishes none.
+    pub(super) fn transient(&self) -> Option<u8> {
+        use crate::service_status::observation::{
+            REASON_CHECKING_CONNECTION, REASON_REFRESHING_CONTROLS,
+        };
+        let counted = |count: u8| (1..MISSES).contains(&count);
+        if counted(self.misses.get()) {
+            Some(REASON_CHECKING_CONNECTION)
+        } else {
+            counted(self.failures.get()).then_some(REASON_REFRESHING_CONTROLS)
+        }
     }
 
     /// One completed presence probe, taken while reads are admitted.
@@ -102,12 +132,13 @@ impl Cadence {
     }
 
     /// Whether the read source owes its own read under `admission` at `now`:
-    /// none has started under it, or the device is unverified, the last probe
-    /// found it and the last read job started at least [`RETRY`] ago.
+    /// none has started under it, or the device is unverified or its last read
+    /// failed (once or twice in a row), the last probe found it and the last
+    /// read job started at least [`RETRY`] ago.
     pub(super) fn due(&self, admission: ReadAdmission, now: Instant) -> bool {
         match self.started.get() {
             Some((started, at)) if started == admission => {
-                !self.holds(admission)
+                (!self.holds(admission) || (1..MISSES).contains(&self.failures.get()))
                     && self.found.get()
                     && now.saturating_duration_since(at) >= RETRY
             }

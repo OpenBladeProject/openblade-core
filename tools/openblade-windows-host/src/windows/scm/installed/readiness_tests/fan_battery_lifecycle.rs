@@ -259,6 +259,47 @@ async fn a_stay_on_usb_c_keeps_both_settings_an_unplug_left_for_the_reapply() {
         rig.stop().await;
     }
 }
+/// The same marks where the adapter is classified periodically: they follow
+/// the class a round settles on, whether the plug-in's own step read limited
+/// USB-C or no class at all. The round that then finds the full adapter clears
+/// them, as managed's reconciliation of that class does, and the next unplug
+/// leaves both settings again.
+#[cfg(feature = "service-power-observation-v1")]
+#[tokio::test]
+async fn the_settings_an_unplug_left_follow_the_classified_adapter() {
+    const USB_C: u8 = 10;
+    for first in [Some(USB_C), None] {
+        let rig = unplugged_under(value(2, 0), 2).await;
+        power_class::compose(&rig);
+        let from = sent(&rig);
+        let mut seen = Vec::new();
+        report(&rig, 2, Some(r"C:\Games\Game.exe")).await;
+        seen.push(changed(&rig, 1).await);
+        replug(&rig, USB_C);
+        for (n, actual) in [(2, first), (3, Some(USB_C)), (4, Some(15))] {
+            power_class::adapter(&rig, actual);
+            power_class::round(&rig).await;
+            seen.push(changed(&rig, n).await);
+        }
+        power_class::adapter(&rig, Some(15));
+        unplug(&rig);
+        power_class::round(&rig).await;
+        report(&rig, 3, Some(r"C:\Tools\Third.exe")).await;
+        seen.push(changed(&rig, 5).await);
+        let unread = if first.is_none() {
+            json!([0, 1])
+        } else {
+            json!([0])
+        };
+        assert_eq!(
+            seen,
+            [json!([0, 1]), unread, json!([0]), json!([]), json!([0, 1])],
+            "{first:?}"
+        );
+        assert_eq!(setters(&rig, from), [], "{first:?}");
+        rig.stop().await;
+    }
+}
 async fn changed(rig: &Rig, n: u8) -> Value {
     observe(rig, n).await["status"]["externalChanges"].clone()
 }

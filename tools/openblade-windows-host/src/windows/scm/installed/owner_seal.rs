@@ -56,7 +56,12 @@ impl Store {
     /// that Windows could not open or read says nothing about the history,
     /// so that is tried again for `RELOAD_WAIT`. A history that was read and
     /// refused, or that ends in another record, is never read twice.
+    ///
+    /// The rows of the sealed thermal history were joined to the owners read
+    /// before, so its kept head (`thermal_history_store`) comes back only with
+    /// the same last record, whose predecessor digests name every one before.
     fn reload(&mut self) -> io::Result<()> {
+        let kept = self.kept.take();
         let before = self.last.clone();
         let started = Instant::now();
         while let Err(error) = self.load_history() {
@@ -68,6 +73,7 @@ impl Store {
         if self.last != before {
             return Err(deny());
         }
+        self.kept.set(kept);
         Ok(())
     }
 

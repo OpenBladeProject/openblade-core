@@ -270,9 +270,11 @@ them:
   outside OpenBlade, as managed does, and `reapplyChangedSettings` then
   writes the battery preset and enters the fans under it. A stay on limited
   USB-C in between changes none of that. A plug-in straight to the full
-  adapter clears those marks; one that first shows an unclassified or limited
-  adapter keeps them until the next application report, where managed clears
-  them with the class. After a start on battery under such an AC preset the
+  adapter clears those marks. One that first shows an unclassified or limited
+  adapter keeps them until a round of the
+  [periodic adapter classification](windows-native-thermal-mutation.md#periodic-adapter-classification)
+  finds the full one, as in managed; a build without that feature keeps them
+  until the next application report. After a start on battery under such an AC preset the
   marks appear only with the first application switch; managed sets them at the
   start.
 - An explicit battery preset over manual fans OpenBlade owns is written at

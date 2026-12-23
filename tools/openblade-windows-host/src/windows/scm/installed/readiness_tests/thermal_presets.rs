@@ -90,6 +90,30 @@ fn rig_at(selector: u8, fans: u8, actual: u8, files: MemoryFiles) -> Rig {
     rig
 }
 
+/// The private projection of a metadata refresh that brought evidence back. The
+/// refresh reads on a thread of its own within a real second, which a loaded
+/// host can spend before that thread runs. The projection then has no Windows
+/// power and shows saved intent at an unknown class, where no battery preset is
+/// eligible, until the next refresh.
+async fn projected(rig: &Rig) -> Value {
+    let started = std::time::Instant::now();
+    loop {
+        let mut source = rig.source.lock().await;
+        let projected = source.snapshot(USER, Instant::now()).await.unwrap();
+        drop(source);
+        let projected = serde_json::to_value(projected).unwrap();
+        if projected["controllerDetectionWarning"].is_null() {
+            return projected;
+        }
+        assert!(
+            started.elapsed() < HANG_GUARD,
+            "no metadata refresh brought evidence back: {projected}"
+        );
+        // A refresh that ran over keeps its thread until it ends.
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
 /// When a test's power change lands. The fixture derives Windows from the
 /// adapter unless a test sets it, so an adapter change is a real unplug or
 /// plug-in. During a power read's query, Windows changes across it, which
@@ -208,17 +232,17 @@ async fn each_preset_is_one_direct_pair_from_every_confirmed_state() {
                 assert!(rows.iter().all(|r| r["destination"] == preset), "{case}");
                 assert!(rows.iter().all(|r| r["requested"]["value"] == preset));
                 // The private projection names the persistent override (source
-                // 4). Status metadata reports every external class as the one
+                // 4). Without `service-power-observation-v1` a status reports every external class as the one
                 // coarse class 3, where a battery preset is not eligible, so the
                 // projection then keeps its default slot; the override is kept.
-                let mut source = rig.source.lock().await;
-                let projected = source.snapshot(USER, Instant::now()).await.unwrap();
-                drop(source);
-                let projected = serde_json::to_value(projected).unwrap();
+                let projected = projected(&rig).await;
                 assert_eq!(projected["performanceOverride"]["value"], preset);
                 assert_eq!(
                     projected["desiredState"]["performance"],
-                    if actual == BATTERY || preset == SILENT.0 {
+                    if actual == BATTERY
+                        || preset == SILENT.0
+                        || cfg!(feature = "service-power-observation-v1")
+                    {
                         json!({"value": preset, "source": 4})
                     } else {
                         json!({"value": 1, "source": 1})
@@ -1051,6 +1075,9 @@ fn saved_custom_settings_resolve_only_when_canonical() {
         json!({"cpu":1,"gpu":0,"maximumFans":null}),
         json!({"cpu":1,"gpu":0,"maximumFans":true}),
         json!({"cpu":2,"gpu":2}),
+        // RZ09-0581 has no Custom GPU level 3 (Boost).
+        json!({"cpu":1,"gpu":3}),
+        json!({"cpu":3,"gpu":3}),
         json!({"cpu":1}),
     ] {
         assert!(custom_destination(&settings).is_none(), "{settings}");
@@ -1060,12 +1087,15 @@ fn saved_custom_settings_resolve_only_when_canonical() {
 #[tokio::test]
 async fn unsupported_custom_intent_is_stored_or_rejected_without_a_setter() {
     const NO_POLICY: &str = "Performance override intent was stored. Hardware result: No supported performance destination is selected by the current power and profile policy.";
-    // High/High, an unreviewed CPU level and maximum fans are outside the
-    // RZ09-0581 range. Custom is an ordinary command: on battery managed
+    // High/High, an unreviewed CPU level, GPU Boost and maximum fans are outside
+    // the RZ09-0581 range. Custom is an ordinary command: on battery managed
     // rejects it before storing it (above).
     for (request, actual) in [
         (custom(2, 2, false), FULL),
         (custom(3, 0, false), FULL),
+        (custom(1, 3, false), FULL),
+        (custom(3, 3, false), FULL),
+        (custom(0, 3, false), LIMITED),
         (custom(1, 0, true), LIMITED),
     ] {
         let rig = rig_at(2, 0, actual, MemoryFiles::default());
