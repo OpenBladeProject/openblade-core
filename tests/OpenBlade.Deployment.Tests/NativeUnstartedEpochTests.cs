@@ -5,8 +5,13 @@ namespace OpenBlade.Deployment.Tests;
 // A Setup run that failed before any native start closes its own epoch, and
 // the managed Service's custody then admits it. Private filesystem only.
 [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-public sealed class NativeUnstartedEpochTests
+public sealed class NativeUnstartedEpochTests : IDisposable
 {
+    // These cases count the files a publication leaves, not its oplock wait.
+    public NativeUnstartedEpochTests() =>
+        WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = TimeSpan.FromSeconds(30);
+    public void Dispose() => WindowsNativeEpochFiles.PublicationOplockWaitForTests.Value = null;
+
     private static readonly LocalDevNativePackageTrust Trust = LocalDevNativePackageTrust.Default;
     private static readonly string[] Entries =
     [

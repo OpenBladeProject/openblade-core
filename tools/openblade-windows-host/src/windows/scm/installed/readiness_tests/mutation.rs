@@ -3048,6 +3048,17 @@ async fn next_frame(client: &mut (impl AsyncRead + Unpin), what: &str) -> Value 
         .unwrap();
     serde_json::from_slice(&bytes).unwrap()
 }
+/// The origin's power-source tick. It runs frozen, unless the case already
+/// paused the clock: a loaded host spends none of the tick's job deadlines.
+#[cfg(feature = "service-temporary-charge-v1")]
+async fn origin_tick(r: &Rig) {
+    let tick = Box::pin(r.process_power_source());
+    if clock_is_paused() {
+        tick.await.unwrap();
+    } else {
+        frozen(&r.port, tick).await.unwrap();
+    }
+}
 async fn fresh_observe(rig: &Rig) -> Value {
     assert_eq!(rig.get().await["success"], true); // Same metadata readiness probe as installed prepare.
     rig.request(json!({"operation":"observeState","version":93,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000001","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await

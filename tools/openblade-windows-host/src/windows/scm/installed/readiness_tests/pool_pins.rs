@@ -119,10 +119,6 @@ fn source_battery(r: &Rig) {
     );
 }
 #[cfg(feature = "service-temporary-charge-v1")]
-async fn origin_tick(r: &Rig) {
-    r.source.lock().await.process_power_source().await.unwrap();
-}
-#[cfg(feature = "service-temporary-charge-v1")]
 async fn temporary(r: &Rig, n: u32, enabled: bool) {
     let response = r
         .request(battery_request(n, "setFullChargeOverride", json!(enabled)))
@@ -368,11 +364,14 @@ async fn a_tick_during_an_enable_leaves_its_pins_pinned() {
         while r.port.state.lock().unwrap().writes == writes {
             tokio::task::yield_now().await;
         }
+        // The tick runs on the running clock: the held setter waits out this
+        // timer, which a held clock would never reach.
         let released = async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             release.store(true, Ordering::Release);
         };
-        tokio::join!(origin_tick(&r), released);
+        let tick = async { r.source.lock().await.process_power_source().await.unwrap() };
+        tokio::join!(tick, released);
     };
     let (response, ()) = tokio::time::timeout(HANG_GUARD, async { tokio::join!(enable, tick) })
         .await
