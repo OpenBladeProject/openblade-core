@@ -1165,6 +1165,10 @@ jobs:
               # the Service cleanup admission with nobody signed in, and the pacing
               # before row 31.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'fan_v2_owned_stop_cleanup'),
+              # The same pace check on its own.
+              @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'a_cleanup_charges'),
+              # Another family's slow rows count toward the same handback.
+              @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'slow_battery_rows'),
               # A composition without Driver-mode ownership refuses to open the
               # owner custody over its record, which it cannot honour.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'driver_mode_record_absent'),

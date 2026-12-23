@@ -5908,11 +5908,20 @@ submitted, and the reply is Blocked with "The remaining request time cannot
 cover this recipe at the measured device pace; no thermal setter was
 submitted." (no fan setter, for a fan request). Owned Stop fan cleanup is
 paced once, before its first row (`Pace::covers_before_rows`), against what is
-left of the source drain: with no append timed yet, every row left, its 31
-included, is charged at the second longest exchange, so one stall still counts
-once. When the recipe does not fit it writes no row and sends no setter. The refused recipe's transaction IDs were reserved but never sent, so
-retirement returns them to the pool. A fan record pins its IDs only once a
-setter may reach the device, so a refused fan recipe returns them too.
+left of the source drain. This recipe has timed no append yet, so every row
+left, its 31 included, is charged at the shortest of the last four rows its
+user's store journaled (`Storage::append_pace`), whose reading, checks and
+flushes are the same. One stalled row, even the last one before the Stop,
+therefore refuses nothing. A request that sends a setter journals at least four
+rows, so a journal that is slow throughout is charged as slow and the cleanup
+does not start. Between the two, a journal whose rows vary around the limit can
+still start and overrun, and so can one that has been slow for fewer than four
+rows. The owner of a fan always has such rows. A store that has journaled
+nothing, as a new one after a user switch, charges rows at the second longest
+exchange. When the recipe does not fit it writes no row and sends no setter. The
+refused recipe's transaction IDs were reserved but never sent, so retirement
+returns them to the pool. A fan record pins its IDs only once a setter may reach
+the device, so a refused fan recipe returns them too.
 
 With `service-profile-triggers-v1`, `reportApplicationContext` and
 `updateProfiles` run for an 11 s reconciliation budget
