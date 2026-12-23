@@ -392,7 +392,7 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     }
 
     internal static IOException StoreIsBeingDeleted(string root) => new("Another program still holds the deleted folder " + root
-        + " open. Nothing was changed. Restart the computer, then run Setup again.");
+        + " open. The installed version was not changed. Restart the computer, then run Setup again.");
 
     // The product root's installer recipe, which AcceptsPublicRoot admits:
     // protected, owned by Administrators, full control to Administrators and

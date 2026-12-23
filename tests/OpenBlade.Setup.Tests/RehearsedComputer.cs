@@ -122,6 +122,23 @@ internal sealed class RehearsedComputer : IDisposable
             return 0;
         });
 
+    // An ordinary Setup ends after it replaced the installed version.
+    internal Task CrashAfterActivationAsync(string release)
+    {
+        WritePayload(release);
+        return RunAsync(async platform =>
+        {
+            await using var transaction = await platform.StagePayloadAsync(CancellationToken.None);
+            await platform.PrepareServiceForInstallAsync(CancellationToken.None);
+            await transaction.ActivateAsync(CancellationToken.None);
+            return 0;
+        }, SetupBuild.Ordinary, null, null);
+    }
+
+    // What Burn runs for a package whose install failed.
+    internal Task<int> RollBackBundleAsync() =>
+        RunAsync(["uninstall", "--bundle-managed", "--bundle-owner-id", Guid.NewGuid().ToString("D")], SetupBuild.Ordinary, null);
+
     private async Task<int> InstallNativeAfterHandoffAsync(ManagedMailboxCorrectionTests.SignedPair packages, Action<string>? published, Func<ISetupPlatform, Task<int>> run)
     {
         WritePayload("native handoff");
@@ -486,7 +503,7 @@ internal sealed class RehearsedWindows(SetupPaths paths, WindowsNativeEpochFiles
     public void Install(UninstallRegistrationRequest request) => uninstallEntry = true;
     void IUninstallRegistration.Remove() => uninstallEntry = false;
 
-    // The rehearsal runs the standalone Setup, which writes no bundle owner.
+    // The standalone Setup writes no bundle marker, and no bundle here finishes.
     BundleOwnershipIdentity? IBundleOwnershipRegistration.Capture() => null;
     bool IBundleOwnershipRegistration.IsOwnedByCurrentBuild(BundleOwnershipIdentity ownership) => throw new NotSupportedException();
     void IBundleOwnershipRegistration.Install() => throw new NotSupportedException();

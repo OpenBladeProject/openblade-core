@@ -328,7 +328,7 @@ public sealed class SetupNativePackageTransactionTests
         bool unknownPayload = failure is "payload-unknown" or "payload-reports-nothing" or "unresolved-not-published";
         Assert.Equal(unknownPayload, native.IsActivated);
         Assert.True(native.FencesManagedService);
-        Assert.Contains(unknownPayload ? "Setup could not restore the previous payload during rollback" : RepairNeeded, reported.Message, StringComparison.Ordinal);
+        Assert.Contains(unknownPayload ? "Setup could not put the previous version of OpenBlade back" : RepairNeeded, reported.Message, StringComparison.Ordinal);
         // The graphical installer cuts each message at 240 characters and all of
         // them together at 512. The next step comes first and survives both.
         if (!unknownPayload)
@@ -541,14 +541,16 @@ public sealed class SetupNativePackageTransactionTests
         Assert.Equal(2, next.Record.Ordinal);
     }
 
-    // The Service is left as it is when the managed image is gone or Windows
-    // names another native image than the one whose records were closed.
+    // The managed path goes back also when that file is gone, because the
+    // previous version's installer brings only the file back. The Service is
+    // left as it is when Windows names another native image than the one whose
+    // records were closed.
     [Theory]
-    [InlineData(false, "OpenBlade is stopped, and the files of the previous version are incomplete. "
-        + "Uninstall OpenBlade with this installer, then install the previous version again.")]
+    [InlineData(false, "OpenBlade is stopped. Setup closed the records of an install that did not finish, so the previous version can run again. "
+        + "Run the previous version's installer, then run this installer again.")]
     [InlineData(true, "Setup does not expect this file of the OpenBlade service: '{0}'. "
         + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.")]
-    public async Task ALaterMailboxInstallLeavesAServiceItCannotReturn(bool otherImage, string message)
+    public async Task ALaterMailboxInstallReturnsAServiceOnlyFromTheEpochItClosed(bool otherImage, string message)
     {
         using var epochs = ManagedMailboxCorrectionTests.Bootstrap();
         using var handoff = ManagedMailboxCorrectionTests.Handoff();
@@ -558,7 +560,7 @@ public sealed class SetupNativePackageTransactionTests
         string epoch = otherImage ? new string('f', 32) : NativeEpochRecord.Parse(epochs.ReadCurrent()!).Epoch;
         string image = Path.Combine(epochs.Root, epoch, "app", "OpenBlade.Service.exe");
 
-        var (reported, _, _) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native, serviceImage: image, managedImage: otherImage);
+        var (reported, _, _) = await RunMailboxInstallerAgain(epochs, handoff, packages.Native, serviceImage: image, returnsService: !otherImage, managedImage: otherImage);
 
         Assert.Equal(string.Format(System.Globalization.CultureInfo.InvariantCulture, message, image), Assert.IsType<SetupNativeRecordsClosedException>(reported).Message);
         Assert.Equal(NativeEpochPhase.Retired, NativeEpochRecord.Parse(epochs.ReadCurrent()!).Phase);

@@ -251,9 +251,9 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             { throw new InvalidDataException("The prior service is not the verified fixed managed predecessor."); }
         }
         // Without a store there is nothing native, and nothing more is read.
-        bool storePresent = priorNativeSelection is null
-            && WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) != NativeStorePresence.Absent;
-        bool nativeService = storePresent && state is not null && await IsNativeServiceAsync(cancellationToken);
+        NativeStorePresence store = priorNativeSelection is null
+            ? WindowsNativeEpochFiles.ObserveStore(paths.NativeStoreDirectory) : NativeStorePresence.Absent;
+        bool nativeService = store != NativeStorePresence.Absent && state is not null && await IsNativeServiceAsync(cancellationToken);
         return new(
             new(state is not null, state == SetupServiceState.Running)
             {
@@ -262,7 +262,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                     : nativeService ? SetupServicePredecessorKind.UnopenedNative
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
-                FencedByNativeStore = storePresent && !nativeService && HoldsFencingSelection(),
+                ManagedStartRefusal = nativeService ? null : DescribeManagedStartRefusal(store),
             },
             new(
                 tray,
@@ -291,10 +291,19 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         try { return await ReadPredecessorService(cancellationToken); }
         catch (Win32Exception failure)
         {
-            throw new InvalidOperationException("Setup could not read the settings of the installed OpenBlade service. Nothing was changed. "
+            throw new InvalidOperationException("Setup could not read the settings of the installed OpenBlade service. The installed version was not changed. "
                 + "Restart Windows, then try again.", failure);
         }
     }
+
+    private string? DescribeManagedStartRefusal(NativeStorePresence store) => store switch
+    {
+        NativeStorePresence.Absent => null,
+        NativeStorePresence.DeletePending => WindowsNativeEpochFiles.StoreIsBeingDeleted(paths.NativeStoreDirectory).Message,
+        _ when HoldsFencingSelection() => "This installer cannot start OpenBlade on this computer. "
+            + "A later version of OpenBlade was not removed completely. Nothing was installed. Run the installer of that later version again.",
+        _ => null,
+    };
 
     // A released Setup can replace or remove a native Service without retiring
     // its epoch. Every managed Service then refuses to start. Only a selection
@@ -385,11 +394,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                 throw new SetupNativeRecordsClosedException($"Setup does not expect this file of the OpenBlade service: '{configured.Trim('"')}'. "
                     + "Report this at https://github.com/OpenBladeProject/openblade-core/issues.");
             }
-            if (!fileOperations.FileExists(ManagedServicePath))
-            {
-                throw new SetupNativeRecordsClosedException("OpenBlade is stopped, and the files of the previous version are incomplete. "
-                    + "Uninstall OpenBlade with this installer, then install the previous version again.");
-            }
+            // Also when that file is missing. The previous version's installer
+            // brings it back, but refuses a Service that names a native image.
             await ConfigureServiceAsync(startService: false, cancellationToken, ManagedServicePath);
         }
         catch (Exception failure) when (failure is not (SetupNativeRecordsClosedException or OperationCanceledException))
@@ -1019,6 +1025,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
             installedProcesses.ForEach(process => process.Dispose());
         }
     }
+
+    public bool HoldsReplacedVersion() => SetupPayloadLeftovers.AnyHoldsReplacedVersion(paths, payloadFileSystem);
 
     public Task RemoveBinariesAsync(CancellationToken cancellationToken)
     {

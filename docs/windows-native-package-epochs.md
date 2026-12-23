@@ -243,19 +243,22 @@ epoch keeps its images. It only observes; the guardian's owner ends it.
 
 ### An ordinary Setup over a native version
 
-Only a Setup built with native support opens the store, so only that Setup can
-stop a native Service and retire its epoch. Any other Setup asks one question
-before its first change: when the store exists, does the installed Service run an
-image inside it? RunsFromStore gives the answer from the path alone. Setup puts
-native images nowhere else, and the Tray applies the same rule.
+Only a Setup built with native support can stop a native Service and retire its
+epoch. Any other Setup asks one question before it changes the installed
+version: when the store exists, does the installed Service run an image inside
+it? RunsFromStore gives the answer from the path alone. Setup puts native images
+nowhere else, and the Tray applies the same rule. When the answer is no, an
+ordinary Setup reads `current.bin` to know whether its own Service could start,
+and nothing else in the store.
 
 | Installed Service | Ordinary Setup |
 | --- | --- |
-| None, or no store on the computer | As before, except for the third row. The service configuration is not read. |
+| None, or no store on the computer | As before, except for the third and fourth rows. The service configuration is not read. |
 | Outside the store | As before. Every published release registers `"%ProgramFiles%\OpenBlade\OpenBlade.Service.exe"`, LocalSystem, automatic start. A service that was reconfigured by hand is still replaced. |
 | None or outside the store, and `current.bin` still selects an epoch that is not Retired | Install stops and names the native version's installer, because the managed Service could not start. Uninstall works as before. A store that cannot be read does not stop the install. |
+| None or outside the store, and the store was deleted but a program still holds it open | Install stops and asks for a restart, because the managed Service could not start before the store is gone. Uninstall works as before. |
 | Inside the store, running or stopped | Install and uninstall stop, say that this installer cannot replace or remove the installed version, and name the installer that can. |
-| Its configuration cannot be read, and a store exists | Setup stops before any change, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
+| Its configuration cannot be read, and a store exists | Setup stops before it changes the installed version, says that it could not read the service's settings, and asks for a restart. The Windows error follows the message. |
 
 Uninstall refuses too. Removing the Service and the program files succeeds, but
 the epoch stays Committed and every managed Service is then refused, so the
@@ -366,13 +369,13 @@ first, because closing them is the proof that nothing started. When it stops
 between the two steps, the previous installer refuses, and the next run of the
 native installer passes the same check on the Retired epoch and repeats the
 second step. It changes only a path that names exactly the image of the epoch it
-closed, and only when the managed image exists. A run that ends with "Repair is
-needed" also puts the path back when every check that nothing started had passed
-and only a record could not be written.
+closed. The managed image may be missing: the previous installer brings that file
+back, but does not replace a Service that names a native image. A run that ends
+with "Repair is needed" also puts the path back when every check that nothing
+started had passed and only a record could not be written.
 
-After Retired, the managed Service is admitted. The previous installer is a
-managed Setup that never opens the native store, so it repairs the installation
-only after the epoch is Retired.
+After Retired, the managed Service is admitted. An ordinary Setup cannot retire
+an epoch, so the previous installer repairs the installation only after that.
 
 #### An abandoned preparation
 
@@ -387,7 +390,7 @@ diagnosis until the saved data is removed.
 Setup decides under the store's writer and from the files alone. The store must
 have no `current.bin`, no `selection-*.bin`, the exact `root.bin` and an owner
 folder that holds only its lock. In the epoch folder it allows only the names
-that Begin writes before the frontier, empty reservations, and an `attempts`
+that Begin writes before the frontier for a package of any version, empty reservations, and an `attempts`
 folder with nothing but a `custody.lock` that nobody holds. The content of the
 other files does not matter, because a power loss can cut it off. One entry
 that does not fit keeps every folder where it is, and the message names that
@@ -418,7 +421,7 @@ and the folders that exist (`SetupPayloadLeftovers`):
 | No rollback folder | deletes the others | deletes them |
 | A rollback folder and no installation | moves it back, then deletes the others | deletes them |
 | A rollback folder and an installation, nothing else | adds the line `superseded`, keeps the folder and deletes it when an install succeeds | deletes it |
-| Anything else, an unreadable journal, a link, or a folder without a journal | refuses before its first change and names the folder | leaves it |
+| Anything else, an unreadable journal, a link, or a folder without a journal | refuses before its first change and names every such folder | leaves it |
 
 The fourth row is the native install that failed after it asked Windows to start
 the native Service. `superseded` means that a later run built on the new
@@ -427,6 +430,30 @@ needed and cannot be deleted does not stop Setup; its journal stays, and the
 next run tries again. An uninstall deletes these folders before the
 installation, so that a crash cannot turn a backup into the installed version.
 Released installers know only the folders and refuse while one exists.
+
+Two runs that start at the same moment can both find no journal of the other.
+Each lists the journals again after it created its own, so at least one of them
+stops before it creates a folder.
+
+When the graphical installer's Setup fails, Burn runs the same bundle's
+uninstall. That uninstall must not remove a version that Setup could not put
+back:
+
+- Setup restores the bundle ownership marker that was there before, or removes
+  its own, as the first step of its recovery. The uninstall then does not find
+  this bundle's marker, also when the previous files cannot be moved back.
+- A bundle's uninstall that finds no marker, while a journal says that a rollback
+  folder is or may be needed, changes nothing and reports success
+  (`HoldsReplacedVersion`). The next Setup run decides about the folders. With
+  `--purge`, with this bundle's marker, or without a bundle, the user asked for
+  the uninstall, and it removes everything.
+
+One case stays open. Setup writes the marker one step before the commit. When it
+is ended between the two, Burn's rollback removes the new version and the
+rollback folder. Nothing on disk tells this from a power loss at the same point,
+after which the new version runs and the user removes it later in Windows
+Installed apps. Keeping the files there would make that version impossible to
+remove.
 
 What Setup reports:
 
@@ -438,13 +465,16 @@ What Setup reports:
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
 | "Setup cannot verify these records of a native installation" | The store holds an entry that no interrupted preparation leaves. Nothing in it was changed. Keep the store and report the message. |
 | "Another program still holds the deleted folder" | The store is being deleted. Restart the computer, then run Setup again. |
-| "Setup cannot tell whether OpenBlade still needs this folder" | A folder in Program Files that is not proven to be a leftover. Move it elsewhere, run Setup again, and delete it once OpenBlade works. |
+| "Setup cannot tell if they are needed" | Folders in Program Files that are not proven to be leftovers. Move them elsewhere, run Setup again, and delete them once OpenBlade works. When no version is installed, uninstall OpenBlade first, because its service is still registered. |
+| "Setup could not write to Program Files" | The journal of this or an earlier run cannot be created or opened, for example on a full disk. The Windows error follows. |
+| "Its files were kept, but its service and startup entries were not restored" | Setup could not stop OpenBlade or move the previous files back. Restart the computer, then run the same installer again. |
+| "The OpenBlade service is registered, but its files are missing" | Uninstall OpenBlade, then run Setup again. |
+| "the previous version was kept" | Burn's rollback found a version that an interrupted run had replaced. Run an OpenBlade installer again. |
 | "Setup could not put back the previous version of OpenBlade" | The rollback folder is in use. Restart the computer, then run Setup again. |
 | "Another OpenBlade Setup is running" | Another run holds its journal. Wait for it. |
 | "This installer cannot start OpenBlade on this computer" | The store still selects a native version, but its Service was replaced or removed. Run that version's installer again. |
 | "Setup closed the records of an install that did not finish", then "Run the previous version's installer" | A mailbox package's later run retired the epoch. Run the previous version's installer, then the native one. |
 | "Setup closed the records of an install that did not finish, but could not return the OpenBlade service to the previous version" | The epoch is Retired, and Windows still names the native image. Run the native installer again. |
-| "the files of the previous version are incomplete" | The epoch is Retired, and the managed `OpenBlade.Service.exe` is missing. Uninstall with the native installer, then install the previous version. |
 | "Setup does not expect this file of the OpenBlade service" | The epoch is Retired, and Windows names another image in the store. The Service was not changed. Report the message. |
 
 On the next run, a Retired selection is history when Windows still runs the

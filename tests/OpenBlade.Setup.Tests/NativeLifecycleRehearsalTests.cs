@@ -258,7 +258,7 @@ public sealed class NativeLifecycleRehearsalTests
         var (files, service) = (computer.InstalledFiles(), computer.Windows.ServicePath);
         var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => computer.InstallManagedAsync("managed 3"));
         Assert.Equal("This installer cannot start OpenBlade on this computer. A later version of OpenBlade was not removed completely. "
-            + "Nothing was changed. Run the installer of that later version again.", refused.Message);
+            + "Nothing was installed. Run the installer of that later version again.", refused.Message);
         Assert.Equal(files, computer.InstalledFiles());
         Assert.Equal(service, computer.Windows.ServicePath);
         Assert.Equal(files.Count == 0 ? [] : ["OpenBlade"], computer.ProgramFilesEntries());
@@ -406,6 +406,39 @@ public sealed class NativeLifecycleRehearsalTests
         }
     }
 
+    // The graphical installer's Setup ends after it replaced a version that has
+    // no bundle marker, and Burn rolls the package back. The next Setup run
+    // works, and an uninstall that the user asks for removes everything.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ABurnRollbackKeepsTheVersionAnInterruptedUpdateReplaced(bool install)
+    {
+        using var computer = new RehearsedComputer();
+        await computer.InstallManagedAsync("managed 1");
+        await computer.CrashAfterActivationAsync("managed 2");
+        string[] before = [.. computer.ProgramFilesEntries().Order()];
+        Assert.Equal(["rollback", "setup"], before.Where(entry => entry != "OpenBlade").Select(entry => entry.Split('.')[1]));
+
+        Assert.Equal(0, await computer.RollBackBundleAsync());
+
+        Assert.Equal(before, computer.ProgramFilesEntries().Order());
+        Assert.NotNull(computer.Windows.ServicePath);
+        if (install)
+        {
+            Assert.Equal(0, await computer.InstallManagedAsync("managed 3"));
+            computer.RequireOwner(LaptopOwner.Managed);
+            Assert.Equal(["OpenBlade"], computer.ProgramFilesEntries());
+        }
+        else
+        {
+            Assert.Equal(0, await computer.UninstallAsync(setup: SetupBuild.Ordinary));
+            computer.RequireOwner(LaptopOwner.None, running: false);
+            Assert.Empty(computer.ProgramFilesEntries());
+        }
+        computer.RequireSavedDataUntouched();
+    }
+
     // An ordinary Setup cannot retire the epoch, so it stops before it changes
     // anything, with the native Service running or stopped.
     [Theory]
@@ -425,7 +458,8 @@ public sealed class NativeLifecycleRehearsalTests
             ? computer.InstallManagedAsync("managed 2")
             : computer.UninstallAsync(removeData: command != "uninstall", SetupBuild.Ordinary));
 
-        Assert.StartsWith($"This installer cannot {(command == "install" ? "replace" : "remove")} the installed version of OpenBlade. Nothing was changed.",
+        Assert.StartsWith(command == "install" ? "This installer cannot replace the installed version of OpenBlade, and did not change it."
+                : "This installer cannot remove the installed version of OpenBlade. Nothing was changed.",
             refused.Message, StringComparison.Ordinal);
         computer.RequireOwner(LaptopOwner.Native, running);
         Assert.Equal(selected, computer.Selected);

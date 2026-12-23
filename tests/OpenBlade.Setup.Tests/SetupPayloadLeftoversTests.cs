@@ -183,16 +183,16 @@ public sealed class SetupPayloadLeftoversTests
                 using var tree = new Tree();
                 WriteVersion(tree.Install, "v1");
                 await RunAsync(tree, "v2", first.Files(), outcome);
-                var removed = new List<string>();
+                bool installed = Directory.Exists(tree.Install);
                 Exception? Before(string kind, string path)
                 {
-                    if (kind == "delete") { removed.Add(Path.GetFileName(path)); }
+                    // Setup deletes the installation itself without this seam.
+                    Assert.Equal(installed, Directory.Exists(tree.Install));
                     return second.Before(kind, path);
                 }
                 try { await tree.CreatePlatform(new Files { BeforeChange = Before }).RemoveBinariesAsync(CancellationToken.None); }
                 catch (CrashException) { }
                 (firstCrashed, secondCrashed) = (first.Reached, second.Reached);
-                Assert.DoesNotContain("OpenBlade", removed.SkipLast(1));
                 await tree.CreatePlatform(new Files()).RemoveBinariesAsync(CancellationToken.None);
                 Assert.Empty(Entries(tree));
             }
@@ -228,7 +228,7 @@ public sealed class SetupPayloadLeftoversTests
         Assert.Equal(["OpenBlade"], Entries(tree));
     }
 
-    // Every refusal names the folder and comes before the first change.
+    // Every refusal names the folders and comes before the first change.
     [Theory]
     [InlineData("staging without a journal", "installing")]
     [InlineData("backup without a journal", "rollback")]
@@ -246,6 +246,7 @@ public sealed class SetupPayloadLeftoversTests
         using var tree = new Tree();
         WritePayload(tree, "v3");
         string folder = Folder(tree, named, 'a');
+        string? second = null;
         if (evidence is not ("two versions to restore" or "junction")) { WriteVersion(tree.Install, "v2"); }
         if (evidence is not ("not a transaction id" or "more than a transaction id" or "junction")) { WriteVersion(folder, "v1"); }
         // Proven on its own, and still not touched beside an unproven one.
@@ -255,14 +256,14 @@ public sealed class SetupPayloadLeftoversTests
         {
             case "not a transaction id": WriteVersion(folder = Path.Combine(tree.ProgramFiles, "OpenBlade.rollback.old"), "v1"); break;
             case "more than a transaction id": WriteVersion(folder = Path.Combine(tree.ProgramFiles, "OpenBlade.rollback.old." + new string('b', 32)), "v1"); break;
-            case "backup beside a new version and staging": File.WriteAllText(JournalPath(tree, 'a'), Header('a')); WriteVersion(Folder(tree, "installing", 'a'), "v3"); folder = Folder(tree, "installing", 'a'); break;
-            case "staging beside a failed version": File.WriteAllText(JournalPath(tree, 'a'), Header('a')); WriteVersion(Folder(tree, "failed", 'a'), "v3"); folder = Folder(tree, "failed", 'a'); break;
+            case "backup beside a new version and staging": File.WriteAllText(JournalPath(tree, 'a'), Header('a')); WriteVersion(second = Folder(tree, "installing", 'a'), "v3"); break;
+            case "staging beside a failed version": File.WriteAllText(JournalPath(tree, 'a'), Header('a')); WriteVersion(second = Folder(tree, "failed", 'a'), "v3"); break;
             case "torn header": File.WriteAllText(JournalPath(tree, 'a'), Header('a')[..^1]); break;
             case "header of another transaction": File.WriteAllText(JournalPath(tree, 'a'), Header('b')); break;
             case "two versions to restore":
                 File.WriteAllText(JournalPath(tree, 'a'), Header('a'));
                 File.WriteAllText(JournalPath(tree, 'b'), Header('b'));
-                WriteVersion(Folder(tree, "rollback", 'b'), "v2");
+                WriteVersion(second = Folder(tree, "rollback", 'b'), "v2");
                 break;
             case "junction":
                 File.WriteAllText(JournalPath(tree, 'a'), Header('a'));
@@ -270,14 +271,18 @@ public sealed class SetupPayloadLeftoversTests
                 CreateJunction(folder, Path.Combine(tree.Root, "elsewhere"));
                 break;
         }
+        bool installed = Directory.Exists(tree.Install);
         string[] before = [.. Entries(tree).Order()];
         var changes = new List<string>();
         var files = new Files { BeforeChange = (kind, _) => { if (kind != "journal") { changes.Add(kind); } return null; } };
 
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => tree.CreatePlatform(files).StagePayloadAsync(CancellationToken.None));
 
-        Assert.Equal($"Setup cannot tell whether OpenBlade still needs this folder: '{folder}'. Nothing was changed. "
-            + "Move it out of Program Files, then run Setup again. Delete it once OpenBlade works.", refusal.Message);
+        const string question = " these folders out of Program Files and run Setup again. Setup cannot tell if they are needed: ";
+        Assert.StartsWith((installed ? "Move" : "Uninstall OpenBlade, then move") + question, refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(new[] { folder, second }.OfType<string>().Select(path => Path.GetFileName(path)).Order(),
+            refusal.Message[(refusal.Message.IndexOf(question, StringComparison.Ordinal) + question.Length)..].Split(", ").Order());
+        Assert.Equal(refusal.Message, SetupFailureDetails.Sanitize(refusal.Message, maximumLength: 240));
         Assert.Empty(changes);
         Assert.Equal(before, Entries(tree).Order());
         // An uninstall continues and leaves the same folder.
@@ -288,14 +293,143 @@ public sealed class SetupPayloadLeftoversTests
         if (evidence == "junction") { Assert.Equal("v1", Version(folder)); Directory.Delete(folder); }
     }
 
-    // The failure dialog shows 240 characters of each message.
+    // What a Setup without a journal left when it stopped between its two renames.
+    // One message names both folders, and the dialog shows all of it.
     [Fact]
-    public void TheRefusalFitsTheFailureDialog()
+    public async Task FoldersOfAnOlderSetupAreNamedTogether()
     {
-        string folder = @"C:\Program Files\OpenBlade.installing." + new string('a', 32);
-        string message = $"Setup cannot tell whether OpenBlade still needs this folder: '{folder}'. Nothing was changed. "
-            + "Move it out of Program Files, then run Setup again. Delete it once OpenBlade works.";
-        Assert.Equal(message, SetupFailureDetails.Sanitize(message, maximumLength: 240));
+        using var tree = new Tree();
+        WritePayload(tree, "v2");
+        WriteVersion(Folder(tree, "rollback", 'a'), "v1");
+        WriteVersion(Folder(tree, "installing", 'a'), "v2");
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => tree.CreatePlatform(new Files()).StagePayloadAsync(CancellationToken.None));
+        Assert.StartsWith("Uninstall OpenBlade, then move these folders out of Program Files and run Setup again.", refusal.Message, StringComparison.Ordinal);
+        foreach (string entry in Entries(tree)) { Assert.Contains(entry, refusal.Message, StringComparison.Ordinal); }
+        Assert.Equal(refusal.Message, SetupFailureDetails.Sanitize(refusal.Message, maximumLength: 240));
+    }
+
+    // Every combination of folders beside one journal, by what the next Setup
+    // run would do with it. Asking changes nothing.
+    [Theory]
+    [InlineData("B", "", true)]
+    [InlineData("IB", "", true)]
+    [InlineData("SB", "", true)]
+    [InlineData("BF", "", true)]
+    [InlineData("IB", "superseded\n", true)]
+    [InlineData("IB", "finished\n", false)]
+    [InlineData("IS", "", false)]
+    [InlineData("IF", "", false)]
+    [InlineData("I", "", false)]
+    public void AReplacedVersionIsHeldWhileItMayBeNeeded(string folders, string state, bool held)
+    {
+        using var tree = new Tree();
+        bool Holds(Files? files = null) => SetupPayloadLeftovers.AnyHoldsReplacedVersion(tree.Paths, files ?? new Files { BeforeChange = (kind, _) => { Assert.Equal("journal", kind); return null; } });
+        Assert.False(Holds());
+        if (folders.Contains('I')) { WriteVersion(tree.Install, "v2"); }
+        if (folders.Contains('S')) { WriteVersion(Folder(tree, "installing", 'a'), "v2"); }
+        if (folders.Contains('B')) { WriteVersion(Folder(tree, "rollback", 'a'), "v1"); }
+        if (folders.Contains('F')) { WriteVersion(Folder(tree, "failed", 'a'), "v2"); }
+        File.WriteAllText(JournalPath(tree, 'a'), Header('a') + state);
+        string[] before = [.. Entries(tree).Order()];
+        Assert.Equal(held, Holds());
+        Assert.Equal(before, Entries(tree).Order());
+        // A journal that cannot be opened may be the one that counts.
+        Assert.True(Holds(new() { BeforeChange = (_, _) => new UnauthorizedAccessException("denied") }));
+    }
+
+    [Fact]
+    public void WithoutProgramFilesNothingIsHeld()
+    {
+        using var tree = new Tree();
+        Directory.Delete(tree.ProgramFiles);
+        Assert.False(SetupPayloadLeftovers.AnyHoldsReplacedVersion(tree.Paths, new Files()));
+    }
+
+    // Both runs saw no other journal at first. The one that looks again last
+    // sees the other, stops, and leaves nothing of its own.
+    [Fact]
+    public async Task ASetupThatStartedAtTheSameMomentStops()
+    {
+        using var tree = new Tree();
+        WriteVersion(tree.Install, "v1");
+        WritePayload(tree, "v2");
+        ISetupPayloadTransaction? other = null;
+        Exception? StartAnother(string kind, string _)
+        {
+            if (kind == "journal" && other is null) { other = tree.CreatePlatform(new Files()).StagePayloadAsync(CancellationToken.None).GetAwaiter().GetResult(); }
+            return null;
+        }
+        var refusal = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => tree.CreatePlatform(new Files { BeforeChange = StartAnother }).StagePayloadAsync(CancellationToken.None));
+        Assert.StartsWith("Another OpenBlade Setup is running.", refusal.Message, StringComparison.Ordinal);
+        Assert.Equal(3, Entries(tree).Length);
+        await other!.ActivateAsync(CancellationToken.None);
+        await other.CommitAsync(CancellationToken.None);
+        await other.DisposeAsync();
+        Assert.Equal(["OpenBlade"], Entries(tree));
+        Assert.Equal("v2", Version(tree.Install));
+    }
+
+    // Windows names the cause, for example a full disk. The first sentences say
+    // what it means.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AJournalThatCannotBeWrittenIsExplained(bool earlierRun)
+    {
+        using var tree = new Tree();
+        WriteVersion(tree.Install, "v1");
+        if (earlierRun) { File.WriteAllText(JournalPath(tree, 'a'), Header('a')); }
+        string[] before = [.. Entries(tree).Order()];
+        var cause = new UnauthorizedAccessException("Access is denied.");
+        var failure = await RunAsync(tree, "v2", new() { BeforeChange = (kind, _) => kind == "journal" ? cause : null });
+        Assert.Equal("Setup could not write to Program Files. The installed version was not changed. Access is denied.", Assert.IsType<InvalidOperationException>(failure).Message);
+        Assert.Same(cause, failure.InnerException);
+        Assert.Equal(before, Entries(tree).Order());
+        Assert.Equal("v1", Version(tree.Install));
+    }
+
+    // A backup whose deletion began must never be restored, so none begins
+    // before that is on disk.
+    [Fact]
+    public async Task ABackupStaysWhenTheCommitCannotBeRecorded()
+    {
+        using var tree = new Tree();
+        WriteVersion(tree.Install, "v1");
+        WritePayload(tree, "v2");
+        bool full = false;
+        await using (var transaction = await tree.CreatePlatform(new Files { JournalWriteFailure = () => full ? new IOException("disk full") : null }).StagePayloadAsync(CancellationToken.None))
+        {
+            await transaction.ActivateAsync(CancellationToken.None);
+            full = true;
+            await transaction.CommitAsync(CancellationToken.None);
+            Assert.NotNull(transaction.CommitWarning);
+        }
+        Assert.Equal("v2", Version(tree.Install));
+        Assert.Equal("v1", Version(Directory.GetDirectories(tree.ProgramFiles, "OpenBlade.rollback.*").Single()));
+        Assert.Null(await RunAsync(tree, "v3", new()));
+        Assert.Equal(["OpenBlade"], Entries(tree));
+    }
+
+    // The same after an uninstall, which succeeds. A journal that another
+    // program holds does not stop it either.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnUninstallLeavesABackupItCannotRecord(bool heldJournal)
+    {
+        using var tree = new Tree();
+        WriteVersion(tree.Install, "v2");
+        WriteVersion(Folder(tree, "rollback", 'a'), "v1");
+        File.WriteAllText(JournalPath(tree, 'a'), Header('a'));
+        using (var held = heldJournal ? new FileStream(JournalPath(tree, 'a'), FileMode.Open, FileAccess.Read, FileShare.Read) : null)
+        {
+            await tree.CreatePlatform(new Files { JournalWriteFailure = () => new IOException("disk full") }).RemoveBinariesAsync(CancellationToken.None);
+        }
+        Assert.Equal([Path.GetFileName(Folder(tree, "rollback", 'a')), Path.GetFileName(JournalPath(tree, 'a'))], Entries(tree).Order());
+        Assert.Equal("v1", Version(Folder(tree, "rollback", 'a')));
+        await tree.CreatePlatform(new Files()).RemoveBinariesAsync(CancellationToken.None);
+        Assert.Empty(Entries(tree));
     }
 
     [Fact]
@@ -307,7 +441,7 @@ public sealed class SetupPayloadLeftoversTests
         await using var live = await tree.CreatePlatform(new Files()).StagePayloadAsync(CancellationToken.None);
         string[] before = [.. Entries(tree).Order()];
         var refusal = await Assert.ThrowsAsync<InvalidOperationException>(() => tree.CreatePlatform(new Files()).StagePayloadAsync(CancellationToken.None));
-        Assert.StartsWith("Another OpenBlade Setup is running. Nothing was changed. Wait until it has finished, then run Setup again. "
+        Assert.StartsWith("Another OpenBlade Setup is running. Wait until it has finished, then run Setup again. "
             + "If none is running, restart the computer first.", refusal.Message, StringComparison.Ordinal);
         Assert.Equal(before, Entries(tree).Order());
         await live.ActivateAsync(CancellationToken.None);
@@ -366,7 +500,7 @@ public sealed class SetupPayloadLeftoversTests
         var failure = await RunAsync(tree, "v2", new() { MoveFailure = InUse });
         if (failures == 1) { Assert.Null(failure); Assert.Equal("v2", Version(tree.Install)); return; }
         Assert.Equal($"Setup could not put back the previous version of OpenBlade from '{Folder(tree, "rollback", 'a')}'. "
-            + "Nothing was deleted. Restart the computer, then run Setup again.", Assert.IsType<InvalidOperationException>(failure).Message);
+            + "Restart the computer, then run Setup again.", Assert.IsType<InvalidOperationException>(failure).Message);
         Assert.Equal("v1", Version(Folder(tree, "rollback", 'a')));
         Assert.Equal(Header('a'), File.ReadAllText(JournalPath(tree, 'a')));
     }

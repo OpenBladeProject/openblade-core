@@ -57,20 +57,21 @@ internal sealed class SetupPayloadLeftovers : IDisposable
         };
     }
 
-    // Resolves every leftover and opens the journal of a new transaction. All
-    // refusals come before the first change.
+    // Resolves every leftover and opens the journal of a new transaction. What
+    // it cannot prove is refused before the first change.
     internal static SetupPayloadLeftovers Begin(SetupPaths paths, ISetupPayloadFileSystem files, Action ensureGuardianQuiescent)
     {
         var leftovers = new SetupPayloadLeftovers(paths, files, ensureGuardianQuiescent);
         var journals = new List<SetupPayloadJournal>();
         try
         {
-            foreach (string path in leftovers.Journals()) { journals.Add(leftovers.OpenJournal(path)); }
-            if (leftovers.FindUnproven(journals) is { } folder) { throw leftovers.Unproven(folder); }
+            string[] known = [.. leftovers.Journals()];
+            foreach (string path in known) { journals.Add(leftovers.OpenJournal(path)); }
+            leftovers.RequireNone(leftovers.FindUnproven(journals));
             var actions = journals.Select(journal => (Journal: journal, Action: leftovers.Decide(journal))).ToArray();
             // Two backups cannot both be the version that was installed.
-            if (actions.Count(item => item.Action == SetupPayloadLeftoverAction.Restore) > 1)
-            { throw leftovers.Unproven(Folders(paths, actions.First(item => item.Action == SetupPayloadLeftoverAction.Restore).Journal.TransactionId).Backup); }
+            string[] versions = [.. actions.Where(item => item.Action == SetupPayloadLeftoverAction.Restore).Select(item => Folders(paths, item.Journal.TransactionId).Backup)];
+            if (versions.Length > 1) { leftovers.RequireNone(versions); }
             foreach (var (journal, action) in actions)
             {
                 if (action == SetupPayloadLeftoverAction.Restore) { leftovers.Restore(journal); }
@@ -81,7 +82,13 @@ internal sealed class SetupPayloadLeftovers : IDisposable
                 }
                 else { leftovers.Discard(journal); }
             }
-            leftovers.current = SetupPayloadJournal.Create(files, paths.ProgramFilesRoot);
+            leftovers.current = leftovers.CreateJournal();
+            // A Setup that started at the same moment was not in the first list.
+            // Each run looks again once its own journal exists, so at least one
+            // of the two stops before it creates a folder.
+            string? other = leftovers.Journals().Except(known, StringComparer.OrdinalIgnoreCase)
+                .FirstOrDefault(path => SetupPayloadJournal.ReadTransactionId(path) != leftovers.TransactionId);
+            if (other is not null) { throw AnotherSetup(other); }
             return leftovers;
         }
         catch
@@ -90,6 +97,25 @@ internal sealed class SetupPayloadLeftovers : IDisposable
             foreach (var journal in journals) { journal.Dispose(); }
             throw;
         }
+    }
+
+    // Whether an interrupted run still holds the version it replaced. A journal
+    // that cannot be opened may stand for one.
+    internal static bool AnyHoldsReplacedVersion(SetupPaths paths, ISetupPayloadFileSystem files)
+    {
+        if (!files.DirectoryExists(paths.ProgramFilesRoot)) { return false; }
+        // It changes no folder, so no guardian has to be gone.
+        using var leftovers = new SetupPayloadLeftovers(paths, files, static () => { });
+        foreach (string path in leftovers.Journals())
+        {
+            try
+            {
+                using var journal = leftovers.OpenJournal(path);
+                if (leftovers.Decide(journal) is SetupPayloadLeftoverAction.Restore or SetupPayloadLeftoverAction.Keep) { return true; }
+            }
+            catch (InvalidOperationException failure) { Warn(path, failure); return true; }
+        }
+        return false;
     }
 
     // Uninstall removes OpenBlade, so no version has to be kept. It runs before
@@ -125,16 +151,26 @@ internal sealed class SetupPayloadLeftovers : IDisposable
     private SetupPayloadJournal OpenJournal(string path)
     {
         try { return SetupPayloadJournal.Open(files, path); }
-        catch (IOException failure) when (failure.HResult == SharingViolation)
-        {
-            throw new InvalidOperationException("Another OpenBlade Setup is running. Nothing was changed. Wait until it has finished, then run Setup again. "
-                + $"If none is running, restart the computer first. (In use: '{path}')", failure);
-        }
+        catch (IOException failure) when (failure.HResult == SharingViolation) { throw AnotherSetup(path, failure); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { throw CannotWrite(failure); }
     }
 
-    // A folder of a transaction that has no journal: older versions of Setup
-    // wrote none.
-    private string? FindUnproven(List<SetupPayloadJournal> journals)
+    private SetupPayloadJournal CreateJournal()
+    {
+        try { return SetupPayloadJournal.Create(files, paths.ProgramFilesRoot); }
+        catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) { throw CannotWrite(failure); }
+    }
+
+    private static InvalidOperationException AnotherSetup(string journal, Exception? failure = null) => new(
+        "Another OpenBlade Setup is running. Wait until it has finished, then run Setup again. "
+        + $"If none is running, restart the computer first. (In use: '{journal}')", failure);
+
+    private static InvalidOperationException CannotWrite(Exception failure) => new(
+        "Setup could not write to Program Files. The installed version was not changed. " + failure.Message, failure);
+
+    // Every folder of a transaction that has no journal, because older versions
+    // of Setup wrote none, or whose journal does not explain it.
+    private IEnumerable<string> FindUnproven(List<SetupPayloadJournal> journals)
     {
         foreach (string directory in files.EnumerateDirectories(paths.ProgramFilesRoot))
         {
@@ -145,14 +181,20 @@ internal sealed class SetupPayloadLeftovers : IDisposable
             var owner = journals.FirstOrDefault(journal => name.EndsWith("." + journal.TransactionId, StringComparison.OrdinalIgnoreCase));
             if (owner is null || !SetupPaths.IsExactTransactionSiblingDirectory(directory, paths.ProgramFilesRoot)
                 || Decide(owner) == SetupPayloadLeftoverAction.Refuse)
-            { return directory; }
+            { yield return directory; }
         }
-        return null;
     }
 
-    private InvalidOperationException Unproven(string directory) => new(
-        $"Setup cannot tell whether OpenBlade still needs this folder: '{directory}'. Nothing was changed. "
-        + "Move it out of Program Files, then run Setup again. Delete it once OpenBlade works.");
+    // The names come last, because the failure dialog cuts a long message. A
+    // Service without its files would stop the next run, so an uninstall is
+    // named first when nothing is installed.
+    private void RequireNone(IEnumerable<string> unproven)
+    {
+        string[] names = [.. unproven.Select(directory => Path.GetFileName(Path.TrimEndingDirectorySeparator(directory)))];
+        if (names.Length == 0) { return; }
+        throw new InvalidOperationException((files.DirectoryExists(paths.InstallDirectory) ? "Move" : "Uninstall OpenBlade, then move")
+            + " these folders out of Program Files and run Setup again. Setup cannot tell if they are needed: " + string.Join(", ", names));
+    }
 
     private SetupPayloadLeftoverAction Decide(SetupPayloadJournal journal)
     {
@@ -181,7 +223,7 @@ internal sealed class SetupPayloadLeftovers : IDisposable
             {
                 if (attempt < MoveAttempts && !files.DirectoryExists(paths.InstallDirectory)) { Thread.Sleep(MoveRetryDelay); continue; }
                 throw new InvalidOperationException($"Setup could not put back the previous version of OpenBlade from '{backup}'. "
-                    + "Nothing was deleted. Restart the computer, then run Setup again.", failure);
+                    + "Restart the computer, then run Setup again.", failure);
             }
         }
     }

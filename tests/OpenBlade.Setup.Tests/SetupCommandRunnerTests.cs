@@ -85,7 +85,7 @@ public sealed class SetupCommandRunnerTests
                 bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
         Assert.Equal("service-health failed", failure.InnerExceptions[0].Message);
         Assert.Contains(shutdownFailure, failure.InnerExceptions);
-        Assert.Contains(failure.InnerExceptions, item => item.Message.Contains("payloads were retained"));
+        Assert.Contains(failure.InnerExceptions, item => item.Message.Contains("Its files were kept"));
         string details = Assert.Single(failure.InnerExceptions,
             item => item.Message.Contains("Recovery details:")).Message;
         SetupPayloadRecoveryDetails recovery = platform.Transaction.RecoveryDetails;
@@ -94,10 +94,10 @@ public sealed class SetupCommandRunnerTests
         Assert.Contains(recovery.BackupDirectory, details);
         Assert.Contains(recovery.FailedDirectory, details);
         Assert.Contains("state=Active", details);
-        Assert.Contains("explicit repair is required", details);
+        Assert.Contains("Restart the computer, then run this installer again.", details);
         Assert.DoesNotContain("uninstall-registration-install", platform.Operations);
         Assert.DoesNotContain("uninstall-shortcut-install", platform.Operations);
-        Assert.DoesNotContain("bundle-ownership-restore", platform.Operations);
+        Assert.Equal(bundleManaged, platform.Operations.Contains("bundle-ownership-remove"));
         Assert.DoesNotContain("payload-rollback", platform.Operations);
         Assert.DoesNotContain("service-restore", platform.Operations);
         Assert.True(platform.Transaction.IsActivated);
@@ -160,7 +160,89 @@ public sealed class SetupCommandRunnerTests
         Assert.DoesNotContain("tray-startup-restore:Shortcut", platform.Operations);
         Assert.DoesNotContain("uninstall-registration-install", platform.Operations);
         Assert.DoesNotContain("uninstall-shortcut-install", platform.Operations);
-        Assert.DoesNotContain("bundle-ownership-restore", platform.Operations);
+        Assert.Equal(bundleManaged, platform.Operations.Contains("bundle-ownership-remove"));
+    }
+
+    // Burn answers a failed install with the uninstall of the same bundle. The
+    // marker is written one step before the commit, and must not name a bundle
+    // whose Setup could not put the previous version back.
+    [Theory]
+    [InlineData("shutdown", true)]
+    [InlineData("shutdown", false)]
+    [InlineData("rollback", true)]
+    [InlineData("rollback", false)]
+    public async Task Install_FailsAfterItsMarkerAndCannotReturnTheFiles_BurnRollbackRemovesNothing(string failing, bool hadMarker)
+    {
+        var earlier = hadMarker ? new BundleOwnershipIdentity("WiX Burn", "0.1.0", "0.1.0+oldbuild") : null;
+        using CancellationTokenSource cancellation = new();
+        RecordingSetupPlatform platform = new()
+        {
+            CurrentBuildIdentity = "0.2.0+newbuild",
+            InitialBundleOwnership = earlier,
+            ServiceExists = true,
+            ReplacedVersionHeld = true,
+            RecoveryShutdownFailure = failing == "shutdown" ? new InvalidOperationException("service process still alive") : null,
+            Transaction = new RecordingPayloadTransaction(hadExistingInstall: true, cancelOnCommit: cancellation,
+                rollbackFailure: failing == "rollback" ? new IOException("in use") : null, retainedRecoveryState: "RestoreFailed"),
+        };
+
+        await Assert.ThrowsAsync<AggregateException>(() => new SetupCommandRunner(platform).RunAsync(BundleManaged("install"), cancellation.Token));
+
+        Assert.Contains("bundle-ownership-install", platform.Operations);
+        Assert.True(platform.Transaction.IsActivated);
+        Assert.Equal(earlier, platform.CurrentBundleOwnership);
+        platform.Operations.Clear();
+        Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(BundleManaged("uninstall"), CancellationToken.None));
+        Assert.Equal(["lifecycle-capture"], platform.Operations);
+    }
+
+    // Only Burn's rollback of an install that never finished keeps the version
+    // that an interrupted run moved away. What a user asks for is done.
+    [Theory]
+    [InlineData("bundle", false, true, true)]
+    [InlineData("bundle", false, false, false)]
+    [InlineData("bundle", true, true, false)]
+    [InlineData("bundle and data", false, true, false)]
+    [InlineData("console", false, true, false)]
+    [InlineData("console and data", false, true, false)]
+    [InlineData("orphaned bundle", true, true, false)]
+    public async Task Uninstall_KeepsAReplacedVersionOnlyForARollbackByBurn(string request, bool marker, bool held, bool keeps)
+    {
+        RecordingSetupPlatform platform = new() { ServiceExists = true, BundleOwnershipExisted = marker, ReplacedVersionHeld = held };
+
+        Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(request switch
+        {
+            "bundle" => BundleManaged("uninstall"),
+            "bundle and data" => BundleManaged("uninstall", "--purge"),
+            "console" => ["uninstall"],
+            "console and data" => ["uninstall", "--purge"],
+            _ => ["uninstall", "--recover-orphaned-bundle"],
+        }, CancellationToken.None));
+
+        if (keeps) { Assert.Equal(["lifecycle-capture"], platform.Operations); return; }
+        Assert.Contains("service-remove", platform.Operations);
+        Assert.Contains("binaries-remove", platform.Operations);
+        Assert.Equal(request.EndsWith("data", StringComparison.Ordinal), platform.Operations.Contains("data-remove"));
+    }
+
+    // The Service still runs when an install refuses. An uninstall goes on.
+    [Fact]
+    public async Task Install_StopsBeforeAnyChangeWhenItsServiceCouldNotStart()
+    {
+        RecordingSetupPlatform platform = new()
+        {
+            ServiceExists = true,
+            ManagedStartRefusal = "the reason",
+            Transaction = new RecordingPayloadTransaction(hadExistingInstall: true),
+        };
+
+        Assert.Equal("the reason", (await Assert.ThrowsAsync<InvalidOperationException>(
+            () => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None))).Message);
+
+        Assert.Equal(["payload-stage", "lifecycle-capture", "payload-rollback"], platform.Operations);
+        Assert.True(platform.ServiceRunning);
+        Assert.Equal(0, await new SetupCommandRunner(platform).RunAsync(["uninstall"], CancellationToken.None));
+        Assert.Contains("binaries-remove", platform.Operations);
     }
 
     [Fact]
@@ -180,7 +262,7 @@ public sealed class SetupCommandRunnerTests
         Assert.False(platform.Transaction.IsActivated);
         Assert.Contains("service-restore", platform.Operations);
         Assert.DoesNotContain(failure.InnerExceptions,
-            item => item.Message.Contains("explicit repair is required"));
+            item => item.Message.Contains("run this installer again"));
     }
 
     [Theory]
@@ -322,9 +404,8 @@ public sealed class SetupCommandRunnerTests
         Assert.Contains("bundle-ownership-install", platform.Operations);
         Assert.Contains("payload-rollback", platform.Operations);
         Assert.Equal(oldOwnership, platform.CurrentBundleOwnership);
-        Assert.Equal(
-            "bundle-ownership-restore",
-            platform.Operations[^1]);
+        Assert.True(platform.Operations.IndexOf("bundle-ownership-restore")
+            < platform.Operations.IndexOf("payload-rollback"));
 
         platform.CurrentBuildIdentity = oldBuild;
         int uninstallExitCode = await new SetupCommandRunner(platform).RunAsync(
@@ -403,8 +484,8 @@ public sealed class SetupCommandRunnerTests
             [
                 "service-restore", "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install",
                 "uninstall-shortcut-install", "uninstall-registration-install",
-                "bundle-ownership-remove",
             ]);
+        Assert.Contains("bundle-ownership-remove", platform.Operations);
     }
 
     [Fact]
@@ -731,7 +812,7 @@ public sealed class SetupCommandRunnerTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
 
-        Assert.Contains("manual repair or uninstall", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("The OpenBlade service is registered, but its files are missing. Uninstall OpenBlade, then run Setup again.", failure.Message);
         Assert.Equal(["payload-stage", "lifecycle-capture", "payload-rollback"], platform.Operations);
         Assert.True(platform.ServiceRegistered);
         Assert.True(platform.ServiceRunning);
@@ -752,7 +833,7 @@ public sealed class SetupCommandRunnerTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
 
-        Assert.Contains("manual repair or uninstall", failure.Message, StringComparison.OrdinalIgnoreCase);
+        Assert.Equal("The OpenBlade service is registered, but its files are missing. Uninstall OpenBlade, then run Setup again.", failure.Message);
         Assert.Equal(["payload-stage", "lifecycle-capture", "payload-rollback"], platform.Operations);
         Assert.True(platform.ServiceRegistered);
         Assert.False(platform.ServiceRunning);
@@ -1032,7 +1113,7 @@ public sealed class SetupCommandRunnerTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(() => new SetupCommandRunner(platform)
             .RunAsync(bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
 
-        Assert.Equal("This installer cannot replace the installed version of OpenBlade. Nothing was changed. "
+        Assert.Equal("This installer cannot replace the installed version of OpenBlade, and did not change it. "
             + "To update it, use its own installer. To use this version instead, remove the installed one in Windows Installed apps, then run this installer.", failure.Message);
         RequireWholeInFailureSummary(failure);
         Assert.Equal(["payload-stage", "lifecycle-capture", "payload-rollback"], platform.Operations);
@@ -1164,8 +1245,10 @@ public sealed class SetupCommandRunnerTests
             < progress.Events.FindIndex(item => item.Code == SetupProgressCode.InstallService));
     }
 
-    [Fact]
-    public async Task ManagedIncomingTransactionAlsoPreservesNativePredecessorRecoveryFence()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ManagedIncomingTransactionAlsoPreservesNativePredecessorRecoveryFence(bool bundleManaged)
     {
         var platform = new RecordingSetupPlatform
         {
@@ -1175,7 +1258,9 @@ public sealed class SetupCommandRunnerTests
             Transaction = new RecordingPayloadTransaction(true),
             FailurePoint = "tray-stop",
         };
-        await Assert.ThrowsAsync<OpenBlade.NativeCustody.NativeRecoveryException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        await Assert.ThrowsAsync<OpenBlade.NativeCustody.NativeRecoveryException>(() => new SetupCommandRunner(platform).RunAsync(
+            bundleManaged ? BundleManaged("install") : ["install"], CancellationToken.None));
+        Assert.Equal(bundleManaged, platform.Operations.Contains("bundle-ownership-remove"));
         Assert.DoesNotContain("service-restore", platform.Operations);
         Assert.DoesNotContain("tray-startup-restore:Shortcut", platform.Operations);
         Assert.DoesNotContain("service-install", platform.Operations);
@@ -1217,6 +1302,9 @@ public sealed class SetupCommandRunnerTests
         public bool UninstallShortcutExisted { get; init; }
         public bool UninstallRegistrationExisted { get; init; }
         public bool BundleOwnershipExisted { get; init; }
+        public bool ReplacedVersionHeld { get; init; }
+        public bool HoldsReplacedVersion() => ReplacedVersionHeld;
+        public string? ManagedStartRefusal { get; init; }
         public bool BundleOwnershipMatchesCurrentBuild { get; init; } = true;
         public BundleOwnershipIdentity? InitialBundleOwnership { get; init; }
         public bool OmitBundleOwnershipSnapshot { get; init; }
@@ -1292,7 +1380,7 @@ public sealed class SetupCommandRunnerTests
             BundleOwnershipIdentity? capturedOwnership =
                 OmitBundleOwnershipSnapshot ? null : bundleOwnership;
             return Task.FromResult(new SetupInstallLifecycleState(
-                new(serviceRegistered, serviceRunning) { Kind = PredecessorKind ?? (serviceRegistered ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent) },
+                new(serviceRegistered, serviceRunning) { Kind = PredecessorKind ?? (serviceRegistered ? SetupServicePredecessorKind.Managed : SetupServicePredecessorKind.Absent), ManagedStartRefusal = ManagedStartRefusal },
                 new(
                     trayStartup,
                     sessionAgentStartup,

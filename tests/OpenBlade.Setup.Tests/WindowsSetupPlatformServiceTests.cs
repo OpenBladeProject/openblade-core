@@ -463,8 +463,36 @@ public sealed class WindowsSetupPlatformServiceTests
         SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
 
         Assert.Equal(expected, prior.Service.Kind);
-        Assert.False(prior.Service.FencedByNativeStore);
+        Assert.Null(prior.Service.ManagedStartRefusal);
         Assert.Equal(store ? 1 : 0, reads);
+    }
+
+    // The Service would wait for the deleted store to go, so an update that
+    // stops it now could not start it again.
+    [Fact]
+    public async Task CaptureInstallLifecycle_SaysWhenTheNativeStoreIsStillBeingDeleted()
+    {
+        using var tree = new SetupPayloadTransactionTests.TestTree();
+        Directory.CreateDirectory(tree.Paths.MachineDataRoot);
+        string store = tree.Paths.NativeStoreDirectory;
+        File.WriteAllText(store, "deleted while a program has it open");
+        const FileShare shared = FileShare.ReadWrite | FileShare.Delete;
+        using var holder = new FileStream(store, FileMode.Open, FileAccess.Read, shared);
+        new FileStream(store, FileMode.Open, FileAccess.Read, shared, bufferSize: 1, FileOptions.DeleteOnClose).Dispose();
+        RecordingServiceControl serviceControl = new() { State = SetupServiceState.Running };
+        WindowsSetupPlatform platform = WindowsSetupPlatformTestFactory.Create(serviceControl, paths: tree.Paths);
+        platform.ReadPredecessorService = _ => Task.FromResult(
+            new SetupCandidateServiceObservation(1, true, 0x10, 2, "LocalSystem", $"\"{Path.Combine(tree.Install, "OpenBlade.Service.exe")}\""));
+
+        SetupInstallLifecycleState prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+
+        Assert.Equal(SetupServicePredecessorKind.Managed, prior.Service.Kind);
+        Assert.Equal($"Another program still holds the deleted folder {store} open. The installed version was not changed. "
+            + "Restart the computer, then run Setup again.", prior.Service.ManagedStartRefusal);
+        holder.Dispose();
+        prior = await platform.CaptureInstallLifecycleStateAsync(CancellationToken.None);
+        Assert.Null(prior.Service.ManagedStartRefusal);
+        Assert.Empty(serviceControl.Operations);
     }
 
     [Fact]
@@ -502,7 +530,7 @@ public sealed class WindowsSetupPlatformServiceTests
         var reported = await Assert.ThrowsAsync<InvalidOperationException>(() => platform.CaptureInstallLifecycleStateAsync(CancellationToken.None));
 
         Assert.Same(cause, reported.InnerException);
-        Assert.Equal("Setup could not read the settings of the installed OpenBlade service. Nothing was changed. Restart Windows, then try again.; "
+        Assert.Equal("Setup could not read the settings of the installed OpenBlade service. The installed version was not changed. Restart Windows, then try again.; "
             + "The OpenBlade service could not be opened. (Win32 5, HRESULT 0x80004005)",
             SetupFailureDetails.Create(SetupProgressEvent.Create(SetupProgressCode.ReadInstallState), reported).Arguments[2]);
         Assert.Empty(serviceControl.Operations);

@@ -122,7 +122,7 @@ public sealed class WindowsNativeStorePresenceTests : IDisposable
             var contention = Record.Exception(() => NativeCustodyAdmission.Admit(() => ManagedMailboxNativeCustody.Acquire(trust, path), trust, _ => waits++));
             Assert.Equal(NativeCustodyAdmission.Failure.Contention, NativeCustodyAdmission.Classify(contention!, trust));
             Assert.True(waits > 0);
-            string message = "Another program still holds the deleted folder " + path + " open. Nothing was changed. Restart the computer, then run Setup again.";
+            string message = "Another program still holds the deleted folder " + path + " open. The installed version was not changed. Restart the computer, then run Setup again.";
             Assert.Equal(message, (await Assert.ThrowsAsync<IOException>(() => WindowsNativeInstalledSelection.OpenProductAsync(trust, path, CancellationToken.None))).Message);
             Assert.Equal(message, Assert.Throws<IOException>(() => WindowsNativeEpochFiles.CreateStoreIfAbsent(path)).Message);
         }

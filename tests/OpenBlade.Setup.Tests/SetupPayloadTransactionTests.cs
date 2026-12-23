@@ -1123,8 +1123,8 @@ public sealed class SetupPayloadTransactionTests
         InvalidOperationException failure = await Assert.ThrowsAsync<InvalidOperationException>(
             () => tree.CreatePlatform().StagePayloadAsync(CancellationToken.None));
 
-        Assert.Equal("Setup cannot tell whether OpenBlade still needs this folder: '" + ambiguous
-            + "'. Nothing was changed. Move it out of Program Files, then run Setup again. Delete it once OpenBlade works.", failure.Message);
+        Assert.Equal("Uninstall OpenBlade, then move these folders out of Program Files and run Setup again. "
+            + "Setup cannot tell if they are needed: " + Path.GetFileName(ambiguous), failure.Message);
         Assert.Equal([ambiguous], Directory.EnumerateFileSystemEntries(tree.ProgramFiles));
         Assert.True(File.Exists(Path.Combine(ambiguous, "evidence.txt")));
     }
@@ -1267,7 +1267,24 @@ public sealed class SetupPayloadTransactionTests
         // "delete" or "delete-journal") and path. A result is thrown instead.
         public Func<string, string, Exception?>? BeforeChange { get; init; }
         private void Change(string kind, string path) { if (BeforeChange?.Invoke(kind, path) is { } failure) { throw failure; } }
-        public FileStream OpenJournal(string path, FileMode mode) { Change("journal", path); return inner.OpenJournal(path, mode); }
+        public FileStream OpenJournal(string path, FileMode mode) { Change("journal", path); return new Journal(inner.OpenJournal(path, mode), JournalWriteFailure); }
+
+        // Asked before each line is written, as a full disk would refuse it.
+        public Func<Exception?>? JournalWriteFailure { get; init; }
+        private sealed class Journal(FileStream inner, Func<Exception?>? failure) : FileStream(inner.SafeFileHandle, FileAccess.ReadWrite, bufferSize: 0)
+        {
+            public override void Write(ReadOnlySpan<byte> buffer)
+            {
+                if (failure?.Invoke() is { } refused) { throw refused; }
+                base.Write(buffer);
+            }
+
+            protected override void Dispose(bool disposing)
+            {
+                base.Dispose(disposing);
+                if (disposing) { inner.Dispose(); }
+            }
+        }
         public void DeleteFile(string path) { Change("delete-journal", path); inner.DeleteFile(path); }
 
         public void CopyFile(string source, string destination)
@@ -1348,6 +1365,7 @@ public sealed class SetupPayloadTransactionTests
         public Task RemoveUninstallShortcutAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task InstallUninstallRegistrationAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RemoveUninstallRegistrationAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
+        public bool HoldsReplacedVersion() => throw new NotSupportedException();
         public Task InstallBundleOwnershipAsync(CancellationToken cancellationToken) => throw new NotSupportedException();
         public Task RestoreBundleOwnershipAsync(
             BundleOwnershipIdentity ownership,
