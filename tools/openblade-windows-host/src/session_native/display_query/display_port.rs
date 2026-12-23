@@ -1,38 +1,48 @@
-//! The function row's route into the manual brightness write.
+//! The function row's route into the manual display writes.
 //!
 //! The function-row role and the Display endpoint are separate features. The
 //! endpoint publishes its writer and brightness owner here once it holds the
 //! managed Display pipe, and withdraws them before it drains the owner. A
-//! display brightness key therefore reaches the panel only through the one
-//! WMI writer, write gate and recovery checkpoint, and only while this Agent
-//! owns the Display pipe, which a managed Agent then cannot hold.
-use super::{
-    brightness_write::WriteOutcome, observation::SharedBrightness, recovery::Status, write::Writer,
-};
+//! display brightness key and Fn+R therefore reach the panel only through the
+//! endpoint's one writer, write gate and recovery checkpoint, and only while
+//! this Agent owns the Display pipe, which a managed Agent then cannot hold.
+#[cfg(openblade_function_row_refresh)]
+use super::refresh_cycle::CycleOutcome;
+use super::{observation::SharedBrightness, write::Writer};
+#[cfg(openblade_function_row_brightness)]
 use openblade_platform_windows::function_row_hook::executor::Direction;
 use std::{
-    io,
     sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, atomic::AtomicBool},
     time::Duration,
 };
 
 /// How long a withdrawal waits for a running step before the drain: one
 /// admitted write's three two-second WMI calls and its reply read, with room
-/// for the gate. It bounds that wait only: the hook's step waits for the gate
-/// as managed's does, and a relayed one up to `RELAYED_GATE_WAIT`. A step
+/// for the gate; a refresh-rate change makes one CCD submission and its
+/// readback. A step may first read the display to resolve an earlier one; if
+/// its cancel comes during that read it submits nothing. It bounds that wait only: the hook's step waits for the gate as
+/// managed's does, and a relayed one up to `RELAYED_GATE_WAIT`. A step
 /// still running after it meets a draining owner, which makes it `Uncertain`
 /// through the checkpoint like any other lost worker.
 pub(in crate::session_native) const STEP_LIMIT: Duration = Duration::from_secs(8);
 
 /// How long a step the Razer-driver worker relays waits for the display
 /// operation gate; past it, or on the relay's cancel, it submits nothing.
-#[cfg(feature = "agent-snap-tap-driver-v1")]
+#[cfg(all(
+    openblade_function_row_brightness,
+    feature = "agent-snap-tap-driver-v1"
+))]
 pub(in crate::session_native) const RELAYED_GATE_WAIT: Duration = Duration::from_secs(4);
 
-/// The longest a relayed step runs: the gate wait, then its one write and its
-/// reply read, each within the brightness worker's own reply limit.
-#[cfg(feature = "agent-snap-tap-driver-v1")]
+/// The longest a relayed step runs: the gate wait, then the read that resolves
+/// an earlier unconfirmed step, its one write and its reply read, each within
+/// the brightness worker's own reply limit.
+#[cfg(all(
+    openblade_function_row_brightness,
+    feature = "agent-snap-tap-driver-v1"
+))]
 pub(in crate::session_native) const RELAYED_STEP_LIMIT: Duration = RELAYED_GATE_WAIT
+    .saturating_add(openblade_platform_windows::brightness::READ_LIMIT)
     .saturating_add(openblade_platform_windows::brightness::WRITE_LIMIT)
     .saturating_add(openblade_platform_windows::brightness::READ_LIMIT);
 
@@ -42,7 +52,7 @@ pub(in crate::session_native) const RELAYED_STEP_LIMIT: Duration = RELAYED_GATE_
 /// The slot holds only the route and a count of running steps, both whole
 /// after any panic, so a poisoned lock is used as is: a withdrawal must
 /// still withdraw, and a step still finds no route after it.
-pub(in crate::session_native) struct BrightnessPort<R = Route> {
+pub(in crate::session_native) struct DisplayPort<R = Route> {
     slot: Mutex<Slot<R>>,
     idle: Condvar,
     /// Told whether a route is published after each publication and
@@ -58,7 +68,7 @@ struct Slot<R> {
     running: usize,
 }
 
-impl<R> Default for BrightnessPort<R> {
+impl<R> Default for DisplayPort<R> {
     fn default() -> Self {
         Self {
             slot: Mutex::new(Slot {
@@ -77,10 +87,11 @@ pub(in crate::session_native) struct Route {
     brightness: SharedBrightness,
 }
 
-/// What one function-row step did.
+/// What one display brightness step did.
+#[cfg(openblade_function_row_brightness)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::session_native) enum StepOutcome {
-    /// The step changed the panel, and its readback shows this level.
+    /// The step changed the panel, and its readback confirms this level.
     Changed(u8),
     /// Nothing was submitted: the panel is already at the end of its range.
     Unchanged,
@@ -94,7 +105,7 @@ pub(in crate::session_native) enum StepOutcome {
 }
 
 /// Withdraws the route when dropped; `withdraw` also waits for running steps.
-pub(in crate::session_native) struct Publication<R = Route>(Arc<BrightnessPort<R>>);
+pub(in crate::session_native) struct Publication<R = Route>(Arc<DisplayPort<R>>);
 
 impl<R> Drop for Publication<R> {
     fn drop(&mut self) {
@@ -117,7 +128,7 @@ impl<R: Send + 'static> Publication<R> {
 }
 
 /// One running step; ending it may let a withdrawal proceed.
-struct Running<'a, R>(&'a BrightnessPort<R>);
+struct Running<'a, R>(&'a DisplayPort<R>);
 
 impl<R> Drop for Running<'_, R> {
     fn drop(&mut self) {
@@ -129,7 +140,7 @@ impl<R> Drop for Running<'_, R> {
     }
 }
 
-impl<R> BrightnessPort<R> {
+impl<R> DisplayPort<R> {
     fn slot(&self) -> MutexGuard<'_, Slot<R>> {
         self.slot.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -185,7 +196,7 @@ impl<R> BrightnessPort<R> {
     }
 }
 
-impl BrightnessPort {
+impl DisplayPort {
     pub(super) fn publish_route(
         self: &Arc<Self>,
         writer: Writer,
@@ -194,7 +205,7 @@ impl BrightnessPort {
         self.publish(Route { writer, brightness })
     }
 
-    /// Blocking: one step through the published route, waiting for the
+    /// Blocking: one brightness step through the published route, waiting for the
     /// display operation gate as managed's does.
     ///
     /// A step that copied the route just before the endpoint withdrew it
@@ -203,6 +214,7 @@ impl BrightnessPort {
     /// observes, so such a step is refused before any submission; one that
     /// passed the fence first is recorded through the checkpoint like any
     /// other.
+    #[cfg(openblade_function_row_brightness)]
     pub(in crate::session_native) fn step(
         &self,
         direction: Direction,
@@ -215,7 +227,10 @@ impl BrightnessPort {
     /// `RELAYED_STEP_LIMIT`: it waits at most `RELAYED_GATE_WAIT` for the
     /// gate, and a cancel ends that wait. Past either it is `Refused` with
     /// nothing submitted, on this thread, so nothing follows its answer.
-    #[cfg(feature = "agent-snap-tap-driver-v1")]
+    #[cfg(all(
+        openblade_function_row_brightness,
+        feature = "agent-snap-tap-driver-v1"
+    ))]
     pub(in crate::session_native) fn relayed_step(
         &self,
         direction: Direction,
@@ -224,6 +239,7 @@ impl BrightnessPort {
         self.run(direction, canceled, Some(RELAYED_GATE_WAIT))
     }
 
+    #[cfg(openblade_function_row_brightness)]
     fn run(
         &self,
         direction: Direction,
@@ -236,18 +252,36 @@ impl BrightnessPort {
         classify(
             route
                 .writer
-                .step_brightness(&route.brightness, direction, canceled, gate_wait),
+                .step_brightness(&route.brightness, direction, canceled, gate_wait)
+                .map(|(outcome, level)| (outcome.status, level)),
         )
+    }
+
+    /// Blocking: one Fn+R cycle through the published route, as `step`. A
+    /// cancel that arrives before the submission leaves the panel as it is;
+    /// a submitted change always runs to its readback.
+    #[cfg(openblade_function_row_refresh)]
+    pub(in crate::session_native) fn cycle_refresh(&self, canceled: &AtomicBool) -> CycleOutcome {
+        let Some((route, _running)) = self.enter() else {
+            return CycleOutcome::Unavailable;
+        };
+        // As in `classify`, a fatal error may follow a submission.
+        route
+            .writer
+            .cycle_refresh_rate(&route.brightness, canceled)
+            .unwrap_or(CycleOutcome::Uncertain)
     }
 }
 
 /// The step's outcome from the recorded operation. A fatal error may follow
 /// a submission, so it is uncertain; that includes a poisoned recovery or
 /// gate lock, which fails the operation after any admission it had.
-fn classify(result: io::Result<(WriteOutcome, Option<u8>)>) -> StepOutcome {
+#[cfg(openblade_function_row_brightness)]
+fn classify(result: std::io::Result<(super::recovery::Status, Option<u8>)>) -> StepOutcome {
+    use super::recovery::Status;
     match result {
-        Ok((_, Some(level))) => StepOutcome::Changed(level),
-        Ok((outcome, None)) => match outcome.status {
+        Ok((_, Some(shown))) => StepOutcome::Changed(shown),
+        Ok((status, None)) => match status {
             Status::Succeeded => StepOutcome::Unchanged,
             Status::Blocked | Status::Failed => StepOutcome::Refused,
             Status::Indeterminate => StepOutcome::Uncertain,
@@ -259,35 +293,23 @@ fn classify(result: io::Result<(WriteOutcome, Option<u8>)>) -> StepOutcome {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::session_native::display_query::observation::Snapshot;
 
-    fn outcome(status: Status) -> WriteOutcome {
-        WriteOutcome {
-            status,
-            error: None,
-            state: Snapshot::unavailable("test"),
-        }
-    }
-
+    #[cfg(openblade_function_row_brightness)]
     #[test]
     fn only_a_confirmed_change_carries_a_level() {
+        use crate::session_native::display_query::recovery::Status;
+        let without_level = |status| classify(Ok((status, None)));
         assert_eq!(
-            classify(Ok((outcome(Status::Succeeded), Some(40)))),
+            classify(Ok((Status::Succeeded, Some(40)))),
             StepOutcome::Changed(40)
         );
-        assert_eq!(
-            classify(Ok((outcome(Status::Succeeded), None))),
-            StepOutcome::Unchanged
-        );
+        assert_eq!(without_level(Status::Succeeded), StepOutcome::Unchanged);
         for status in [Status::Blocked, Status::Failed] {
-            assert_eq!(classify(Ok((outcome(status), None))), StepOutcome::Refused);
+            assert_eq!(without_level(status), StepOutcome::Refused);
         }
+        assert_eq!(without_level(Status::Indeterminate), StepOutcome::Uncertain);
         assert_eq!(
-            classify(Ok((outcome(Status::Indeterminate), None))),
-            StepOutcome::Uncertain
-        );
-        assert_eq!(
-            classify(Err(io::Error::other("worker lost"))),
+            classify(Err(std::io::Error::other("worker lost"))),
             StepOutcome::Uncertain
         );
     }
@@ -297,7 +319,7 @@ mod tests {
     #[tokio::test]
     async fn a_withdrawal_waits_for_a_running_step_before_the_drain() {
         use std::sync::{atomic::Ordering::SeqCst, mpsc};
-        let port = Arc::new(BrightnessPort::<u8>::default());
+        let port = Arc::new(DisplayPort::<u8>::default());
         let published = port.publish(1);
         let (entered, on_entered) = mpsc::channel();
         let (finish, on_finish) = mpsc::channel::<()>();
@@ -332,7 +354,7 @@ mod tests {
 
     #[test]
     fn the_wait_for_a_running_step_is_bounded() {
-        let port = Arc::new(BrightnessPort::<u8>::default());
+        let port = Arc::new(DisplayPort::<u8>::default());
         let published = port.publish(1);
         let (_, running) = port.enter().unwrap();
         drop(published);
@@ -343,10 +365,14 @@ mod tests {
 
     #[test]
     fn an_unpublished_port_is_unavailable() {
-        let port = BrightnessPort::default();
+        let port = DisplayPort::default();
+        let canceled = AtomicBool::new(false);
+        #[cfg(openblade_function_row_brightness)]
         assert_eq!(
-            port.step(Direction::Increase, &AtomicBool::new(false)),
+            port.step(Direction::Increase, &canceled),
             StepOutcome::Unavailable
         );
+        #[cfg(openblade_function_row_refresh)]
+        assert_eq!(port.cycle_refresh(&canceled), CycleOutcome::Unavailable);
     }
 }

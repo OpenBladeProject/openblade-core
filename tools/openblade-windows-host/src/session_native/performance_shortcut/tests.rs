@@ -352,6 +352,35 @@ fn a_fn_input_reset_cancels_only_a_pending_fn_p() {
     });
 }
 
+/// A suspend or resume runs the same managed reset, which no status brings: a
+/// Fn+P from before it is not sent after it.
+#[test]
+fn a_suspend_cancels_only_a_pending_fn_p() {
+    with_harness(|mut h| async move {
+        let server = h.serve();
+        h.shortcuts.observe(Some(status(|_| ())));
+        h.shortcuts.queue(Source::FunctionP);
+        settle().await;
+        assert_eq!(h.calls(), [Call::Preview(1, Some(0))]);
+        h.shortcuts.cancel_function_p();
+        h.shortcuts.cancel_function_p();
+        settle().await;
+        assert_eq!(h.calls(), [Call::Preview(1, None)]);
+        elapse(3000).await;
+        assert_eq!(h.calls(), []);
+        // The dedicated button's press survives, as managed keeps it.
+        h.shortcuts.queue(Source::DedicatedButton);
+        settle().await;
+        h.shortcuts.cancel_function_p();
+        settle().await;
+        assert!(matches!(h.calls()[..], [Call::Preview(2, Some(_))]));
+        elapse(3000).await;
+        assert!(matches!(h.calls()[..], [Call::Override(_), ..]));
+        h.stop.send(true).unwrap();
+        server.await.unwrap().unwrap();
+    });
+}
+
 #[test]
 fn nothing_selected_cycles_and_shows_the_service_s_message() {
     with_harness(|mut h| async move {

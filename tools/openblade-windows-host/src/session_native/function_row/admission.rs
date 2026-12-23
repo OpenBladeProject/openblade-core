@@ -15,14 +15,14 @@
 use std::{
     io,
     sync::{
-        Arc, Mutex, MutexGuard, Weak,
+        Arc, Mutex, MutexGuard, OnceLock, Weak,
         atomic::{AtomicBool, Ordering::Release},
     },
     time::{Duration, Instant},
 };
 
 use openblade_domain::{
-    default_fn_layer::catalog::{self, Profile},
+    default_fn_layer::catalog::{self, Profile, Shortcuts},
     fn_input_reset::Resets,
     function_row::{Actions, Backend, Device, Lifecycle, Observation, PrimaryMode, Status},
 };
@@ -69,6 +69,19 @@ pub(crate) enum DriverMode {
     Unknown,
     Inactive,
     Active,
+}
+
+/// What a Windows-hook run that owns the row does with it under the latest
+/// status, as managed `PublishWindowsFunctionRowStatus` tells them apart.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum RowInput {
+    /// Every key passes: no status admits the row.
+    #[default]
+    Paused,
+    /// The default Fn layer serves Fn+F1-F12.
+    Layer,
+    /// The row's own policy serves F1-F12.
+    Row,
 }
 
 /// What one verified status says about the function row.
@@ -142,6 +155,25 @@ impl Projection {
         }
     }
 
+    /// What an owning hook run does with the row. `admitted` is the layer's
+    /// input admission.
+    fn row_input(self, admitted: bool) -> RowInput {
+        if admitted
+            && self
+                .layer
+                .is_some_and(|profile| profile.allows(Shortcuts::FUNCTION_ROW))
+        {
+            RowInput::Layer
+        } else if self.device.is_some()
+            && self.driver_mode == DriverMode::Active
+            && self.primary.is_some()
+        {
+            RowInput::Row
+        } else {
+            RowInput::Paused
+        }
+    }
+
     /// The hook's observation: `performable` is what the Agent performs
     /// itself, beside what this status says the Service takes.
     pub(crate) fn observation(
@@ -210,6 +242,10 @@ struct State {
     resets: Resets,
     /// The layer shortcuts the Agent performs now; none until the role says.
     layer_shortcuts: LayerShortcuts,
+    /// The row's input under the latest status, and how many statuses there
+    /// were. The published status reads both; no expiry applies to them.
+    row_input: RowInput,
+    statuses: u32,
     sink: Option<Box<dyn Sink>>,
 }
 
@@ -297,6 +333,8 @@ pub(crate) struct Admission {
     /// How often managed would have run `ResetFunctionPInput`, moved on under
     /// the state's lock with what caused it, for the driver worker's Fn.
     fn_resets: watch::Sender<u32>,
+    /// Told of each reset, for the layer's queued actions.
+    on_reset: OnceLock<Box<dyn Fn() + Send + Sync>>,
 }
 
 impl Admission {
@@ -308,6 +346,7 @@ impl Admission {
             function_key: Some(Arc::clone(&function_key)),
             usage: Arc::default(),
             fn_resets: watch::Sender::default(),
+            on_reset: OnceLock::new(),
         });
         // Weak: the observer outlives no role, and a cycle would keep both.
         let listener: Weak<Self> = Arc::downgrade(&admission);
@@ -334,6 +373,8 @@ impl Admission {
             if reset {
                 self.count_reset();
             }
+            state.row_input = Projection::of(snapshot).row_input(state.resets.admitted());
+            state.statuses = state.statuses.wrapping_add(1);
             state.push(&self.usage);
             reset
         };
@@ -357,6 +398,24 @@ impl Admission {
         {
             let mut state = self.state();
             state.resets.interrupt();
+            state.row_input = RowInput::Paused;
+            self.count_reset();
+        }
+        self.release_fn();
+    }
+
+    /// A suspend or resume, as managed's power notification runs
+    /// `ResetFunctionPInput`: Fn reads released, the layer's queued actions
+    /// are dropped and Fn+R's running one is canceled before its submission.
+    /// The status stays, so a press after it is a new one. Windows waits for
+    /// the caller, so this takes only short locks and waits for no action.
+    #[cfg(any(
+        feature = "agent-session-power-relay-v1",
+        all(test, openblade_function_row_refresh)
+    ))]
+    pub(crate) fn reset_input(&self) {
+        {
+            let _state = self.state();
             self.count_reset();
         }
         self.release_fn();
@@ -370,15 +429,46 @@ impl Admission {
     }
 
     /// Managed `ResetFunctionPInput`: the layer forgets its Fn and pending
-    /// actions, and the shared observer `AssumeReleased`, outside the lock
-    /// because the observer calls back into it.
+    /// actions, its queued ones are canceled, and the shared observer
+    /// `AssumeReleased`, outside the lock because the observer calls back
+    /// into it.
     fn release_fn(&self) {
+        self.cancel_layer_actions();
         if let Some(sink) = &self.state().sink {
             sink.reset_layer_fn();
         }
         if let Some(function_key) = &self.function_key {
             function_key.assume_released();
         }
+    }
+
+    /// Call `cancel` for each reset, outside this admission's lock. The role
+    /// sets it once.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn on_reset(&self, cancel: Box<dyn Fn() + Send + Sync>) {
+        let set = self.on_reset.set(cancel);
+        debug_assert!(set.is_ok(), "one role observes the resets");
+    }
+
+    /// Managed `CancelBlade18FnActions` and `ClearPendingBlade18FnActions`.
+    pub(super) fn cancel_layer_actions(&self) {
+        if let Some(cancel) = self.on_reset.get() {
+            cancel();
+        }
+    }
+
+    /// Whether the latest status, still admitted at `now`, admits the layer's
+    /// input on a model whose layer has `shortcut`: a queued action's check
+    /// before it runs.
+    #[cfg(openblade_function_row_refresh)]
+    pub(super) fn admits_layer_shortcut(&self, shortcut: Shortcuts, now: Instant) -> bool {
+        let state = self.state();
+        state.resets.admitted()
+            && state
+                .status
+                .and_then(|status| status.layer)
+                .is_some_and(|profile| profile.allows(shortcut))
+            && state.valid_until.is_some_and(|until| now < until)
     }
 
     /// The subscription is still open: extend the lease from `now`.
@@ -436,6 +526,12 @@ impl Admission {
         let state = self.state();
         state.status.is_some_and(|status| status.layer.is_some())
             && state.valid_until.is_some_and(|until| now < until)
+    }
+
+    /// The row's input under the latest status, and the count of statuses.
+    pub(super) fn row_input(&self) -> (RowInput, u32) {
+        let state = self.state();
+        (state.row_input, state.statuses)
     }
 
     /// What the Razer-driver worker's relay forwards now: the Fn resets, and

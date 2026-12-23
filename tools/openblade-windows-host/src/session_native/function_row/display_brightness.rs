@@ -8,7 +8,7 @@
 //! (`Blocked`). The role does the same (`effects`, `service`), and a press
 //! the Service does not take, or that its status does not offer, takes this
 //! route: one step per press and per repeat, through the Display endpoint's
-//! brightness write and its checkpoint (`display_query::BrightnessPort`). As in managed,
+//! brightness write and its checkpoint (`display_query::DisplayPort`). As in managed,
 //! the step is not a manual display operation: it sets no manual hold and
 //! leaves display automation as it was (`Recovery::begin_step`).
 //! Only a confirmed change shows the OSD; managed shows none when WMI has no
@@ -16,7 +16,7 @@
 //! repeats, as managed drops its route when the controller throws. A refused
 //! one submitted nothing, so it reports `Unsupported` and the hook runs on,
 //! as managed's pump does after the error.
-use crate::session_native::display_query::{BrightnessPort, StepOutcome};
+use crate::session_native::display_query::{DisplayPort, StepOutcome};
 use openblade_platform_windows::{
     agent_diagnostics::{Event, FunctionRowNotice},
     function_row_hook::executor::{Direction, EffectOutcome},
@@ -30,17 +30,17 @@ pub(crate) trait Stepper: Send + Sync {
     fn step(&self, direction: Direction, canceled: &AtomicBool) -> StepOutcome;
 }
 
-impl Stepper for BrightnessPort {
+impl Stepper for DisplayPort {
     fn step(&self, direction: Direction, canceled: &AtomicBool) -> StepOutcome {
-        BrightnessPort::step(self, direction, canceled)
+        DisplayPort::step(self, direction, canceled)
     }
 }
 
 /// The route the Razer-driver worker's relay steps through: the same port,
 /// with the relayed step's bounded wait for the display operation gate
-/// (`BrightnessPort::relayed_step`).
+/// (`DisplayPort::relayed_step`).
 #[cfg(feature = "agent-snap-tap-driver-v1")]
-pub(crate) struct Relayed(pub(crate) Arc<BrightnessPort>);
+pub(crate) struct Relayed(pub(crate) Arc<DisplayPort>);
 
 /// One relayed panel step on the relay's own effects, as its port runs it
 /// off the runtime: the wire's direction and press flag, and the answer
@@ -192,9 +192,10 @@ impl KeyEffects {
                 }),
             ),
             // The Display endpoint's recovery record pauses every brightness
-            // write until an explicit read resolves the step (a poisoned lock
-            // or a lost worker fails every later write too), so the doubt is
-            // latched there: the run goes on, and this press's repeats stop.
+            // write until the next step's own read or an explicit one
+            // resolves this step (a poisoned lock fails every later write
+            // too), so the doubt is latched there: the run goes on, and this
+            // press's repeats stop.
             StepOutcome::Uncertain => (
                 EffectOutcome::Unsupported,
                 Some(FunctionRowNotice::DisplayBrightnessNotApplied {

@@ -95,6 +95,17 @@ struct State {
     sending: Option<Intent>,
 }
 
+impl State {
+    /// Cancel a pending Fn+P; a pending press of the dedicated button stays.
+    fn cancel_function_p(&mut self) -> Option<Intent> {
+        let discarded = self
+            .pump
+            .clear_if(|intent| intent.source == Source::FunctionP)?;
+        self.chain.complete(discarded.generation, false);
+        Some(discarded)
+    }
+}
+
 pub(crate) struct Shortcuts {
     state: Mutex<State>,
     wake: Notify,
@@ -208,24 +219,35 @@ impl Shortcuts {
                     true
                 }
             };
-            let discarded = reset
-                .then(|| {
-                    state
-                        .pump
-                        .clear_if(|intent| intent.source == Source::FunctionP)
-                })
-                .flatten();
-            if let Some(discarded) = discarded {
-                state.chain.complete(discarded.generation, false);
-            }
+            let discarded = reset.then(|| state.cancel_function_p()).flatten();
             (reset, discarded)
         };
-        if let Some(discarded) = discarded.filter(|intent| intent.target.is_some()) {
-            self.post_preview(discarded.generation, None);
-        }
+        self.discard_preview(discarded);
         if reset {
             // Outside the lock: the observer calls its listener.
             self.function_key.assume_released();
+        }
+    }
+
+    /// Managed `CancelPendingPerformanceShortcut(FunctionP)` for a suspend or
+    /// resume, whose `ResetFunctionPInput` no status brings. It takes only
+    /// short locks: Windows waits for the caller.
+    #[cfg(any(
+        test,
+        all(
+            feature = "agent-function-row-v1",
+            feature = "agent-session-power-relay-v1"
+        )
+    ))]
+    pub(crate) fn cancel_function_p(&self) {
+        let discarded = self.state().cancel_function_p();
+        self.discard_preview(discarded);
+    }
+
+    /// Clear the preview of a press that was canceled before its send.
+    fn discard_preview(&self, discarded: Option<Intent>) {
+        if let Some(discarded) = discarded.filter(|intent| intent.target.is_some()) {
+            self.post_preview(discarded.generation, None);
         }
     }
 
@@ -242,11 +264,8 @@ impl Shortcuts {
             }
             (discarded, state.sending.take())
         };
-        for intent in [discarded, sending].into_iter().flatten() {
-            if intent.target.is_some() {
-                self.post_preview(intent.generation, None);
-            }
-        }
+        self.discard_preview(discarded);
+        self.discard_preview(sending);
     }
 
     /// Managed `PerformanceShortcutTriggerPump`'s worker: send each press the
