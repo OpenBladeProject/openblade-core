@@ -73,7 +73,7 @@ internal sealed class TemporaryFullChargeQueryRunFactory : ITemporaryFullChargeQ
         {
             if (opened.Value is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     opened.Value, timeProvider, cleanupDrainTimeout, pendingDisposals).ConfigureAwait(false);
             }
 
@@ -82,7 +82,7 @@ internal sealed class TemporaryFullChargeQueryRunFactory : ITemporaryFullChargeQ
 
         if (cancellationToken.IsCancellationRequested)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 opened.Value, timeProvider, cleanupDrainTimeout, pendingDisposals).ConfigureAwait(false);
             return Failure(HidSessionFailureKind.Canceled);
         }
