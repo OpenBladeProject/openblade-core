@@ -598,13 +598,8 @@ When it asks depends on the installed Service:
   they differ, or Setup cannot read them, it refuses before its first change.
 - Running otherwise: the guardian returns the fans to Automatic and ends when
   Setup stops that Service. Setup gives it ten seconds after the stop and then
-  refuses. The installed files and the epoch are unchanged by then. A first
-  native install brings the managed version back. After a native version, and in
-  every uninstall, the Service stays registered but stopped, and the sign-in
-  tasks and shortcuts stay removed. An update, a repair and a return to the
-  managed version have also removed the uninstall entry. Windows starts the
-  Service again at the next restart. Running Setup again restores the rest, but
-  only if the reservation was archived.
+  refuses. The installed files and the epoch are unchanged by then, so Setup
+  puts the installed version back (see [After a refusal](#after-a-refusal)).
 
 A restart of the computer ends a guardian that stays, but keeps a pending
 reservation. Only the Service process that wrote the reservation archives it.
@@ -612,8 +607,56 @@ After that process has ended, the refusal does not clear by itself: the
 reservation has to be resolved by hand first.
 
 Setup asks again before it moves the payload folders, configures the Service for
-the version it installs, or removes files or data. It does not ask before it
-starts the previous Service again after a refusal.
+the version it installs, or removes files or data. Before it starts the previous
+Service again it asks a narrower question, which the next section describes.
+
+### After a refusal
+
+An install or uninstall can stop after it removed the sign-in tasks and
+shortcuts and stopped the Service. What follows depends on how far it came with
+the installed version, which SetupServiceTransition records:
+
+| Transition | Meaning | After a failure |
+| --- | --- | --- |
+| Unchanged, ManagedPrepared | The installed Service can run again, stopped or not. | Setup restores the tasks and shortcuts, and starts the Service if it ran before. |
+| NativeRetirementPossible | The retirement of the native epoch may have begun, or an earlier run left the epoch open. | Nothing is restored. Records and files stay, and the next run of Setup recovers from them. |
+| NativeRetired | The epoch is closed, or an earlier run ended while it closed it. Its Service cannot start again. | As above. |
+| RemovalPossible | An uninstall asked Windows to delete the Service. | As above. |
+
+A native epoch counts as unchanged until just before the first record of its
+retirement. WindowsNativeInstalledSelection checks everything before that write
+and sets RetirementMayHaveBegun at it, so a refusal by any of those checks leaves
+the version that can run. A write that failed is treated as made. A run that
+ended inside the retirement leaves the epoch selected. The next run sees that
+from the exit marker or `Retired.bin`, over which the launcher refuses the epoch
+(CanNoLongerStart).
+
+Setup restores the tasks and shortcuts first and the Service last. A start can
+take long or fail, and Windows starts the Service at the next restart anyway,
+but only Setup puts the rest back. The Service also has its own time limit, 150
+seconds, after the 60 seconds for everything else. Before it starts a native
+Service, Setup checks that the epoch is still selected and that Windows still
+names its image, releases the epoch's files, and waits for the old process to
+end. It then requires the same readiness as after an install, from that image,
+within 30 seconds. The service configuration of a native version is not written.
+
+Windows starts a crashed Service again by itself. When Setup finds the Service
+starting or running, it does not start it, and requires the same readiness.
+
+Setup starts no Service, managed or native, while a guardian may own the fans:
+when the reservation is open and a guardian process runs, or cannot be
+identified. The Service would find the reservation and block its own hardware
+access, but the guardian would still hold the fans. Setup then restores
+everything else and says that OpenBlade was not started. The other two cases
+allow the start:
+
+- No reservation, but a guardian process: the Service archives the reservation
+  only after it saw the guardian return the fans and end its ownership.
+- A reservation, but no guardian process: nothing is left to meet. The Service
+  blocks its hardware access until the reservation is resolved, as it does when
+  Windows starts it.
+
+A restart of the computer ends the guardian and starts the Service.
 
 ### An ordinary Setup over a native version
 
@@ -671,6 +714,12 @@ real service control manager, registry, PawnIO or native store for more. After
 each step the rehearsal asks both Services whether
 they may take control and requires the expected answer. A skipped test there is
 a known gap and names the code that causes it.
+
+`SetupRestorationRehearsalTests` refuses each command at every step before the
+retirement and after its first record, fails the restoration as well, and ends
+Setup at every write of a run that restores. RehearsedWindows blocks the
+hardware access of a Service that starts beside a reservation, and fails every
+rehearsal in which Setup starts one while a guardian may own the fans.
 
 `NativeGuardianRehearsalTests` does the same for packages with the Fan Stop
 guardian, which it admits for each test: every change between two roles, three
@@ -852,7 +901,14 @@ What Setup reports:
 
 | Message | State |
 | --- | --- |
-| "The previous version of OpenBlade was restored" | The managed Service runs and passed its health check, or it is "left stopped, as it was before". |
+| "The previous version of OpenBlade was restored" | The previous Service, managed or native, runs and passed its health check, or it is "left stopped, as it was before". |
+| "Setup did not remove OpenBlade" | An uninstall was refused before it removed anything for good. The Service runs again, or is "still stopped, as it was before". |
+| "Setup did not finish and could not put everything back" | The files are the previous ones, or the message names the folder that holds them. The Service, a startup entry or a shortcut may be missing. Restart the computer, which also starts the Service, then run Setup again. |
+| "OpenBlade was not started again, because Fan Stop may still control the fans" | Everything else was put back. Restart the computer. |
+| "Setup did not finish, and OpenBlade may be stopped" | Setup could not confirm that the installed version can run again, and restored nothing. Restart the computer, then run the same installer again. |
+| "the installed version of OpenBlade can no longer start" | Its epoch is closed, or an earlier run ended while it closed it. Restart the computer, then run the same installer again. |
+| "Setup did not finish removing OpenBlade" | OpenBlade "may be stopped", or it "can no longer start", as in the two rows above. Restart the computer, then remove OpenBlade again. |
+| "Fan Stop has not finished" | The reservation is pending. When the message returns after a restart, the reservation has to be resolved by hand. |
 | "Repair is needed" | The previous files are back and the epoch is open. The Service is stopped, and the startup entries and shortcuts are not restored. Run the native installer again. |
 | "This installer takes over from a running version of OpenBlade, and OpenBlade is not running" | A mailbox package found no running managed Service. Run the previous version's installer, then the native one. |
 | "Setup could not move an unfinished installation" | Another program holds a file of an abandoned preparation. Restart the computer, then run the native installer again. |
