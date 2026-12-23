@@ -1,6 +1,12 @@
 //! Prelisted fake-I/O installed dispatcher tests. Every root, SID, authority,
 //! metadata sample and native port is injected before a default resolver exists.
 use super::*;
+#[cfg(feature = "service-fan-mutation-v2")]
+#[path = "cleanup_admission.rs"]
+mod cleanup_admission;
+#[cfg(feature = "service-cooling-pad-v1")]
+#[path = "cooling_pad.rs"]
+mod cooling_pad;
 #[path = "disconnect.rs"]
 mod disconnect;
 #[cfg(feature = "service-keyboard-driver-mode-v1")]
@@ -616,6 +622,8 @@ impl Files for CustodialMemory {
 type CustodyHook = dyn Fn(&Custody) + Send + Sync;
 struct Custody {
     me: std::sync::Weak<Custody>,
+    // The loaded origin's lifetime, which the rig's Stop revokes.
+    origin: Arc<crate::origin_lifetime::Lifetime>,
     // Runs once, as the first cleanup row of this progress reaches the
     // custody and before its admission: after the permit's own
     // authorization of that row (`CustodialMemory::replace_cleanup`).
@@ -672,6 +680,8 @@ struct Custody {
     lifecycle: crate::scm_host::Lifecycle,
     activations: AtomicUsize,
     retired: AtomicBool,
+    // Whether the source's drain has ended its origin (`StatusOrigin::revoke`).
+    origin_revoked: AtomicBool,
     // One SCM notice delivered inside a later fresh authorization, after the
     // caller read its epoch: the race a second power notice can win. It
     // lands in the authorization after `notice_skip` others have passed.
@@ -713,6 +723,7 @@ impl Custody {
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
             laptop: Default::default(),
             me: me.clone(),
+            origin: Arc::default(),
             current_sid: StdMutex::new(SID.into()),
             current_session: AtomicUsize::new(7),
             current_console: AtomicBool::new(true),
@@ -743,6 +754,7 @@ impl Custody {
             lifecycle: Default::default(),
             activations: AtomicUsize::new(0),
             retired: AtomicBool::new(false),
+            origin_revoked: AtomicBool::new(false),
             notice_skip: AtomicUsize::new(0),
             refuse_at: AtomicUsize::new(0),
             notice_during_authorize: StdMutex::new(None),
@@ -833,8 +845,8 @@ impl ReadCustody for Custody {
             generation: [self.generation.load(Ordering::Acquire); 32],
         })
     }
-    // `ReadLease`'s low-power and display-off scopes: `authorize` at the
-    // scope's own gate generation (`CleanupScope::fence`).
+    // `ReadLease`'s low-power, display-off and left-pad scopes: `authorize`
+    // at the scope's own gate generation (`CleanupScope::fence`).
     #[cfg(any(
         feature = "service-keyboard-driver-mode-v1",
         all(
@@ -1028,13 +1040,7 @@ impl Fresh for Custody {
     }
     fn verify_health(&self) -> io::Result<()> {
         self.verify_integrity()?;
-        if self.fatal_health.load(Ordering::Acquire) {
-            return Err(
-                crate::installed::readiness::thermal_mutation::fatal_admission(
-                    "injected controller admission lock poisoned",
-                ),
-            );
-        }
+        self.verify_controllers()?;
         self.lifecycle.verify_health()
     }
     fn authorize(&self) -> Option<ReadAdmission> {
@@ -1250,6 +1256,16 @@ impl Fresh for PinnedFresh {
     }
 }
 impl Custody {
+    fn verify_controllers(&self) -> io::Result<()> {
+        if self.fatal_health.load(Ordering::Acquire) {
+            return Err(
+                crate::installed::readiness::thermal_mutation::fatal_admission(
+                    "injected controller admission lock poisoned",
+                ),
+            );
+        }
+        Ok(())
+    }
     /// Blocks in the armed owned-Stop or cleanup authorization, as a slow
     /// Windows supplier would (`owned_stop_stall`). A job on paused time
     /// (`Fixture::worker`) measures its own progress on that clock, so the
@@ -1287,88 +1303,8 @@ fn advance_paused_clock(by: Duration) {
     let mut context = std::task::Context::from_waker(std::task::Waker::noop());
     let _ = advance.as_mut().poll(&mut context);
 }
-/// Test model of `CleanupGuard`: the Service's cleanup admission, with no
-/// console session, SID or logon, at the lifecycle fence its scope pinned.
-/// Every authorization runs the native order (`thermal_native::admit_cleanup`)
-/// over the model's suppliers: fresh health for origin trust, the pinned
-/// fence, a known Windows AC line status, `fresh_refuse` (every refused
-/// Windows supplier) and `controller` for power and controllers, and the
-/// passed custody's cleanup admission of the scope.
 #[cfg(feature = "service-fan-mutation-v2")]
-use crate::installed::readiness::thermal_native::{Denial, admit_cleanup};
-#[cfg(feature = "service-fan-mutation-v2")]
-struct CleanupFresh {
-    custody: Arc<Custody>,
-    passed: Arc<dyn ReadCustody>,
-    scope: CleanupScope,
-    epoch: u64,
-}
-#[cfg(feature = "service-fan-mutation-v2")]
-impl CleanupFresh {
-    fn capture(
-        custody: Arc<Custody>,
-        passed: Arc<dyn ReadCustody>,
-        scope: CleanupScope,
-    ) -> io::Result<Arc<dyn Cleanup>> {
-        Fresh::verify_health(custody.as_ref())?;
-        let epoch = scope
-            .fence(&custody.lifecycle)
-            .ok_or(io::ErrorKind::PermissionDenied)?;
-        let fresh = Self {
-            custody,
-            passed,
-            scope,
-            epoch,
-        };
-        // As `CleanupGuard::capture`: a refusal whose cause is fatal is
-        // reported as fatal by the health check after it.
-        let proof = fresh.admit(scope);
-        Fresh::verify_health(fresh.custody.as_ref())?;
-        proof.map_err(Denial::error)?;
-        Ok(Arc::new(fresh))
-    }
-    fn admit(&self, scope: CleanupScope) -> Result<ReadAdmission, Denial> {
-        let c = &self.custody;
-        c.stall_owned_stop();
-        admit_cleanup(
-            || Fresh::verify_health(c.as_ref()).is_ok(),
-            || Some(true),
-            || scope.fence(&c.lifecycle) == Some(self.epoch),
-            || {
-                if c.fresh_refuse.load(Ordering::Acquire) || c.on_battery().is_none() {
-                    Err(Denial::Admission)
-                } else if c.controller.load(Ordering::Acquire) {
-                    Err(Denial::CompetingController)
-                } else {
-                    Ok(())
-                }
-            },
-            || self.passed.authorize_cleanup(scope),
-        )
-    }
-}
-#[cfg(feature = "service-fan-mutation-v2")]
-impl Cleanup for CleanupFresh {
-    fn scope(&self) -> CleanupScope {
-        self.scope
-    }
-    fn on_battery(&self) -> Option<bool> {
-        self.custody.on_battery()
-    }
-    fn verify_health(&self) -> io::Result<()> {
-        Fresh::verify_health(self.custody.as_ref())
-    }
-    fn authorize(&self) -> Option<ReadAdmission> {
-        self.admit(self.scope).ok()
-    }
-    #[cfg(all(
-        feature = "service-hyperboost-v1",
-        feature = "service-profile-triggers-v1"
-    ))]
-    fn authorize_in_flight(&self) -> Option<ReadAdmission> {
-        self.admit(self.scope.in_flight()).ok()
-    }
-}
+use cleanup_admission::capture_cleanup;
 struct Origin(Arc<crate::loaded_origin::lifetime::Lifetime>, Arc<Custody>);
 impl StatusOrigin for Origin {
     fn power_epoch(&self) -> Option<u64> {
@@ -1380,8 +1316,12 @@ impl StatusOrigin for Origin {
     fn verify(&self) -> io::Result<()> {
         self.0.verify()
     }
-    fn revoke(&self) {
+    fn normal_stop(&self) {
         self.0.stop();
+    }
+    fn revoke(&self) {
+        self.1.origin_revoked.store(true, Ordering::Release);
+        self.0.lose_trust();
     }
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         Ok(())
@@ -1462,12 +1402,16 @@ struct HyperBoostProbes {
     /// until their job cancels them, as the native scan stops between its
     /// enumeration calls. 0 holds none.
     gate_stall_from: Arc<AtomicUsize>,
+    /// Runs inside each request gate's or exit's pad scan, before its result.
+    on_gate_scan: Arc<StdMutex<Option<ScanHook>>>,
     /// The gate scans that ended at their job's cancellation.
     gate_cancellations: Arc<AtomicUsize>,
     /// `None`: a read that fails.
     journal: Arc<std::sync::Mutex<Option<Option<Vec<u8>>>>>,
     journal_reads: Arc<AtomicUsize>,
 }
+#[cfg(feature = "service-hyperboost-v1")]
+type ScanHook = Arc<dyn Fn() + Send + Sync>;
 #[cfg(feature = "service-hyperboost-v1")]
 impl HyperBoostProbes {
     const STALL_UNTIL_CANCELLED: u8 = 1;
@@ -1483,6 +1427,7 @@ impl HyperBoostProbes {
             status_stall: Arc::default(),
             status_reads: Arc::default(),
             gate_stall_from: Arc::default(),
+            on_gate_scan: Arc::default(),
             gate_cancellations: Arc::default(),
             journal: Arc::new(std::sync::Mutex::new(Some(None))),
             journal_reads: Arc::default(),
@@ -1528,8 +1473,9 @@ impl HyperBoostProbes {
             self.observations.clone(),
         );
         let (journal, reads) = (self.journal.clone(), self.journal_reads.clone());
-        let (stall, cancellations) = (
+        let (stall, inside, cancellations) = (
             self.gate_stall_from.clone(),
+            self.on_gate_scan.clone(),
             self.gate_cancellations.clone(),
         );
         Probes::new(
@@ -1551,6 +1497,10 @@ impl HyperBoostProbes {
                         break;
                     }
                     std::thread::sleep(Duration::from_millis(1));
+                }
+                let inside = inside.lock().unwrap().clone();
+                if let Some(inside) = inside {
+                    inside();
                 }
                 let next = script.lock().unwrap().pop_front();
                 next.unwrap_or(*pad.lock().unwrap())
@@ -1872,7 +1822,7 @@ impl Rig {
         #[cfg(feature = "service-hyperboost-v1")]
         runtime.read_hyperboost(hyperboost.probes());
         let metadata = Arc::new(AtomicU8::new(0));
-        let origin = Arc::new(crate::loaded_origin::lifetime::Lifetime::default());
+        let origin = custody.origin.clone();
         #[cfg(feature = "service-hyperboost-v1")]
         let observed_hyperboost = hyperboost.status_probes();
         #[cfg(not(feature = "service-hyperboost-v1"))]
@@ -2024,7 +1974,10 @@ impl Rig {
     }
     /// Starts the Static renderer on a lit keyboard through an accepted
     /// `setLightingOverride`: managed's owned lighting policy scenario.
-    #[cfg(feature = "service-lighting-policy-v1")]
+    #[cfg(any(
+        feature = "service-lighting-policy-v1",
+        feature = "service-cooling-pad-v1"
+    ))]
     async fn start_static_renderer(&self) {
         const STATIC: &str = r#"{"effect":1,"color":{"red":200,"green":10,"blue":5},"brightness":10,"parameters":{"kind":"static","color":{"red":200,"green":10,"blue":5}},"logoMode":null}"#;
         self.port.state.lock().unwrap().lighting = [0x40, 1, 0];
@@ -6103,6 +6056,25 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
     assert_eq!(r.port.state.lock().unwrap().sent.len(), sent);
 }
 
+/// A rig whose fixed fans this process wrote and whose console user has
+/// signed out since, with the Service's cleanup admission as `Runtime::native`
+/// composes it, or without it.
+#[cfg(feature = "service-fan-mutation-v2")]
+async fn signed_out_fan_owner(composed: bool) -> Rig {
+    let r = fan_rig_with(0, 0, 2);
+    r.custody.scoped_fresh.store(true, Ordering::Release);
+    r.get().await;
+    let outcome = r.request(fan_request(101, Some(1), 3700)).await;
+    assert_eq!(outcome["result"]["status"], 1, "{outcome}");
+    if composed {
+        let custody = r.custody.clone();
+        r.runtime
+            .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
+    }
+    r.custody.current_console.store(false, Ordering::Release);
+    r
+}
+
 /// With nobody signed in, so the owner's own console capture refuses,
 /// owned Stop hands manual fans back under the Service's cleanup admission
 /// (`CleanupGuard`), which fan mutation composes without the keyboard owner;
@@ -6111,23 +6083,47 @@ async fn fan_v2_stop_refusal_is_one_shot_and_saved_nonfan_fields_survive() {
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_without_a_console_user_hands_fans_back() {
     for composed in [true, false] {
-        let r = fan_rig_with(0, 0, 2);
-        r.custody.scoped_fresh.store(true, Ordering::Release);
-        r.get().await;
-        let outcome = r.request(fan_request(101, Some(1), 3700)).await;
-        assert_eq!(outcome["result"]["status"], 1, "{outcome}");
-        if composed {
-            let custody = r.custody.clone();
-            r.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
-        }
-        r.custody.current_console.store(false, Ordering::Release);
+        let r = signed_out_fan_owner(composed).await;
         r.origin.stop();
         let stopped = r.drain().await;
         assert_eq!(stopped.is_ok(), composed, "{composed}");
         let fans = r.port.state.lock().unwrap().fans;
         assert_eq!(fans, if composed { [0, 0] } else { [1, 1] }, "{composed}");
+    }
+}
+
+/// The handback under the Service's cleanup admission takes it again before
+/// every row and setter: a competing controller that appears as a setter is
+/// sent leaves that setter's row unsettled, sends nothing after it and fails
+/// the Stop.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_ends_at_a_controller_between_its_setters() {
+    for (setter, fans, expected) in [
+        (1, [0, 1], &[31, 40][..]),
+        (2, [0, 0], &[31, 40, 41, 42][..]),
+    ] {
+        let r = signed_out_fan_owner(true).await;
+        let before = r.port.state.lock().unwrap().writes;
+        let rows = fan_rows(&r).len();
+        let custody = Arc::downgrade(&r.custody);
+        r.port.state.lock().unwrap().before_write = Some(Arc::new(move |number| {
+            if number == before + setter {
+                let custody = custody.upgrade().unwrap();
+                custody.controller.store(true, Ordering::Release);
+            }
+        }));
+        r.origin.stop();
+        assert!(r.drain().await.is_err(), "{setter}");
+        let state = r.port.state.lock().unwrap();
+        assert_eq!((state.writes - before, state.fans), (setter, fans));
+        drop(state);
+        let progress: Vec<_> = fan_rows(&r)[rows..]
+            .iter()
+            .map(|row| row["progress"].as_u64().unwrap())
+            .collect();
+        assert_eq!(progress, expected, "{setter}");
+        assert!(r.storage.outstanding_fan(), "{setter}");
     }
 }
 
@@ -6262,9 +6258,8 @@ async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
         let rows = fan_rows(&r).len();
         if !signed_in {
             let custody = r.custody.clone();
-            r.runtime.read_cleanup(move |passed, scope| {
-                CleanupFresh::capture(custody.clone(), passed, scope)
-            });
+            r.runtime
+                .read_cleanup(move |passed, scope| capture_cleanup(custody.clone(), passed, scope));
             r.custody.current_console.store(false, Ordering::Release);
         }
         r.origin.stop();
