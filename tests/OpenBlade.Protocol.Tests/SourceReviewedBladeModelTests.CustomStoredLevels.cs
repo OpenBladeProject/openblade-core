@@ -79,7 +79,7 @@ public sealed partial class SourceReviewedBladeModelTests
     }
 
     // Synapse can store a pair this model does not offer in OpenBlade: Boost where OpenBlade
-    // does not offer it, or High/High on 029D and 02C5. No model may refuse Custom over that.
+    // does not offer it, or High/High on 029D, 02C5 and 0255. No model may refuse Custom over that.
     public static TheoryData<int, byte, byte> StorablePairs
     {
         get

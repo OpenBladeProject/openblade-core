@@ -60,7 +60,7 @@ internal sealed partial class ExperimentalBladePort
     // read would keep the laptop out of Custom, inside it, or in an unrecoverable write
     // pause. That covers every CPU level Synapse stores, with a GPU level this model offers:
     // Boost where OpenBlade does not offer it (595 lists it, but Razer ties it to an EC
-    // update), overclocking, and High/High on 029D and 02C5. Any other value still fails.
+    // update), overclocking, and High/High on 029D, 02C5 and 0255. Any other value still fails.
     private async Task<StoredCustomLevels> ReadStoredCustomLevelsAsync(
         CancellationToken cancellationToken, bool includeMaximumFans = true)
     {

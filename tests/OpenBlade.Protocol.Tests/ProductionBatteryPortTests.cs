@@ -2898,6 +2898,50 @@ public sealed partial class ProductionBatteryPortTests
                 .Select(command => Convert.ToHexString(command.Arguments.Span)).ToArray());
     }
 
+    // Manual fans in Custom reapply the CPU and GPU levels, so they need known ones.
+    [Theory]
+    [InlineData(FanMode.Fixed)]
+    [InlineData(FanMode.Maximum)]
+    public async Task StoredSynapseCustomLevels_RefuseManualFanEntryBeforeAnyWrite(FanMode mode)
+    {
+        var session = new ScriptedSession(
+            Success([0x01, 0x01, 0x04, 0x00]), Success([0x01, 0x02, 0x04, 0x00]),
+            Success([0x01, 0x01, 0x03]), Success([0x01, 0x02, 0x02]));
+        await using var port = CreateStoredLevelFanPort(session);
+
+        BladeWriteException error = await Assert.ThrowsAsync<BladeWriteException>(() => port.SetFanControlAsync(
+            new FanControlSettings(mode, 4000, ManualFanCurve.Default), default));
+
+        Assert.Equal(WriteSubmissionState.KnownNotApplied, error.SubmissionState);
+        Assert.DoesNotContain(session.Commands, command => command.CommandId < 0x80);
+    }
+
+    [Fact]
+    public async Task StoredSynapseCustomLevels_ReleaseManualFansThroughBalanced()
+    {
+        var session = new ScriptedSession(
+            Success([0x01, 0x01, 0x04, 0x01]), Success([0x01, 0x02, 0x04, 0x01]),
+            Success([0x01, 0x01, 0x04]), Success([0x01, 0x02, 0x02]),
+            Success([0x11, 0x11]), Success([0x01, 0x01, 0x00, 0x00]),
+            Success([0x11, 0x11]), Success([0x01, 0x02, 0x00, 0x00]),
+            Success([0x01, 0x01, 0x00, 0x00]), Success([0x01, 0x02, 0x00, 0x00]));
+        await using var port = CreateStoredLevelFanPort(session);
+
+        await port.SetFanControlAsync(
+            new FanControlSettings(FanMode.Automatic, 4000, ManualFanCurve.Default), default);
+
+        Assert.Equal(["01010000", "01020000"],
+            session.Commands.Where(command => command.CommandId < 0x80)
+                .Select(command => Convert.ToHexString(command.Arguments.Span)).ToArray());
+    }
+
+    private static ProductionBatteryPort CreateStoredLevelFanPort(ScriptedSession session) => CreatePort(
+        session,
+        Catalog([.. MaximumCapabilityFixtures(), .. CustomPerformanceFixtures()]),
+        AcceptedAdapterPowerReadEvidence(),
+        admittedAdapterPowerStates: AdapterPowerProtocol.SynapseAdapterStates,
+        supportsDirectManualFanTransitions: true);
+
     [Theory]
     [InlineData(5, 1)]
     [InlineData(1, 3)]
