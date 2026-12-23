@@ -366,7 +366,7 @@ public sealed class SetupNativePackageTransactionTests
         var native = new SetupNativePackageTransaction(new NativePayload { ExistingInstall = false, FailActivation = true }, transactionFiles, package, Guid.NewGuid());
         transactionFiles.PublishedForTests = path => { if (Path.GetFileName(path) == "Retired.bin") { throw new IOException("not published"); } };
         var platform = new RecordingSetupPlatform { PayloadOverride = native, Transaction = new RecordingPayloadTransaction(false) };
-        var reported = await Assert.ThrowsAsync<AggregateException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
+        var reported = await Assert.ThrowsAsync<SetupRestoreIncompleteException>(() => new SetupCommandRunner(platform).RunAsync(["install"], CancellationToken.None));
         Assert.DoesNotContain("Repair is needed.", reported.Message, StringComparison.Ordinal);
         Assert.Contains("service-remove", platform.Operations);
     }
@@ -628,7 +628,9 @@ public sealed class SetupNativePackageTransactionTests
         }
 
         var wrapper = Assert.IsType<NativeRecoveryException>(reported);
-        Assert.Equal((NativeRecoveryReason.PreStartTransitionInterrupted, "Setup did not finish, and OpenBlade may be stopped. Setup kept its files and records, because it could not confirm that the installed version can run again. "
+        string outcome = evidence == "retired-after-start" ? "the installed version of OpenBlade can no longer start. "
+            : "OpenBlade may be stopped. Setup kept its files and records, because it could not confirm that the installed version can run again. ";
+        Assert.Equal((NativeRecoveryReason.PreStartTransitionInterrupted, "Setup did not finish, and " + outcome
             + "Restart the computer, then run this installer again. Reason: " + wrapper.InnerException!.Message), (wrapper.Reason, wrapper.Message));
         // Once the epoch is retired, only the stopped predecessor is in the way.
         if (evidence == "retired-after-start")

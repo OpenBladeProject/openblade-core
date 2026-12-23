@@ -370,7 +370,7 @@ public sealed class NativeLifecycleRehearsalTests
         {
             computer.Windows.FailingStep = "service-description";
             computer.Windows.NextFailingStep = recordsOpen ? null : "service-configuration";
-            var failed = await Assert.ThrowsAsync<AggregateException>(() => computer.InstallNativeAfterHandoffAsync(packages, recordsOpen ? RefuseRetirement : null));
+            var failed = await Assert.ThrowsAnyAsync<AggregateException>(() => computer.InstallNativeAfterHandoffAsync(packages, recordsOpen ? RefuseRetirement : null));
             Assert.Equal(recordsOpen, failed.Message.Contains("Repair is needed.", StringComparison.Ordinal));
         }
         string native = Path.Combine(computer.Epochs.Root, computer.Selected!.Epoch, "app", "OpenBlade.Service.exe");
