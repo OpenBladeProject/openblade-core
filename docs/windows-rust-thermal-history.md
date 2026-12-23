@@ -283,6 +283,10 @@ The start is one full authentication. The cost of a row still grows with the
 active tail it checks and rewrites, at most one segment: 18 / 29 with a full
 one.
 
+The measurement now runs over an owner history whose first 64 runs are sealed.
+That changes no row: with 0 and 16 segments a start costs 2 / 2 and 188 / 194, a
+row 3 / 14 and 5 / 13, and a preset request 18 / 86 and 21 / 79.
+
 ### Whether segments ever need folding
 
 Not for the features that ship today. A segment holds about 550 preset changes
