@@ -1266,6 +1266,25 @@ public sealed class SetupCommandRunnerTests
         Assert.DoesNotContain("service-install", platform.Operations);
     }
 
+    [Fact]
+    public async Task Install_NativeRecoveryAlsoReportsAMarkerItCouldNotReturn()
+    {
+        var marker = new IOException("the registry is not available");
+        var platform = new RecordingSetupPlatform
+        {
+            ServiceExists = true,
+            PredecessorKind = SetupServicePredecessorKind.Native,
+            Transaction = new RecordingPayloadTransaction(true),
+            FailurePoint = "tray-stop",
+            ObserveOperation = operation => { if (operation == "bundle-ownership-remove") { throw marker; } },
+        };
+        var reported = await Assert.ThrowsAsync<NativeRecoveryException>(
+            () => new SetupCommandRunner(platform).RunAsync(BundleManaged("install"), CancellationToken.None));
+        var causes = Assert.IsType<AggregateException>(reported.InnerException).InnerExceptions;
+        Assert.Equal("tray-stop failed", causes[0].Message);
+        Assert.Same(marker, causes[1]);
+    }
+
     private static void AssertEndsWith(IReadOnlyList<string> actual, IReadOnlyList<string> expected)
     {
         Assert.True(actual.Count >= expected.Count);

@@ -262,7 +262,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
                     : nativeService ? SetupServicePredecessorKind.UnopenedNative
                     : SetupServicePredecessorKind.Managed,
                 ExecutablePath = managedPath,
-                ManagedStartRefusal = nativeService ? null : DescribeManagedStartRefusal(store),
+                ManagedStartRefusal = DescribeManagedStartRefusal(store),
             },
             new(
                 tray,
