@@ -85,6 +85,8 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
     internal Func<WindowsNativeEpochFiles> OpenNativeProductStore { get; set; } = WindowsNativeEpochFiles.CreateOrOpenProductForInstall;
     internal Func<WindowsNativeEpochFiles> OpenManagedHandoffStore { get; set; } =
         () => WindowsNativeEpochFiles.OpenProtected(WindowsNativeEpochFiles.ManagedHandoffRoot);
+    // The installed Service that a native install starts and then verifies.
+    internal SetupNativeReadinessAdapters NativeReadiness { get; set; } = SetupNativeReadinessAdapters.Windows;
     internal void BindExistingNativeSelection(WindowsNativeInstalledSelection? selection)
     {
         priorNativeSelection = selection;
@@ -357,7 +359,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         {
             BindSelectedNativeTransaction(new SetupNativePackageTransaction(payload,
                 OpenNativeProductStore(), selectedNativePackage, nativeRequest,
-                managedTransfer: managedTransfer));
+                readiness: NativeReadiness, managedTransfer: managedTransfer));
             managedTransfer = null;
             selectedNativePackage = null;
             return selectedNativeTransaction ?? throw new InvalidOperationException("Native selection was not bound.");
