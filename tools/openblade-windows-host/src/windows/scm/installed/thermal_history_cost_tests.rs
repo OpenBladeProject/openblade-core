@@ -6,9 +6,12 @@
 #![allow(unsafe_code)]
 use super::super::fixture::{OwnerRoot, reservation};
 use super::*;
-use crate::installed::readiness::{
-    mailbox_read::CleanupScope,
-    thermal_storage::{Files, Storage},
+use crate::{
+    installed::readiness::{
+        mailbox_read::CleanupScope,
+        thermal_storage::{Files, Storage},
+    },
+    native_package::Undrained,
 };
 use openblade_domain::thermal_mutation::{Preset, Progress};
 use std::{
@@ -107,7 +110,21 @@ fn the_cost_of_a_row_by_sealed_segments() {
         }
         full.extend(rows);
     }
+    // An installation that started 65 times before, whose first 64 owner runs
+    // this start folds.
+    for run in 1..=65 {
+        let mut store = open();
+        let earlier = Record {
+            process: format!("{run}:2"),
+            nonce: format!("{run:064x}"),
+            ..reservation('1')
+        };
+        store.activate_injected(earlier).unwrap();
+        store.retire_active().unwrap();
+    }
     let mut store = open();
+    continuity::clean_end(&Undrained::of(&[]), &mut store).unwrap();
+    assert_eq!(store.files.sealed, 1);
     store.activate_injected(reservation(OWNER)).unwrap();
     println!(
         "sealed | start | read again | one row | preset request | fixed fan | Stop handback \
