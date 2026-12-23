@@ -996,10 +996,12 @@ fn a_record_s_step_members_claim_only_uncertain_fields_under_a_pause() {
             load(hold, true, none, members(true, true, true)),
             ((hold, true, none), none, none)
         );
-        assert_eq!(
-            load(hold, false, none, members(true, true, true)),
-            ((hold, false, none), none, none)
-        );
+        for uncertain in [none, refresh] {
+            assert_eq!(
+                load(hold, false, uncertain, members(true, true, true)),
+                ((hold, false, uncertain), none, none)
+            );
+        }
         assert_eq!(
             load(hold, true, both, [json!("true"), json!(1), json!([true])]),
             ((hold, true, both), both, none)

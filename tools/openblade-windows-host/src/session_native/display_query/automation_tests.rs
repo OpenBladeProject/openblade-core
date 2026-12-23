@@ -1954,4 +1954,41 @@ mod function_row_step {
             assert_eq!((rig.flags(), rig.file.record()), before);
         }
     }
+
+    /// Where a transition ends in doubt about a field that a step beside it
+    /// also left in doubt, a step's read resolves only the step's.
+    #[test]
+    fn a_step_s_read_leaves_a_transition_s_doubt_about_the_same_field() {
+        let rig = Rig::new();
+        rig.observe(target(1, None));
+        rig.observe(target(0, None));
+        let transition = rig.recovery().take_transition().unwrap();
+        rig.recovery()
+            .admit_transition(&transition, Fields::default(), &transition.target.base)
+            .unwrap();
+        assert!(rig.recovery().begin_step(Fields::BRIGHTNESS, Some(0)));
+        rig.recovery().complete_step(Status::Indeterminate, Some(0));
+        let lost = io::Error::other("the display worker was lost");
+        rig.recovery().fail_transition(&transition, true, &lost);
+        let taken = rig.recovery().step_doubt(Fields::BRIGHTNESS).unwrap();
+        let read = Panel::default().snapshot();
+        rig.recovery()
+            .resolve_step(Fields::BRIGHTNESS, &read, taken);
+        assert_eq!(rig.recovery().step_doubt(Fields::BRIGHTNESS), None);
+        assert_eq!(rig.recovery().unresolved(), Fields::BRIGHTNESS);
+        assert_eq!(rig.flags().0, (true, true, Fields::BRIGHTNESS));
+    }
+
+    /// A step refused because it could not be recorded leaves the first
+    /// status to automation, as without the key.
+    #[test]
+    fn an_unrecorded_step_records_no_source() {
+        let rig = Rig::new();
+        rig.file.allow.store(0, Ordering::SeqCst);
+        assert!(!rig.recovery().begin_step(Fields::BRIGHTNESS, Some(1)));
+        rig.file.allow.store(usize::MAX, Ordering::SeqCst);
+        assert_eq!(rig.flags(), IDLE);
+        let first = rig.observe(target(1, None));
+        assert_eq!(first, Observation::BaselineEstablished);
+    }
 }
