@@ -2970,3 +2970,8 @@ mod guardian_identity {
 /// admitted, and production, which refuses every one of them.
 #[path = "guardian_role_tests.rs"]
 mod guardian_role;
+
+/// The epoch that the managed custody published from a built package, read by
+/// this reader.
+#[path = "built_package_tests.rs"]
+mod built_package;
