@@ -565,8 +565,9 @@ managed order (`ServiceControlRuntime.cs:12925-12950`,
   request's pad scan included, but a single call that does not return holds
   the job thread, and the fan handback then waits for it until the drain's
   caller ends the Stop. Every exchange left is charged as `Pace` charges
-  any recipe, and every row left at the journal's last append; when they
-  do not fit it ends with no row and no setter. A job that ends after 31 or
+  any recipe, and every row left at the shortest of the journal's
+  last four appends; when they do not fit it ends with no row and no setter.
+  A job that ends after 31 or
   40-43 leaves a tail that cannot be closed in the process (51 follows only
   30), so Stop reports the handback unconfirmed. A restarted Service finds
   that row unsettled and refuses; nothing settles it yet. That predates the

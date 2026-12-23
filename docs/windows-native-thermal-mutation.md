@@ -1,4 +1,3 @@
-
 # Bounded installed native thermal mutation
 
 This opt-in source composition extends accepted native mailbox observation with
