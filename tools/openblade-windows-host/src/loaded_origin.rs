@@ -22,7 +22,7 @@ use windows_sys::Win32::System::{
 pub(crate) use crate::origin_lifetime as lifetime;
 #[path = "origin_trust.rs"]
 mod trust;
-#[cfg(all(test, feature = "service-thermal-mutation-v1"))]
+#[cfg(all(test, feature = "service-fan-mutation-v2"))]
 pub(crate) use trust::MUTATION_CAPABILITIES;
 pub(crate) use trust::{Trust, TrustedOrigin};
 

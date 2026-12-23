@@ -3111,6 +3111,11 @@ async fn a_pending_one_shot_record_holds_the_owner_until_read() {
     let sent = keyboard(&rig).len();
     assert_eq!(release(&rig).await, Some(Release::Unsettled));
     assert_eq!((keyboard(&rig).len(), mode(&rig)), (sent, DRIVER));
+
+    // The release of a record read before Stop, which serves no request.
+    let (rig, _) = owner_rig(NORMAL).await;
+    tick(&rig).await;
+    pend(&rig).await;
     reconcile(&rig).await;
     assert_eq!(release(&rig).await, Some(Release::Restored));
     assert_eq!(mode(&rig), NORMAL);
