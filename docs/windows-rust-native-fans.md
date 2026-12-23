@@ -265,9 +265,16 @@ them:
   native status message says that the saved battery settings are not applied.
   Selecting Automatic fans or a battery preset ends it: either writes that
   preset's pair, and manual fans can then be entered under it. So does a
-  plug-in. The next application switch counts the preset and the fans as
-  changed outside OpenBlade, as managed does, and `reapplyChangedSettings`
-  then writes the battery preset and enters the fans under it.
+  plug-in. The line is left out while an earlier thermal write is unresolved.
+  The next application switch counts the preset and the fans as changed
+  outside OpenBlade, as managed does, and `reapplyChangedSettings` then
+  writes the battery preset and enters the fans under it. A stay on limited
+  USB-C in between changes none of that. A plug-in straight to the full
+  adapter clears those marks; one that first shows an unclassified or limited
+  adapter keeps them until the next application report, where managed clears
+  them with the class. After a start on battery under such an AC preset the
+  marks appear only with the first application switch; managed sets them at the
+  start.
 - An explicit battery preset over manual fans OpenBlade owns is written at
   once, in its own pair, which returns the fans to Automatic. That goes
   through the owner's return, so the journal holds a fan row under the
@@ -321,6 +328,12 @@ Deviations from managed:
   program already returned those fans to Automatic. The reapply then asks for
   Automatic fans, and the policy pauses. Managed keeps no such record and
   writes the preset. An explicit preset or fan request closes it.
+- Over that open record, a change to limited USB-C closes the record and
+  writes nothing else. When another program had set exactly the battery preset
+  that was waiting, with Automatic fans, the laptop stays on that preset and
+  nothing counts as changed. The next application switch, the Maintain policy
+  or an unplug applies the saved settings. Managed writes the USB-C preset at
+  the connection.
 - On external power, a reconciliation of saved manual fans that finds
   Automatic fans writes the external preset first and then enters the fans, so
   a replug writes the preset before the curve. Managed enters the fans first
