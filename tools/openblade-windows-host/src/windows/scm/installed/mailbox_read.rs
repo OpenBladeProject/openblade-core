@@ -1775,6 +1775,8 @@ pub(super) struct ReadSource {
     #[cfg(feature = "service-thermal-mutation-v1")]
     intent: Rc<RefCell<Option<IntentFn>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
+    saved_view: Rc<std::cell::OnceCell<IntentFn>>,
+    #[cfg(feature = "service-thermal-mutation-v1")]
     battery_intent: Rc<RefCell<Option<IntentFn>>>,
     #[cfg(feature = "service-thermal-mutation-v1")]
     battery_expiry: Rc<RefCell<Option<ExpiryFn>>>,
@@ -1968,6 +1970,8 @@ impl ReadSource {
             registration_pause: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             intent: Rc::default(),
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            saved_view: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
             battery_intent: Rc::default(),
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -3090,6 +3094,15 @@ impl ReadSource {
     ) {
         *self.battery_intent.borrow_mut() = Some(policy);
     }
+    /// The console user's saved settings, for a status before any request has
+    /// retained a policy (`Runtime::retain_saved_view`). Installed once, as
+    /// the runtime is composed; a retained policy takes its place.
+    pub(super) fn retain_saved_view(&self, view: Rc<dyn Fn(Snapshot) -> io::Result<Snapshot>>) {
+        assert!(
+            self.saved_view.set(view).is_ok(),
+            "the saved view is installed once"
+        );
+    }
     pub(super) fn retain_policy(&self, policy: Rc<dyn Fn(Snapshot) -> io::Result<Snapshot>>) {
         *self.intent.borrow_mut() = Some(policy);
     }
@@ -3460,10 +3473,11 @@ impl ReadSource {
             value,
             crate::service_status::PrivatePolicyFamily::Thermal,
             |base| {
-                self.intent
-                    .borrow()
-                    .as_ref()
-                    .map_or(Ok(base.clone()), |policy| policy(base))
+                let retained = self.intent.borrow();
+                match retained.as_ref().or(self.saved_view.get()) {
+                    Some(policy) => policy(base),
+                    None => Ok(base),
+                }
             },
         )?;
         self.project_beside_thermal(value)

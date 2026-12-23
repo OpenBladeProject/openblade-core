@@ -783,7 +783,7 @@ async fn an_accepted_fan_request_publishes_the_lighting_preferences() {
 
 /// In low power the write capture admits nothing, and the read-only
 /// projection still shows the owner's saved lighting preferences beside the
-/// saved Fan Stop members (`Runtime::project_saved_read_only`), as managed's
+/// saved Fan Stop members (`Runtime::project_saved`), as managed's
 /// status does.
 #[cfg(all(
     feature = "service-fan-stop-v1",

@@ -592,23 +592,9 @@ publication and a status without a private projection keep managed's
 inactive-session values (`ControlRequestHandler.ProjectStatus`). Every
 projection of the owner's saved members carries them
 (`Runtime::project_saved_members`), so an accepted fan request publishes
-them with its reply. Where a status read's write capture admits nothing, as
-in low power, the thermal policy's read-only projection
-(`Runtime::project_saved_read_only`, built with Fan Stop and the triggers)
-shows them too, since they read the store alone.
-
-Two known deviations remain until the saved-preference projection reads
-every saved member through the preferences capture
-(`Runtime::preferences_storage`):
-
-- A competing controller refuses the write capture, so the owner's view
-  keeps the inactive-session values, the mode save's own publication
-  included.
-- After a fan request, its retained projection has no read-only fallback:
-  whenever that request's write capture is refused, as in low power, after
-  a session or power notice, or with a lost device, the owner's view keeps
-  the inactive-session values until a request retains the thermal policy
-  again.
+them with its reply. Where a status read's write capture admits nothing, the
+[saved view](windows-native-thermal-mutation.md#saved-settings-while-writes-are-refused)
+shows them, since they read the store alone.
 
 Managed publishes no ownership for an unverified device
 (ServiceControlRuntime.cs 19952, 20187), which in its steady state is a lost

@@ -1780,6 +1780,9 @@ struct Diagnostics {
     battery: Option<BatteryDiagnostic>,
     caller_denied: bool,
     private_unavailable: [bool; 2],
+    /// The user's saved settings are shown although no write is admitted
+    /// (`Snapshot::showing_saved_settings`).
+    saved_shown: bool,
 }
 
 #[derive(Deserialize, Serialize)]
@@ -2361,7 +2364,8 @@ impl Snapshot {
         if let Some(private) = &d.private {
             parts.push(private);
         }
-        if d.private_unavailable.into_iter().any(|failed| failed) {
+        let [thermal, battery] = d.private_unavailable;
+        if battery || (thermal && !d.saved_shown) {
             parts.push("Saved private policy is unavailable; writes are blocked pending configuration reconciliation.");
         }
         if let Some(battery) = &d.battery {
@@ -2497,7 +2501,13 @@ impl Snapshot {
         !self.potential_controllers.is_empty()
     }
     /// This status naming `controllers` as potential competing controllers.
-    #[cfg(all(test, feature = "service-fan-curve-v1"))]
+    #[cfg(all(
+        test,
+        any(
+            feature = "service-fan-curve-v1",
+            feature = "service-profile-triggers-v1"
+        )
+    ))]
     pub(crate) fn with_potential_controllers_for_tests(mut self, controllers: &[&str]) -> Self {
         self.potential_controllers = controllers.iter().map(|&name| name.into()).collect();
         self
@@ -3142,6 +3152,7 @@ impl Snapshot {
         result.mask_lighting_preferences();
         result.full_charge_override = false;
         result.diagnostics.private = None;
+        result.diagnostics.saved_shown = false;
         if let Some(battery) = &mut result.diagnostics.battery {
             battery.request = None;
         }
@@ -3387,6 +3398,15 @@ impl Snapshot {
         value.writes_blocked = true;
         value.render_message();
         value
+    }
+    /// This status carries its user's saved settings while no write is
+    /// admitted: the message no longer says they are unavailable. The write
+    /// block stays.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(crate) fn showing_saved_settings(mut self) -> Self {
+        self.diagnostics.saved_shown = true;
+        self.render_message();
+        self
     }
     pub(crate) fn thermal_power_source(&self) -> i32 {
         self.active_power_source

@@ -9,11 +9,6 @@ use super::thermal_native::CleanupGuard;
 use super::thermal_native::FrameGuard;
 #[cfg(feature = "service-lighting-restore-v1")]
 use super::thermal_native::LightingGuard;
-#[cfg(any(
-    feature = "service-firmware-override-v1",
-    feature = "service-lighting-policy-v1"
-))]
-use super::thermal_native::PreferencesGuard;
 #[cfg(feature = "service-profile-triggers-v1")]
 use super::thermal_native::StorageGuard;
 #[cfg(not(test))]
@@ -21,7 +16,7 @@ use super::thermal_native::{CustodialFiles, user_folder::MachineFolder};
 use super::{
     Caller, Logon,
     mailbox_read::{CleanupScope, MailboxSource, ReadCustody},
-    thermal_native::{SettleGuard, WindowsGuard},
+    thermal_native::{PreferencesGuard, SettleGuard, WindowsGuard},
     thermal_storage::{Foreground, Override, ProfileLayer, Storage},
 };
 #[cfg(not(test))]
@@ -299,6 +294,8 @@ mod policy;
 #[cfg(feature = "service-profiles-v1")]
 #[path = "profile_mutation.rs"]
 mod profiles;
+#[path = "saved_view.rs"]
+mod saved_view;
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "request_triggers.rs"]
 mod triggers;
@@ -620,10 +617,6 @@ impl Fresh for StorageGuard {
         self.authorize_storage()
     }
 }
-#[cfg(any(
-    feature = "service-firmware-override-v1",
-    feature = "service-lighting-policy-v1"
-))]
 impl Fresh for PreferencesGuard {
     fn verify_health(&self) -> io::Result<()> {
         self.verify_health()
@@ -652,6 +645,11 @@ pub(super) enum Capture {
         feature = "service-lighting-policy-v1"
     ))]
     Preferences,
+    /// Showing the user's saved settings in a status, in any lifecycle,
+    /// power, lock or controller state (`saved_view`). Its store may be one
+    /// reading of the documents that nothing else sees, so nothing is ever
+    /// saved through it, and its `Fresh` never authorizes a read or write.
+    View,
     /// A stream's clean reading: a write capture that admits a locked
     /// console session (`FrameGuard`, Q7). Its `Fresh` authorizes no read or
     /// write, only frames.
@@ -1258,6 +1256,7 @@ impl Runtime {
             step_replies: Rc::default(),
         };
         runtime.retain_write_fence(mailbox);
+        runtime.retain_saved_view(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
         runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1374,6 +1373,11 @@ impl Runtime {
     ) {
         assert!(self.notice_age.set(Box::new(probe)).is_ok());
     }
+    /// Whether an admitted capture has recorded its store.
+    #[cfg(all(test, feature = "service-profile-triggers-v1"))]
+    pub(super) fn has_captured(&self) -> bool {
+        self.captured.borrow().is_some()
+    }
     /// Reads the console session's user from `probe` (`Runtime::console`);
     /// it may be set once.
     #[cfg(all(
@@ -1408,6 +1412,7 @@ impl Runtime {
     pub(super) fn native(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
         let runtime = Self::native_parts(origin, mailbox);
         runtime.retain_write_fence(mailbox);
+        runtime.retain_saved_view(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
         runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1552,6 +1557,12 @@ impl Runtime {
                         sid.to_owned(),
                         session,
                     )?,
+                    Capture::View => PreferencesGuard::capture(
+                        origin.clone(),
+                        custody.clone(),
+                        sid.to_owned(),
+                        session,
+                    )?,
                     #[cfg(feature = "service-lighting-v1")]
                     Capture::Frame => FrameGuard::capture(
                         origin.clone(),
@@ -1586,13 +1597,23 @@ impl Runtime {
                     {
                         return Err(io::ErrorKind::PermissionDenied.into());
                     }
-                    stores.take();
                     let machine = MachineFolder(
                         crate::service_install_identity::known_folder(
                             &windows_sys::Win32::UI::Shell::FOLDERID_ProgramData,
                         )?
                         .join("OpenBlade"),
                     );
+                    // A status leaves the cached store, another user's
+                    // included, exactly as it is.
+                    if capture == Capture::View {
+                        let view = Storage::open_view(
+                            Box::new(machine.view_user(sid)?),
+                            sid,
+                            super::thermal_native::same_path,
+                        )?;
+                        return Ok((view, guard));
+                    }
+                    stores.take();
                     let storage = Storage::open_account(
                         Box::new(CustodialFiles {
                             user: machine.open_user(sid)?,
@@ -1822,25 +1843,12 @@ impl Runtime {
                     let unavailable = base.private_policy_unavailable(
                         crate::service_status::PrivatePolicyFamily::Thermal,
                     );
-                    // Low power refuses the write capture and not the
-                    // storage-only one, which reads the saved Fan Stop members.
-                    #[cfg(all(
-                        feature = "service-fan-stop-v1",
-                        feature = "service-profile-triggers-v1"
-                    ))]
-                    match runtime.capture_saved(&policy_sid, session, custody.clone()) {
-                        Ok(store) => {
-                            return runtime.project_saved_read_only(
-                                unavailable,
-                                &store,
-                                &policy_sid,
-                                session,
-                            );
-                        }
-                        Err(error) if is_fatal_admission(&error) => return Err(error),
-                        Err(_) => {}
-                    }
-                    return Ok(unavailable);
+                    return runtime.project_saved_view(
+                        unavailable,
+                        &policy_sid,
+                        session,
+                        custody.clone(),
+                    );
                 }
             };
             fresh.verify_health()?;
@@ -1849,10 +1857,7 @@ impl Runtime {
             if !admitted {
                 // Nothing here reads or writes the device, so a status
                 // outside an admitted capture still shows the saved members.
-                #[cfg(feature = "service-fan-stop-v1")]
-                return runtime.project_saved_read_only(base, &store, &policy_sid, session);
-                #[cfg(not(feature = "service-fan-stop-v1"))]
-                return Ok(base);
+                return runtime.project_saved(base, &store, &policy_sid, session);
             }
             #[cfg(feature = "service-power-observation-v1")]
             let base = runtime.classified(base, fresh.as_ref(), &store)?;
@@ -1911,24 +1916,6 @@ impl Runtime {
                 query,
             )
         })
-    }
-    /// `base` with the saved members a status carries where its pair's write
-    /// capture admits nothing (`project_fan_stop_read_only`) and, with the
-    /// lighting policy, the committed lighting preferences, which read the
-    /// store alone. It is bound to the pair's user so another user's view is
-    /// redacted as an admitted one is.
-    #[cfg(feature = "service-fan-stop-v1")]
-    fn project_saved_read_only(
-        &self,
-        base: Snapshot,
-        store: &Storage,
-        sid: &str,
-        session: u32,
-    ) -> io::Result<Snapshot> {
-        let projected = self.project_fan_stop_read_only(base, store, sid, session)?;
-        #[cfg(feature = "service-lighting-policy-v1")]
-        let projected = self.project_lighting_preferences(projected, store)?;
-        Ok(projected.bind_private_user(sid))
     }
     /// The private members every retained policy projection carries beside
     /// its thermal ones, the fan request's included (`fan::Runtime::apply_fan`):
@@ -1992,7 +1979,7 @@ impl Runtime {
             projected.naming_unapplied_battery_settings()
         };
         let _ = (fresh, sid, session);
-        projected
+        self.project_saved_battery(projected, store)?
             .waiting_fan_override(store.waiting_curve(query)?)
             .with_active_application(
                 layer.active_application(),

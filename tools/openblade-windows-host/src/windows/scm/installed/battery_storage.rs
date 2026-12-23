@@ -230,6 +230,22 @@ impl Storage {
         &self,
         source: u8,
     ) -> io::Result<(Desired, Option<u8>, Option<bool>)> {
+        let intent = self.saved_battery(source)?;
+        let mut s = self.state.lock().map_err(|_| denied())?;
+        if s.battery_protection.is_some_and(|(_, old)| old != source) {
+            s.battery_protection = None;
+        }
+        if source == 1 {
+            s.battery_temporary = None;
+        }
+        Ok(intent)
+    }
+    /// The same at `source`, retiring nothing: what a status shows of the
+    /// saved battery settings where no battery request is admitted.
+    pub(in super::super) fn saved_battery(
+        &self,
+        source: u8,
+    ) -> io::Result<(Desired, Option<u8>, Option<bool>)> {
         let doc = aggregate(self.files.as_ref(), self.same_path)?;
         let profiles = doc.as_ref().map(|v| &v["profiles"]);
         let key = match source {
@@ -256,19 +272,14 @@ impl Storage {
                 temporary: false,
             }
         };
-        let mut s = self.state.lock().map_err(|_| denied())?;
-        if s.battery_protection.is_some_and(|(_, old)| old != source) {
-            s.battery_protection = None;
-        }
-        if source == 1 {
-            s.battery_temporary = None;
-        }
+        let s = self.state.lock().map_err(|_| denied())?;
         let desired = Desired {
             limit: s.battery_limit.unwrap_or(configured.limit),
             protection: s
                 .battery_protection
+                .filter(|(_, set)| *set == source)
                 .map_or(configured.protection, |(v, _)| v),
-            temporary: s.battery_temporary.unwrap_or(false),
+            temporary: source != 1 && s.battery_temporary.unwrap_or(false),
         };
         Ok((
             desired,

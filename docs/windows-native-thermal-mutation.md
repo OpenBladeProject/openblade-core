@@ -385,6 +385,34 @@ the managed `WindowsNativeFanHistory` reader both consume
 `tools/openblade-windows-host/tests/data/fan-history-v3-limited-source.json`.
 Battery presets are outside this writer.
 
+### Saved settings while writes are refused
+
+Managed loads the active user's settings when it activates the user and shows
+them in every status, whether or not it may write. Native shows them too: beside
+another controller, in a locked session, in low power, and before the first
+admitted request. Profiles, overrides, the saved charge limit and protection, Fan
+Stop settings, lighting preferences and the thermal policy all come from one
+place, `Runtime::project_saved` (`saved_view.rs`).
+
+- It only reads. Its capture (`Capture::View`) checks the exact primary identity
+  of the console session and nothing else, and it can authorize no device read
+  or write. The status keeps `writesBlocked`, its message says "Saved settings
+  are shown. Changes to the laptop are paused.", and every request keeps its own
+  admission.
+- It uses the store a request already opened for that user. Otherwise it reads
+  each document once, through the checks that open the store, into memory
+  (`saved_files.rs`). A migration happens in that copy alone. No folder,
+  document or journal is created, changed or read into the cache, and no other
+  user's store is evicted.
+- The user is the signed-in user of the console session, or the last user with
+  an admitted request where Windows names none. The status is bound to that
+  user, so anyone else is shown the defaults. A store that fails a check is
+  shown as the defaults too.
+- It ends no temporary override. One saved for another power class is left out
+  and stays stored until a power reading ends it.
+- Thermal convergence is always Paused: for the competing controller when the
+  status names one, and otherwise because no power reading is admitted.
+
 ### Preset recipes
 
 Each admitted destination is one reviewed exact-RZ09-0581 0D/02 pair
@@ -3770,14 +3798,10 @@ Native differs from managed in these ways:
 - Power. Without that feature AC is classified only from this user's last
   step, as described above; managed reads the adapter itself.
 - Absent member. The member is absent, where managed publishes a Paused
-  row, whenever the projection's write capture is refused or no longer
-  current: in low power, under a locked session, an unknown AC line, a
-  competing controller or a fence held by another user, and for a
-  preserved aggregate, since the saved-intent reads before it fail.
-  The projection a fan request retains pins its capture's epoch, so it is
-  absent from the next power or session notice until another request
-  retains a projection. The member is also absent until a thermal request
-  or startup retains this user's policy.
+  row, under a fence held by another user and for a preserved aggregate,
+  since the saved-intent reads before it fail. Where the write capture is
+  refused it comes from the [saved view](#saved-settings-while-writes-are-refused)
+  and is always Paused.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from
   the confirmed state the status already carries.
@@ -4237,34 +4261,11 @@ it is created, and nothing clears a disposition that was not Clear.
 - Evidence comes from the matched host metadata (`RZ09-0581`), not from a
   device observation, and the capability record carries it only once a
   confirmed state identifies the model.
-- The caller's saved settings and automation state are projected only after
-  that caller's own Fan Stop or thermal request has captured the store.
-  Before then, and in another user's view, the status shows the managed
-  defaults. `batterySaverFanStopStatus` stays absent.
-- Once that request has retained the pair's policy, a status read shows the
-  saved settings and automation state in low power too, as managed does
-  (`ProjectAutomaticFanStop` reads the preferences whatever the write
-  admission). The write capture is refused there, so the read takes the
-  storage-only capture, which succeeds in low power alone
-  (`Runtime::capture_saved`, with `service-profile-triggers-v1`), or the
-  write capture's own `Ok` that no longer authorizes
-  (`project_fan_stop_read_only`). The projection only reads: `canStop` is
-  `false`, the user binding redacts another pair's view, and every write
-  keeps its own admission. The storage-only capture it may take is not free
-  of effects: it opens the user's store when none is cached (which may write
-  a pending migration), evicts another user's cached store, registers the
-  Fan Stop power sink and updates `captured`, and it also succeeds once the
-  lifecycle is exhausted. A later slice replaces it with an identity-only
-  preference capture, which has none of these effects. A locked session and a competing controller refuse the
-  storage-only capture as well, because it keeps every check of the write
-  capture but the lifecycle epoch, so the status shows the defaults there,
-  where managed shows the saved settings. Reading them needs a capture
-  that skips the lock and controller checks; the later preference-capture
-  slice adds it for every saved-preference member and replaces this deviation. The
-  same applies to the other saved members (profiles, overrides, convergence):
-  they stay at the public view outside an admitted capture, where managed
-  shows them, because their projection changes store state
-  (`Storage::observe_windows_power` ends temporary overrides).
+- The console user's saved settings and automation state are shown whatever the
+  write admission, as in managed, through the
+  [saved view](#saved-settings-while-writes-are-refused). `canStop` is `false`
+  there. Another user's view shows the managed defaults, and
+  `batterySaverFanStopStatus` stays absent.
 - Automatic Stop pauses at managed's mode, session and lifecycle
   boundaries here too, so the published pause reason follows managed's.
   Without a guardian and the automatic monitor nothing can enter automatic

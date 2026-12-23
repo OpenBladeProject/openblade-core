@@ -57,6 +57,12 @@ impl MachineFolder {
         }
     }
 
+    /// One reading of `sid`'s saved documents for a status, which creates and
+    /// locks nothing.
+    pub(in super::super) fn view_user(&self, sid: &str) -> io::Result<impl Files + use<>> {
+        saved_files::SavedFiles::open_at(&self.0.join(USERS).join(sid))
+    }
+
     /// Refuses while managed would still import `sid`'s single-user settings
     /// into an account that has none.
     pub(in super::super) fn require_no_import(&self, sid: &str) -> io::Result<()> {

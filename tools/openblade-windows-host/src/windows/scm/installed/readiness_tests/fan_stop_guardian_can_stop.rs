@@ -705,8 +705,8 @@ async fn the_maintenance_pass_never_reads_while_fenced_or_delegated() {
 #[tokio::test]
 async fn a_status_in_low_power_shows_the_saved_settings_and_offers_no_stop() {
     use windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT;
-    // The capture the suspend leaves `Ok` and unauthorizing, and, where the
-    // storage-only capture exists, the one it refuses outright.
+    // The capture the suspend leaves `Ok` and unauthorizing, and, with the
+    // production-shaped capture, the one it refuses outright.
     for scoped in [
         false,
         #[cfg(feature = "service-profile-triggers-v1")]

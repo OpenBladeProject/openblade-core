@@ -877,6 +877,18 @@ impl Storage {
         user_sid: &str,
         same_path: fn(&str, &str) -> bool,
     ) -> io::Result<Arc<Self>> {
+        let storage = Self::open_view(files, user_sid, same_path)?;
+        #[cfg(feature = "service-profiles-v1")]
+        profiles::opened(user_sid);
+        Ok(storage)
+    }
+    /// The same open for one reading of the documents, which a status uses
+    /// and nothing serves (`Capture::View`): it records no user's open.
+    pub(super) fn open_view(
+        files: Box<dyn Files>,
+        user_sid: &str,
+        same_path: fn(&str, &str) -> bool,
+    ) -> io::Result<Arc<Self>> {
         if !user_sid.starts_with("S-1-5-21-")
             || !user_sid
                 .bytes()
@@ -917,8 +929,6 @@ impl Storage {
             migration.write(files.as_ref())?;
             aggregate(files.as_ref(), same_path)?;
         }
-        #[cfg(feature = "service-profiles-v1")]
-        profiles::opened(user_sid);
         // Read last, and never a reason to refuse the open: a ledger that is
         // not authoritative closes convergence only.
         #[cfg(feature = "service-thermal-convergence-v1")]

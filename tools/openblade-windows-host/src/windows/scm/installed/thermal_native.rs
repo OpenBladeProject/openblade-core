@@ -33,6 +33,8 @@ use windows_sys::{
         },
     },
 };
+#[path = "saved_files.rs"]
+mod saved_files;
 #[path = "user_folder.rs"]
 pub(super) mod user_folder;
 
@@ -828,22 +830,15 @@ pub(super) fn admit_frame(
     custody.authorize_frame()
 }
 /// The admission of a request that changes the user's saved preferences and
-/// nothing on the device (`Capture::Preferences`): the loaded origin's
+/// nothing on the device (`Capture::Preferences`), and of a status that shows
+/// the saved settings (`Capture::View`): the loaded origin's
 /// mutation artifact and the exact primary SID and logon of the session
 /// (`Identity::new`), with no lifecycle epoch, power or competing-controller
 /// check, as managed admits such a request with the active session and an
 /// admitted configuration only. It authorizes no read or write. Test
 /// composition injects its own `Fresh`, so only the native factory builds it.
-#[cfg(any(
-    feature = "service-firmware-override-v1",
-    feature = "service-lighting-policy-v1"
-))]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 pub(super) struct PreferencesGuard(Identity);
-#[cfg(any(
-    feature = "service-firmware-override-v1",
-    feature = "service-lighting-policy-v1"
-))]
 #[cfg_attr(test, allow(dead_code))] // Test composition injects its own Fresh; only the native factory builds the guard.
 impl PreferencesGuard {
     pub(super) fn capture(
@@ -976,6 +971,8 @@ fn session_token(session: u32) -> io::Result<OwnedHandle> {
 // Existing per-user directories can be SYSTEM-owned and inherit the protected
 // machine ACL. They must not grant untrusted mutation or child replacement.
 const USER_ROOT: Policy = Policy::Directory { extra_rights: 0 };
+/// The longest document either reader accepts.
+const MAX_DOCUMENT: u64 = 8 * 1024 * 1024;
 
 /// The folder at `path` and every folder above it, held against rename and
 /// checked: `path` against `policy`, and the rest as the ancestors of machine
@@ -1095,7 +1092,7 @@ impl Files for ProtectedFiles {
             Err(e) if paths::missing_leaf(&e) => return Ok(None),
             Err(e) => return Err(e),
         };
-        if f.metadata()?.len() > 8 * 1024 * 1024 {
+        if f.metadata()?.len() > MAX_DOCUMENT {
             return Err(deny());
         }
         let mut bytes = Vec::new();

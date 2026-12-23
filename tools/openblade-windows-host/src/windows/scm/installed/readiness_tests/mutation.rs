@@ -662,7 +662,8 @@ struct Custody {
     // named, so the factory refuses with the typed detection warning.
     #[cfg(feature = "service-lighting-restore-v1")]
     controller_warning: AtomicBool,
-    // A fatal admission error in the storage-only capture alone.
+    // A fatal admission error in the captures a refused write capture falls
+    // back to: the storage-only one and the saved settings view.
     #[cfg(feature = "service-profile-triggers-v1")]
     storage_fatal: AtomicBool,
     fatal_health: AtomicBool,
@@ -1740,6 +1741,17 @@ impl Rig {
                 feature = "service-lighting-policy-v1"
             ))]
             if admission == crate::installed::readiness::thermal_mutation::Capture::Preferences {
+                return Ok((storage.clone(), fresh.clone()));
+            }
+            // Production's view capture checks the same and nothing else.
+            if admission == crate::installed::readiness::thermal_mutation::Capture::View {
+                if fresh.storage_fatal.load(Ordering::Acquire) {
+                    return Err(
+                        crate::installed::readiness::thermal_mutation::fatal_admission(
+                            "injected saved settings capture failure",
+                        ),
+                    );
+                }
                 return Ok((storage.clone(), fresh.clone()));
             }
             // A frame capture admits a locked console session (Q7,
@@ -11467,6 +11479,10 @@ mod request_triggers;
 #[cfg(feature = "service-profile-triggers-v1")]
 #[path = "thermal_policy.rs"]
 mod thermal_policy;
+
+#[cfg(feature = "service-profile-triggers-v1")]
+#[path = "saved_view.rs"]
+mod saved_view;
 
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "fan_battery.rs"]

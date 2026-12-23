@@ -1621,7 +1621,7 @@ impl Runtime {
     }
     /// Whether another user's fan write has not joined or is pending, or that
     /// user still owes a manual-fan release: that user's store must stay cached.
-    fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
+    pub(super) fn fan_cross_user(&self, sid: &str, session: u32) -> bool {
         let pending = self.fan_pending.borrow().clone();
         let owner = self.fan_owner.borrow().clone();
         pending.iter().chain(owner.iter()).any(|p| {
@@ -1659,30 +1659,6 @@ impl Runtime {
         let (storage, fresh) = (self.factory)(sid, session, custody, Capture::Preferences)?;
         fresh.verify_health()?;
         Ok(storage)
-    }
-    /// The store of a status read whose write capture was refused: the
-    /// storage-only capture, whose `Fresh` authorizes no read or write, so
-    /// only the saved members are projected from it. It keeps every check of
-    /// the write capture but the lifecycle epoch, so it succeeds in low
-    /// power, and also once the lifecycle is exhausted. A locked session or
-    /// a competing controller refuses it too, and the status keeps the
-    /// defaults there. Reading through it is not free of effects: it opens
-    /// the user's store when none is cached (which may write a pending
-    /// migration), evicts another user's cached store, registers the Fan
-    /// Stop power sink and updates `captured`. An identity-only preference
-    /// capture is to replace it.
-    #[cfg(all(
-        feature = "service-fan-stop-v1",
-        feature = "service-profile-triggers-v1"
-    ))]
-    pub(super) fn capture_saved(
-        &self,
-        sid: &str,
-        session: u32,
-        custody: Arc<dyn ReadCustody>,
-    ) -> io::Result<Arc<Storage>> {
-        self.capture_scoped(sid, session, custody, false, Capture::Storage)
-            .map(|(store, _)| store)
     }
     // Only explicit typed TFC false can select fresh same-SID recovery. This
     // never renews the old automatic proof or bypasses the shared fan fence.
@@ -1989,10 +1965,14 @@ impl Runtime {
         let policy_fresh = permit.fresh.clone();
         let policy_sid = sid.clone();
         let policy_runtime = self.clone();
+        let later = self.thermal_policy(sid.clone(), caller.session, reader.custody());
         reader.retain_policy(Rc::new(move |base| {
             policy_fresh.verify_health()?;
+            // This request's capture ends at the next lifecycle notice. The
+            // policy every other request retains takes a fresh one, and shows
+            // the saved settings where none is admitted.
             if policy_fresh.authorize().is_none() {
-                return Ok(base.without_private_policy());
+                return later(base);
             }
             #[cfg(feature = "service-power-observation-v1")]
             let base = policy_runtime.classified(base, policy_fresh.as_ref(), &store)?;

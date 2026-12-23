@@ -313,10 +313,11 @@ async fn only_the_owners_view_reads_the_saved_policy() {
     // and the saved firmware override in the active view only. Both read the
     // preferences once between them (`Runtime::project_saved_members`).
     // With the lighting policy, the committed lighting preferences once more.
+    // The saved charge limit and protection are read from the aggregate too.
     let expected = if cfg!(feature = "service-fan-stop-v1") {
-        7
+        9
     } else {
-        5 + usize::from(cfg!(feature = "service-firmware-override-v1"))
+        7 + usize::from(cfg!(feature = "service-firmware-override-v1"))
     } + usize::from(cfg!(feature = "service-lighting-policy-v1"));
     assert_eq!(reads, expected, "preferences reads for one publication");
     rig.stop().await;
@@ -349,12 +350,36 @@ async fn a_competing_controller_is_published_as_managed_reports_it() {
     on_battery(&rig, 3);
     rig.request(set_policy(1, json!(0))).await;
     assert_eq!(observed(&rig, 1).await, status_of(0, &[], 0, false));
-    // A competing controller refuses the capture, so the private projection
-    // is unavailable rather than guessed.
+    // A competing controller refuses the capture: the saved policy is shown
+    // and convergence is paused. This rig's status names no controller, so
+    // the reason is the power reading nothing admits; the next test pins the
+    // reason of a status that names one.
     rig.custody.controller.store(true, Ordering::Release);
-    assert!(observed(&rig, 2).await.is_null());
+    assert_eq!(observed(&rig, 2).await, paused(0, 0, 10));
     rig.custody.controller.store(false, Ordering::Release);
     assert_eq!(observed(&rig, 3).await, status_of(0, &[], 0, false));
+    no_hardware(&rig);
+    rig.stop().await;
+}
+
+/// A saved view of a status that names a controller gives that reason, and a
+/// drift in it is never nominated for a repair.
+#[tokio::test]
+async fn a_saved_view_names_the_competing_controller_and_nominates_nothing() {
+    let files = files_with(0, 0);
+    let rig = Rig::new(files.clone());
+    on_battery(&rig, 0);
+    rig.request(set_policy(1, json!(0))).await;
+    assert_eq!(observed(&rig, 1).await, paused(0, 0, 21));
+    let status = rig.source.lock().await.publications().unwrap();
+    let active = status.borrow().active.clone();
+    let store = Storage::open(Box::new(files), SID).unwrap();
+    for (names, reason) in [(&["RazerAppEngine"][..], 12), (&[][..], 10)] {
+        let base = active.clone().with_potential_controllers_for_tests(names);
+        let shown = rig.runtime.project_saved(base, &store, SID, 7).unwrap();
+        let shown = serde_json::to_value(shown).unwrap();
+        assert_eq!(shown["thermalConvergence"], paused(0, 0, reason));
+    }
     no_hardware(&rig);
     rig.stop().await;
 }
@@ -374,11 +399,11 @@ fn power_notice(rig: &Rig, battery: bool) {
     rig.custody.lifecycle.ingress(POWER, POWER_STATUS);
 }
 
-/// The projection needs a write capture, which low power refuses, so the
-/// member is absent there; it never reads the reconciliation's gate probe,
+/// Low power refuses the write capture, and the saved policy is shown as
+/// paused there. The projection never reads the reconciliation's gate probe,
 /// whose reads the trigger tests count.
 #[tokio::test]
-async fn low_power_leaves_the_member_absent_without_reading_the_gate() {
+async fn low_power_pauses_the_member_without_reading_the_gate() {
     let files = files_with(0, 0);
     let rig = Rig::new(files.clone());
     let gate_reads = Rc::new(std::cell::Cell::new(0u32));
@@ -397,7 +422,7 @@ async fn low_power_leaves_the_member_absent_without_reading_the_gate() {
 
     rig.custody.lifecycle.ingress(POWER, SUSPEND);
 
-    assert!(convergence(&rig).await.is_null());
+    assert_eq!(convergence(&rig).await, paused(0, 0, 11));
     rig.custody.lifecycle.ingress(POWER, RESUME);
     assert_eq!(convergence(&rig).await, status_of(0, &[], 0, false));
     assert_eq!(gate_reads.get(), 0);

@@ -269,8 +269,8 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
             (Mode::Paused, PauseReason::SessionChanged),
             "{aged_out}"
         );
-        // The status read the production-shaped capture leaves to the
-        // storage-only capture shows the saved settings with that pause.
+        // The status read the production-shaped capture refuses shows the
+        // saved settings with that pause.
         #[cfg(feature = "service-profile-triggers-v1")]
         assert_eq!(automation(&rig).await, (json!(2), json!(3)), "{aged_out}");
         rig.stop().await;
@@ -278,15 +278,14 @@ async fn a_low_power_boundary_pauses_an_armed_stop() {
 }
 
 /// Where a status read's write capture admits nothing, and what puts the rig
-/// there. A locked session and a competing controller refuse the storage-only
-/// capture as well in production, so neither is a case here: the status keeps
-/// the defaults there.
+/// there. A locked session and a competing controller are cases of
+/// `saved_view`.
 #[derive(Clone, Copy, Debug)]
 enum Refused {
     /// A suspend the capture does not refuse: it is `Ok`, authorizes nothing.
     Unadmitted,
     /// A suspend the production-shaped capture refuses outright. Only the
-    /// storage-only capture (`capture_saved`) then reads the saved members.
+    /// saved settings view then reads the saved members.
     #[cfg(feature = "service-profile-triggers-v1")]
     LowPower,
 }
@@ -397,7 +396,7 @@ async fn a_write_outside_an_admitted_capture_is_still_refused() {
     }
 }
 
-/// A fatal admission error in the storage-only capture a low-power status
+/// A fatal admission error in the saved settings view a low-power status
 /// read takes ends the exchange as every other capture's does, instead of
 /// the status showing the defaults.
 #[cfg(feature = "service-profile-triggers-v1")]
