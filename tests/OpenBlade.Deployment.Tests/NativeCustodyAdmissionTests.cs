@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using OpenBlade.NativeCustody;
-using Failure = OpenBlade.NativeCustody.NativeCustodyAdmission.Failure;
 using OpenBlade.Testing;
+using Failure = OpenBlade.NativeCustody.NativeCustodyAdmission.Failure;
 
 namespace OpenBlade.Deployment.Tests;
 
