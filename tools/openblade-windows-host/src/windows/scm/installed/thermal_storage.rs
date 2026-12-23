@@ -690,6 +690,22 @@ impl ProfileLayer {
     }
 }
 use crate::thermal_history::Entry;
+/// What the store's last journaled rows took, of any family, each from its
+/// request to its confirmed publication.
+#[derive(Default)]
+struct AppendTimes([Option<Duration>; 4]);
+impl AppendTimes {
+    fn record(&mut self, took: Duration) {
+        self.0.rotate_right(1);
+        self.0[0] = Some(took);
+    }
+    /// The shortest of them. One stalled row, however recent, says nothing
+    /// about the next ones. Every request that sends a setter journals at least
+    /// four rows, so a journal that is slow throughout has only slow ones here.
+    fn pace(&self) -> Option<Duration> {
+        self.0.iter().flatten().min().copied()
+    }
+}
 struct State {
     quarantined: bool,
     configuration_failed: bool,
@@ -700,9 +716,8 @@ struct State {
     document: Value,
     journal: Option<Vec<u8>>,
     last: Option<Entry>,
-    // How long the last journaled row took, from its request to its
-    // confirmed publication (`Storage::last_append`).
-    last_append: Option<Duration>,
+    // What the last journaled rows took (`Storage::append_pace`).
+    appends: AppendTimes,
     temporary: Option<(Override, i32)>,
     temporary_fan: Option<(Value, i32)>,
     // The saved lighting override and the temporary one with its class
@@ -848,7 +863,7 @@ impl Storage {
                 document,
                 journal,
                 last,
-                last_append: None,
+                appends: AppendTimes::default(),
                 temporary: None,
                 temporary_fan: None,
                 #[cfg(feature = "service-lighting-v1")]
@@ -1732,7 +1747,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
-        s.last_append = Some(started.elapsed());
+        s.appends.record(started.elapsed());
         Ok(())
     }
     /// A digest of every input saved-policy resolution reads: the protected
@@ -1901,11 +1916,11 @@ impl Storage {
             .as_ref()
             .map(|e| e.request.clone())
     }
-    /// What the last journaled row of any family took through this store,
-    /// `None` before its first. An owned cleanup charges its rows at it
-    /// (`Permit::last_append`).
-    pub(super) fn last_append(&self) -> Option<Duration> {
-        self.state.lock().ok()?.last_append
+    /// What a row of this store's journal takes (`AppendTimes::pace`), `None`
+    /// before its first. An owned cleanup charges its rows at it
+    /// (`Permit::append_pace`).
+    pub(super) fn append_pace(&self) -> Option<Duration> {
+        self.state.lock().ok()?.appends.pace()
     }
     pub(super) fn progress(&self) -> Option<u8> {
         self.state.lock().ok()?.last.as_ref().map(|e| e.progress)
@@ -2128,7 +2143,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
-        s.last_append = Some(started.elapsed());
+        s.appends.record(started.elapsed());
         Ok(())
     }
 }
@@ -2411,6 +2426,30 @@ mod open_tests;
 #[cfg(test)]
 #[path = "thermal_storage_resolution_tests.rs"]
 mod resolution_tests;
+#[cfg(test)]
+mod append_time_tests {
+    use super::*;
+
+    /// Each of the last four rows can be the quick one that says the journal is
+    /// not slow. Four slow ones in a row say it is, whatever came before.
+    #[test]
+    fn a_cleanup_charges_a_row_at_the_shortest_of_the_last_four() {
+        let mut appends = AppendTimes::default();
+        assert_eq!(appends.pace(), None);
+        for (took, pace) in [
+            (300, 300),
+            (15, 15),
+            (310, 15),
+            (320, 15),
+            (330, 15),
+            (340, 310),
+            (20, 20),
+        ] {
+            appends.record(Duration::from_millis(took));
+            assert_eq!(appends.pace(), Some(Duration::from_millis(pace)), "{took}");
+        }
+    }
+}
 #[cfg(test)]
 mod application_path_tests {
     use super::valid_application_path;

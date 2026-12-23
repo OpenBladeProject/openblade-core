@@ -78,8 +78,8 @@ struct Staged {
 }
 
 pub(in crate::installed) struct Store {
-    /// Declared before `lock`, so its files are closed before another process
-    /// can take the owner writer and open them.
+    /// Declared before `lock`, so an orderly end closes its files before
+    /// another process can take the owner writer and open them.
     #[cfg(feature = "service-thermal-mutation-v1")]
     kept: std::cell::Cell<Option<thermal_history_store::Kept>>,
     root: File,
@@ -427,8 +427,10 @@ impl Store {
         let files = thermal_history_store::History::new(self);
         let (view, kept) = self.journal_head(&files)?;
         // The rows on disk are validated as the head of the ones that replace
-        // them, so a replacement that is not an append is refused.
+        // them, so a replacement that is not an append is refused, and so is
+        // one that would complete a torn last row.
         if bytes.len() > SEGMENT
+            || view.tail.last().is_some_and(|end| *end != b'\n')
             || view.physical.as_ref().map(|_| view.tail.as_slice()) != expected
             || !bytes.starts_with(&view.tail)
         {

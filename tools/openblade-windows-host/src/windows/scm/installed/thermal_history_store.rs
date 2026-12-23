@@ -7,12 +7,12 @@
 //! journal, and list the sealed names.
 //!
 //! What keeps the head true while the process runs: Windows refuses every
-//! other open, rename and deletion of a file held without sharing, so no
+//! other data open, rename and deletion of a file held without sharing, so no
 //! sealed file can change or go. One that appears beside them fails the
-//! count of names every read makes (`namespace`), as does a stage or a roll
-//! that did not finish. What this cannot see is a change below the file
-//! system, or of a file's access list or links, which need no data access.
-//! The next process's own authentication finds those.
+//! count of names every operation starts with (`namespace`), as does a stage
+//! or a roll that did not finish. What this cannot see is a change below the
+//! file system, or of a file's access list, links or reparse point, which
+//! need no data access. The next process's own authentication finds those.
 //!
 //! Every operation takes the kept head out of the Store before it reads the
 //! journal and puts it back only where it succeeded, so an error, an

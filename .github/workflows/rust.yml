@@ -1117,6 +1117,8 @@ jobs:
               # history a process keeps between its rows.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'a_cleanup_charges'),
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'thermal_history_store'),
+              # Another family's slow rows count toward the same handback.
+              @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'slow_battery_rows'),
               # A composition without Driver-mode ownership refuses to open the
               # owner custody over its record, which it cannot honour.
               @('openblade-windows-service-candidate', 'service-fan-mutation-v2', 'driver_mode_record_absent'),

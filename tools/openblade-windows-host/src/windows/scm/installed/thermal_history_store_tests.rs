@@ -270,6 +270,20 @@ fn a_row_only_extends_the_rows_on_disk() {
         assert!(store.journal_replace(expected, &bytes).is_err());
         assert_eq!(active(&root), journal);
     }
+    // Nor is one that completes a torn last row, or one with more after it.
+    for torn in [
+        &tail[..tail.len() - 1],
+        &tail[..tail.len() - 9],
+        &[&tail[..], b" "].concat(),
+    ] {
+        let kept = journal.len() - tail.len();
+        let torn_journal = [&journal[..kept], torn].concat();
+        std::fs::write(root.path(ACTIVE), &torn_journal).unwrap();
+        assert!(store.journal_replace(Some(torn), &bytes).is_err());
+        assert_eq!(active(&root), torn_journal);
+        std::fs::write(root.path(ACTIVE), &journal).unwrap();
+    }
+    store.journal_replace(Some(&tail), &bytes).unwrap();
     let sealed_again = request(1, CONFIRMED);
     let (_root, store) = sealed("history-append-first", 1);
     assert!(store.journal_replace(Some(&[]), &sealed_again).is_err());
@@ -340,6 +354,65 @@ fn a_roll_cut_at_any_point_leaves_no_kept_head() {
             assert_eq!(next.unwrap(), Some(request(3, CONFIRMED)));
         }
     }
+}
+
+/// A name that appears during a roll is found by the roll itself.
+#[test]
+fn a_name_added_during_a_roll_refuses_it() {
+    let (root, mut store) = sealed("history-roll-added", 1);
+    let tail = request(2, CONFIRMED);
+    append(&store, &tail).unwrap();
+    let other = root.path("thermal-history/other");
+    let added = other.clone();
+    store.history_boundary = Some(Arc::new(move |point| {
+        if point == "active:verified" {
+            std::fs::write(&added, b"x").unwrap();
+        }
+        Ok(())
+    }));
+    assert!(store.journal_reserve(Some(&tail), SEGMENT).is_err());
+    assert!(!keeps(&store));
+    std::fs::remove_file(other).unwrap();
+    assert_eq!(store.journal_read(false).unwrap().as_deref(), Some(&[][..]));
+    assert_eq!(held(&store), 6);
+}
+
+/// A process that takes the owner writer the moment an orderly end frees it
+/// meets no sealed file still held. The other order leaves it up to 36 to meet.
+#[test]
+fn an_orderly_end_closes_the_sealed_files_before_the_lock() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let (root, store) = sealed("history-drop-order", 12);
+    let exclusive = |path: &std::path::Path| {
+        std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(path)
+    };
+    // The last sealed is the last closed.
+    let files = (1..=12)
+        .rev()
+        .flat_map(|n| KINDS.map(|kind| root.path(&file(kind, n))))
+        .collect::<Vec<_>>();
+    let lock = root.path("writer.lock");
+    assert_eq!(held(&store), files.len());
+    let waiting = std::sync::Barrier::new(2);
+    std::thread::scope(|scope| {
+        let next = scope.spawn(|| {
+            assert!(exclusive(&lock).is_err());
+            waiting.wait();
+            let _lock = loop {
+                match exclusive(&lock) {
+                    Ok(lock) => break lock,
+                    Err(error) => assert_eq!(error.raw_os_error(), Some(ERROR_SHARING_VIOLATION)),
+                }
+            };
+            files.iter().filter(|path| exclusive(path).is_err()).count()
+        });
+        waiting.wait();
+        drop(store);
+        assert_eq!(next.join().unwrap(), 0);
+    });
 }
 
 /// The same for a row: what reached the journal is found by reading it.

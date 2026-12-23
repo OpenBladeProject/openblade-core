@@ -361,11 +361,11 @@ async fn the_stop_exit_is_paced_to_the_drain_and_writes_no_row_it_cannot_finish(
     }
 }
 
-/// The exit charges its rows at the journal's last append, here the entry's
-/// own: a journal too slow for them in the drain's time writes no row, on a
+/// The exit charges its rows at the pace of the journal's last ones, here the
+/// entry's own: a journal too slow for them in the drain's time writes no row, on a
 /// device that answers at once.
 #[tokio::test]
-async fn the_stop_exit_charges_its_rows_at_the_last_append() {
+async fn the_stop_exit_charges_its_rows_at_the_journals_pace() {
     for (append, exited) in [(100, true), (450, false)] {
         let append = Duration::from_millis(append);
         let rig = applied_game().await;
@@ -373,7 +373,7 @@ async fn the_stop_exit_charges_its_rows_at_the_last_append() {
         let entered = hyperboost(&rig, 1, true).await;
         *rig.files.paced_replace.lock().unwrap() = None;
         assert_eq!(entered["result"]["status"], 1, "{entered}");
-        assert!(rig.storage.last_append().unwrap() >= append);
+        assert!(rig.storage.append_pace().unwrap() >= append);
         cleanup(&rig);
         let (rows, before) = (journal(&rig).len(), writes(&rig));
         rig.origin.stop();

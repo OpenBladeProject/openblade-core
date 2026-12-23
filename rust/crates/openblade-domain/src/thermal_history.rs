@@ -1558,6 +1558,63 @@ mod tests {
         broken.pop();
         assert!(hyperboost_owned(&broken).is_err());
     }
+    /// The request order holds across a sealed boundary too: a segment that
+    /// begins with the request the one before it ended with is refused, with
+    /// every digest right.
+    #[test]
+    fn a_segment_must_continue_the_rows_of_the_one_before_it() {
+        let segment = vector()["segment"].as_str().unwrap().as_bytes().to_vec();
+        let mut last = segment
+            .split_inclusive(|b| *b == b'\n')
+            .next_back()
+            .and_then(|row| serde_json::from_slice::<Entry>(row).ok())
+            .unwrap();
+        let mut request = |id: &str| {
+            last.request = id.into();
+            (0..=5)
+                .flat_map(|progress| {
+                    last.progress = progress;
+                    let mut row = serde_json::to_vec(&last).unwrap();
+                    row.push(b'\n');
+                    row
+                })
+                .collect::<Vec<_>>()
+        };
+        let (first, second) = (
+            request("00000000-0000-4000-8000-000000000001"),
+            request("00000000-0000-4000-8000-000000000002"),
+        );
+        for (next, accepted) in [(&second, true), (&first, false)] {
+            let b = Memory::default();
+            let mut head = "0".repeat(64);
+            let mut old = first.clone();
+            for (sequence, segment) in [(1, &first), (2, next)] {
+                let checkpoint = Checkpoint {
+                    sequence,
+                    previous: head.clone(),
+                    segment: digest(segment),
+                    length: segment.len() as u64,
+                    records: 6,
+                }
+                .bytes();
+                if sequence > 1 {
+                    old = envelope(sequence - 1, &head, segment);
+                }
+                head = digest(&checkpoint);
+                let empty = envelope(sequence, &head, &[]);
+                let roll = lines(
+                    "OpenBlade.ThermalRoll.v1",
+                    &[digest(&old), digest(&empty), head.clone(), CONTRACT.into()],
+                );
+                let mut files = b.files.borrow_mut();
+                files.insert(name("segment", sequence), segment.clone());
+                files.insert(name("checkpoint", sequence), checkpoint);
+                files.insert(name("roll", sequence), roll);
+            }
+            let view = active(Some(envelope(2, &head, &[]))).unwrap();
+            assert_eq!(recover(&b, view, |_, _| Ok(())).is_ok(), accepted);
+        }
+    }
     /// The roll and the active head are derived from whatever checkpoint the
     /// files hold, so only the checkpoint's own fields can contradict the
     /// segment it describes.

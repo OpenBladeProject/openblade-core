@@ -402,7 +402,7 @@ impl Storage {
             return Err(e);
         }
         s.journal = Some(bytes);
-        s.last_append = Some(started.elapsed());
+        s.appends.record(started.elapsed());
         if entry.progress == 0
             && entry.tfc.as_ref().is_some_and(|t| t.origin.is_some())
             && s.temporary_capacity_origin.as_ref()

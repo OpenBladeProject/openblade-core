@@ -189,10 +189,11 @@ pub(crate) trait Permit: Send + Sync {
     fn admits_setter(&self, _cancelled: &AtomicBool) -> bool {
         true
     }
-    /// How long the last row of the journal this permit writes took to append,
-    /// `None` while none was measured. An owned cleanup, which is paced before
-    /// its first row, charges its rows at it (`Pace::covers_before_rows`).
-    fn last_append(&self) -> Option<Duration> {
+    /// How long a row of the journal this permit writes takes to append, by
+    /// its last few, `None` while none was measured. An owned cleanup, which is
+    /// paced before its first row, charges its rows at it
+    /// (`Pace::covers_before_rows`).
+    fn append_pace(&self) -> Option<Duration> {
         None
     }
     /// Time the pace must leave after this recipe's setters for work that
@@ -406,11 +407,11 @@ impl Pace {
     }
     /// `covers` before a recipe's first row, for owned cleanup, which writes
     /// no Prepared row before its first. This recipe has timed no append, so
-    /// each row left, that first one included, is charged at the journal's
-    /// last append (`append`, `Permit::last_append`): the owner's own rows
-    /// went through the same journal. A journal is slow for its own reasons, so
-    /// no exchange says what a row costs; only a store that has appended
-    /// nothing falls back to the second longest one.
+    /// each row left, that first one included, is charged at what the journal's
+    /// last rows took (`append`, `Permit::append_pace`): the owner's own went
+    /// through the same journal. A journal is slow for its own reasons, so no
+    /// exchange says what a row costs; only a store that has appended nothing
+    /// falls back to the second longest one.
     /// A cleanup that cannot finish by its deadline ends with no row and no
     /// setter, instead of leaving an unsettled 31 or 4x row.
     pub(super) fn covers_before_rows<P: Port, A>(
@@ -637,7 +638,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
         if permit.cleanup()
             && !Pace::covers_before_rows(
                 attempt.reader,
-                permit.last_append(),
+                permit.append_pace(),
                 remaining,
                 all_setters,
                 permit.reserve(),

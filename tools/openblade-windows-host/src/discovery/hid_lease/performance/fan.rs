@@ -192,7 +192,7 @@ impl<P: Port> Reader<P, ReadAdmission> {
             let (remaining, fixed) = pace_of(&plan);
             if !Pace::covers_before_rows(
                 a.reader,
-                permit.last_append(),
+                permit.append_pace(),
                 remaining,
                 plan.setters() as u32,
                 fixed,

@@ -873,11 +873,11 @@ async fn a_driver_mode_setter_is_sent_only_while_it_fits_after_the_claim() {
 }
 
 /// An owned cleanup is paced before its first row, so it charges its rows,
-/// that one included, at what the journal's last append took and never at an
+/// that one included, at what the journal's rows took and never at an
 /// exchange. Only a store that has appended nothing falls back to the second
 /// longest exchange.
 #[tokio::test(start_paused = true)]
-async fn a_cleanup_charges_its_rows_at_the_journals_last_append() {
+async fn a_cleanup_charges_its_rows_at_the_journals_pace() {
     let fixture = balanced();
     let permit = Paced {
         destination: Some(Destination::Preset(Preset::Silent)),

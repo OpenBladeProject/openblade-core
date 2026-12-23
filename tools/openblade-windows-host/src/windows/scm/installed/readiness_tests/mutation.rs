@@ -152,6 +152,8 @@ struct MemoryFiles {
     /// job's paused clock, or really where its clock runs, as a battery job's
     /// does. Elsewhere it takes no time.
     paced_replace: Arc<StdMutex<Option<(&'static str, std::time::Duration)>>>,
+    /// The progress of the next journal row that takes this long, once.
+    paced_row: Arc<StdMutex<Option<(u64, std::time::Duration)>>>,
 }
 impl MemoryFiles {
     fn put(&self, name: &str, value: Value) {
@@ -337,11 +339,7 @@ impl Files for MemoryFiles {
             && file == name
             && std::thread::current().name() == Some("openblade-firmware-observer")
         {
-            if clock_is_paused() {
-                advance_paused_clock(time);
-            } else {
-                std::thread::sleep(time);
-            }
+            spend_replace(time);
         }
         if name == "thermal-mutation.journal" {
             let progress = bytes
@@ -352,6 +350,14 @@ impl Files for MemoryFiles {
                         .as_u64()
                         .unwrap()
                 });
+            let paced = self
+                .paced_row
+                .lock()
+                .unwrap()
+                .take_if(|(row, _)| progress == Some(*row));
+            if let Some((_, time)) = paced {
+                spend_replace(time);
+            }
             // A HyperBoost exit to a battery preset journals its first submission
             // intent as 80 (the restore pair).
             if progress == Some(1) || progress == Some(60) || progress == Some(80) {
@@ -6108,8 +6114,8 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
     }
 }
 
-/// The handback's six rows are charged at the journal's last append, here the
-/// fan request's own. On a device that answers at once, 100 ms a row leaves
+/// The handback's six rows are charged at the pace of the journal's last rows,
+/// here the fan request's own, all of them slow. On a device that answers at once, 100 ms a row leaves
 /// room in the 2 s of a Stop and 300 ms a row does not: that handback writes
 /// no row and sends no setter, and the fans stay recorded as owned. At the
 /// pace of its exchanges it would have started and ended after its 31. The
@@ -6117,7 +6123,7 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
 /// admission are both charged so.
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
-async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_last_append() {
+async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
     for (append, handed_back, signed_in) in [
         (100, true, true),
         (300, false, true),
@@ -6128,12 +6134,12 @@ async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_last_append() {
         let r = fan_rig(0, 0);
         r.custody.scoped_fresh.store(!signed_in, Ordering::Release);
         r.get().await;
-        assert_eq!(r.storage.last_append(), None);
+        assert_eq!(r.storage.append_pace(), None);
         *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
         let applied = r.request(fan_request(145, Some(1), 3700)).await;
         *r.files.paced_replace.lock().unwrap() = None;
         assert_eq!(applied["result"]["status"], 1, "{applied}");
-        let measured = r.storage.last_append().unwrap();
+        let measured = r.storage.append_pace().unwrap();
         assert!(measured >= append, "{measured:?}");
         let rows = fan_rows(&r).len();
         if !signed_in {
@@ -6159,6 +6165,32 @@ async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_last_append() {
         let after = fan_rows(&r);
         assert_eq!(after.len() > rows, handed_back, "{after:?}");
         assert_eq!(r.storage.outstanding_fan(), !handed_back);
+    }
+}
+
+/// One stalled row says nothing about the next ones, not even the last row
+/// before the Stop: whichever row of the fan request took 400 ms, a handback
+/// over a journal that is fast again fits the 2 s and hands the fans back.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_owned_stop_cleanup_after_one_stalled_row_hands_fans_back() {
+    let stall = Duration::from_millis(400);
+    for row in [0, 13, 30] {
+        let r = fan_rig(0, 0);
+        r.get().await;
+        *r.files.paced_row.lock().unwrap() = Some((row, stall));
+        let applied = r.request(fan_request(146, Some(1), 3700)).await;
+        assert!(r.files.paced_row.lock().unwrap().is_none(), "{row}");
+        assert_eq!(applied["result"]["status"], 1, "{applied}");
+        assert!(r.storage.append_pace().unwrap() < stall, "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 30);
+        r.origin.stop();
+        let deadline = Instant::now() + Duration::from_secs(2);
+        let stopped = r.source.lock().await.drain_by(deadline).await;
+        assert!(stopped.is_ok(), "{row}: {stopped:?}");
+        assert_eq!(r.port.state.lock().unwrap().fans, [0, 0], "{row}");
+        assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50, "{row}");
+        assert!(!r.storage.outstanding_fan(), "{row}");
     }
 }
 
@@ -9012,25 +9044,25 @@ async fn battery_v1_failed_ack_other_invalid_failed_or_exhausted_reads_fence_wit
         r.stop().await;
     }
 }
-/// The last row before a Stop may be another family's: a battery row's append
-/// is timed as the fan's own, and a handback that does not fit at it writes
+/// The last rows before a Stop may be another family's: battery rows are timed
+/// as the fan's own, and a handback that does not fit at their pace writes
 /// nothing.
 #[cfg(feature = "service-battery-policy-v1")]
 #[tokio::test]
-async fn battery_v1_a_slow_battery_row_is_what_the_next_fan_handback_charges() {
+async fn battery_v1_slow_battery_rows_are_what_the_next_fan_handback_charges() {
     let append = Duration::from_millis(350);
     let r = fan_rig(0, 0);
     r.get().await;
     let result = r.request(fan_request(1, Some(1), 3700)).await;
     assert_eq!(result["result"]["status"], 1, "{result}");
-    assert!(r.storage.last_append().unwrap() < append);
+    assert!(r.storage.append_pace().unwrap() < append);
     *r.files.paced_replace.lock().unwrap() = Some(("thermal-mutation.journal", append));
     let result = r
         .request(battery_request(2, "setBatteryProtection", json!(false)))
         .await;
     *r.files.paced_replace.lock().unwrap() = None;
     assert_eq!(result["result"]["status"], 1, "{result}");
-    assert!(r.storage.last_append().unwrap() >= append);
+    assert!(r.storage.append_pace().unwrap() >= append);
     let rows = fan_rows(&r).len();
     r.origin.stop();
     let deadline = Instant::now() + Duration::from_secs(2);
@@ -11003,6 +11035,15 @@ fn clock_is_paused() -> bool {
         std::hint::spin_loop();
     }
     tokio::time::Instant::now() == mark
+}
+/// Lets a file replacement on a fixture job take `time`: on the job's paused
+/// clock, or really where its clock runs.
+fn spend_replace(time: Duration) {
+    if clock_is_paused() {
+        advance_paused_clock(time);
+    } else {
+        std::thread::sleep(time);
+    }
 }
 /// Runs the test clock again for a rig's Stop (`Rig::drain`), whose exchange
 /// then holds it. A test that paused the clock to age a result has it paused

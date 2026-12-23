@@ -215,7 +215,8 @@ A row (`journal_replace`) then does this, whatever the number of segments:
 
 Each read first proves the owner custody. The new rows must start with the rows
 on disk, so the ones on disk are checked as part of the new ones: a replacement
-that is no append is refused. A read (`journal_read`) is the first two steps
+that is no append is refused, and so is one that would complete a torn last row.
+A read (`journal_read`) is the first two steps
 and a check of the tail. A reservation adds nothing unless it rolls.
 
 What finds a sealed file that changed while the process runs:
@@ -223,12 +224,14 @@ What finds a sealed file that changed while the process runs:
 - Changed, replaced, renamed or removed: Windows refuses it. The files are held
   without sharing, which also stops an administrator's ordinary tools. The files
   a roll seals are held from their own readback.
-- Added: the list of names finds it at the next read or row.
+- Added: the list of names finds it at the next read or row. A row lists them
+  before it stages, so a name added between that and its rename lets this one
+  row through, with the setter it announces, and refuses the row after it.
 - Another head, sequence or tail in the active journal: every read and row
   compares it.
-- A changed access list or a new hard link: sharing does not cover those, so the
-  next process start finds them, where the next row did before. Neither gives
-  anyone the bytes to change while the files are held.
+- A changed access list, a new hard link or a reparse point: sharing does not
+  cover those, so the next process start finds them, where the next row did
+  before. None gives anyone the bytes to change while the files are held.
 - Anything below the file system, such as a raw disk write or a failing disk:
   only the full authentication of the next process start finds it. Before, the
   next row did. The rows that follow carry only the head this process
@@ -241,8 +244,10 @@ back the head of the exact bytes it sealed and read back. A failed read, a
 failed or uncertain write at any point of a row or a roll, or a panic drops
 them: the next operation authenticates everything again, finishing a completely
 recorded roll as a new process would, or refuses. A capacity refusal is decided
-before anything is written and keeps them. The files close before the writer
-lock is released, so Setup never meets one that is still held.
+before anything is written and keeps them. An orderly end closes the files
+before it releases the writer lock. After a kill Windows closes them in any
+order, for some milliseconds, which Setup and the next start do not meet because
+they wait for the end of the process.
 
 ### What a row costs
 
@@ -270,8 +275,10 @@ one.
 
 Not for the features that ship today. A segment holds about 550 preset changes
 or 50 to 100 fixed fan sessions, and each sealed one adds about 14 ms of CPU
-time to a process start, 1 MiB of disk and three open files. Fifty changes a
-day seal about 33 segments a year, half a second at each start.
+time to a process start, 1 MiB of disk and three open files. Fifty preset
+changes a day seal about 33 segments a year, half a second at each start. Fifty
+fixed fan sessions a day seal 180 to 365, which is 2.6 to 5 seconds after a
+year.
 
 Only the start grows, so its cost decides when folding is worth it. About 70
 segments cost one second, which is where to look at it again. Folding would
