@@ -539,6 +539,15 @@ impl Host {
         self.mcu.sends_for_tests().count()
     }
 
+    /// Finishes the capture with `model` as the only version it read.
+    #[cfg(all(test, feature = "service-dynamic-lighting-v1"))]
+    pub(super) fn identify_for_tests(&self, model: &str) {
+        *self.state.borrow_mut() = State::Done(FirmwareVersions {
+            model_number: model.into(),
+            ..unavailable()
+        });
+    }
+
     /// Stops listening. A capture not yet started never starts, and a worker
     /// still running ends after the read it is in, since its next report
     /// fails. What it had reported is the record.

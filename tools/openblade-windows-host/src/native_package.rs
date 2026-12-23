@@ -130,11 +130,37 @@ impl std::error::Error for AttemptRefusal {}
 fn attempt_refusal(reason: AttemptRefusal) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidData, reason)
 }
+/// The earlier launches of a generation that left no drain record, each as
+/// an owner record names its process (`pid:created`). Only `History::read`
+/// makes one, from the attempt history that
+/// `require_launch_budget` reads under the attempt custody, so no holder can
+/// claim that a launch drained.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct Undrained(Vec<String>);
+impl Undrained {
+    /// Adds the launch of process `pid`, created at `created`.
+    fn add(&mut self, (pid, created): sealed_launches::Process) {
+        self.0.push(format!("{pid}:{created}"));
+    }
+    /// Whether `process`, as an owner record names it, is one of them.
+    pub(crate) fn holds(&self, process: &str) -> bool {
+        self.0.iter().any(|undrained| undrained == process)
+    }
+    #[cfg(test)]
+    pub(crate) fn of(processes: &[&str]) -> Self {
+        Self(
+            processes
+                .iter()
+                .map(|&process| process.to_owned())
+                .collect(),
+        )
+    }
+}
 /// Reads the generation's attempt history and admits the launch of `process`. An
 /// undrained older launch is retained. The result is not a drain certificate;
 /// recovery still refuses it, including after a later original's clean stop.
-/// The caller learns whether any is left: a later process may write only
-/// after every earlier one drained (`InstalledPackage::earlier_launches_drained`).
+/// The caller learns which are left (`InstalledPackage::undrained_launches`):
+/// one whose owner run is still open keeps every later process from writing.
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
@@ -926,6 +952,20 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     {
         return Err(paths::denied(LIGHTING_RESTORE_REFUSAL));
     }
+    // The Windows Dynamic Lighting advisory publishes what the unadmitted Agent
+    // role reports, over the lighting policy composition, which packaging has
+    // not admitted either. Refuse the feature and its marker by name
+    // (docs/windows-native-lighting.md).
+    const DYNAMIC_LIGHTING: &str = "service-dynamic-lighting-v1";
+    const DYNAMIC_LIGHTING_REFUSAL: &str =
+        "the Windows Dynamic Lighting advisory is not admitted for packaging";
+    if has(DYNAMIC_LIGHTING)
+        || value
+            .split(',')
+            .any(|capability| capability == DYNAMIC_LIGHTING)
+    {
+        return Err(paths::denied(DYNAMIC_LIGHTING_REFUSAL));
+    }
     // The special-key binding capability only publishes managed's ReadWrite
     // and slot set with the lighting composition, which packaging has not
     // admitted, and the Agent role that reads it is refused too. Refuse the
@@ -1088,6 +1128,19 @@ fn capabilities(schema: u8, role: &str, features: &str, value: &str) -> io::Resu
     if has(AGENT_MICROPHONE_MUTE)
         || value.split(',').any(|capability| {
             capability == AGENT_MICROPHONE_MUTE || capability == AGENT_MICROPHONE_MUTE_MARKER
+        })
+    {
+        return Err(deny());
+    }
+    // The Dynamic Lighting observation sends the user's Windows switch and the
+    // laptop's LampArray presence to the Service as an advisory. No stage
+    // selects it yet, so it is refused by feature and marker
+    // (docs/windows-native-agent-dynamic-lighting.md).
+    const AGENT_DYNAMIC_LIGHTING: &str = "agent-dynamic-lighting-v1";
+    const AGENT_DYNAMIC_LIGHTING_MARKER: &str = "session-dynamic-lighting-v1";
+    if has(AGENT_DYNAMIC_LIGHTING)
+        || value.split(',').any(|capability| {
+            capability == AGENT_DYNAMIC_LIGHTING || capability == AGENT_DYNAMIC_LIGHTING_MARKER
         })
     {
         return Err(deny());
@@ -1674,8 +1727,8 @@ struct ServiceAttempt {
     attempts: File,
     /// The digest of this process's launch record.
     launch: String,
-    /// Whether every earlier launch of this generation has its drain record.
-    earlier_launches_drained: bool,
+    /// The earlier launches of this generation without a drain record.
+    undrained: Undrained,
     generation: sealed_launches::Generation,
     /// The earlier launches that may be sealed.
     foldable: sealed_launches::Foldable,
@@ -1809,22 +1862,22 @@ impl InstalledPackage {
         self.service_attempt = Some(ServiceAttempt {
             attempts,
             launch: digest(&bytes),
-            earlier_launches_drained: history.drained,
+            undrained: history.undrained,
             generation,
             foldable: history.foldable,
         });
         Ok(())
     }
-    /// Whether every earlier process of this generation left its drain
-    /// record, as this process's attempt found the history under the custody
-    /// it still holds. Without an attempt nothing is known.
-    pub(crate) fn earlier_launches_drained(&self) -> io::Result<bool> {
+    /// The earlier processes of this generation that left no drain record,
+    /// as this process's attempt found the history under the custody it
+    /// still holds. Without an attempt nothing is known.
+    pub(crate) fn undrained_launches(&self) -> io::Result<Undrained> {
         if self.service_custody.is_none() {
             return Err(deny());
         }
         self.service_attempt
             .as_ref()
-            .map(|attempt| attempt.earlier_launches_drained)
+            .map(|attempt| attempt.undrained.clone())
             .ok_or_else(deny)
     }
     /// Seals the drained launches of earlier processes, under the custody this
@@ -2284,6 +2337,9 @@ fn read_package(allow_provisional: bool) -> io::Result<InstalledPackage> {
     Ok(result)
 }
 
+#[cfg(test)]
+#[path = "native_package/role_feature_tests.rs"]
+mod role_feature_tests;
 #[cfg(test)]
 #[path = "native_package/tests.rs"]
 mod tests;

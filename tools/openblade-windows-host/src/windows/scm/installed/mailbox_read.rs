@@ -1,6 +1,6 @@
 //! Concrete read-only transfer. No firmware owner history or mutation authority.
 #[cfg(feature = "service-thermal-mutation-v1")]
-use super::ownership::durable::continuity::{CleanEnd, Unclean, clean_end, fold_earlier};
+use super::ownership::durable::continuity::{CleanEnd, Unclean, fold_earlier};
 use super::{Observation, Snapshot, subscription::Publication};
 use crate::{
     discovery::performance::{ReadAdmission, Worker, native_read_worker},
@@ -231,13 +231,14 @@ pub(super) trait ReadCustody: Send + Sync {
     fn activate_mutation(&self) -> Result<(), ActivationFailure> {
         Err(ActivationFailure::KnownUnpublished(deny()))
     }
-    /// Whether this custody found an unclean end before it and only recovers
-    /// what earlier owners recorded (`continuity::clean_end`): it
-    /// refuses mutation activation for its whole life (`ReadLease`).
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        false
-    }
+    /// Why this custody is recovery-only, `None` when it is not: it found
+    /// an unclean end before it (`continuity::clean_end`), only recovers
+    /// what earlier owners recorded and refuses mutation activation for its
+    /// whole life (`ReadLease`). Every status carries the reason
+    /// (`ReadSource::derive_writes_blocked`). It has no default: a custody
+    /// that forgot it would refuse every write and report open controls.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn unclean_end(&self) -> Option<Unclean>;
     #[cfg(feature = "service-thermal-mutation-v1")]
     fn journal_read(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
         Err(deny())
@@ -386,9 +387,8 @@ impl ReadCustody for GuardedReadCustody {
             .map_err(ActivationFailure::KnownUnpublished)?;
         self.original.activate_mutation()
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.original.recovery_only()
+    fn unclean_end(&self) -> Option<Unclean> {
+        self.original.unclean_end()
     }
     fn journal_read(&self, pending: bool) -> io::Result<Option<Vec<u8>>> {
         self.verify_integrity()?;
@@ -799,32 +799,29 @@ impl ReadLease {
             return Err(deny());
         }
         held.push(original);
-        // One read run per process, each create-new (`read_run`). An observing
-        // composition has one read run per generation: its second process
-        // finds the first run's record and is refused here.
+        // One read run per process, each create-new (`read_run`). The
+        // exclusion and owner writer handles are already held, so with
+        // mutation the run's beginning also decides, once, whether this
+        // process may ever write (`Run::begin`).
         let run = read_run::Run {
             epoch: &origin.epoch,
             pid: origin.pid,
             created: origin.created,
         };
-        let acquisition = run.acquisition(&mapping);
-        let names = run.first();
-        #[cfg(feature = "service-thermal-mutation-v1")]
-        let names = match record(&root, &names.acquired, &mut held) {
-            // The exclusion and owner writer handles are already held, so the
-            // process of that first run is gone, whatever it left.
-            Ok(first) => run.later(&first, &mapping)?,
-            Err(error) if matches!(error.raw_os_error(), Some(2 | 3)) => names,
-            Err(error) => return Err(error),
-        };
-        // Whether this process may ever write is decided here, once, from
-        // what the processes before it left (`continuity`), and never from
-        // the read run it records next.
         #[cfg(feature = "service-thermal-mutation-v1")]
         let mut owner = owner;
         #[cfg(feature = "service-thermal-mutation-v1")]
-        let clean_end = clean_end(origin.earlier_launches_drained()?, &mut owner);
-        create_attempt_record(&root, &names.acquired, &acquisition)?;
+        let read_run::Begun {
+            acquisition,
+            retired,
+            clean_end,
+        } = run.begin(
+            &mapping,
+            &origin.undrained_launches()?,
+            &mut owner,
+            |name| record(&root, name, &mut held),
+            |name, bytes| create_attempt_record(&root, name, bytes),
+        )?;
         #[cfg(feature = "service-thermal-mutation-v1")]
         let fold_failures = fold_earlier(
             &clean_end,
@@ -840,6 +837,14 @@ impl ReadLease {
                 }),
             ],
         );
+        // An observing composition has one read run per generation: its
+        // second process finds the first run's record and is refused here.
+        #[cfg(not(feature = "service-thermal-mutation-v1"))]
+        let (acquisition, retired) = {
+            let (acquisition, names) = (run.acquisition(&mapping), run.first());
+            create_attempt_record(&root, &names.acquired, &acquisition)?;
+            (acquisition, names.retired)
+        };
         let proof = ReadAdmission {
             lifecycle: 1,
             generation: Sha256::digest(&acquisition).into(),
@@ -856,7 +861,7 @@ impl ReadLease {
                 _build: build,
             })),
             proof,
-            retirement_name: names.retired,
+            retirement_name: retired,
             #[cfg(feature = "service-thermal-mutation-v1")]
             clean_end,
             #[cfg(feature = "service-thermal-mutation-v1")]
@@ -1067,9 +1072,9 @@ impl ReadCustody for ReadLease {
             ._owner
             .journal_replace(expected, bytes)
     }
-    #[cfg(feature = "service-keyboard-driver-mode-v1")]
-    fn recovery_only(&self) -> bool {
-        self.clean_end.is_err()
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn unclean_end(&self) -> Option<Unclean> {
+        self.clean_end.as_ref().err().copied()
     }
     #[cfg(feature = "service-keyboard-driver-mode-v1")]
     fn driver_mode_record_read(&self) -> io::Result<Option<DriverModeRecord>> {
@@ -1334,8 +1339,9 @@ impl MailboxSource {
             Self::Reader(reader) => reader.decorate(publisher, Some(metadata)),
             Self::NoReader { .. } => {
                 let current = publisher.borrow().clone();
-                let reason =
-                    " Thermal reader unavailable before native I/O; diagnostic status only.";
+                // Every cause before the first device read ends here, an owner
+                // record that cannot be read included.
+                let reason = " OpenBlade could not start reading this laptop, so its settings and controls are unavailable. Restart the laptop. If this message stays, report it to the OpenBlade project.";
                 let mut next = Publication {
                     active: metadata.active.unavailable_mailbox(
                         current.active.revision(),
@@ -1465,6 +1471,10 @@ type FenceFn = Rc<dyn Fn() -> Option<WriteFence>>;
 /// The public machine facts the runtime decides at each status (`retain_public`).
 #[cfg(feature = "service-lighting-policy-v1")]
 type PublicFn = Rc<dyn Fn(Snapshot) -> Snapshot>;
+/// The Windows Dynamic Lighting advisory for the model a status verifies
+/// (`retain_advisory`).
+#[cfg(feature = "service-dynamic-lighting-v1")]
+type AdvisoryFn = Rc<dyn Fn(Option<&str>) -> Option<openblade_domain::dynamic_lighting::Advisory>>;
 #[cfg(feature = "service-thermal-mutation-v1")]
 type MutationLane = (Worker<ReadAdmission>, PermitRef);
 
@@ -1563,6 +1573,9 @@ pub(super) struct ReadSource {
     // retained (`project_public`): the lighting renderer ownership.
     #[cfg(feature = "service-lighting-policy-v1")]
     public: Rc<std::cell::OnceCell<PublicFn>>,
+    // The Agent's Dynamic Lighting observation (`with_advisory`).
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    advisory: Rc<std::cell::OnceCell<AdvisoryFn>>,
     // Managed `PerformanceShortcutPreview`, published with every active
     // status (`current_policy`).
     #[cfg(feature = "service-performance-shortcut-v1")]
@@ -1676,6 +1689,11 @@ impl ReadSource {
             ..self
         }
     }
+    /// Names the laptop `model` in the firmware versions, as the capture does.
+    #[cfg(all(test, feature = "service-dynamic-lighting-v1"))]
+    pub(super) fn identify_laptop_for_tests(&self, model: &str) {
+        self.firmware.identify_for_tests(model);
+    }
     #[cfg(all(test, feature = "service-live-readings-v1"))]
     fn with_gpu_for_tests(self, factory: gpu_temperature::Factory) -> Self {
         Self {
@@ -1740,6 +1758,8 @@ impl ReadSource {
             journal_verdict: Rc::default(),
             #[cfg(feature = "service-lighting-policy-v1")]
             public: Rc::default(),
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            advisory: Rc::default(),
             #[cfg(feature = "service-performance-shortcut-v1")]
             shortcut_preview: Rc::default(),
             #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -1969,6 +1989,12 @@ impl ReadSource {
             let firmware = self.firmware.poll(now);
             next.active = next.active.with_firmware_versions(firmware.clone());
             next.inactive = next.inactive.with_firmware_versions(firmware);
+            // The advisory is for the model those versions name.
+            #[cfg(feature = "service-dynamic-lighting-v1")]
+            {
+                next.active = self.with_advisory(next.active);
+                next.inactive = self.with_advisory(next.inactive);
+            }
         }
         if serde_json::to_vec(&next.active)? == serde_json::to_vec(&current.active)?
             && serde_json::to_vec(&next.inactive)? == serde_json::to_vec(&current.inactive)?
@@ -1993,6 +2019,8 @@ impl ReadSource {
     ///   another publisher copied it is withdrawn once the source's is not.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
+    /// - The Windows Dynamic Lighting advisory of the verified model
+    ///   (`with_advisory`).
     ///
     /// A publication that derives `writesBlocked` derives it before this
     /// step, which can only add a block.
@@ -2000,7 +2028,19 @@ impl ReadSource {
         let value = value.with_device_verification(self.retained_verified());
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
+        #[cfg(feature = "service-dynamic-lighting-v1")]
+        let value = self.with_advisory(value);
         value
+    }
+    /// `value` with the advisory its verified model has now, Unknown without
+    /// one or for an unverified laptop.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    fn with_advisory(&self, value: Snapshot) -> Snapshot {
+        let advisory = self
+            .advisory
+            .get()
+            .and_then(|advisory| advisory(value.verified_model_number()));
+        value.with_dynamic_lighting_advisory(advisory)
     }
     /// Whether this source's confirmed read verifies the exact device now
     /// (`device_verification`): reads are admitted, under the device proof
@@ -2591,7 +2631,7 @@ impl ReadSource {
     /// Whether this source can never activate a mutation: a recovery-only
     /// lease, whose every write would only stop and rebuild the reader.
     pub(super) fn recovery_only(&self) -> bool {
-        !self.activated.get() && self.lease.recovery_only()
+        !self.activated.get() && self.lease.unclean_end().is_some()
     }
     #[cfg(test)]
     pub(super) fn driver_mode_recorded_for_tests(&self) -> bool {
@@ -2708,6 +2748,15 @@ impl ReadSource {
         assert!(
             self.public.set(public).is_ok(),
             "the public projection is installed once"
+        );
+    }
+    /// The runtime's Windows Dynamic Lighting advisory, installed once as it is
+    /// composed (`Runtime::retain_public_status`).
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    pub(super) fn retain_advisory(&self, advisory: AdvisoryFn) {
+        assert!(
+            self.advisory.set(advisory).is_ok(),
+            "the advisory is installed once"
         );
     }
     /// `value` with the public machine facts the runtime decides now. Every
@@ -2941,10 +2990,12 @@ impl ReadSource {
     }
     /// The one derivation of `writesBlocked` (`Snapshot::with_derived_writes_blocked`)
     /// over this source's mutation record. Every publication that can follow a
-    /// write applies it after its last projection.
+    /// write applies it after its last projection. A recovery-only custody
+    /// blocks every write and says why.
     pub(super) fn derive_writes_blocked(&self, value: Snapshot) -> Snapshot {
         let fence = self.write_fence();
         value
+            .with_recovery_only(self.lease.unclean_end().map(Unclean::message))
             .with_write_fence(fence.pending, fence.owns_hyperboost)
             .with_derived_writes_blocked(!self.settled())
     }
@@ -3428,6 +3479,10 @@ mod tests {
         releases: AtomicUsize,
     }
     impl ReadCustody for InjectedCustody {
+        #[cfg(feature = "service-thermal-mutation-v1")]
+        fn unclean_end(&self) -> Option<Unclean> {
+            None
+        }
         #[cfg(feature = "service-thermal-mutation-v1")]
         fn journal_read_release(&self, _: bool) -> io::Result<Option<Vec<u8>>> {
             Ok(None)
@@ -4021,6 +4076,10 @@ mod tests {
             generation: [7; 32],
         };
         impl ReadCustody for Counting {
+            #[cfg(feature = "service-thermal-mutation-v1")]
+            fn unclean_end(&self) -> Option<Unclean> {
+                None
+            }
             fn authorize(&self) -> Option<ReadAdmission> {
                 self.full.fetch_add(1, Ordering::AcqRel);
                 Some(PROOF)

@@ -213,17 +213,17 @@ impl Origin {
         self.verify()?;
         self.package.lock().map_err(|_| deny())?.mailbox_mapping()
     }
-    /// Whether every earlier process of this generation left its drain
-    /// record (`InstalledPackage::earlier_launches_drained`): the attempt
-    /// evidence of restart continuity. It was read once, when this process
-    /// recorded its own launch, under the attempt custody it holds until it
-    /// ends, so no other process can have changed it since.
+    /// The earlier processes of this generation that left no drain record
+    /// (`InstalledPackage::undrained_launches`): the attempt evidence of
+    /// restart continuity. It was read once, when this process recorded its
+    /// own launch, under the attempt custody it holds until it ends, so no
+    /// other process can have changed it since.
     #[cfg(feature = "service-thermal-mutation-v1")]
-    pub(crate) fn earlier_launches_drained(&self) -> io::Result<bool> {
+    pub(crate) fn undrained_launches(&self) -> io::Result<native_package::Undrained> {
         self.package
             .lock()
             .map_err(|_| deny())?
-            .earlier_launches_drained()
+            .undrained_launches()
     }
     /// Seals the launches of earlier processes that drained
     /// (`InstalledPackage::seal_drained_launches`).

@@ -788,6 +788,9 @@ fn this_composition_declares_profile_serving_in_its_compiled_identity() {
     // The lighting ownership and restore after it.
     #[cfg(feature = "service-lighting-restore-v1")]
     let expected = format!("{expected},service-lighting-restore-v1");
+    // The Windows Dynamic Lighting advisory after it.
+    #[cfg(feature = "service-dynamic-lighting-v1")]
+    let expected = format!("{expected},service-dynamic-lighting-v1");
     // The special-key binding capability after it.
     #[cfg(feature = "service-special-key-bindings-v1")]
     let expected = format!("{expected},service-special-key-bindings-v1");

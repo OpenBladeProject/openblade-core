@@ -47,12 +47,13 @@ record. Only the process that activated that Store can publish its retirement.
 The older hardware-compile prototype authority remains unavailable and is not
 on this installed route.
 
-A later process of a generation writes again only after a clean end: every
-earlier launch drained, the owner history Retired and the thermal journal
-settled ([restart continuity](windows-native-package-epochs.md#restart-continuity)).
-It then publishes its own Reserved and Active records after that Retired
-record. After any other end it obtains process-bound read-only recovery
-custody once it holds the original exclusion and owner writer handles. Its
+A later process of a generation writes again only after a clean end: the
+owner history is empty or ends Retired and the thermal journal is settled
+([restart continuity](windows-native-package-epochs.md#restart-continuity)).
+It then publishes its own Reserved and Active records, after that Retired
+record when there is one. After any other end it obtains process-bound
+read-only recovery custody once it holds the original exclusion and owner
+writer handles. Its
 separate read-run records do not certify an earlier process's retirement and
 cannot activate a writer. Valid unresolved owner history remains readable and
 prevents a new mutation reservation.
@@ -1304,6 +1305,7 @@ The flag is true when any of these holds:
 | Fan Stop `RequiresRecovery` | the guardian reservation is not Clear (`with_fan_stop_writes_blocked`) |
 | Unconfirmed power, unless unclassified external with fresh presence (18513) | `activePowerSource` 3 without Windows AC online (`with_external_power_presence`). Windows AC online is native's only presence evidence, so an external source stays unblocked on AC and blocked when Windows power is unknown |
 | Owned HyperBoost on external power (18513-18515, `UnclassifiedExternalPower.cs` 180-183) | native owns HyperBoost (`Storage::owns_hyperboost`, read through `ReadSource::write_fence`) and `activePowerSource` is 3, with or without presence |
+| None: managed keeps no owner history | the process is recovery-only (`with_recovery_only`, [restart continuity](windows-native-package-epochs.md#restart-continuity)); it stays true for the life of the process |
 
 Still forced true: the initial and unavailable statuses, a retained read, a
 status stripped of its read witness, a status redacted for another caller
@@ -1458,6 +1460,8 @@ unapplied intent:
 | Fan clear on unclassified external power whose owned handback is not confirmed | Blocked, `Fan control could not be handed back to firmware. <cause>` |
 | GPU clock tuning, Battery Saver or Battery Balanced requested on unclassified external power | Failed, `The requested intent was rejected: This request needs classified power or includes native overclocking; ordinary external presence does not admit it.` |
 | Unclassified 07/8C reading without fresh Windows AC presence, or with confirmed HyperBoost; or a battery reading under Windows AC or unknown power | Blocked, `Hardware application was not confirmed. The external power adapter could not be classified; overrides and control writes are blocked.` |
+| Temporary full charge change while local dimming, CPU boost or maximum fan speed is on in the Power Mode Control byte | Failed, `Temporary full charge write was not applied: OpenBlade won't change temporary full charge because it would also change other laptop settings that are on (<settings>).` A cancel starts `Temporary full charge cancellation write` |
+| Temporary full charge requested with battery protection off, or while the laptop reports battery power | Failed, `The requested intent was rejected: Temporary full charge requires battery protection to be enabled.` or `... can only be enabled while plugged in.` These are checked before the settings above |
 | Fan mode the power source does not admit, or a saved override and fan mode managed's combination check rejects | Failed, `The requested intent was rejected: <managed text>` |
 
 The Stored text is managed's `DeferredPerformanceIntentMessage`. Native
@@ -1467,6 +1471,28 @@ writes every native destination, as managed's fan return does. A build
 without `service-fan-mutation-v2` has no native fan request, so it keeps the
 older instruction to submit a new performance request after selecting
 Automatic fans.
+
+The temporary full charge refusal comes from the protocol crate's `battery`
+module, which defines the Power Mode Control bits for the code that decodes or
+sends the byte, guards the full-charge write and names the settings that block
+it. The journal record keeps its own literal byte values.
+`temporary-full-charge-refusal-vectors.json` pins the text and the reply to
+managed for every byte that blocks. Either read of the operation can refuse, and
+neither submits anything. The automatic cancel on battery power publishes the
+same text in the status message, as managed does. If its first read shows that
+the charge is already off, nothing is left to cancel: with another setting on it
+writes no row and reports no refusal. Three differences remain:
+
+- Managed reports a requested change that is already in effect as unchanged,
+  whatever else is on. Native's journal admits only a baseline of `00` or `04`,
+  so it refuses that request too, with the same text.
+- After a refused automatic cancel managed tries again at the next power change.
+  Native ends the charge's ownership, as after any other refused cancel, so
+  the user cancels the charge once the other setting is off.
+- Once Windows reports battery power, native refuses a request to start a full
+  charge because its admission is lost, before it can check the request. It
+  replies Blocked, `Battery result lost original caller/owner admission; durable
+  evidence remains retained.` Managed replies Failed with the plugged-in text.
 
 ### Apply on fan handback
 
@@ -2142,7 +2168,9 @@ Managed is the reference, and five shared vector files under
 `ServiceControlRuntimeTests.NativeProfile*` record every expectation from the
 IPC codec, the production validator, `UpdateProfilesAsync` and
 `BatteryConfigurationStore.LoadAsync`, and verify the same files the Rust
-tests read. To regenerate after a managed change, set
+tests read. RZ09-0528 has its own `profile-capabilities-rz09-0528.json`; see
+[Native exact-model contracts](windows-native-model-contracts.md#rz09-0528-capabilities-and-profile-rules).
+To regenerate after a managed change, set
 `OPENBLADE_REGENERATE_NATIVE_PROFILE_VECTORS` to that data directory and run
 those tests.
 
@@ -4543,7 +4571,11 @@ through the readers the Service's live readings use.
   the Ready exchange within 10 s, never a temperature. A sample is one
   exchange within 1 s, aged from its own request
   (`Supervisor::sample_fresh`, which the Service's reader also uses).
-  Nothing is cached.
+  Nothing is cached. The admission also takes the layout of PawnIO setups
+  before 2.1.0, as managed's guardian does through the same helper (see
+  [Installed CPU temperature](windows-rust-development-service.md#installed-cpu-temperature)).
+  PawnIO is only this read: the fan duty goes through InpOut, whose own file
+  pin is unchanged.
 - GPU: NVML behind the workload and D-state reads (`gpu_sampler`), through
   `ReadAsync`, or `ReadForFanStopAsync` in the Custom end mode. The sampler
   takes managed `ReadCoreAsync`'s three flags as its reader:
@@ -4591,7 +4623,7 @@ library module linked by a binary's tests would not see that binary's
 - the NVML loader's Windows side, its process-wide gate and its `load`,
   which returns no library there;
 - WinVerifyTrust and the trust cache (`driver_trust::windows`);
-- the PawnIO machine: its SCM, registry and device-node reads;
+- the PawnIO machine: its SCM, registry, driver-file and device-node reads;
 - the Windows GPU probes and the NVML calls behind them;
 - the production sources that compose these: `Temperatures::installed`
   and the Service's installed CPU reader and GPU sampler.
@@ -4674,7 +4706,12 @@ terminal rule are the engine's.
     148-150, `Program.cs` 332-359).
 - The binary requires `service-fan-stop-guardian-host-v1`. That feature
   still does not imply `installed-service-candidate` and cannot build with
-  a Service or Agent feature.
+  a Service or Agent feature. The image carries the
+  same `.obid` build identity section as those two, with role `guardian`
+  and the capability `service-fan-stop-guardian-host-v1`. Both package
+  readers read the format and refuse the image: they know no guardian role,
+  and they refuse the guardian features by name. A packaging stage has to
+  admit both before a package can carry it.
 
 The composition tests run the owner role over the host's own constructor
 with fakes below its seams: a channel and a temperature source that touch

@@ -350,11 +350,11 @@ fn oracle_fixtures_load_and_refuse_any_other_bytes() {
     let mut altered = WAVE_WHEEL_FIXTURE.to_vec();
     let at = altered.len() / 2;
     altered[at] ^= 1;
-    assert!(load_wave_wheel(&altered).is_none());
+    assert!(load_wave_wheel(&altered, &WAVE_WHEEL).is_none());
     let mut altered = TIDAL_FIXTURE.to_vec();
     let at = altered.len() / 2;
     altered[at] ^= 1;
-    assert!(load_tidal(&altered).is_none());
+    assert!(load_tidal(&altered, &TIDAL).is_none());
 }
 
 #[test]
@@ -511,29 +511,29 @@ const VARIANTS: usize = 13;
 #[cfg(not(feature = "service-lighting-effects-v2"))]
 const VARIANTS: usize = 8;
 
+#[cfg(feature = "service-lighting-effects-v2")]
+pub(super) fn base64(bytes: &[u8]) -> String {
+    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::new();
+    for chunk in bytes.chunks(3) {
+        let group = chunk.iter().enumerate().fold(0u32, |group, (at, byte)| {
+            group | u32::from(*byte) << (16 - 8 * at)
+        });
+        for at in 0..=chunk.len() {
+            text.push(char::from(ALPHABET[(group >> (18 - 6 * at)) as usize & 63]));
+        }
+    }
+    while !text.len().is_multiple_of(4) {
+        text.push('=');
+    }
+    text
+}
+
 /// The hosted effects' deadline catch-up.
 #[cfg(feature = "service-lighting-effects-v2")]
 mod catch_up {
     use super::*;
     use std::sync::Arc;
-
-    fn base64(bytes: &[u8]) -> String {
-        const ALPHABET: &[u8; 64] =
-            b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-        let mut text = String::new();
-        for chunk in bytes.chunks(3) {
-            let group = chunk.iter().enumerate().fold(0u32, |group, (at, byte)| {
-                group | u32::from(*byte) << (16 - 8 * at)
-            });
-            for at in 0..=chunk.len() {
-                text.push(char::from(ALPHABET[(group >> (18 - 6 * at)) as usize & 63]));
-            }
-        }
-        while !text.len().is_multiple_of(4) {
-            text.push('=');
-        }
-        text
-    }
 
     /// A timeline of the given frame durations, none changing a key (the
     /// decoded size is bounded: 1363 frames of 3 bytes fill it).

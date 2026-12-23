@@ -2,10 +2,8 @@
 
 use std::{
     cell::Cell,
-    fs::{File, OpenOptions},
     io,
     mem::size_of,
-    os::windows::fs::OpenOptionsExt,
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     ptr::null_mut,
     sync::Arc,
@@ -24,12 +22,10 @@ use windows_sys::Win32::{
         Authorization::{ConvertStringSecurityDescriptorToSecurityDescriptorW, SDDL_REVISION_1},
         PSECURITY_DESCRIPTOR, RevertToSelf, SECURITY_ATTRIBUTES, TOKEN_QUERY,
     },
-    Storage::FileSystem::{
-        FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX, SECURITY_IDENTIFICATION,
-    },
+    Storage::FileSystem::{FILE_FLAG_FIRST_PIPE_INSTANCE, PIPE_ACCESS_DUPLEX},
     System::{
         Pipes::{
-            CreateNamedPipeW, GetNamedPipeClientProcessId, GetNamedPipeClientSessionId,
+            CreateNamedPipeW, DisconnectNamedPipe, GetNamedPipeClientSessionId,
             GetNamedPipeServerProcessId, GetNamedPipeServerSessionId, ImpersonateNamedPipeClient,
             PIPE_REJECT_REMOTE_CLIENTS,
         },
@@ -47,6 +43,7 @@ const PIPE_BUFFER_BYTES: u32 = 8192;
 const DISPLAY_PREFIX: &str = "OpenBlade.Session.Display.v1";
 const GPU_PREFIX: &str = "OpenBlade.Session.Gpu.v2";
 const AUDIO_PREFIX: &str = "OpenBlade.Session.Audio.v2";
+const BATTERY_SUFFIX: &str = ".Battery.v1";
 /// The held claim, the connection being served and the listener open beside
 /// it (`Listener`). Managed `SessionAgentPipeOwner` allows the last two and
 /// needs no claim instance.
@@ -97,7 +94,7 @@ impl Endpoint {
     /// Existing managed Battery.v1 name and protected one-SID ownership policy.
     /// No caller-supplied endpoint path or session evidence is accepted here.
     pub fn current_user_battery() -> io::Result<Self> {
-        Self::current_user_session(DISPLAY_PREFIX, ".Battery.v1")
+        Self::current_user_session(DISPLAY_PREFIX, BATTERY_SUFFIX)
     }
 
     /// Fixed managed Display.v1 endpoint, query-only in the selected Agent.
@@ -138,9 +135,12 @@ impl Endpoint {
         Ok(endpoint)
     }
 
-    pub fn claim(&self) -> io::Result<(OwnedHandle, File)> {
-        // A synchronous instance makes no I/O submissions, so dropping the
-        // claim does not depend on Tokio draining overlapped read completions.
+    /// Holds the name: its first instance, refused while anyone holds another
+    /// (`FILE_FLAG_FIRST_PIPE_INSTANCE`). It is synchronous, so dropping it
+    /// does not wait for Tokio to drain overlapped completions, and
+    /// disconnected, so no client can reach it. One that connected since the
+    /// create is dropped and finds the listener when it tries again.
+    pub fn claim(&self) -> io::Result<OwnedHandle> {
         let path: Vec<_> = self.path.encode_utf16().chain([0]).collect();
         // SAFETY: both the path and explicit descriptor live through this call.
         let server = unsafe {
@@ -160,21 +160,9 @@ impl Endpoint {
         }
         // SAFETY: a successful CreateNamedPipeW transfers an owned pipe handle.
         let server = unsafe { OwnedHandle::from_raw_handle(server) };
-        let client = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .security_qos_flags(SECURITY_IDENTIFICATION)
-            .open(&self.path)?;
-
-        // The client's open connects it before any server-side I/O. Confirm
-        // that this instance is paired with our process before publishing ready.
-        let mut pid = 0;
-        // SAFETY: the server is borrowed and the output is valid for this call.
-        check(unsafe { GetNamedPipeClientProcessId(server.as_raw_handle(), &mut pid) })?;
-        if pid != std::process::id() {
-            return Err(denied());
-        }
-        Ok((server, client))
+        // SAFETY: the server handle is borrowed for this call.
+        check(unsafe { DisconnectNamedPipe(server.as_raw_handle()) })?;
+        Ok(server)
     }
 
     pub fn listen(&self) -> io::Result<Connection> {
@@ -364,21 +352,120 @@ pub fn stale_connection(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{
+        fs::{File, OpenOptions},
+        os::windows::fs::OpenOptionsExt,
+    };
+    use windows_sys::Win32::Storage::FileSystem::SECURITY_IDENTIFICATION;
 
+    /// `SessionAgentLeaseNativeVectorTests` records the managed names.
     #[test]
     fn session_pipe_names_match_managed_endpoint_composition() {
-        // SHA-256("S-1-5-21-1-2-3-1001|1")[..16], upper-case hex.
-        let display = session_pipe_path(DISPLAY_PREFIX, "S-1-5-21-1-2-3-1001", 1, "");
-        let gpu = session_pipe_path(GPU_PREFIX, "S-1-5-21-1-2-3-1001", 1, "");
-        let hash = "9FEC1D0680D6490058B5B240382A51FD";
+        let vectors: serde_json::Value =
+            serde_json::from_str(include_str!("../tests/data/session-lease-vectors.json")).unwrap();
+        let rows = vectors["signIns"].as_array().unwrap();
+        assert!(rows.len() >= 4);
+        for row in rows {
+            let sid = row["sid"].as_str().unwrap();
+            let session = u32::try_from(row["session"].as_u64().unwrap()).unwrap();
+            for (pipe, prefix, suffix) in [
+                ("display", DISPLAY_PREFIX, ""),
+                ("gpu", GPU_PREFIX, ""),
+                ("audio", AUDIO_PREFIX, ""),
+                ("battery", DISPLAY_PREFIX, BATTERY_SUFFIX),
+            ] {
+                assert_eq!(
+                    session_pipe_path(prefix, sid, session, suffix),
+                    format!(r"\\.\pipe\{}", row[pipe].as_str().unwrap()),
+                    "{row}"
+                );
+            }
+        }
+    }
+
+    /// Managed `SessionAgentPipeSecurity.Create`: the user owns the pipe
+    /// and is the only one its protected DACL names.
+    #[test]
+    fn a_claimed_name_belongs_to_its_user_alone() {
+        use windows_sys::Win32::Security::{
+            Authorization::{
+                ConvertSecurityDescriptorToStringSecurityDescriptorW, GetSecurityInfo,
+                SE_KERNEL_OBJECT,
+            },
+            DACL_SECURITY_INFORMATION, OWNER_SECURITY_INFORMATION,
+        };
+        let endpoint = Endpoint::new(private_name("Security"), SESSION_INSTANCES).unwrap();
+        let claim = endpoint.claim().unwrap();
+        let wanted = OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION;
+        let (mut descriptor, mut text) = (null_mut(), null_mut());
+        // SAFETY: the claim is a live handle, every out pointer is writable, and
+        // both allocations are owned as soon as they exist.
+        let sddl = unsafe {
+            let result = GetSecurityInfo(
+                claim.as_raw_handle(),
+                SE_KERNEL_OBJECT,
+                wanted,
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                null_mut(),
+                &mut descriptor,
+            );
+            assert_eq!(result, 0);
+            let descriptor = LocalAllocation(descriptor);
+            check(ConvertSecurityDescriptorToStringSecurityDescriptorW(
+                descriptor.0,
+                SDDL_REVISION_1,
+                wanted,
+                &mut text,
+                null_mut(),
+            ))
+            .unwrap();
+            let text = LocalAllocation(text.cast());
+            let start: *const u16 = text.0.cast();
+            let length = (0..).find(|&at| *start.add(at) == 0).unwrap();
+            String::from_utf16(std::slice::from_raw_parts(start, length)).unwrap()
+        };
+        let sid = &endpoint.identity.sid;
+        assert_eq!(sddl, format!("O:{sid}D:P(A;;FA;;;{sid})"));
+    }
+
+    /// The Tray retries its connect while the Agent starts, so a client can
+    /// reach the claim the moment it exists. The claim must still hold the
+    /// name, and that client must not keep an instance nobody serves.
+    #[test]
+    fn a_waiting_client_can_neither_fail_nor_occupy_the_claim() {
+        use std::{
+            sync::atomic::{AtomicBool, AtomicU32, Ordering},
+            thread,
+        };
+        let endpoint = Endpoint::new(private_name("Claim"), SESSION_INSTANCES).unwrap();
+        let path = endpoint.path.clone();
+        let (done, reached) = (AtomicBool::new(false), AtomicU32::new(0));
+        thread::scope(|scope| {
+            for _ in 0..2 {
+                scope.spawn(|| {
+                    while !done.load(Ordering::Relaxed) {
+                        if OpenOptions::new().read(true).open(&path).is_ok() {
+                            reached.fetch_add(1, Ordering::Relaxed);
+                        }
+                    }
+                });
+            }
+            let claims: Vec<_> = (0..2_000).map(|_| endpoint.claim().map(drop)).collect();
+            done.store(true, Ordering::Relaxed);
+            for claim in claims {
+                claim.unwrap();
+            }
+        });
+        let _claim = endpoint.claim().unwrap();
         assert_eq!(
-            display,
-            format!(r"\\.\pipe\OpenBlade.Session.Display.v1.{hash}")
-        );
-        assert_eq!(gpu, format!(r"\\.\pipe\OpenBlade.Session.Gpu.v2.{hash}"));
-        assert_eq!(
-            session_pipe_path(DISPLAY_PREFIX, "S-1-5-21-1-2-3-1001", 1, ".Battery.v1"),
-            format!(r"\\.\pipe\OpenBlade.Session.Display.v1.{hash}.Battery.v1")
+            OpenOptions::new()
+                .read(true)
+                .open(&path)
+                .unwrap_err()
+                .raw_os_error(),
+            Some(ERROR_PIPE_BUSY.cast_signed())
         );
     }
 

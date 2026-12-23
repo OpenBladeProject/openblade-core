@@ -585,24 +585,37 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
             &sealed_launches::Generation::new(&epoch, origin, &image, false).unwrap(),
             (1, 1),
         )
-        .map(|history| history.drained)
+        .map(|history| history.undrained)
     };
-    // The caller learns whether every earlier launch drained: an undrained
-    // one stays undrained whatever a later process does.
+    // The caller learns which earlier launches never drained, each as an
+    // owner record names its process: an undrained one stays undrained
+    // whatever a later process does.
+    let none = Undrained::of(&[]);
     let mut early = records.clone();
-    assert!(check(&early).unwrap());
+    assert_eq!(check(&early).unwrap(), none);
     let first = add_launch(&mut early, 5001);
-    assert!(!check(&early).unwrap());
+    assert_eq!(check(&early).unwrap(), Undrained::of(&["5001:5001"]));
     let second = add_launch(&mut early, 5002);
+    assert_eq!(
+        check(&early).unwrap(),
+        Undrained::of(&["5001:5001", "5002:5002"])
+    );
     drain(&mut early, &second, 5002);
-    assert!(!check(&early).unwrap());
+    let left = check(&early).unwrap();
+    assert_eq!(left, Undrained::of(&["5001:5001"]));
+    assert!(left.holds("5001:5001"));
+    assert!(!left.holds("5002:5002") && !left.holds("5001:5002") && !left.holds("5001"));
+    // A process is its ID and then its creation time.
+    let mut named = Undrained::of(&[]);
+    named.add((17, 100));
+    assert_eq!(named, Undrained::of(&["17:100"]));
     drain(&mut early, &first, 5001);
-    assert!(check(&early).unwrap());
+    assert_eq!(check(&early).unwrap(), none);
     for pid in 1..MAXIMUM_ATTEMPTS {
         let launch = add_launch(&mut records, pid);
         drain(&mut records, &launch, pid);
     }
-    assert!(check(&records).unwrap());
+    assert_eq!(check(&records).unwrap(), none);
     let last = add_launch(&mut records, MAXIMUM_ATTEMPTS);
     let error = check(&records).unwrap_err();
     assert_eq!(
@@ -1140,6 +1153,40 @@ fn a_lighting_restore_service_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_dynamic_lighting_service_is_not_admitted_by_feature_or_marker() {
+    // The same shape as the restore test: the reader refuses the Dynamic
+    // Lighting advisory by name, with its own message, whether the build
+    // carries the feature, a forged marker, or both. The list leaves the
+    // implied lighting features out, so the refusal can only come from this
+    // feature or marker.
+    const MARKER: &str = "service-dynamic-lighting-v1";
+    let features = "controller-admission-compile-check,firmware-performance-compile-check,hid-identity-compile-check,installed-service-candidate,lifecycle-evidence-compile-check,service-battery-policy-v1,service-fan-mutation-v2,service-hardware-compile-check,service-mailbox-observation-v1,service-temporary-charge-v1,service-thermal-mutation-v1,startup-custody-v1";
+    let admitted = "private-service-custody-v1,service-mailbox-observation-v1,service-thermal-mutation-v1,service-fan-mutation-v2,service-battery-policy-v1,service-temporary-charge-v1";
+    assert!(capabilities(2, "service", features, admitted).is_ok());
+    let mut built: Vec<&str> = features.split(',').chain([MARKER]).collect();
+    built.sort_unstable();
+    let built = built.join(",");
+    let marked = format!("{admitted},{MARKER}");
+    let refusal = |version, role, features: &str, claimed: &str| {
+        capabilities(version, role, features, claimed)
+            .expect_err("refused")
+            .to_string()
+    };
+    for claimed in [marked.as_str(), admitted, "none"] {
+        for role in ["service", "agent"] {
+            for version in [1, 2] {
+                assert!(
+                    refusal(version, role, &built, claimed)
+                        .contains("Windows Dynamic Lighting advisory"),
+                    "{version} {role} {claimed}"
+                );
+            }
+        }
+    }
+    assert!(refusal(2, "service", features, &marked).contains("Windows Dynamic Lighting advisory"));
+}
+
+#[test]
 fn a_special_key_binding_service_is_not_admitted_by_feature_or_marker() {
     // The same shape as the restore test: the reader refuses the special-key
     // binding capability by name, with its own message, whether the build
@@ -1503,6 +1550,12 @@ fn a_microphone_mute_agent_is_not_admitted_by_feature_or_marker() {
 }
 
 #[test]
+fn a_dynamic_lighting_agent_is_not_admitted_by_feature_or_marker() {
+    // No stage selects the Windows Dynamic Lighting observation yet.
+    assert_unadmitted_agent_role("agent-dynamic-lighting-v1", "session-dynamic-lighting-v1");
+}
+
+#[test]
 fn a_special_keys_agent_is_not_admitted_by_feature_or_marker() {
     // No stage selects the special keys yet: their input stage is unfinished.
     assert_unadmitted_agent_role("agent-special-keys-v1", "session-special-keys-v1");
@@ -1634,7 +1687,7 @@ fn observation_restart_requires_transport_drain_and_preserves_unmatched_prior_at
             &sealed_launches::Generation::new(&epoch, origin, &image, read).unwrap(),
             (1, 1),
         )
-        .map(|history| history.drained)
+        .map(|history| history.undrained)
     };
     let before = records.clone();
     check(&records, true).unwrap(); // Diagnostic restart does not claim older drain.
@@ -2883,5 +2936,39 @@ fn the_fan_stop_guardian_is_never_admitted_by_feature_or_marker() {
             assert!(capabilities(schema, role, &feature, temporary).is_err());
             assert!(capabilities(schema, role, profiles, &marked).is_err());
         }
+    }
+}
+
+/// The identity build.rs generates for the guardian binary, in the build that
+/// compiles the guardian.
+#[cfg(feature = "service-fan-stop-guardian-host-v1")]
+mod guardian_identity {
+    use super::*;
+
+    include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));
+
+    #[test]
+    fn the_guardian_identity_is_read_like_the_other_roles_and_admitted_as_none() {
+        let include = r#"include!(concat!(env!("OUT_DIR"), "/guardian_identity.rs"));"#;
+        assert!(include_str!("../fan_stop_guardian_main.rs").contains(include));
+        let image = bound_image(&NATIVE_ARTIFACT_IDENTITY);
+        assert_eq!(compiled_record(&image).unwrap(), NATIVE_ARTIFACT_IDENTITY);
+        let f = lines(&NATIVE_ARTIFACT_IDENTITY, "OpenBlade.NativeArtifact.v2", 8).unwrap();
+        let id = match option_env!("OPENBLADE_NATIVE_BUILD_NONCE") {
+            Some(nonce) if !nonce.is_empty() => format!("{nonce}-guardian"),
+            _ => "unbound".into(),
+        };
+        assert_eq!((f[0], f[1]), (id.as_str(), "guardian"));
+        assert_eq!(f[7], "service-fan-stop-guardian-host-v1");
+        assert!(f[4].split(',').any(|feature| feature == f[7]));
+        assert!(startup_policy(&NATIVE_ARTIFACT_IDENTITY).is_err());
+        for role in ["service", "agent", "guardian"] {
+            assert!(capabilities(2, role, f[4], f[7]).is_err(), "{role}");
+        }
+        // The role itself is unknown, whatever the record claims: the same
+        // empty composition is a valid Agent.
+        let agent = "native-agent-entry-compile-check";
+        assert!(capabilities(2, "agent", agent, "none").is_ok());
+        assert!(capabilities(2, "guardian", agent, "none").is_err());
     }
 }

@@ -201,11 +201,10 @@ impl Generation {
 }
 
 /// The attempt history of a generation before this process.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub(super) struct History {
-    /// Whether every launch has its drain record. An undrained launch is
-    /// never sealed.
-    pub(super) drained: bool,
+    /// The launches without a drain record. None of them is ever sealed.
+    pub(super) undrained: super::Undrained,
     /// The processes of the sealed launches.
     pub(super) sealed: BTreeSet<Process>,
     pub(super) foldable: Foldable,
@@ -234,8 +233,9 @@ impl History {
         mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
     ) -> io::Result<Self> {
         let mut history = Self {
-            drained: true,
-            ..Self::default()
+            undrained: super::Undrained(Vec::new()),
+            sealed: BTreeSet::new(),
+            foldable: Foldable::default(),
         };
         numbers.sort_unstable();
         for number in numbers {
@@ -274,7 +274,7 @@ impl History {
             if drains.contains_key(name) {
                 history.foldable.drained.push(process);
             } else {
-                history.drained = false;
+                history.undrained.add(process);
             }
         }
         Ok(history)

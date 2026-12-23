@@ -29,6 +29,15 @@ use windows_sys::{
     },
 };
 
+/// The four pipes that one Session Agent holds per sign-in.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum SessionPipe {
+    Display,
+    Gpu,
+    Audio,
+    Battery,
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 pub enum Event {
     BatteryCleanup,
@@ -36,10 +45,11 @@ pub enum Event {
     Origin(io::ErrorKind, Option<i32>),
     Listener(io::ErrorKind, Option<i32>),
     AgentFailure(io::ErrorKind, Option<i32>),
-    /// Another Agent already owns a feature pipe or the stop event. Not a
-    /// failure: the Agent exits 0 quietly, as managed does, leaving this line.
-    PipeAlreadyOwned(Option<i32>),
-    StopEndpointAlreadyOwned(Option<i32>),
+    /// This part of the sign-in lease is already held, with the OS error that
+    /// said so. Not a failure: the Agent exits 0 quietly, as managed does,
+    /// leaving this line.
+    PipeAlreadyOwned(SessionPipe, i32),
+    StopEndpointAlreadyOwned(i32),
     FunctionRow(FunctionRowNotice),
     /// Windows power-mode automation could not apply an association, as
     /// managed traces a failed `WindowsPowerModeAutomationResult`.
@@ -56,6 +66,9 @@ pub enum Event {
     /// One key-triggered lighting step failed, as the managed reactive loop
     /// reports its failures.
     LightingReactive(LightingReactiveNotice),
+    /// What the Windows Dynamic Lighting observation saw, or how it failed, as
+    /// the managed LampArray observation loop traces both.
+    DynamicLighting(DynamicLightingNotice),
     /// One special-key step failed, as the managed special-key pump reports
     /// its failures.
     SpecialKeys(SpecialKeysNotice),
@@ -192,6 +205,28 @@ pub enum LightingInputNotice {
     /// The Service publishes this frame role's ownership, but the role cannot
     /// render it. Recorded once while the reason lasts.
     FramesIneligible(LightingInputRole, FramesIneligibility),
+}
+
+/// One Windows Dynamic Lighting observation. Counts, Win32 codes and error
+/// kinds only: no notice names a device or carries a Service message.
+#[derive(Debug, Clone, Copy, Eq, PartialEq)]
+pub enum DynamicLightingNotice {
+    /// How many exact LampArrays are present. Recorded when it changes.
+    Observed { exact: u32 },
+    /// The present LampArrays could not be enumerated, with the Win32 error;
+    /// `None` when Windows returned something undefined.
+    ObservationFailed(Option<i32>),
+    /// No exact array was found and Windows did not identify one it has.
+    UnidentifiedArray,
+    /// The user's Dynamic Lighting setting could not be read, with the Win32
+    /// error; `None` when it holds another type.
+    SettingUnreadable(Option<i32>),
+    /// A report did not complete: the exchange or its Service verification
+    /// failed.
+    RequestFailed(io::ErrorKind),
+    /// The Service answered a report with this `ControlOperationStatus` other
+    /// than Stored.
+    NotRecorded(u8),
 }
 
 /// How a key-triggered lighting step failed. Win32 codes and error kinds only:
@@ -623,13 +658,13 @@ mod tests {
     fn an_already_owned_note_is_a_fixed_non_failure_line_with_the_os_error() {
         for (event, expected) in [
             (
-                Event::PipeAlreadyOwned(Some(5)),
-                &b"OpenBlade.SessionAgent.Native PipeAlreadyOwned(Some(5))
+                Event::PipeAlreadyOwned(SessionPipe::Display, 5),
+                &b"OpenBlade.SessionAgent.Native PipeAlreadyOwned(Display, 5)
 "[..],
             ),
             (
-                Event::StopEndpointAlreadyOwned(Some(183)),
-                &b"OpenBlade.SessionAgent.Native StopEndpointAlreadyOwned(Some(183))
+                Event::StopEndpointAlreadyOwned(183),
+                &b"OpenBlade.SessionAgent.Native StopEndpointAlreadyOwned(183)
 "[..],
             ),
         ] {

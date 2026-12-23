@@ -1,6 +1,9 @@
 //! Sealed launches: what both readers accept (NativeSealedHistoryTests.cs
 //! reads the same vectors) and a seal ended at each of its steps.
-use super::{super::require_launch_budget, *};
+use super::{
+    super::{Undrained, require_launch_budget},
+    *,
+};
 
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -139,10 +142,12 @@ fn both_readers_judge_the_shared_sealed_launches_alike() {
     );
     for case in &vectors.launch_cases {
         let mut files = records(&generation, case.launches);
-        let all = processes(&files);
+        let mut all = processes(&files);
         for pid in &case.undrained {
             files.remove(&drain_name((*pid, 1000 + u64::from(*pid))));
         }
+        // A sealed file holds drained launches only.
+        all.retain(|(pid, _)| !case.undrained.contains(pid));
         let mut first = 0;
         for (at, count) in case.sealed.iter().enumerate() {
             let sealed = &all[first..first + count];
@@ -194,7 +199,7 @@ fn both_readers_judge_the_shared_sealed_launches_alike() {
         let history = read(&generation, &files);
         assert_eq!(history.is_ok(), case.loads, "{}", case.name);
         assert_eq!(
-            history.is_ok_and(|history| history.drained),
+            history.is_ok_and(|history| history.undrained == Undrained::of(&[])),
             case.drained,
             "{}",
             case.name
@@ -357,7 +362,7 @@ fn a_launch_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
         }
         assert!(on_disk() == expected, "{step} {count}");
         let history = read(&generation, &on_disk()).unwrap();
-        assert!(!history.drained);
+        assert_eq!(history.undrained, Undrained::of(&["71:1071"]));
         // A later start.
         seal(None).unwrap();
         let mut finished = before.clone();
@@ -461,7 +466,7 @@ impl Attempts {
         super::super::ServiceAttempt {
             attempts: self.fixture.parent(),
             launch: String::new(),
-            earlier_launches_drained: true,
+            undrained: self.history().undrained,
             generation: generation(&vectors().launch_known),
             foldable: self.history().foldable,
         }
@@ -497,18 +502,21 @@ fn a_start_seals_whole_files_and_a_bounded_number_of_them() {
 
 /// An undrained launch is evidence of a process that may still have left
 /// something in doubt. A file calls every launch in it drained, so it never
-/// goes into one, wherever its name stands between the others.
+/// goes into one, wherever its name stands between the others, and every
+/// later start still finds it.
 #[cfg(feature = "service-thermal-mutation-v1")]
 #[test]
 fn an_undrained_launch_is_never_sealed() {
     let names = processes(&records(&generation(&vectors().launch_known), 67));
     // The first, the last and one between them in the order they are sealed.
     let undrained = [names[0], names[30], names[66]];
+    let named = undrained.map(|(pid, created)| format!("{pid}:{created}"));
+    let named = Undrained::of(&named.each_ref().map(String::as_str));
     let attempts = Attempts::new(67, &undrained.map(|process| process.0));
     for _ in 0..2 {
         attempts.start().unwrap();
         let history = attempts.history();
-        assert!(!history.drained);
+        assert_eq!(history.undrained, named);
         assert_eq!(history.sealed.len(), 64);
         let files = attempts.files();
         assert_eq!(processes(&files), undrained);
@@ -581,7 +589,7 @@ fn a_held_record_or_stage_ends_a_seal_that_a_later_start_finishes() {
         assert!(crate::held_file::outlasted(&error), "{held}: {error:?}");
         assert!(holder.break_requested(), "{held}");
         drop(holder);
-        assert!(attempts.history().drained, "{held}");
+        assert_eq!(attempts.history().undrained, Undrained::of(&[]), "{held}");
         attempts.start().unwrap();
         assert_eq!(attempts.sealed_and_left(), (64, 0), "{held}");
         assert!(!attempts.path(STAGE).exists(), "{held}");

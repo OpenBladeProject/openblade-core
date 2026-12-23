@@ -476,7 +476,7 @@ impl Drop for Cancellation {
 }
 
 /// One serialized request and at most one waiting client; no spawned connection
-/// task. The claimed first instance stays held while the endpoint drains.
+/// task. The lease holds the name while the endpoint drains.
 #[cfg_attr(
     test,
     allow(dead_code, reason = "composed only by the installed monitor")
@@ -484,10 +484,9 @@ impl Drop for Cancellation {
 pub(super) async fn run(
     origin: Arc<crate::loaded_origin::Origin>,
     mut stop: watch::Receiver<bool>,
+    endpoint: &Endpoint,
 ) -> io::Result<()> {
     super::verify_origin(&origin)?;
-    let endpoint = Endpoint::current_user_gpu().map_err(diagnostics::listener)?;
-    let _claim = endpoint.claim().map_err(diagnostics::claim)?;
     let listener = endpoint.listener();
     run_connections(
         &mut stop,

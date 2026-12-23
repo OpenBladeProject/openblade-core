@@ -980,6 +980,18 @@
       ]
     },
     {
+      "drained" : false,
+      "launches" : 10,
+      "loads" : true,
+      "name" : "a launch without a drain between sealed launches",
+      "sealed" : [
+        5
+      ],
+      "undrained" : [
+        3
+      ]
+    },
+    {
       "covered" : [
         "launch-1-1001.bin",
         "launch-10-1010.bin",

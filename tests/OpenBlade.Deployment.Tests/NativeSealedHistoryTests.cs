@@ -241,12 +241,15 @@ public sealed class NativeSealedHistoryTests
             }
             byte[] expected = Prove(whole);
             var files = new Dictionary<string, byte[]>(whole);
-            foreach (var undrained in Optional(test, "undrained")?.EnumerateArray() ?? default) { Assert.True(files.Remove($"drain-{undrained.GetInt32()}-{1000 + undrained.GetInt32()}.bin")); }
+            uint[] undrained = Optional(test, "undrained")?.EnumerateArray().Select(v => v.GetUInt32()).ToArray() ?? [];
+            foreach (uint pid in undrained) { Assert.True(files.Remove($"drain-{pid}-{1000 + pid}.bin")); }
+            // A sealed file holds drained launches only.
+            var drained = processes.Where(p => !undrained.Contains(p.Pid)).ToArray();
             string[] covered = Optional(test, "covered")?.EnumerateArray().Select(v => v.GetString()!).ToArray() ?? [];
             int number = 0, first = 0;
             foreach (int count in test.GetProperty("sealed").EnumerateArray().Select(v => v.GetInt32()))
             {
-                var part = processes[first..(first + count)]; first += count;
+                var part = drained[first..(first + count)]; first += count;
                 foreach (string leaf in part.SelectMany(p => new[] { $"launch-{p.Pid}-{p.Created}.bin", $"drain-{p.Pid}-{p.Created}.bin" }).Except(covered)) { Assert.True(files.Remove(leaf)); }
                 files.Add($"launches-{++number:D20}.bin", SealLaunches(record.Epoch, number, part, Derive));
             }
@@ -277,7 +280,7 @@ public sealed class NativeSealedHistoryTests
             }
             cases++;
         }
-        Assert.Equal(29, cases);
+        Assert.Equal(30, cases);
         // The bound on sealed files, whatever they hold.
         Dictionary<string, byte[]> Single(int count) => Enumerable.Range(1, count).ToDictionary(n => $"launches-{n:D20}.bin", n => SealLaunches(record.Epoch, n, [((uint)n, 1)], Derive));
         _ = Prove(Single(NativeSealedLaunches.MaximumFiles));

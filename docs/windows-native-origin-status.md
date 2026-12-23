@@ -258,7 +258,10 @@ and keeps its fence, because its hardware-write history is real.
 
 The Tray can accept an unreadable entry because Setup lets Users read the store
 it creates, and only administrators can point the Service into it. An entry that
-its owner hides from other users therefore does not stop the managed Agent.
+its owner hides from other users therefore does not stop the managed Agent. A
+Setup without native support does not open the store and uses the Tray's rule: it
+refuses only when the installed Service runs from it (see
+[an ordinary Setup over a native version](windows-native-package-epochs.md#an-ordinary-setup-over-a-native-version)).
 
 The owner of an entry can deny everyone, SYSTEM included, the right to read its
 descriptor. For that case only, the managed Service's admission reads the owner

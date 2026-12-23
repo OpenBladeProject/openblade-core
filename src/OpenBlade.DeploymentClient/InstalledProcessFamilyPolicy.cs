@@ -22,7 +22,9 @@ internal static class InstalledProcessFamilyPolicy
         HashSet<int> ids = [];
         foreach (InstalledProcessObservation process in snapshot.Processes)
         {
-            bool agent = SamePath(process.ExecutablePath, paths.SessionAgentExecutable);
+            bool agent = SamePath(process.ExecutablePath, paths.SessionAgentExecutable)
+                || (paths.NativeSessionAgentExecutable is { } native
+                    && SamePath(process.ExecutablePath, native));
             if (!agent && !SamePath(process.ExecutablePath, paths.TrayExecutable))
             {
                 continue;
@@ -58,6 +60,8 @@ internal static class InstalledProcessFamilyPolicy
             valid &= parents.Length == 1 && parents[0].Role == required
                 && child.Process.ParentProcessId == child.Parent
                 && child.Process.ProcessId != child.Parent
+                // A helper is its own Agent's image, never the other backend's.
+                && SamePath(child.Process.ExecutablePath, parents[0].Process.ExecutablePath)
                 && parents[0].Process.CreationTime < child.Process.CreationTime;
             if (child.Role == Role.SnapTapWorker && parents.Length == 1)
             {
@@ -83,7 +87,8 @@ internal static class InstalledProcessFamilyPolicy
                     .All(value => value.Input is { Features: InputHelperFeatures.FunctionRow });
             }
         }
-        return new InstalledProcessInventory(valid, primaries, trays, helpers);
+        return new InstalledProcessInventory(valid, primaries, trays, helpers,
+            agents.FirstOrDefault(value => value.Role == Role.Main).Process?.ExecutablePath);
     }
 
     private static Role ParseRole(IReadOnlyList<string> args, out int parent, out InputHelperArguments? input)
