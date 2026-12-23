@@ -646,12 +646,14 @@ public sealed class NativeLifecycleRehearsalTests
         var (selected, files, service) = (computer.Selected, computer.InstalledFiles(), computer.Windows.ServicePath);
         computer.Windows.FailingStep = "service-exit";
 
-        if (command == "uninstall") { await Assert.ThrowsAsync<IOException>(() => ReplaceOrRemoveAsync(computer, command)); }
-        else { await RequireRecoveryAskedAsync(() => ReplaceOrRemoveAsync(computer, command)); }
+        var reported = await Assert.ThrowsAnyAsync<InvalidOperationException>(() => ReplaceOrRemoveAsync(computer, command));
 
+        Assert.IsType(command == "uninstall" ? typeof(SetupUninstallRefusedException) : typeof(SetupPreviousVersionRestoredException), reported);
+        Assert.Equal("injected failure at service-exit", reported.InnerException!.Message);
         Assert.Equal(selected, computer.Selected);
         Assert.Equal(files, computer.InstalledFiles());
-        Assert.Equal((service, null), (computer.Windows.ServicePath, computer.Windows.RunningImage));
+        Assert.Equal(service, computer.Windows.ServicePath);
+        computer.RequireOwner(LaptopOwner.Native);
         Assert.Equal(0, await ReplaceOrRemoveAsync(computer, command));
         Assert.NotEqual(selected, computer.Selected);
     }

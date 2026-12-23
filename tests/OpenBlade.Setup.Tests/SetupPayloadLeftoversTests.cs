@@ -544,5 +544,6 @@ public sealed class SetupPayloadLeftoversTests
     {
         public void EnsureClear() => check();
         public void EnsureNoForeignReservation(int? serviceProcessId) => throw new NotSupportedException();
+        public void EnsureNoFanOwner() => throw new NotSupportedException();
     }
 }

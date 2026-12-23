@@ -179,6 +179,7 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         using var owner = NativeOwnerCustody.AcquireRetiredOwner(files);
         originals.RequireDrained(files, owner, Record.Epoch);
         if (owner.Thermal.Epochs.Contains(Record.Epoch, StringComparer.Ordinal)) { throw new IOException("Legacy producer cannot attest thermal settlement."); }
+        RetirementMayHaveBegun = true;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { PublishRetirement(directory, owner); return true; });
     }
     // handback receives a crashed generation's unsettled obligations before its
@@ -190,6 +191,9 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
     // custody, so no caller's own flag can stand in for it.
     internal void RetireNeverStarted() => Retire(neverStarted: true, null, null, null);
     internal bool ProvedNeverStarted { get; private set; }
+    // False while a retirement refused or was never asked for: the epoch, its
+    // history and what the managed Service inherits are as this found them.
+    internal bool RetirementMayHaveBegun { get; private set; }
     private void Retire(bool neverStarted, uint? expectedPid, long? expectedCreated, WindowsNativeHandbackWriter? handback)
     {
         RequireCurrent();
@@ -229,12 +233,14 @@ internal sealed class WindowsNativeInstalledSelection : IDisposable
         {
             if (handback is null)
             { throw new NativeRecoveryException(NativeRecoveryReason.FirmwareOwnerUnresolved, "Native history has unsettled obligations and no managed handback destination; history was preserved."); }
+            RetirementMayHaveBegun = true;
             Recover(NativeRecoveryReason.RetirementPublicationFailed, () => { handback.Persist(files, inherited); return true; });
         }
         // Every refusal check has passed. The native launcher refuses an epoch
         // with an exit marker, so the marker is published only here, directly
         // before retirement. A rerun after a crash reuses each identical record.
         ProvedNeverStarted = neverStarted;
+        RetirementMayHaveBegun = true;
         Recover(NativeRecoveryReason.RetirementPublicationFailed, () =>
         {
             PublishProofSnapshot(directory, proof);

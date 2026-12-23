@@ -523,8 +523,8 @@ public sealed class SetupCommandRunnerTests
         AssertEndsWith(
             platform.Operations,
             [
-                "service-restore", "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install",
-                "uninstall-shortcut-install", "uninstall-registration-install",
+                "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install",
+                "uninstall-shortcut-install", "uninstall-registration-install", "service-restore",
             ]);
         Assert.Contains("bundle-ownership-remove", platform.Operations);
     }
@@ -620,8 +620,8 @@ public sealed class SetupCommandRunnerTests
                 "tray-startup-remove", "agent-startup-remove", "start-menu-remove",
                 "uninstall-shortcut-remove", "uninstall-registration-remove",
                 "dynamic-lighting-remove", "service-prepare", "tray-stop",
-                "session-agent-stop", "payload-rollback", "service-restore",
-                "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install",
+                "session-agent-stop", "payload-rollback",
+                "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install", "service-restore",
             ]);
         Assert.All(platform.CleanupTokens, token => Assert.False(token.IsCancellationRequested));
     }
@@ -683,8 +683,8 @@ public sealed class SetupCommandRunnerTests
                 "tray-startup-remove", "agent-startup-remove", "start-menu-remove",
                 "uninstall-shortcut-remove", "uninstall-registration-remove",
                 "dynamic-lighting-remove", "service-prepare", "tray-stop",
-                "session-agent-stop", "payload-rollback", "service-remove", "agent-startup-restore:None",
-                "tray-startup-restore:None",
+                "session-agent-stop", "payload-rollback", "agent-startup-restore:None",
+                "tray-startup-restore:None", "service-remove",
             ]);
         Assert.DoesNotContain("tray-startup-install", platform.Operations);
         Assert.DoesNotContain("data-remove", platform.Operations);
@@ -738,7 +738,7 @@ public sealed class SetupCommandRunnerTests
         Assert.DoesNotContain("tray-startup-install", platform.Operations);
         AssertEndsWith(
             platform.Operations,
-            ["payload-rollback", "service-restore", "agent-startup-restore:None", "tray-startup-restore:None", "start-menu-install"]);
+            ["payload-rollback", "agent-startup-restore:None", "tray-startup-restore:None", "start-menu-install", "service-restore"]);
     }
 
     [Fact]
@@ -784,8 +784,8 @@ public sealed class SetupCommandRunnerTests
             [
                 "tray-startup-remove", "agent-startup-remove", "start-menu-remove",
                 "uninstall-shortcut-remove", "uninstall-registration-remove",
-                "dynamic-lighting-remove", "payload-rollback", "service-restore",
-                "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install",
+                "dynamic-lighting-remove", "payload-rollback",
+                "agent-startup-restore:Shortcut", "tray-startup-restore:Shortcut", "start-menu-install", "service-restore",
             ]);
         Assert.DoesNotContain("service-remove", platform.Operations);
     }
@@ -1333,6 +1333,7 @@ public sealed class SetupCommandRunnerTests
         {
             ServiceExists = true,
             PredecessorKind = SetupServicePredecessorKind.Native,
+            PreparedTransition = SetupServiceTransition.NativeRetired,
             Transaction = new RecordingPayloadTransaction(true),
             FailurePoint = "tray-stop",
             ObserveOperation = operation => { if (operation == "bundle-ownership-remove") { throw marker; } },
@@ -1369,7 +1370,8 @@ public sealed class SetupCommandRunnerTests
         public bool FailPayloadStage { get; init; }
         public bool ServiceExists { get; init; }
         public SetupServicePredecessorKind? PredecessorKind { get; init; }
-        public SetupServiceTransition ServiceTransition { get; set; }
+        public SetupServiceTransition ServiceTransition { get => ReadTransition?.Invoke() ?? field; set; }
+        public Func<SetupServiceTransition>? ReadTransition { get; init; }
         public SetupServiceTransition PreparedTransition { get; init; } = SetupServiceTransition.ManagedPrepared;
         public Action? PrepareNativeTransition { get; init; }
         public Action<string>? ObserveOperation { get; init; }
