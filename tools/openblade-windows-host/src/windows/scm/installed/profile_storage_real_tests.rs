@@ -512,7 +512,7 @@ fn shared_user_data_and_its_thermal_convergence_ledger_go_to_native_and_back() {
     let storage = open();
     assert_eq!(
         storage
-            .save_profiles(&at_75_percent(&managed["profiles.json"]))
+            .save_profiles(&at_75_percent(&managed["profiles.json"]), &published())
             .unwrap(),
         ProfileSave::Stored
     );
