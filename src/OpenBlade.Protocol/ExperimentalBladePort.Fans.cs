@@ -386,6 +386,12 @@ internal sealed partial class ExperimentalBladePort
                 PerformancePreset.Creator when model.ThermalPolicy?.SupportsCreator == true || model.ProductId == 0x0255 => 2,
                 PerformancePreset.Turbo when model.ThermalPolicy?.SupportsTurbo == true => 1,
                 PerformancePreset.MaximumPower when model.ThermalPolicy?.SupportsMaximumPower == true || model.ProductId == 0x02C5 => 2,
+                // Handing back to Automatic keeps a battery mode Synapse left behind, even where
+                // it is not offered. Otherwise Automatic, and every preset that requires it first,
+                // would stay refused. Synapse sends the same mode value with the flag cleared:
+                // evidence/source-reviewed-blades/2026-12-22-automatic-fans-from-battery-modes.json
+                PerformancePreset.BatterySaver when targets is null => 3,
+                PerformancePreset.BatteryBalanced when targets is null => 6,
                 PerformancePreset.BatterySaver when model.ThermalPolicy?.SupportsBatterySaver == true || model.ProductId == 0x02C5 => 3,
                 PerformancePreset.BatteryBalanced when model.ThermalPolicy?.SupportsBalancedDc == true || model.ProductId == 0x02C5 => 6,
                 PerformancePreset.Performance => model.ProductId == 0x0255 ? (byte)1 : (byte)2,
