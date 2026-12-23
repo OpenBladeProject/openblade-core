@@ -1417,7 +1417,7 @@ impl StatusRequest {
             if !cfg!(feature = "service-fan-mutation-v2") {
                 return Err(invalid("signed fan composition is unavailable"));
             }
-            openblade_domain::fan_history::validate_requested(
+            openblade_domain::fan_history::validate_wire_requested(
                 &serde_json::json!({"value":value,"settings":settings}),
             )?;
         }

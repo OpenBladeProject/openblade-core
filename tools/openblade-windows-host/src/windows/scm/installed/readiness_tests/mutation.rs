@@ -5779,7 +5779,7 @@ async fn a_write_port_that_fails_to_open_leaves_the_lane_and_owned_stop_working(
 fn fan_v2_strict_managed_shapes_and_target_validation() {
     use crate::service_status::StatusRequest;
     for mode in [0, 1, 2, 3] {
-        for rpm in [2000, 2100, 3700, 4000, 5400] {
+        for rpm in [2000, 2100, 3700, 4000, 5400, 5500] {
             assert!(
                 StatusRequest::decode(
                     &serde_json::to_vec(&fan_request(1, Some(mode), rpm)).unwrap()
@@ -5791,7 +5791,7 @@ fn fan_v2_strict_managed_shapes_and_target_validation() {
     assert!(
         StatusRequest::decode(&serde_json::to_vec(&fan_request(1, None, 3700)).unwrap()).is_ok()
     );
-    for rpm in [1999, 2001, 5500] {
+    for rpm in [1999, 2001, 5600] {
         assert!(
             StatusRequest::decode(&serde_json::to_vec(&fan_request(1, Some(1), rpm)).unwrap())
                 .is_err()
@@ -5892,6 +5892,30 @@ async fn fan_v2_actual_dispatch_recipes_ownership_stop_timing_and_private_intent
         assert_eq!(fan_rows(&r).last().unwrap()["progress"], 50);
     }
 }
+/// Managed answers a manual target above the model's maximum with its
+/// capability refusal (`ControlCoordinator.Unsupported("Fans")`); native
+/// answers with the same text and stores and writes nothing.
+#[cfg(feature = "service-fan-mutation-v2")]
+#[tokio::test]
+async fn fan_v2_a_target_above_the_model_maximum_is_refused_with_a_reply() {
+    let r = fan_rig_with(0, 0, 1);
+    r.get().await;
+    let stored = r.files.read("manual-overrides.json").ok();
+    let mut curve = fan_request(102, Some(2), 3700);
+    curve["settings"]["manualCurve"]["gpu"][5]["speedRpm"] = json!(5500);
+    for request in [fan_request(101, Some(1), 5500), curve] {
+        let reply = r.request(request).await;
+        assert_eq!(reply["result"]["status"], 2, "{reply}");
+        assert_eq!(
+            reply["result"]["message"],
+            "Fans value is not supported by the verified capability table."
+        );
+    }
+    assert_eq!(r.files.read("manual-overrides.json").ok(), stored);
+    assert_eq!(r.port.state.lock().unwrap().writes, 0);
+    r.stop().await;
+}
+
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_noop_observation_and_pending_modes_never_mint_owner() {
