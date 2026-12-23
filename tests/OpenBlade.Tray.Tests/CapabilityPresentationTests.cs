@@ -4300,12 +4300,20 @@ public sealed class CapabilityPresentationTests
 
     private static HashSet<int> ChargeLimits() => [50, 55, 60, 65, 70, 75, 80];
 
+    private static Task WaitUntilAsync(Func<bool> condition) =>
+        OpenBlade.Testing.AsyncTest.WaitUntilAsync(BetweenUpdates(UiUpdateLock, condition));
+
+    private static readonly object UiUpdateLock = new();
+
     private sealed class ImmediateDispatcher : IUiDispatcher
     {
         public Task InvokeAsync(Action action, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            action();
+            lock (UiUpdateLock)
+            {
+                action();
+            }
             return Task.CompletedTask;
         }
     }

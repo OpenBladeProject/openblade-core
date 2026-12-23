@@ -778,14 +778,8 @@ public sealed class TelemetryMainViewModelTests : IDisposable
         }
     }
 
-    private static async Task WaitForAsync(Func<bool> condition)
-    {
-        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
-        while (!condition())
-        {
-            await Task.Delay(10, timeout.Token);
-        }
-    }
+    private static Task WaitForAsync(Func<bool> condition) =>
+        WaitUntilAsync(BetweenUpdates(UiUpdateLock, condition), TimeSpan.FromSeconds(5));
 
     private static ServiceStatusSnapshot Status(
         long revision,
@@ -840,12 +834,17 @@ public sealed class TelemetryMainViewModelTests : IDisposable
         };
     }
 
+    private static readonly object UiUpdateLock = new();
+
     private sealed class ImmediateDispatcher : IUiDispatcher
     {
         public Task InvokeAsync(Action action, CancellationToken token)
         {
             token.ThrowIfCancellationRequested();
-            action();
+            lock (UiUpdateLock)
+            {
+                action();
+            }
             return Task.CompletedTask;
         }
     }

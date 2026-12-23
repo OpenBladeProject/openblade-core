@@ -781,6 +781,36 @@ public sealed partial class MainViewModelTests
         Assert.Equal([true, false], unsavedTransitions);
     }
 
+    // The view model is not thread-safe: the app keeps commands and updates on the UI
+    // thread. A test that continued halfway through an update would race with it.
+    [Fact]
+    public async Task WaitUntilAsync_WaitsForTheRunningUpdateToFinish()
+    {
+        var client = new FakeServiceClient();
+        await using var viewModel = new MainViewModel(client, new RecordingDispatcher());
+        var halfway = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var finish = new ManualResetEventSlim();
+        viewModel.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(MainViewModel.IsConnected) && viewModel.IsConnected)
+            {
+                halfway.TrySetResult();
+                finish.Wait(TimeSpan.FromSeconds(5));
+            }
+        };
+        await viewModel.StartAsync();
+        client.Publish(CreateStatus(verified: true, blocked: false));
+        await halfway.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        Task wait = WaitUntilAsync(() => viewModel.IsConnected);
+        await Task.Delay(100);
+        bool finishedEarly = wait.IsCompleted;
+        finish.Set();
+        await wait;
+
+        Assert.False(finishedEarly);
+    }
+
     [Fact]
     public async Task ActiveProfileChanges_StayDraftedUntilSaveThenClearTemporaryOverrides()
     {
@@ -12219,6 +12249,9 @@ public sealed partial class MainViewModelTests
             ServiceVersion: "0.1.0-test");
     }
 
+    private static Task WaitUntilAsync(Func<bool> condition) =>
+        OpenBlade.Testing.AsyncTest.WaitUntilAsync(BetweenUpdates(UiUpdateLock, condition));
+
     private static async Task PublishStatusAndWaitAsync(
         FakeServiceClient client,
         RecordingDispatcher dispatcher,
@@ -12294,9 +12327,10 @@ public sealed partial class MainViewModelTests
         IEnumerator IEnumerable.GetEnumerator() => GetEnumerator();
     }
 
+    private static readonly object UiUpdateLock = new();
+
     private sealed class RecordingDispatcher : IUiDispatcher
     {
-        private readonly object invocationSync = new();
         private Action? afterInvoke;
         private int calls;
         private int completedCalls;
@@ -12313,7 +12347,7 @@ public sealed partial class MainViewModelTests
 
         public Task InvokeAsync(Action action, CancellationToken token)
         {
-            lock (invocationSync)
+            lock (UiUpdateLock)
             {
                 token.ThrowIfCancellationRequested();
                 calls++;
