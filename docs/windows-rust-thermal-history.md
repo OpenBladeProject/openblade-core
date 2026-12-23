@@ -47,7 +47,9 @@ The legacy raw journal is imported unchanged as segment 1 at the first rollover.
 Each immutable segment and active raw tail is bounded to 1 MiB. A segment ends
 settled and a new operation starts with Prepared. Request chronology is checked
 across segment boundaries; segmentation cannot restart the same request.
-Original row bytes and all owner records remain intact indefinitely. No original
+Original row bytes remain intact indefinitely. So does every owner record: old
+closed runs move into sealed files that give back their exact records
+(windows-native-package-epochs.md, Sealed runs). No original
 row is relabeled to the checkpoint publisher. Segmentation resets no owner or
 attempt budget and frees no native transaction ID.
 

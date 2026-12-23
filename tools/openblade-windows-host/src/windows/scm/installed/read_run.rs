@@ -12,7 +12,9 @@
 //! A read run is evidence of custody and grants nothing. What a later
 //! process may write is decided as its read run begins (`Run::begin`), from
 //! the attempt and owner histories (`ownership::durable::continuity`) and
-//! not from these records.
+//! not from these records, and no reader needs a later run once it retired.
+//! A process that found a clean end therefore deletes the retired runs before
+//! it (`Run::delete_earlier`). The first run stays: it binds the mapping.
 #[cfg(feature = "service-thermal-mutation-v1")]
 use super::super::ownership::durable::{
     Store,
@@ -25,6 +27,9 @@ use crate::native_package::{digest, encode};
 use std::io;
 
 const ACQUISITION: &str = "OpenBlade.NativeMailboxRead.v1";
+/// The retirement names of every read run after a generation's first.
+#[cfg(feature = "service-thermal-mutation-v1")]
+const RETIRED: &str = "read-run-retired-";
 
 /// The record names of one read run.
 #[derive(Debug, PartialEq, Eq)]
@@ -103,11 +108,82 @@ impl Run<'_> {
         {
             return Err(io::ErrorKind::PermissionDenied.into());
         }
+        Ok(self.own())
+    }
+
+    /// The names of a read run after the generation's first.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn own(&self) -> Names {
         let run = format!("{}-{}-{}", self.epoch, self.pid, self.created);
-        Ok(Names {
+        Names {
             acquired: format!("read-run-acquired-{run}.bin"),
-            retired: format!("read-run-retired-{run}.bin"),
-        })
+            retired: format!("{RETIRED}{run}.bin"),
+        }
+    }
+
+    /// Deletes the records of this generation's earlier read runs that
+    /// retired, from `root` at `path`. Both must be exact; the acquisition
+    /// goes first, so an acquisition without its retirement always means a
+    /// run that did not retire. This process has not retired, so its own
+    /// acquisition is one of those. A pair that is not exact or cannot be
+    /// opened is kept and does not keep the others: the last such error is
+    /// returned at the end. Only a holder that outlasts its bound and the end
+    /// of the fold's time end it.
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    pub(super) fn delete_earlier(
+        &self,
+        _clean: &CleanEnd,
+        root: &std::fs::File,
+        path: &std::path::Path,
+        mapping: &[u8],
+        check: &dyn Fn(&std::fs::File) -> std::io::Result<()>,
+    ) -> std::io::Result<()> {
+        let folder = crate::sealed_files::Folder {
+            directory: root,
+            check,
+            until: std::time::Instant::now() + crate::sealed_files::FOLD_TIME,
+            boundary: &|_| Ok(()),
+        };
+        let prefix = format!("{RETIRED}{}-", self.epoch);
+        let mut failed = None;
+        for entry in std::fs::read_dir(path)? {
+            let name = entry?.file_name();
+            let Some((pid, created)) = name
+                .to_str()
+                .and_then(|name| name.strip_prefix(&prefix)?.strip_suffix(".bin"))
+                .and_then(|run| run.split_once('-'))
+                .and_then(|(pid, created)| Some((pid.parse().ok()?, created.parse().ok()?)))
+            else {
+                continue;
+            };
+            let earlier = Run {
+                epoch: self.epoch,
+                pid,
+                created,
+            };
+            let names = earlier.own();
+            if name != names.retired.as_str() {
+                continue;
+            }
+            let deleted = folder.read(&names.retired).and_then(|retired| {
+                // A retirement that a crash cut short did not retire.
+                if retired != earlier.retirement() {
+                    return Ok(());
+                }
+                folder.delete(&names.acquired, |bytes| {
+                    bytes == earlier.acquisition(mapping)
+                })?;
+                folder.delete(&names.retired, |bytes| bytes == earlier.retirement())
+            });
+            if let Err(error) = deleted {
+                let outlasted = crate::held_file::outlasted(&error);
+                failed = Some(error);
+                if outlasted {
+                    break;
+                }
+            }
+        }
+        failed.map_or(Ok(()), Err)
     }
 
     /// Begins this process's read run in the handoff root, as
@@ -117,13 +193,14 @@ impl Run<'_> {
     /// names, and a later one must find the first run's binding (`later`).
     /// Whether the process may ever write is decided here, once, from what
     /// the processes before it left (`continuity::clean_end`), and never
-    /// from the record it then creates.
+    /// from the record it then creates. That decision seals old owner runs,
+    /// and its proof allows the other folds (`continuity::fold_earlier`).
     #[cfg(feature = "service-thermal-mutation-v1")]
     pub(super) fn begin(
         &self,
         mapping: &[u8],
         undrained: &Undrained,
-        owner: &Store,
+        owner: &mut Store,
         read: impl FnOnce(&str) -> io::Result<Vec<u8>>,
         create: impl FnOnce(&str, &[u8]) -> io::Result<()>,
     ) -> io::Result<Begun> {
@@ -149,6 +226,7 @@ impl Run<'_> {
 mod tests {
     use super::super::super::ownership::durable::fixture::OwnerRoot;
     use super::*;
+    use crate::windows_protected_path::oplock_tests::undisturbed;
 
     const EPOCH: &str = "22222222222222222222222222222222";
 
@@ -248,7 +326,7 @@ mod tests {
         }
 
         /// `run` begins after the launches `undrained` left no drain record.
-        fn begin(&self, run: &Run, undrained: &[&str], owner: &Store) -> io::Result<Begun> {
+        fn begin(&self, run: &Run, undrained: &[&str], owner: &mut Store) -> io::Result<Begun> {
             run.begin(
                 MAPPING,
                 &Undrained::of(undrained),
@@ -277,6 +355,34 @@ mod tests {
         fn record(&self, name: &str) -> Vec<u8> {
             std::fs::read(self.0.join(name)).unwrap()
         }
+
+        fn write(&self, name: &str, bytes: &[u8]) {
+            std::fs::write(self.0.join(name), bytes).unwrap();
+        }
+
+        /// The records of `run` over `mapping` once it retired.
+        fn retired(&self, run: &Run, mapping: &[u8]) {
+            self.write(&run.own().acquired, &run.acquisition(mapping));
+            self.write(&run.own().retired, &run.retirement());
+        }
+
+        /// `delete_earlier`, again while another program holds a record.
+        fn delete_undisturbed(&self, run: &Run, clean: &CleanEnd) -> io::Result<()> {
+            undisturbed(|| match self.delete_earlier(run, clean) {
+                Err(error) if crate::held_file::outlasted(&error) => None,
+                ended => Some(ended),
+            })
+        }
+
+        fn delete_earlier(&self, run: &Run, clean: &CleanEnd) -> io::Result<()> {
+            use std::os::windows::fs::OpenOptionsExt;
+            use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_BACKUP_SEMANTICS;
+            let root = std::fs::OpenOptions::new()
+                .read(true)
+                .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+                .open(&self.0)?;
+            run.delete_earlier(clean, &root, &self.0, MAPPING, &|_| Ok(()))
+        }
     }
 
     impl Drop for Handoff {
@@ -290,7 +396,9 @@ mod tests {
         let handoff = Handoff::new("first");
         let owner = OwnerRoot::new("read-run-first");
         let first = run(17, 100);
-        let begun = handoff.begin(&first, &[], &owner.store().unwrap()).unwrap();
+        let begun = handoff
+            .begin(&first, &[], &mut owner.store().unwrap())
+            .unwrap();
         assert!(begun.clean_end.is_ok());
         assert_eq!(begun.acquisition, first.acquisition(MAPPING));
         assert_eq!(begun.retired, first.first().retired);
@@ -302,7 +410,7 @@ mod tests {
             .begin(
                 MAPPING,
                 &Undrained::of(&[]),
-                &owner.store().unwrap(),
+                &mut owner.store().unwrap(),
                 |_| Err(io::Error::from_raw_os_error(3)),
                 |name, _| {
                     created = Some(name.to_owned());
@@ -319,12 +427,14 @@ mod tests {
         let handoff = Handoff::new("later");
         let owner = OwnerRoot::new("read-run-later");
         let first = run(17, 100);
-        handoff.begin(&first, &[], &owner.store().unwrap()).unwrap();
+        handoff
+            .begin(&first, &[], &mut owner.store().unwrap())
+            .unwrap();
         owner.active('2').retire_active().unwrap();
         // A launch whose run is Retired left nothing in doubt, drained or not.
         let later = run(18, 200);
         let begun = handoff
-            .begin(&later, &[OWNER], &owner.store().unwrap())
+            .begin(&later, &[OWNER], &mut owner.store().unwrap())
             .unwrap();
         assert!(begun.clean_end.is_ok());
         let names = later.later(&first.acquisition(MAPPING), MAPPING).unwrap();
@@ -346,7 +456,7 @@ mod tests {
         let handoff = Handoff::new("open");
         let owner = OwnerRoot::new("read-run-open");
         handoff
-            .begin(&run(17, 100), &[], &owner.store().unwrap())
+            .begin(&run(17, 100), &[], &mut owner.store().unwrap())
             .unwrap();
         // That process ended while it owned the laptop.
         drop(owner.active('2'));
@@ -359,7 +469,7 @@ mod tests {
         ] {
             let later = run(pid, 200);
             let begun = handoff
-                .begin(&later, undrained, &owner.store().unwrap())
+                .begin(&later, undrained, &mut owner.store().unwrap())
                 .unwrap();
             assert_eq!(begun.clean_end.unwrap_err(), why, "{pid}");
             // It still records its read run.
@@ -374,7 +484,7 @@ mod tests {
     #[test]
     fn a_foreign_first_run_or_a_clash_begins_nothing() {
         let owner = OwnerRoot::new("read-run-refused");
-        let store = owner.store().unwrap();
+        let mut store = owner.store().unwrap();
         let first = run(17, 100);
         // The first run bound another transfer.
         let foreign = Handoff::new("foreign");
@@ -383,18 +493,18 @@ mod tests {
             first.acquisition(b"other mapping"),
         )
         .unwrap();
-        let error = foreign.begin(&run(18, 200), &[], &store).unwrap_err();
+        let error = foreign.begin(&run(18, 200), &[], &mut store).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::PermissionDenied);
         assert_eq!(foreign.names().len(), 1);
         // A process never begins twice: not the first one, which would
         // follow itself, and not a later one, whose record is create-new.
         let handoff = Handoff::new("clash");
-        handoff.begin(&first, &[], &store).unwrap();
-        assert!(handoff.begin(&first, &[], &store).is_err());
+        handoff.begin(&first, &[], &mut store).unwrap();
+        assert!(handoff.begin(&first, &[], &mut store).is_err());
         assert_eq!(handoff.names().len(), 1);
         let later = run(18, 200);
-        let begun = handoff.begin(&later, &[], &store).unwrap();
-        let error = handoff.begin(&later, &[], &store).unwrap_err();
+        let begun = handoff.begin(&later, &[], &mut store).unwrap();
+        let error = handoff.begin(&later, &[], &mut store).unwrap_err();
         assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
         assert_eq!(handoff.names().len(), 2);
         let names = later.later(&first.acquisition(MAPPING), MAPPING).unwrap();
@@ -404,11 +514,89 @@ mod tests {
             .begin(
                 MAPPING,
                 &Undrained::of(&[]),
-                &store,
+                &mut store,
                 |_| Err(io::Error::from_raw_os_error(5)),
                 |_, _| panic!("a record was created"),
             )
             .unwrap_err();
         assert_eq!(error.raw_os_error(), Some(5));
+    }
+
+    /// The proof `delete_earlier` needs, over an owner history of its own.
+    fn clean(tag: &str) -> CleanEnd {
+        let owner = OwnerRoot::new(tag);
+        clean_end(&Undrained::of(&[]), &mut owner.store().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn a_clean_start_deletes_only_exact_earlier_runs_that_retired() {
+        let handoff = Handoff::new("delete");
+        let clean = clean("read-runs");
+        let current = run(30, 900);
+        let mut kept = Vec::new();
+        let mut keep = |name: String, bytes: &[u8]| {
+            handoff.write(&name, bytes);
+            kept.push(name);
+        };
+        // The first run, this process's own, one that did not retire, one
+        // whose records are not exact, another generation's and strangers.
+        let first = run(17, 100);
+        keep(first.first().acquired, &first.acquisition(MAPPING));
+        keep(first.first().retired, &first.retirement());
+        keep(current.own().acquired, &current.acquisition(MAPPING));
+        let open = run(18, 200);
+        keep(open.own().acquired, &open.acquisition(MAPPING));
+        let torn = run(19, 300);
+        keep(torn.own().acquired, &torn.acquisition(MAPPING));
+        keep(torn.own().retired, &torn.retirement()[..20]);
+        let other = Run {
+            epoch: "55555555555555555555555555555555",
+            ..run(20, 400)
+        };
+        keep(other.own().retired, &other.retirement());
+        keep(format!("read-run-retired-{EPOCH}-021-400.bin"), b"x");
+        keep(format!("read-run-retired-{EPOCH}-21.bin"), b"x");
+        // Two that retired, and one whose deletion was interrupted.
+        handoff.retired(&run(22, 500), MAPPING);
+        handoff.retired(&run(23, 600), MAPPING);
+        handoff.write(&run(24, 700).own().retired, &run(24, 700).retirement());
+        handoff.delete_undisturbed(&current, &clean).unwrap();
+        kept.sort();
+        assert_eq!(handoff.names(), kept);
+        // An acquisition of another mapping is kept with its retirement, and
+        // so is a pair that is open elsewhere. Neither keeps the others.
+        handoff.retired(&run(25, 800), b"other");
+        let open = run(26, 810);
+        handoff.retired(&open, MAPPING);
+        let reader = std::fs::File::open(handoff.0.join(open.own().retired)).unwrap();
+        for n in 0..20 {
+            handoff.retired(&run(n + 40, u64::from(n) * 37 + 1), MAPPING);
+        }
+        assert!(handoff.delete_undisturbed(&current, &clean).is_err());
+        assert_eq!(handoff.names().len(), kept.len() + 4);
+        drop(reader);
+    }
+
+    /// Whoever holds the pairs costs a start one wait, not one for each.
+    #[test]
+    fn a_held_pair_ends_the_deletion() {
+        use crate::windows_protected_path::oplock_tests::Oplock;
+        let handoff = Handoff::new("held");
+        let clean = clean("read-runs-held");
+        let current = run(30, 900);
+        let holders: Vec<_> = [run(22, 500), run(23, 600)]
+            .iter()
+            .map(|earlier| {
+                handoff.retired(earlier, MAPPING);
+                Oplock::attributes(&handoff.0.join(earlier.own().acquired))
+            })
+            .collect();
+        let error = handoff.delete_earlier(&current, &clean).unwrap_err();
+        assert!(crate::held_file::outlasted(&error));
+        let asked = holders.iter().filter(|held| held.break_requested());
+        assert_eq!(asked.count(), 1);
+        drop(holders);
+        handoff.delete_undisturbed(&current, &clean).unwrap();
+        assert!(handoff.names().is_empty());
     }
 }

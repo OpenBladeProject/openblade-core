@@ -45,7 +45,7 @@ impl Store {
         };
         let record = DriverModeRecord::parse(&bytes)?;
         // Every record names the Active owner that wrote it.
-        if !self.active_records.contains_key(record.owner()) {
+        if self.runs.owner(record.owner()).is_none() {
             return Err(deny());
         }
         Ok(Some(record))

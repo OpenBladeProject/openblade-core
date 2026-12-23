@@ -586,11 +586,10 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         require_launch_budget(
             records.keys().cloned().collect(),
             |name| Ok(records[name].clone()),
-            &epoch,
-            origin,
-            &image,
-            false,
+            &sealed_launches::Generation::new(&epoch, origin, &image, false).unwrap(),
+            (1, 1),
         )
+        .map(|history| history.undrained)
     };
     // The caller learns which earlier launches never drained, each as an
     // owner record names its process: an undrained one stays undrained
@@ -612,7 +611,7 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
     assert!(!left.holds("5002:5002") && !left.holds("5001:5002") && !left.holds("5001"));
     // A process is its ID and then its creation time.
     let mut named = Undrained::of(&[]);
-    named.add(17, 100);
+    named.add((17, 100));
     assert_eq!(named, Undrained::of(&["17:100"]));
     drain(&mut early, &first, 5001);
     assert_eq!(check(&early).unwrap(), none);
@@ -629,7 +628,7 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
     );
     // Actual drain publication seam has no launch-budget check.
     drain(&mut records, &last, MAXIMUM_ATTEMPTS);
-    assert_eq!(records.len(), MAXIMUM_ATTEMPT_ENTRIES);
+    assert_eq!(records.len(), 1 + 2 * MAXIMUM_ATTEMPTS);
     let before = records.clone();
     assert_eq!(
         check(&records)
@@ -1689,11 +1688,10 @@ fn observation_restart_requires_transport_drain_and_preserves_unmatched_prior_at
         require_launch_budget(
             records.keys().cloned().collect(),
             |name| Ok(records[name].clone()),
-            &epoch,
-            origin,
-            &image,
-            read,
+            &sealed_launches::Generation::new(&epoch, origin, &image, read).unwrap(),
+            (1, 1),
         )
+        .map(|history| history.undrained)
     };
     let before = records.clone();
     check(&records, true).unwrap(); // Diagnostic restart does not claim older drain.
