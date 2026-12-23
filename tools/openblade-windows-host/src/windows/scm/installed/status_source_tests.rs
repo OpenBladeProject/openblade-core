@@ -474,6 +474,8 @@ pub(in crate::installed::readiness) struct InjectedStatusOrigin {
     pub(in crate::installed::readiness) live: AtomicBool,
     pub(in crate::installed::readiness) transport_drains: std::sync::atomic::AtomicUsize,
     metadata_drains: std::sync::atomic::AtomicUsize,
+    /// When the records of the Stop must be in place.
+    records_end: std::sync::Mutex<Option<std::time::Instant>>,
 }
 #[cfg(feature = "service-mailbox-observation-v1")]
 impl InjectedStatusOrigin {
@@ -482,6 +484,7 @@ impl InjectedStatusOrigin {
             live: AtomicBool::new(true),
             transport_drains: 0.into(),
             metadata_drains: 0.into(),
+            records_end: Default::default(),
         })
     }
 }
@@ -500,6 +503,9 @@ impl StatusOrigin for InjectedStatusOrigin {
     fn confirm_metadata_drain(&self) -> io::Result<()> {
         self.metadata_drains.fetch_add(1, Ordering::AcqRel);
         Ok(())
+    }
+    fn end_records_by(&self, end: std::time::Instant) {
+        *self.records_end.lock().unwrap() = Some(end);
     }
     fn confirm_transport_drain(&self) -> io::Result<()> {
         self.transport_drains.fetch_add(1, Ordering::AcqRel);
@@ -546,7 +552,14 @@ async fn guarded_no_reader_opens_metadata_but_certifies_only_own_transport_attem
             .is_none()
     );
     assert_eq!(origin.transport_drains.load(Ordering::Acquire), 0);
-    source.drain().await.unwrap();
+    // The records of the Stop end with its drain and their own small share.
+    assert!(origin.records_end.lock().unwrap().is_none());
+    let deadline = Instant::now() + crate::installed::readiness::SOURCE_DRAIN_TIMEOUT;
+    source.drain_by(deadline).await.unwrap();
+    assert_eq!(
+        *origin.records_end.lock().unwrap(),
+        Some((deadline + crate::installed::readiness::drain_plan::STOP_RECORDS).into_std())
+    );
     source.confirm_drained().unwrap();
     assert_eq!(origin.transport_drains.load(Ordering::Acquire), 1);
     assert_eq!(origin.metadata_drains.load(Ordering::Acquire), 0);

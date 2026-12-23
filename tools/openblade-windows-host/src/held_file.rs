@@ -34,7 +34,9 @@ use std::{
     time::{Duration, Instant},
 };
 use windows_sys::Win32::{
-    Foundation::{ERROR_OPERATION_ABORTED, ERROR_OPLOCK_BREAK_IN_PROGRESS},
+    Foundation::{
+        ERROR_OPERATION_ABORTED, ERROR_OPLOCK_BREAK_IN_PROGRESS, ERROR_SHARING_VIOLATION,
+    },
     Storage::FileSystem::{
         FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_POSIX_SEMANTICS,
         FILE_DISPOSITION_INFO_EX, FileDispositionInfoEx, SetFileInformationByHandle,
@@ -90,7 +92,13 @@ pub(crate) fn rename_new(
         }
         Ended::Cancelled => true,
     };
-    let now = final_path(file)?;
+    renamed(cancelled, &before, &final_path(file)?, &published)
+}
+
+/// What a rename to `published` did to the file that is at `now` and was at
+/// `before`. A cancelled one may have taken effect, and only one that did
+/// not is reported as held.
+fn renamed(cancelled: bool, before: &[u16], now: &[u16], published: &[u16]) -> io::Result<()> {
     if cancelled && now == before {
         return Err(held());
     }
@@ -110,16 +118,31 @@ pub(crate) fn delete(file: File, until: Instant) -> io::Result<()> {
     }
 }
 
-/// How long is left until `until`, or an error that `outlasted` names.
+/// How long is left until `until`, or an error that `outlasted` names and
+/// that says that nothing was begun (`changed_nothing`).
 pub(crate) fn left(until: Instant) -> io::Result<Duration> {
     let left = until.saturating_duration_since(Instant::now());
     if left.is_zero() {
-        return Err(io::Error::new(
-            io::ErrorKind::TimedOut,
-            "the time for changing these records is over",
-        ));
+        return Err(io::Error::new(io::ErrorKind::TimedOut, TimeOver));
     }
     Ok(left)
+}
+
+/// The caller's time was over before a change began.
+#[derive(Debug)]
+struct TimeOver;
+impl std::fmt::Display for TimeOver {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("the time for changing these records is over")
+    }
+}
+impl std::error::Error for TimeOver {}
+
+/// Whether `error` says that a rename certainly gave no file its name:
+/// somebody held the file, or the time was over before it began. Any other
+/// error leaves that open.
+pub(crate) fn changed_nothing(error: &io::Error) -> bool {
+    is_held(error) || error.get_ref().is_some_and(|cause| cause.is::<TimeOver>())
 }
 
 /// Whether `error` says that a holder outlasted a bound of this module or of
@@ -128,6 +151,15 @@ pub(crate) fn left(until: Instant) -> io::Result<Duration> {
 pub(crate) fn outlasted(error: &io::Error) -> bool {
     error.raw_os_error() == Some(ERROR_OPLOCK_BREAK_IN_PROGRESS as i32)
         || error.kind() == io::ErrorKind::TimedOut
+}
+
+/// Whether `error` says that somebody holds a file, by an oplock or by a
+/// handle that shares nothing, and that the call therefore changed nothing.
+/// A call whose outcome is unknown is not one of these.
+pub(crate) fn is_held(error: &io::Error) -> bool {
+    [ERROR_OPLOCK_BREAK_IN_PROGRESS, ERROR_SHARING_VIOLATION]
+        .iter()
+        .any(|held| error.raw_os_error() == Some(*held as i32))
 }
 
 fn held() -> io::Error {

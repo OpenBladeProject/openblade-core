@@ -121,9 +121,10 @@ run. `continuity::clean_end` (`owner_continuity.rs`) returns the proof that
 `Store::activate_first` needs, so nothing opens an owner run without the
 decision. The end before a process is clean when all of these hold:
 
-- The owner history is empty or ends Retired. A lease that had activated
-  retires by publishing Retiring and Retired, so a Retired run let go of the
-  laptop itself.
+- The last owner run is over: there is none, it ended Retired, or it was only
+  reserved. A lease that had activated retires by publishing Retiring and
+  Retired, so a Retired run let go of the laptop itself. Active is published
+  before the first write, so a run that was only reserved never started.
 - A whole run, four records, still fits the bound on record files after old
   runs are sealed (Sealed runs below).
 - The thermal journal has no `.pending` stage, authenticates whole, ends in
@@ -143,15 +144,20 @@ authenticate. When all owner records and all journal rows of a run are lost,
 nothing here notices it, although its launch may still have no drain. A
 journal in doubt is reported before an open run, because it says more.
 
-A read that fails counts as an unclean end. The rule is the same for the
-first process of a generation and for every later one. The decision writes
-nothing, and only a clean end is followed by sealing, so a recovery-only
-process leaves the history exactly as it found it. Every status of a
-recovery-only process reports `writesBlocked` and adds to `message` that the
-controls are off, why, and what to do (`Unclean::message`). A process that
-cannot read an owner record gets no reader (`MailboxSource::NoReader`). Its
-status reports `writesBlocked` too and says that OpenBlade could not start
-reading the laptop.
+A read that fails counts as an unclean end, also when another program only had
+the file open at that moment. Such a process stays recovery-only until the
+Service starts again, and the next start reads the same history afresh. The
+rule is the same for the first process of a generation and for every later
+one. The decision writes
+nothing, and only a clean end is followed by sealing. A recovery-only process
+adds its own launch, drain and read-run records. It also finishes a roll of
+the journal whose files are all written, when the first status reads the
+journal (`journal_view`). That is a file operation and sends nothing to the
+laptop. Every status of such a process reports `writesBlocked` and adds to
+`message` that the controls are off, why, and what to do (`Unclean::message`).
+A process that cannot read an owner record gets no reader
+(`MailboxSource::NoReader`). Its status reports `writesBlocked` too and says
+that OpenBlade could not start reading the laptop.
 
 The laptop's owner does not see these texts yet. The reason travels only as
 English text in `message`, which the Tray must not interpret, so the Tray
@@ -193,41 +199,127 @@ wrote them. Setup's exit classification
 (`WindowsNativeThermalHistory.Classify`) hands back an unsettled row or an
 owned fan change only for the last owner, and only while that owner's run is
 not Retired. A run opened over another owner's unsettled row would put the
-row out of its reach. A Stop that leaves an unsettled row, an owned fan
-change or an interrupted rollover is therefore not a clean end, although it
-retires its run: later processes of that generation stay recovery-only. A
-later generation does not always start clean either. After Setup hands back
-a generation whose owner had exited, the history still ends in that owner's
-open run over its unsettled journal, and the first process of the next
-native generation finds that.
-
-Setup cannot yet resolve every unclean end: it refuses to upgrade, roll back
-or uninstall a generation that has an undrained launch other than its last
-unretired owner's, a Retired owner over an unsettled row or an owned fan
-change, or an owner history that ends Reserved or in a torn record. The
-Service writes on after an undrained launch, so no package may offer a
-restarted Service its controls before Setup resolves that history.
+row out of its reach. A Stop over an unsettled row, an owned fan change or an
+interrupted rollover therefore does not retire its run (How a process ends
+below), and Setup hands that run back. A generation whose last run is Retired
+must meet the same journal conditions (`Rows` with `requireSettled`). A later
+generation does not always start clean: after Setup hands back a generation
+whose owner had exited, the history still ends in that owner's open run, so
+processes of every later native generation stay recovery-only too.
 
 The Driver-mode record and the one-shot pending record are not part of the
 rule. They name no owner run, each pauses its own writer in every process,
 and the process that owns the writer resolves them with its existing
 read-only step.
 
+### How a process ends
+
+Retired means that a run is over and left no command in doubt. A Stop therefore
+retires its run only when the rows after the journal's last roll end in a
+settled row and own no fan change (`Store::retire_active`,
+`owner_retirement.rs`). A temporary full charge that is still on is settled, so
+the run retires over it and Setup hands nothing back for it. A roll closes
+nothing else, so those rows decide for the whole journal, and authenticating
+all of it does not fit the time a Stop has. A journal stage, an unfinished roll and a tail that cannot be read count
+as doubt. Every other step of the Stop runs as usual, but the process
+publishes neither Retired nor its read-run retirement nor its drain, and what
+it leaves is what a crash leaves. Such a Stop is reported to Windows as a
+failure, so Windows starts the Service again after five seconds, recovery-only.
+Setup normally holds the custody by then. If the new process was faster, Setup
+refuses with `ActiveOrUnknownCustody` and can be run again.
+
+A process holds its generation's attempt custody until it ends. Setup acquires
+that same custody before it retires the generation, so it knows that every
+process of the generation has ended. It then takes each launch without a drain
+as exited and writes `attempts\exited-<pid>-<created>.bin` for it, after every
+refusal check has passed and directly before the retirement. A Service that
+only observes has no firmware write to account for, so its launch gets no such
+record and counts as `abandoned-metadata` in the retirement proof. A process
+ID, a time or a service state is never a proof, and a reader without the
+custody refuses such a launch.
+
+| What a process left | A later start | Setup |
+| --- | --- | --- |
+| A drain. Its run ended Retired, was only reserved, or never existed. | May write | Retires the generation. |
+| No drain. Its run ended Retired, was only reserved, or never existed: a start that failed or was cut, a reader that was ended, or a cut between retiring and draining. | May write | Records the exit and retires. |
+| No drain and a run that is still Active or Retiring: a crash, a Stop that found doubt, or a Stop that did not finish. | Recovery-only | Records the exit, hands the open row, the owned fan change, the live temporary charge and the journal stage of that run, empty or not, to managed (`handback.json`), and retires. |
+| Several launches without a drain, in any mix of the above | Recovery-only if the last run is still open | As above, with one exit for each. |
+| Any of the above, and a stage beside the records: a cut inside one, or before its first byte | As without the stage | As without the stage. |
+| A run that is Retired over an unsettled row or an owned fan change; a drain beside a run that is Active or Retiring; a record that is torn or missing under its own name. The Service leaves none of these. | Recovery-only, or no start | Refuses and changes nothing. |
+| An interrupted roll of the journal | Recovery-only. Its first status finishes a roll whose files are all written. | Refuses and changes nothing, until a later start has finished the roll. |
+
+Each row assumes a settled journal. A journal in doubt keeps every later start
+recovery-only, and it is the reason the status gives, before an open run. Both
+sides judge a process that did not drain alike: with its run Retired, only
+reserved or never opened it had no firmware write open, so the next process may
+write, and so may the next generation after Setup retired this one.
+
+Setup publishes the handback, a proof snapshot, the exits and the retirement in
+that order. A run that is interrupted after any of them goes on from there and
+finds the earlier records identical. A refusal comes before the first of
+them, so Setup then puts the installed version back as it was (see
+[After a refusal](#after-a-refusal)).
+
 ### Records
 
 An owner record chain is one history for the installation,
 `owner\owner-<sequence>.bin`, with its older closed runs in sealed files. A
-Reserved record follows Retired in the same installation. Another generation
-names another epoch. A later process of the same generation keeps the epoch
-and the artifact and names another process and another nonce. A process opens one run of a generation anywhere in the
+Reserved record follows Retired, or a run that was only reserved, in the same
+installation. Another generation names another epoch. A later process of the
+same generation keeps the epoch and the artifact and names another process and
+another nonce. A process opens one run of a generation anywhere in the
 history, and a nonce names one Active owner. `require_transition` and `Runs`
 (`native_owner_record.rs`) and `NativeOwnerCustody.cs` apply the same rule,
-and both read the 33 histories in
+and both read the 43 histories in
 `tools/openblade-windows-host/tests/data/native-owner-chain-v1.json`: clean
 restarts, gaps, forks, reused processes and nonces, foreign installations,
 torn records and runs that follow an unretired one. Retirement, handback,
 uninstall, rollback and managed custody all reach the history through
 `NativeOwnerCustody.AcquireRetiredOwner`.
+
+Owner, launch, drain and read-run records are published in one way
+(`sealed_files::Folder::publish_record`): written to a stage in the same
+directory, flushed, read back, renamed without replacing anything, confirmed
+under the new name by the same handle, and flushed again. A name therefore
+never holds part of a record. The stages are `owner-record.pending` and
+`attempt.pending`; no reader takes either as evidence, whatever it holds, and
+the next publication replaces it.
+
+A publication that fails before its rename took effect left the history as it
+was. When Active, Retiring or Retired fails later than that, the record may be
+in place (`Unpublished::in_doubt`), and the process publishes no other owner
+record. Its Stop reads the history again. If that ends in exactly the record
+in question, the Stop goes on from there: an Active record of this process is
+retired, although the process never wrote after an activation that failed. If
+it does not, the record could still appear, so the run stays open and the
+process does not drain.
+
+A publication waits for whoever holds its stage as a fold does (`held_file`,
+Sealed runs below), one second for each holder. While its stage is held, the
+record goes through the stage of the sealed files beside it instead,
+`owner-runs.pending` or `launches.pending`, which no reader takes as evidence
+either and which nothing else uses at that moment. While both are held it
+tries them in turn. A record has three seconds for all of that
+(`sealed_files::RECORD_TIME`). A record is never written in place: a cut there
+would leave part of it under its own name, which both readers refuse for good.
+
+The records of a Stop share one end instead (`Origin::records_end`): Retiring,
+Retired, the read-run retirement and the drain, and the look at the journal
+before them, which is tried again while another program has the journal or the
+last owner record open. They come after the keyboard release and the fan
+handback and get what those left of the source drain's 2.9 seconds, or of its
+2 seconds without the keyboard, and 0.1 seconds more
+(`drain_plan::STOP_RECORDS`). Without a holder they take a few
+hundredths of a second. A stage that is held costs a second for each record
+that meets the holder, so somebody who keeps the owner stage costs a Stop two
+seconds. A Stop whose time ends first fails without its drain. If its run is
+Retired, the next process may write all the same; otherwise it is an unclean
+end, which Setup resolves. Users can hold neither stage where the folder is
+private, as `owner` and the `attempts` folder of every new generation are.
+
+The journal stage `thermal-mutation.journal.pending` is the exception. It says
+that a row was being published, so it counts as doubt and is handed back. Its
+content is never read, so one without bytes is handed back like any other.
 
 The first process of a generation records its read run as
 `read-acquired-<epoch>.bin` and `read-retired-<epoch>.bin` in
@@ -275,22 +367,24 @@ can open its own. Three forms were compared:
   owner in the history, and a later process must still be refused an identity
   that an earlier one used.
 - **A sealed file that keeps every run's identity** loses nothing, because the
-  four records of a closed run follow from that identity, their sequence and
-  the record before them. This is the form used here. It is the thermal
+  records of a closed run follow from that identity, how it ended, their sequence
+  and the record before them. This is the form used here. It is the thermal
   journal's own rule (seal a closed prefix behind a digest chain, delete the
   original only after the sealed file is confirmed) in one step fewer: the
   sealed files need no separate checkpoint, since the first record file binds
   the last sealed digest.
 
-`owner\owner-runs-<number>.bin` holds up to 64 runs (`OpenBlade.NativeOwnerRuns.v1`,
-`native_owner_record/sealed.rs`, `NativeSealedOwnerRuns.cs`): its number, the
-first and last sequence, the digest before the first and of the last record,
-the installation, the count, and then one line for each run with its process
-and nonce below a line naming the generation. A reader derives the four
-records of each run and admits them exactly as it admits record files, so
-order, installation, reused processes and reused nonces are judged alike on
-both sides of a seal. The owner commitment, every record digest and every
-retirement proof have the same bytes before and after.
+`owner\owner-runs-<number>.bin` holds up to 64 runs
+(`OpenBlade.NativeOwnerRuns.v1`, `native_owner_record/sealed.rs`,
+`NativeSealedOwnerRuns.cs`): its number, the first and last sequence, the digest
+before the first and of the last record, the installation, the count, and then
+one line for each run with its ending, process and nonce below a line naming the
+generation. The ending is `Retired`, for a run of four records, or `Reserved`,
+for a run that was only reserved and is one record. A reader derives the records
+of each run and admits them exactly as it admits record files, so order,
+installation, reused processes and reused nonces are judged alike on both sides
+of a seal. The owner commitment, every record digest and every retirement proof
+have the same bytes before and after.
 
 `attempts\launches-<number>.bin` holds 64 drained launches
 (`OpenBlade.NativeDrainedLaunches.v1`, `native_package/sealed_launches.rs`,
@@ -311,22 +405,24 @@ The rules, for both languages:
 - `owner-runs.pending` and `launches.pending` are never evidence and are
   ignored whatever they hold. A stage exists only while the record files it
   was built from do.
-- A sealed owner file is followed by at least one record file. The writer
-  keeps the whole last run there, because a process continues that exact file.
-- The only ending a run line names is `Retired`, and the only launch line is
-  `Drained`. Any other word is refused.
+- The first record after a sealed file is a Reserved one, since a sealed file
+  ends in a whole run.
+- A sealed owner file is followed by at least one whole run in record files.
+  The writer keeps the last run there, because a process continues that exact
+  file.
+- The endings a run line names are `Retired` and `Reserved`, and the only
+  launch line is `Drained`. Any other word is refused.
 
 `ReadLease::acquire` seals in this order, under the three exclusive handles:
 
 1. Judge the end before this process. Anything but a clean end seals nothing,
    so nothing that is unresolved is ever folded.
-2. Delete the record files an interrupted seal left. Then, while more than 64
-   closed runs are in record files, seal the first 64: write
-   `owner-runs.pending`, flush it, read it back, rename it without replacing
-   anything, confirm by its handle that it has the new name, flush it again,
-   and only then delete the 256 records, in order, each after comparing it
-   with the derived one. A start seals at most four files, which catches up
-   after failed seals.
+2. Delete the record files an interrupted seal left. Then, while more than 256
+   records (64 runs of four) are in record files, seal the first 64 runs:
+   publish the file through `owner-runs.pending` as a record is published, and
+   only then delete their records, in order, each after comparing it with the
+   derived one. A start seals at most four files, which catches up after failed
+   seals.
 3. After each of those, whether it worked or failed, read the whole owner
    history again from the files and require the same last record. The process
    stays recovery-only (`Unclean::OwnerSeal`) when that fails. A file that
@@ -351,8 +447,9 @@ Neither flush of step 2 may go. The first makes the sealed file complete
 before it can be found, and the second makes its name last before a record is
 deleted. No test without a power cut notices a missing one.
 
-A rename or a delete waits for whoever holds an oplock on the file, and any
-user who may list `attempts` can hold one there. Each therefore runs on a
+A rename or a delete waits for whoever holds an oplock on the file. Users can
+hold one in `attempts` only where an earlier build made that folder listable,
+but administrators' programs can hold one anywhere. Each therefore runs on a
 thread of its own and is cancelled after one second (`held_file`), as Setup's
 publication is. A cancelled rename or delete ends the fold it belongs to, and
 the next clean start repeats it. A holder can also let go just in time, on
@@ -432,16 +529,14 @@ change no format:
 
 - `Unclean::UndrainedLaunch`, for a launch that has Setup's exit record, and
   the launcher's refusal of the `exited-` name (`require_launch_budget`).
-- `Unclean::UnretiredOwner`, and the Retired predecessor that
-  `require_transition`, `Store::activate_bound` and `NativeOwnerCustody.cs`
-  require, for that process's run.
+- `Unclean::UnretiredOwner`, and the predecessor that `require_transition` and
+  `NativeOwnerCustody.cs` require, for that process's run.
 - `Unclean::ThermalUnsettled` and `Unclean::FanOwned`, once a later process
   can classify the rows it inherits.
 
 Such a run or launch can be sealed too: its line would start with another word
-than `Retired` or `Drained`, which today's readers refuse. Until then such a
-launch keeps its record files, and a history that ends in such a run seals
-nothing.
+than the ones above, which today's readers refuse. Until then such a launch
+keeps its record files, and a history that ends in such a run seals nothing.
 
 ### Differences from managed
 
@@ -455,7 +550,8 @@ nothing.
   does.
 - Managed has nothing like sealed runs. `NativeOwnerCustody.cs` and
   `WindowsNativeAttemptHistory.cs` read them; the pinned predecessor readers
-  refuse them, as they refuse a restarted history.
+  refuse them, a record stage and a run after one that was only reserved, as
+  they refuse a restarted history.
 - A read-only composition keeps one read run for each generation; its second
   process is refused as before.
 
@@ -466,15 +562,24 @@ of two processes, every unclean ending and the bound. The tests in
 a later process, an undrained launch, a foreign mapping and a create-new
 clash. `owner_seal_tests.rs` and `sealed_launches_tests.rs` end a seal at each
 of its steps, hold its files open elsewhere, run 200 starts and check the
-bounds. `rust.yml` runs them in the `ownership::durable`, `sealed_launches`
-and `mailbox_read::read_run` lanes. `NativeThermalHistoryTests.cs` reads the
+bounds. `owner_retirement_tests.rs` stops over every state of the journal,
+holds the stage of an owner record and cuts each step of each record.
+`rust.yml` runs them in the `ownership::durable`, `sealed_launches` and
+`mailbox_read::read_run` lanes. `NativeThermalHistoryTests.cs` reads the
 shared histories and retires a restarted generation through retirement, the
-generation proof and managed resolution. `NativeSealedHistoryTests.cs` writes
-the shared sealed histories (`native-owner-runs-v1.json`) with its own encoder
-and requires the same references, commitments and proofs with and without the
+generation proof and managed resolution. `NativeHandbackTests.UncleanEnds.cs`
+retires or refuses real generations with every end of the table above,
+interrupts Setup after each record it publishes, and shares its histories
+(`native-unclean-ends-v1.json`) with the Rust readers, which check what a
+later start finds after each. `NativeSealedHistoryTests.cs` writes the shared
+sealed histories (`native-owner-runs-v1.json`) with its own encoder and
+requires the same references, commitments and proofs with and without the
 sealed files. No test reaches `ReadLease::acquire`, `ReadLease::unclean_end`,
 `Origin::undrained_launches` or `Store::activate_first`: they need the
-installed origin and its protected roots. The private-root tests use an
+installed origin and its protected roots. What `ReadLease::retire` and
+`ReadLease::confirm_drained` do with their custody is tested through
+`retire_original` and `confirm_original`, over a real owner store. The
+private-root tests use an
 injected store and a custody double. The status tests take the reason from a
 custody double (`writes_blocked_says_why_in_a_recovery_only_process`, in the
 `writes_blocked` lanes).

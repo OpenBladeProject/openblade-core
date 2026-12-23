@@ -3,20 +3,23 @@
 //!
 //! A native generation outlives its Service process: the process ends at
 //! Stop or with Windows, and a later process of the same generation starts.
-//! That process may write again only after a clean end before it: the owner
-//! history is empty or ends Retired, a whole run still fits its bound, and
-//! the thermal journal holds nothing in doubt. A launch without a drain
-//! record is not an unclean end: a process that opened no run sent no setter
-//! to the laptop's control device, and one whose run is Retired had let go
-//! of the laptop. It is no guard either. It decides nothing here and only
-//! names the reason while its own run is open (`Unclean::UndrainedLaunch` in
-//! place of `Unclean::UnretiredOwner`), so a run whose owner records and
-//! journal rows are all lost is not noticed.
+//! That process may write again only after a clean end before it: the thermal
+//! journal holds nothing in doubt, the last owner run is over (Retired, or
+//! only reserved, or there is none), and a whole run still fits its bound. A
+//! run that was only reserved wrote nothing and has nothing to retire. A
+//! launch without a drain record is not an unclean end: a process that opened
+//! no run sent no setter to the laptop's control device, and one whose run is
+//! Retired had let go of the laptop. It is no guard either. It decides
+//! nothing here and only names the reason while its own run is open
+//! (`Unclean::UndrainedLaunch` in place of `Unclean::UnretiredOwner`), so a
+//! run whose owner records and journal rows are all lost is not noticed.
 //!
 //! Anything else is an unclean end, and the process stays recovery-only for
 //! its whole life: it reads, never opens a run, and its status says why
-//! (`Unclean::message`). Nothing here proves a crash or admits one. A later
-//! stage that does would relax, without a new record format:
+//! (`Unclean::message`). Nothing here proves a crash or admits one: Setup
+//! does that, once it holds the attempt custody
+//! (WindowsNativeAttemptHistory.cs). A later stage that lets a Service go on
+//! after one would relax, without a new record format:
 //! `Unclean::UndrainedLaunch` for a launch that has its exit record
 //! (`attempts\exited-PID-CREATED.bin`, which the launcher refuses today),
 //! `Unclean::UnretiredOwner` together with the phase check in
@@ -30,9 +33,8 @@
 //! the last run of a history, and only while that run is not Retired
 //! (WindowsNativeThermalHistory.cs). A run opened only over a settled
 //! journal keeps every unsettled row and owned fan in the run that wrote
-//! it. Nothing settles them once that run is Retired: a Stop that retires
-//! its run over one leaves every later process recovery-only, and Setup
-//! refuses that history as well. The keyboard Driver-mode record and the
+//! it. Stop retires no run over one (`owner_retirement`), so that run stays
+//! open and Setup can hand it back. The keyboard Driver-mode record and the
 //! one-shot pending record are not part of it: each names no run, pauses
 //! its own writers in every process, and is resolved read-only by whichever
 //! process owns the writer (`driver_mode_ledger`, `one_shot_mutation`).
@@ -52,10 +54,11 @@ use openblade_domain::thermal_mutation::settled;
 /// Why a process may not open the next owner run.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(in crate::installed) enum Unclean {
-    /// An earlier process of this generation left no drain record and its
-    /// owner run is not Retired: it ended while it could write.
+    /// The last owner run became Active and was not Retired, and its process
+    /// left no drain record: it ended while it could write.
     UndrainedLaunch,
-    /// The last owner record is not Retired.
+    /// The last owner run became Active and was not Retired, and its process
+    /// is no undrained launch of this generation.
     UnretiredOwner,
     /// The owner history did not read as before once its old runs were
     /// sealed.
@@ -197,8 +200,9 @@ fn settled_end(undrained: &Undrained, owner: &Store) -> Result<Settled, Unclean>
     if let Some(doubt) = owner.journal_in_doubt() {
         return Err(doubt);
     }
+    // A run that was only reserved never started.
     let last = owner.last.as_ref();
-    if let Some(open) = last.filter(|last| last.phase != Phase::Retired) {
+    if let Some(open) = last.filter(|last| matches!(last.phase, Phase::Active | Phase::Retiring)) {
         return Err(if undrained.holds(&open.process) {
             Unclean::UndrainedLaunch
         } else {
@@ -220,18 +224,22 @@ impl Store {
         let Ok(tail) = self.journal_read_release(false) else {
             return Some(Unclean::ThermalHistory);
         };
-        // A roll closes only a settled segment with no owned fan
-        // (`thermal_history::Sealed`), so the tail decides.
-        let Ok((_, last, owners)) =
-            crate::thermal_history::rows_with_owners(&tail.unwrap_or_default(), |_, _| Ok(()))
-        else {
-            return Some(Unclean::ThermalHistory);
-        };
-        if last.is_some_and(|row| !settled(row.progress)) {
-            return Some(Unclean::ThermalUnsettled);
-        }
-        owners.fan.map(|_| Unclean::FanOwned)
+        rows_in_doubt(&tail.unwrap_or_default())
     }
+}
+
+/// What the rows after the last roll leave in doubt. A roll closes only a
+/// settled segment with no owned fan (`thermal_history::Sealed`), so
+/// they decide for the whole journal.
+pub(super) fn rows_in_doubt(tail: &[u8]) -> Option<Unclean> {
+    let Ok((_, last, owners)) = crate::thermal_history::rows_with_owners(tail, |_, _| Ok(()))
+    else {
+        return Some(Unclean::ThermalHistory);
+    };
+    if last.is_some_and(|row| !settled(row.progress)) {
+        return Some(Unclean::ThermalUnsettled);
+    }
+    owners.fan.map(|_| Unclean::FanOwned)
 }
 
 #[cfg(test)]

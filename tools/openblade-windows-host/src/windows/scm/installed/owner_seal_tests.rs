@@ -71,6 +71,9 @@ struct Case {
     /// file.
     runs: usize,
     sealed: Vec<usize>,
+    /// The closed runs that never became Active.
+    #[serde(default)]
+    reserved: Vec<usize>,
     /// The last run of the first generation; every run without it.
     split: Option<usize>,
     /// The phases of one more run.
@@ -190,7 +193,11 @@ impl Vectors {
             .collect();
         let mut records: Vec<Record> = Vec::new();
         for run in 1..=case.runs + 1 {
-            let phases = if run <= case.runs { &RUN[..] } else { &open };
+            let phases = match run {
+                run if run > case.runs => &open[..],
+                run if case.reserved.contains(&run) => &RUN[..1],
+                _ => &RUN[..],
+            };
             for phase in phases {
                 records.push(Record {
                     phase: phase.clone(),
@@ -211,13 +218,19 @@ impl Vectors {
 
     /// The files of a case beside the writer lock.
     fn files(&self, case: &Case) -> Files {
+        // The records of the first `runs` runs.
+        let length = |runs: usize| {
+            (1..=runs)
+                .map(|run| if case.reserved.contains(&run) { 1 } else { 4 })
+                .sum::<usize>()
+        };
         let sealed = |change: &BTreeMap<usize, Change>, number: usize, runs: usize| {
-            let first = 4 * case.sealed[..number - 1].iter().sum::<usize>();
-            let records = &self.records(case, change)[first..first + 4 * runs];
+            let before = case.sealed[..number - 1].iter().sum::<usize>();
+            let records = &self.records(case, change)[length(before)..length(before + runs)];
             Segment::seal(number as u64, records).unwrap().bytes()
         };
         let records = self.records(case, &BTreeMap::new());
-        let through = 4 * case.sealed.iter().sum::<usize>();
+        let through = length(case.sealed.iter().sum());
         let within = |ranges: &[(usize, usize)], sequence: usize| {
             ranges
                 .iter()
@@ -247,7 +260,7 @@ impl Vectors {
                 files.insert(sealed::STAGE.into(), text.clone().into_bytes());
             }
             Some(Stage::Sealed { runs }) => {
-                let bytes = Segment::seal(case.sealed.len() as u64 + 1, &records[..4 * runs])
+                let bytes = Segment::seal(case.sealed.len() as u64 + 1, &records[..length(*runs)])
                     .unwrap()
                     .bytes();
                 files.insert(sealed::STAGE.into(), bytes);
@@ -421,7 +434,7 @@ fn a_seal_that_ends_at_any_step_is_finished_by_a_later_start() {
         store
             .activate_injected(vectors.run(66, None, None))
             .unwrap();
-        store.retire_active().unwrap();
+        store.retire_active(record_end()).unwrap();
         drop(store);
         drop(start(&root));
         let mut finished = on_disk(&root);
@@ -523,13 +536,16 @@ fn an_unclean_end_seals_nothing() {
     staged.insert("thermal-mutation.journal.pending".into(), b"x".to_vec());
     expect("journal", &staged, Unclean::ThermalStage);
     let mut open = files.clone();
-    let last = vectors.records(closed, &BTreeMap::new()).pop().unwrap();
-    let next = Record {
-        sequence: last.sequence + 1,
-        predecessor: digest(&last.bytes()),
-        ..vectors.run(66, None, None)
-    };
-    open.insert(record_name(next.sequence), next.bytes());
+    let mut last = vectors.records(closed, &BTreeMap::new()).pop().unwrap();
+    for phase in [Phase::Reserved, Phase::Active] {
+        last = Record {
+            phase,
+            sequence: last.sequence + 1,
+            predecessor: digest(&last.bytes()),
+            ..vectors.run(66, None, None)
+        };
+        open.insert(record_name(last.sequence), last.bytes());
+    }
     expect("open", &open, Unclean::UnretiredOwner);
 }
 
@@ -555,7 +571,7 @@ fn an_installation_keeps_starting_with_a_bounded_directory() {
             }
             store.journal_replace(before.as_deref(), &rows).unwrap();
         }
-        store.retire_active().unwrap();
+        store.retire_active(record_end()).unwrap();
         most = most.max(on_disk(&root).len());
     }
     // 65 runs, two sealed files and the journal at most.
@@ -587,6 +603,37 @@ fn an_installation_keeps_starting_with_a_bounded_directory() {
         .unwrap();
 }
 
+/// Runs that never became Active are sealed among the others, one line each,
+/// and the history reads as before.
+#[test]
+fn runs_that_never_became_active_are_sealed_with_the_others() {
+    let vectors = vectors();
+    let case = Case {
+        runs: 100,
+        reserved: (1..=100).filter(|run| run % 3 == 0).collect(),
+        ..serde_json::from_str(
+            r#"{"name":"reserved","runs":0,"sealed":[],"loads":true,"retired":true}"#,
+        )
+        .unwrap()
+    };
+    let root = OwnerRoot::new("sealed-reserved");
+    write(&root, &vectors.files(&case));
+    let mut store = root.store().unwrap();
+    undisturbed(|| {
+        clean_end(&mut store).unwrap();
+        (!held(&store)).then_some(())
+    });
+    // 43 whole runs and 21 reservations in the first 64.
+    assert_eq!(store.files.sealed, 1);
+    assert_eq!(store.files.through, 43 * 4 + 21);
+    drop(store);
+    let sealed = Case {
+        sealed: vec![64],
+        ..case
+    };
+    assert!(on_disk(&root) == vectors.files(&sealed));
+}
+
 #[test]
 fn a_start_seals_a_bounded_number_of_files_and_a_history_holds_a_bounded_number() {
     let vectors = vectors();
@@ -598,6 +645,13 @@ fn a_start_seals_a_bounded_number_of_files_and_a_history_holds_a_bounded_number(
         )
         .unwrap()
     };
+    // Sixty-four runs are not due: one has to be left behind a sealed file.
+    let root = OwnerRoot::new("sealed-not-due");
+    write(&root, &vectors.files(&case(64, vec![])));
+    let store = start(&root);
+    assert!(store.seal_failure.is_none());
+    assert_eq!((store.files.sealed, store.files.records), (0, 4 * 64));
+    drop(store);
     // Six files are due, after seals that failed for as long.
     let backlog = vectors.files(&case(6 * 64 + 1, vec![]));
     let root = undisturbed(|| {

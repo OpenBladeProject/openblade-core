@@ -492,7 +492,7 @@ public sealed class WindowsSetupPlatform : ISetupPlatform
         {
             BindSelectedNativeTransaction(new SetupNativePackageTransaction(payload,
                 OpenNativeProductStore(), selectedNativePackage, nativeRequest,
-                managedTransfer: managedTransfer));
+                readiness: NativeReadiness, managedTransfer: managedTransfer));
             managedTransfer = null;
             selectedNativePackage = null;
             return selectedNativeTransaction ?? throw new InvalidOperationException("Native selection was not bound.");

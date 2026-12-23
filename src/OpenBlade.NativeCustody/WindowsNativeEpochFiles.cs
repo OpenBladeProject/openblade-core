@@ -730,7 +730,8 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
     }
 
     internal DirectoryLease RetainDirectory(string path) => PinDirectory(path);
-    internal void CreateDirectoryOnce(string path)
+    // isPrivate gives the folder the private recipe, which its entries inherit.
+    internal void CreateDirectoryOnce(string path, bool isPrivate = false)
     {
         RequireInRoot(path);
         using var parent = PinDirectory(Path.GetDirectoryName(path)!);
@@ -740,22 +741,31 @@ internal sealed class WindowsNativeEpochFiles : IDisposable
         string claim = path + ".reserved";
         using (var file = new FileStream(claim, FileMode.CreateNew, FileAccess.Write, FileShare.Read)) { file.Flush(true); }
         RequireAbsent(path);
-        Directory.CreateDirectory(path);
+        CreateDirectory(path, isPrivate);
         using var check = PinDirectory(path);
+    }
+
+    // The recipe is part of the creation, so nobody can open the folder or an
+    // entry of it in between.
+    private void CreateDirectory(string path, bool isPrivate)
+    {
+        if (isPrivate) { new DirectoryInfo(path).Create(PrivateDirectorySecurity(owner)); }
+        else { Directory.CreateDirectory(path); }
     }
 
     // Finishes a CreateDirectoryOnce this same Setup run could not complete: a
     // claim left without its folder, or neither. A folder without its claim,
-    // or a claim that is not empty, was not left by it and refuses.
-    internal void CompleteDirectoryOnce(string path)
+    // or a claim that is not empty, was not left by it and refuses. A folder
+    // that is there keeps the access it was made with.
+    internal void CompleteDirectoryOnce(string path, bool isPrivate = false)
     {
         RequireInRoot(path);
         string claim = path + ".reserved";
-        if (!Present(claim)) { CreateDirectoryOnce(path); return; }
+        if (!Present(claim)) { CreateDirectoryOnce(path, isPrivate); return; }
         using var held = OpenFile(claim);
         if (held.Length != 0) { throw new IOException("Native permanent reservation differs."); }
         using var parent = PinDirectory(Path.GetDirectoryName(path)!);
-        if (!IsPresentDirectory(path)) { Directory.CreateDirectory(path); }
+        if (!IsPresentDirectory(path)) { CreateDirectory(path, isPrivate); }
         using var check = PinDirectory(path);
     }
 

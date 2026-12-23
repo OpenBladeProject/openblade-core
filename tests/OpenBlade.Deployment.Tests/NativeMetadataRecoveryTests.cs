@@ -174,7 +174,6 @@ public sealed class NativeMetadataRecoveryTests
     [Theory]
     [InlineData("missing-lock")]
     [InlineData("occupied-lock")]
-    [InlineData("Reserved")]
     [InlineData("Active")]
     [InlineData("Retiring")]
     [InlineData("malformed")]
@@ -194,7 +193,7 @@ public sealed class NativeMetadataRecoveryTests
         }
         string ownerLock = Path.Combine(files.Root, "owner", "writer.lock");
         if (fault == "missing-lock") { File.Delete(ownerLock); }
-        if (fault is "Reserved" or "Active" or "Retiring")
+        if (fault is "Active" or "Retiring")
         {
             string? prior = null;
             var phases = new[] { "Reserved", "Active", "Retiring" };

@@ -164,6 +164,12 @@ mod drain_plan {
         allow(dead_code)
     )]
     pub(super) const STANDBY_LIGHTING: Duration = Duration::from_millis(600);
+    /// What the records that end a Stop may add to its drain: the owner run's,
+    /// the read run's and the drain's. They come after every step above and
+    /// share whatever those left of the drain, which is most of it unless the
+    /// hardware was slow. This is all that is left after a full drain, enough
+    /// for the records while nobody holds one and the disk keeps up.
+    pub(super) const STOP_RECORDS: Duration = Duration::from_millis(100);
     /// Whether `shares` fit within `bound`.
     pub(super) const fn fits(shares: &[Duration], bound: Duration) -> bool {
         let mut total = 0;
@@ -192,6 +198,14 @@ const _: () = assert!(drain_plan::fits(
         drain_plan::FAN_HANDBACK_MINIMUM,
     ],
     DRAIN_TIMEOUT.saturating_add(drain_plan::KEYBOARD_RELEASE),
+));
+const _: () = assert!(drain_plan::fits(
+    &[
+        DRAIN_TIMEOUT,
+        DRAIN_TIMEOUT.saturating_add(drain_plan::KEYBOARD_RELEASE),
+        drain_plan::STOP_RECORDS,
+    ],
+    crate::scm_host::STOP_WINDOW,
 ));
 #[cfg(feature = "service-lighting-v1")]
 const _: () = assert!(drain_plan::fits(

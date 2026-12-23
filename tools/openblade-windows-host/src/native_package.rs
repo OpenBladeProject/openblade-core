@@ -2,7 +2,10 @@
 //! grants no loaded-image, process, native-drain, or HID ownership authority.
 #![allow(unsafe_code, dead_code)]
 
-use crate::windows_protected_path::{self as paths, Policy};
+use crate::{
+    sealed_files::record_end,
+    windows_protected_path::{self as paths, Policy},
+};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -10,6 +13,7 @@ use std::{
     fs::File,
     io::{self, Read, Seek},
     path::PathBuf,
+    time::Instant,
 };
 use windows_sys::{
     Wdk::Storage::FileSystem::{FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT},
@@ -95,33 +99,48 @@ pub(crate) fn encode64(bytes: &[u8]) -> String {
     }
     out
 }
-pub(crate) fn create_attempt_record(parent: &File, name: &str, bytes: &[u8]) -> io::Result<()> {
-    use std::io::Write;
-    // CREATE-only: an incomplete attempt survives; never replay or overwrite it.
-    let mut file = paths::open_relative(
-        parent,
-        OsStr::new(name),
-        windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_READ
-            | windows_sys::Win32::Storage::FileSystem::FILE_GENERIC_WRITE,
-        0,
-        windows_sys::Wdk::Storage::FileSystem::FILE_CREATE,
-        FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT,
-    )?;
-    paths::check_regular_file(&file)?;
-    paths::verify_security(&file, Policy::Record)?;
-    file.write_all(bytes)?;
-    file.sync_all()?;
-    if read_bytes(&mut file, 16384)? != bytes {
-        return Err(deny());
+/// Where a launch, drain or read-run record is written before it is renamed
+/// into place. It is never evidence: the record it would become does not
+/// exist yet, and nothing that waits for that record has happened.
+const ATTEMPT_STAGE: &str = "attempt.pending";
+/// The stages of such a record. The second one, a sealed file's, is taken
+/// while somebody holds the first; no process seals while it publishes.
+const ATTEMPT_STAGES: [&str; 2] = [ATTEMPT_STAGE, sealed_launches::STAGE];
+/// Publishes the new record `name` in `parent`, whose custody the caller
+/// holds, by `until`. An existing record is never replaced.
+pub(crate) fn create_attempt_record(
+    parent: &File,
+    name: &str,
+    bytes: &[u8],
+    until: Instant,
+) -> io::Result<()> {
+    publish_attempt_record(parent, name, bytes, until, &|file| {
+        paths::verify_security(file, Policy::Record)
+    })
+}
+/// `create_attempt_record` with the protection check given.
+fn publish_attempt_record(
+    parent: &File,
+    name: &str,
+    bytes: &[u8],
+    until: Instant,
+    check: &dyn Fn(&File) -> io::Result<()>,
+) -> io::Result<()> {
+    crate::sealed_files::Folder {
+        directory: parent,
+        check,
+        until,
+        boundary: &|_| Ok(()),
     }
-    Ok(())
+    .publish_record(ATTEMPT_STAGES, name, bytes)
+    .map_err(io::Error::from)
 }
 
 // One custody record plus 4096 launch/drain pairs, beside the sealed files and
-// their stage, is the shared C#/Rust limit. Admission reserves the final drain
-// slot; drain publication never checks it.
+// the two stages, is the shared C#/Rust limit. Admission reserves the final
+// drain slot; drain publication never checks it.
 const MAXIMUM_ATTEMPTS: usize = 4096;
-const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 1;
+const MAXIMUM_ATTEMPT_ENTRIES: usize = 1 + 2 * MAXIMUM_ATTEMPTS + sealed_launches::MAXIMUM + 2;
 #[derive(Debug, PartialEq)]
 enum AttemptRefusal {
     BudgetExhausted,
@@ -164,10 +183,12 @@ impl Undrained {
     }
 }
 /// Reads the generation's attempt history and admits the launch of `process`. An
-/// undrained older launch is retained. The result is not a drain certificate;
-/// recovery still refuses it, including after a later original's clean stop.
-/// The caller learns which are left (`InstalledPackage::undrained_launches`):
-/// one whose owner run is still open keeps every later process from writing.
+/// undrained older launch is retained, and the result does not say how it
+/// ended: only Setup can, once it holds this custody and finds no doubt a
+/// process that had already ended would have to answer for
+/// (WindowsNativeAttemptHistory.cs). The caller learns which are left
+/// (`InstalledPackage::undrained_launches`): one whose owner run is still open
+/// keeps every later process from writing.
 fn require_launch_budget(
     names: Vec<String>,
     mut read: impl FnMut(&str) -> io::Result<Vec<u8>>,
@@ -191,7 +212,7 @@ fn require_launch_budget(
             custody = true;
             continue;
         }
-        if name == sealed_launches::STAGE {
+        if name == sealed_launches::STAGE || name == ATTEMPT_STAGE {
             continue;
         }
         if let Some(number) = sealed_launches::number(&name) {
@@ -1838,7 +1859,7 @@ fn system_import(name: &str) -> bool {
 const PROMOTION_BUDGET: std::time::Duration = std::time::Duration::from_secs(4);
 #[derive(Default)]
 struct Promotion {
-    pending: Option<(std::time::Instant, Vec<u8>)>,
+    pending: Option<(Instant, Vec<u8>)>,
 }
 impl Promotion {
     fn check(
@@ -1848,7 +1869,7 @@ impl Promotion {
         current: &[u8],
         frontier: &[u8],
         phase: Option<&[u8]>,
-        now: std::time::Instant,
+        now: Instant,
     ) -> io::Result<Option<Epoch>> {
         if selected == current && selected == frontier && self.pending.is_none() {
             return Ok(None);
@@ -1926,7 +1947,7 @@ impl ServiceAttempt {
             &crate::sealed_files::Folder {
                 directory: &self.attempts,
                 check,
-                until: std::time::Instant::now() + time,
+                until: Instant::now() + time,
                 boundary: &|_| Ok(()),
             },
         )
@@ -2042,7 +2063,12 @@ impl InstalledPackage {
             process,
         )?;
         let bytes = generation.launch(process);
-        create_attempt_record(&attempts, &sealed_launches::launch_name(process), &bytes)?;
+        create_attempt_record(
+            &attempts,
+            &sealed_launches::launch_name(process),
+            &bytes,
+            record_end(),
+        )?;
         self.service_attempt = Some(ServiceAttempt {
             attempts,
             launch: digest(&bytes),
@@ -2079,7 +2105,12 @@ impl InstalledPackage {
                 paths::verify_security(file, Policy::Record)
             })
     }
-    pub(crate) fn record_metadata_drain(&self, pid: u32, created: u64) -> io::Result<()> {
+    pub(crate) fn record_metadata_drain(
+        &self,
+        pid: u32,
+        created: u64,
+        until: Instant,
+    ) -> io::Result<()> {
         if matches!(
             startup_policy(&self.service_identity)?,
             "service-mailbox-observation-v1"
@@ -2097,10 +2128,15 @@ impl InstalledPackage {
             return Err(deny());
         }
         publish_metadata_drain(&self.epoch.id, launch, pid, created, |name, bytes| {
-            create_attempt_record(attempts, name, bytes)
+            create_attempt_record(attempts, name, bytes, until)
         })
     }
-    pub(crate) fn record_transport_drain(&self, pid: u32, created: u64) -> io::Result<()> {
+    pub(crate) fn record_transport_drain(
+        &self,
+        pid: u32,
+        created: u64,
+        until: Instant,
+    ) -> io::Result<()> {
         let ServiceAttempt {
             attempts, launch, ..
         } = self.service_attempt.as_ref().ok_or_else(deny)?;
@@ -2128,6 +2164,7 @@ impl InstalledPackage {
                     &created.to_string(),
                 ],
             ),
+            until,
         )
     }
     pub(crate) fn mailbox_mapping(&self) -> io::Result<Vec<u8>> {
@@ -2234,7 +2271,7 @@ impl InstalledPackage {
                 &current,
                 &frontier,
                 phase.as_deref(),
-                std::time::Instant::now(),
+                Instant::now(),
             )? {
                 self.epoch = next;
                 self.selection = frontier;

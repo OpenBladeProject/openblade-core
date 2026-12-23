@@ -7,7 +7,7 @@ using static OpenBlade.Setup.Tests.SetupCommandRunnerTests;
 
 namespace OpenBlade.Setup.Tests;
 
-public sealed class SetupNativePackageTransactionTests
+public sealed partial class SetupNativePackageTransactionTests
 {
     [Theory]
     [InlineData(true)]

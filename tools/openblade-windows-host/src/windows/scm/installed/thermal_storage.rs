@@ -169,7 +169,7 @@ pub(super) fn release_bytes_error(error: io::Error) -> io::Error {
         error
     }
 }
-fn is_release_read_unavailable(error: &io::Error) -> bool {
+pub(super) fn is_release_read_unavailable(error: &io::Error) -> bool {
     error
         .get_ref()
         .is_some_and(|e| e.is::<ReleaseReadUnavailable>())
