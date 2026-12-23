@@ -19,6 +19,8 @@
   </ItemGroup>
   <ItemGroup>
     <None Include="../../tools/openblade-windows-host/tests/data/thermal-history-v1.json" Link="thermal-history-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/native-owner-chain-v1.json" Link="native-owner-chain-v1.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/native-owner-runs-v1.json" Link="native-owner-runs-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <Using Include="Xunit" />
     <None Include="../../tools/openblade-windows-host/tests/data/temporary-charge-history-v1.json" Link="temporary-charge-history-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/battery-history-v1.json" Link="battery-history-v1.json" CopyToOutputDirectory="PreserveNewest" />
@@ -44,6 +46,7 @@
     <None Include="../../tools/openblade-windows-host/tests/data/native-verification-v1.json" Link="native-verification-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-package-v1.json" Link="native-package-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-package-v3.json" Link="native-package-v3.json" CopyToOutputDirectory="PreserveNewest" />
+    <None Include="../../tools/openblade-windows-host/tests/data/native-package-built-v1.json" Link="native-package-built-v1.json" CopyToOutputDirectory="PreserveNewest" />
     <None Include="../../tools/openblade-windows-host/tests/data/native-identity-bound-v1.json" Link="native-identity-bound-v1.json" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

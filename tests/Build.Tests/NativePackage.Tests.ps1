@@ -559,6 +559,12 @@ try {
         Assert-True ($missing.Count -eq 0) "$($source.Groups['path'].Value) must select the tests of OpenBlade.Deployment, but lacks $($missing -join ', ')."
     }
 
+    # A change of the Rust reader or of the files both readers share runs the managed reader's tests.
+    foreach ($path in @('tools/openblade-windows-host/src/native_package.rs', 'tools/openblade-windows-host/tests/data/native-package-built-v1.json')) {
+        $plan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($path)
+        Assert-True ($plan.Mode -ceq 'full' -and $plan.TestProjects -ccontains 'OpenBlade.slnx') "$path must select the managed package tests."
+    }
+
     Write-Host 'Native package contracts passed (step order, signers, refusals, cleanup, Publish.ps1 parity, CI paths).'
 }
 finally {

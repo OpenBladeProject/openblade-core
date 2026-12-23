@@ -8,7 +8,7 @@ use super::normalize::{self, Invalid};
 use super::validate::Validator;
 
 /// Managed `ProfileStore.CurrentSchemaVersion`.
-pub const CURRENT_SCHEMA: i32 = 28;
+pub const CURRENT_SCHEMA: i32 = 29;
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct StoredProfiles {
@@ -32,6 +32,24 @@ pub(super) fn contains_member(json: &Json, names: &[&str], rejects: fn(&Json) ->
             .any(|item| contains_member(item, names, rejects)),
         _ => false,
     }
+}
+
+/// Managed `CustomPerformanceSettings.ContainsGpuBoost` for one saved
+/// `customPerformance` value: any member named `gpu` that is the number or the
+/// name of the Boost level.
+fn selects_gpu_boost(custom: &Json) -> bool {
+    custom.members().is_some_and(|members| {
+        members.iter().any(|(name, level)| {
+            name.eq_ignore_ascii_case("gpu")
+                && match level {
+                    Json::String(text) => text.eq_ignore_ascii_case("Boost"),
+                    _ => {
+                        level.integer(i32::MIN.into(), i32::MAX.into())
+                            == Some(CustomPerformanceLevel::BOOST.0.into())
+                    }
+                }
+        })
+    })
 }
 
 /// The members a document older than their schema may not opt in to.
@@ -59,6 +77,9 @@ fn reject_newer_members(root: &Json, schema: i32) -> Result<(), Invalid> {
         return Err(Invalid::new(
             "Cooling pad profile settings require profile schema 28.",
         ));
+    }
+    if schema < 29 && contains_member(root, &["customPerformance"], selects_gpu_boost) {
+        return Err(Invalid::new("Custom GPU Boost requires profile schema 29."));
     }
     if schema < 26
         && contains_member(root, &["controlsKeyboardEffect"], |value| {

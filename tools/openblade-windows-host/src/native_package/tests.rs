@@ -586,17 +586,40 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
         require_launch_budget(
             records.keys().cloned().collect(),
             |name| Ok(records[name].clone()),
-            &epoch,
-            origin,
-            &image,
-            false,
+            &sealed_launches::Generation::new(&epoch, origin, &image, false).unwrap(),
+            (1, 1),
         )
+        .map(|history| history.undrained)
     };
+    // The caller learns which earlier launches never drained, each as an
+    // owner record names its process: an undrained one stays undrained
+    // whatever a later process does.
+    let none = Undrained::of(&[]);
+    let mut early = records.clone();
+    assert_eq!(check(&early).unwrap(), none);
+    let first = add_launch(&mut early, 5001);
+    assert_eq!(check(&early).unwrap(), Undrained::of(&["5001:5001"]));
+    let second = add_launch(&mut early, 5002);
+    assert_eq!(
+        check(&early).unwrap(),
+        Undrained::of(&["5001:5001", "5002:5002"])
+    );
+    drain(&mut early, &second, 5002);
+    let left = check(&early).unwrap();
+    assert_eq!(left, Undrained::of(&["5001:5001"]));
+    assert!(left.holds("5001:5001"));
+    assert!(!left.holds("5002:5002") && !left.holds("5001:5002") && !left.holds("5001"));
+    // A process is its ID and then its creation time.
+    let mut named = Undrained::of(&[]);
+    named.add((17, 100));
+    assert_eq!(named, Undrained::of(&["17:100"]));
+    drain(&mut early, &first, 5001);
+    assert_eq!(check(&early).unwrap(), none);
     for pid in 1..MAXIMUM_ATTEMPTS {
         let launch = add_launch(&mut records, pid);
         drain(&mut records, &launch, pid);
     }
-    check(&records).unwrap();
+    assert_eq!(check(&records).unwrap(), none);
     let last = add_launch(&mut records, MAXIMUM_ATTEMPTS);
     let error = check(&records).unwrap_err();
     assert_eq!(
@@ -605,7 +628,7 @@ fn shared_attempt_budget_reserves_last_drain_and_preserves_exhausted_or_malforme
     );
     // Actual drain publication seam has no launch-budget check.
     drain(&mut records, &last, MAXIMUM_ATTEMPTS);
-    assert_eq!(records.len(), MAXIMUM_ATTEMPT_ENTRIES);
+    assert_eq!(records.len(), 1 + 2 * MAXIMUM_ATTEMPTS);
     let before = records.clone();
     assert_eq!(
         check(&records)
@@ -1665,11 +1688,10 @@ fn observation_restart_requires_transport_drain_and_preserves_unmatched_prior_at
         require_launch_budget(
             records.keys().cloned().collect(),
             |name| Ok(records[name].clone()),
-            &epoch,
-            origin,
-            &image,
-            read,
+            &sealed_launches::Generation::new(&epoch, origin, &image, read).unwrap(),
+            (1, 1),
         )
+        .map(|history| history.undrained)
     };
     let before = records.clone();
     check(&records, true).unwrap(); // Diagnostic restart does not claim older drain.
@@ -2970,3 +2992,8 @@ mod guardian_identity {
 /// admitted, and production, which refuses every one of them.
 #[path = "guardian_role_tests.rs"]
 mod guardian_role;
+
+/// The epoch that the managed custody published from a built package, read by
+/// this reader.
+#[path = "built_package_tests.rs"]
+mod built_package;

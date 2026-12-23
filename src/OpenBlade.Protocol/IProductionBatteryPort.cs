@@ -9,6 +9,9 @@ public readonly record struct ProductionPerformanceFanState(
     public bool HyperBoostActive { get; init; }
 
     public CustomPerformanceSettings? CustomPerformance { get; init; }
+
+    /// <summary>The active Custom levels when this model does not offer them.</summary>
+    public UnofferedCustomPerformance? UnofferedCustomPerformance { get; init; }
 }
 
 public interface IProductionBatteryPort : IAsyncDisposable

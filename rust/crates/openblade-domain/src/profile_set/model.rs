@@ -216,7 +216,7 @@ pub struct GpuClockTuning {
     pub offsets: Option<GpuClockOffsets>,
 }
 
-/// Constructed only with a defined CPU level and a GPU level below Boost.
+/// Constructed only with defined CPU and GPU levels.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct CustomPerformance {
     pub cpu: CustomPerformanceLevel,

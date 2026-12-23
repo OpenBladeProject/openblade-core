@@ -56,8 +56,8 @@
     },
     {
       "patterns": ["build/Test-NativeSetupLifecycle.ps1"],
-      "testProjects": ["tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj"],
-      "reason": "The script runs the Setup tests that compile only with the native package fixtures."
+      "testProjects": ["tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj", "tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj"],
+      "reason": "The script runs the Setup and Service tests that compile only with the native package fixtures."
     },
     {
       "patterns": ["rust/crates/openblade-status-cli/fixtures/request.json", "rust/crates/openblade-status-cli/fixtures/response.json"],
@@ -236,10 +236,6 @@
     {
       "test": "tests/Build.Tests/So6120CompletedAttemptArchive.Tests.ps1",
       "patterns": ["build/So6120CompletedAttemptArchive.ps1", "build/Archive-So6120CompletedDeveloperAttempt.ps1"]
-    },
-    {
-      "test": "tests/Build.Tests/LowFanValidationInstalledState.Tests.ps1",
-      "patterns": ["build/LowFanValidationInstalledState.ps1", "build/Invoke-BatterySaverLowFanValidation.ps1", "build/Invoke-SilentLowFanValidation.ps1", "src/OpenBlade.Contracts/Overrides.cs", "src/OpenBlade.Contracts/ServiceMessages.cs", "src/OpenBlade.Contracts/Profiles.cs", "src/OpenBlade.Contracts/DeviceState.cs", "src/OpenBlade.Service/ServiceControlRuntime.cs", "src/OpenBlade.Tray.Core/ServiceClient.cs"]
     },
     {
       "test": "tests/Build.Tests/PadlessHyperBoostLifecycleValidationBuild.Tests.ps1",

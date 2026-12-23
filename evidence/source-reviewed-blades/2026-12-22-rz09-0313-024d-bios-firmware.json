@@ -1,0 +1,637 @@
+{
+  "schemaVersion": 1,
+  "reviewedAt": "2026-12-22",
+  "model": {
+    "modelNumber": "RZ09-0313",
+    "productName": "Blade 15 Studio Edition - Late 2019",
+    "usb": "1532:024D",
+    "synapseProduct": 589,
+    "synapseCodename": "Charlotte4studio",
+    "board": "CH541"
+  },
+  "supportBasis": "FirmwareReviewOnly",
+  "physicalValidation": "Pending",
+  "handling": "Static review of extracted, inert data. No updater, flash tool, batch or nsh file, EFI module, driver, EC code or ACPI method was run, and no device was accessed. Vendor bytes stay outside Git; this record holds hashes, offsets, sizes, identity strings and short reviewed facts.",
+  "sharedImage": {
+    "record": "2026-12-17-rz09-0313-bios-firmware.json",
+    "fact": "The updater, SPI image, regions, Razer modules, DSDT and default settings are the same bytes as in the RZ09-0313 (1532:024B) record. The image serves two boards, and this record covers the CH541 / 1A58:2008 side. The hashes here were recomputed from this product's own download."
+  },
+  "tools": [
+    {
+      "name": "7-Zip",
+      "version": "26.02 (x64)",
+      "sha256": "83967f1b02b43c4efeda302795722c809e0e81b8307de73558d10484d5676a7d",
+      "use": "static NSIS listing and extraction"
+    },
+    {
+      "name": "UEFIExtract NE",
+      "version": "alpha 76",
+      "sha256": "30d063cf42f4798316b0817fad81cf063aa9f35d6dfae66b9665429ca8c07d87",
+      "use": "report and flat unpack of the SPI image"
+    },
+    {
+      "name": "ACPICA iASL",
+      "version": "20260408",
+      "sha256": "739c597bcee4563f18d13e73b2051bb661707713e6154cf5712a1b7eef4a5df9",
+      "use": "disassembly of every carved table, 0 failures"
+    },
+    {
+      "name": "Ghidra",
+      "version": "12.1.3 (JDK 21.0.12.1)",
+      "use": "headless decompilation; pseudocode is an analysis aid"
+    },
+    {
+      "name": "review-local node scripts",
+      "use": "hashing, flash descriptor, ACPI carving, AML offset search, string search, HII/IFR and NVAR parsing"
+    }
+  ],
+  "sources": {
+    "carrier": {
+      "file": "RazerUpdater_v1.1.1.2_CH541_CH543-BIOSv0105.exe",
+      "url": "https://dl.razerzone.com/drivers/Razer%20Blade%2015%22%20Advanced%20%282019%29%20%7C%20RZ09-0313x/RazerUpdater_v1.1.1.2_CH541_CH543-BIOSv0105.exe",
+      "bytes": 8820576,
+      "sha256": "2c4993eb2cbd54a8735ad8297a47cbcb931e61061e136cefc2d118ff82fe5771",
+      "authenticode": "Valid, CN=Razer USA Ltd., thumbprint 958B9D4B6D66B48FFC5B9FFC6B746113BF08EFBB",
+      "container": "NSIS"
+    },
+    "members": [
+      {
+        "file": "AfuEfix64.efi",
+        "bytes": 570480,
+        "sha256": "0778cc30def1a003663099bebef33404446c8afe5b1c0c0a1bf53d555081b234",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "AFUWINx64.EXE",
+        "bytes": 631920,
+        "sha256": "17011be645f7cea4367a5039583c47bfa27ed6cb5c95f860c1f5a6eaf5a35bc7",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "amifldrv64.sys",
+        "bytes": 28544,
+        "sha256": "c2fcc0fec64d5647813b84b9049d430406c4c6a7b9f8b725da21bcae2ff12247",
+        "role": "driver; not loaded"
+      },
+      {
+        "file": "Charlotte4_0105.bin",
+        "bytes": 16777216,
+        "sha256": "3e5c8bac58033f3a410c5c2454c9dcb7ccf40ad553697cd860a7ad3cd91b2bf3",
+        "role": "full 16 MiB SPI image"
+      },
+      {
+        "file": "Charlotte4_0105_FWU.bin",
+        "bytes": 2572288,
+        "sha256": "3e559f9c1a7791cedb8a0835a627e989863b1b7bbf3939edad941cfc6bd31eb4",
+        "role": "CSME update image; hashed only"
+      },
+      {
+        "file": "devcon.exe",
+        "bytes": 1135616,
+        "sha256": "99e5ab2ed0adaf69b876ece37ab6eb2a65c4d93d0cc8b39c6855b0dfe843c072",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "FlashAFU.nsh",
+        "bytes": 189,
+        "sha256": "5a77dbf326c53c4d383b0ea3ab7ce1c7dbb6529a44e6a691f7d443d6da3a0bd5",
+        "role": "flash script; read as text, not executed"
+      },
+      {
+        "file": "FlashAFUWin.bat",
+        "bytes": 477,
+        "sha256": "f26ea4d2217546b0f46c9a2db147c91ff18245fffb3faf8c563cb89e2e149f13",
+        "role": "flash script; read as text, not executed"
+      },
+      {
+        "file": "FwUpdateAPI.dll",
+        "bytes": 47104,
+        "sha256": "fe9fdd48435890c1406770c4f4d50329d44cd52a5ea908f81f687f335861153c",
+        "role": "helper library; not loaded"
+      },
+      {
+        "file": "FwUpdateAPI.pdb",
+        "bytes": 103936,
+        "sha256": "a7d9651d9b209b56b34e83e7b2fc402111f98487caf40b6b15cc072a0b060a90",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "FwUpdLcl.efi",
+        "bytes": 2336736,
+        "sha256": "558e7f0f952882c74caad9e62745a18f93345660cd20564f46fd1f80da92f1c8",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "FWUpdLcl64.exe",
+        "bytes": 855528,
+        "sha256": "f7da17e0fa05942924bda540aec06d9d77f365e87bdcb3f4f625d2c157cb712a",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "Razer Updater.exe",
+        "bytes": 349616,
+        "sha256": "60eebbfee17646d951f2287e22c67c82db4df5d9f37e1741488d3f578723c07e",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "Razer Updater.exe.config",
+        "bytes": 186,
+        "sha256": "1941d2f8e171d75d35b6c400992c5cd87899e8315fc4b1149f412cd199e1a3fa",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "Razer Updater.pdb",
+        "bytes": 62976,
+        "sha256": "8fb34bca058ca0b7e86865762f35a39b36f404d54f030af21561541adb593c1c",
+        "role": "support file; hashed only"
+      },
+      {
+        "file": "SysID.exe",
+        "bytes": 12720,
+        "sha256": "b83dc053fb8cc08d21e633191f29d0a63db804a6e946d60f4edb5f212c465bf5",
+        "role": "tool; not executed"
+      },
+      {
+        "file": "torden.ini",
+        "bytes": 435,
+        "sha256": "fb0916554cbc53245568787175263603450777d66570683ca71afbc7895589e5",
+        "role": "updater settings (SSID, SKU, version, script); see applicability"
+      }
+    ]
+  },
+  "applicability": {
+    "updaterVersion": "BIOS 1.05",
+    "ssids": [
+      "1A58:2008"
+    ],
+    "skus": [
+      "RZ09-03135"
+    ],
+    "evidence": "torden.ini cases and the SysID check in the flash script",
+    "ecField": "The BIOS updater leaves ECVER and ECExec empty and flashes no EC image.",
+    "usbLink": "No file in this package names USB 1532:024D. That link rests on the Synapse files and on DMI reports."
+  },
+  "identity": {
+    "windowsProductName": "Blade 15 Studio Edition - Late 2019",
+    "basis": "DMIUpdate board table at body 0x1861: SSID 1A58:2008, board CH541. The SMBIOS default is only \"Blade\" / CH540.",
+    "factoryOverride": "DMIUpdate also reads EC data-store key 6 and, when it is present, writes it as the product name. Whether shipped laptops carry key 6 is not established.",
+    "smbiosDefaults": {
+      "sectionSha256": "e72f3d6210ad9772ee39ddadb1c0d7a5c6ab4ea6209484a64fee0d2b258f05d7",
+      "manufacturer": "Razer",
+      "product": "Blade",
+      "version": "4",
+      "board": "CH540"
+    },
+    "biosVersionString": "BIOS Date: 09/16/2020 13:48:19 Ver: C4105",
+    "csme": "12.0.45.1509",
+    "cpu": {
+      "family": "Intel Coffee Lake-H"
+    }
+  },
+  "flashDescriptor": {
+    "FLMAP0": "0x00040003",
+    "FLMAP1": "0x5A100208",
+    "FLMAP2": "0x00340330",
+    "regions": [
+      {
+        "index": 0,
+        "name": "Descriptor",
+        "base": "0x0",
+        "limit": "0xFFF",
+        "bytes": 4096,
+        "sha256": "a1b340e8f2941e52e7d35be929e3b8165a21f4d28e9853aeda7ac05d80d7afc7"
+      },
+      {
+        "index": 1,
+        "name": "BIOS",
+        "base": "0x800000",
+        "limit": "0xFFFFFF",
+        "bytes": 8388608,
+        "sha256": "d70a8e4e26a42b72f0ea8834d2d3bbbf0be94edfac534d46a336b9ed2b2f7376"
+      },
+      {
+        "index": 2,
+        "name": "ME",
+        "base": "0x1000",
+        "limit": "0x7FFFFF",
+        "bytes": 8384512,
+        "sha256": "50fcaea909d1204d7a03d3d6f81966ad7a731acb49f9aae5cd7386e88cec867f"
+      }
+    ],
+    "ecRegion": "unused",
+    "unusedRegions": "3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15"
+  },
+  "firmwareVolumes": [
+    {
+      "guid": "FA4974FC-AF1D-4E5D-BDC5-DACD6D27BAEC",
+      "offset": "0x800000",
+      "size": "0x30000",
+      "sha256": "e0ac93f38ab6e95f8ff87ef1776c99854332cba532d62f69dd5d8af32dd0099a"
+    },
+    {
+      "guid": "4F1C52D3-D824-4D2A-A2F0-EC40C23C5916",
+      "offset": "0x870000",
+      "size": "0x460000",
+      "sha256": "6070c5df7b40fe83a8dcb44c63be45cc30df8e96c5572d6d40a69648df7b7826"
+    },
+    {
+      "guid": "AFDD39F1-19D7-4501-A730-CE5A27E1154B",
+      "offset": "0xCD0000",
+      "size": "0x110000",
+      "sha256": "b91996f6ebb92e2e448c27fa64614d49ad8a443234eb1102761d1721dfe63dbf"
+    },
+    {
+      "guid": "14E428FA-1A12-4875-B637-8B3CC87FDF07",
+      "offset": "0xDE0000",
+      "size": "0xA0000",
+      "sha256": "20982b97bd8f2a2e968772febf9f3f7f3902170456993cd8784c61e545d1c18a"
+    },
+    {
+      "guid": "8C8CE578-8A3D-4F1C-9935-896185C32DD3",
+      "offset": "0xE80000",
+      "size": "0xA0000",
+      "sha256": "715afb888514936eb6e524afc1fc36f03159befd79a9e5f3dbda23d5b2bc2b92"
+    },
+    {
+      "guid": "7BEBD21A-A1E5-4C4C-9CA1-A0C168BCBD9D",
+      "offset": "0xF20000",
+      "size": "0x5000",
+      "sha256": "879349dca5156b2a92d800d3575719caae5db8b21e2e8bffb987a26f82407ba3"
+    },
+    {
+      "guid": "52F1AFB6-78A6-448F-8274-F370549AC5D0",
+      "offset": "0xF25000",
+      "size": "0x5B000",
+      "sha256": "c132415216dd5c4822588ccdecfdcdb363cc49ca4fdc467624f06ab0ab004a6c"
+    },
+    {
+      "guid": "61C0F511-A691-4F54-974F-B9A42172CE53",
+      "offset": "0xF80000",
+      "size": "0x80000",
+      "sha256": "d271b118b1ba83f18dbcbf190d80347dd643e903c2031c399bd6484673155579"
+    }
+  ],
+  "nvramDefaults": {
+    "record": "StdDefaults NVAR",
+    "offsets": [
+      "0x800090",
+      "0xfccd90"
+    ],
+    "bytes": 5663,
+    "sha256": "75c966e7f8b7e3bba68ee21aa06369428f46cb10b98083a31c8dddb1fe64bd91",
+    "setupModuleSha256": "2d28272e5586fde375365962ccc09901d6d0729a33db09f3124bf47c6f2e55bb",
+    "reviewedDefaults": [
+      {
+        "question": "CPU Fan Speed",
+        "variable": "Setup[0x39D]",
+        "ifrOffset": "0x37426",
+        "ifrDefault": 65,
+        "storedDefault": 65
+      },
+      {
+        "question": "FAN1 Device",
+        "variable": "Setup[0x3B7]",
+        "ifrOffset": "0x376EB",
+        "options": "Disabled = 0 (IFR default); Enabled = 1",
+        "storedDefault": 0
+      },
+      {
+        "question": "Charging Method",
+        "variable": "Setup[0x53D]",
+        "ifrOffset": "0x3843B",
+        "options": "Normal Charging = 0 (IFR default); Fast Charging = 1",
+        "storedDefault": 0
+      },
+      {
+        "question": "Core Voltage Offset",
+        "variable": "Setup[0x865]",
+        "ifrOffset": "0x397D1",
+        "ifrDefault": 0,
+        "storedDefault": 0
+      },
+      {
+        "question": "Uncore Voltage Offset",
+        "variable": "Setup[0xB01]",
+        "ifrOffset": "0x39B33",
+        "ifrDefault": 0,
+        "storedDefault": 0
+      },
+      {
+        "question": "SG Mode Select",
+        "variable": "Setup[0x12F4]",
+        "ifrOffset": "0x3C6F0",
+        "options": "Muxless = 2 (IFR default)",
+        "storedDefault": 2
+      },
+      {
+        "question": "GPU MODE",
+        "variable": "Setup[0xA4C]",
+        "ifrOffset": "0x3DF3F",
+        "options": "Dedicated GPU only = 1; NVIDIA(R) Optimus(TM) = 4 (IFR default)",
+        "storedDefault": 4
+      },
+      {
+        "question": "Enable USB Charge Function",
+        "variable": "Setup[0x1309]",
+        "ifrOffset": "0x3DFBC",
+        "options": "Disable = 0 (IFR default); Auto Mode = 1",
+        "storedDefault": 0
+      },
+      {
+        "question": "Backlight Control",
+        "variable": "Setup[0x964]",
+        "ifrOffset": "0x40D2D",
+        "options": "PWM Inverted = 0; PWM Normal = 2 (IFR default)",
+        "storedDefault": 2
+      },
+      {
+        "question": "Backlight Brightness",
+        "variable": "Setup[0x970]",
+        "ifrOffset": "0x40D90",
+        "ifrDefault": 255,
+        "storedDefault": 255
+      }
+    ],
+    "note": "Setup has no question for keyboard, lighting, performance mode, fan curve or charge limit."
+  },
+  "acpi": {
+    "count": 68,
+    "note": "All tables have valid checksums and disassembled without errors.",
+    "tables": [
+      "SSDT PtidDevc 10206 ea9221dff1ad3b3b6144212615436ba9691ee451c3cdbfd8552ca494c8a4ab1e",
+      "SSDT TbtTypeC 5224 be218d44730ba9c4d2e864a67a358c04d24f218ccaad3d710eda0aed9831855a",
+      "SSDT UsbCTabl 7015 f514afd8a79fdd92a9b395eb8100cbafe878fb829aa6038b6641ad23d2256993",
+      "SSDT OemAti 1450 2186ae4578d1fcc10b96f83bad777be3550759f1e4ed36dde9743d4d65912f86",
+      "SSDT PerfTune 1723 c08f9f3cd959c9de83ad3b426b0ad426dc135a2b932cb454e7b867c3c06ac6ab",
+      "SSDT RamDisk 124 278fa9a4d8a1df5515f02eac5fe4b6b192190e640ef53db6faf51f5d30390304",
+      "SSDT DptfSds_ 28669 bc0f562c71f413c1b726aa56f7ac5c69c500c8812c936269f65db7bd9c809b7c",
+      "SSDT OemNvT 7927 cda6db0e258f10d63af501b72aea7faaaabca4a1659c64a6d18025d5ba923f55",
+      "SSDT IrmtTabl 175 5c17ce2f7e429d74631a5ca49f52ae28c5f45a5e616e739dec8eaf8f2025cccd",
+      "SSDT IntelRMT 387 2e4c649d180391fea065208938755e902858fa3870218f7829e5de317f5afe3d",
+      "SSDT OptTabl 9046 84186a999854d6a391e63483f462304ec1ce5eb1b91fb60990b2db7b2ebfe0b5",
+      "SSDT AmdTabl 4173 e49f846bf5f6e1057546b1ae5e2404c7c9bafe5aab58490fae2a2288475c625b",
+      "SSDT CflH_Rvp 11492 dcd7d7065680d0b2c1e9fd1af9bf15b2d55f0325bdf1275fc923878a0cba0753",
+      "SSDT CflH_Tbt 5327 8f4a70b76c77ed1a42cc4b3699a3cd6571b598e27f93ae02e11b758126ee91a4",
+      "SSDT CflS82Rv 10140 27808e8bf4c5127eb7ea4312f5ae1274accc33b348f049a9d352bffeabf1b711",
+      "SSDT CflS82Tb 12552 f0039199e3839b4099fb3d0075b9adb040f8c508388ad995124effaf53c313a7",
+      "SSDT CflS_Rvp 7381 b7d64827b8d52e94ead5114f28745dede326d105a6e64e6bbd941a63cef9b841",
+      "SSDT CflS_Tbt 9704 c9e46578aefba9a907296b8629c5c1d4eb0fecf35d7ebcee6fe1a7b7e2595e53",
+      "SSDT CflU_KC_ 10117 117723fdd58d396ae50b23459a0c35c1a6d4628c7386dca42d3ffa9f58480b78",
+      "SSDT CflU_Tbt 13701 5d2ecd6f042d6145baf559e7bec9719585b270f0c85d539298016becfedc4d4b",
+      "SSDT CnlH_Rvp 10809 0a96934ccc9f6836884bf3c63fe8ae9cf1643627fdb8c080edd370d323f9fe17",
+      "SSDT CnlU_Rvp 12480 ac9c06408470cad5e3ce9a264795839ffe5fb9018ecdd9f91486e45d304e48e8",
+      "SSDT CnlU_Tbt 13701 6f00c6239818c310c289597cdb3747152abbaeb7aa5a9ded477b7d13a8672208",
+      "SSDT CnlY_Rvp 11785 579a8cb0ac063a87aae7a969398a1ef1a190de411343fbced365724bc92d5e31",
+      "SSDT CnlY_Tbt 13250 23dbc5d0b8705a2974314c18fa581cb8cb3aa423e0f2ec53a45636c9842469cf",
+      "SSDT WHL_Tbt_ 13953 5b0ecd7ae70fa64b003a843aa1b37d17cb5af0d0488f21d53e3100ec30151f57",
+      "SSDT Ther_Rvp 4014 9b85a5b9d62170afa8826f4ceb57ebe4181d674e9be809e39391d3c073fd9da6",
+      "SSDT Ther_Sds 3539 ec2a65e4b975ecc7e89b501b7b126e208dec1eb2309408af813b161cfc928d71",
+      "SSDT xh_cfhd4 4840 8d025079bb1f268b13f44fb0826356d64b63f1fcdf54dd2adfd8edb31488f9ec",
+      "SSDT xh_cfht4 4839 fdd1c4cb7474c8fa5d8f348cad66f7cb55ff33713dfffb88864088ef009a75a8",
+      "SSDT xh_cfsd4 4837 0b39d1d2edc67fbfd0ce5ca27c31b2f78920e88ed219403d02edb3c8fa0761e3",
+      "SSDT xh_cfst4 4836 2d250b78c88bd325e35971011f08941ba73527295562ed774716a9f870a76b8c",
+      "SSDT xh_cflkc 1966 87b7bc521bf83f3e788189b6ad2b4a8971755495e5c725dad36fc5835d89531e",
+      "SSDT xh_cukc2 4968 ca9f3457af92e85b4f88d27bd2ab8f8838a5292dcf9d18929e883b0b5c63cd58",
+      "SSDT xh_cmul3 4961 8f482c894165eb34e2f450598fb2e5a5aacd4c9e7891dec576de2816208cce2a",
+      "SSDT xh_cmut3 4960 218bdae3782b38b3940c0878beef1c159efcb6b8f473955916893842a043a8f4",
+      "SSDT xh_cnhd4 4962 ad91e5a598d33c5243dbea5a287aeed2a7dd74d00e4e89fc492a695b7645b58c",
+      "SSDT xh_cnud4 4958 c8a397255004f651799a8c8dcd90632ebd7c1acbcec39b677d1631af8e47076f",
+      "SSDT xh_cyld4 4960 ec3c81870e20c34cd318b2943d4860e40e15519bf1e4f8ac9e7c5cff3d8fd95a",
+      "SSDT xh_sds00 4834 3d8c7c77c8ac579dd4d7d9fb9e3f8e7e4bb0e9782483d7dd5c4c07f55dff3881",
+      "SSDT xh_whld4 4958 bce8cf38d53b300e57833267df53139b14293b38be25a6747f70b41dc9e3ec1e",
+      "SSDT xh_whlt4 4959 c675cf47dc4fbf00915d123aea7699f3ef87ace018487b1cfba618a11b5b7dd1",
+      "SSDT SgPeg 174 f98bfe38d5baae2e259e1d37a9f4db2ecf8a273dd7bc220465d84f7edc16cd81",
+      "SSDT TbtGfx 1357 aac3129350b92e826df7c98df7ee38f559f2a4a81dc44a0e99c330badd1e22bc",
+      "SSDT MeSsdt 70 452a3328d6ab49010307cffffa62984939baf9acb6d1226636075c4c5d9c1b66",
+      "SSDT OptTabl 7898 b39f872a6e373c28f4d2040beb17363c9ef655cadf6e3816d45dabc5bfa94aaa",
+      "SSDT AmdTabl 4256 b8be0c307c8313a35ee4da70d4377dfc0bc05e55867bf9859efc758e62a762ea",
+      "DSDT A M I 259451 ec0a08b6a8caad65c1a95e8aeec2e9d1bedb74fad1c9ad8106af50030d2b8517",
+      "SSDT ApHwp 791 ffde705ca3c0251a6e299e0592d08e04a8d1c97d9fd7409c1239ba41997c1187",
+      "SSDT ApIst 1532 a5ac865a5e90239426f2683bf070d6ddcabd5ec1a6d882c980bc6346934dd125",
+      "SSDT ApPsd 2736 395d36ca70757f2bb3524ff39d299b1b08aa40e1f4032b6c6835d33a13506a89",
+      "SSDT ApTst 2297 d21bab6520cdf289d518df119b2495c1bf777172a660fec5281e233340fbc0c3",
+      "SSDT Cpu0Cst 1024 704d7d292764d3ddc0b07fa32afc07daf6b0162f49d7c660a5e755b301c27f9a",
+      "SSDT Cpu0Hwp 329 ef187c525368e065962c529b19d93136de86ed5bbabe25a1b64f8c68072746e1",
+      "SSDT Cpu0Ist 2069 6556bfb8ce8ea40d9e485b819d1e29538dc33b9a45e05a234137356a04e3c61a",
+      "SSDT Cpu0Psd 244 1efa5059b2fb3e97547755716fcce9a93b2a10a75c89afbdae0b54b9dedcffb9",
+      "SSDT Cpu0Tst 955 e194a46da0a7bf6eb3a4ea6a2d63488da49e3a18656265ff1e2207b5dcbb472c",
+      "SSDT CpuSsdt 7007 dd6711c8484dd6b9c416c0384ef709af5eabbeac19a381c29a9693870fa5f645",
+      "SSDT CtdpB 2511 d83824673a88d42f17f1d31118f10b7d7f80b581e20cf95953e9b9a00e97c2df",
+      "SSDT HwpLvt 1828 f507149821a55b347407895fbe60719290b83241734e3a2282a0d318a1685fe3",
+      "SSDT Itbm 141 609833e61e69d9e27503bb63699b381082302ba2c68f10b09ec966e811819700",
+      "SSDT ItbmSci 1576 e11ed63e73acf2a6fd5192d3da1d01279919c8311cc15b9f5a247aa1a668ff11",
+      "SSDT ApCst 778 f9c90b087d5d44cba35ce7b55f74fee68898991f4c195a97bc82fc6ab04d8592",
+      "SSDT SaSsdt 12742 81fd6742dea6f0f02dd9f518c1b263ceee5c8286fa3c992f61303979581d0f3d",
+      "SSDT PegSsdt 9781 244e6e691b7a7f054c426c21b466f9ae32072bff3496279fa99815b740498fc4",
+      "SSDT SgRpSsdt 1159 b68180fcf28addc0fa8d0b2d6a46fc93171aabd35c0d864df4d09be19d487a66",
+      "SSDT DptfTabl 29535 f95457d823cb36af5968c49e549526c8b38f4016feebbcc7c5fda8b650be63c2",
+      "SSDT ADebTabl 324 9d2abb5eb042ded012f51d3bf9c291d237c81189666015aadf27bc3bbc5c262e"
+    ],
+    "tableFormat": "signature, OEM table ID, bytes, SHA-256",
+    "dsdtAmlOffsets": {
+      "Device EC0": "0x3EA4E",
+      "Device BAT0": "0x3D5CD, 0x3F301",
+      "Device AC0": "0x3F22B",
+      "Device AMW0": "0x3E1C1",
+      "Method _Q13": "0x3ED00",
+      "Method _Q21": "0x3EE20",
+      "Method _Q22": "0x3EE44",
+      "Method _Q30": "0x3EE69",
+      "Method _Q32": "0x3EEED",
+      "Method _Q33": "0x3EF1C",
+      "Method WMBA": "0x3E2B8",
+      "OperationRegion ERAM": "0x3EC0A",
+      "OperationRegion MLBX": "0x3F05C"
+    },
+    "ec0": {
+      "path": "\\_SB.PCI0.LPCB.EC0",
+      "transport": "EC ports 0x62/0x66; ERAM operation region; MLBX index/data ports 0x300/0x301",
+      "queries": "_Q13-_Q17 _Q21-_Q23 _Q30 _Q32 _Q33 _QD1-_QD5",
+      "thermalMode": "ERAM 0x5F TMMD. _Q30 copies TMMD to DTT ODV0. TMMD 1 turns CTGP on; any other value makes CTGP follow PSTA bit 3 (same bytes as the RZ09-0313 record).",
+      "battery": "BAT0 has _BIF and _BST only. No charge-limit field.",
+      "temperatures": "CPUT 0x56, CP2T 0x57, GPUT 0x58 (read-only use)",
+      "fans": "No fan speed or PWM field."
+    },
+    "razerWmi": "\\_SB.AMW0 (UID RAZR): WMBA forwards call type 1 to \\_SB.WTBT.WMTF and does nothing else.",
+    "brightness": "_BCM and _BQC on GFX0.DD1F."
+  },
+  "razerModules": [
+    {
+      "name": "RazerAcpiDxe",
+      "guid": "48E0B361-F517-41E2-870C-73C84475B52C",
+      "type": "PE32",
+      "bytes": 9728,
+      "sha256": "fe8a63eb0336e1231ae630178a302ba39b905e8f2f60298375a5d59ad608f9db",
+      "facts": "Reads the EC SKU byte (MLBX 0x0D) and copies an EC data-store blob into ACPI memory at GVAD/GVSZ (GNVS 0x875/0x873), window 0xFF708000."
+    },
+    {
+      "name": "DMIUpdate",
+      "guid": "5A662487-0749-4163-A9A0-C29C395F6503",
+      "type": "PE32",
+      "bytes": 7008,
+      "sha256": "6918b13fc0ef534bcdf5ba0e1109ad9483689a2e06b850f034893c4eb8658018",
+      "facts": "Board table at body 0x1861 and 0x1897 (see identity); then reads EC data-store key 6, which replaces the product name when present."
+    },
+    {
+      "name": "MultiBoardDxe",
+      "guid": "5F5AF370-5444-4549-A867-C2D1F97B7E1F",
+      "type": "PE32",
+      "bytes": 6144,
+      "sha256": "d59665a277863d25ba57c3008ce018ed2f6433941d9be1811feea4f94d6129c2",
+      "facts": "Hashed only."
+    },
+    {
+      "name": "OemBoardDxe",
+      "guid": "870805F7-D920-4770-955C-8A5D6B60442D",
+      "type": "PE32",
+      "bytes": 6976,
+      "sha256": "a20c70a7e9489dd3586ff629e6089dec2fb5582e6578c5f627e02d65de78e99f",
+      "facts": "Writes the USB Charge Function option to EC MLBX index 0x15 bit 1 (port 0x300) and sends EC command 0xAB on port 0x66. Also issues EC data-store commands; their purpose is not established."
+    },
+    {
+      "name": "RazerRTS5260Dxe",
+      "guid": "F821E9F7-A3E7-4981-851C-7E744DE32804",
+      "type": "PE32",
+      "bytes": 5568,
+      "sha256": "7b46d8dec605734981656730afc36980e3a99b6eadc321312a41380e2cbd0541",
+      "facts": "Card reader; not reviewed further."
+    },
+    {
+      "name": "MultiBoardPei",
+      "guid": "A1A04965-25ED-45AD-9827-D4E7AF6F77DC",
+      "type": "TE",
+      "bytes": 7352,
+      "sha256": "19077416b41e5218c3dbcde01e7b24f2963baf38e99eff52473094fd832c2bcd",
+      "facts": "TE image; hashed, not decompiled."
+    },
+    {
+      "name": "OemBoardPei",
+      "guid": "E90CF8BD-D50C-40D5-9D5F-1F8D340B86C8",
+      "type": "TE",
+      "bytes": 2824,
+      "sha256": "2907aa0da8ff3974fd6eb38911661998a6642bd7b5bebcc685e7f63634e66c39",
+      "facts": "TE image; hashed only."
+    },
+    {
+      "name": "TpvDxe",
+      "guid": "3FE57AC2-C675-46B1-8458-AC6206588424",
+      "type": "PE32",
+      "bytes": 14240,
+      "sha256": "fedebe2c1f390a7fdb48fe2e60105f97dbe8c4ad668d8f096300050074812b0c",
+      "facts": "Switchable-graphics setup before the OS starts; reads GPU MODE from Setup[0xA4C]."
+    },
+    {
+      "name": "NbSmi",
+      "guid": "D933DEDE-0260-4E76-A7D9-2F9F2440E5A5",
+      "type": "PE32",
+      "bytes": 10752,
+      "sha256": "79472528717aca5baa14644da9aec10894dbbf2c20379d8b6a08d1e376875dba",
+      "facts": "Intel reference SMM; hashed only."
+    },
+    {
+      "name": "EcPs2Kbd",
+      "guid": "2F72309E-D5B0-4A9D-84A9-1AB38C698F78",
+      "type": "PE32",
+      "bytes": 5376,
+      "sha256": "6d2a7e743ca5543d6df7fdbf2827922dfa9340cfc6a109c0a2153a3358d533dd",
+      "facts": "BIOS PS/2 keyboard driver, not controller firmware."
+    }
+  ],
+  "fmpDevices": "No Firmware Management Protocol device driver.",
+  "ecFirmware": {
+    "presentInSpi": false,
+    "evidence": [
+      "Flash descriptor EC region is unused.",
+      "No ITE or Razer EC marker in 1178 unpacked bodies; the only hit is AMI's generic \"EC FIRMWARE\" updater text.",
+      "The BIOS updater has no EC step, and no separate EC updater is in the reviewed set.",
+      "The BIOS reads its serial, SKU and thermal data from an EC-hosted store, so the EC runs from its own flash."
+    ],
+    "identity": "Not established"
+  },
+  "keyboardMcuFirmware": {
+    "present": false,
+    "evidence": "No keyboard or lighting controller image in the SPI image or the updater, and no separate updater in the reviewed set."
+  },
+  "features": [
+    {
+      "feature": "Performance modes and CPU/GPU levels",
+      "bios": "ERAM 0x5F TMMD. _Q30 copies TMMD to DTT ODV0. TMMD 1 turns CTGP on; any other value makes CTGP follow PSTA bit 3 (same bytes as the RZ09-0313 record). The TMMD values the EC writes are not tied to any HID mode value.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "Balanced on battery",
+      "bios": "ACPI reports AC state only (AC0._PSR). No rule in BIOS or ACPI picks a mode on battery.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "Fans: Automatic, fixed, curves, Maximum, Fan Stop",
+      "bios": "No PWM, RPM, curve or fan-off field in ACPI. DTT fan TFN1 routes to a disabled Intel template. The Setup fan fail-safe (65%) has no host path.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "HyperBoost",
+      "bios": "No string, ACPI object or EC field.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "Charge limit, battery protection, temporary full charge, Battery Saver fans",
+      "bios": "BAT0 has _BIF and _BST only. No charge-limit field in ERAM and no _BMC, _BTH or _BIX. Setup \"Charging Method\" is an Intel reference option; \"USB Charge Function\" is a boot-time USB power option.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "Power Mode Control 07/8F-07/0F and local dimming",
+      "bios": "No BIOS evidence for the bitmask and no mini-LED or local-dimming string.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "Keyboard, logo, per-key lighting, effects, frames",
+      "bios": "No keyboard or lighting controller image; no ACPI, WMI, EC query or Setup control.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "GPU mode switching",
+      "bios": "Hidden Setup question GPU MODE (Setup[0xA4C], IFR 0x3DF3F): Dedicated GPU only = 1, NVIDIA Optimus = 4 (default). Pre-OS only.",
+      "biosEcStatus": "Observed in BIOS Setup only (hidden); host path NotEstablished",
+      "hostPath": "None in ACPI, WMI or the EC interface."
+    },
+    {
+      "feature": "GPU clock offsets",
+      "bios": "No clock-offset contract in BIOS or ACPI.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "CPU voltage",
+      "bios": "Intel Coffee Lake-H. Setup has Intel core and uncore voltage-offset options with default 0. OpenBlade's voltage contracts are AMD only.",
+      "biosEcStatus": "NotEstablished for OpenBlade"
+    },
+    {
+      "feature": "Keyboard Driver mode, function row, SnapTap",
+      "bios": "No keyboard controller image and no Fn-key EC query.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "THX audio",
+      "bios": "No THX string in any BIOS module. The byte hit is inside CPU microcode.",
+      "biosEcStatus": "NotEstablished"
+    },
+    {
+      "feature": "Native panel brightness",
+      "bios": "Standard ACPI _BCM and _BQC on GFX0.DD1F. Setup backlight defaults: PWM Normal, 255.",
+      "biosEcStatus": "NotEstablished for the Razer driver path"
+    },
+    {
+      "feature": "Other EC/ACPI/WMI",
+      "bios": "Razer WMI device AMW0 only forwards one call type to the Thunderbolt method WMTF.",
+      "biosEcStatus": "Observed, BIOS only"
+    }
+  ],
+  "synapseImpact": "Nothing in BIOS 1.05 contradicts or restricts a Synapse-established control, and nothing in it proves one.",
+  "gaps": [
+    "No EC image is available, so EC fan limits, thermal mode values and charge handling cannot be reviewed.",
+    "No keyboard or lighting controller firmware is available.",
+    "CSME update images, SMM handlers, and modules marked \"hashed only\" were not reviewed."
+  ],
+  "warnings": [
+    "The string search skipped the raw region and volume bodies and used the unpacked bodies."
+  ]
+}

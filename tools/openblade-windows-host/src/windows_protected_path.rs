@@ -528,34 +528,43 @@ fn require_final_path(file: &File, path: &Path, mismatch: &'static str) -> io::R
         .encode_wide()
         .chain(path.as_os_str().encode_wide())
         .collect();
-    // One spare unit for the terminator. A longer final path does not fit, so
-    // Windows returns the larger size it needs, which cannot match.
-    let mut actual = vec![0u16; expected.len() + 1];
-    // SAFETY: The file owns a live handle and actual is writable UTF-16 storage.
-    let len = unsafe {
-        GetFinalPathNameByHandleW(
-            file.as_raw_handle(),
-            actual.as_mut_ptr(),
-            actual.len() as u32,
-            0,
-        )
-    } as usize;
-    if len == 0 {
-        return Err(io::Error::last_os_error());
-    }
-    let matches = actual.get(..len).is_some_and(|actual| {
-        actual.len() == expected.len()
-            && actual.iter().zip(expected).all(|(&left, right)| {
-                left == right
-                    || left < 128
-                        && right < 128
-                        && (left as u8).eq_ignore_ascii_case(&(right as u8))
-            })
-    });
+    let actual = final_path(file)?;
+    let matches = actual.len() == expected.len()
+        && actual.iter().zip(expected).all(|(&left, right)| {
+            left == right
+                || left < 128 && right < 128 && (left as u8).eq_ignore_ascii_case(&(right as u8))
+        });
     if !matches {
         return Err(denied(mismatch));
     }
     Ok(())
+}
+
+/// The normalized final path Windows reports for `file`: where the held
+/// object is now, `\\?\` included.
+pub(crate) fn final_path(file: &File) -> io::Result<Vec<u16>> {
+    let mut path = vec![0u16; 512];
+    loop {
+        // SAFETY: The file owns a live handle and path is writable UTF-16
+        // storage.
+        let len = unsafe {
+            GetFinalPathNameByHandleW(
+                file.as_raw_handle(),
+                path.as_mut_ptr(),
+                path.len() as u32,
+                0,
+            )
+        } as usize;
+        if len == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // A path that does not fit gives the size it needs.
+        let fits = len < path.len();
+        path.resize(len, 0);
+        if fits {
+            return Ok(path);
+        }
+    }
 }
 
 pub(crate) fn open_directory(parent: &File, name: &OsStr) -> io::Result<File> {
@@ -958,7 +967,7 @@ mod pin_tests;
 
 #[cfg(test)]
 #[path = "windows_protected_path/oplock_tests.rs"]
-mod oplock_tests;
+pub(crate) mod oplock_tests;
 
 #[cfg(test)]
 mod native_root_path_tests {

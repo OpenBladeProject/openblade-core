@@ -139,6 +139,23 @@ check the inbox before you try again.
 
 `-ManifestSigner Stable` stops with "No Stable signing policy is configured."
 
+## The package between the two readers
+
+`NativeBuiltPackageTests` makes a small package from inert images with the
+inventory tool, and the production extractor and managed custody take it in. The
+files of the published epoch are in
+`tools/openblade-windows-host/tests/data/native-package-built-v1.json`, and the
+Rust reader's tests read them. The managed test fails when the build or custody
+writes other bytes. Then record the file again:
+
+```powershell
+$env:OPENBLADE_REGENERATE_NATIVE_BUILT_PACKAGE = "$PWD\tools\openblade-windows-host\tests\data"
+dotnet test tests/OpenBlade.Deployment.Tests --filter FullyQualifiedName~NativeBuiltPackageTests
+Remove-Item Env:OPENBLADE_REGENERATE_NATIVE_BUILT_PACKAGE
+```
+
+The test signs a new recording with a new key that it does not keep.
+
 ## Add a role
 
 The script takes the roles from the role build, which reads

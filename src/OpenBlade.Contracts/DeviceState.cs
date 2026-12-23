@@ -45,9 +45,14 @@ public sealed record CustomPerformanceCombination(
     CustomPerformanceLevel Gpu)
 {
     public bool IsWellFormed =>
-        Enum.IsDefined(Cpu)
-        && Gpu is CustomPerformanceLevel.Low or CustomPerformanceLevel.Medium or CustomPerformanceLevel.High;
+        Enum.IsDefined(Cpu) && Enum.IsDefined(Gpu);
 }
+
+/// <summary>Active Custom levels that this laptop's capabilities do not offer.</summary>
+public sealed record UnofferedCustomPerformance(
+    CustomPerformanceLevel Cpu,
+    CustomPerformanceLevel Gpu,
+    bool MaximumFans = false);
 
 public sealed record CustomPerformanceCapabilities(
     IReadOnlySet<CustomPerformanceCombination> AllowedCombinations)
@@ -440,6 +445,14 @@ public sealed record DeviceCapabilities(
     [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
     public LocalDimmingCapabilities? LocalDimming { get; init; }
 
+    /// <summary>Firmware GPU mode readout. OpenBlade has no setter, so only null and ReadOnly are valid.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DeviceFeatureAccess? GpuModeAccess { get; init; }
+
+    /// <summary>Firmware native panel mode readout. OpenBlade has no setter, so only null and ReadOnly are valid.</summary>
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public DeviceFeatureAccess? NativePanelModeAccess { get; init; }
+
     public DeviceFeatureAccess? HyperBoostAccess { get; init; }
 
     public DeviceFeatureAccess? HyperBoostWithoutCoolingPadAccess { get; init; }
@@ -523,6 +536,8 @@ public sealed record DeviceCapabilities(
         && (GpuOverclock is null || GpuOverclock.IsWellFormed)
         && (FirmwareGamingGpuOverclockAccess is null || Enum.IsDefined(FirmwareGamingGpuOverclockAccess.Value))
         && (LocalDimming is null || LocalDimming.IsWellFormed)
+        && GpuModeAccess is null or DeviceFeatureAccess.ReadOnly
+        && NativePanelModeAccess is null or DeviceFeatureAccess.ReadOnly
         && (HyperBoostAccess is null || Enum.IsDefined(HyperBoostAccess.Value))
         && (HyperBoostWithoutCoolingPadAccess is null
             || HyperBoostAccess is not null
@@ -642,6 +657,12 @@ public sealed record ConfirmedDeviceState(
     public bool? HyperBoostActive { get; init; } = false;
 
     public CustomPerformanceSettings? CustomPerformance { get; init; }
+
+    // The levels read while Custom is active at a pair OpenBlade does not offer, so
+    // CustomPerformance is null. It tells one such pair from another inside the
+    // service. It is not sent over IPC, offered or written.
+    [System.Text.Json.Serialization.JsonIgnore]
+    public UnofferedCustomPerformance? UnofferedCustomPerformance { get; init; }
 
     public GpuClockOffsetCapabilities? GpuClockOffsets { get; init; }
 

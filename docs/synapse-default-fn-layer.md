@@ -1,6 +1,6 @@
 # Synapse default Fn layer
 
-Static review on 2026-12-13 established the default Fn (Hypershift) layer for
+Static review on 2026-12-13, extended on 2026-12-22 for fifteen more laptops, established the default Fn (Hypershift) layer for
 every admitted Blade from each model's own Synapse product. The pinned files,
 hashes, offsets and per-product mapping lists are in
 [`evidence/source-reviewed-blades/2026-12-13-synapse-default-fn-layer.json`](../evidence/source-reviewed-blades/2026-12-13-synapse-default-fn-layer.json).
@@ -9,7 +9,7 @@ physical validation was used. Tracking: issue #593.
 
 ## What every product shares
 
-Each of the 25 admitted products:
+Each of the 40 admitted products:
 
 - maps report `4` to `razerKeyReportID` and report `5` to
   `hardwareEventReportID`, declares category `SYSTEM`, and supplies no
@@ -32,16 +32,17 @@ while the set contains `0x0A` or `0x0B`.
 
 | Products | Models | Fn+P / R / T | Fn+Delete → Insert | Not implemented |
 | --- | --- | --- | --- | --- |
-| 564–623, 633 | RZ09-0287, -0301, -0300, -0313, -0314, -0330, -0328, -0351, -0369, -0406 | No | No | — |
-| 624, 630 | RZ09-0370, -0409 | No | Yes | — |
-| 650–652, 669, 671, 672 | RZ09-0421, -0423, -0427, -0482, -0483, -0484 | Yes | Yes | — |
+| 564, 571, 581, 582, 587–589, 595, 597, 598, 616, 622, 623, 633, 634 | RZ09-0287, -0270, -0301, -0300, -0313, -0314, -03135, -0330, -0328, -0329, -0351, -0368, -0369, -0406, -0410 | No | No | — |
+| 563, 569, 570, 576, 586, 594, 601, 621, 624, 630 | RZ09-0238 (both), -0281, -0288, -0310, -03102, -0327, -0367, -0370, -0409 | No | Yes | — |
+| 650–652, 669–672 | RZ09-0421, -0423, -0427, -0482, -0485, -0483, -0484 | Yes | Yes | — |
 | 694–696 | RZ09-0508, -0510, -0509 | Yes | Yes | Fn+B |
 | 709 | RZ09-0530 | Yes | Yes | Fn+B, Fn+Left Shift, Fn+Copilot, Fn+Page Up/Down |
 | 711 | RZ09-0529 | Yes | No | Fn+B, Fn+V, Fn+Copilot, Fn+Page Up/Down |
+| 737 | RZ09-0582 | Yes | No | Fn+B, Fn+Copilot, Fn+Page Up/Down |
 | 710, 736 | RZ09-0528, RZ09-0581 | Yes | No | Fn+B, Fn+Left Shift, Fn+Copilot, Fn+Page Up/Down |
 
 Fn+P selects the next performance mode, Fn+R the next fixed refresh rate, and
-Fn+T toggles the touchpad. On products 709 and 711, Synapse also maps
+Fn+T toggles the touchpad. On products 709, 711 and 737, Synapse also maps
 Fn+Copilot to the Menu key and disables Fn+Page Up and Fn+Page Down. Keys a
 product does not assign, and the assignments OpenBlade does not implement,
 pass through unchanged. Under architecture
@@ -54,6 +55,10 @@ function-row backend, and the layer acts only while Driver mode is confirmed.
 Their report 4 also still feeds their own M-key, Gaming Mode, microphone and
 performance-button decoders. On the RZ09-0581 the report arrives on the
 16-byte Generic Desktop collection `MI_01&COL04`, its only report-4 collection.
+
+Products 563 and 576 share the number RZ09-0238. The Session Agent picks a profile
+from the model number in service status, so neither is chosen and the layer stays off
+on these two laptops until status also carries the USB product.
 
 ## Runtime
 

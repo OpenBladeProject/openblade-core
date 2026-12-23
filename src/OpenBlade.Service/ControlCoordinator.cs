@@ -1011,7 +1011,8 @@ public sealed class ControlCoordinator
         PerformancePreset performanceIntent,
         CustomPerformanceSettings? customPerformanceIntent,
         CancellationToken cancellationToken,
-        ConfirmedStateDriftTracker? deferredPerformance = null)
+        ConfirmedStateDriftTracker? deferredPerformance = null,
+        bool unclassifiedExternalPower = false)
     {
         var writeAttempted = new HashSet<DeviceSubsystem>();
         var confirmedCoupledWrites = new HashSet<DeviceSubsystem>();
@@ -1025,7 +1026,8 @@ public sealed class ControlCoordinator
                 writeAttempted,
                 confirmedCoupledWrites,
                 cancellationToken,
-                deferredPerformance).ConfigureAwait(false);
+                deferredPerformance,
+                unclassifiedExternalPower).ConfigureAwait(false);
             return outcome with
             {
                 ConfirmedCoupledWrites = new HashSet<DeviceSubsystem>(
@@ -1059,7 +1061,8 @@ public sealed class ControlCoordinator
         HashSet<DeviceSubsystem> writeAttempted,
         HashSet<DeviceSubsystem> confirmedCoupledWrites,
         CancellationToken cancellationToken,
-        ConfirmedStateDriftTracker? deferredPerformance)
+        ConfirmedStateDriftTracker? deferredPerformance,
+        bool unclassifiedExternalPower)
     {
         ArgumentNullException.ThrowIfNull(previous);
         ArgumentNullException.ThrowIfNull(requested);
@@ -1104,7 +1107,12 @@ public sealed class ControlCoordinator
 
         bool supportsDirectManualFanTransitions =
             transitionCapabilities.SupportsDirectManualFanTransitions;
-        bool restoresPerformance = FanExitRestoresPerformance(
+        // Unclassified external power admits no battery preset selection. There the
+        // intent only repeats the battery mode the laptop reports, so hand back the
+        // fans alone; the device keeps whichever mode it freshly reads.
+        bool keepsReportedBatteryMode = unclassifiedExternalPower
+            && performanceIntent is PerformancePreset.BatterySaver or PerformancePreset.BatteryBalanced;
+        bool restoresPerformance = !keepsReportedBatteryMode && FanExitRestoresPerformance(
             transitionCapabilities,
             previous.Mode,
             requested.Mode);
@@ -3705,6 +3713,7 @@ public sealed class ControlCoordinator
         ConfirmedDeviceState right) =>
         left.Performance == right.Performance
         && left.CustomPerformance == right.CustomPerformance
+        && left.UnofferedCustomPerformance == right.UnofferedCustomPerformance
         && left.GpuClockOffsets?.Current == right.GpuClockOffsets?.Current
         && left.Fans == right.Fans
         && left.HyperBoostActive == right.HyperBoostActive;

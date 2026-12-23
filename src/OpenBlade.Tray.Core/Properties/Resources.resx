@@ -18,20 +18,11 @@
   <data name=" (CPU {0}, GPU {1})" xml:space="preserve">
     <value> (CPU {0}, GPU {1})</value>
   </data>
-  <data name=" {0}" xml:space="preserve">
-    <value> {0}</value>
-  </data>
   <data name=" / " xml:space="preserve">
     <value> / </value>
   </data>
   <data name=" | " xml:space="preserve">
     <value> | </value>
-  </data>
-  <data name=", {0}{1} steps" xml:space="preserve">
-    <value>, {0}{1} steps</value>
-  </data>
-  <data name=", step not yet validated" xml:space="preserve">
-    <value>, step not yet validated</value>
   </data>
   <data name="{0:N0} RPM" xml:space="preserve">
     <value>{0:N0} RPM</value>
@@ -110,9 +101,6 @@
   </data>
   <data name="{0}-bit" xml:space="preserve">
     <value>{0}-bit</value>
-  </data>
-  <data name="{0}–{1}{2}{3}" xml:space="preserve">
-    <value>{0}–{1}{2}{3}</value>
   </data>
   <data name="{0}, {1}" xml:space="preserve">
     <value>{0}, {1}</value>
@@ -197,9 +185,6 @@
   </data>
   <data name="Automatic" xml:space="preserve">
     <value>Automatic</value>
-  </data>
-  <data name="Available" xml:space="preserve">
-    <value>Available</value>
   </data>
   <data name="Available · Windows OSD" xml:space="preserve">
     <value>Available · Windows OSD</value>
@@ -777,9 +762,6 @@
   <data name="Loaded" xml:space="preserve">
     <value>Loaded</value>
   </data>
-  <data name="Long" xml:space="preserve">
-    <value>Long</value>
-  </data>
   <data name="Low" xml:space="preserve">
     <value>Low</value>
   </data>
@@ -996,9 +978,6 @@
   <data name="Reactive, {0}" xml:space="preserve">
     <value>Reactive, {0}</value>
   </data>
-  <data name="Read-only" xml:space="preserve">
-    <value>Read-only</value>
-  </data>
   <data name="Ready" xml:space="preserve">
     <value>Ready</value>
   </data>
@@ -1058,9 +1037,6 @@
   </data>
   <data name="Set function-key behavior and gaming mode." xml:space="preserve">
     <value>Set function-key behavior and gaming mode.</value>
-  </data>
-  <data name="Short" xml:space="preserve">
-    <value>Short</value>
   </data>
   <data name="Shortcut keys" xml:space="preserve">
     <value>Shortcut keys</value>
@@ -1948,5 +1924,26 @@ Details: {1}</value>
   </data>
   <data name="This power profile uses the settings saved on this page." xml:space="preserve">
     <value>This power profile uses the settings saved on this page.</value>
+  </data>
+  <data name="NVIDIA Optimus" xml:space="preserve">
+    <value>NVIDIA Optimus</value>
+  </data>
+  <data name="Dedicated GPU only" xml:space="preserve">
+    <value>Dedicated GPU only</value>
+  </data>
+  <data name="Advanced Optimus" xml:space="preserve">
+    <value>Advanced Optimus</value>
+  </data>
+  <data name="{0} × {1}, {2} Hz" xml:space="preserve">
+    <value>{0} × {1}, {2} Hz</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel." xml:space="preserve">
+    <value>The mode your laptop reports. It can differ from the mode in use. Change it in NVIDIA Control Panel.</value>
+  </data>
+  <data name="The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it." xml:space="preserve">
+    <value>The mode your laptop reports. It can differ from the mode in use. OpenBlade can’t change it.</value>
+  </data>
+  <data name="OpenBlade doesn’t have a reading for this setting." xml:space="preserve">
+    <value>OpenBlade doesn’t have a reading for this setting.</value>
   </data>
 </root>

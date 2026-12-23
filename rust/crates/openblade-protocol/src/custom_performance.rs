@@ -2,7 +2,7 @@
 //! belongs to the caller.
 use crate::RazerReport;
 use openblade_types::ProtocolValidationFailure;
-pub use openblade_types::{CustomPerformanceComponent, CustomPerformanceLevel};
+pub use openblade_types::{CustomPerformanceComponent, CustomPerformanceLevel, StoredCustomLevel};
 
 pub struct CustomPerformanceQuery {
     request: RazerReport,
@@ -19,10 +19,9 @@ impl CustomPerformanceQuery {
     pub fn request(&self) -> &RazerReport {
         &self.request
     }
-    pub fn decode(
-        &self,
-        response: &[u8],
-    ) -> Result<CustomPerformanceLevel, ProtocolValidationFailure> {
+    /// Managed `TryDecodeQuery`: every level the firmware can store for this
+    /// component, whether or not a model offers it.
+    pub fn decode(&self, response: &[u8]) -> Result<StoredCustomLevel, ProtocolValidationFailure> {
         // Envelope fault precedence is shared with the managed codec.
         let payload = self.request.validate_response(response, Some(3))?;
         let [1, component, level] = payload.as_slice() else {
@@ -31,10 +30,12 @@ impl CustomPerformanceQuery {
         if *component != self.component as u8 {
             return Err(ProtocolValidationFailure::PayloadValidator);
         }
-        match level {
-            0 => Ok(CustomPerformanceLevel::Low),
-            1 => Ok(CustomPerformanceLevel::Medium),
-            2 => Ok(CustomPerformanceLevel::High),
+        match (level, self.component) {
+            (0, _) => Ok(StoredCustomLevel::Low),
+            (1, _) => Ok(StoredCustomLevel::Medium),
+            (2, _) => Ok(StoredCustomLevel::High),
+            (3, CustomPerformanceComponent::Cpu) => Ok(StoredCustomLevel::Boost),
+            (4, CustomPerformanceComponent::Cpu) => Ok(StoredCustomLevel::SynapseCpuOverclock),
             _ => Err(ProtocolValidationFailure::PayloadValidator),
         }
     }

@@ -35,8 +35,8 @@ impl<P: Port> Reader<P, ReadAdmission> {
             // plan exists: battery and recipe-less selectors never reach a setter.
             // A disagreeing or undecodable readback has no baseline. Stop
             // publishes nothing and reads no Custom levels: Custom with Automatic
-            // fans settles whatever its levels (managed would reject a High/High
-            // read and keep ownership; see docs/windows-rust-native-fans.md).
+            // fans settles whatever its levels (managed reads them and settles
+            // too; see docs/windows-rust-native-fans.md).
             if automatic_handback(b) {
                 a.completed = true;
                 permit.record_fan(51).ok()?;
@@ -58,8 +58,8 @@ impl<P: Port> Reader<P, ReadAdmission> {
             };
             // An explicit reply publishes this baseline, so it uses the same
             // Custom getter admission as every other native observation: a
-            // Custom selector is reported with its read levels, and High/High
-            // Automatic (rejected by native and managed reads) has no baseline.
+            // Custom selector is reported with its read levels, or with none
+            // for a pair this model does not offer.
             let b = a
                 .read_reserved_pair(&mut authorize, admission, limit, modes, true)
                 .await?;
@@ -190,7 +190,14 @@ impl<P: Port> Reader<P, ReadAdmission> {
         // owner's reserved IDs, so the owner's one attempt stays spent.
         if cleanup {
             let (remaining, fixed) = pace_of(&plan);
-            if !Pace::covers_before_rows(a.reader, remaining, plan.setters() as u32, fixed, limit) {
+            if !Pace::covers_before_rows(
+                a.reader,
+                permit.append_pace(),
+                remaining,
+                plan.setters() as u32,
+                fixed,
+                limit,
+            ) {
                 a.completed = true;
                 return None;
             }

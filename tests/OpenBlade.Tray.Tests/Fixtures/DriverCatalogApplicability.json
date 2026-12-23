@@ -231,6 +231,141 @@
         "pid": "024B"
       },
       "vendorProductId": 587
+    },
+    {
+      "modelNumber": "RZ09-0582",
+      "productName": "Razer Blade 18 (2026)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "02E1"
+      },
+      "vendorProductId": 737
+    },
+    {
+      "modelNumber": "RZ09-0485",
+      "productName": "Razer Blade 15 (2023)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "029E"
+      },
+      "vendorProductId": 670
+    },
+    {
+      "modelNumber": "RZ09-0410",
+      "productName": "Razer Blade 15 Base (2021)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "027A"
+      },
+      "vendorProductId": 634
+    },
+    {
+      "modelNumber": "RZ09-0368",
+      "productName": "Razer Blade Pro 17 (2021)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "026E"
+      },
+      "vendorProductId": 622
+    },
+    {
+      "modelNumber": "RZ09-0367",
+      "productName": "Razer Blade 15 Advanced (2021)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "026D"
+      },
+      "vendorProductId": 621
+    },
+    {
+      "modelNumber": "RZ09-0329",
+      "productName": "Razer Blade Pro 17 (2020)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0256"
+      },
+      "vendorProductId": 598
+    },
+    {
+      "modelNumber": "RZ09-03102",
+      "productName": "Razer Blade Stealth 13 (2020)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0252"
+      },
+      "vendorProductId": 594
+    },
+    {
+      "modelNumber": "RZ09-0327",
+      "productName": "Razer Blade Stealth 13 (2020)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0259"
+      },
+      "vendorProductId": 601
+    },
+    {
+      "modelNumber": "RZ09-0310",
+      "productName": "Razer Blade Stealth 13 (2019)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "024A"
+      },
+      "vendorProductId": 586
+    },
+    {
+      "modelNumber": "RZ09-03135",
+      "productName": "Razer Blade 15 Studio Edition (2019)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "024D"
+      },
+      "vendorProductId": 589
+    },
+    {
+      "modelNumber": "RZ09-0288",
+      "productName": "Razer Blade 15 Advanced (2019)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "023A"
+      },
+      "vendorProductId": 570
+    },
+    {
+      "modelNumber": "RZ09-0281",
+      "productName": "Razer Blade Stealth 13 (2019)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0239"
+      },
+      "vendorProductId": 569
+    },
+    {
+      "modelNumber": "RZ09-0270",
+      "productName": "Razer Blade 15 Base (2018)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "023B"
+      },
+      "vendorProductId": 571
+    },
+    {
+      "modelNumber": "RZ09-0238",
+      "productName": "Razer Blade 15 Advanced (2018)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0233"
+      },
+      "vendorProductId": 563
+    },
+    {
+      "modelNumber": "RZ09-0238",
+      "productName": "Razer Blade 15 Advanced (2018)",
+      "usbIdentity": {
+        "vid": "1532",
+        "pid": "0240"
+      },
+      "vendorProductId": 576
     }
   ],
   "entries": [
@@ -423,6 +558,96 @@
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
           "reason": "The complete cataloged stack targets a different exact model and PID. Product 587 declares its own PID 024B driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 737 declares its own PID 02E1 driver carrier, and no whole-stack applicability is established."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 670 declares its own PID 029E driver carrier, and no whole-stack applicability is established."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 634 declares its own PID 027A driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 622 declares its own PID 026E driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 621 declares its own PID 026D driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 598 declares its own PID 0256 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 594 declares its own PID 0252 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 601 declares its own PID 0259 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 586 declares its own PID 024A driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 589 declares its own PID 024D driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 570 declares its own PID 023A driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 569 declares its own PID 0239 driver carrier, and no whole-stack applicability is established."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 571 declares its own PID 023B driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 563 declares its own PID 0233 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 576 declares its own PID 0240 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
         }
       ]
     },
@@ -615,6 +840,96 @@
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
           "reason": "The complete cataloged stack targets a different exact model and PID. Product 587 declares its own PID 024B driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 737 declares its own PID 02E1 driver carrier, and no whole-stack applicability is established."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 670 declares its own PID 029E driver carrier, and no whole-stack applicability is established."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 634 declares its own PID 027A driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 622 declares its own PID 026E driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 621 declares its own PID 026D driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 598 declares its own PID 0256 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 594 declares its own PID 0252 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 601 declares its own PID 0259 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 586 declares its own PID 024A driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 589 declares its own PID 024D driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 570 declares its own PID 023A driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 569 declares its own PID 0239 driver carrier, and no whole-stack applicability is established."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 571 declares its own PID 023B driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 563 declares its own PID 0233 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
+          "reason": "The complete cataloged stack targets a different exact model and PID. Product 576 declares its own PID 0240 driver carrier; shared BladeNative or common files do not establish whole-stack applicability."
         }
       ]
     },
@@ -821,6 +1136,96 @@
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
           "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "Product 737 declares a shared THX V4 client resource, but this exact DLL and its device API were not reviewed for this model."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
+          "reason": "The exact-model manifest declares only the PID-specific driver carrier and BladeNative 1.0.10.1, with no THX native client resource. Applicability of the cataloged THX V4 DLL is not established."
         }
       ]
     },
@@ -1012,6 +1417,96 @@
           "evidence": "https://apps.razer.com/synapse/products/587/mw/manifest.json",
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "Product 737 declares THX profile and patcher updaters 4.2.37.1846, not this stack. The exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe were not reviewed for this model."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
           "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
         }
       ]
@@ -1205,6 +1700,96 @@
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
           "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "Product 737 declares THX profile and patcher updaters 4.2.37.1846, not this stack. The exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe were not reviewed for this model."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
         }
       ]
     },
@@ -1397,6 +1982,96 @@
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
           "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "Product 737 declares THX profile and patcher updaters 4.2.37.1846, not this stack. The exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe were not reviewed for this model."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
         }
       ]
     },
@@ -1588,6 +2263,96 @@
           "evidence": "https://apps.razer.com/synapse/products/587/mw/manifest.json",
           "vendorBuild": "2609301514",
           "vendorRevision": "1e6f5089505ab60d9438eadbb04becef7281d66c",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0582",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/737/mw/manifest.json",
+          "reason": "Product 737 declares THX profile and patcher updaters 4.2.37.1846, not this stack. The exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe were not reviewed for this model."
+        },
+        {
+          "modelNumber": "RZ09-0485",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/670/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0410",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/634/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0368",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/622/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0367",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/621/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0329",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/598/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03102",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/594/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0327",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/601/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0310",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/586/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-03135",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/589/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0288",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/570/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0281",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/569/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0270",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/571/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/563/mw/manifest.json",
+          "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
+        },
+        {
+          "modelNumber": "RZ09-0238",
+          "status": "NotEstablished",
+          "evidence": "https://apps.razer.com/synapse/products/576/mw/manifest.json",
           "reason": "The exact-model manifest declares no THX stack. The cataloged stack, exact-codec signed packages, acoustic tuning, endpoint binding, complete dependencies and installation recipe have not been established for this model."
         }
       ]

@@ -27,6 +27,7 @@ use std::{
     io,
     sync::{Arc, Mutex},
 };
+use tokio::time::{Duration, Instant};
 
 #[path = "battery_storage.rs"]
 mod battery;
@@ -250,9 +251,11 @@ fn decode(bytes: &[u8]) -> io::Result<Value> {
     serde_json::from_slice(bytes).map_err(io::Error::other)
 }
 // Managed PersistentOverrideStore.CurrentSchemaVersion. Schema 9 added keyboard
-// effect control and schema 10 lighting zone controls; schema 8 is the oldest
-// document whose fan details this bounded reader accepts without migration.
-const OVERRIDE_SCHEMA: i64 = 10;
+// effect control, schema 10 lighting zone controls and schema 11 Custom GPU
+// Boost; schema 8 is the oldest document whose fan details this bounded reader
+// accepts without migration.
+const OVERRIDE_SCHEMA: i64 = 11;
+const OVERRIDE_ZONE_CONTROL_SCHEMA: i64 = 10;
 const OVERRIDE_KEYBOARD_EFFECT_SCHEMA: i64 = 9;
 const OVERRIDE_FAN_DETAIL_SCHEMA: i64 = 8;
 fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
@@ -277,11 +280,14 @@ fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
         .ok_or_else(denied)?;
     // Managed rejects these before typed migration, so the document is invalid
     // rather than preserved for later migration.
-    if configuration::legacy_lighting_intent(
-        &Value::Object(root.clone()),
-        schema < OVERRIDE_SCHEMA,
-        schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA,
-    ) {
+    let whole = Value::Object(root.clone());
+    if schema < OVERRIDE_SCHEMA && configuration::gpu_boost(&whole)
+        || configuration::legacy_lighting_intent(
+            &whole,
+            schema < OVERRIDE_ZONE_CONTROL_SCHEMA,
+            schema < OVERRIDE_KEYBOARD_EFFECT_SCHEMA,
+        )
+    {
         return Err(denied());
     }
     if schema < OVERRIDE_FAN_DETAIL_SCHEMA {
@@ -356,7 +362,7 @@ fn overrides(bytes: Option<&[u8]>) -> io::Result<Value> {
     if let Some(v) = value.get("customPerformance").filter(|v| !v.is_null()) {
         members(v, &["cpu", "gpu", "maximumFans", "gpuClockOffsets"])?;
         if !matches!(v["cpu"].as_i64(), Some(0..=3))
-            || !matches!(v["gpu"].as_i64(), Some(0..=2))
+            || !matches!(v["gpu"].as_i64(), Some(0..=3))
             || v.get("maximumFans").is_some_and(|v| !v.is_boolean())
         {
             return Err(denied());
@@ -689,6 +695,22 @@ impl ProfileLayer {
     }
 }
 use crate::thermal_history::Entry;
+/// What the store's last journaled rows took, of any family, each from its
+/// request to its confirmed publication.
+#[derive(Default)]
+struct AppendTimes([Option<Duration>; 4]);
+impl AppendTimes {
+    fn record(&mut self, took: Duration) {
+        self.0.rotate_right(1);
+        self.0[0] = Some(took);
+    }
+    /// The shortest of them. One stalled row, however recent, says nothing
+    /// about the next ones. Every request that sends a setter journals at least
+    /// four rows, so a journal that is slow throughout has only slow ones here.
+    fn pace(&self) -> Option<Duration> {
+        self.0.iter().flatten().min().copied()
+    }
+}
 struct State {
     quarantined: bool,
     configuration_failed: bool,
@@ -699,6 +721,8 @@ struct State {
     document: Value,
     journal: Option<Vec<u8>>,
     last: Option<Entry>,
+    // What the last journaled rows took (`Storage::append_pace`).
+    appends: AppendTimes,
     temporary: Option<(Override, i32)>,
     temporary_fan: Option<(Value, i32)>,
     // The saved lighting override and the temporary one with its class
@@ -844,6 +868,7 @@ impl Storage {
                 document,
                 journal,
                 last,
+                appends: AppendTimes::default(),
                 temporary: None,
                 temporary_fan: None,
                 #[cfg(feature = "service-lighting-v1")]
@@ -1624,6 +1649,7 @@ impl Storage {
         mut entry: Entry,
         cleanup: Option<CleanupScope>,
     ) -> io::Result<()> {
+        let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -1728,6 +1754,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
+        s.appends.record(started.elapsed());
         Ok(())
     }
     /// A digest of every input saved-policy resolution reads: the protected
@@ -1896,6 +1923,12 @@ impl Storage {
             .as_ref()
             .map(|e| e.request.clone())
     }
+    /// What a row of this store's journal takes (`AppendTimes::pace`), `None`
+    /// before its first. An owned cleanup charges its rows at it
+    /// (`Permit::append_pace`).
+    pub(super) fn append_pace(&self) -> Option<Duration> {
+        self.state.lock().ok()?.appends.pace()
+    }
     pub(super) fn progress(&self) -> Option<u8> {
         self.state.lock().ok()?.last.as_ref().map(|e| e.progress)
     }
@@ -1965,6 +1998,7 @@ impl Storage {
             caller_pid,
             session,
         } = row;
+        let started = Instant::now();
         let mut s = self.state.lock().map_err(|_| denied())?;
         if s.quarantined {
             return Err(denied());
@@ -2116,6 +2150,7 @@ impl Storage {
         }
         s.journal = Some(bytes);
         s.last = Some(entry);
+        s.appends.record(started.elapsed());
         Ok(())
     }
 }
@@ -2180,9 +2215,9 @@ fn committed_aggregate(
     fn file(v: Option<&[u8]>) -> ConfigFile<'_> {
         v.map_or(ConfigFile::Missing, ConfigFile::Bytes)
     }
-    // Schemas 25 to 27 are read as managed ProfileStore reads them: lighting and
-    // cooling pad members newer than the document are rejected, and schema 26
-    // also gets the
+    // Schemas 25 to 28 are read as managed ProfileStore reads them: lighting and
+    // cooling pad members and Custom GPU Boost newer than the document are
+    // rejected, and schema 26 also gets the
     // PreserveLegacyIndependentProfileIntent normalisation below. Schema 24 and
     // older are refused: with service-profiles-v1 the open migrated them first,
     // so they reach this only on other lanes or when that migration was not
@@ -2207,6 +2242,7 @@ fn committed_aggregate(
         .into_iter()
         .any(|document| configuration::legacy_lighting_intent(document, schema < 27, schema < 26))
         || (schema < configuration::COOLING_PAD_SCHEMA && configuration::cooling_pad_entry(&doc))
+        || (schema < configuration::GPU_BOOST_SCHEMA && configuration::gpu_boost(&doc))
     {
         return Err(denied());
     }
@@ -2402,6 +2438,30 @@ mod open_tests;
 #[cfg(test)]
 #[path = "thermal_storage_resolution_tests.rs"]
 mod resolution_tests;
+#[cfg(test)]
+mod append_time_tests {
+    use super::*;
+
+    /// Each of the last four rows can be the quick one that says the journal is
+    /// not slow. Four slow ones in a row say it is, whatever came before.
+    #[test]
+    fn a_cleanup_charges_a_row_at_the_shortest_of_the_last_four() {
+        let mut appends = AppendTimes::default();
+        assert_eq!(appends.pace(), None);
+        for (took, pace) in [
+            (300, 300),
+            (15, 15),
+            (310, 15),
+            (320, 15),
+            (330, 15),
+            (340, 310),
+            (20, 20),
+        ] {
+            appends.record(Duration::from_millis(took));
+            assert_eq!(appends.pace(), Some(Duration::from_millis(pace)), "{took}");
+        }
+    }
+}
 #[cfg(test)]
 mod application_path_tests {
     use super::valid_application_path;

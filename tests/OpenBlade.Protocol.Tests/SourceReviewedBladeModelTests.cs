@@ -16,6 +16,21 @@ public sealed partial class SourceReviewedBladeModelTests
         }
     }
 
+    [Fact]
+    public void Rows_ListEachPresetOnceAndPinEverySourceByHash()
+    {
+        foreach (ExperimentalBladeModel model in SourceReviewedBladeModels.All)
+        {
+            SourceReviewedThermalPolicy policy = model.ThermalPolicy!;
+            PerformancePreset[] presets = [.. policy.Presets.Select(item => item.Preset)];
+            Assert.Contains(PerformancePreset.Balanced, presets);
+            Assert.Equal(presets.Distinct(), presets);
+            Assert.All(policy.Presets, item => Assert.True(item.ManualFans?.IsWellFormed ?? true));
+            Assert.All(policy.EvidenceSources, source => Assert.Matches(
+                $"^https://apps\\.razer\\.com/synapse/products/{model.ProductId}/(mw|ui/static/js)/[^/;]+;SHA256=[0-9A-F]{{64}}$", source));
+        }
+    }
+
     private static ExperimentalBladeModel Model(int product) =>
         ExperimentalBladeModels.All.Single(model => model.ProductId == product);
 
@@ -59,12 +74,12 @@ public sealed partial class SourceReviewedBladeModelTests
         Assert.Empty(capabilities.OneShotLaptopControls);
         Assert.Equal(new[] { 50, 55, 60, 65, 70, 75, 80, 100 }, capabilities.ChargeLimits.Order());
         CustomPerformanceCapabilities custom = Assert.IsType<CustomPerformanceCapabilities>(capabilities.CustomPerformance);
-        bool cpuBoost = product is 0x02B6 or 0x02B7;
-        Assert.Equal(cpuBoost ? 12 : 9, custom.AllowedCombinations.Count);
+        bool gpuBoost = product == 0x02C7;
+        Assert.Equal(gpuBoost ? 16 : 12, custom.AllowedCombinations.Count);
         Assert.All(custom.AllowedCombinations, pair =>
         {
-            Assert.InRange((int)pair.Cpu, 0, cpuBoost ? 3 : 2);
-            Assert.InRange((int)pair.Gpu, 0, 2);
+            Assert.InRange((int)pair.Cpu, 0, 3);
+            Assert.InRange((int)pair.Gpu, 0, gpuBoost ? 3 : 2);
         });
         Assert.Equal(product != 0x02C7, custom.SupportsMaximumFans);
         Assert.Contains(ExperimentalBladeModels.FeatureEvidenceFor(model),
@@ -133,18 +148,10 @@ public sealed partial class SourceReviewedBladeModelTests
         var session = new Session { Mode = 4, Cpu = 2, Gpu = 2 };
         await using var port = Create(product, session);
         var requested = new CustomPerformanceSettings(CustomPerformanceLevel.Boost, CustomPerformanceLevel.High);
-        if (product is 0x02B6 or 0x02B7)
-        {
-            await port.SetCustomPerformanceAsync(requested, default);
-            RazerCommandSpec setter = Assert.Single(session.Commands, command => command.CommandId == 0x07);
-            Assert.Equal(new byte[] { 1, 1, 3 }, setter.Arguments.ToArray());
-            Assert.Equal(requested, (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance);
-        }
-        else
-        {
-            await Assert.ThrowsAsync<CapabilityUnavailableException>(() => port.SetCustomPerformanceAsync(requested, default));
-            Assert.Empty(session.Commands);
-        }
+        await port.SetCustomPerformanceAsync(requested, default);
+        RazerCommandSpec setter = Assert.Single(session.Commands, command => command.CommandId == 0x07);
+        Assert.Equal(new byte[] { 1, 1, 3 }, setter.Arguments.ToArray());
+        Assert.Equal(requested, (await port.QueryPerformanceFanStateAsync(default)).CustomPerformance);
     }
 
     [Theory]
@@ -382,8 +389,8 @@ public sealed partial class SourceReviewedBladeModelTests
             Assert.Equal(LogoLightingMode.Static, recovered.LogoLighting);
         }
         Assert.NotNull(recovered.Battery);
-        // Only RZ09-0529 admits temporary full charge here; the others keep it unknown.
-        Assert.Equal(product == 0x02C7 ? false : null, recovered.Battery.TemporaryFullCharge);
+        // Every model here admits temporary full charge.
+        Assert.False(recovered.Battery.TemporaryFullCharge);
         Assert.All(session.Commands, command =>
             Assert.True(command.ClassId == 0x0D && command.CommandId is 0x82 or 0x87
                 || command.ClassId == 0x07 && command.CommandId is 0x92 or 0x8F
@@ -463,6 +470,7 @@ public sealed partial class SourceReviewedBladeModelTests
     [MemberData(nameof(Products))]
     [MemberData(nameof(EarlyProducts))]
     [MemberData(nameof(LegacyProducts))]
+    [MemberData(nameof(December2026Products))]
     public async Task Transactions_StayWithinExactVendorRange(int product)
     {
         var session = new Session();
@@ -608,9 +616,9 @@ public sealed partial class SourceReviewedBladeModelTests
             byte[] payload = (command.ClassId, command.CommandId) switch
             {
                 (0x03, 0x83) => [arguments[0], 5, Brightness],
-                (0x03, 0x80) => arguments[1] == 38 ? [0, 38, 1] : [0, 4, LogoOn],
+                (0x03, 0x80) => arguments[1] == 38 ? [0, 38, 1] : [arguments[0], 4, LogoOn],
                 (0x00, 0xD9) => [0, 1, 1],
-                (0x03, 0x82) => [0, 4, LogoEffect],
+                (0x03, 0x82) => [arguments[0], 4, LogoEffect],
                 (0x03, 0x00) or (0x03, 0x02) or (0x03, 0x03) => EchoLightingAck ? arguments : [],
                 (0x0F, 0x82) => arguments[1] == 38 ? McuVaporChamber.ToArray() : McuLighting.ToArray(),
                 (0x0F, 0x02) => arguments,

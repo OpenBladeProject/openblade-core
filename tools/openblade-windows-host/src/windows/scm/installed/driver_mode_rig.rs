@@ -44,6 +44,12 @@ impl Custody {
     }
 }
 impl ReadCustody for Custody {
+    #[cfg(feature = "service-thermal-mutation-v1")]
+    fn unclean_end(
+        &self,
+    ) -> Option<crate::installed::readiness::ownership::durable::continuity::Unclean> {
+        None
+    }
     fn authorize(&self) -> Option<ReadAdmission> {
         self.live.load(Ordering::Acquire).then(|| ReadAdmission {
             lifecycle: self.lifecycle.load(Ordering::Acquire),

@@ -29,7 +29,7 @@ callback never unwinds into Windows and always returns 0 (`:104-132`).
 
 `OnPowerNotification` (`SessionPowerTransitionRelay.cs:48-110`) maps type 4 to
 suspend and types 7 and 18 to resume and ignores every other type and a
-repeated direction. Each transition is a new request: protocol 93, a new
+repeated direction. Each transition is a new request: protocol 94, a new
 request id, the relay instance and its start (QPC at construction), the next
 sequence, the QPC timestamp and the kind.
 
@@ -110,8 +110,11 @@ or before zero, and a timestamp before the start, before writing any byte.
 - The resume deadline is the transport's bound on the report rather than a
   separate task. A pending resume past its budget is skipped when it becomes
   active, as managed skips it before the send.
-- The special keys' input reset is not ported; special keys are not part of
-  this stage.
+- The input reset runs only with the function-row role, which reads the
+  special keys: it releases Fn, drops the default Fn layer's queued actions
+  and cancels a pending Fn+P. The function-row guide lists what differs
+  ([Refresh rate](windows-native-agent-function-row.md#refresh-rate),
+  Suspend).
 
 ## Parity vectors
 

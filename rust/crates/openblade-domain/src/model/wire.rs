@@ -112,10 +112,18 @@ const WITH_CHARGE_LIMIT: Wire = Wire {
     },
     ..THERMAL_ONLY
 };
-const WITH_CHARGE_LIMIT_AND_MAXIMUM_FANS: Wire = Wire {
+const WITH_CHARGE_LIMIT_AND_FULL_CHARGE: Wire = Wire {
+    acknowledgements: Acknowledgements {
+        temporary_full_charge: Some(Status),
+        ..WITH_CHARGE_LIMIT.acknowledgements
+    },
+    ..THERMAL_ONLY
+};
+/// Charge limit, temporary full charge and the Custom maximum-fans bit.
+const WITH_EVERY_POWER_SETTER: Wire = Wire {
     acknowledgements: Acknowledgements {
         maximum_fans: Some(Status),
-        ..WITH_CHARGE_LIMIT.acknowledgements
+        ..WITH_CHARGE_LIMIT_AND_FULL_CHARGE.acknowledgements
     },
     ..THERMAL_ONLY
 };
@@ -186,16 +194,10 @@ pub(super) const RZ09_0484: Wire = Wire {
         ..STATUS_THERMAL
     },
 };
-pub(super) const RZ09_0508: Wire = WITH_CHARGE_LIMIT_AND_MAXIMUM_FANS;
-pub(super) const RZ09_0510: Wire = WITH_CHARGE_LIMIT_AND_MAXIMUM_FANS;
-pub(super) const RZ09_0509: Wire = WITH_CHARGE_LIMIT_AND_MAXIMUM_FANS;
-pub(super) const RZ09_0529: Wire = Wire {
-    acknowledgements: Acknowledgements {
-        temporary_full_charge: Some(Status),
-        ..WITH_CHARGE_LIMIT.acknowledgements
-    },
-    ..THERMAL_ONLY
-};
+pub(super) const RZ09_0508: Wire = WITH_EVERY_POWER_SETTER;
+pub(super) const RZ09_0510: Wire = WITH_EVERY_POWER_SETTER;
+pub(super) const RZ09_0509: Wire = WITH_EVERY_POWER_SETTER;
+pub(super) const RZ09_0529: Wire = WITH_CHARGE_LIMIT_AND_FULL_CHARGE;
 pub(super) const RZ09_0370: Wire = THERMAL_ONLY;
 pub(super) const RZ09_0427: Wire = WITH_CHARGE_LIMIT;
 pub(super) const RZ09_0421: Wire = WITH_CHARGE_LIMIT;
@@ -210,3 +212,18 @@ pub(super) const RZ09_0351: Wire = WITHOUT_CUSTOM;
 pub(super) const RZ09_0369: Wire = WITHOUT_CUSTOM;
 pub(super) const RZ09_0301: Wire = THERMAL_ONLY;
 pub(super) const RZ09_0300: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_03135: Wire = THERMAL_ONLY;
+pub(super) const RZ09_0329: Wire = THERMAL_ONLY;
+pub(super) const RZ09_0368: Wire = THERMAL_ONLY;
+pub(super) const RZ09_0367: Wire = THERMAL_ONLY;
+pub(super) const RZ09_0410: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0485: Wire = WITH_CHARGE_LIMIT;
+pub(super) const RZ09_0288: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0270: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0238_0233: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0238_0240: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0281: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0310: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_03102: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0327: Wire = WITHOUT_CUSTOM;
+pub(super) const RZ09_0582: Wire = WITH_CHARGE_LIMIT_AND_FULL_CHARGE;

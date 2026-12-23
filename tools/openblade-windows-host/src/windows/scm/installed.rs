@@ -18,6 +18,8 @@ mod native;
 pub(crate) use native::entry;
 #[path = "installed/readiness.rs"]
 mod readiness;
+#[cfg(feature = "service-thermal-mutation-v1")]
+pub(crate) use readiness::ownership::durable::continuity::CleanEnd;
 // Only the thermal composition accepts power events, so only it registers
 // the power settings that arrive as them.
 #[cfg(feature = "service-thermal-mutation-v1")]

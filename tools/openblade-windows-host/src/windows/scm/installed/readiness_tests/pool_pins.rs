@@ -17,11 +17,12 @@ fn sent_len(r: &Rig) -> usize {
     r.port.state.lock().unwrap().sent.len()
 }
 /// Reads until the pool has issued every ID at least once more since now,
-/// and returns the IDs those reads sent.
+/// and returns the IDs those reads sent. Each read runs frozen: a loaded host
+/// spends none of its deadline, however many reads it takes.
 async fn read_every_round(r: &Rig) -> Vec<u8> {
     let since = sent_len(r);
     for _ in 0..400 {
-        assert_eq!(fresh_observe(r).await["success"], true);
+        assert_eq!(frozen(&r.port, fresh_observe(r)).await["success"], true);
         if sent_len(r) - since > 2 * 254 {
             return sent_ids(r, since);
         }
@@ -116,10 +117,6 @@ fn source_battery(r: &Rig) {
         windows_sys::Win32::System::Services::SERVICE_CONTROL_POWEREVENT,
         10,
     );
-}
-#[cfg(feature = "service-temporary-charge-v1")]
-async fn origin_tick(r: &Rig) {
-    r.source.lock().await.process_power_source().await.unwrap();
 }
 #[cfg(feature = "service-temporary-charge-v1")]
 async fn temporary(r: &Rig, n: u32, enabled: bool) {
@@ -367,11 +364,14 @@ async fn a_tick_during_an_enable_leaves_its_pins_pinned() {
         while r.port.state.lock().unwrap().writes == writes {
             tokio::task::yield_now().await;
         }
+        // The tick runs on the running clock: the held setter waits out this
+        // timer, which a held clock would never reach.
         let released = async {
             tokio::time::sleep(Duration::from_millis(50)).await;
             release.store(true, Ordering::Release);
         };
-        tokio::join!(origin_tick(&r), released);
+        let tick = async { r.source.lock().await.process_power_source().await.unwrap() };
+        tokio::join!(tick, released);
     };
     let (response, ()) = tokio::time::timeout(HANG_GUARD, async { tokio::join!(enable, tick) })
         .await

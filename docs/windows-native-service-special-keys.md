@@ -215,7 +215,7 @@ Remaining deviations:
 
 `capability_record.json` holds the `specialKeys` fragment. The managed vectors
 `tests/data/capability-record-vectors.json` record it from the real
-`ProductionLightingPort.CreateCapabilities` through the v93 codec
+`ProductionLightingPort.CreateCapabilities` through the v94 codec
 (`ServiceControlRuntimeTests.NativeCapabilityRecordVectors`: the `special keys`,
 `special keys without lighting` and `every group` rows, which are managed's
 open-port record), and the Rust tests replay every row. The Driver-mode gate is

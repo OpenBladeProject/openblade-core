@@ -39,11 +39,14 @@ use crate::{
 
 mod effect_tests;
 mod handoff;
+#[cfg(openblade_function_row_refresh)]
+mod refresh;
+mod status;
 mod vectors;
 
-const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v93.frames");
+const FRAMES: &[u8] = include_bytes!("../../../tests/fixtures/get-status-v94.frames");
 
-/// The managed v93 fixture status with the given members replaced (`None`
+/// The managed v94 fixture status with the given members replaced (`None`
 /// removes one).
 pub(super) fn status(members: &[(&str, Option<Value>)]) -> Value {
     let request = i32::from_le_bytes(FRAMES[..4].try_into().unwrap()) as usize;
@@ -509,6 +512,8 @@ struct HookState {
     finished: bool,
     retirement: Option<Retirement>,
     start_error: bool,
+    /// The run's hook thread has not installed its hook.
+    uninstalled: bool,
     /// What the hook last received when it was asked to stop.
     at_stop: Vec<Option<Published>>,
 }
@@ -541,6 +546,9 @@ impl Running for FakeRunning {
         let mut state = self.0.lock().unwrap();
         state.stops += 1;
         state.at_stop.push(self.1.last());
+    }
+    fn installed(&self) -> bool {
+        !self.0.lock().unwrap().uninstalled
     }
     fn finished(&self) -> bool {
         self.0.lock().unwrap().finished
@@ -1011,24 +1019,24 @@ fn only_keys_this_build_can_perform_are_suppressed() {
     // write built, while the Display endpoint publishes its route.
     #[cfg(not(openblade_function_row_brightness))]
     for routed in [false, true] {
-        admission.set_performable(effects::performable(routed));
+        effects::admit(&admission, false, routed);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
     }
     #[cfg(openblade_function_row_brightness)]
     {
-        use crate::session_native::display_query::BrightnessPort;
+        use crate::session_native::display_query::DisplayPort;
         let routed = union(&[MEDIA_ACTIONS, DISPLAY_ACTIONS]);
-        let port = Arc::new(BrightnessPort::<()>::default());
-        effects::watch(&admission, &port);
+        let port = Arc::new(DisplayPort::<()>::default());
+        effects::watch(&admission, false, &port);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
         let publication = port.publish(());
         only_performable_keys_suppress(&admission, &recorder, routed);
         drop(publication);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
         // A route published before the watch counts at once.
-        let port = Arc::new(BrightnessPort::<()>::default());
+        let port = Arc::new(DisplayPort::<()>::default());
         let publication = port.publish(());
-        effects::watch(&admission, &port);
+        effects::watch(&admission, false, &port);
         only_performable_keys_suppress(&admission, &recorder, routed);
         drop(publication);
         only_performable_keys_suppress(&admission, &recorder, MEDIA_ACTIONS);
@@ -1161,14 +1169,24 @@ fn the_recorded_layer_catalog_reaches_the_hook_through_the_status() {
         );
     }
     let profiles = root["profiles"].as_array().unwrap();
-    assert_eq!(profiles.len(), 25);
+    assert_eq!(profiles.len(), 40);
+    let model = |row: &Value| row["expect"]["model"].clone();
+    let mut shared = 0;
     for row in profiles {
-        let layer = published(&row["model"]);
+        let layer = published(&model(row));
         let owned = row["expect"]["driverModeOwnsFunctionRow"]
             .as_bool()
             .unwrap();
-        assert_eq!(layer.admitted, !owned, "{row}");
+        // A number two USB products share names neither, so it gets no layer.
+        let unique = profiles
+            .iter()
+            .filter(|other| model(other) == model(row))
+            .count()
+            == 1;
+        shared += usize::from(!unique);
+        assert_eq!(layer.admitted, unique && !owned, "{row}");
     }
+    assert_eq!(shared, 2);
 }
 
 #[test]
@@ -1956,41 +1974,43 @@ fn a_feed_that_cannot_start_is_recorded() {
 }
 
 /// The layer shortcuts this build performs: the touchpad toggle always, Fn+P
-/// only with the performance shortcut role's queue, and Fn+R never. A
-/// shortcut it cannot perform passes through.
+/// only with the performance shortcut role's queue, and Fn+R only with the
+/// refresh-rate write built, while the Display endpoint publishes its route.
+/// A shortcut it cannot perform passes through.
 #[test]
 fn the_layer_shortcuts_follow_what_this_build_performs() {
     let now = Instant::now();
-    for performance in [false, true] {
-        let shortcuts = effects::LayerShortcuts::of(performance);
-        assert_eq!(
-            (
-                shortcuts.performance,
-                shortcuts.refresh_rate,
-                shortcuts.touchpad
-            ),
-            (performance, false, true)
-        );
+    let refresh = cfg!(openblade_function_row_refresh);
+    for (performance, routed) in [(false, false), (true, false), (false, true), (true, true)] {
         let rig = Rig::new();
         rig.admission.attach(Box::new(rig.hooks.1.clone()));
-        let port: super::PerformancePort = Arc::new(|| {});
-        super::admit_layer_shortcuts(&rig.admission, performance.then_some(&port));
         rig.status("RZ09-0484", now);
-        let layer = rig
-            .hooks
-            .1
-            .layer()
-            .into_iter()
-            .rev()
-            .find_map(|published| match published {
-                Layer::Observation(layer, _) => Some(layer),
-                Layer::FnReset => None,
-            })
-            .expect("layer published");
-        assert_eq!(
-            (layer.performance, layer.refresh_rate, layer.touchpad),
-            (performance, false, true)
-        );
+        // What the hook holds: the last published, as nothing is published
+        // without a change.
+        let held = std::cell::Cell::new((false, false, false));
+        let performed = || {
+            for published in rig.hooks.1.layer() {
+                if let Layer::Observation(layer, _) = published {
+                    held.set((layer.performance, layer.refresh_rate, layer.touchpad));
+                }
+            }
+            held.get()
+        };
+        effects::admit(&rig.admission, performance, routed);
+        assert_eq!(performed(), (performance, refresh && routed, true));
+        // The endpoint's publication and withdrawal are followed as they
+        // happen, with Fn+P unchanged.
+        #[cfg(openblade_function_row_display)]
+        {
+            use crate::session_native::display_query::DisplayPort;
+            let port = Arc::new(DisplayPort::<()>::default());
+            effects::watch(&rig.admission, performance, &port);
+            assert_eq!(performed(), (performance, false, true));
+            let publication = port.publish(());
+            assert_eq!(performed(), (performance, refresh, true));
+            drop(publication);
+            assert_eq!(performed(), (performance, false, true));
+        }
     }
 }
 

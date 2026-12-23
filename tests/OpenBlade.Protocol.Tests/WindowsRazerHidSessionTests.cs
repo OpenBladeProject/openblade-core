@@ -1812,52 +1812,6 @@ public sealed partial class WindowsRazerHidSessionTests
         Assert.Equal(2, io.Calls.Count);
     }
 
-    [Fact]
-    public async Task UnknownBatteryCandidateQuery_ForcesRecoveryActorForRestoration()
-    {
-        var primaryIo = new ScriptedIo(
-            SetSuccess(), GetSuccess(1, 0x07, 0x92, [0xD0]),
-            SetSuccess(), GetSuccess(2, 0x07, 0x12, [0xC6]),
-            SetSuccess(), GetSuccess(3, 0x07, 0x92, [0xFF]));
-        var recoveryIo = new ScriptedIo(
-            SetSuccess(), GetSuccess(4, 0x07, 0x12, [0xD0]),
-            SetSuccess(), GetSuccess(5, 0x07, 0x92, [0xD0]));
-        IBatteryValidationPort port = await OpenValidationPortAsync(primaryIo, recoveryIo);
-
-        Assert.Equal(BatteryValidationSetting.Limit80, (await port.QueryAsync(default)).Value);
-        Assert.Null((await port.ApplyAsync(BatteryValidationSetting.Limit70, default)).Failure);
-        Assert.Equal(HidSessionFailureKind.ProtocolFailure, (await port.QueryAsync(default)).Failure);
-        Assert.Null((await port.ApplyAsync(BatteryValidationSetting.Limit80, default)).Failure);
-        Assert.Equal(BatteryValidationSetting.Limit80, (await port.QueryAsync(default)).Value);
-
-        Assert.Equal(6, primaryIo.Calls.Count);
-        Assert.Equal(4, recoveryIo.Calls.Count);
-        await port.DisposeAsync();
-    }
-
-    [Fact]
-    public async Task IncorrectBatteryCandidateSetterAck_ForcesRecoveryActorForRestoration()
-    {
-        var primaryIo = new ScriptedIo(
-            SetSuccess(), GetSuccess(1, 0x07, 0x92, [0xD0]),
-            SetSuccess(), GetSuccess(2, 0x07, 0x12, [0xC1]));
-        var recoveryIo = new ScriptedIo(
-            SetSuccess(), GetSuccess(4, 0x07, 0x12, [0xD0]),
-            SetSuccess(), GetSuccess(5, 0x07, 0x92, [0xD0]));
-        IBatteryValidationPort port = await OpenValidationPortAsync(primaryIo, recoveryIo);
-
-        Assert.Equal(BatteryValidationSetting.Limit80, (await port.QueryAsync(default)).Value);
-        Assert.Equal(
-            HidSessionFailureKind.ProtocolFailure,
-            (await port.ApplyAsync(BatteryValidationSetting.Limit70, default)).Failure);
-        Assert.Null((await port.ApplyAsync(BatteryValidationSetting.Limit80, default)).Failure);
-        Assert.Equal(BatteryValidationSetting.Limit80, (await port.QueryAsync(default)).Value);
-
-        Assert.Equal(4, primaryIo.Calls.Count);
-        Assert.Equal(4, recoveryIo.Calls.Count);
-        await port.DisposeAsync();
-    }
-
     [Theory]
     [InlineData(0)]
     [InlineData(1)]
@@ -2138,30 +2092,6 @@ public sealed partial class WindowsRazerHidSessionTests
             policy,
             featureReportSettleDelay,
             queryDiagnostics: queryDiagnostics);
-    }
-
-    private static async Task<IBatteryValidationPort> OpenValidationPortAsync(params ScriptedIo[] io)
-    {
-        var scripts = new Queue<ScriptedIo>(io);
-        var actors = new ValidationActorFactory(
-            () => new HidSessionResult<OpenedHidHandle>(CreateHandle(), null),
-            (handle, lease) => new WindowsRazerHidSession(
-                handle,
-                scripts.Dequeue(),
-                new ScriptedGuard(),
-                TimeProvider.System,
-                lease,
-                ControllerExclusivityPolicy.Strict),
-            Timeout);
-        var factory = new BatteryValidationRunFactory(
-            () => new ValidationRunContext(),
-            actors,
-            TimeProvider.System,
-            Timeout);
-
-        HidSessionResult<IBatteryValidationPort> opened = await factory.OpenAsync(default);
-        Assert.Null(opened.Failure);
-        return Assert.IsAssignableFrom<IBatteryValidationPort>(opened.Value);
     }
 
     private static OpenedHidHandle CreateHandle()

@@ -386,6 +386,10 @@ $setupLifecycle = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @('bu
 Assert-Equal 'affected' $setupLifecycle.Mode 'The native Setup lifecycle script has one affected owner.'
 Assert-Contains $setupLifecycle.TestProjects 'tests/OpenBlade.Setup.Tests/OpenBlade.Setup.Tests.csproj' `
     'The native Setup lifecycle script must run its own tests.'
+foreach ($plan in @($custodyConsumer, $setupLifecycle)) {
+    Assert-Contains $plan.TestProjects 'tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj' `
+        'A change that can affect the native Service package tests must run them.'
+}
 Assert-NotContains $custodyConsumer.QualityProjects $scratchReceiver `
     'The fixture-only scratch receiver has no standalone default-configuration build.'
 $scratchSource = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @(
@@ -473,20 +477,6 @@ foreach ($contractInput in @(
             "tests/Build.Tests/$($contractInput.Test).Tests.ps1" `
             "Input '$($contractInput.Path)' must select its payload or archive contract suite."
     }
-}
-
-foreach ($lowFanInput in @(
-        'build/LowFanValidationInstalledState.ps1',
-        'build/Invoke-BatterySaverLowFanValidation.ps1',
-        'build/Invoke-SilentLowFanValidation.ps1',
-        'tests/Build.Tests/LowFanValidationInstalledState.Tests.ps1',
-        'src/OpenBlade.Contracts/Overrides.cs',
-        'src/OpenBlade.Service/ServiceControlRuntime.cs',
-        'src/OpenBlade.Tray.Core/ServiceClient.cs')) {
-    $lowFan = Get-OpenBladeCiPlan -Repository $repository -ChangedPath @($lowFanInput)
-    Assert-Contains $lowFan.ContractTests `
-        'tests/Build.Tests/LowFanValidationInstalledState.Tests.ps1' `
-        'Low-fan workflow and installed-state contracts must run their restoration safety checks.'
 }
 
 foreach ($cpuContractInput in @(
@@ -694,9 +684,24 @@ $dispatch = [ScriptBlock]::Create($recordedRunner)
 $script:fixtureScopeCalls = 0
 $script:recordedManagedTests = [Collections.Generic.List[string]]::new()
 $script:recordedFixtureCommands = [Collections.Generic.List[object]]::new()
+$script:recordedNativeCommands = [Collections.Generic.List[object]]::new()
+# The runner also calls the native package test script, so the recorder reaches
+# its lists by name lookup rather than through its caller's script scope.
 function dotnet {
-    $script:recordedFixtureCommands.Add([string[]]$args)
-    if ($args[0] -eq 'test') { $script:recordedManagedTests.Add([string]$args[1]) }
+    if ($args -contains '-p:OpenBladeNativePackageTests=true') {
+        $recordedNativeCommands.Add([string[]]$args)
+        # The script counts the executed tests in the report it asks for.
+        $results = [Array]::IndexOf($args, '--results-directory')
+        if ($results -ge 0) {
+            [IO.Directory]::CreateDirectory($args[$results + 1]) | Out-Null
+            Set-Content -LiteralPath (Join-Path $args[$results + 1] 'Service.trx') `
+                -Value '<TestRun><ResultSummary><Counters executed="16" /></ResultSummary></TestRun>'
+        }
+        $global:LASTEXITCODE = 0
+        return
+    }
+    $recordedFixtureCommands.Add([string[]]$args)
+    if ($args[0] -eq 'test') { $recordedManagedTests.Add([string]$args[1]) }
     $global:LASTEXITCODE = 0
 }
 function Invoke-OpenBladeNativeFixtureScope {
@@ -719,6 +724,7 @@ try {
         $script:fixtureScopeCalls = 0
         $script:recordedManagedTests.Clear()
         $script:recordedFixtureCommands.Clear()
+        $script:recordedNativeCommands.Clear()
         $recordedPlan = @{ mode = 'affected'; qualityProjects = @($selection); testProjects = @($selection) } | ConvertTo-Json -Compress
         & $dispatch -Lane Quality -PlanJson $recordedPlan
         $restores = @($script:recordedFixtureCommands | Where-Object { $_[0] -eq 'restore' })
@@ -730,6 +736,9 @@ try {
         Assert-Equal @($selection).Count $builds.Count 'Restoring fixture dependencies must not expand selected Quality builds.'
         Assert-Equal 1 $script:fixtureScopeCalls 'Affected fixture consumers must share exactly one preparation scope.'
         Assert-Equal @($selection).Count $script:recordedManagedTests.Count 'Affected fixture scope must run every selected managed consumer.'
+        $nativeVerbs = if ($selection -contains 'tests/OpenBlade.Service.Tests/OpenBlade.Service.Tests.csproj') { 'restore,build,test' } else { '' }
+        Assert-Equal $nativeVerbs (@($script:recordedNativeCommands | ForEach-Object { $_[0] }) -join ',') `
+            'A selected Service suite must also run its native package tests.'
     }
     $script:fixtureScopeCalls = 0
     $script:recordedFixtureCommands.Clear()

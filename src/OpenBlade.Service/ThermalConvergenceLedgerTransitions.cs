@@ -209,7 +209,9 @@ internal static class ThermalConvergenceLedgerTransitions
             InFlight = new ThermalConvergenceInFlight(
                 transitionAttemptId,
                 affected,
-                fresh,
+                // The ledger does not store an unoffered pair. Reserve the state as
+                // it reads back, so revalidation before the write finds it unchanged.
+                fresh with { UnofferedCustomPerformance = null },
                 desired,
                 ReconciliationRequired: true),
             Budgets = [.. budgets.OrderBy(budget => budget.Destination)

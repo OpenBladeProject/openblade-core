@@ -45,7 +45,7 @@ use openblade_domain::{
     automation::UNCLASSIFIED_EXTERNAL,
     profile_set::{FanMode, model::GpuClockOffsets},
     thermal_mutation::{CUSTOM, Destination, Preset},
-    thermal_observation::{CustomPerformanceLevels, ObservedPerformance},
+    thermal_observation::{ObservedPerformance, ReadCustomLevels},
 };
 use std::sync::{Arc, Mutex};
 use tokio::time::Instant;
@@ -186,7 +186,8 @@ pub(super) struct Tracker {
     performance: bool,
     fans: bool,
     preset: Option<i32>,
-    custom: Option<CustomPerformanceLevels>,
+    /// The levels last read under Custom, an unoffered pair included.
+    custom: ReadCustomLevels,
     manual: Option<bool>,
     own: Own,
     /// The offsets OpenBlade manages differ from the driver's and the new
@@ -242,7 +243,8 @@ fn matches(reading: ObservedPerformance, desired: Destination) -> bool {
             .is_none_or(|levels| reading.custom_levels() == Some(levels))
 }
 /// The destination a reading shows: its preset, or Custom with its levels.
-/// `None` without a preset, or for Custom whose levels read nothing.
+/// `None` without a preset, or for Custom at levels that were not read or that
+/// this model does not offer.
 fn destination(reading: ObservedPerformance) -> Option<Destination> {
     match preset(reading)? {
         CUSTOM => reading.custom_levels().map(Destination::Custom),
@@ -295,12 +297,13 @@ impl Tracker {
             }
             self.preset = Some(preset);
             if preset != CUSTOM {
-                self.custom = None;
-            } else if let Some(levels) = reading.custom_levels() {
-                if self.custom.is_some_and(|baseline| baseline != levels) {
-                    self.performance = true;
-                }
-                self.custom = Some(levels);
+                self.custom = ReadCustomLevels::Unread;
+            } else if let ObservedPerformance::Custom { levels, .. } = reading
+                && levels != ReadCustomLevels::Unread
+            {
+                // Moving to, from or between unoffered pairs is a change too.
+                self.performance |= self.custom.differ(levels);
+                self.custom = levels;
             }
         }
         if let Some(manual) = manual(reading) {
@@ -356,7 +359,9 @@ impl Tracker {
     /// a transition attempts Performance).
     pub(super) fn own_performance(&mut self, destination: Destination) {
         self.preset = Some(destination.wire());
-        self.custom = destination.custom_levels();
+        self.custom = destination
+            .custom_levels()
+            .map_or(ReadCustomLevels::Unread, ReadCustomLevels::Offered);
         self.performance = false;
         self.own.performance = Some(destination);
         self.hold = None;
@@ -813,7 +818,10 @@ impl Transition {
 mod tests {
     use super::*;
     use ObservedPerformance as O;
-    use openblade_domain::thermal_observation::CustomPerformanceLevel::{Low, Medium};
+    use openblade_domain::thermal_observation::{
+        CustomPerformanceLevel::{Low, Medium},
+        CustomPerformanceLevels, StoredCustomLevel,
+    };
 
     fn desired(preset: Preset, fans: Fans) -> Desired {
         Desired {
@@ -849,6 +857,31 @@ mod tests {
         assert_eq!(tracker.external(), [PERFORMANCE, FANS]);
     }
 
+    /// An exit that finds firmware on a Custom pair RZ09-0581 does not offer
+    /// does not take it as OpenBlade's own, so the change stays external.
+    #[cfg(feature = "service-hyperboost-v1")]
+    #[test]
+    fn an_exit_reading_of_an_unoffered_custom_pair_is_not_owned() {
+        for (cpu, gpu) in [
+            (StoredCustomLevel::High, StoredCustomLevel::High),
+            (StoredCustomLevel::Boost, StoredCustomLevel::Low),
+            (
+                StoredCustomLevel::SynapseCpuOverclock,
+                StoredCustomLevel::High,
+            ),
+        ] {
+            let mut tracker = baselined(O::BalancedAutomatic);
+            tracker.own_performance(Destination::HyperBoost);
+            tracker.observe(O::HyperBoostObserved);
+            tracker.own_reading(O::Custom {
+                manual: false,
+                levels: ReadCustomLevels::rz09_0581(cpu, gpu),
+            });
+            assert_eq!(tracker.external(), [PERFORMANCE], "{cpu:?} {gpu:?}");
+            assert!(tracker.left_hyperboost());
+        }
+    }
+
     #[test]
     fn an_unknown_reading_is_no_evidence() {
         let mut tracker = baselined(O::BalancedAutomatic);
@@ -865,19 +898,37 @@ mod tests {
     fn custom_levels_are_compared_while_custom_is_read() {
         let custom = |gpu| O::Custom {
             manual: false,
-            levels: Some(CustomPerformanceLevels { cpu: Low, gpu }),
+            levels: ReadCustomLevels::Offered(CustomPerformanceLevels { cpu: Low, gpu }),
         };
         let mut tracker = baselined(custom(Low));
         tracker.observe(custom(Medium));
         assert_eq!(tracker.external(), [PERFORMANCE]);
-        // Manual High/High reads no levels: no performance evidence.
+        // Levels that were not read are no performance evidence.
         let mut tracker = baselined(custom(Low));
         tracker.observe(O::Custom {
             manual: true,
-            levels: None,
+            levels: ReadCustomLevels::Unread,
         });
         tracker.observe(custom(Low));
         assert_eq!(tracker.external(), [FANS]);
+        // Moving to, between or from pairs the model does not offer is a
+        // change (managed `CustomLevelsDiffer`); reading one again is not.
+        let stored = |cpu, gpu| O::Custom {
+            manual: false,
+            levels: ReadCustomLevels::rz09_0581(cpu, gpu),
+        };
+        let high = stored(StoredCustomLevel::High, StoredCustomLevel::High);
+        let boost = stored(StoredCustomLevel::Boost, StoredCustomLevel::High);
+        for (from, to) in [(custom(Low), high), (high, boost), (boost, custom(Low))] {
+            let mut tracker = baselined(from);
+            tracker.observe(from);
+            assert!(tracker.external().is_empty(), "{from:?}");
+            tracker.observe(to);
+            assert_eq!(tracker.external(), [PERFORMANCE], "{from:?} {to:?}");
+        }
+        // It is no destination, so OpenBlade never takes it as its own.
+        assert!(!matches(high, Destination::custom(1, 0, false).unwrap()));
+        assert_eq!(destination(high), None);
         let medium = Destination::Custom(CustomPerformanceLevels {
             cpu: Low,
             gpu: Medium,
@@ -1291,7 +1342,7 @@ mod tests {
         };
         let custom = O::Custom {
             manual: false,
-            levels: Some(levels),
+            levels: ReadCustomLevels::Offered(levels),
         };
         let mut tracker = Tracker::default();
         tracker.decide(custom, unresolved, Mode::Overwrite, false, now);
@@ -1299,7 +1350,7 @@ mod tests {
         for reading in [
             O::Custom {
                 manual: true,
-                levels: None,
+                levels: ReadCustomLevels::Unread,
             },
             O::FixedMaximum,
         ] {

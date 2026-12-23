@@ -23,7 +23,7 @@ use openblade_domain::profile_set::{
 use sha2::{Digest, Sha256};
 
 const VECTORS: &str = include_str!(
-    "../../../../tools/openblade-windows-host/tests/data/profile-set-vectors-v28.json"
+    "../../../../tools/openblade-windows-host/tests/data/profile-set-vectors-v29.json"
 );
 const CAPABILITIES: &str = include_str!(
     "../../../../tools/openblade-windows-host/tests/data/profile-capabilities-rz09-0581.json"
@@ -48,7 +48,7 @@ fn frame(profiles: Json) -> Vec<u8> {
     json::write(
         &Json::Object(vec![
             ("operation".into(), Json::string("updateProfiles")),
-            ("version".into(), Json::int(93)),
+            ("version".into(), Json::int(94)),
             (
                 "requestId".into(),
                 Json::string("aaaaaaaa-bbbb-cccc-dddd-000000000001"),
@@ -429,7 +429,7 @@ fn every_managed_aggregate_loads_and_migrates_alike() {
     for case in cases {
         let name = text(member(case, "name")).unwrap();
         let expect = member(case, "expect");
-        let schema = member(case, "schema").integer(1, 28).unwrap() as i32;
+        let schema = member(case, "schema").integer(1, 29).unwrap() as i32;
         let observed = read_aggregate(
             schema,
             &json::write(member(case, "profile"), false),

@@ -46,6 +46,9 @@ internal sealed class ManagedMailboxNativeCustody : IDisposable
         WindowsNativeEpochFiles.ObserveStore(productRoot, deniedOwner) switch
         {
             NativeStorePresence.Absent or NativeStorePresence.Foreign => new(trust),
+            // Startup fails, and SCM tries again until the entry is gone.
+            NativeStorePresence.DeletePending => throw new IOException("The native store is being deleted: " + productRoot,
+                new System.ComponentModel.Win32Exception(NativeCustodyAdmission.DeletePending)),
             NativeStorePresence.Present or NativeStorePresence.Unreadable => new(WindowsNativeEpochFiles.OpenProduct(productRoot), trust),
             _ => throw new UnreachableException(),
         };

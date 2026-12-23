@@ -68,6 +68,8 @@ public sealed partial class MainViewModel
             == right.DisplayBrightnessHidAvailability
         && left.KeyboardLightingControlMode == right.KeyboardLightingControlMode
         && left.WindowsDynamicLightingAdvisory == right.WindowsDynamicLightingAdvisory
+        && left.GpuMode == right.GpuMode
+        && left.NativePanelMode == right.NativePanelMode
         && (left.LightingSuppressions ?? []).SequenceEqual(
             right.LightingSuppressions ?? [])
         && left.Firmware == right.Firmware
@@ -131,6 +133,8 @@ public sealed partial class MainViewModel
             && left.IntelCpuPowerLimit == right.IntelCpuPowerLimit
             && left.FirmwareGamingGpuOverclockAccess == right.FirmwareGamingGpuOverclockAccess
             && left.LocalDimming == right.LocalDimming
+            && left.GpuModeAccess == right.GpuModeAccess
+            && left.NativePanelModeAccess == right.NativePanelModeAccess
             && left.CpuVoltageOptimizer == right.CpuVoltageOptimizer
             && left.GpuOverclock == right.GpuOverclock
             && left.HyperBoostAccess == right.HyperBoostAccess

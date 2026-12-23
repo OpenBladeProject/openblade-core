@@ -378,7 +378,7 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
         {
             if (opened.Value is not null)
             {
-                await BatteryValidationRun.DisposeBoundedAsync(
+                await BoundedValidationActorDisposal.DisposeAsync(
                     opened.Value,
                     timeProvider,
                     cleanupDrainTimeout,
@@ -392,7 +392,7 @@ public sealed class ProductionBatteryFactory : IProductionBatteryPortFactory
 
         if (cancellationToken.IsCancellationRequested)
         {
-            await BatteryValidationRun.DisposeBoundedAsync(
+            await BoundedValidationActorDisposal.DisposeAsync(
                 opened.Value,
                 timeProvider,
                 cleanupDrainTimeout,

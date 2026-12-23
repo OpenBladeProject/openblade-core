@@ -73,9 +73,15 @@ impl UnavailableReason {
     }
 }
 
+/// The message of a Service whose installed package has no guardian. Managed
+/// has no such case: its payload always carries one.
+const NO_GUARDIAN: &str =
+    "Fan Stop is unavailable: the installed version does not include its safety guardian.";
+
 /// Managed `UnavailableReason` with its `UnavailableMessage`. A client that
 /// cannot verify the guardian reports `GuardianUnavailable` with no message;
-/// the firmware availability reports its own text.
+/// one that has no guardian to verify and the firmware availability report
+/// their own text.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Availability {
     pub reason: UnavailableReason,
@@ -275,6 +281,7 @@ pub const fn idle() -> Snapshot {
 /// and nothing can start.
 #[derive(Debug)]
 pub struct Unavailable {
+    message: Option<&'static str>,
     startup: StartupDisposition,
     changes: watch::Sender<u64>,
 }
@@ -282,15 +289,27 @@ pub struct Unavailable {
 impl Unavailable {
     pub fn new(startup: StartupDisposition) -> Self {
         Self {
+            message: None,
             startup,
             changes: watch::Sender::new(0),
+        }
+    }
+
+    /// The client of a Service whose package has no guardian image.
+    pub fn without_guardian(startup: StartupDisposition) -> Self {
+        Self {
+            message: Some(NO_GUARDIAN),
+            ..Self::new(startup)
         }
     }
 }
 
 impl GuardianClient for Unavailable {
     fn availability(&self) -> Availability {
-        Availability::GUARDIAN_UNAVAILABLE
+        Availability {
+            message: self.message.map(Into::into),
+            ..Availability::GUARDIAN_UNAVAILABLE
+        }
     }
 
     fn startup_disposition(&self) -> StartupDisposition {

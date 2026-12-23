@@ -321,12 +321,12 @@ fn the_layer_shortcuts_go_where_this_build_sends_them() {
     let keys = Keys::new();
     let mut service = Scripted::default();
     let (effects, _) = effects(&keys, &mut service, false);
-    let queued = Arc::new(Mutex::new(0));
-    let port: PerformancePort = {
+    let queued = Arc::new(Mutex::new(Vec::new()));
+    let port = |name: &'static str| -> PerformancePort {
         let queued = Arc::clone(&queued);
-        Arc::new(move || *queued.lock().unwrap() += 1)
+        Arc::new(move || queued.lock().unwrap().push(name))
     };
-    let mut effects = effects.with_performance(Some(port));
+    let mut effects = effects.with_shortcuts(Some(port("Fn+P")), Some(port("Fn+R")));
     assert_eq!(
         effects.layer_shortcut(Shortcut::Touchpad),
         EffectOutcome::Confirmed(())
@@ -336,12 +336,11 @@ fn the_layer_shortcuts_go_where_this_build_sends_them() {
         effects.layer_shortcut(Shortcut::Performance),
         EffectOutcome::Confirmed(())
     );
-    assert_eq!(*queued.lock().unwrap(), 1);
-    // Fn+R cycles the refresh rate, which this role does not write.
     assert_eq!(
         effects.layer_shortcut(Shortcut::RefreshRate),
-        EffectOutcome::Unsupported
+        EffectOutcome::Confirmed(())
     );
+    assert_eq!(*queued.lock().unwrap(), ["Fn+P", "Fn+R"]);
     assert!(keys.take().is_empty());
     assert_eq!(
         effects.navigation(Navigation::End),

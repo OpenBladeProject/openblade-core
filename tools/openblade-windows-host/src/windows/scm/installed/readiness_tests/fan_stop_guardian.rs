@@ -111,7 +111,7 @@ fn guarded_over(files: MemoryFiles) -> Guarded {
 }
 
 fn mode(n: u8, mode: i32) -> Value {
-    json!({"operation": "setFanStopMode", "version": 93, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "mode": mode})
+    json!({"operation": "setFanStopMode", "version": 94, "requestId": format!("aaaaaaaa-bbbb-cccc-dddd-{n:012}"), "mode": mode})
 }
 
 impl Guarded {
@@ -194,7 +194,7 @@ impl Guarded {
     /// ObserveState with no live readings as readiness creates it: whether
     /// it read the device.
     async fn observes(&self) -> bool {
-        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":93,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
+        let request: StatusRequest = serde_json::from_value(json!({"operation":"observeState","version":94,"requestId":"eeeeeeee-bbbb-cccc-dddd-000000000002","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).unwrap();
         let mut source = self.rig.source.lock().await;
         let deadline = tokio::time::Instant::now() + Duration::from_secs(3);
         let observation =
@@ -1783,11 +1783,16 @@ async fn history_records_each_transition_with_managed_s_wording() {
         .client
         .fail("Guardian channel failed (IOException).");
     guarded.maintain().await;
-    let recorded = guarded
+    let recorded: Vec<(String, Option<String>)> = guarded
         .rig
         .runtime
         .diagnostic_history()
-        .summaries_for_tests();
+        .snapshot()
+        .unwrap()
+        .results
+        .iter()
+        .map(|result| (result.status.clone(), result.detail.clone()))
+        .collect();
     let expected = [
         ("Applied", format!("Fan Stop/Auto Stopped: {STOPPED}")),
         (
@@ -1797,10 +1802,7 @@ async fn history_records_each_transition_with_managed_s_wording() {
     ];
     for (status, summary) in expected {
         assert!(
-            recorded.iter().any(
-                |(recorded_status, recorded_summary)| *recorded_status == status
-                    && *recorded_summary == summary
-            ),
+            recorded.contains(&(status.to_owned(), Some(summary.clone()))),
             "{summary}: {recorded:?}"
         );
     }
@@ -1923,7 +1925,7 @@ mod lighting {
 
     async fn set(rig: &Rig, n: u8, settings: &str) -> Value {
         let request = format!(
-            r#"{{"operation":"setLightingOverride","version":93,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
+            r#"{{"operation":"setLightingOverride","version":94,"requestId":"aaaaaaaa-bbbb-cccc-dddd-{n:012}","value":{{"value":{settings},"lifetime":1}}}}"#
         )
         .into_bytes();
         rig.request_payload("setLightingOverride", request, USER, SID)

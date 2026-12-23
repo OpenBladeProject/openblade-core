@@ -7,7 +7,7 @@
 //! shortcut's own (`Source::reply`).
 use super::super::thermal_storage::{Override, ProfileLayer, Storage, custom_destination};
 use super::{Cause, Fresh, managed_power_source};
-use crate::discovery::performance::ObservedPerformance;
+use crate::discovery::performance::{ObservedPerformance, ReadCustomLevels};
 use openblade_domain::{
     automation::UNCLASSIFIED_EXTERNAL,
     performance_shortcut::{self, Cycle},
@@ -182,7 +182,7 @@ fn ordinary_custom(reading: &Reading<'_>) -> io::Result<Option<Value>> {
         });
     let confirmed = match reading.baseline {
         Some(ObservedPerformance::Custom {
-            levels: Some(levels),
+            levels: ReadCustomLevels::Offered(levels),
             ..
         }) => Some(json!({
             "cpu": levels.cpu as u8,

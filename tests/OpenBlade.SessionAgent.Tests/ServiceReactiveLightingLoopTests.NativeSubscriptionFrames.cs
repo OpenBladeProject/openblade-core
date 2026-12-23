@@ -12,7 +12,7 @@ namespace OpenBlade.SessionAgent.Tests;
 // the exact model and opens the slot. A verified status that withholds the
 // slot keeps the verified model and admits no key. The Rust test
 // native_subscription_frames_match_the_recorded_managed_agent_input records
-// the refreshes as v93 status events; regenerate them with
+// the refreshes as v94 status events; regenerate them with
 // OPENBLADE_REGENERATE_NATIVE_SPECIAL_KEY_FRAMES. Each is decoded here through
 // the managed codec and delivered, in recorded order, to the real loop.
 public sealed partial class ServiceReactiveLightingLoopTests

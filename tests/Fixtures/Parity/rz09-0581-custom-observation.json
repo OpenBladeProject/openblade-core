@@ -23,7 +23,8 @@
           "cpu": 1,
           "gpu": 2,
           "maximumFans": false
-        }
+        },
+        "unofferedCustomPerformance": null
       },
       "queryCount": 4,
       "portHealthy": true
@@ -49,7 +50,8 @@
           "cpu": 0,
           "gpu": 1,
           "maximumFans": false
-        }
+        },
+        "unofferedCustomPerformance": null
       },
       "queryCount": 4,
       "portHealthy": true
@@ -75,13 +77,14 @@
           "cpu": 2,
           "gpu": 0,
           "maximumFans": false
-        }
+        },
+        "unofferedCustomPerformance": null
       },
       "queryCount": 4,
       "portHealthy": true
     },
     {
-      "id": "automatic-high-high-poisons",
+      "id": "automatic-high-high-unoffered",
       "fan": 0,
       "cpuPayload": [
         1,
@@ -93,12 +96,21 @@
         2,
         2
       ],
-      "expected": null,
+      "expected": {
+        "performance": 5,
+        "fans": 0,
+        "hyperBoostActive": false,
+        "customPerformance": null,
+        "unofferedCustomPerformance": {
+          "cpu": 2,
+          "gpu": 2
+        }
+      },
       "queryCount": 4,
-      "portHealthy": false
+      "portHealthy": true
     },
     {
-      "id": "manual-high-high-unknown-healthy",
+      "id": "manual-high-high-unoffered",
       "fan": 1,
       "cpuPayload": [
         1,
@@ -114,18 +126,74 @@
         "performance": 5,
         "fans": 3,
         "hyperBoostActive": false,
-        "customPerformance": null
+        "customPerformance": null,
+        "unofferedCustomPerformance": {
+          "cpu": 2,
+          "gpu": 2
+        }
       },
       "queryCount": 4,
       "portHealthy": true
     },
     {
-      "id": "cpu-boost",
+      "id": "automatic-cpu-boost-unoffered",
       "fan": 0,
       "cpuPayload": [
         1,
         1,
         3
+      ],
+      "gpuPayload": [
+        1,
+        2,
+        1
+      ],
+      "expected": {
+        "performance": 5,
+        "fans": 0,
+        "hyperBoostActive": false,
+        "customPerformance": null,
+        "unofferedCustomPerformance": {
+          "cpu": 3,
+          "gpu": 1
+        }
+      },
+      "queryCount": 4,
+      "portHealthy": true
+    },
+    {
+      "id": "manual-cpu-synapse-overclock-unoffered",
+      "fan": 1,
+      "cpuPayload": [
+        1,
+        1,
+        4
+      ],
+      "gpuPayload": [
+        1,
+        2,
+        0
+      ],
+      "expected": {
+        "performance": 5,
+        "fans": 3,
+        "hyperBoostActive": false,
+        "customPerformance": null,
+        "unofferedCustomPerformance": {
+          "cpu": 4,
+          "gpu": 0
+        }
+      },
+      "queryCount": 4,
+      "portHealthy": true
+    },
+    {
+      "id": "cpu-undefined-level",
+      "fan": 0,
+      "cpuPayload": [
+        1,
+        1,
+        5
       ],
       "gpuPayload": [
         1,
@@ -148,6 +216,23 @@
         1,
         2,
         3
+      ],
+      "expected": null,
+      "queryCount": 4,
+      "portHealthy": false
+    },
+    {
+      "id": "gpu-undefined-level",
+      "fan": 0,
+      "cpuPayload": [
+        1,
+        1,
+        1
+      ],
+      "gpuPayload": [
+        1,
+        2,
+        4
       ],
       "expected": null,
       "queryCount": 4,

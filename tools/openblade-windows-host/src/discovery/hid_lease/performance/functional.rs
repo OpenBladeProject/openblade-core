@@ -1,4 +1,4 @@
-//! Functional discovery of the laptop control collection on the 23
+//! Functional discovery of the laptop control collection on the 38
 //! source-reviewed models, after managed `ExperimentalBladeFactory`.
 //!
 //! Their contract rows name no reviewed usage pair
@@ -33,7 +33,7 @@
 //! worker, Service status, capability or writer reads it, and
 //! `model::served::NATIVE_SERVED` does not change with it.
 use super::*;
-use crate::discovery::{CandidateHint, DiscoverySource, Inventory, ScanState, scan};
+use crate::discovery::{CandidateHint, DiscoverySource, Inventory, Model, ScanState, scan};
 use openblade_domain::model::{self, ControlCollection, ModelContract};
 use openblade_protocol::thermal_selector::{ThermalChannel, ThermalSelectorQuery};
 use std::{collections::VecDeque, rc::Rc};
@@ -106,13 +106,15 @@ impl Candidates {
                 Refusal::Host
             }
         })?;
-        let (contract, device) = host
-            .resolve(&inventory)
-            .1
-            .and_then(|model| Some((model.model_number, model.device_id()?)))
-            .and_then(|(number, device)| Some((model::find(number, device.1)?, device)))
-            .filter(|(contract, _)| contract.control == ControlCollection::FunctionalProbe)
-            .ok_or(Refusal::Host)?;
+        let (_, models) = host.resolve(&inventory);
+        let functional = |row: &Model<'_>| {
+            let device = row.device_id()?;
+            let contract = model::find(row.model_number, device.1)?;
+            (contract.control == ControlCollection::FunctionalProbe).then_some((contract, device))
+        };
+        if !models.rows.iter().any(|row| functional(row).is_some()) {
+            return Err(Refusal::Host);
+        }
         let scan = scan(source, &inventory, cancelled).map_err(|error| {
             if error.kind() == io::ErrorKind::Interrupted {
                 Refusal::Canceled
@@ -123,6 +125,10 @@ impl Candidates {
         if scan.state != ScanState::Complete {
             return Err(Refusal::Unreadable);
         }
+        let (contract, device) = models
+            .identify(&scan)
+            .and_then(functional)
+            .ok_or(Refusal::Host)?;
         // Managed has no usage filter, so a usage hint excludes nothing.
         let mut hints = scan
             .interfaces
