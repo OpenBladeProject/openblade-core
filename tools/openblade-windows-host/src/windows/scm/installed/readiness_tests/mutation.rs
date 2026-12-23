@@ -6194,11 +6194,12 @@ async fn fan_v2_owned_stop_cleanup_after_one_stall_hands_fans_back() {
 
 /// Owned Stop's fan handback is paced to what is left of the source drain
 /// (`StatusSource::drain_by`), not only to its job's own 3 s. At 150 ms per
-/// exchange (60 ms each way and the 30 ms settle) it needs about 1.5 s: with
-/// 4 s of drain left it completes inside its job's 3 s, but with 1 s left it
-/// writes no row and sends no setter, where the job's 3 s alone would have
-/// let the drain's timeout cancel it after its 31. The job's 3 s are counted
-/// from before its worker starts, so the 1.5 s leaves room for a slow host.
+/// exchange (60 ms each way and the 30 ms settle) its nine need 1350 ms before
+/// any row is charged: with 4 s of drain left it completes inside its job's
+/// 3 s, but with 1 s left it writes no row and sends no setter, where the
+/// job's 3 s alone would have let the drain's timeout cancel it after its 31.
+/// The job's 3 s are counted from before its worker starts, so the 1350 ms
+/// leave room for a slow host.
 #[cfg(feature = "service-fan-mutation-v2")]
 #[tokio::test]
 async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
@@ -6233,7 +6234,7 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
 
 /// The handback's six rows are charged at the pace of the journal's last rows,
 /// here the fan request's own, all of them slow. On a device that answers at once, 100 ms a row leaves
-/// room in the 2 s of a Stop and 300 ms a row does not: that handback writes
+/// room in the 2 s of a Stop and 400 ms a row does not: that handback writes
 /// no row and sends no setter, and the fans stay recorded as owned. At the
 /// pace of its exchanges it would have started and ended after its 31. The
 /// owner's own release and, with nobody signed in, the Service's cleanup
@@ -6243,9 +6244,9 @@ async fn fan_v2_owned_stop_cleanup_is_paced_to_the_drain() {
 async fn fan_v2_owned_stop_cleanup_charges_its_rows_at_the_journals_pace() {
     for (append, handed_back, signed_in) in [
         (100, true, true),
-        (300, false, true),
+        (400, false, true),
         (100, true, false),
-        (300, false, false),
+        (400, false, false),
     ] {
         let append = Duration::from_millis(append);
         let r = fan_rig(0, 0);
@@ -6312,9 +6313,10 @@ async fn fan_v2_owned_stop_cleanup_after_one_stalled_row_hands_fans_back() {
 }
 
 /// The fan handback gets the fans' share of the source drain's own bound
-/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 230 ms per
-/// exchange the handback needs about 2.3 s, which the job's own 3 s would
-/// admit, so a plain drain refuses it with no row and no setter.
+/// (`SOURCE_DRAIN_TIMEOUT`, 2 s without the keyboard owner): at 280 ms per
+/// exchange the handback's nine need 2520 ms before any row is charged, which
+/// the job's own 3 s would admit, so a plain drain refuses it with no row and
+/// no setter.
 #[cfg(all(
     feature = "service-fan-mutation-v2",
     not(feature = "service-keyboard-driver-mode-v1")
@@ -6327,7 +6329,7 @@ async fn fan_v2_owned_stop_cleanup_gets_the_drain_bound() {
     assert_eq!(applied["result"]["status"], 1, "{applied}");
     let rows = fan_rows(&r).len();
     r.origin.stop();
-    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(100));
+    r.port.state.lock().unwrap().latency = Some(Duration::from_millis(125));
     assert!(r.source.lock().await.drain().await.is_err());
     assert_eq!(r.port.state.lock().unwrap().fans, [1, 1]);
     assert_eq!(fan_rows(&r).len(), rows);

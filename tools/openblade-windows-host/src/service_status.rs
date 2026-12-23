@@ -1585,6 +1585,18 @@ pub(crate) fn encode_status_event(status: &Snapshot) -> io::Result<Vec<u8>> {
     crate::service_frame::encode(&status_event(status))
 }
 
+/// `encode_status_event` for a recorded frame: a fixed version in place of the
+/// build's own, so that a version bump leaves the recordings valid.
+#[cfg(all(test, windows, feature = "service-mailbox-observation-v1"))]
+#[allow(dead_code)] // Not every feature set has a recorder.
+pub(crate) fn recorded_status_event(status: &Snapshot) -> String {
+    let status = Snapshot {
+        service_version: "0.0.0".into(),
+        ..status.clone()
+    };
+    String::from_utf8(encode_status_event(&status).unwrap()).unwrap()
+}
+
 #[cfg(feature = "native-agent-entry-compile-check")]
 pub(crate) async fn subscribe<S: AsyncRead + AsyncWrite + Unpin>(
     stream: &mut S,

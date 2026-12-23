@@ -1035,10 +1035,9 @@ const REGENERATE: &str = "OPENBLADE_REGENERATE_NATIVE_LIVE_READING_FRAMES";
 async fn native_frames_match_the_recorded_managed_codec_input() {
     let mut frames = Vec::new();
     let mut record = |name: &str, snapshot: &Snapshot, expect: Value| {
-        let frame = crate::service_status::encode_status_event(snapshot).unwrap();
         frames.push(json!({
             "name": name,
-            "frame": String::from_utf8(frame).unwrap(),
+            "frame": crate::service_status::recorded_status_event(snapshot),
             "expect": expect,
         }));
     };
