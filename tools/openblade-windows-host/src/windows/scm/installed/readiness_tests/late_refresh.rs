@@ -196,3 +196,65 @@ async fn the_published_events_carry_the_retained_battery_source() {
     }
     rig.stop().await;
 }
+
+/// While battery power stays shown from the last observation, why the
+/// controls are off is what holds now: a reason that came since is shown, one
+/// that changed is replaced and one that ended is gone, each with its own
+/// message and beside blocked writes.
+#[tokio::test]
+async fn a_late_observation_shows_why_the_controls_are_off_now() {
+    let rig = observed(true).await;
+    let held = |unclean: Option<Unclean>| *rig.custody.unclean.lock().unwrap() = unclean;
+    held(Some(Unclean::ThermalHistory));
+    let completed = shown(&rig).await;
+    assert_eq!(completed["activePowerSource"], 1, "{completed}");
+    assert_eq!(completed["controlsOffReason"], 2, "{completed}");
+    stall(&rig);
+    let mut revision = completed["revision"].as_u64().unwrap();
+    for (unclean, reason) in [
+        (Some(Unclean::FanOwned), 5),
+        (None, 0),
+        (Some(Unclean::OwnerBudget), 3),
+    ] {
+        held(unclean);
+        let late = shown(&rig).await;
+        assert_eq!(late["activePowerSource"], 1, "{late}");
+        assert_eq!(late["controlsOffReason"], reason, "{late}");
+        assert_eq!(late["writesBlocked"], true, "{late}");
+        assert_eq!(decided(&rig)["controlsOffReason"], reason);
+        let message = late["message"].as_str().unwrap();
+        for other in [
+            Unclean::ThermalHistory,
+            Unclean::FanOwned,
+            Unclean::OwnerBudget,
+        ] {
+            assert_eq!(
+                message.contains(other.message()),
+                Some(other) == unclean,
+                "{message}"
+            );
+        }
+        // Each is a new publication for a subscriber.
+        let published = late["revision"].as_u64().unwrap();
+        assert!(published > revision, "{reason}");
+        revision = published;
+    }
+    rig.stop().await;
+}
+
+/// A laptop no longer read is named beside the battery power still shown.
+#[tokio::test]
+async fn a_late_observation_names_a_reader_lost_since() {
+    let rig = observed(true).await;
+    stall(&rig);
+    assert_eq!(shown(&rig).await["controlsOffReason"], 0);
+    rig.port.state.lock().unwrap().read_worker_error =
+        Some(Arc::new(|| io::Error::other("injected reader failure")));
+    let reply = fresh_observe(&rig).await;
+    assert_eq!(reply["success"], false, "{reply}");
+    let late = shown(&rig).await;
+    assert_eq!(late["controlsOffReason"], 6, "{late}");
+    assert_eq!(late["writesBlocked"], true, "{late}");
+    assert_eq!(late["activePowerSource"], 1, "{late}");
+    // No stop: this reader cannot confirm that its worker retired.
+}

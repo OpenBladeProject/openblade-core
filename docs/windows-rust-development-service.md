@@ -2294,6 +2294,7 @@ names each function that may add to the view or send a status to a client.
 | `unsupportedLaptop`, `displayBrightnessHidAvailability`, HyperBoost eligibility and its blocking controllers | As last observed |
 | `fanStopStatus` | As last observed, with the guardian's current state. `canStop` follows everything a Stop needs now except the late evidence |
 | `writesBlocked` | Always the current status's own |
+| `controlsOffReason` | Always the current status's own, like the write block it explains |
 
 Where a client can still see a difference from managed:
 

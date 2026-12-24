@@ -79,6 +79,34 @@ fn the_write_block_is_never_the_retained_one() {
     }
 }
 
+/// Why the controls are off follows the current status alone, as the write
+/// block it explains does: an old reason names nothing that holds now.
+#[cfg(feature = "service-mailbox-observation-v1")]
+#[test]
+fn the_reason_the_controls_are_off_is_never_the_retained_one() {
+    use observation::ControlsOff::{ChangeUnconfirmed, FansNotReturned};
+    for (current, retained) in [
+        (None, Some(FansNotReturned)),
+        (Some(ChangeUnconfirmed), None),
+        (Some(ChangeUnconfirmed), Some(FansNotReturned)),
+    ] {
+        let observed = completed(0, true, &[]).with_controls_off(retained);
+        let late = missed(0)
+            .with_controls_off(current)
+            .with_retained_observation(observed, false);
+        let shown = client(&late);
+        assert_eq!(shown["activePowerSource"], 1);
+        assert_eq!(
+            shown["controlsOffReason"],
+            current.map_or(0, |reason| reason as u8)
+        );
+    }
+    // A status that carries no reason gains none.
+    let observed = completed(0, true, &[]).with_controls_off(Some(FansNotReturned));
+    let late = client(&missed(0).with_retained_observation(observed, false));
+    assert!(late.get("controlsOffReason").is_none(), "{late}");
+}
+
 /// A power class the current status has of its own is not replaced.
 #[test]
 fn a_current_power_class_outranks_the_retained_battery() {
