@@ -279,12 +279,7 @@ impl Runtime {
         ))]
         let epoch = match self.admission_epoch.get() {
             Some(read) => match read() {
-                None => {
-                    if open {
-                        self.fan_look.set(None);
-                    }
-                    return Ok(false);
-                }
+                None => return Ok(false),
                 epoch => epoch,
             },
             None => None,
