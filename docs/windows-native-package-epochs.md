@@ -236,7 +236,8 @@ longer be read or no longer matches.
 
 The texts, except the one for value 8, send the owner to Export diagnostics in
 About. The Tray offers that command for as long as the Service answers, also
-when all controls are off.
+when all controls are off. `configuration.json` in the archive names the reason
+as `status.controlsOffReason`.
 
 Before cutover:
 

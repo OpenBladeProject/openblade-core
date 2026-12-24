@@ -29,6 +29,48 @@
         2
       ]
     ],
+    "ControlsOffReason": [
+      [
+        "None",
+        0
+      ],
+      [
+        "SessionInterrupted",
+        1
+      ],
+      [
+        "SessionRecordUnreadable",
+        2
+      ],
+      [
+        "SessionRecordFull",
+        3
+      ],
+      [
+        "ChangeUnconfirmed",
+        4
+      ],
+      [
+        "FansNotReturned",
+        5
+      ],
+      [
+        "LaptopReadUnavailable",
+        6
+      ],
+      [
+        "SavedSettingsUnreadable",
+        7
+      ],
+      [
+        "InstallationUnverified",
+        8
+      ],
+      [
+        "ChangeNotRecorded",
+        9
+      ]
+    ],
     "CustomPerformanceLevel": [
       [
         "Low",
