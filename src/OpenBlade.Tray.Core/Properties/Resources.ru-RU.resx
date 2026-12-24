@@ -1973,4 +1973,7 @@
   <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
     <value>Управление ноутбуком отключено, поскольку OpenBlade не удалось сохранить в журнале запись об изменении. Перезагрузите ноутбук. Если управление не восстановится, откройте раздел «О программе» и выберите «Экспорт диагностики», затем «Сообщить о проблеме» и приложите файл.</value>
   </data>
+  <data name="Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on." xml:space="preserve">
+    <value>Управление ноутбуком отключено, поскольку эта версия OpenBlade пока может только показывать настройки этого ноутбука, но не изменять их. Перезагрузка не поможет.</value>
+  </data>
 </root>

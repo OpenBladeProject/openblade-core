@@ -69,6 +69,7 @@ pub(crate) enum ControlsOff {
     SavedSettingsUnreadable = 7,
     InstallationUnverified = 8,
     ChangeNotRecorded = 9,
+    ChangesNotSupported = 10,
 }
 #[cfg(feature = "service-mailbox-observation-v1")]
 const CONTROLS_OFF_REASON: &str = "controlsOffReason";

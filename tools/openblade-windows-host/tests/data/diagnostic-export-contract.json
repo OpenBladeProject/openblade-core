@@ -69,6 +69,10 @@
       [
         "ChangeNotRecorded",
         9
+      ],
+      [
+        "ChangesNotSupported",
+        10
       ]
     ],
     "CustomPerformanceLevel": [

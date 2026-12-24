@@ -822,8 +822,8 @@ fn every_reason_says_what_is_off_and_what_to_do() {
 
 /// Every unclean end has its reason, and with nothing lasting there is none.
 /// What went wrong in this process comes before what the last one left, and
-/// that before a row this one left open. The saved settings come next, and a
-/// record that was not stored last.
+/// that before a row this one left open. The saved settings come next, then a
+/// record that was not stored, and a laptop without a writer last.
 #[test]
 fn every_lasting_cause_has_one_reason() {
     let reason = |unclean| {
@@ -832,6 +832,7 @@ fn every_lasting_cause_has_one_reason() {
             row_open: true,
             settings_held: true,
             record_unstored: true,
+            no_writer: true,
             ..Lasting::default()
         }
         .reason()
@@ -853,9 +854,11 @@ fn every_lasting_cause_has_one_reason() {
     }
     assert_eq!(Lasting::default().reason(), None);
     let mut lasting = Lasting {
-        record_unstored: true,
+        no_writer: true,
         ..Lasting::default()
     };
+    assert_eq!(lasting.reason(), Some(ControlsOff::ChangesNotSupported));
+    lasting.record_unstored = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::ChangeNotRecorded));
     lasting.settings_held = true;
     assert_eq!(lasting.reason(), Some(ControlsOff::SavedSettingsUnreadable));

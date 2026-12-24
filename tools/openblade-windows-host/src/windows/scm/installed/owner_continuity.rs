@@ -172,11 +172,14 @@ pub(in crate::installed) struct Lasting {
     /// It stays set beside `row_open` and `settings_held`, which name the cause
     /// then. Alone it means that nothing known was left behind.
     pub(in crate::installed) record_unstored: bool,
+    /// The laptop was read and no writer serves it.
+    pub(in crate::installed) no_writer: bool,
 }
 impl Lasting {
     /// The one mapping to the contract's reasons. What went wrong in this
     /// process comes first where it says what to do now. A row it left open
-    /// comes with what the last process left: a restart does not close it.
+    /// comes with what the last process left: a restart does not close it. A
+    /// laptop without a writer comes last, because nothing went wrong there.
     pub(in crate::installed) fn reason(self) -> Option<ControlsOff> {
         if self.installation_lost {
             return Some(ControlsOff::InstallationUnverified);
@@ -196,9 +199,8 @@ impl Lasting {
             Some(Unclean::FanOwned) => Some(ControlsOff::FansNotReturned),
             None if self.row_open => Some(ControlsOff::ChangeUnconfirmed),
             None if self.settings_held => Some(ControlsOff::SavedSettingsUnreadable),
-            None => self
-                .record_unstored
-                .then_some(ControlsOff::ChangeNotRecorded),
+            None if self.record_unstored => Some(ControlsOff::ChangeNotRecorded),
+            None => self.no_writer.then_some(ControlsOff::ChangesNotSupported),
         }
     }
 }

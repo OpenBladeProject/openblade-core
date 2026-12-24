@@ -530,6 +530,8 @@ public enum ControlsOffReason
     // The record that goes with a change was not stored, and nothing known was
     // left behind.
     ChangeNotRecorded = 9,
+    // This service can read this laptop but has no writer for it.
+    ChangesNotSupported = 10,
 }
 
 public sealed record ServiceStatusSnapshot(

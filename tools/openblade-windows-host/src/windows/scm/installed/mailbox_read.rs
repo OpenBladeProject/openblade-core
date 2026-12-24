@@ -3461,6 +3461,10 @@ impl ReadSource {
             record_unstored: (fence.journal_held && !running)
                 || self.run_unrecorded.get()
                 || self.unsettled.borrow().is_some(),
+            // Every laptop this Service reads has a writer. A reading of one
+            // without (a source-reviewed model that serves no write area) sets
+            // it here, once such readings exist.
+            no_writer: false,
         };
         value
             .with_recovery_only(unclean.map(Unclean::message))

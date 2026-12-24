@@ -42,6 +42,16 @@ public sealed partial class MainViewModelTests
             ControlsOffPresentation.Message(ControlsOffReason.InstallationUnverified));
     }
 
+    // Nothing is wrong here, so the text asks for no report and no repair.
+    [Fact]
+    public void ControlsOffMessage_SaysThatThisVersionCannotChangeTheLaptop()
+    {
+        using var culture = new CultureScope("en-US");
+        Assert.Equal(
+            "Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on.",
+            ControlsOffPresentation.Message(ControlsOffReason.ChangesNotSupported));
+    }
+
     [Theory]
     [InlineData("zh-CN", "“导出诊断信息”", "“报告问题”", "修复安装")]
     [InlineData("ru-RU", "«Экспорт диагностики»", "«Сообщить о проблеме»", "восстановите установку")]
@@ -57,9 +67,10 @@ public sealed partial class MainViewModelTests
         {
             string message = ControlsOffPresentation.Message(reason);
             bool repairs = reason == ControlsOffReason.InstallationUnverified;
+            bool reports = !repairs && reason != ControlsOffReason.ChangesNotSupported;
             Assert.DoesNotContain("Laptop controls", message, StringComparison.Ordinal);
-            Assert.Equal(!repairs, message.Contains(export, StringComparison.Ordinal));
-            Assert.Equal(!repairs, message.Contains(report, StringComparison.Ordinal));
+            Assert.Equal(reports, message.Contains(export, StringComparison.Ordinal));
+            Assert.Equal(reports, message.Contains(report, StringComparison.Ordinal));
             Assert.Equal(repairs, message.Contains(repair, StringComparison.Ordinal));
         });
         Assert.Empty(ControlsOffPresentation.Message(ControlsOffReason.None));
@@ -181,17 +192,21 @@ public sealed partial class MainViewModelTests
             {
                 Assert.Equal(viewModel.ControlsOffMessage, viewModel.HardwareControlUnavailableMessage);
                 Assert.False(viewModel.CanControlHardware);
-                Assert.False(viewModel.CanCheckCurrentState);
+                bool check = reason == ControlsOffReason.ChangesNotSupported;
+                Assert.Equal(check, viewModel.CanCheckCurrentState);
+                Assert.Equal(check, viewModel.ShowHardwareControlStateCheck);
             }
         }
     }
 
     // The native service names a write it could not confirm, and Check current state
     // cannot settle that one. The managed service sends no reason, and there it can.
+    // A laptop without a writer can still be read again.
     [Theory]
     [InlineData(ControlsOffReason.ChangeUnconfirmed, false)]
+    [InlineData(ControlsOffReason.ChangesNotSupported, true)]
     [InlineData(ControlsOffReason.None, true)]
-    public async Task AnUnconfirmedWrite_OffersCheckCurrentStateOnlyWithoutAReason(
+    public async Task BlockedControls_OfferCheckCurrentStateOnlyWhereItWorks(
         ControlsOffReason reason, bool offered)
     {
         using var culture = new CultureScope("en-US");
@@ -202,14 +217,14 @@ public sealed partial class MainViewModelTests
         await PushAsync(client, dispatcher, CreateStatus(verified: true, blocked: true) with
         {
             WritesBlocked = true,
-            UnconfirmedWrites = [DeviceSubsystem.Fans],
+            UnconfirmedWrites = reason == ControlsOffReason.ChangesNotSupported ? [] : [DeviceSubsystem.Fans],
             ControlsOffReason = reason,
         });
 
         Assert.Equal(offered, viewModel.CanCheckCurrentState);
         Assert.Equal(offered, viewModel.ShowHardwareControlStateCheck);
         Assert.Equal(
-            offered,
+            reason == ControlsOffReason.None,
             viewModel.HardwareControlUnavailableMessage.Contains(
                 "Select Check current state", StringComparison.Ordinal));
     }

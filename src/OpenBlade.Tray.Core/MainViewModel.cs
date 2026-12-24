@@ -1352,7 +1352,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
                 ControlAccess: SessionControlAccess.Active,
                 HyperBoostRestorePending: false,
             })
-        && !HasControlsOffMessage
+        && !ControlsOffHidesStateCheck
         && !IsCheckCurrentStateOperationInProgress;
 
     public bool ShowHardwareControlStateCheck => HasHardwareControlUnavailableMessage
@@ -1361,7 +1361,7 @@ public sealed partial class MainViewModel : INotifyPropertyChanged, IAsyncDispos
             ControlAccess: SessionControlAccess.Active,
             HyperBoostRestorePending: false,
         }
-        && !HasControlsOffMessage
+        && !ControlsOffHidesStateCheck
         && (CanCheckCurrentState || IsCheckCurrentStateOperationInProgress);
 
     public bool HasPendingHyperBoostRestore

@@ -2083,4 +2083,7 @@ Détáíls: {1} ~~~ !!]</value>
   <data name="Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file." xml:space="preserve">
     <value>[!! Láptóp cóntróls áré óff bécáúsé OpenBlade cóúldn’t sávé íts récórd óf á chángé. Réstárt thé láptóp. Íf cóntróls stáý óff, ópén Ábóút ánd séléct Éxpórt díágnóstícs, thén Répórt á próblém ánd áttách thé fílé. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
   </data>
+  <data name="Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on." xml:space="preserve">
+    <value>[!! Láptóp cóntróls áré óff bécáúsé thís vérsíón óf OpenBlade cán shów thís láptóp’s séttíngs bút cán’t chángé thém ýét. Réstártíng wón’t túrn thém ón. ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~ !!]</value>
+  </data>
 </root>

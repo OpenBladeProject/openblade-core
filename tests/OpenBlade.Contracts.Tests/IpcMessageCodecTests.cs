@@ -3752,6 +3752,7 @@ public sealed partial class IpcMessageCodecTests
     [InlineData(ControlsOffReason.SavedSettingsUnreadable, 7)]
     [InlineData(ControlsOffReason.InstallationUnverified, 8)]
     [InlineData(ControlsOffReason.ChangeNotRecorded, 9)]
+    [InlineData(ControlsOffReason.ChangesNotSupported, 10)]
     public async Task ControlsOffReason_RoundTripsAndMissingDefaultsToNone(
         ControlsOffReason reason, int wire)
     {
@@ -3779,7 +3780,7 @@ public sealed partial class IpcMessageCodecTests
 
     [Theory]
     [InlineData(-1)]
-    [InlineData(10)]
+    [InlineData(11)]
     [InlineData(int.MaxValue)]
     public async Task ControlsOffReason_RejectsUndefinedValuesOnReadAndWrite(int reason)
     {

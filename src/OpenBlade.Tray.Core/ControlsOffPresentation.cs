@@ -27,6 +27,8 @@ internal static class ControlsOffPresentation
             "Laptop controls are off because OpenBlade could no longer verify its installed files. Restart the laptop. If controls stay off, repair the installation."),
         ControlsOffReason.ChangeNotRecorded => TrayText.Get(
             "Laptop controls are off because OpenBlade couldn’t save its record of a change. Restart the laptop. If controls stay off, open About and select Export diagnostics, then Report a problem and attach the file."),
+        ControlsOffReason.ChangesNotSupported => TrayText.Get(
+            "Laptop controls are off because this version of OpenBlade can show this laptop’s settings but can’t change them yet. Restarting won’t turn them on."),
         _ => throw new ArgumentOutOfRangeException(nameof(reason), reason, null),
     };
 }
@@ -34,6 +36,12 @@ internal static class ControlsOffPresentation
 public sealed partial class MainViewModel
 {
     public bool HasControlsOffMessage => ControlsOffMessage.Length > 0;
+
+    // Check current state cannot turn the controls back on, so a reason hides it.
+    // A laptop the service only reads is the exception: there the check still reads
+    // the laptop again, and nothing is wrong.
+    private bool ControlsOffHidesStateCheck => HasControlsOffMessage
+        && latestStatus?.ControlsOffReason != ControlsOffReason.ChangesNotSupported;
 
     // Every page that offers a laptop control shows this text, by itself or through
     // that page's own unavailable message. It stays while a reading is repeated.
