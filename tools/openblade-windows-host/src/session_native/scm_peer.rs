@@ -1,7 +1,8 @@
 //! Standard-user readonly SCM/TCB-bound Service generation. Never firmware Authority.
 #![allow(unsafe_code)]
 use super::service_client::{
-    InstalledServiceAuthority, InstalledServiceGeneration, ServiceAuthorityError,
+    InstalledObservationAuthority, InstalledServiceAuthority, InstalledServiceGeneration,
+    ServiceAuthorityError,
 };
 use crate::{
     loaded_origin::Origin,
@@ -20,7 +21,7 @@ use std::{
     sync::Arc,
 };
 use windows_sys::Win32::{
-    Foundation::{FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
+    Foundation::{ERROR_INVALID_PARAMETER, FILETIME, WAIT_OBJECT_0, WAIT_TIMEOUT},
     System::{
         Services::{
             SERVICE_AUTO_START, SERVICE_RUNNING, SERVICE_START_PENDING, SERVICE_STOP_PENDING,
@@ -64,6 +65,11 @@ impl InstalledServiceAuthority for WindowsInstalledServiceAuthority {
             .map(|g| Box::new(g) as Box<dyn InstalledServiceGeneration>)
     }
 }
+// Every generation runs the Service of this Agent's own package. That Service
+// answers ObserveState only with a status whose mailbox read finished for this
+// call; without the reader, without a read, or while another owner holds the
+// device it refuses (`serve_observation`). It never answers from an old status.
+impl InstalledObservationAuthority for WindowsInstalledServiceAuthority {}
 impl WindowsInstalledServiceAuthority {
     fn acquire(&self) -> Result<Generation, ServiceAuthorityError> {
         super::verify_origin(&self.origin)?;
@@ -87,22 +93,8 @@ impl WindowsInstalledServiceAuthority {
         let registration = Registration::open("OpenBlade")?;
         let first = registration.query(&command, SERVICE_AUTO_START)?;
         let pid = classify_service(first, None)?;
-        // The one and only PID open. Inheritance is false and no token rights
-        // or process QUERY_INFORMATION are requested by this readonly supplier.
-        let raw = unsafe {
-            OpenProcess(
-                PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
-                0,
-                pid.get(),
-            )
-        };
-        if raw.is_null() {
-            return Err(ServiceAuthorityError::Denied(io::Error::last_os_error()));
-        }
-        let process = unsafe { OwnedHandle::from_raw_handle(raw) };
-        wait(&process)?;
-        let (actual, created, image) = metadata(&process)?;
-        wait(&process)?;
+        let (process, (actual, created, image)) =
+            open_service(pid, || registration.query(&command, SERVICE_AUTO_START))?;
         if actual != pid.get() || image != package.service_path || created == 0 {
             return Err(ServiceAuthorityError::Denied(deny()));
         }
@@ -124,6 +116,60 @@ impl WindowsInstalledServiceAuthority {
         };
         generation.verify_live_process()?;
         Ok(generation)
+    }
+}
+/// The Service's process under the PID the SCM just named, with what identifies
+/// it. This is the one and only PID open. Inheritance is false and no token
+/// rights or process QUERY_INFORMATION are requested by this readonly supplier.
+fn open_service(
+    pid: NonZeroU32,
+    registration: impl FnOnce() -> io::Result<crate::scm_identity::ScmEvidence>,
+) -> Result<(OwnedHandle, Identity), ServiceAuthorityError> {
+    // SAFETY: a plain open by PID; a non-null result is an owned handle.
+    let process = unsafe {
+        let raw = OpenProcess(
+            PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SYNCHRONIZE,
+            0,
+            pid.get(),
+        );
+        if raw.is_null() {
+            Err(io::Error::last_os_error())
+        } else {
+            Ok(OwnedHandle::from_raw_handle(raw))
+        }
+    };
+    let process = opened(process, registration)?;
+    let identity = identity(&process)?;
+    // It still runs, so it ran all along.
+    wait(&process)?;
+    Ok((process, identity))
+}
+/// `metadata`, whose failure is a denial only while the process runs. Windows
+/// has no image path for an exited one (error 31), and an exit proves nothing
+/// against the Service: the process is retired.
+fn identity(process: &OwnedHandle) -> Result<Identity, ServiceAuthorityError> {
+    metadata(process).or_else(|error| {
+        wait(process)?;
+        Err(error.into())
+    })
+}
+/// A process's PID, creation time and image path.
+type Identity = (u32, u64, std::path::PathBuf);
+/// The Service's process can end after the SCM named it and before this open.
+/// Windows then answers that no process has this PID (error 87: with these
+/// fixed rights and a nonzero PID it has no other meaning), so the Service is
+/// unavailable, as it is once the SCM says it stopped. The registration must
+/// still be the exact one. Every other failed open stays a denial.
+fn opened<T>(
+    process: io::Result<T>,
+    registration: impl FnOnce() -> io::Result<crate::scm_identity::ScmEvidence>,
+) -> Result<T, ServiceAuthorityError> {
+    match process {
+        Err(error) if error.raw_os_error() == Some(ERROR_INVALID_PARAMETER as i32) => {
+            classify_service(registration()?, None)?;
+            Err(ServiceAuthorityError::Unavailable)
+        }
+        process => Ok(process?),
     }
 }
 /// The Service state decides whether the package is worth reading. A Service
@@ -149,15 +195,12 @@ impl InstalledServiceGeneration for Generation {
             || wait(&self.process),
             || {
                 super::verify_origin(&self.origin)?;
-                self.package.borrow_mut().require_current()?;
-                let scm = self.registration.query(&self.command, SERVICE_AUTO_START)?;
-                let availability = classify_service(scm, Some(self.pid));
-                let (pid, created, image) = metadata(&self.process)?;
-                if pid != self.pid.get() || created != self.created || image != self.image {
-                    return Err(ServiceAuthorityError::Denied(deny()));
-                }
-                self.package.borrow_mut().require_current()?;
-                availability
+                observe_retained(
+                    &self.process,
+                    (self.pid, self.created, &self.image),
+                    || self.package.borrow_mut().require_current(),
+                    || self.registration.query(&self.command, SERVICE_AUTO_START),
+                )
             },
         )
     }
@@ -172,8 +215,30 @@ impl InstalledServiceGeneration for Generation {
         unchanged_retained(&self.state, self.origin.lifetime(), || wait(&self.process))
     }
 }
-// Origin/package/query/identity errors stay denied. Operational availability is
-// classified only after the exact immutable configuration has been validated.
+/// Everything `verify_live_process` checks while the retained process runs. It
+/// can end at any point in here. That retires it, unless something is wrong
+/// besides: another registration, or a process that is not the original one.
+fn observe_retained(
+    process: &OwnedHandle,
+    (pid, created, image): (NonZeroU32, u64, &std::path::Path),
+    mut require_current: impl FnMut() -> io::Result<()>,
+    query: impl FnOnce() -> io::Result<crate::scm_identity::ScmEvidence>,
+) -> Result<NonZeroU32, ServiceAuthorityError> {
+    require_current()?;
+    let availability = classify_service(query()?, Some(pid));
+    if matches!(&availability, Err(ServiceAuthorityError::Denied(_))) {
+        return availability;
+    }
+    let actual = identity(process)?;
+    if (actual.0, actual.1, actual.2.as_path()) != (pid.get(), created, image) {
+        return Err(ServiceAuthorityError::Denied(deny()));
+    }
+    require_current()?;
+    availability
+}
+// Origin/package/query/identity errors stay denied, except of a process that has
+// ended. Operational availability is classified only after the exact immutable
+// configuration has been validated.
 pub(super) fn classify_service(
     s: crate::scm_identity::ScmEvidence,
     original: Option<NonZeroU32>,
@@ -242,7 +307,7 @@ fn wait(process: &OwnedHandle) -> Result<(), ServiceAuthorityError> {
         _ => Err(ServiceAuthorityError::Denied(deny())),
     }
 }
-fn metadata(process: &OwnedHandle) -> io::Result<(u32, u64, std::path::PathBuf)> {
+fn metadata(process: &OwnedHandle) -> io::Result<Identity> {
     let mut created = FILETIME::default();
     let mut exit = FILETIME::default();
     let mut kernel = FILETIME::default();
@@ -317,6 +382,201 @@ mod tests {
             Err(io::ErrorKind::InvalidData.into())
         });
         assert!(matches!(denied, Err(ServiceAuthorityError::Denied(_))));
+    }
+
+    #[test]
+    fn a_process_that_ended_before_its_open_is_unavailable() {
+        // Windows gives no process a PID this high.
+        let gone = NonZeroU32::new(u32::MAX - 3).unwrap();
+        // Whether the SCM has noticed yet makes no difference.
+        for (state, pid) in [
+            (SERVICE_RUNNING, gone.get()),
+            (SERVICE_START_PENDING, 0),
+            (SERVICE_STOP_PENDING, gone.get()),
+            (SERVICE_STOPPED, 0),
+        ] {
+            assert!(matches!(
+                open_service(gone, || Ok(scm(state, pid, true))),
+                Err(ServiceAuthorityError::Unavailable)
+            ));
+        }
+        assert!(matches!(
+            open_service(gone, || Ok(scm(SERVICE_STOPPED, 0, false))),
+            Err(ServiceAuthorityError::Denied(_))
+        ));
+    }
+
+    #[test]
+    fn a_running_process_is_opened_and_identified() {
+        let own = NonZeroU32::new(std::process::id()).unwrap();
+        let Ok((process, (pid, created, image))) = open_service(own, || panic!("it runs")) else {
+            panic!("own process");
+        };
+        assert_eq!(pid, own.get());
+        assert_ne!(created, 0);
+        assert_eq!(image, std::env::current_exe().unwrap());
+        assert!(wait(&process).is_ok());
+    }
+
+    /// A process that runs until the test ends it.
+    struct Running(std::process::Child);
+    impl Running {
+        fn new() -> Self {
+            // It waits for its input, which stays open.
+            Self(
+                std::process::Command::new("cmd.exe")
+                    .args(["/d", "/q", "/k"])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+        fn pid(&self) -> NonZeroU32 {
+            NonZeroU32::new(self.0.id()).unwrap()
+        }
+        fn end(&mut self) {
+            self.0.kill().unwrap();
+            self.0.wait().unwrap();
+        }
+    }
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Windows still opens an ended process while someone holds it.
+    #[test]
+    fn a_process_that_ended_once_opened_is_retired() {
+        let mut service = Running::new();
+        service.end();
+        assert!(matches!(
+            open_service(service.pid(), || panic!("it opened")),
+            Err(ServiceAuthorityError::Retired)
+        ));
+    }
+
+    #[test]
+    fn a_service_that_ends_during_the_retained_check_is_retired() {
+        for state in [SERVICE_RUNNING, SERVICE_STOP_PENDING, SERVICE_STOPPED] {
+            let mut service = Running::new();
+            let pid = service.pid();
+            let Ok((process, (_, created, image))) = open_service(pid, || panic!("it runs")) else {
+                panic!("own child");
+            };
+            let sticky = Cell::new(0);
+            let mut check = |ends: bool, evidence| {
+                verify_retained(
+                    &sticky,
+                    || wait(&process),
+                    || {
+                        observe_retained(
+                            &process,
+                            (pid, created, &image),
+                            || Ok(()),
+                            || {
+                                if ends {
+                                    service.end();
+                                }
+                                Ok(evidence)
+                            },
+                        )
+                    },
+                )
+            };
+            assert!(matches!(
+                check(false, scm(SERVICE_RUNNING, pid.get(), true)),
+                Ok(checked) if checked == pid
+            ));
+            assert!(matches!(
+                check(true, scm(state, pid.get(), true)),
+                Err(ServiceAuthorityError::Retired)
+            ));
+            assert_eq!(sticky.get(), 1);
+        }
+    }
+
+    #[test]
+    fn an_exit_excuses_neither_another_registration_nor_another_process() {
+        let mut service = Running::new();
+        let pid = service.pid();
+        let Ok((process, (_, created, image))) = open_service(pid, || panic!("it runs")) else {
+            panic!("own child");
+        };
+        let observe = |created, evidence| {
+            observe_retained(&process, (pid, created, &image), || Ok(()), || Ok(evidence))
+        };
+        assert!(matches!(
+            observe(created + 1, scm(SERVICE_RUNNING, pid.get(), true)),
+            Err(ServiceAuthorityError::Denied(_))
+        ));
+        service.end();
+        for evidence in [
+            scm(SERVICE_STOPPED, 0, false),
+            scm(SERVICE_RUNNING, pid.get() + 4, true),
+        ] {
+            let sticky = Cell::new(0);
+            let waited = Cell::new(false);
+            // It ended after the first wait.
+            let running_at_first = || {
+                if waited.replace(true) {
+                    wait(&process)
+                } else {
+                    Ok(())
+                }
+            };
+            assert!(matches!(
+                verify_retained(&sticky, running_at_first, || observe(created, evidence)),
+                Err(ServiceAuthorityError::Denied(_))
+            ));
+            assert_eq!(sticky.get(), 2);
+        }
+    }
+
+    #[test]
+    fn a_running_process_that_cannot_be_identified_is_denied() {
+        // A handle that may only wait answers no question about its process.
+        // SAFETY: a plain open of this process; a non-null result is owned.
+        let process = unsafe {
+            let raw = OpenProcess(PROCESS_SYNCHRONIZE, 0, std::process::id());
+            assert!(!raw.is_null());
+            OwnedHandle::from_raw_handle(raw)
+        };
+        assert!(matches!(
+            identity(&process),
+            Err(ServiceAuthorityError::Denied(error)) if error.raw_os_error() == Some(5)
+        ));
+    }
+
+    #[test]
+    fn a_failed_open_is_otherwise_still_a_denial() {
+        // Any other error, whatever the SCM says.
+        for code in [5, 6, 8, 1168] {
+            let failed: io::Result<()> = Err(io::Error::from_raw_os_error(code));
+            assert!(matches!(
+                opened(failed, || panic!("the SCM does not excuse this")),
+                Err(ServiceAuthorityError::Denied(error)) if error.raw_os_error() == Some(code)
+            ));
+        }
+        // An ended process of a registration that is no longer the exact one.
+        for registration in [
+            Ok(scm(SERVICE_RUNNING, 17, false)),
+            Ok(scm(SERVICE_STOPPED, 0, false)),
+            Ok(scm(99, 17, true)),
+            Err(io::Error::from_raw_os_error(5)),
+        ] {
+            assert!(matches!(
+                opened(ended(), || registration),
+                Err(ServiceAuthorityError::Denied(_))
+            ));
+        }
+        assert!(matches!(opened(Ok(7), || panic!("opened")), Ok(7)));
+    }
+
+    fn ended() -> io::Result<()> {
+        Err(io::Error::from_raw_os_error(ERROR_INVALID_PARAMETER as i32))
     }
 
     #[cfg(openblade_agent_lighting)]

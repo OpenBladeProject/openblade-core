@@ -44,6 +44,8 @@ public partial class App : Microsoft.UI.Xaml.Application
     private DispatcherQueue uiDispatcherQueue = null!;
     private WindowsProcessorEfficiencyPolicy processorPolicy = null!;
     private readonly CancellationTokenSource serviceStartupCancellation = new();
+    private readonly CancellationTokenSource sessionAgentRestartCancellation = new();
+    private readonly SemaphoreSlim sessionAgentLooks = new(1, 1);
     private TrayServiceStartupCoordinator? serviceStartupCoordinator;
     private int fatalCrashReported;
     private int languageRefreshInProgress;
@@ -238,6 +240,9 @@ public partial class App : Microsoft.UI.Xaml.Application
         trayIconThemeSource = new WindowsShellThemeSource(uiDispatcherQueue);
         CreateTrayIconHost();
         StartSessionAgent();
+        // An exit cancels this token before it does anything else.
+        CancellationToken exiting = sessionAgentRestartCancellation.Token;
+        _ = Task.Run(() => SessionAgentRestart.RunAsync(sessionAgentLooks, exiting), exiting);
         ShowMainWindow(initialLaunch: true);
         serviceStartupCoordinator = new TrayServiceStartupCoordinator(
             token => Task.Run(WindowsServiceStateConfirmation.ReadCurrentState, token),
@@ -845,6 +850,7 @@ public partial class App : Microsoft.UI.Xaml.Application
 
     public Task ExitTrayAsync()
     {
+        sessionAgentRestartCancellation.Cancel();
         serviceStartupCancellation.Cancel();
         if (exitLifecycle is null)
         {
@@ -927,6 +933,10 @@ public partial class App : Microsoft.UI.Xaml.Application
         {
             await serviceStartupCoordinator.SuspendStartsAsync();
         }
+        // The Session Agent is not started again while this is open. A shutdown
+        // that did not happen lets that go on, and one that did ends it in
+        // ExitTrayAsync before the release below.
+        await sessionAgentLooks.WaitAsync();
         try
         {
             string executablePath = Environment.ProcessPath
@@ -956,6 +966,7 @@ public partial class App : Microsoft.UI.Xaml.Application
         finally
         {
             serviceStartupCoordinator?.ResumeManualStarts();
+            _ = sessionAgentLooks.Release();
         }
     }
 

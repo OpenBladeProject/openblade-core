@@ -95,7 +95,8 @@ release. Neither is a `WriteScope`. The gate refuses `WriteScope::Ordinary`
 while it is set. `active()` is `epoch_for(WriteScope::Ordinary)`. Every capture reads it, as do
 `capture_settle`, mailbox custody and status, so nothing is captured in low
 power. `WindowsGuard::authorize_for` compares the pinned epoch with
-`epoch_for(WriteScope::Ordinary)` before and after its Windows checks, so
+`epoch_for(WriteScope::Ordinary)`, or for a recipe between its setters the facts
+behind it (below), before and after its Windows checks, so
 per-write admission stays authoritative. `WriteScope::LowPowerCleanup` is
 managed's `PriorAuthorityCleanup` exception for the low-power preparation: the
 keyboard's Normal release and, after it, the exit of
@@ -113,7 +114,9 @@ D1 decision, revised: a low-power cleanup pins its suspend generation only
 ownership. The earlier epoch fence let a lock between the release setter's
 acknowledgement and its readback turn a good release into uncertainty for the
 rest of the process. Owned Stop and the shutdown handback keep the ordinary
-epoch, which every notice moves. `low_power()` returns
+epoch, which every notice moves, until their first setter row. A handback
+under the fan owner's own capture is past that from its first check, because
+the request that took the capture journaled its setters under it. `low_power()` returns
 the current transition for timers that ask outside a write, and `None`
 (unreadable or exhausted) means low power. Timers that need only the answer
 use `low_power_or_unknown()`, which is true for `None`. Request-driven
@@ -121,6 +124,20 @@ reconciliation reads it before each step, where that check is the refusal,
 and compares its generation across a step to classify a refusal the step's
 write admission made (see Low-power deferral under Request-driven
 reconciliation).
+
+The epoch says only that a notice came. A recipe that has journaled a setter
+no longer stops for that alone: `Lifecycle::in_flight` gives its capture an
+`InFlight`, which the permit enters at the recipe's first setter row and which
+then admits a moved epoch while the gate is clear and `Lifecycle` counted no
+interruption since. A suspend, a resume, an unknown power event and a changed
+Windows power kind each count one (`Fence`); a session notice, a
+PBT_APMPOWERSTATUSCHANGE and the PBT_APMRESUMESUSPEND of a resume already
+delivered do not. Until the gate has counted its first suspend or resume, every
+resume notice does. `WindowsGuard` and `CleanupGuard` still read
+every other fact before each setter. `in_flight_proof` gives the Reader the
+captured epoch while the recipe is carried, so its comparison with the capture
+holds. See
+[A notice inside a recipe](windows-rust-native-fans.md#a-notice-inside-a-recipe).
 
 ### Power-setting notifications
 
@@ -966,9 +983,11 @@ Native differs from managed here in these ways:
     loss cannot authorize owned fan cleanup."
   - An explicit exit and the battery boundary's exit run under the console
     user's ordinary admission, on another path, which pins the lifecycle
-    epoch. A suspend, a Stop, a lock or any other session change, or a
-    power-status notice between their setters still ends them, with the same
-    consequences.
+    epoch. A suspend, a resume, a Stop, a lock, another console user or a
+    changed Windows power source between their setters still ends them, with
+    the same consequences. A power-status or session notice that changes none
+    of these no longer does (see
+    [A notice inside a recipe](windows-rust-native-fans.md#a-notice-inside-a-recipe)).
   - A Stop fails, as an unconfirmed fan handback does, when the HyperBoost
     it owns was still on at its reading, or could not be read, and it did
     not exit it: a refusal, an exit the drain had no time for, or an
@@ -1003,6 +1022,12 @@ Native differs from managed here in these ways:
     epoch and leaves the exit admitted; an idle display-off and its lock
     arrive together, and fencing on the epoch would stop a recipe between its
     two setters. A suspend or Stop inside it is handled as described above.
+  - The user's return (PBT_APMRESUMESUSPEND) more than two seconds after its
+    resume opens a new gate generation and ends this exit, in flight or not,
+    although a request in flight passes it. An exit captured at generation 0,
+    before the gate has counted a suspend or resume, passes a first resume
+    whose suspend this process never saw, as managed's exit does, which pins
+    no generation. Both hold for the exit of a pad that left.
   - The exit runs before the display-off lighting suppression, which has a
     deadline of its own and follows whatever the exit returned. While the gate
     is set neither runs; the suspend's own preparation exits then.
@@ -3317,9 +3342,17 @@ decides from those readings, not from the retained status:
 - A policy that is neither the saved one nor the last one OpenBlade confirmed
   was changed outside OpenBlade. It is kept, with managed's "Automatic battery
   profile application is paused because the setting changed outside
-  OpenBlade." A user's startup or activation applies over it, as it does for
-  performance and fans. After a Service restart nothing is OpenBlade's own
-  until a reading matches or a setter is confirmed.
+  OpenBlade." A user's activation applies over it, and so does that user's
+  battery startup. After a Service restart nothing is OpenBlade's own until a
+  reading matches or a setter is confirmed.
+- A user's battery startup lasts until OpenBlade has matched or confirmed that
+  user's policy once (`BatteryObservation::started`), or until a competing
+  controller drops the reconciliation the user was owed. It is kept apart from
+  the startup of performance and fans (`Startup`), whose steps can go on
+  without a comparison after the battery policy was confirmed, and whose end
+  does not wait for a refused battery step. So a startup step that applied
+  nothing, for its pace, a full charge or a limit the laptop does not offer,
+  leaves the next trigger to apply the saved policy.
 - A temporary full charge that is on, or cannot be read, is never written
   over. The user's own charge over the saved policy needs nothing. On battery
   the Service cancels that charge first (`battery_source_event`), and the
@@ -3329,7 +3362,9 @@ decides from those readings, not from the retained status:
 
 The step shares the reconciliation's deadline. When the pace it measured
 cannot finish the setter and all nine confirmation reads, it is refused
-before the setter and stays owed (`Permit::follows`). A lasting refusal of
+before the setter (`Permit::follows`). That refusal is owed for two retries,
+like a thermal step's; after them the next trigger decides again from its own
+reading. A lasting refusal of
 this step does not hold back a thermal retry, and its own retry never repeats
 a thermal step that may have submitted. A save that makes a temporary limit or
 protection the saved one ends it (`Storage::retire_battery_overrides`, managed
@@ -3345,12 +3380,27 @@ the rule, a report with no application and a caller outside the session.
 Differences from managed:
 
 - Lighting is applied only with `service-lighting-restore-v1`.
-- A temporary full charge that OpenBlade did not start is left on, and the
-  saved battery policy waits for a later trigger. Managed cancels the charge.
+- A temporary full charge that OpenBlade did not start is left on. The
+  first trigger after it ended decides from its own reading, under the rules
+  above. Managed cancels the charge.
 - A competing controller refuses the battery step, as it refuses every native
   write. Managed writes the battery policy beside one.
 - A battery policy changed outside OpenBlade is kept, but is not reported in
   `externalChanges`.
+- A battery policy that firmware still shows as OpenBlade last confirmed it is
+  followed at every trigger, a save and the first trigger after a save that
+  was only stored included. Managed reads its own previous value there as a
+  change outside OpenBlade and pauses, as for performance (its source says so;
+  it was not run for the battery policy). Nothing set outside OpenBlade is
+  overwritten by the difference.
+- A battery step refused for a passing reason is retried twice, each time
+  with a fresh capture and its own readings; managed waits for the next
+  transition.
+- A battery setter that may have been submitted and was not confirmed fences
+  every later write until the handback to managed resolves it. Managed reads
+  the policy back and goes on. A battery percentage or a lock notice between
+  the setter and its confirmation does not end it there (`InFlight`); an
+  unplug, a suspend, another user or a lost admission does.
 - The status base reports 3 for any power but battery, and only a step's own
   adapter reading tells the two classified external classes apart. On AC a
   save is compared at both and reconciles at the classes it changed; a step
@@ -3798,9 +3848,11 @@ Native differs from managed in these ways:
   current: in low power, under a locked session, an unknown AC line, a
   competing controller or a fence held by another user, and for a
   preserved aggregate, since the saved-intent reads before it fail.
-  The projection a fan request retains pins its capture's epoch, so it is
-  absent from the next power or session notice until another request
-  retains a projection. The member is also absent until a thermal request
+  The projection a fan request retains keeps its capture. Once that request
+  journaled a setter, a notice that changes nothing leaves it present; a
+  suspend, a resume or another Windows source ends it until another request
+  retains a projection. The battery projection a policy or temporary-charge
+  request retains behaves the same. The member is also absent until a thermal request
   or startup retains this user's policy.
 - AwaitingObservation. Managed publishes it after a policy change until its
   next observation; native derives what that observation would give from

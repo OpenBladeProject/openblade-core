@@ -161,7 +161,8 @@ mode, with Automatic and with manual fans, and publishes `null` levels; it
 never carries earlier levels into that result. RPM, targets,
 GPU offsets and live sensors remain unobserved. The same feature compiles the
 [functional discovery](windows-native-model-contracts.md#finding-the-control-collection)
-of the source-reviewed models, which nothing calls yet.
+of the source-reviewed models, which only the installed read source calls
+(`service-mailbox-observation-v1`).
 
 The legacy guarded adapter retains its full-adapter and active-session
 requirements. The installed mailbox reader instead uses the existing typed
@@ -510,7 +511,10 @@ Each authorization checks, fresh, in this order
 - the lifecycle fence its scope pinned (`Lifecycle::fence_for`), with origin
   commitment, before and after the Windows checks.
   `CleanupScope::OwnedStop` pins the ordinary epoch, so the gate refuses it in
-  low power and any later power or session notice ends it.
+  low power and any later power or session notice ends the keyboard release. A
+  fan or HyperBoost handback that has journaled a setter passes a notice that
+  changes nothing (see "A notice inside a recipe" in
+  [the fan guide](windows-rust-native-fans.md)).
   `CleanupScope::LowPower` pins its suspend generation only, as managed's
   `IsActiveForGeneration` does: a lock or unlock during the suspend leaves it
   admitted, and a resume, a DisplayOn or another suspend ends it;
