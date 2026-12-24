@@ -139,10 +139,19 @@ fn open_service(
         }
     };
     let process = opened(process, registration)?;
-    wait(&process)?;
-    let identity = metadata(&process)?;
+    let identity = identity(&process)?;
+    // It still runs, so it ran all along.
     wait(&process)?;
     Ok((process, identity))
+}
+/// `metadata`, whose failure is a denial only while the process runs. Windows
+/// has no image path for an exited one (error 31), and an exit proves nothing
+/// against the Service: the process is retired.
+fn identity(process: &OwnedHandle) -> Result<Identity, ServiceAuthorityError> {
+    metadata(process).or_else(|error| {
+        wait(process)?;
+        Err(error.into())
+    })
 }
 /// A process's PID, creation time and image path.
 type Identity = (u32, u64, std::path::PathBuf);
@@ -186,15 +195,12 @@ impl InstalledServiceGeneration for Generation {
             || wait(&self.process),
             || {
                 super::verify_origin(&self.origin)?;
-                self.package.borrow_mut().require_current()?;
-                let scm = self.registration.query(&self.command, SERVICE_AUTO_START)?;
-                let availability = classify_service(scm, Some(self.pid));
-                let (pid, created, image) = metadata(&self.process)?;
-                if pid != self.pid.get() || created != self.created || image != self.image {
-                    return Err(ServiceAuthorityError::Denied(deny()));
-                }
-                self.package.borrow_mut().require_current()?;
-                availability
+                observe_retained(
+                    &self.process,
+                    (self.pid, self.created, &self.image),
+                    || self.package.borrow_mut().require_current(),
+                    || self.registration.query(&self.command, SERVICE_AUTO_START),
+                )
             },
         )
     }
@@ -209,8 +215,30 @@ impl InstalledServiceGeneration for Generation {
         unchanged_retained(&self.state, self.origin.lifetime(), || wait(&self.process))
     }
 }
-// Origin/package/query/identity errors stay denied. Operational availability is
-// classified only after the exact immutable configuration has been validated.
+/// Everything `verify_live_process` checks while the retained process runs. It
+/// can end at any point in here. That retires it, unless something is wrong
+/// besides: another registration, or a process that is not the original one.
+fn observe_retained(
+    process: &OwnedHandle,
+    (pid, created, image): (NonZeroU32, u64, &std::path::Path),
+    mut require_current: impl FnMut() -> io::Result<()>,
+    query: impl FnOnce() -> io::Result<crate::scm_identity::ScmEvidence>,
+) -> Result<NonZeroU32, ServiceAuthorityError> {
+    require_current()?;
+    let availability = classify_service(query()?, Some(pid));
+    if matches!(&availability, Err(ServiceAuthorityError::Denied(_))) {
+        return availability;
+    }
+    let actual = identity(process)?;
+    if (actual.0, actual.1, actual.2.as_path()) != (pid.get(), created, image) {
+        return Err(ServiceAuthorityError::Denied(deny()));
+    }
+    require_current()?;
+    availability
+}
+// Origin/package/query/identity errors stay denied, except of a process that has
+// ended. Operational availability is classified only after the exact immutable
+// configuration has been validated.
 pub(super) fn classify_service(
     s: crate::scm_identity::ScmEvidence,
     original: Option<NonZeroU32>,
@@ -388,6 +416,138 @@ mod tests {
         assert_ne!(created, 0);
         assert_eq!(image, std::env::current_exe().unwrap());
         assert!(wait(&process).is_ok());
+    }
+
+    /// A process that runs until the test ends it.
+    struct Running(std::process::Child);
+    impl Running {
+        fn new() -> Self {
+            // It waits for its input, which stays open.
+            Self(
+                std::process::Command::new("cmd.exe")
+                    .args(["/d", "/q", "/k"])
+                    .stdin(std::process::Stdio::piped())
+                    .stdout(std::process::Stdio::null())
+                    .spawn()
+                    .unwrap(),
+            )
+        }
+        fn pid(&self) -> NonZeroU32 {
+            NonZeroU32::new(self.0.id()).unwrap()
+        }
+        fn end(&mut self) {
+            self.0.kill().unwrap();
+            self.0.wait().unwrap();
+        }
+    }
+    impl Drop for Running {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
+    }
+
+    /// Windows still opens an ended process while someone holds it.
+    #[test]
+    fn a_process_that_ended_once_opened_is_retired() {
+        let mut service = Running::new();
+        service.end();
+        assert!(matches!(
+            open_service(service.pid(), || panic!("it opened")),
+            Err(ServiceAuthorityError::Retired)
+        ));
+    }
+
+    #[test]
+    fn a_service_that_ends_during_the_retained_check_is_retired() {
+        for state in [SERVICE_RUNNING, SERVICE_STOP_PENDING, SERVICE_STOPPED] {
+            let mut service = Running::new();
+            let pid = service.pid();
+            let Ok((process, (_, created, image))) = open_service(pid, || panic!("it runs")) else {
+                panic!("own child");
+            };
+            let sticky = Cell::new(0);
+            let mut check = |ends: bool, evidence| {
+                verify_retained(
+                    &sticky,
+                    || wait(&process),
+                    || {
+                        observe_retained(
+                            &process,
+                            (pid, created, &image),
+                            || Ok(()),
+                            || {
+                                if ends {
+                                    service.end();
+                                }
+                                Ok(evidence)
+                            },
+                        )
+                    },
+                )
+            };
+            assert!(matches!(
+                check(false, scm(SERVICE_RUNNING, pid.get(), true)),
+                Ok(checked) if checked == pid
+            ));
+            assert!(matches!(
+                check(true, scm(state, pid.get(), true)),
+                Err(ServiceAuthorityError::Retired)
+            ));
+            assert_eq!(sticky.get(), 1);
+        }
+    }
+
+    #[test]
+    fn an_exit_excuses_neither_another_registration_nor_another_process() {
+        let mut service = Running::new();
+        let pid = service.pid();
+        let Ok((process, (_, created, image))) = open_service(pid, || panic!("it runs")) else {
+            panic!("own child");
+        };
+        let observe = |created, evidence| {
+            observe_retained(&process, (pid, created, &image), || Ok(()), || Ok(evidence))
+        };
+        assert!(matches!(
+            observe(created + 1, scm(SERVICE_RUNNING, pid.get(), true)),
+            Err(ServiceAuthorityError::Denied(_))
+        ));
+        service.end();
+        for evidence in [
+            scm(SERVICE_STOPPED, 0, false),
+            scm(SERVICE_RUNNING, pid.get() + 4, true),
+        ] {
+            let sticky = Cell::new(0);
+            let waited = Cell::new(false);
+            // It ended after the first wait.
+            let running_at_first = || {
+                if waited.replace(true) {
+                    wait(&process)
+                } else {
+                    Ok(())
+                }
+            };
+            assert!(matches!(
+                verify_retained(&sticky, running_at_first, || observe(created, evidence)),
+                Err(ServiceAuthorityError::Denied(_))
+            ));
+            assert_eq!(sticky.get(), 2);
+        }
+    }
+
+    #[test]
+    fn a_running_process_that_cannot_be_identified_is_denied() {
+        // A handle that may only wait answers no question about its process.
+        // SAFETY: a plain open of this process; a non-null result is owned.
+        let process = unsafe {
+            let raw = OpenProcess(PROCESS_SYNCHRONIZE, 0, std::process::id());
+            assert!(!raw.is_null());
+            OwnedHandle::from_raw_handle(raw)
+        };
+        assert!(matches!(
+            identity(&process),
+            Err(ServiceAuthorityError::Denied(error)) if error.raw_os_error() == Some(5)
+        ));
     }
 
     #[test]
