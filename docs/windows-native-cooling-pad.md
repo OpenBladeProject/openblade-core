@@ -117,6 +117,9 @@ formed, is out of range, manages nothing or lets applications ask for cooling.
 The status then shows the default profiles and says so, the laptop's requests
 are refused, and the pad uses the settings of its own page
 ([a refused configuration](windows-native-thermal-mutation.md#a-refused-configuration)).
+For the owner: one damaged pad entry turns off the laptop controls and shows the
+default profiles, and the pad keeps following its own page, until the saved
+files are replaced.
 OpenBlade does not repair the files. The entry goes away when `profiles.json`, `battery-preferences.json` and
 `battery-configuration.commit.json` are replaced together by an earlier valid set
 while the Service is stopped; the third binds the other two by hash, so an
