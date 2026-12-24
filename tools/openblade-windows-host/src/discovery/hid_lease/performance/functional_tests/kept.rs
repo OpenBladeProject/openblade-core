@@ -15,7 +15,13 @@ const PAUSES: [u64; 7] = [15, 30, 60, 120, 240, 300, 300];
 impl Laptop {
     /// One installed job: it finds the collection and closes it.
     pub(super) async fn found(self: &Rc<Self>, kept: &Kept) -> Result<(), Refusal> {
-        let job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
+        self.asked(kept, false).await
+    }
+
+    /// `found`, for an explicit check or a mutation with `at_once`.
+    async fn asked(self: &Rc<Self>, kept: &Kept, at_once: bool) -> Result<(), Refusal> {
+        let mut job = Job::for_tests(Instant::now() + MAX_OBSERVATION);
+        job.queries.at_once = at_once;
         if self.cancelled.load(Ordering::Relaxed) {
             job.stop_for_tests();
         }
@@ -209,6 +215,28 @@ async fn a_failed_attempt_is_repeated_after_a_growing_pause() {
     assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
     tokio::time::sleep(Duration::from_secs(15)).await;
     assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+}
+
+/// An explicit check and a mutation do not wait for the pause, which an
+/// ordinary read still does after them. Their failure doubles it, and their
+/// success ends it.
+#[tokio::test(start_paused = true)]
+async fn only_a_job_that_asks_at_once_does_not_wait_for_the_pause() {
+    let laptop = Rc::new(Laptop::new(row("RZ09-0508"), &[Answer::Silence]));
+    let kept = Kept::new();
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::NoAnswer));
+    let sent = laptop.sent_ids().len();
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
+    assert_eq!(laptop.sent_ids().len(), sent);
+    assert_eq!(laptop.asked(&kept, true).await, Err(Refusal::NoAnswer));
+    assert_eq!(laptop.sent_ids().len(), sent + 1);
+    // The second failure in a row, so 30 s.
+    let until = Instant::now() + Duration::from_secs(30);
+    tokio::time::sleep_until(until - Duration::from_millis(1)).await;
+    assert_eq!(laptop.found(&kept).await, Err(Refusal::Paused));
+    laptop.collections[0].answer.set(COHERENT);
+    assert_eq!(laptop.asked(&kept, true).await, Ok(()));
+    assert_eq!(laptop.found(&kept).await, Ok(()));
 }
 
 /// A kept collection that stays silent is an ordinary failed read: it ends

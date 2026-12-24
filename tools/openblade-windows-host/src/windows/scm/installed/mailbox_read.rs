@@ -2659,6 +2659,7 @@ impl ReadSource {
                     .observe_with_queries(
                         deadline,
                         crate::discovery::performance::Queries {
+                            at_once: explicit,
                             thermal_reads: Some(source.thermal_pause.reads()),
                             #[cfg(feature = "service-keyboard-driver-mode-read-v1")]
                             device_mode: asked.is_some(),

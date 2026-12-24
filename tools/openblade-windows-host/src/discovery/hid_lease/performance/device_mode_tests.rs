@@ -24,6 +24,8 @@ pub(crate) struct KeyboardIo {
     pub(crate) stall: AtomicBool,
     /// Answers no getter at all.
     pub(crate) silent: AtomicBool,
+    /// `Queries::at_once` of each job.
+    pub(crate) at_once: Mutex<Vec<bool>>,
     pub(crate) fail_verify: AtomicUsize,
     pub(crate) verifies: AtomicUsize,
     pub(crate) sent: Mutex<Vec<(u8, u8, Vec<u8>)>>,
@@ -40,6 +42,7 @@ impl KeyboardIo {
             envelope: Mutex::new((FRAME_LENGTH, 0)),
             stall: AtomicBool::new(false),
             silent: AtomicBool::new(false),
+            at_once: Mutex::default(),
             fail_verify: AtomicUsize::new(0),
             verifies: AtomicUsize::new(0),
             sent: Mutex::default(),
@@ -167,6 +170,7 @@ pub(crate) fn keyboard_io_worker(
             let Some(admission) = authorize() else {
                 return Ok(None);
             };
+            io.at_once.lock().unwrap().push(job.queries.at_once);
             let mut reader = Reader::new(KeyboardPort::new(io.clone()), admission);
             tokio::runtime::Builder::new_current_thread()
                 .enable_time()

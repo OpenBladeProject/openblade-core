@@ -214,6 +214,23 @@ async fn an_explicit_check_reads_at_once_and_still_counts() {
     assert!(!rig.source.thermal_pause_holds_for_tests());
 }
 
+/// Only an explicit check asks at once (`Queries::at_once`): a poll and the
+/// Service's own reads wait for `functional::kept`'s pause.
+#[tokio::test]
+async fn only_an_explicit_check_asks_at_once() {
+    let rig = Rig::new();
+    rig.reply(DRIVER);
+    assert!(check(&rig).await.is_some());
+    assert!(rig.observe().await.is_some());
+    let (_, owed) = {
+        rig.custody.lifecycle.fetch_add(1, Ordering::AcqRel);
+        rig.source.verification_read(&rig.publisher).unwrap()
+    };
+    owed.await.unwrap();
+    assert!(serve(&rig, 2).await.is_some());
+    assert_eq!(*rig.io.at_once.lock().unwrap(), [true, false, false, false]);
+}
+
 /// A live-reading mask is what makes an ObserveState a poll.
 #[test]
 fn only_an_observe_state_without_live_readings_is_an_explicit_check() {

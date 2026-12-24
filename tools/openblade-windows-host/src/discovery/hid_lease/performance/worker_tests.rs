@@ -169,6 +169,33 @@ pub(crate) fn in_memory_worker(run: impl Fn() -> io::Result<()> + Send + Sync + 
     Worker::new(move |_| run().map(|()| None), None)
 }
 
+/// A mutation's job asks at once (`Queries::at_once`), and an ordinary
+/// observation does not.
+#[cfg(feature = "service-thermal-mutation-v1")]
+#[tokio::test]
+async fn thermal_reads_of_a_mutation_job_ask_at_once() {
+    let asked = Arc::new(Mutex::new(Vec::new()));
+    let jobs = asked.clone();
+    let worker = Worker::<ReadAdmission>::new(
+        move |job| {
+            jobs.lock().unwrap().push(job.queries.at_once);
+            Ok(None)
+        },
+        None,
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let reads = super::ThermalReads::new(|_| {});
+    assert!(
+        worker
+            .mutate(deadline, None, reads)
+            .await
+            .unwrap()
+            .is_none()
+    );
+    assert!(worker.observe(deadline, None).await.unwrap().is_none());
+    assert_eq!(*asked.lock().unwrap(), [true, false]);
+}
+
 #[tokio::test]
 async fn firmware_worker_drop_revokes_before_or_during_submission() {
     for (at, submitted) in [(BlockAt::Verify, 0), (BlockAt::Submit, 1)] {

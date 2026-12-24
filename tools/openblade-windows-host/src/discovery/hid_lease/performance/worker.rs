@@ -66,6 +66,10 @@ impl<A> Reading<A> {
 /// field order.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Queries {
+    /// The caller does not wait for the pause after a failed functional
+    /// discovery (`functional::kept`): an explicit check, or a mutation's
+    /// job. Its failure still counts.
+    pub(crate) at_once: bool,
     /// Told how the job's thermal reads end (`thermal_reads`).
     #[cfg(feature = "service-mailbox-observation-v1")]
     pub(crate) thermal_reads: Option<ThermalReads>,
@@ -259,6 +263,7 @@ impl<A: ObservationProof> Worker<A> {
     ) -> io::Result<Option<Reading<A>>> {
         #[allow(clippy::needless_update)] // The other members are features.
         let queries = Queries {
+            at_once: true,
             thermal_reads: Some(thermal_reads),
             ..Queries::default()
         };

@@ -367,6 +367,7 @@ fn the_shared_job_sends_the_query_last_and_only_when_asked() {
         let worker = fan_io_worker(io.clone(), || Some(ADMISSION));
         let sends = McuQuerySends::default();
         let queries = Queries {
+            at_once: false,
             thermal_reads: None,
             fan_rpm: Some(super::FanPairSends::default()),
             mcu_version: asked.then(|| sends.clone()),
@@ -418,6 +419,7 @@ fn an_unread_supply_query_costs_only_the_queries_after_it() {
     let mcu = McuQuerySends::default();
     let supply = SupplySends::default();
     let queries = Queries {
+        at_once: false,
         thermal_reads: None,
         fan_rpm: Some(super::FanPairSends::default()),
         mcu_version: Some(mcu.clone()),

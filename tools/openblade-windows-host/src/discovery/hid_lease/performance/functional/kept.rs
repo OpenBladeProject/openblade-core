@@ -11,6 +11,9 @@
 //! doubles with each failure in a row, as after the installed read source's
 //! other unconfirmed queries (`query_backoff`). An attempt that this host ended
 //! itself, by a lost admission or a stopped worker, is no failure of theirs.
+//! Only a job that asks at once (`Queries::at_once`), an explicit check or a
+//! mutation's, does not wait for the pause; its failure lengthens it all the
+//! same.
 use super::*;
 use crate::discovery::hid_lease::performance::worker::Job;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -56,12 +59,13 @@ impl Kept {
     }
 
     /// The collection chosen among the same candidates. `None` asks for a
-    /// discovery.
-    fn recall(&self, candidates: &Candidates) -> Result<Option<Choice>, Refusal> {
+    /// discovery. A job that asks `at_once` does not wait for the pause.
+    fn recall(&self, candidates: &Candidates, at_once: bool) -> Result<Option<Choice>, Refusal> {
         let state = self.state();
-        if state
-            .failed(candidates)
-            .is_some_and(|failed| Instant::now() < failed.until)
+        if !at_once
+            && state
+                .failed(candidates)
+                .is_some_and(|failed| Instant::now() < failed.until)
         {
             return Err(Refusal::Paused);
         }
@@ -110,7 +114,7 @@ pub(in super::super) async fn find<'s, S: ProbeSource, A: ObservationProof>(
     let time = job.limit().deadline;
     let candidates = Candidates::admitted(source, &mut *authorize, admission, job.limit());
     let recalled = candidates.and_then(|candidates| {
-        let chosen = kept.recall(&candidates)?;
+        let chosen = kept.recall(&candidates, job.queries.at_once)?;
         Ok((candidates, chosen))
     });
     let (candidates, chosen) = match recalled {
