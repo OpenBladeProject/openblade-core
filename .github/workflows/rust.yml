@@ -1542,7 +1542,15 @@ jobs:
               # Every fan request, drift and settle test, those under Silent included.
               ($fanCurve + 'mutation::fan_'),
               ($fanCurve + 'a_fan_request'),
-              ($fanCurve + 'thermal_drift'))) {
+              ($fanCurve + 'thermal_drift'),
+              # The 38 source-reviewed laptops: what the Service publishes and
+              # how it finds and reads the collection in the packaged
+              # composition, the former in the read-only one too, and the latter
+              # on the discovery tool.
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'reviewed'),
+              @('openblade-windows-service-candidate', 'service-temporary-charge-v1', 'functional_tests'),
+              @('openblade-windows-service-candidate', 'service-mailbox-observation-v1', 'reviewed'),
+              @('openblade-windows-discovery', 'firmware-performance-compile-check', 'functional_tests'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }
@@ -1692,8 +1700,7 @@ jobs:
               @('openblade-windows-service-candidate', 'service-battery-policy-v1'),
               @('openblade-windows-service-candidate', 'service-temporary-charge-v1'),
               @('openblade-windows-service-candidate', 'service-profiles-v1'),
-              # The read-only observation lane alone carries older unused-code
-              # warnings, so the Driver-mode read is linted beside every write.
+              # The Driver-mode read beside every write.
               @('openblade-windows-service-candidate', 'service-keyboard-driver-mode-read-v1,service-profiles-v1'),
               # The live readings alone, which gate the code only they use.
               @('openblade-windows-service-candidate', 'service-live-readings-v1'),
@@ -1839,7 +1846,10 @@ jobs:
               @('openblade-windows-service-candidate', 'service-cooling-pad-v1,service-hyperboost-v1,service-fan-curve-v1,service-diagnostics-export-v1,service-lighting-policy-v1,service-gpu-clock-tuning-v1'),
               # Every feature the finished native Service ships, as in the test
               # lanes.
-              @('openblade-windows-service-candidate', 'service-thermal-convergence-v1,service-power-observation-v1,service-gpu-clock-tuning-v1,service-fan-stop-automatic-v1,service-fan-curve-v1,service-hyperboost-v1,service-lighting-restore-v1,service-dynamic-lighting-v1,service-special-key-bindings-v1,service-brightness-hid-usage-v1,service-lifecycle-shutdown-v1,service-session-power-relay-v1,service-firmware-override-v1,service-diagnostics-export-v1,service-cooling-pad-v1'))) {
+              @('openblade-windows-service-candidate', 'service-thermal-convergence-v1,service-power-observation-v1,service-gpu-clock-tuning-v1,service-fan-stop-automatic-v1,service-fan-curve-v1,service-hyperboost-v1,service-lighting-restore-v1,service-dynamic-lighting-v1,service-special-key-bindings-v1,service-brightness-hid-usage-v1,service-lifecycle-shutdown-v1,service-session-power-relay-v1,service-firmware-override-v1,service-diagnostics-export-v1,service-cooling-pad-v1'),
+              # The read-only observation, which publishes the source-reviewed
+              # laptops without any writer.
+              @('openblade-windows-service-candidate', 'service-mailbox-observation-v1'))) {
             if ($lanes++ % $slices -ne $slice) { continue }
             $ran++
             cargo clippy --locked --manifest-path $manifest --target $env:CANDIDATE_TARGET --bin $lane[0] --features $lane[1] --all-targets -- -D warnings

@@ -2886,6 +2886,10 @@ impl ReadSource {
             {
                 observed = source.current_policy(observed)?;
             }
+            #[cfg(not(feature = "service-thermal-mutation-v1"))]
+            {
+                observed = source.project_device(observed);
+            }
             observed.set_observation_revision(publisher.borrow().active.revision());
             if !observed.has_fresh_mailbox_read() {
                 return Ok(None);
