@@ -19,7 +19,7 @@ use super::restore::Automatic;
 use super::*;
 use crate::installed::readiness::{
     mailbox_read::ReadSource,
-    thermal_drift::Exclusion,
+    thermal_drift::{Exclusion, Mode},
     thermal_mutation::{Classes, Stepped, profiles::Reading},
 };
 use openblade_domain::automation::UNCLASSIFIED_EXTERNAL;
@@ -29,12 +29,10 @@ pub(in super::super::super) struct LightingStep {
     pub(in super::super::super) sid: String,
     pub(in super::super::super) session: u32,
     pub(in super::super::super) classes: Classes,
-    /// The trigger applies over lighting changed outside OpenBlade, as a
-    /// user's activation does (managed `preserveObservedExternalChanges:
-    /// false`). A step does so too until one has applied this user's lighting
-    /// (`Session::started`), however the startup of performance and fans
-    /// stands (`triggers::Startup`), as the battery step does.
-    pub(in super::super::super) over_drift: bool,
+    /// The trigger's own, as the battery step's: the step applies over
+    /// lighting changed outside OpenBlade until one has applied this user's
+    /// lighting (`Started`).
+    pub(in super::super::super) mode: Mode,
     pub(in super::super::super) deadline: Instant,
 }
 
@@ -63,7 +61,7 @@ impl Runtime {
             sid,
             session,
             classes,
-            over_drift,
+            mode,
             deadline,
         } = step;
         verify_retained_failure(&self.fatal)?;
@@ -94,7 +92,7 @@ impl Runtime {
         if let Some(pause) = self.write_pause(reader) {
             return Ok(Stepped::new(Outcome::blocked(pause), None));
         }
-        let over_drift = over_drift || !self.lighting.started.borrow().contains(&sid);
+        let over_drift = self.lighting.started.borrow().mode(&sid, mode) == Mode::Overwrite;
         let (storage, fresh) =
             match self.capture_following(&sid, session, reader.custody(), over_drift)? {
                 Automatic::Write(storage, fresh) => (storage, fresh),
@@ -168,7 +166,7 @@ impl Runtime {
         drawn.sent.set(submitted);
         if lit.outcome.status == APPLIED {
             let lighting = &self.lighting;
-            lighting.started.borrow_mut().insert(sid);
+            lighting.started.borrow_mut().mark(&sid);
             lighting.pending.borrow_mut().take();
             // The user's request owns the renderer only while its override is
             // what the keyboard shows.
@@ -200,7 +198,7 @@ impl Runtime {
     /// competing controller drops the reconciliation it was owed
     /// (`Runtime::drop_for_controller`).
     pub(in super::super::super) fn end_lighting_startup(&self, sid: &str) {
-        self.lighting.started.borrow_mut().insert(sid.to_owned());
+        self.lighting.started.borrow_mut().mark(sid);
     }
     /// Forgets whose lighting was applied, as a Service restart does.
     #[cfg(test)]
