@@ -626,7 +626,10 @@ fn a_held_record_or_stage_ends_a_seal_that_a_later_start_finishes() {
             let holder = Oplock::attributes(&attempts.path(&held));
             let error = attempts.start().unwrap_err();
             assert!(crate::held_file::outlasted(&error), "{held}: {error:?}");
-            holder.break_requested().then_some(attempts)
+            // The holder goes first: removing the fixture would wait on it.
+            let asked = holder.break_requested();
+            drop(holder);
+            asked.then_some(attempts)
         });
         assert_eq!(attempts.history().undrained, Undrained::of(&[]), "{held}");
         attempts.finish();
