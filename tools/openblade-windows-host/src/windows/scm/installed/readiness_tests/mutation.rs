@@ -4,6 +4,12 @@ use super::*;
 #[cfg(feature = "service-fan-mutation-v2")]
 #[path = "cleanup_admission.rs"]
 mod cleanup_admission;
+#[cfg(all(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[path = "control_readings.rs"]
+mod control_readings;
 #[cfg(feature = "service-cooling-pad-v1")]
 #[path = "cooling_pad.rs"]
 mod cooling_pad;
@@ -9773,7 +9779,11 @@ async fn battery_correction_sibling_publication_does_not_extend_battery_history(
         .await["result"]["status"],
         1
     );
-    tokio::time::sleep(Duration::from_millis(4000)).await;
+    let window = crate::installed::readiness::mailbox_read::control_readings::BATTERY_WINDOW;
+    r.held(HeldClock::CatchUp, async {
+        tokio::time::advance(window - Duration::from_secs(1)).await;
+    })
+    .await;
     assert_eq!(r.set(245, value(1, 1)).await["result"]["status"], 1);
     tokio::time::sleep(Duration::from_millis(1100)).await;
     let status = r.get().await;
@@ -10031,16 +10041,20 @@ async fn battery_publication_policy_confirmation_does_not_renew_temporary_age() 
         .await["result"]["status"],
         1
     );
-    // The status request ages the policy by 3.2 s inside a held exchange, so the
-    // observation it starts always finishes: on a clock the test paused, the
-    // observer would race the request's refresh budget, which skips to its
-    // deadline as soon as the Service waits on the observer's thread.
+    // The policy ages inside a held exchange until the temporary reading taken
+    // before it left the window, so the observation it starts always finishes:
+    // on a clock the test paused, the observer would race the request's
+    // refresh budget, which skips to its deadline as soon as the Service waits
+    // on the observer's thread.
     let status = r
         .held(
             HeldClock::CatchUp,
             Box::pin(async {
-                tokio::time::advance(Duration::from_millis(3200)).await;
-                r.get().await
+                let window =
+                    crate::installed::readiness::mailbox_read::control_readings::BATTERY_WINDOW;
+                tokio::time::advance(window - Duration::from_millis(1800)).await;
+                r.get().await;
+                r.request(json!({"operation":"observeState","version":94,"requestId":"dddddddd-bbbb-cccc-dddd-000000000405","includeLiveReadings":false,"requestedLiveReadings":0,"effectiveLiveReadings":0})).await
             }),
         )
         .await;

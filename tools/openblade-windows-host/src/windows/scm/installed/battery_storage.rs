@@ -129,10 +129,11 @@ impl Storage {
             .lock()
             .is_ok_and(|s| s.battery_temporary == Some(true))
     }
-    pub(in super::super) fn clear_battery_temporary(&self) {
-        if let Ok(mut state) = self.state.lock() {
-            state.battery_temporary = None;
-        }
+    /// Ends the temporary full charge intent; whether there was one.
+    pub(in super::super) fn clear_battery_temporary(&self) -> bool {
+        self.state
+            .lock()
+            .is_ok_and(|mut state| state.battery_temporary.take() == Some(true))
     }
     /// Clears the intent at an automatic source cancel's claim, and records
     /// it with the cancellation reservation the claim leaves in place, for

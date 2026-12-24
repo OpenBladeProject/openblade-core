@@ -91,6 +91,11 @@ impl Rig {
         let source = ReadSource::compose(custody.clone(), move |lease| {
             keyboard_io_worker(device, move || lease.authorize())
         });
+        #[cfg(any(
+            feature = "service-battery-policy-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
+        let source = source.without_control_readings_for_tests();
         let publisher = watch::channel(Arc::new(Publication {
             active: status(0),
             inactive: status(1),

@@ -335,7 +335,8 @@ pub(super) use keyboard::{Boundary, INTERVAL, Release};
 pub(super) use low_power::MAXIMUM_AGE as LOW_POWER_MAXIMUM_AGE;
 #[cfg(all(test, feature = "service-thermal-convergence-v1"))]
 pub(super) use triggers::reapply::{
-    FANS_BRIDGE, IN_FLIGHT, NOT_RETIRED, PENDING, PERFORMANCE_BRIDGE, UNCLASSIFIED,
+    BATTERY_UNAPPLIED, FANS_BRIDGE, IN_FLIGHT, NOT_RETIRED, PENDING, PERFORMANCE_BRIDGE,
+    UNCLASSIFIED,
 };
 #[cfg(all(test, feature = "service-profile-triggers-v1"))]
 pub(super) use triggers::{
@@ -1258,6 +1259,8 @@ impl Runtime {
             step_replies: Rc::default(),
         };
         runtime.retain_write_fence(mailbox);
+        #[cfg(feature = "service-battery-policy-v1")]
+        runtime.retain_battery_readings(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
         runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]
@@ -1408,6 +1411,8 @@ impl Runtime {
     pub(super) fn native(origin: Arc<Origin>, mailbox: &MailboxSource) -> Self {
         let runtime = Self::native_parts(origin, mailbox);
         runtime.retain_write_fence(mailbox);
+        #[cfg(feature = "service-battery-policy-v1")]
+        runtime.retain_battery_readings(mailbox);
         #[cfg(feature = "service-lighting-policy-v1")]
         runtime.retain_public_status(mailbox);
         #[cfg(feature = "service-gpu-clock-tuning-v1")]

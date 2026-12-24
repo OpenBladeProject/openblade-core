@@ -40,6 +40,12 @@
 //! explicit tuning applies over them, or the management is relinquished. A
 //! GPU half a step dropped at its bound may have landed: its target settles
 //! like a preset's (`submitted`).
+//!
+//! The battery policy and the temporary full charge are compared with their
+//! last readings alone (`observe_battery`): no reconciliation applies saved
+//! battery intent, so none compares it, and a value that already differed
+//! when the Service started is only the baseline. Managed compares that first
+//! reading with the saved policy in its startup transition.
 use super::thermal_mutation::PENDING_OTHER;
 use openblade_domain::{
     fan_recipe::Plan,
@@ -53,6 +59,8 @@ use tokio::time::Instant;
 /// Managed `DeviceSubsystem.Performance` and `DeviceSubsystem.Fans`.
 pub(super) const PERFORMANCE: i32 = 0;
 pub(super) const FANS: i32 = 1;
+/// Managed `DeviceSubsystem.Battery`.
+pub(super) const BATTERY: i32 = 2;
 /// Managed `DeviceSubsystem.Lighting`.
 #[cfg(feature = "service-lighting-restore-v1")]
 pub(super) const LIGHTING: i32 = 3;
@@ -182,8 +190,22 @@ struct Own {
     gpu: Option<GpuClockOffsets>,
 }
 
+/// Managed `ConfirmedStateDriftTracker`'s battery baseline. Each getter is
+/// compared on its own, so a reading that lacks one is no evidence of it.
+#[derive(Debug, Default)]
+struct Battery {
+    external: bool,
+    policy: Option<u8>,
+    temporary: Option<bool>,
+    /// What a setter may have left without a readback of its own
+    /// (`Tracker::submitted`).
+    submitted_policy: Option<u8>,
+    submitted_temporary: Option<bool>,
+}
+
 #[derive(Debug, Default)]
 pub(super) struct Tracker {
+    battery: Battery,
     performance: bool,
     fans: bool,
     preset: Option<i32>,
@@ -265,6 +287,21 @@ fn changed(latched: bool, next: Option<bool>, own: Option<bool>) -> bool {
         (None, None) => latched,
         _ => true,
     }
+}
+
+/// Whether `read` differs from `baseline`, which it replaces. A value that a
+/// submitted setter of OpenBlade's would leave is OpenBlade's own; the first
+/// reading after that setter settles it either way.
+fn battery_changed<T: Copy + PartialEq>(
+    read: Option<T>,
+    baseline: &mut Option<T>,
+    submitted: &mut Option<T>,
+) -> bool {
+    let Some(read) = read else {
+        return false;
+    };
+    let own = submitted.take() == Some(read);
+    baseline.replace(read).is_some_and(|last| last != read) && !own
 }
 
 impl Tracker {
@@ -557,12 +594,54 @@ impl Tracker {
         [
             (self.performance || self.gpu_external, PERFORMANCE),
             (self.fans, FANS),
+            (self.battery.external, BATTERY),
             #[cfg(feature = "service-lighting-restore-v1")]
             (self.lighting, LIGHTING),
         ]
         .into_iter()
         .filter_map(|(changed, subsystem)| changed.then_some(subsystem))
         .collect()
+    }
+
+    /// Managed `ObserveBattery` of a reading of the raw policy and the
+    /// temporary charge, each `None` when it was not read. The first reading
+    /// of each only sets its baseline, as for the thermal pair.
+    pub(super) fn observe_battery(&mut self, policy: Option<u8>, temporary: Option<bool>) {
+        let battery = &mut self.battery;
+        battery.external |=
+            battery_changed(policy, &mut battery.policy, &mut battery.submitted_policy);
+        battery.external |= battery_changed(
+            temporary,
+            &mut battery.temporary,
+            &mut battery.submitted_temporary,
+        );
+    }
+
+    /// A battery setter toward these values may be submitted, as `submitted`.
+    pub(super) fn submitted_battery(&mut self, policy: Option<u8>, temporary: Option<bool>) {
+        self.battery.submitted_policy = policy.or(self.battery.submitted_policy);
+        self.battery.submitted_temporary = temporary.or(self.battery.submitted_temporary);
+    }
+
+    /// Managed `ConfirmIntentional(Battery, matched: true)`: a readback
+    /// confirmed these values as OpenBlade's own.
+    pub(super) fn own_battery(&mut self, policy: Option<u8>, temporary: Option<bool>) {
+        let battery = &mut self.battery;
+        battery.external = false;
+        if policy.is_some() {
+            battery.policy = policy;
+            battery.submitted_policy = None;
+        }
+        if temporary.is_some() {
+            battery.temporary = temporary;
+            battery.submitted_temporary = None;
+        }
+    }
+
+    /// The temporary charge OpenBlade wanted ended (managed
+    /// `RetireCompletedTemporaryFullCharge`), so reading it off is no change.
+    pub(super) fn end_temporary_charge(&mut self) {
+        self.battery.temporary = Some(false);
     }
 
     /// Whether lighting changed outside OpenBlade (`lighting_drift`).
@@ -916,6 +995,69 @@ mod tests {
         // A latch stays until OpenBlade's own readback clears it.
         tracker.observe(O::SilentAutomatic);
         assert_eq!(tracker.external(), [PERFORMANCE, FANS]);
+    }
+
+    /// Each battery getter is compared with its own last value, and one that
+    /// was not read is no evidence.
+    #[test]
+    fn a_battery_value_that_changed_is_external_until_openblade_confirms_its_own() {
+        let mut tracker = Tracker::default();
+        tracker.observe_battery(Some(0xc1), None);
+        tracker.observe_battery(None, Some(false));
+        tracker.observe_battery(Some(0xc1), Some(false));
+        assert!(tracker.external().is_empty());
+        tracker.observe_battery(None, Some(true));
+        assert_eq!(tracker.external(), [BATTERY]);
+        tracker.observe_battery(Some(0xc1), Some(true));
+        assert_eq!(tracker.external(), [BATTERY]);
+        tracker.own_battery(Some(0x50), None);
+        assert!(tracker.external().is_empty());
+        tracker.observe_battery(Some(0x50), Some(true));
+        assert!(tracker.external().is_empty());
+        tracker.observe_battery(Some(0xc1), None);
+        assert_eq!(tracker.external(), [BATTERY]);
+    }
+
+    /// A setter left without a readback may have landed, so the first reading
+    /// after it is OpenBlade's own if it shows the target, and settles it.
+    #[test]
+    fn a_submitted_battery_setter_is_settled_by_the_next_reading() {
+        let submitted = || {
+            let mut tracker = Tracker::default();
+            tracker.observe_battery(Some(0xc1), Some(false));
+            tracker.submitted_battery(Some(0xc6), None);
+            tracker.submitted_battery(None, Some(true));
+            tracker
+        };
+        let mut landed = submitted();
+        landed.observe_battery(Some(0xc6), Some(true));
+        assert!(landed.external().is_empty());
+        let mut lost = submitted();
+        lost.observe_battery(Some(0xc1), Some(false));
+        assert!(lost.external().is_empty());
+        lost.observe_battery(Some(0xc6), None);
+        assert_eq!(lost.external(), [BATTERY]);
+        let mut other = submitted();
+        other.observe_battery(Some(0x50), None);
+        assert_eq!(other.external(), [BATTERY]);
+        // Its own readback settles it at once.
+        let mut confirmed = submitted();
+        confirmed.own_battery(Some(0xc6), Some(true));
+        confirmed.observe_battery(Some(0xc1), None);
+        confirmed.observe_battery(Some(0xc6), None);
+        assert_eq!(confirmed.external(), [BATTERY]);
+    }
+
+    /// The end of a charge OpenBlade wanted is no change; a later start is.
+    #[test]
+    fn the_end_of_a_wanted_charge_is_not_external() {
+        let mut tracker = Tracker::default();
+        tracker.own_battery(None, Some(true));
+        tracker.end_temporary_charge();
+        tracker.observe_battery(None, Some(false));
+        assert!(tracker.external().is_empty());
+        tracker.observe_battery(None, Some(true));
+        assert_eq!(tracker.external(), [BATTERY]);
     }
 
     /// The preset a battery reconciliation leaves waiting is what the next one

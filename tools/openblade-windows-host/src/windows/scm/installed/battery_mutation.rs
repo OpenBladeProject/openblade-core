@@ -1,4 +1,6 @@
 //! Exact0581 installed battery request, retaining the shared worker and owner.
+#[cfg(feature = "service-battery-policy-v1")]
+use super::super::mailbox_read::control_readings::{BATTERY_WINDOW, BatterySink};
 use super::*;
 use crate::discovery::performance::mutation::RecordPins;
 use crate::thermal_history::Entry;
@@ -12,18 +14,27 @@ pub(super) struct BatteryObservation {
     temporary: Option<(bool, Instant)>,
 }
 impl BatteryObservation {
-    fn current<T: Copy>(value: Option<(T, Instant)>, now: Instant) -> Option<T> {
+    fn current<T: Copy>(
+        value: Option<(T, Instant)>,
+        now: Instant,
+        window: std::time::Duration,
+    ) -> Option<T> {
         value
-            .filter(|(_, at)| {
-                now.saturating_duration_since(*at) < super::super::mailbox_read::RETENTION_WINDOW
-            })
+            .filter(|(_, at)| now.saturating_duration_since(*at) < window)
             .map(|(v, _)| v)
     }
     fn projection(&self, now: Instant) -> Option<(u8, Option<bool>)> {
+        self.projection_within(now, super::super::mailbox_read::RETENTION_WINDOW)
+    }
+    fn projection_within(
+        &self,
+        now: Instant,
+        window: std::time::Duration,
+    ) -> Option<(u8, Option<bool>)> {
         // v94 requires policy/protection when a battery group is present.
         // A still-young TFC observation remains internally retained at its own age.
-        let raw = Self::current(self.policy, now)?;
-        let temporary = Self::current(self.temporary, now);
+        let raw = Self::current(self.policy, now, window)?;
+        let temporary = Self::current(self.temporary, now, window);
         // The managed contract cannot represent Off + TFC true. Preserve both
         // observations internally; expose the conflicting group as unavailable.
         if raw == 0x50 && temporary == Some(true) {
@@ -171,6 +182,8 @@ pub(super) struct BatteryPermit {
     pins: RecordPins,
     settled: Arc<SettledPins>,
     observation: Arc<Mutex<BatteryObservation>>,
+    #[cfg(feature = "service-profile-triggers-v1")]
+    drift: Arc<Mutex<thermal_drift::Tracker>>,
     prepared: AtomicBool,
     confirmed: AtomicBool,
     joined: AtomicBool,
@@ -508,6 +521,8 @@ impl Permit for BatteryPermit {
         if progress == 0 {
             self.prepared.store(true, Ordering::Release);
         }
+        #[cfg(feature = "service-profile-triggers-v1")]
+        self.record_drift(progress);
         if matches!(progress, 62 | 63 | 72 | 73) {
             let basic = self
                 .record
@@ -538,7 +553,16 @@ impl Permit for BatteryPermit {
     }
     fn observe_battery_temporary(&self, temporary: bool) {
         if !temporary {
-            self.storage.clear_battery_temporary();
+            let retired = self.storage.clear_battery_temporary();
+            // The end of a charge OpenBlade wanted, or one its automatic
+            // cancel came to end, is no change outside OpenBlade.
+            #[cfg(feature = "service-profile-triggers-v1")]
+            if (retired || self.origin.is_some())
+                && let Ok(mut drift) = self.drift.lock()
+            {
+                drift.end_temporary_charge();
+            }
+            let _ = retired;
         }
         if let Ok(mut v) = self.observation.lock() {
             v.temporary = Some((temporary, Instant::now()));
@@ -576,6 +600,78 @@ impl Permit for BatteryPermit {
             return Ok(Settlement::Unresolved(e));
         }
         Ok(Settlement::Complete)
+    }
+}
+#[cfg(feature = "service-profile-triggers-v1")]
+impl BatteryPermit {
+    /// Managed `ConfirmIntentional(Battery, matched: true)` for the target an
+    /// independent readback confirmed (62, 63, 72 and 73), and what a setter
+    /// about to be submitted would leave (60 and 70).
+    fn record_drift(&self, progress: u8) {
+        let policy = || Some(self.record.lock().ok()?.as_ref()?.target);
+        let temporary = || {
+            let target = self.tfc.lock().ok()?.as_ref()?.target;
+            Some(target & openblade_protocol::battery::TEMPORARY_FULL_CHARGE != 0)
+        };
+        let Ok(mut drift) = self.drift.lock() else {
+            return;
+        };
+        match progress {
+            60 | 70 => drift.submitted_battery(policy(), temporary()),
+            62 | 63 | 72 | 73 => drift.own_battery(policy(), temporary()),
+            _ => {}
+        }
+    }
+}
+#[cfg(feature = "service-battery-policy-v1")]
+impl Runtime {
+    /// Registers the battery observation on the Reader, which its own
+    /// readings share with every request's readbacks: the newest value of each
+    /// getter is the one published, whoever read it.
+    pub(in super::super) fn retain_battery_readings(&self, mailbox: &MailboxSource) {
+        let MailboxSource::Reader(reader) = mailbox else {
+            return;
+        };
+        let history = self.battery_observation.clone();
+        let held = history.clone();
+        let captured = self.captured.clone();
+        #[cfg(feature = "service-profile-triggers-v1")]
+        let drift = self.drift.clone();
+        reader.retain_battery_readings(BatterySink {
+            observe: Box::new(move |policy, temporary| {
+                // Managed `RetireCompletedTemporaryFullCharge`: a charge read
+                // off ends the intent for it. An unsettled row keeps its
+                // intent until its own reconciliation reads it.
+                let retired = temporary == Some(Some(false))
+                    && captured
+                        .borrow()
+                        .as_ref()
+                        .is_some_and(|store| !store.pending() && store.clear_battery_temporary());
+                #[cfg(feature = "service-profile-triggers-v1")]
+                if let Ok(mut drift) = drift.lock() {
+                    if retired {
+                        drift.end_temporary_charge();
+                    }
+                    drift.observe_battery(policy.flatten(), temporary.flatten());
+                }
+                let _ = retired;
+                let Ok(mut history) = history.lock() else {
+                    return;
+                };
+                let now = Instant::now();
+                if let Some(policy) = policy {
+                    history.policy = policy.map(|raw| (raw, now));
+                }
+                if let Some(temporary) = temporary {
+                    history.temporary = temporary.map(|on| (on, now));
+                }
+            }),
+            held: Box::new(move || {
+                held.lock()
+                    .ok()?
+                    .projection_within(Instant::now(), BATTERY_WINDOW)
+            }),
+        });
     }
 }
 #[cfg(feature = "service-temporary-charge-v1")]
@@ -626,6 +722,16 @@ impl Runtime {
             let current = base.thermal_power_source();
             let source = if (0..=2).contains(&current) { current as u8 } else { retained.source.load(Ordering::Acquire) };
             if source > 2 { return Ok(base); }
+            // Beside a confirmed state the reading holds as long as the
+            // final projection keeps it (`with_battery_reading`).
+            #[cfg(feature = "service-battery-policy-v1")]
+            let observation = if base.confirms_state() {
+                let history = retained.observation.lock().map_err(|_| io::ErrorKind::Other)?;
+                history.projection_within(Instant::now(), BATTERY_WINDOW)
+            } else {
+                retained.historical_observation()?
+            };
+            #[cfg(not(feature = "service-battery-policy-v1"))]
             let observation = retained.historical_observation()?;
             let message = if retained.storage.pending() { retained.storage.pending_reason()?.into() }
                 else if let Some(message) = source_warning { message }
@@ -973,6 +1079,8 @@ impl Runtime {
                 pins: RecordPins::default(),
                 settled: self.settled_pins.clone(),
                 observation: self.battery_observation.clone(),
+                #[cfg(feature = "service-profile-triggers-v1")]
+                drift: self.drift.clone(),
                 prepared: AtomicBool::new(false),
                 confirmed: AtomicBool::new(false),
                 joined: AtomicBool::new(false),
@@ -1228,6 +1336,8 @@ impl Runtime {
             pins: RecordPins::default(),
             settled: self.settled_pins.clone(),
             observation: self.battery_observation.clone(),
+            #[cfg(feature = "service-profile-triggers-v1")]
+            drift: self.drift.clone(),
             prepared: AtomicBool::new(false),
             confirmed: AtomicBool::new(false),
             joined: AtomicBool::new(false),

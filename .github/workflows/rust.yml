@@ -1517,7 +1517,16 @@ jobs:
               ($specialKeysRecorded + 'native_subscription_frames'),
               ($coolingPadExits + 'hyperboost'),
               # The status frame limit with the pad's largest status in it.
-              ($coolingPad + 'frame::'))) {
+              ($coolingPad + 'frame::'),
+              # The Service's own battery and laptop-control readings: their
+              # cadence in each group alone, then the read job, the published
+              # values and the recorded Tray input.
+              @('openblade-windows-service-candidate', 'service-battery-policy-v1', 'control_readings'),
+              ($oneShot + 'control_readings'),
+              ($oneShotTemporary + 'control_reading'),
+              ($oneShotTriggers + 'control_reading'),
+              ($oneShotTriggers + 'thermal_drift'),
+              ($specialKeysRecorded + 'control_reading'))) {
             $build = "$($run[0]) $($run[1])"
             if (-not $builds.ContainsKey($build)) { $builds[$build] = $builds.Count }
             if ($builds[$build] % $slices -ne $slice) { continue }

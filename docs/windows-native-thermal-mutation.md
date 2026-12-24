@@ -3551,6 +3551,10 @@ and stops on ambiguity.
 
 Native differs from managed in these ways:
 
+- Battery. The battery policy and the temporary full charge are compared with
+  their last readings only. No reconciliation applies saved battery settings
+  yet, so a value that already differed from the saved policy when the Service
+  started is not reported, where managed's startup transition reports it.
 - Convergence. Managed's convergence loop reconverges confirmed drift under
   MaintainDesiredState (above). Without `service-thermal-convergence-v1`
   native has none, so a subsystem stays excluded until a reconciliation
@@ -3992,6 +3996,9 @@ what is still changed, with each remaining subsystem's reason.
 
 Native differs from managed in these ways:
 
+- A changed battery setting is named and stays reported, with a message to set
+  it again in OpenBlade. Managed reapplies the saved battery policy; native has
+  no step that does.
 - A caller outside the control session is closed without a reply, as for
   every mutation, where managed replies Blocked.
 - The request capture precedes the pending and ledger checks, so a

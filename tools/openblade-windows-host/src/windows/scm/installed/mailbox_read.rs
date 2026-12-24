@@ -42,6 +42,13 @@ pub(super) use driver_mode::{
 #[cfg(feature = "service-live-readings-v1")]
 #[path = "cpu_temperature.rs"]
 mod cpu_temperature;
+// The battery and laptop-control getters the read job adds.
+#[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[path = "control_readings.rs"]
+pub(super) mod control_readings;
 #[path = "device_verification.rs"]
 mod device_verification;
 #[cfg(feature = "service-profile-triggers-v1")]
@@ -1811,6 +1818,16 @@ pub(super) struct ReadSource {
     // `observe_at`), shared with the status projection.
     #[cfg(feature = "service-fan-stop-v1")]
     fan_stop_startup: super::fan_stop_startup::Startup,
+    // When each battery and laptop-control getter is read again.
+    #[cfg(any(
+        feature = "service-battery-policy-v1",
+        feature = "service-one-shot-laptop-controls-v1"
+    ))]
+    controls: Rc<control_readings::Cadence>,
+    // The runtime's battery observation (`accept_controls`,
+    // `with_battery_reading`).
+    #[cfg(feature = "service-battery-policy-v1")]
+    battery_sink: control_readings::SinkCell,
     last: Rc<RefCell<Option<(Snapshot, Instant)>>>,
     /// The device verification: the last confirmed read's admission, the
     /// presence probe's misses and the read owed (`device_verification`).
@@ -1990,6 +2007,13 @@ impl ReadSource {
             one_shot_pause: Rc::default(),
             #[cfg(feature = "service-fan-stop-v1")]
             fan_stop_startup: Default::default(),
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            controls: Rc::default(),
+            #[cfg(feature = "service-battery-policy-v1")]
+            battery_sink: Rc::default(),
             last: Rc::default(),
             verification: Rc::default(),
             #[cfg(feature = "service-profile-triggers-v1")]
@@ -2273,6 +2297,8 @@ impl ReadSource {
     ///   (`retained_verified`). A metadata base never read the device, so
     ///   only this step can verify it, and a status that was verified when
     ///   another publisher copied it is withdrawn once the source's is not.
+    /// - The confirmed state's battery (`with_battery_reading`), the reading
+    ///   held now whichever read or request took it.
     /// - The special-key capability, which follows that verification and the
     ///   Service's confirmed Driver mode (`Snapshot::with_special_keys`).
     /// - The cooling pad's own status, once composed.
@@ -2285,6 +2311,8 @@ impl ReadSource {
         let value = value
             .with_device_verification(self.retained_verified())
             .with_observation(self.verification.transient());
+        #[cfg(feature = "service-battery-policy-v1")]
+        let value = self.with_battery_reading(value);
         #[cfg(feature = "service-special-key-bindings-v1")]
         let value = value.with_special_keys(self.driver_mode_confirmed() == Some(true));
         #[cfg(feature = "service-cooling-pad-v1")]
@@ -2619,10 +2647,20 @@ impl ReadSource {
             if let Some(admission) = admitted {
                 source.verification.started(admission, started);
             }
+            // The battery and laptop-control getters that are due ride this job
+            // after every other query, so none of those waits for them.
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            let controls = admitted
+                .and_then(|admission| source.controls.query(admission, started, observe_state));
             #[cfg(not(any(
                 feature = "service-keyboard-driver-mode-read-v1",
                 feature = "service-live-readings-v1",
-                feature = "service-fan-stop-guardian-client-v1"
+                feature = "service-fan-stop-guardian-client-v1",
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
             )))]
             let result = worker.observe(deadline, None).await;
             // The 00/84 query rides this serialized job at the managed
@@ -2637,7 +2675,9 @@ impl ReadSource {
             #[cfg(any(
                 feature = "service-keyboard-driver-mode-read-v1",
                 feature = "service-live-readings-v1",
-                feature = "service-fan-stop-guardian-client-v1"
+                feature = "service-fan-stop-guardian-client-v1",
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
             ))]
             let result = worker
                 .observe_with_queries(
@@ -2661,9 +2701,25 @@ impl ReadSource {
                             .as_ref()
                             .map(fan_stop_supply::Asked::query)
                             .or(sample),
+                        #[cfg(any(
+                            feature = "service-battery-policy-v1",
+                            feature = "service-one-shot-laptop-controls-v1"
+                        ))]
+                        controls,
                     },
                 )
                 .await;
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            source.controls.settle(
+                match &result {
+                    Ok(Some(reading)) => Some(&reading.controls),
+                    _ => None,
+                },
+                Instant::now(),
+            );
             // Settled before any admission check, as the fan pair is: a sent
             // query that read nothing backs off and clears the kept class
             // even when this job publishes nothing.
@@ -2780,6 +2836,11 @@ impl ReadSource {
                         .fans(reading.admission, reading.fan_rpm, Instant::now())
                 })
                 .flatten();
+            #[cfg(any(
+                feature = "service-battery-policy-v1",
+                feature = "service-one-shot-laptop-controls-v1"
+            ))]
+            source.accept_controls(reading.admission, &reading.controls);
             let lease = source.lease.clone();
             let proof = reading.admission;
             // Metadata may refresh while the native worker runs outside the

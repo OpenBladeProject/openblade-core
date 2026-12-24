@@ -1,6 +1,8 @@
 //! The `value` member of `applyOneShotLaptopControl`: managed
 //! `ApplyOneShotLaptopControl`, and the laptop-control members of managed
 //! `ServiceStatus` that a request's readback publishes.
+#[cfg(feature = "service-one-shot-laptop-controls-v1")]
+use openblade_protocol::laptop_control::Readable;
 use openblade_protocol::laptop_control::{FunctionKeyMode, Setting};
 use serde::{Deserialize, Serialize};
 
@@ -89,6 +91,16 @@ impl OneShotStatus {
             Setting::MicrophoneMuteIndicator(_) => {}
         }
     }
+
+    /// Drops the reading of a control whose getter gave no value: managed
+    /// publishes null for it.
+    pub(crate) fn forget(&mut self, readable: Readable) {
+        match readable {
+            Readable::StartupAnimation => self.startup_animation = None,
+            Readable::FunctionKeyPrimary => self.function_key_primary = None,
+            Readable::GamingMode => self.gaming_mode = None,
+        }
+    }
 }
 
 #[cfg(feature = "service-one-shot-laptop-controls-v1")]
@@ -97,22 +109,23 @@ impl super::Snapshot {
     /// `GamingModeEnabled` members once a readback confirmed them, and
     /// `WritesBlocked` while the pending record requires reconciliation
     /// (`paused`; managed `GetStatus`, ServiceControlRuntime.cs 1252-1272).
-    /// An unread member stays absent, which managed decodes as null.
+    /// An unread member is absent, which managed decodes as null, also where
+    /// this status was copied from one that had it.
     pub(crate) fn with_one_shot(mut self, status: &OneShotStatus, paused: bool) -> Self {
         use serde_json::Value;
-        if let Some(enabled) = status.startup_animation {
-            self.feature_fields
-                .insert("startupAnimationEnabled".into(), Value::Bool(enabled));
-        }
-        if let Some(mode) = status.function_key_primary {
-            self.feature_fields.insert(
-                "functionKeyPrimary".into(),
-                Value::from(function_key_wire(mode)),
-            );
-        }
-        if let Some(enabled) = status.gaming_mode {
-            self.feature_fields
-                .insert("gamingModeEnabled".into(), Value::Bool(enabled));
+        let mode = status.function_key_primary.map(function_key_wire);
+        for (member, value) in [
+            (
+                "startupAnimationEnabled",
+                status.startup_animation.map(Value::from),
+            ),
+            ("functionKeyPrimary", mode.map(Value::from)),
+            ("gamingModeEnabled", status.gaming_mode.map(Value::from)),
+        ] {
+            match value {
+                Some(value) => self.feature_fields.insert(member.into(), value),
+                None => self.feature_fields.remove(member),
+            };
         }
         if paused {
             self.writes_blocked = true;

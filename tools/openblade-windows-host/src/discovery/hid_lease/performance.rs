@@ -90,12 +90,27 @@ pub(crate) mod fan_rpm_tests;
 mod mcu_version;
 #[cfg(any(test, feature = "service-live-readings-v1"))]
 pub(crate) use mcu_version::{McuQuerySends, McuVersionRead};
+#[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+mod control_readings;
 #[cfg(test)]
 mod mcu_version_tests;
 #[cfg(any(
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
+))]
+#[allow(unused_imports)] // Shared with the standalone discovery binary.
+pub(crate) use control_readings::{
+    Control, ControlQueries, ControlRead, ControlReads, ControlValue,
+};
+#[cfg(any(
     feature = "service-keyboard-driver-mode-read-v1",
     feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
+    feature = "service-fan-stop-guardian-client-v1",
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 #[allow(unused_imports)] // Shared with the standalone discovery binary.
 pub(crate) use worker::Queries;
@@ -151,7 +166,9 @@ type Frame = [u8; FRAME_LENGTH];
 #[cfg(any(
     test,
     feature = "service-live-readings-v1",
-    feature = "service-fan-stop-guardian-client-v1"
+    feature = "service-fan-stop-guardian-client-v1",
+    feature = "service-battery-policy-v1",
+    feature = "service-one-shot-laptop-controls-v1"
 ))]
 const QUERY_RESERVE: Duration = Duration::from_millis(500);
 /// The time one SET or one GET is allowed when deciding whether to send.
@@ -601,13 +618,25 @@ impl<P: Port, A: ObservationProof> Reader<P, A> {
             }),
             (reading, _) => reading,
         };
-        // The MCU version query comes last, only when the thermal read
-        // completed and no earlier query sealed the Reader
-        // (`McuVersionRead`): a failed query then costs no other reading.
+        // The MCU version query follows, only when the thermal read completed
+        // and no earlier query sealed the Reader (`McuVersionRead`).
         #[cfg(feature = "service-live-readings-v1")]
         let reading = match (reading, &job.queries.mcu_version) {
             (Some(reading), Some(sends)) => Some(worker::Reading {
                 mcu_version: self.read_mcu_version(&mut *authorize, limit, sends).await,
+                ..reading
+            }),
+            (reading, _) => reading,
+        };
+        // The battery and laptop-control getters come last, on the same
+        // condition (`ControlRead`): a failed one costs no other reading.
+        #[cfg(any(
+            feature = "service-battery-policy-v1",
+            feature = "service-one-shot-laptop-controls-v1"
+        ))]
+        let reading = match (reading, &job.queries.controls) {
+            (Some(reading), Some(queries)) => Some(worker::Reading {
+                controls: self.read_controls(&mut *authorize, limit, queries).await,
                 ..reading
             }),
             (reading, _) => reading,

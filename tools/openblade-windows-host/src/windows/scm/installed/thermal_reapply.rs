@@ -37,9 +37,10 @@
 //! only a step's own reading finds unclassified is that step's refusal; a
 //! power class changed since the last reconciliation is the lifecycle
 //! tick's, so no full transition runs first; and native has no automatic
-//! fan-stop arming to pause.
+//! fan-stop arming to pause. A battery change is named and stays reported:
+//! no native step applies saved battery intent, so the user sets it again.
 use super::*;
-use crate::installed::readiness::thermal_drift::{FANS, PERFORMANCE};
+use crate::installed::readiness::thermal_drift::{BATTERY, FANS, PERFORMANCE};
 
 const SESSION: &str = "The active Windows session changed before settings could be reapplied.";
 pub(in super::super::super) const PENDING: &str =
@@ -53,6 +54,10 @@ pub(in super::super::super) const UNCLASSIFIED: &str =
 /// a performance reapply (`RequiresManualFanPerformanceBridge`).
 pub(in super::super::super) const PERFORMANCE_BRIDGE: &str = "Power mode cannot be reapplied while manual fan control is active. Switch fans to Automatic, then reapply.";
 pub(in super::super::super) const FANS_BRIDGE: &str = "Fans were not reapplied because OpenBlade kept manual fan control unchanged while Power mode recovery was blocked.";
+
+/// The reply for a battery change, which has no native reapply step.
+pub(in super::super::super) const BATTERY_UNAPPLIED: &str =
+    "Battery settings cannot be reapplied here. Set them again in OpenBlade.";
 
 /// Managed `ControlOperationStatus`.
 const STORED: u8 = 0;
@@ -107,12 +112,10 @@ impl thermal_drift::Scope for Drifted {
 fn names(subsystems: &[i32]) -> String {
     subsystems
         .iter()
-        .map(|&subsystem| {
-            if subsystem == FANS {
-                "Fans"
-            } else {
-                "Power mode"
-            }
+        .map(|&subsystem| match subsystem {
+            FANS => "Fans",
+            BATTERY => "Battery",
+            _ => "Power mode",
         })
         .collect::<Vec<_>>()
         .join(", ")
@@ -282,17 +285,18 @@ impl Runtime {
         };
         let targets: Vec<i32> = order
             .into_iter()
+            .chain([BATTERY])
             .filter(|subsystem| external.contains(subsystem))
             .collect();
         let performance = targets.contains(&PERFORMANCE);
-        if performance && manual && next_manual {
+        if performance && manual && next_manual || targets == [BATTERY] {
             let results: Vec<(i32, Outcome)> = targets
                 .iter()
                 .map(|&subsystem| {
-                    let message = if subsystem == PERFORMANCE {
-                        PERFORMANCE_BRIDGE
-                    } else {
-                        FANS_BRIDGE
+                    let message = match subsystem {
+                        PERFORMANCE => PERFORMANCE_BRIDGE,
+                        BATTERY => BATTERY_UNAPPLIED,
+                        _ => FANS_BRIDGE,
                     };
                     (subsystem, Outcome::blocked(message))
                 })
@@ -341,6 +345,11 @@ impl Runtime {
                 };
                 (subsystem, outcome)
             })
+            .chain(
+                targets
+                    .contains(&BATTERY)
+                    .then(|| (BATTERY, Outcome::blocked(BATTERY_UNAPPLIED))),
+            )
             .collect();
         Ok(Reapplied {
             outcome: summary(&targets, &remaining, &results),
@@ -398,6 +407,14 @@ mod tests {
                 FAILED,
                 "OpenBlade reapplied Fans. Still changed: Power mode. Power mode failed.".into()
             )
+        );
+        let battery = [
+            (PERFORMANCE, outcome(1, "Power mode applied.")),
+            (BATTERY, outcome(2, BATTERY_UNAPPLIED)),
+        ];
+        assert_eq!(
+            pair(summary(&[PERFORMANCE, BATTERY], &[BATTERY], &battery)).1,
+            "OpenBlade reapplied Power mode. Still changed: Battery. Battery settings cannot be reapplied here. Set them again in OpenBlade."
         );
         // A remaining subsystem whose steps gave no reason adds none.
         assert_eq!(
